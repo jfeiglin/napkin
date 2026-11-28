@@ -295,6 +295,8 @@ def _readings(model, record):
     and 65 even times: what a change of what a record stores must keep."""
     from napkin.commands.run import held
     from napkin.engine import read
+    from napkin.engine.timeline.plan import name_of
+    from napkin.engine.timeline.record import Reader
 
     end = float(record.end)
     checks = [float(t) for t in (record.manifest.check_times or ()) if float(t) <= end]
@@ -303,7 +305,19 @@ def _readings(model, record):
     times = sorted({*checks, *(end * k / 64 for k in range(65))})
     paths = list(held(record, model.program))
     rows = read(record, model.program, paths, times)
-    return {'paths': paths, 'times': times, 'values': [[_reading(v) for v in row.values] for row in rows]}
+    reader = Reader(record, model.program)
+    return {
+        'paths': paths,
+        'times': times,
+        'values': [[_reading(v) for v in row.values] for row in rows],
+        # The values that the reader works out from what they read: their readings decide, whatever
+        # history a record keeps of them.
+        'worked_out': sorted(
+            name
+            for name in {*paths, *(name_of(history.key) for history in record.histories)}
+            if name in reader.plan.values and reader.evaluates(name)
+        ),
+    }
 
 
 def capture_one(case):
@@ -425,6 +439,12 @@ def _at(pieces, starts, t):
     return base + float(_number(piece['rate']) or 0.0) * elapsed
 
 
+def _path(name):
+    """The engine name of a history's key (JSON)."""
+    key = json.loads(name)
+    return '.'.join((key['owner'], *key['steps']))
+
+
 def _histories(record):
     return {json.dumps(h['key'], sort_keys=True): h['pieces'] for h in record['histories']}
 
@@ -456,8 +476,9 @@ def _windows(a, b, crossing):
     return windows
 
 
-def numerical(base, other, crossing=1e-8):
-    """The differences of two records (JSON) that a change within tolerance must not make, and notes."""
+def numerical(base, other, crossing=1e-8, worked_out=frozenset()):
+    """The differences of two records (JSON) that a change within tolerance must not make, and notes.
+    The histories of the values in `worked_out` (engine names) are left to the readings."""
     stops, notes = [], []
     decisions = [[e for e in r['trace'] if e['kind'] in DECISIONS] for r in (base, other)]
     worst = 0.0
@@ -492,7 +513,10 @@ def numerical(base, other, crossing=1e-8):
     ]
     if ties[0] != ties[1]:
         notes.append(f'near-ties: {len(ties[0])}, now {len(ties[1])}')
-    histories = [_histories(r) for r in (base, other)]
+    histories = [
+        {name: pieces for name, pieces in _histories(r).items() if _path(name) not in worked_out}
+        for r in (base, other)
+    ]
     scales = dict(map(tuple, base['manifest'].get('comparison_scales', ())))
     new = sorted(histories[1].keys() - histories[0].keys())
     if new:
@@ -614,7 +638,8 @@ def compare_one(base, other, exact):
             continue
         if label.startswith('checkpoint'):
             x, y = x['record'], y['record']
-        found, said = numerical(x, y)
+        worked_out = frozenset((other.get('readings') or {}).get('worked_out', ()))
+        found, said = numerical(x, y, worked_out=worked_out)
         stops += [f'{label}: {s}' for s in found]
         notes += [f'{label}: {s}' for s in said]
     for label in ('readings', 'resumed_readings'):
