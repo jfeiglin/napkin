@@ -16,16 +16,15 @@ it as it reads an expression of the file.
 
 from __future__ import annotations
 
-import ast
 import re
 from collections.abc import Mapping
 
 from ..core import expr as nodes
 from ..core.evaluation import checked_value
 from ..core.units import same, unit_of
-from ..distributions import FAMILIES, central, problems, support
-from ..expressions import NUMBER, ExpressionError, evaluate, names_in
-from .types import UnitProblem, family_of, family_type, literal_quantities, number_in
+from ..distributions import FAMILIES, problems, support
+from ..expressions import NUMBER, ExpressionError, names_in
+from .types import UnitProblem, number_in
 
 # What the values of each kind of type are, for the messages.
 KINDS = {'unit': 'numbers', 'bool': 'true or false', 'names': 'named values'}
@@ -40,11 +39,6 @@ class DistributionProblem(ValueError):
         self.name = name
 
 
-def is_distribution(value):
-    """A read distribution (a record), not a point value."""
-    return isinstance(value, Mapping) and 'family' in value
-
-
 def reads(record):
     """{parameter: source} of the arguments of a distribution that read other values."""
     return {name: arg['reads'] for name, arg in record['args'].items() if isinstance(arg, Mapping)}
@@ -53,10 +47,6 @@ def reads(record):
 def plain(parameter, family):
     """A parameter that is a plain number, not in the unit of the value."""
     return family in ('categorical', 'bernoulli', 'beta') or parameter in FAMILIES[family].dimensionless
-
-
-def _reads_a_name(node):
-    return bool(nodes.names(node))
 
 
 def _signed(node):
@@ -133,129 +123,7 @@ def _constant(node, units, expected):
 _NAMED = re.compile(r'\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)')
 
 
-def written_arguments(written):
-    """The arguments of a written call, each as the author wrote it: [(the name of an argument that
-    is given by name, or None; its text)], in their order. An argument ends at a comma that is
-    outside brackets and outside a text."""
-    start, end = written.index('('), written.rindex(')')
-    parts, depth, quoted, begin = [], 0, False, start + 1
-    for at in range(start + 1, end):
-        char = written[at]
-        if char == '"':
-            quoted = not quoted
-        elif quoted:
-            continue
-        elif char in '([':
-            depth += 1
-        elif char in ')]':
-            depth -= 1
-        elif char == ',' and depth == 0:
-            parts.append(written[begin:at])
-            begin = at + 1
-    if parts or written[begin:end].strip():
-        parts.append(written[begin:end])
-    found = []
-    for part in parts:
-        named = _NAMED.match(part)
-        found.append((named.group(1), part[named.end() :].strip()) if named else (None, part.strip()))
-    return found
-
-
-def read_distribution(written, kind, unit, units, names=None, filled=None):
-    """The record of a written distribution of a value of `kind` (`unit`, `bool` or `names`): in
-    `unit`, a library unit, or with the named values `names`. `filled` is the text with the braces of
-    its units filled (`{item}/h`), when they differ. Raises DistributionProblem."""
-    family = family_of(written)
-    if family is None:
-        raise DistributionProblem(f'a distribution is a call of one family: {", ".join(FAMILIES)}')
-    if family_type(family) != kind:
-        raise DistributionProblem(
-            f'{family} gives {KINDS[family_type(family)]}, and this field takes {KINDS[kind]}'
-        )
-    if family == 'beta' and units.parse_unit(unit).dimensions:
-        raise DistributionProblem(
-            f'beta gives values from 0 to 1, for a dimensionless value, not one in {unit}'
-        )
-    source = (filled or written).strip()
-    try:
-        call = ast.parse(literal_quantities(source, units), mode='eval').body
-    except SyntaxError:
-        raise DistributionProblem(
-            f'{written!r} is not one call of {family} with numbers and the units of the library'
-        ) from None
-    if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name) or call.func.id != family:
-        raise DistributionProblem(f'a distribution is one call of {family}')
-    if family == 'categorical':
-        parameters = list(names or ())
-        if call.args:
-            raise DistributionProblem(
-                'a categorical names each value with its probability: categorical(a=0.7, b=0.3)'
-            )
-    else:
-        parameters = list(FAMILIES[family].parameters)
-        if len(call.args) > len(parameters):
-            raise DistributionProblem(f'{family} takes {", ".join(parameters)}')
-    given = dict(zip(parameters, call.args))
-    # Each argument as the author wrote it, by its parameter: Python has the arguments with no name
-    # first, in their order, and so has the text.
-    texts = written_arguments(source)
-    by_name = {name: text for name, text in texts if name is not None}
-    text_of = dict(zip(parameters, (text for name, text in texts if name is None)))
-    for keyword in call.keywords:
-        if keyword.arg not in parameters:
-            what = 'value' if family == 'categorical' else 'parameter'
-            raise DistributionProblem(
-                f'{family} has no {what} {keyword.arg!r}: it takes {", ".join(parameters)}'
-            )
-        if keyword.arg in given:
-            raise DistributionProblem(f'{keyword.arg} is given twice')
-        given[keyword.arg] = keyword.value
-        text_of[keyword.arg] = by_name.get(keyword.arg)
-    if family == 'categorical' and not given:
-        raise DistributionProblem('a categorical names one or more values with their probabilities')
-    missing = [p for p in parameters if p not in given and family != 'categorical']
-    if missing:
-        raise DistributionProblem(f'{family} needs {", ".join(missing)}')
-    args = {}
-    for parameter in parameters:
-        tree = given.get(parameter)
-        # The call is read as Python reads it, because it names its arguments; each argument is an
-        # expression of the language, read as typed nodes.
-        node = None if tree is None else nodes.of_tree(tree)
-        if node is None:
-            args[parameter] = 0.0  # a named value that a categorical leaves out has no probability
-            continue
-        text = text_of.get(parameter)
-        # The text of the argument is the argument: read by itself, it is the node of the call.
-        if text is None or _alone(text, units) is not node:
-            raise DistributionProblem(f'{written!r} is not one call of {family} with its arguments')
-        if _reads_a_name(node):
-            # As the language writes it, with a space where a unit ends inside a word (`2 h/x`).
-            args[parameter] = {'reads': literal_quantities(text, units, spaced=True)}
-        else:
-            args[parameter] = _number(node, parameter, family, unit, units)
-    return {'family': family, 'args': args, 'text': written}
-
-
-def _alone(text, units):
-    """The node of the text of one argument, read by itself; None when it does not read."""
-    try:
-        return nodes.of_tree(ast.parse(literal_quantities(text, units), mode='eval').body)
-    except SyntaxError:
-        return None
-
-
 # ---- the values of a run ----------------------------------------------------------------------------
-
-
-def engine_value(value, parameter, units):
-    """The value of an input (`parameter`, its `structure.Parameter`) in execution units, as an
-    expression reads it: a bool is 1 or 0 and a named value its code (`metadata.values`)."""
-    if isinstance(value, bool):
-        return 1 if value else 0
-    if isinstance(value, str):
-        return list(parameter.metadata['values']).index(value)
-    return value * units.parse_unit(parameter.unit).scale
 
 
 def order(uncertain, arguments):
@@ -282,24 +150,6 @@ def order(uncertain, arguments):
     return out
 
 
-def arguments_of(name, record, arguments, env, parameters, units):
-    """The numbers of the arguments of one distribution, in the units of its parameters: each number
-    as it is, and each argument that reads other values evaluated with their values (`env`, in
-    execution units). `parameters` holds the inputs' records (`structure.Parameter`)."""
-    unit = parameters[name].unit
-    compiled = arguments.get(name, {}).get(record['text']) or {}
-    out = {}
-    for parameter, arg in record['args'].items():
-        if not isinstance(arg, Mapping):
-            out[parameter] = arg
-            continue
-        value = evaluate(compiled[parameter], env, units)
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise DistributionProblem(f'{parameter} is a number')
-        out[parameter] = value if plain(parameter, record['family']) else value / units.parse_unit(unit).scale
-    return out
-
-
 def checked(name, record, args, parameters):
     """The problems of the arguments of one distribution and of its support, which lies inside the
     range of its input (`parameters[name].adjust`): a list of texts."""
@@ -314,43 +164,3 @@ def checked(name, record, args, parameters):
                 f'it takes values from {low} to {high}, outside the range [{adjust.minimum}, {adjust.maximum}]'
             ]
     return []
-
-
-def central_value(record, args, parameter):
-    """The central value of one distribution: the median of a number, the more likely bool, or the most
-    likely named value (the first one on a tie). `parameter` is the record of its input."""
-    value = central(record['family'], args)
-    if record['family'] == 'categorical':
-        return list(parameter.metadata['values'])[value]
-    return value
-
-
-def point_values(values, arguments, parameters, units, pick=None):
-    """{name: point value} of the values of a run, `{name: value or distribution}`: each distribution
-    replaced by `pick(name, record, args)`, its central value by default, in the order that the
-    distributions that read other values need. `arguments` holds the compiled arguments that read
-    other values, `{name: {text: {parameter: expression}}}`, and `parameters` the records of the
-    inputs, `{name: structure.Parameter}`. Raises DistributionProblem, with the name of the value,
-    for a distribution whose arguments or support are invalid."""
-    uncertain = {name: value for name, value in values.items() if is_distribution(value)}
-    if not uncertain:
-        return dict(values)
-    out = dict(values)
-    env = {
-        name: engine_value(value, parameters[name], units)
-        for name, value in values.items()
-        if name not in uncertain
-    }
-    for name in order(uncertain, arguments):
-        record = uncertain[name]
-        try:
-            args = arguments_of(name, record, arguments, env, parameters, units)
-        except (ExpressionError, DistributionProblem) as exc:
-            raise DistributionProblem(f'{name}: {record["text"]}: {exc}', name) from None
-        found = checked(name, record, args, parameters)
-        if found:
-            raise DistributionProblem(f'{name}: {record["text"]}: {"; ".join(found)}', name)
-        value = (pick or (lambda n, r, a: central_value(r, a, parameters[n])))(name, record, args)
-        out[name] = value
-        env[name] = engine_value(value, parameters[name], units)
-    return out

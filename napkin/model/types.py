@@ -12,8 +12,6 @@ from __future__ import annotations
 
 import re
 
-from ..distributions import FAMILIES
-
 # The kinds of value whose number the run holds, and the engine's kind of each quantity.
 QUANTITY_KINDS = {'stock': 'stock', 'tally': 'cumulative', 'state': 'variable'}
 # The kinds of value whose start value a profile or an edit can set.
@@ -38,23 +36,6 @@ _UNIT_END = re.compile(r'(?=/)|(?=(?<!\^)-)')
 _INT = re.compile(r'-?(?:0|[1-9][0-9]*)')
 _NUMBER = r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?'
 _QUANTITY = re.compile(rf'\s*({_NUMBER})\s+(\S+)\s*')
-
-
-def family_of(written):
-    """The family of a written distribution, `pert(24 h, 72 h, 336 h)`, or None for anything else.
-    A name of a named value never holds a parenthesis, so a text is one or the other."""
-    match = _CALL.fullmatch(written) if isinstance(written, str) else None
-    return match.group(1) if match and match.group(1) in FAMILIES else None
-
-
-def family_type(family):
-    """The kind of type (`unit`, `bool` or `names`) whose values a family of distributions gives."""
-    return FAMILY_TYPES[FAMILIES[family].kind]
-
-
-def engine_number(value):
-    """The engine's number of a bool: 1 or 0."""
-    return 1 if value else 0
 
 
 def type_unit(written):
@@ -107,38 +88,6 @@ def number_in(written, unit, units, fill=lambda text: text):
     return number * source.scale / target.scale
 
 
-def literal_quantities(text, unit_names, spaced=False):
-    """Each number with a unit in an expression, as `q(number, 'unit')`: the longest unit of
-    `unit_names` that the names after the number spell (`0 L/h`; in `2 h/self.x` the unit is `h`).
-    `unit_names` is anything that `in` asks: a set of names, or a `UnitSystem`, whose units include the
-    compositions of its declared units.
-
-    With `spaced`, the expression stays as the language writes it, and a space ends each unit where
-    the word goes on: `2 h/self.x` is `2 h /self.x`. The language reads the whole word after a number
-    as its unit, so this is the same expression for a reader of the language."""
-
-    def replace(match):
-        number, unit = match.groups()
-        parts = _UNIT_END.split(unit)
-        for k in range(len(parts), 0, -1):
-            name = ''.join(parts[:k])
-            if name in unit_names:
-                rest = ''.join(parts[k:])
-                if spaced:
-                    # The language takes the word after a number as its unit, up to a space, a
-                    # comma, a bracket, a colon or a bar: a space ends the unit before anything else.
-                    after = rest or match.string[match.end() : match.end() + 1]
-                    return (
-                        f'{number} {name} {rest}'
-                        if after and after[0] not in ' \t\n,()[]:|'
-                        else match.group(0)
-                    )
-                return f'q({number}, {name!r})' + rest
-        return match.group(0)
-
-    return _LITERAL.sub(replace, text)
-
-
 # A text value of its own entity, which braces name in a unit or a distribution: `{item}/h`.
 OWN_TEXT = re.compile(r'\{([A-Za-z_][A-Za-z0-9_]*)\}')
 
@@ -166,13 +115,3 @@ def hours(value, units=None):
         return None
     value = number * scale
     return int(value) if float(value).is_integer() else value
-
-
-def written_unit(written, text):
-    """The unit that a `type` writes: each `{name}` is `text(name)`, the value of that text value of
-    the entity, and `duration` is hours. A brace that names anything else is a ValueError: a unit
-    names a text value of its own entity (docs/language/values-and-types.md, "Types")."""
-    unit = OWN_TEXT.sub(lambda match: text(match.group(1)), written)
-    if '{' in unit or '}' in unit:
-        raise ValueError('a unit names a text value of its own entity in braces: {item}')
-    return TYPE_UNITS.get(unit, unit)

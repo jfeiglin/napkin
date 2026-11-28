@@ -14,7 +14,7 @@ from collections.abc import Mapping
 
 from ..core.units import finite_number, rational
 from ..expressions import ExpressionError, UnitSystem
-from .ir import basis_records, diagnostic, thaw
+from .ir import basis_records, diagnostic
 from .load import dump_json, schema_errors, schema_identity
 
 
@@ -24,19 +24,6 @@ def canonical(value):
 
 def digest(value):
     return hashlib.sha256(canonical(value).encode()).hexdigest()
-
-
-def basis_content(record):
-    """Authored content only; resolver aliases and use locations do not change its identity."""
-    return {
-        key: value
-        for key, value in thaw(record).items()
-        if key not in ('name', 'location', 'path', 'line', 'file')
-    }
-
-
-def basis_digest(record):
-    return digest(basis_content(record))
 
 
 def claim_digest(claim):

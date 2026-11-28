@@ -12,7 +12,6 @@ the current value was entered).
 from __future__ import annotations
 
 import copyreg
-import difflib
 import re
 from collections.abc import Mapping
 from types import MappingProxyType
@@ -28,47 +27,6 @@ COUNT, TIME, ENTERED = '__count', '__time', '__entered'
 FIRING_VALUE = re.compile(r'__(?:draw|delayed)[0-9]+$')
 
 
-def lag_delays(lag):
-    """The delay expressions of an output's reporting lag, in order (`delays_of_lag`). `lag` is the
-    mapping of the lag, or nothing for an output with no lag."""
-    if not lag:
-        return []
-    shares = [(c['weight'], c['delay']) for c in lag.get('components', ())]
-    return delays_of_lag(lag['type'], lag.get('delay'), lag.get('min'), lag.get('max'), shares)
-
-
-def delays_of_lag(kind, delay, low, high, shares):
-    """The delay expressions of a reporting lag from its parts, in order: the delay of a fixed lag
-    (`kind` `fixed`), the two bounds of a uniform lag (`low`, `high`), or the delay of each share
-    of a mixture (`shares`: (weight, delay) of each). A caller gives what the lag has: the keys of
-    its mapping, or the fields of its typed part."""
-    if kind == 'fixed':
-        return [delay]
-    if kind == 'uniform':
-        return [low, high]
-    return [later for _, later in shares]
-
-
-def extra_sources(rule):
-    """The expressions of the values that a rule reads when it fires (`extras`): each draw's arguments,
-    and each delayed value with its delay."""
-    for item in rule.get('extras', ()):
-        yield from item.get('args', {}).values()
-        for key in ('expr', 'delay'):
-            if key in item:
-                yield item[key]
-
-
-def rule_events(rule):
-    """Every event that a flat rule can add: its own, when it triggers, and each outcome's."""
-    return [*rule['emits'], *(event for outcome in rule['outcomes'] for event in outcome['emits'])]
-
-
-def rule_steps(rule):
-    """The flat step of each outcome of a rule, in order."""
-    return [outcome['do'] for outcome in rule['outcomes']]
-
-
 def basis_records(basis):
     """The records of a resolved basis: one record, or each record of a list of two or more."""
     if basis is None:
@@ -78,17 +36,6 @@ def basis_records(basis):
 
 def diagnostic(code, path, message, severity='error', **extra):
     return {'code': code, 'path': path, 'message': str(message), 'severity': severity, **extra}
-
-
-def close_names(name, names):
-    """What a diagnostic about `name`, which names nothing, adds: the names of `names` closest to it
-    (`difflib.get_close_matches`), at most three, as `; did you mean a or b?`, or '' when no name is
-    close."""
-    found = difflib.get_close_matches(str(name), sorted({str(other) for other in names} - {str(name)}), n=3)
-    if not found:
-        return ''
-    listed = found[0] if len(found) == 1 else f'{", ".join(found[:-1])} or {found[-1]}'
-    return f'; did you mean {listed}?'
 
 
 class ModelError(ValueError):

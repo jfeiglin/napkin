@@ -18,7 +18,6 @@ error when this module is read.
 from __future__ import annotations
 
 import ast
-import difflib
 import math
 import re
 from collections.abc import Mapping
@@ -286,23 +285,6 @@ class UnitRegistry:
         except ExpressionError:
             return False
         return True
-
-    def suggestions(self, name):
-        """The units close to `name`, which is no unit, for a diagnostic: the declared names, and `name`
-        with a part that names no unit replaced by a declared name close to it (`tunings/yr` gives
-        `tunings/year`)."""
-        declared = sorted(self._units)
-        found = set(declared)
-        parts = _PARTS.split(name) if isinstance(name, str) else []
-        for index, part in enumerate(parts):
-            base, caret, power = part.partition('^')
-            if part in ('/', '-') or base in self._units:
-                continue
-            for close in difflib.get_close_matches(base, declared, n=3):
-                candidate = ''.join([*parts[:index], close + caret + power, *parts[index + 1 :]])
-                if candidate in self:
-                    found.add(candidate)
-        return found
 
     def __getitem__(self, name):
         return self.parse_unit(name)

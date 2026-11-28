@@ -543,10 +543,6 @@ def _cases(body, case):
             yield from _cases(statement.orelse, case)
 
 
-def _mine(key, member):
-    return key == member or key.startswith(f'{member}.')
-
-
 def _changed(statement, keys, member):
     """The trees of a statement that changes a value of `member`: an assignment's `S ← v`, and a
     move's `S ← S − A` and `D ← D + A` for its ends on the member."""

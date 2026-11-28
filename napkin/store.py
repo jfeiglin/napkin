@@ -134,15 +134,6 @@ def use(directory):
         activate(previous)
 
 
-def cores():
-    """The number of processors that this process can use."""
-    if hasattr(os, 'process_cpu_count'):
-        return os.process_cpu_count() or 1
-    if hasattr(os, 'sched_getaffinity'):
-        return len(os.sched_getaffinity(0)) or 1
-    return os.cpu_count() or 1
-
-
 def _initialize(directory, initializer, initargs):
     activate(directory)
     if initializer is not None:
