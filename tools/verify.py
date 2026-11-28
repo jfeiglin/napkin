@@ -15,8 +15,13 @@ them, each stop through bytes, as another process would. A checkpoint holds the 
 code (`Checkpoint.engine`), which every edit of the engine changes: the capture checks that the hash is
 the one of the code that made it, and keeps the checkpoint with that field blanked.
 
+A capture also holds **the readings** of the record and of the resumed record: what `read` gives of each
+value that the record lists (`commands.run.held`), at up to 64 of its check times and 65 even times. A
+change of what a record stores (not of the values it gives) must keep them.
+
 **The exact comparison** (`--exact`) wants the same bytes: each record, each checkpoint, each resumed
-record. On a difference it shows the first history, trace entry or field that differs.
+record, and the same readings. On a difference it shows the first history, trace entry or field that
+differs.
 
 **The numerical comparison** (the default) checks what a change within tolerance must keep:
 
@@ -27,7 +32,9 @@ record. On a difference it shows the first history, trace entry or field that di
   absolute tolerance for the value (`ATOL_FACTOR` times its comparison scale in the record, or one unit),
   which a value that is only roundoff around zero needs. A time in the window of a jump that moved (the
   two times of the jump, padded by `crossing`) is not compared: the decision check already says where
-  the jump went.
+  the jump went. A history that only the new record holds is a difference; one that only the base
+  holds is a note, and the readings decide;
+- readings: the same values read at the same times, each number within the same rule.
 """
 
 from __future__ import annotations
@@ -273,6 +280,32 @@ def _blanked(raw, engine):
     return head.decode() + '\n' + json.dumps(data, separators=(',', ':'))
 
 
+def _reading(value):
+    """A value that `read` gives, as JSON: a number, a yes/no, a text, or an unavailable value."""
+    if isinstance(value, bool | str) or value is None:
+        return value
+    if isinstance(value, int | float):
+        return float(value)
+    reason = getattr(value, 'reason', None)
+    return {'unavailable': reason} if reason is not None else repr(value)
+
+
+def _readings(model, record):
+    """What `read` gives of every value that the record lists (`held`) at up to 64 of its check times
+    and 65 even times: what a change of what a record stores must keep."""
+    from napkin.commands.run import held
+    from napkin.engine import read
+
+    end = float(record.end)
+    checks = [float(t) for t in (record.manifest.check_times or ()) if float(t) <= end]
+    if len(checks) > 64:
+        checks = [checks[round(k * (len(checks) - 1) / 63)] for k in range(64)]
+    times = sorted({*checks, *(end * k / 64 for k in range(65))})
+    paths = list(held(record, model.program))
+    rows = read(record, model.program, paths, times)
+    return {'paths': paths, 'times': times, 'values': [[_reading(v) for v in row.values] for row in rows]}
+
+
 def capture_one(case):
     from napkin.engine import run
     from napkin.engine.timeline.checkpoints import _engine_version
@@ -290,6 +323,7 @@ def capture_one(case):
         record = run(model.program, configuration)
         data['seconds'] = time.perf_counter() - began
         data['record'] = encode(record)
+        data['readings'] = _readings(model, record)
         if case.breakpoints:
             engine = _engine_version()
             session = Session(model.program, configuration, [Breakpoint(at) for at in case.breakpoints])
@@ -300,6 +334,7 @@ def capture_one(case):
                 session = Session.restored(model.program, loads(raw))
                 checkpoint = session.advance()
             data['resumed'] = encode(session.record)
+            data['resumed_readings'] = _readings(model, session.record)
     except Exception as problem:  # a case that fails is a result too
         data['error'] = f'{type(problem).__name__}: {problem}'
     data.setdefault('seconds', time.perf_counter() - start)
@@ -459,9 +494,14 @@ def numerical(base, other, crossing=1e-8):
         notes.append(f'near-ties: {len(ties[0])}, now {len(ties[1])}')
     histories = [_histories(r) for r in (base, other)]
     scales = dict(map(tuple, base['manifest'].get('comparison_scales', ())))
-    if histories[0].keys() != histories[1].keys():
-        only = sorted(histories[0].keys() ^ histories[1].keys())
-        stops.append(f'the histories differ in names: {only[:3]}')
+    new = sorted(histories[1].keys() - histories[0].keys())
+    if new:
+        stops.append(f'histories that only the new record holds: {new[:3]}')
+    gone = sorted(histories[0].keys() - histories[1].keys())
+    if gone:
+        notes.append(
+            f'{len(gone)} histories that the new record does not hold (its readings decide): {gone[:3]}'
+        )
     skipped = 0
     for name in sorted(histories[0].keys() & histories[1].keys()):
         p, q = histories[0][name], histories[1][name]
@@ -489,6 +529,37 @@ def numerical(base, other, crossing=1e-8):
                 break
     if skipped:
         notes.append(f'{skipped} times in the windows of moved jumps')
+    return stops, notes
+
+
+def readings(base, other, scales, exact=False):
+    """The differences of two captures' readings (`_readings`), and the largest difference of a
+    number, as notes. A value only in one side, or other times, is a difference."""
+    stops, notes = [], []
+    if base['paths'] != other['paths']:
+        gone = [p for p in base['paths'] if p not in other['paths']]
+        new = [p for p in other['paths'] if p not in base['paths']]
+        return [f'the values read differ: {len(gone)} gone {gone[:3]}, {len(new)} new {new[:3]}'], notes
+    if base['times'] != other['times']:
+        return [f'the times read differ: {len(base["times"])}, now {len(other["times"])}'], notes
+    worst = (0.0, None)
+    for path, xs, ys in zip(base['paths'], base['values'], other['values'], strict=True):
+        numbers = [abs(v) for v in xs if isinstance(v, float) and v == v]
+        scale = max(numbers, default=0.0)
+        floor = ATOL_FACTOR * scales.get(path, 1.0)
+        for t, a, b in zip(base['times'], xs, ys, strict=True):
+            if isinstance(a, float) and isinstance(b, float) and not exact:
+                difference = abs(a - b) if a == a and b == b else (0.0 if a != a and b != b else float('inf'))
+                if difference > worst[0]:
+                    worst = (difference, f'{path} at {t} h')
+                if difference > max(RELATIVE * max(scale, abs(a), abs(b)), floor):
+                    stops.append(f'{path} at {t} h: {a!r}, now {b!r}')
+                    break
+            elif a != b and not (isinstance(a, float) and isinstance(b, float) and a != a and b != b):
+                stops.append(f'{path} at {t} h: {a!r}, now {b!r}')
+                break
+    if worst[0]:
+        notes.append(f'readings differ by up to {worst[0]:.3g} ({worst[1]})')
     return stops, notes
 
 
@@ -544,6 +615,18 @@ def compare_one(base, other, exact):
         if label.startswith('checkpoint'):
             x, y = x['record'], y['record']
         found, said = numerical(x, y)
+        stops += [f'{label}: {s}' for s in found]
+        notes += [f'{label}: {s}' for s in said]
+    for label in ('readings', 'resumed_readings'):
+        a, b = base.get(label), other.get(label)
+        if a is None and b is None:
+            continue
+        if a is None or b is None:
+            notes.append(f'{label}: only one side has them')
+            continue
+        record = json.loads(base['record' if label == 'readings' else 'resumed'])
+        scales = dict(map(tuple, record['manifest'].get('comparison_scales', ())))
+        found, said = readings(a, b, scales, exact)
         stops += [f'{label}: {s}' for s in found]
         notes += [f'{label}: {s}' for s in said]
     return stops, notes
