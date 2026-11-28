@@ -175,6 +175,11 @@ class Way:
         """The end of the transfers that this way has booked, or None for a way that books none."""
         return None
 
+    def breaks(self, start, end):
+        """The times strictly between start and end at which the form of the next segment changes (the
+        ends of its solver's steps); none for a way whose values hold or follow one form."""
+        return []
+
     def commit_through(self, t):
         """Book the transfers of the pending step through t, once: the booked position moves only
         forward."""

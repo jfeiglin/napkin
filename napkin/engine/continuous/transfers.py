@@ -111,11 +111,19 @@ def _gauss_rule():
     return [((1 + rational(x)) / 2, rational(w) / denominator) for x, w in zip(points, weights)]
 
 
-def certified_amount(rate, a, b, label):
+def certified_amount(rate, a, b, label, points=()):
     """Measure a curved rate on QUADPACK's accepted subintervals, accumulating all weights and
     durations before rounding. Neither the numerical error estimate nor the number of intervals
-    increases the physical allowance."""
-    answer = quad(rate, a, b, epsabs=0, epsrel=1e-13, full_output=True)
+    increases the physical allowance. `points` are the times inside (a, b) where the rate has a
+    corner: the ends of the steps of a solver, whose dense output is a polynomial between them
+    (`Way.breaks`). The rate is measured on each part, so a corner costs no subdivisions."""
+    inner = sorted({float(at) for at in points if a < at < b})
+    if inner:
+        answer = quad(
+            rate, a, b, epsabs=0, epsrel=1e-13, full_output=True, points=inner, limit=50 + 2 * len(inner)
+        )
+    else:
+        answer = quad(rate, a, b, epsabs=0, epsrel=1e-13, full_output=True)
     if len(answer) > 3:
         raise SimulationError(f'{label}: {answer[3]}')
     parts = answer[2]

@@ -1275,7 +1275,11 @@ class DeclaredWay(Way):
         if primitive is None:
             try:
                 limit = certified_amount(
-                    bound, start, end, f'{key[1]}: cannot certify the integrated hard relation'
+                    bound,
+                    start,
+                    end,
+                    f'{key[1]}: cannot certify the integrated hard relation',
+                    self.breaks(start, end),
                 )
             except _ChangingRow:
                 return False

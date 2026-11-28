@@ -39,9 +39,9 @@ def test_a_limit_integrated_over_a_segment_keeps_the_branch_that_the_segment_ran
     for module in (stocks, declared):
         real = module.certified_amount
 
-        def seen(rate, a, b, label, real=real):
+        def seen(rate, a, b, label, points=(), real=real):
             windows.append((case, a, b, sorted({float(rate(at)) for at in np.linspace(a, b, 17)})))
-            return real(rate, a, b, label)
+            return real(rate, a, b, label, points)
 
         monkeypatch.setattr(module, 'certified_amount', seen)
     checked = stocks.Stocks._over_capacity

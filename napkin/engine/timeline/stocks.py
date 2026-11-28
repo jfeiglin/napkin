@@ -612,6 +612,7 @@ class Stocks:
                     since,
                     t,
                     f'{capacity}: cannot certify the accepted capacity',
+                    way.breaks(since, t),
                 )
             if since == way.amounts.start:
                 carried = sum(way.raw_transferred(n, t) for n in names)
