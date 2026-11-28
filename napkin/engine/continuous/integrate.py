@@ -858,9 +858,14 @@ def branch_sides(surfaces, side, comparisons):
 # A cheap estimate settles a curved comparison only when both of its predictions clear the band by
 # this many times their difference, plus the solver's embedded error (`CurvedMotion.change`).
 CHEAP_SAFETY = 4.0
-# The refined trial is tried first with at most this many steps; nearly all take one. Only a trial that
-# needs more uses the cheap estimates (`CurvedMotion`).
-REFINED_STEPS = 4
+# The refined trial is tried first with at most this many rate evaluations: four DOP853 steps of 12 and
+# the first rate. Nearly all take one step. A rejected step counts too, so a trial that needs more uses
+# the cheap estimates (`CurvedMotion`).
+REFINED_EVALUATIONS = 49
+
+
+class _Exceeded(Exception):
+    """A refined trial needs more rate evaluations than its limit."""
 
 
 def _increments(t, y, h, rates, steps):
@@ -888,11 +893,12 @@ def _increments(t, y, h, rates, steps):
 
 class CurvedMotion:
     """Displacements along one short outgoing trial, shared by every curved comparison at a contact.
-    The refined trial (DOP853 at the comparison factor) is tried first, for at most REFINED_STEPS steps;
-    nearly all take one, and then every comparison reads it. A trial that needs more steps can take
-    thousands: then a comparison takes the cheap estimates (one DOP853 step, and two half steps) when
-    they settle it by a clear margin, and the whole refined trial otherwise, made at most once
-    (`change`)."""
+    The refined trial (DOP853 at the comparison factor) is tried first, with at most REFINED_EVALUATIONS
+    rate evaluations; nearly all take one step, and then every comparison reads it. A trial that needs
+    more can take thousands (a stock that starts to move from rest has an increment far below any
+    tolerance that matters): then a comparison takes the cheap estimates (one DOP853 step, and two half
+    steps) when they settle it by a clear margin, and the whole refined trial otherwise, made at most
+    once (`change`)."""
 
     def __init__(self, t, y, h, drift, rates, side_at, place, factor):
         self.t, self.y, self.h, self.rates, self.side_at, self.place = t, y, h, rates, side_at, place
@@ -904,7 +910,7 @@ class CurvedMotion:
             self.refined = self._reader(displacement)  # a constant field: the displacement is exact
             return
         self.middle, self.displacement = middle, displacement
-        found = self._trial(REFINED_STEPS)
+        found = self._trial(REFINED_EVALUATIONS)
         if found is not None:
             self.refined = self._reader(found)
         else:
@@ -924,26 +930,35 @@ class CurvedMotion:
 
         return motion
 
-    def _trial(self, steps=None):
-        """The increments at the end of the refined trial, or None when it needs more than `steps`."""
+    def _trial(self, limit=None):
+        """The increments at the end of the refined trial, or None when it needs more than `limit` rate
+        evaluations, its rejected steps included."""
         scale = np.maximum(abs(self.middle), abs(self.displacement))
-        solver = DOP853(
-            lambda s, increment: self.h * self.rates(self.t + s * self.h, self.y + increment),
-            0.0,
-            np.zeros_like(self.y),
-            1.0,
-            first_step=1,
-            rtol=self.factor,
-            atol=np.maximum(np.finfo(float).tiny, self.factor * scale),
-        )
-        taken = 0
-        while solver.status == 'running':
-            if steps is not None and taken == steps:
-                return None
-            message = solver.step()
-            taken += 1
-            if solver.status == 'failed':
-                raise SimulationError(f'cannot resolve the departing switch at {self.t:g} h: {message}')
+        used = 0
+
+        def increments(s, increment):
+            nonlocal used
+            used += 1
+            if limit is not None and used > limit:
+                raise _Exceeded
+            return self.h * self.rates(self.t + s * self.h, self.y + increment)
+
+        try:
+            solver = DOP853(
+                increments,
+                0.0,
+                np.zeros_like(self.y),
+                1.0,
+                first_step=1,
+                rtol=self.factor,
+                atol=np.maximum(np.finfo(float).tiny, self.factor * scale),
+            )
+            while solver.status == 'running':
+                message = solver.step()
+                if solver.status == 'failed':
+                    raise SimulationError(f'cannot resolve the departing switch at {self.t:g} h: {message}')
+        except _Exceeded:
+            return None
         return solver.y
 
     def _refined(self):
