@@ -484,8 +484,6 @@ def roots_of_each_kind(busy=False):
 
     i = s.index
     roots = [
-        Root('guard', 1, (i['s.a'], read("s.b + q(1, 'person')"), 0.0)),
-        Root('guard', -1, (i['s.b'], read("q(2, 'person') if s.busy else s.a / 2"), 0.5)),
         release_root(component.state, i['s.a'], 'min'),
         release_root(component.state, i['s.b'], 'max'),
         Root('bound', -1, (i['s.a'], s.lower[i['s.a']], 0.0)),
@@ -502,7 +500,7 @@ def roots_of_each_kind(busy=False):
 def test_each_root_has_the_same_value_together_as_alone(busy):
     s, environment, base, roots = roots_of_each_kind(busy)
     together = Roots(s, environment, roots)
-    assert together.program  # the guards and the surfaces come from one generated program
+    assert together.program  # the surfaces come from one generated program
     i, atol = s.index, s.atol
     rng = np.random.default_rng(7)
     for _ in range(200):
@@ -540,7 +538,7 @@ def test_a_held_comparison_leaves_at_the_first_value_outside_its_closed_band(dir
 
 def test_a_root_that_cannot_be_evaluated_fails_as_it_fails_alone():
     s, environment, state, roots = roots_of_each_kind()
-    failing = Root('guard', 1, (s.index['s.a'], read("ln(s.b - q(4, 'person')) * q(1, 'person')"), 0.0))
+    failing = Root('surface', 0, (read("ln(s.b - q(4, 'person')) * q(1, 'person')"), read("q(0, 'person')")))
     together = Roots(s, environment, [*roots, failing])
     # b is 3 people at the start, so the logarithm has no value.
     with pytest.raises(ExpressionError) as alone:
@@ -550,7 +548,7 @@ def test_a_root_that_cannot_be_evaluated_fails_as_it_fails_alone():
     assert str(caught.value) == str(alone.value)
 
 
-def interior_stock_step(direction=-1, *, starts_on_face=False, guard=None, band_exit=None, check=None):
+def interior_stock_step(direction=-1, *, starts_on_face=False, band_exit=None, check=None):
     """One full Radau step for (t - 1/8)(t - 3/16), optionally multiplied by t.
     Mirroring the polynomial at 10 gives the same contacts with an upper bound."""
     system, environment, initial, _ = roots_of_each_kind()
@@ -561,8 +559,6 @@ def interior_stock_step(direction=-1, *, starts_on_face=False, guard=None, band_
     initial[stock] = bound if starts_on_face else bound - direction * a * b
     initial[clock] = 0
     watched = [Root('bound', direction, (stock, bound, 0), (stock, bound))]
-    if guard is not None:
-        watched.append(Root('guard', 1, (clock, read(f"q({guard}, 'person')"), 0)))
 
     def rates(t, _):
         derivative = 3 * t * t - 2 * (a + b) * t + a * b if starts_on_face else 2 * t - (a + b)
@@ -590,13 +586,6 @@ def test_interior_stock_step_locates_the_first_contact(direction, check, starts_
     result = interior_stock_step(direction, starts_on_face=starts_on_face, check=check)
     assert result.t.tolist() == pytest.approx([0, 1 / 8], abs=1e-12)
     assert result.t_events[0].tolist() == pytest.approx([1 / 8], abs=1e-12)
-
-
-@pytest.mark.parametrize('guard, winner', [(1 / 16, 1), (7 / 8, 0)])
-def test_interior_stock_step_orders_guards_and_bound_contacts(guard, winner):
-    result = interior_stock_step(guard=guard)
-    assert result.t[-1] == pytest.approx(min(guard, 1 / 8), abs=1e-12)
-    assert result.t_events[winner].tolist() == pytest.approx([result.t[-1]], abs=1e-12)
 
 
 @pytest.mark.parametrize('band_exit', [1 / 16, 7 / 8])

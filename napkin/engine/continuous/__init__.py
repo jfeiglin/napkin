@@ -3,7 +3,7 @@
 - `system`: the numerical settings of a run, the context that the continuous engine reads of it
   (formulas, diagnostics), and the state that changes as it proceeds;
 - `fields`: the allocated vector field and its Jacobian pattern;
-- `bounds`: state checks, balanced roundoff, active bounds and stock faces;
+- `bounds`: the checks of a state against its bounds, and the bounds that it rests on;
 - `kernels`: the segment classifier and the exact affine and compartment solutions;
 - `integrate`: roots and the numerical segment;
 - `segment`: the step between two moments, which chooses among them;

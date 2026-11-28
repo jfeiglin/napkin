@@ -176,28 +176,18 @@ The continuous engine evaluates the formulas of a component with one generated p
 (`napkin/expressions.py` `compile_program`). Where that program fails, the engine evaluates each
 formula where a rate reads it. So a formula on a side that a rate does not take fails nothing.
 
-After a numerical segment, the engine samples the dense solution at each step cap from the start of
-the segment (`integrate.hidden_excursion`). A sample can cross a watched threshold where no root
-ended the segment. Then the value crossed the threshold and came back inside one step, and the run
-stops. A shorter `resolution` makes the samples closer.
-
 At bounds, `Held.bound_allocation` and `napkin/engine/allocation.py` cut a flow to what the stock
 can pass. A flow out of an empty stock gets what comes in, and a flow into a full stock is cut. Where local
 sharing would let a flow carry more than its request, the run stops and names the stock.
 
-Four parts of Component remove roundoff at a bound. `tests/engine/test_roundoff_properties.py` tries
-to break them with many seeded cases:
+Two parts of the allocation of Component work with roundoff at a bound.
+`tests/engine/test_roundoff_properties.py` tries to break them with many seeded cases:
 
 - **A residual goes to a leg** (`Allocation.balance`). When what comes into a stock on a bound equals
   what goes out but for roundoff, the residual is no rate. The engine moves it to a material leg, so
   the total does not change and the stock stays on its bound.
 - **A short path of the closed form** (`Allocation.served_in_full`). It gives the same fractions from
-  the same doubles as the closed form, and it answers yes only when every unit is served in full.
-- **A face that runs out within one ulp of the time** (`napkin/engine/continuous/bounds.py` `rounded_faces`). Before
-  the numerical stage, the engine puts such a stock on its lower bound, with its balancing leg.
-- **A face that departs** (`napkin/engine/continuous/bounds.py` `depart_faces`). A stock on its zero face with a
-  positive rate departs. The engine calculates the field again one ulp above zero, with the bound
-  released. When that field does not point up, the run stops: the face would chatter.
+  the same doubles as the closed form. It answers yes only when every flow is served in full.
 
 ## Sparse
 

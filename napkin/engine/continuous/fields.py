@@ -23,8 +23,8 @@ def finite(value, where, diagnostics):
 
 
 class Field:
-    """The rate of every quantity at one time and state. Requested flow rates are cut to their
-    group capacities and coupled fractions, then allocated where an active bound holds a stock."""
+    """The rate of every quantity at one time and state. The rates that the flows ask are
+    allocated where an active bound holds a stock."""
 
     def __init__(self, system, run, context):
         self.system = system
@@ -41,8 +41,7 @@ class Field:
         # The faces change only between segments; their arrays serve every evaluation of a segment.
         self._faces = {}
         self._value_programs = {}  # `values_program`, by its sources
-        # What each flow delivers of what it asks: the capacities, the coupled fractions and the
-        # active bounds (`engine/allocation.py`).
+        # What each flow delivers of what it asks at the active bounds (`engine/allocation.py`).
         self.allocation = Allocation(system)
 
     def choose(self, signs):
@@ -80,15 +79,12 @@ class Field:
         return lambda node: float(evaluate(self.expression(node), env, self.system.units))
 
     def compiled(self, at, state):
-        """Every computed value, rate, flow rate and group capacity from one generated program of the
-        run: the inputs are literals in it, and it reads the time, the store and the state directly."""
+        """The rate that each flow asks, from one generated program of the run that computes the
+        formulas that the rates read: the inputs are literals in it, and it reads the time, the store
+        and the state directly."""
         s = self.system
         if self._program is None:
-            outputs = (
-                [s.resolved.rates[name].expr for name in s.derivative_ids]
-                + [f.rate for f in s.flows.values()]
-                + [g.capacity for g in s.groups.values()]
-            )
+            outputs = [f.rate for f in s.flows.values()]
             order = [(name, self.expression(node)) for name, node in self._formulas_for(outputs)]
             outputs = [self.expression(node) for node in outputs]
 
@@ -121,8 +117,7 @@ class Field:
             return None  # the interpreted path reports the failing expression
         if not np.all(np.isfinite(out)):
             return None
-        nd, nf = len(s.derivative_ids), len(s.flows)
-        return out[:nd], out[nd : nd + nf].copy(), out[nd + nf :]
+        return out
 
     def _formulas_for(self, sources):
         """The formulas that `sources` read, directly or through other formulas, in their order."""
@@ -171,7 +166,7 @@ class Field:
 
     def rates(self, at, state, *, trial=False, allocation=False):
         s, run = self.system, self.run
-        lower, index, flows, groups = s.lower, s.index, s.flows, s.groups
+        lower, flows = s.lower, s.flows
         diagnostics = self.context.diagnostics
         run.evaluations += 1
         if run.evaluations > s.cfg.max_evaluations:
@@ -180,9 +175,6 @@ class Field:
         # domain. Extend the vector field using boundary values for those trial
         # stages only; stored/accepted states are never clipped and are checked.
         trial_state = s.faces.trial(state)
-        # Event-only coordinates remain constant throughout a continuous
-        # segment. Jacobian probes obey the same discrete mode as solver stages.
-        trial_state[s.discrete_rows] = run.y[s.discrete_rows]
         # The faces and bounds hold through the evaluation; their keys are read once.
         zero_key = frozenset(run.zero_faces)
         zero_faces, right_faces, right_floor = self._face_arrays((zero_key, frozenset(run.right_faces)))
@@ -196,36 +188,20 @@ class Field:
                 trial_state[i] = number
         if not self.branches and run.clock is not None and run.clock[0] <= at <= run.clock[1]:
             at = run.clock[2]
+        # The rates of the states that are no flow: a component has none.
         base = np.zeros(len(run.y))
-        capacities = self.compiled(at, trial_state)
-        if capacities is not None:
-            derivative_values, requested, capacities = capacities
-            base[s.derivative_rows] += derivative_values
-        else:
+        requested = self.compiled(at, trial_state)
+        if requested is None:
             # The one-expression path names the failing expression. A failure here is a numerical
             # failure of the run, never a root-location failure to retry with smaller steps.
             try:
                 env = self.branch_environment(at, trial_state)
-                for name, derivative in s.resolved.rates.items():
-                    base[index[name]] += finite(
-                        evaluate(self.expression(derivative.expr), env, s.units),
-                        f'derivative {name}',
-                        diagnostics,
-                    )
                 requested = np.array(
                     [
                         finite(evaluate(self.expression(f.rate), env, s.units), f'flow {name}', diagnostics)
                         for name, f in flows.items()
                     ]
                 )
-                capacities = [
-                    finite(
-                        evaluate(self.expression(g.capacity), env, s.units),
-                        f'allocation capacity {gid}',
-                        diagnostics,
-                    )
-                    for gid, g in groups.items()
-                ]
             except ExpressionError as exc:
                 raise SimulationError(f'Rate evaluation failed at {at:g} h: {exc}', diagnostics) from exc
         # A solver stage beyond a max(0, x) switch can see a negative smooth continuation.
@@ -245,20 +221,11 @@ class Field:
                     requested[j] = 0.0
             if bad:
                 raise SimulationError(f'Negative flow rates: {bad}', diagnostics)
-        for j, (gid, capacity) in enumerate(zip(groups, capacities)):
-            if capacity < 0:
-                if (
-                    not self.branches
-                    or evaluate(groups[gid].capacity, self.environment(at, trial_state), s.units) < 0
-                ):
-                    raise SimulationError(f'Negative capacity for {gid}')
-                capacities[j] = 0.0
-        # The rates of the states, and the rates that the flows deliver, after capacities, couplings
-        # and bounds.
+        # The rates of the states, and the rates that the flows deliver, after the bounds.
         if self.paired_requests is not None and run.active_bounds:
             self.paired_requests(at, trial_state, requested, run.active_bounds)
         derivative, self.delivered = self.allocation.allocated(
-            state, base, requested, capacities, run.active_bounds, run.zero_faces, bound_key
+            state, base, requested, run.active_bounds, run.zero_faces, bound_key
         )
         if run.active_bounds:
             held = np.zeros(len(state), dtype=bool)
@@ -286,7 +253,7 @@ class Field:
         return derivative
 
     def jacobian_pattern(self):
-        """Structural Jacobian sparsity, widened across every allocation-coupled flow."""
+        """Structural Jacobian sparsity, widened across the flows that share a stock."""
         if self._pattern is not None:
             return self._pattern
         s = self.system
@@ -299,28 +266,20 @@ class Field:
         def rows_of(flow):
             return [index[x] for x in (flow.source, flow.target) if x]
 
-        for name, derivative in s.resolved.rates.items():
-            for j in dependency(derivative.expr):
-                matrix[index[name], j] = True
         linked = {}
         flow_rows, flow_dependencies = {}, {}
         for name, flow in flows.items():
-            key = flow.allocation
-            deps = dependency(flow.rate) + (dependency(s.groups[key].capacity) if key in s.groups else [])
+            deps = dependency(flow.rate)
             deps += [index[flow.source]] if flow.source else []
             flow_rows[name], flow_dependencies[name] = rows_of(flow), deps
             for r in rows_of(flow):
                 for j in deps:
                     matrix[r, j] = True
-            if key:
-                linked.setdefault(('allocation', key), set()).add(name)
             for endpoint in (flow.source, flow.target):
                 if endpoint:
-                    linked.setdefault(('stock', endpoint), set()).add(name)
-        for key, coupling in s.couplings.items():
-            linked[('coupling', key)] = set(coupling.flows)
-        # Shared stocks, allocation groups and coupled material legs form one
-        # dependency component. A restriction propagates through all three.
+                    linked.setdefault(endpoint, set()).add(name)
+        # The flows that share a stock form one dependency component: a restriction at the stock
+        # propagates through them all.
         components = []
         for members in linked.values():
             merged = set(members)
@@ -337,12 +296,5 @@ class Field:
             for r in rows:
                 for j in deps:
                     matrix[r, j] = True
-        # States set only by events (flags, levels) are not part of the continuous system:
-        # no Jacobian column, so implicit stages keep them exactly at their current value.
-        # Perturbing a flag that gates a rate would otherwise switch that rate on inside a
-        # Newton iteration and accrue flow before its event.
-        for j, name in enumerate(s.state_ids):
-            if name not in s.evolving:
-                matrix[:, j] = False
         self._pattern = matrix
         return matrix

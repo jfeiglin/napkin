@@ -33,7 +33,7 @@ from ...expressions import compile_program, evaluate
 
 def step_cap(numerics):
     """The step cap of a numerical segment, in hours: the interval at which the engine reads the
-    roots, the field and the hidden excursions of the segment (`numerics.max_step`)."""
+    roots and the field of the segment (`numerics.max_step`)."""
     cap = float(numerics.max_step)
     if not math.isfinite(cap) or cap <= 0:
         raise ValueError('the step cap must be a finite and positive time')
@@ -148,8 +148,9 @@ class Formulas(Mapping):
 @dataclass
 class Run:
     """What changes as a run proceeds: the time, the state and the discrete store, the bounds the
-    state rests on, the stock faces of the current segment, the sides of the switches at which it
-    starts (`integrate.starting_sides`) and the level rules it watches."""
+    state rests on, the stock faces of the current segment and the sides of the switches at which it
+    starts (`integrate.starting_sides`). No step puts a stock on its zero face, so `zero_faces`
+    stays empty; a checkpoint keeps it (`timeline/saved.py`)."""
 
     time: float
     y: np.ndarray
@@ -165,5 +166,4 @@ class Run:
     contact_clocks: dict = field(default_factory=dict)
     switches: tuple = ()
     clock: tuple | None = None
-    guards: dict = field(default_factory=dict)  # the segment's armed level rules, by rule
     evaluations: int = 0

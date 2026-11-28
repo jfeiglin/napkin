@@ -1,6 +1,4 @@
-"""Sharing at an endpoint under the rules of local sharing (`engine/timeline/network.py`), and the
-coupled transactions of the continuous engine (`engine/allocation.Allocation.ration`), where a flow
-that asks nothing moves nothing and does not bound the fraction of the others (S3).
+"""Sharing at an endpoint under the rules of local sharing (`engine/timeline/network.py`).
 
 An endpoint with a capacity shares it among its flows by its allocation: `proportional()` gives equal
 served fractions within the flows' own capacities (water-filling, the exact max-min of one sum row
@@ -15,12 +13,10 @@ first. The expected values are worked by hand or with exact fractions.
 import math
 import random
 from fractions import Fraction
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from napkin.engine.allocation import Allocation
 from napkin.engine.timeline.network import IN, OUT, Asked, Instant, Network, water
 
 INF = math.inf
@@ -129,112 +125,3 @@ def test_a_request_is_soft_where_another_claim_needs_more():
     ends = {(IN, 0): (6, INF)}
     found = shared([(-1, 0), (-1, 0)], ['clinic'], [(0, 4), (0, None)], ends, {(IN, 0): ((0,), (1,))})
     assert found == pytest.approx([4, 2])
-
-
-# ---- coupled transactions (flows with legs, S3) ------------------------------------------------------
-
-
-def system(groups, count, coupled=()):
-    """What the rationing reads of a system: `groups` is [(policy, the flows in their order)]."""
-    named = {
-        f'g{k}': SimpleNamespace(policy=policy, order=[f'f{j}' for j in flows])
-        for k, (policy, flows) in enumerate(groups)
-    }
-    return SimpleNamespace(
-        groups=named,
-        group_indices={f'g{k}': sorted(flows) for k, (_, flows) in enumerate(groups)},
-        flow_index={f'f{j}': j for j in range(count)},
-        coupling_members=[list(members) for members in coupled],
-    )
-
-
-def test_a_coupled_transaction_moves_by_the_least_fraction_of_its_flows():
-    """Flows 0 and 1 are one transaction. A priority group gives flow 0 half of what it asked, so
-    flow 1 moves by half too; flow 2 is outside the transaction and keeps its rate."""
-    plan = system([('priority', [0])], 3, coupled=[(0, 1)])
-    got, rationing = Allocation(plan).ration(np.array([4.0, 6.0, 5.0]), np.array([4.0, 6.0, 5.0]), [2.0])
-    assert got.tolist() == [2.0, 3.0, 5.0] and rationing == [0]
-    # A transaction that asks nothing moves nothing. A flow of a transaction that asks nothing moves
-    # nothing at any fraction (spec, "Shared resources and competing invocations"): the others move
-    # by their own least fraction, whole when nothing cuts them.
-    got, _ = Allocation(plan).ration(np.array([0.0, 0.0, 5.0]), np.array([0.0, 0.0, 5.0]), [2.0])
-    assert got.tolist() == [0.0, 0.0, 5.0]
-    got, _ = Allocation(plan).ration(np.array([4.0, 0.0, 5.0]), np.array([4.0, 0.0, 5.0]), [9.0])
-    assert got.tolist() == [4.0, 0.0, 5.0]
-    plan = system([('priority', [1])], 3, coupled=[(0, 1)])
-    got, _ = Allocation(plan).ration(np.array([0.0, 6.0, 5.0]), np.array([0.0, 6.0, 5.0]), [3.0])
-    assert got.tolist() == [0.0, 3.0, 5.0]
-
-
-def by_definition(groups, coupled, rates, asked, capacities):
-    """The rationing as its definition states it, with the arithmetic of the doubles in the order
-    of the flows: each group that binds by its policy, then every coupled transaction that asks,
-    each by the least fraction of its flows. Nothing is left out for a transaction whose flows
-    kept their rates."""
-    rates, asked = list(rates), list(asked)
-    for (policy, flows), capacity in zip(groups, capacities):
-        total = 0
-        for j in sorted(flows):
-            total += rates[j]
-        if total <= capacity:
-            continue
-        assert policy == 'priority'
-        left = capacity
-        for j in flows:
-            rates[j] = min(rates[j], left)
-            left -= rates[j]
-    for members in coupled:
-        if any(asked[j] > 0 for j in members):
-            fraction = min(rates[j] / asked[j] for j in members if asked[j] > 0)
-            for j in members:
-                if asked[j] > 0:
-                    rates[j] = asked[j] * fraction
-    return rates
-
-
-@pytest.mark.parametrize('seed', range(12))
-def test_each_coupled_transaction_has_the_rates_of_the_definition_bit_for_bit(seed):
-    """Ten flows, two priority groups and three coupled transactions. A transaction can have a flow
-    that a group cuts, a flow that a bound holds below what it asked, both, or neither. The result
-    is that of the definition, which works every transaction out, in each bit. The cases have
-    transactions of each kind: some change their rates, and some keep them."""
-    rng = random.Random(seed)
-    groups = [('priority', [0, 1, 2]), ('priority', [5, 3])]
-    coupled = [(0, 6), (3, 7, 8), (4, 9)]
-    plan = Allocation(system(groups, 10, coupled=coupled))
-    kinds = set()
-    for _ in range(40):
-        asked = [rng.choice([0.5, 1.25, 3.0, 7.75]) * rng.random() + 0.1 for _ in range(10)]
-        for members in coupled:
-            if rng.random() < 0.15:
-                for j in members:
-                    asked[j] = 0.0  # this transaction asks nothing
-        rates = list(asked)
-        for j in rng.sample(range(10), rng.choice([0, 0, 1, 2])):
-            rates[j] = asked[j] * rng.random()  # a bound holds this flow
-        capacities = [rng.choice([0.2, 2.0, 50.0]), rng.choice([0.3, 50.0])]
-        got, _ = plan.ration(np.array(rates), np.array(asked), capacities)
-        expected = by_definition(groups, coupled, rates, asked, capacities)
-        assert got.tolist() == expected
-        for members in coupled:
-            kinds.add(all(expected[j] == asked[j] for j in members))
-    assert kinds == {True, False}
-
-
-def test_the_flows_of_a_transaction_that_ask_are_kept_for_each_pattern_of_signs():
-    """Which flows of a transaction ask anything is kept for each pattern of the signs of the
-    requests. A transaction that asks for a part of its flows moves the others by nothing, also
-    after a pattern where every flow asks, and with other numbers; a cut of its asking flow cuts
-    only what asks."""
-    plan = Allocation(system([('priority', [0])], 3, coupled=[(0, 1)]))
-    whole, part = np.array([4.0, 6.0, 5.0]), np.array([4.0, 0.0, 5.0])
-    for requests, capacity, expected in (
-        (whole, 9.0, [4.0, 6.0, 5.0]),
-        (part, 9.0, [4.0, 0.0, 5.0]),
-        (2 * whole, 4.0, [4.0, 6.0, 10.0]),
-        (3 * part, 6.0, [6.0, 0.0, 15.0]),
-        (part, 2.0, [2.0, 0.0, 5.0]),
-        (whole, 9.0, [4.0, 6.0, 5.0]),
-    ):
-        got, _ = plan.ration(requests.copy(), requests.copy(), [capacity])
-        assert got.tolist() == expected

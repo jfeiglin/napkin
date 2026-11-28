@@ -81,19 +81,6 @@ class NetFlow:
     rate: object
     source: str | None
     target: str | None
-    allocation: str | None
-
-
-@dataclass(frozen=True)
-class NetGroup:
-    policy: str
-    order: tuple
-    capacity: object
-
-
-@dataclass(frozen=True)
-class NetCoupling:
-    flows: tuple
 
 
 @dataclass(frozen=True)
@@ -101,74 +88,12 @@ class NetQuantity:
     kind: str
 
 
-@dataclass(frozen=True)
-class NetRate:
-    expr: object
-
-
-@dataclass(frozen=True)
-class NetCheck:
-    expr: object
-    path: object
-    message: object
-
-
-@dataclass(frozen=True)
-class NetSum:
-    total: object
-    parts: tuple
-    tolerance: object
-    path: object
-
-
-@dataclass(frozen=True)
-class NetParts:
-    """The parts that the continuous engine reads of a system beside its quantities and flows: the
-    explicit rates of quantities, the inputs, and the checks of the state and the sums that it
-    reads at each state that a solver accepts (`continuous/bounds.check_conditions`). A program has
-    no explicit rate, and this slice no check of the state, so a plan gives none of them."""
-
-    rates: dict
-    parameters: tuple
-    state_checks: dict
-    partitions: dict
-
-
-class Crossings:
-    """The watched crossings whose quantity is proved to move to one side only: (rule, instance)."""
-
-    def __init__(self, rules):
-        self.rules = frozenset(rules)
-
-    def __contains__(self, key):
-        return key[0] in self.rules
-
-
 class Network:
     """See the module. `kinds` gives each store the kind that the continuous engine reads: `stock`
     (a store with a lower bound of zero that flows draw on), `cumulative` (a store that flows only
     fill: it never falls) or `state`."""
 
-    def __init__(
-        self,
-        name,
-        names,
-        kinds,
-        lower,
-        upper,
-        flows,
-        rates,
-        groups,
-        couplings,
-        computed,
-        evolving,
-        parameters,
-        store_names,
-        proven,
-        monotone_crossings,
-        checks=None,
-        sums=None,
-    ):
+    def __init__(self, name, names, kinds, lower, upper, flows, computed, evolving, parameters, store_names):
         self.name = name
         self.state_ids = tuple(names)
         self.index = index = {name: i for i, name in enumerate(self.state_ids)}
@@ -178,12 +103,8 @@ class Network:
         self.flows = dict(flows)
         self.flow_ids = tuple(self.flows)
         self.flow_index = {key: j for j, key in enumerate(self.flow_ids)}
-        self.groups, self.couplings = dict(groups), dict(couplings)
         self.computed = dict(computed)
         self.evolving = set(evolving)
-        self.block = tuple(name for name in names if name in self.evolving)
-        self.discrete = [i for i, name in enumerate(names) if name not in self.evolving]
-        self.discrete_rows = np.array(self.discrete, dtype=int)
         self.flow_matrix = np.zeros((len(names), len(self.flows)))
         self.legs = {name: ([], [], []) for name in names}
         self.flows_of = {name: [] for name in names}
@@ -204,19 +125,8 @@ class Network:
                 if not source:
                     self.legs[target][2].append(j)
         self.abs_flow_matrix = np.abs(self.flow_matrix)
-        self.resolved = NetParts(dict(rates), tuple(parameters), dict(checks or {}), dict(sums or {}))
-        self.derivative_ids = list(rates)
-        self.derivative_rows = np.array([index[name] for name in self.derivative_ids], dtype=int)
-        self.proven_faces = tuple(name for name in names if name in proven)
-        self.proven_face_set = frozenset(self.proven_faces)
-        self.monotone_crossings = Crossings(monotone_crossings)
-        self.group_indices = {
-            gid: [j for j, flow in enumerate(self.flows.values()) if flow.allocation == gid]
-            for gid in self.groups
-        }
-        self.coupling_members = [
-            [self.flow_index[key] for key in coupling.flows] for coupling in self.couplings.values()
-        ]
+        # The inputs and the other values that do not move between moments, which `of` reads.
+        self.parameters = tuple(parameters)
         self.zero_floor_stocks = np.array(
             [self.lower[i] == 0 and kinds[name] == 'stock' for i, name in enumerate(names)], dtype=bool
         )
@@ -232,10 +142,10 @@ class Network:
         own.cfg, own.units, own.horizon = numerics, units, horizon
         own.max_step, own.solver_step = cap, solver_step
         own.atol, own.ledger_slack = np.array(atol, dtype=float), np.array(slack, dtype=float)
-        own.values = {name: values[name] for name in self.resolved.parameters}
+        own.values = {name: values[name] for name in self.parameters}
         hidden = set(self.state_ids) | self.store_names | set(self.computed) | {'t'}
         own.known = {name: value for name, value in own.values.items() if name not in hidden}
-        own.analysis, own.face_proofs = {}, {}
+        own.analysis = {}
         return own
 
     @property
@@ -324,8 +234,8 @@ class Held(Allocation):
         super().__init__(system)
         self.rigid = frozenset(rigid)
 
-    def bound_allocation(self, state, base, requested, unconstrained, bound_key):
-        found, faces = super().bound_allocation(state, base, requested, unconstrained, bound_key)
+    def bound_allocation(self, state, base, requested, bound_key):
+        found, faces = super().bound_allocation(state, base, requested, bound_key)
         if found is requested:
             return found, faces
         s = self.system
@@ -357,14 +267,8 @@ class Component:
         # the next segment then pays its evaluations (`next`).
         self.decided, self.decision_cost = False, 0
 
-    def guards(self, env):
-        """The level rules that a segment watches: none, in this slice."""
-        return []
-
     def next(self, horizon):
-        """The next segment, from the present time and state as far as the horizon at most. A store
-        that reaches its face within the roundoff of the time is settled there first: that gives a
-        segment of no length, whose last state has the face settled."""
+        """The next segment, from the present time and state as far as the horizon at most."""
         s, state, field = self.system, self.state, self.field
         if self.decided:
             # An observation settled this state: pay for what it evaluated, as settling here would.
@@ -376,13 +280,8 @@ class Component:
         else:
             self.settle()
         start = state.time
-        found = advance(s, state, field, self, self.context, horizon)
+        found = advance(s, state, field, self.context, horizon)
         first = state.y.copy()
-        if found.rounded:
-            last = first.copy()
-            check_bounds(s, last, at=start, targets=found.rounded)
-            reached = tuple(sorted(found.rounded.items()))
-            return Segment(start, start, None, first, last, reached=reached)
         solution, numerical = found.solution, found.numerical
         last = np.array(solution(found.end) if numerical is None else numerical.y[:, -1], dtype=float)
         if numerical is not None:
@@ -482,7 +381,7 @@ class ComponentWay(MovingTransfers, Way):
             else:
                 kinds[name] = 'state'
         flows = {
-            name: NetFlow(plan.flows[name].rate, plan.flows[name].source, plan.flows[name].sink, None)
+            name: NetFlow(plan.flows[name].rate, plan.flows[name].source, plan.flows[name].sink)
             for name in connected.flows
         }
         computed = {}
@@ -518,15 +417,10 @@ class ComponentWay(MovingTransfers, Way):
             [run.bounds[name][0] for name in stores],
             [run.bounds[name][1] for name in stores],
             flows,
-            {},
-            {},
-            {},
             computed,
             set(stores),
             parameters,
             stepped,
-            (),
-            (),
         )
         atol = [numerics.atol_factor * run.own_scale(name) for name in stores]
         slack = [

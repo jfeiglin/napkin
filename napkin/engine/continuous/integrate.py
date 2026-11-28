@@ -38,7 +38,7 @@ class Root(NamedTuple):
     changes in `direction` (1 up, -1 down, 0 either way) where the segment ends. `target` is the
     (quantity index, value) that the state reaches at the root, if any."""
 
-    kind: str  # 'guard', 'release', 'bound', 'repayment', 'surface' or 'band-exit'
+    kind: str  # 'release', 'bound', 'repayment', 'surface' or 'band-exit'
     direction: int
     data: tuple
     target: tuple | None = None
@@ -50,11 +50,6 @@ class Root(NamedTuple):
 def root_value(system, environment, root, at, state):
     """The value of one root at a time and state.
 
-    - guard (i, value, offset): the quantity of a crossing rule less its value, plus the offset. A
-      crossing of a quantity that only rises or only falls (`proven_monotone_crossings`) is watched half
-      a tolerance before its value, inside the band where the rule holds: such a quantity can approach
-      its value without reaching it (a stock that drains in proportion to itself), and the rule holds
-      from where it comes within its tolerance.
     - release (i, limit, sign): the distance from the bound that the quantity rests on, less twice
       its tolerance.
     - bound (i, limit, start): the physical distance to the bound. A free store that starts
@@ -65,9 +60,6 @@ def root_value(system, environment, root, at, state):
     """
     s = system
     kind, direction, data = root.kind, root.direction, root.data
-    if kind == 'guard':
-        i, value, offset = data
-        return state[i] - float(evaluate(value, environment(at, state), s.units)) + offset
     if kind == 'release':
         i, limit, sign = data
         return sign * (state[i] - limit) - 2 * s.atol[i]
@@ -98,9 +90,9 @@ class Roots:
     """The roots of a numerical segment, evaluated together at each step (`values`) and one at a time
     to locate a crossing (`value`).
 
-    Both give each root's `root_value`, bit for bit. The values of the crossing rules and the sides of
-    the switching surfaces come from one generated program of the run over one environment of the
-    time and state; the other roots are array arithmetic with the same operations in the same order.
+    Both give each root's `root_value`, bit for bit. The sides of the switching surfaces come from one
+    generated program of the run over one environment of the time and state; the other roots are
+    array arithmetic with the same operations in the same order.
     When the program or the arithmetic fails, the roots are evaluated one by one, in their order, so
     the first that fails reports itself.
     """
@@ -118,8 +110,6 @@ class Roots:
             return np.array([roots[k].data[field] for k in kinds.get(kind, [])], dtype=dtype)
 
         self.kinds = {kind: np.array(ks, dtype=int) for kind, ks in kinds.items()}
-        self.guard_rows = column('guard', 0, int)
-        self.guard_offsets = column('guard', 2)
         self.release_rows, self.release_limits = column('release', 0, int), column('release', 1)
         self.release_signs = column('release', 2)
         self.release_twice = 2 * s.atol[self.release_rows]
@@ -130,13 +120,11 @@ class Roots:
         self.bound_start_value = -self.bound_directions * self.bound_atol
         self.cash_rows, self.debt_rows = column('repayment', 0, int), column('repayment', 1, int)
         self.floors = column('repayment', 2)
-        # The expressions that the program computes: the value of each crossing rule, then both sides
-        # of each switching surface.
-        sources = [roots[k].data[1] for k in kinds.get('guard', [])]
+        # The expressions that the program computes: both sides of each switching surface.
+        sources = []
         for kind in ('surface', 'band-exit'):
             sources.extend(side for k in kinds.get(kind, []) for side in roots[k].data)
         index = {source: n for n, source in enumerate(dict.fromkeys(sources))}
-        self.guard_values = np.array([index[roots[k].data[1]] for k in kinds.get('guard', [])], dtype=int)
         self.left = np.array([index[roots[k].data[0]] for k in kinds.get('surface', [])], dtype=int)
         self.surface_starts = np.array([roots[k].start for k in kinds.get('surface', [])], dtype=float)
         self.right = np.array([index[roots[k].data[1]] for k in kinds.get('surface', [])], dtype=int)
@@ -187,10 +175,6 @@ class Roots:
                 else self.program(self.environment(at, state), s.units)
             )
             computed = np.array(values, dtype=float)
-            if 'guard' in kinds:
-                out[kinds['guard']] = (
-                    state[self.guard_rows] - computed[self.guard_values] + self.guard_offsets
-                )
             if 'surface' in kinds:
                 rows = kinds['surface']
                 gaps = computed[self.left] - computed[self.right]
@@ -705,27 +689,11 @@ def release_root(run, i, bound):
     return Root('release', 1, (i, run.y[i], 1 if bound == 'min' else -1))
 
 
-def segment_roots(system, run, watcher, environment):
-    """The roots that end a segment: every armed level rule, the release of every active bound and
-    every finite bound a quantity can reach. Each comes with its descriptor."""
+def segment_roots(system, run):
+    """The roots that end a segment: the release of every active bound and every finite bound a
+    quantity can reach. Each comes with its descriptor."""
     s = system
     roots, descriptors = [], []
-    run.guards.clear()
-    for rid, cond in watcher.guards(environment(run.time, run.y)):
-        i = s.index[cond['var']]
-        target = None
-        if not s.expanded_names(cond['value']) & (s.evolving | {'t'}):
-            value = float(evaluate(cond['value'], environment(run.time, run.y), s.units))
-            if value == s.lower[i]:
-                target = (i, value)
-        direction = 1 if cond['op'] == '>=' else -1
-        offset = 0.0
-        if rid in s.monotone_crossings:
-            # Watched inside the band where the rule holds; the quantity stays where the root finds it.
-            offset, target = 0.5 * direction * float(s.atol[i]), None
-        roots.append(Root('guard', direction, (i, cond['value'], offset), target))
-        descriptors.append(('event', rid))
-        run.guards[rid] = cond
     for i, bound in sorted(run.active_bounds):
         roots.append(release_root(run, i, bound))
         descriptors.append(('release', (i, bound)))
@@ -751,7 +719,6 @@ def switching_surfaces(system):
     s = system
     if 'switching' not in s.analysis:
         sources = [f.rate for f in s.flows.values()]
-        sources += [d.expr for d in s.resolved.rates.values()] + [g.capacity for g in s.groups.values()]
         formulas = {name: found['expr'] for name, found in s.computed.items()}
         moving = s.evolving | {'t'}
         surfaces = surfaces_of(sources, formulas, lambda node: s.expanded_names(node) & moving)
@@ -1689,37 +1656,6 @@ def departing_ledgers(system, run, field, at_switch, env):
     return {i for i in candidates if on_bound[i] > 0 and above[i] > 0}
 
 
-def hidden_excursion(system, run, environment, start, solution, descriptors):
-    """Check watched thresholds on the capped grid after integrating the segment."""
-    s = system
-    if not any(kind == 'event' for kind, _ in descriptors):
-        return None
-    end_time = float(solution.t[-1])
-    grid = np.arange(start + s.max_step, end_time, s.max_step)
-    if len(grid) == 0:
-        return None
-    values = solution.sol(grid)
-    env = environment(start, solution.y[:, 0])
-    for kind, desc in descriptors:
-        if kind != 'event':
-            continue
-        cond = run.guards[desc]
-        if s.expanded_names(cond['value']) & (s.evolving | {'t'}):
-            continue
-        threshold = float(evaluate(cond['value'], env, s.units))
-        i = s.index[cond['var']]
-        series = np.concatenate(([solution.y[i, 0]], values[i], [solution.y[i, -1]])) - threshold
-        crossed = (
-            (series[0] < 0 and np.any(series[1:] >= 0))
-            if cond['op'] == '>='
-            else (series[0] > 0 and np.any(series[1:] <= 0))
-        )
-        if crossed and not (solution.t_events and any(len(te) for te in solution.t_events)):
-            hits = np.nonzero((series[1:-1] >= 0) if cond['op'] == '>=' else (series[1:-1] <= 0))[0]
-            return float(grid[hits[0]]) if len(hits) else float(grid[-1])
-    return None
-
-
 def chattering(system, field, solution, diagnostics, failed=None):
     """The SimulationError of a numerical segment that stalled (`STALLED`), or whose solver failed
     with the message `failed`: the time span of its short steps, and the switching surfaces that
@@ -1786,36 +1722,16 @@ def _outside_held_face(system, active, solution):
     return bool(dense.bound_crossings(step, solution.t[-2], end, rows, levels, directions))
 
 
-def numerical_segment(system, run, field, context, roots, descriptors, end, repayment_surfaces):
+def numerical_segment(system, run, field, context, roots, end, repayment_surfaces):
     """Integrate one segment with Radau, up to `end` or its first terminal root.
 
-    Returns the solver solution, the bound targets that it reaches at its end and the watched level
-    rules whose root ends it.
+    Returns the solver solution and the bound targets that it reaches at its end.
     """
     s = system
-    time, y, lower = run.time, run.y, s.lower
-    # Certified material rows have constant velocity on the current stock
-    # face. Their first depletion clock also bounds a numerical segment
-    # when unrelated clinical compartments require numerical integration.
-    # Keeping the smooth field inside that physical interval prevents a
-    # dense interpolation from crossing and recrossing a stock face.
-    depletion_crossings = []
-    face_rate = field.rates(time, y)
-    for name in s.proven_faces:
-        i = s.index[name]
-        if y[i] > lower[i] and face_rate[i] < 0:
-            crossing = s.faces.contact(i, y[i], face_rate[i], time, name)
-            if time < crossing <= end:
-                depletion_crossings.append((crossing, i))
-    if depletion_crossings:
-        end = min(end, *(at for at, _ in depletion_crossings))
-    depletion_targets = {i: lower[i] for at, i in depletion_crossings if at == end}
-    # Rejected solver stages use the current smooth material face. A trial
-    # overshoot cannot activate the zero-stock service branch before the
-    # certified depletion boundary ends this segment.
-    run.right_faces.update(
-        s.index[name] for name in s.proven_faces if y[s.index[name]] > lower[s.index[name]]
-    )
+    time, y = run.time, run.y
+    # One evaluation of the field at the start, whose rates nothing reads. It counts for the budget
+    # of the run's evaluations (`Field.rates`), as each evaluation does, and it can fail there.
+    field.rates(time, y)
     start = time
     switches, at_switch = switching_roots(
         s,
@@ -1828,24 +1744,6 @@ def numerical_segment(system, run, field, context, roots, descriptors, end, repa
         run.contact_clocks,
     )
     run.right_faces.update(departing_ledgers(s, run, field, at_switch, field.environment(time, y)))
-    # The certified first-depletion clock already locates these physical
-    # faces exactly. A second numerical root search at the same endpoint
-    # can disagree with accepted solver values by interpolation roundoff
-    # and lose its bracket. Settle those faces conservatively at the clock;
-    # every other event, bound and switching surface remains armed.
-    if depletion_targets:
-
-        def settled_by_depletion_clock(root):
-            return root.target is not None and depletion_targets.get(root.target[0]) == root.target[1]
-
-        retained = [
-            (root, descriptor)
-            for root, descriptor in zip(roots, descriptors)
-            if not settled_by_depletion_clock(root)
-        ]
-        roots = [root for root, _ in retained]
-        descriptors = [descriptor for _, descriptor in retained]
-        switches = [root for root in switches if not settled_by_depletion_clock(root)]
     # Every numerical field observes declared physical resolution. An evolving
     # clock state can create the same forcing as literal time. The exact affine
     # and compartment kernels supply structurally proved fast paths.
@@ -1909,13 +1807,6 @@ def numerical_segment(system, run, field, context, roots, descriptors, end, repa
             if stopped.diagnostics[-1]['surfaces']:
                 raise stopped
         raise SimulationError(f'Integrator failed: {solution.message}')
-    flagged = hidden_excursion(s, run, field.environment, start, solution, descriptors)
-    if flagged is not None:
-        raise SimulationError(
-            f'A hidden excursion inside one solver step at {flagged:g} h crosses a threshold '
-            'and back; declare a shorter physical time scale',
-            context.diagnostics,
-        )
     reached = float(solution.t[-1])
     context.settings['integration_segments'].append(
         {
@@ -1928,14 +1819,7 @@ def numerical_segment(system, run, field, context, roots, descriptors, end, repa
     armed = roots + switches
     solution.contacts = [(at, armed[k]) for at, k in solution.root_candidates]
     located = {}
-    if reached == end:
-        located.update(depletion_targets)
     for root, hits in zip(roots + switches, solution.t_events or []):
         if root.target is not None and len(hits) and abs(float(hits[-1]) - reached) <= s.cfg.crossing:
             located[root.target[0]] = root.target[1]
-    due = [
-        descriptor[1]
-        for descriptor, hits in zip(descriptors, solution.t_events or [])
-        if descriptor[0] == 'event' and len(hits)
-    ]
-    return solution, located, due
+    return solution, located
