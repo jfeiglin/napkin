@@ -997,6 +997,10 @@ class Triggers:
                 return None  # every edge is farther than the difference can move here
             if piece.spread == 0 or abs(piece.rate) > piece.spread or e - s <= crossing:
                 # Its rate keeps its sign (or the piece is within the crossing tolerance): its ends decide.
+                if physical and abs(difference(e)) <= roundoff and abs(difference(e)) < abs(at):
+                    # It reaches zero at the end of the piece within its roundoff, whose sign depends on
+                    # the platform's arithmetic: a store that empties at a step's end. It crosses there.
+                    return e
                 changed = [edge for edge in near if _side(edge, difference(e), width(e)) != before[edge]]
                 if not changed:
                     return None

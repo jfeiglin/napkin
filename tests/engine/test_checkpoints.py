@@ -416,14 +416,13 @@ def bounds_of(made):
 
 
 @pytest.mark.parametrize(
-    ('numerics', 'expect_contact'),
-    [(Numerics(rtol=1e-7, atol_factor=1e-8), False), (Numerics(), True)],
-    ids=['wide-band-entry', 'default-physical-contact'],
+    'numerics', [Numerics(rtol=1e-7, atol_factor=1e-8), Numerics()], ids=['wide', 'default']
 )
-def test_a_component_that_rests_on_its_bound_at_a_stop_is_restored_on_it(tmp_path, numerics, expect_contact):
-    """The stopped tank has the same active bound after restore. Both stages see a zero drain.
-    At the wider tolerance the trigger fires on band entry. At the default setting the solver
-    reaches the physical bound first."""
+def test_a_component_that_rests_on_its_bound_at_a_stop_is_restored_on_it(tmp_path, numerics):
+    """The stopped tank has the same active bound after restore. Both stages see a zero drain. At
+    either tolerance the solver's step ends where the tank reaches its bound, and the trigger fires
+    there, at that contact: the tank's difference from zero at the end of the step is a roundoff,
+    whose sign the platform decides, so it is no approach that ends inside the band."""
     case = emptying()
     configuration = replace(case.configuration, numerics=numerics)
     made = Run(Plan.of(case.program, configuration), case.breakpoints)
@@ -458,19 +457,13 @@ def test_a_component_that_rests_on_its_bound_at_a_stop_is_restored_on_it(tmp_pat
     (firing,) = straight.entries('fire', 'tank.check.when[0]')
     contacts = straight.entries('contact', 'tank.water')
     placements = [entry for entry in straight.entries('settle') if entry.detail('placements')]
-    if expect_contact:
-        (contact,) = contacts
-        assert contact.t == firing.t
-        assert not firing.detail('band_entry')
-        if remaining:
-            (decision,) = placements
-            assert decision.detail('placements') == (('tank.water', float(remaining), 0.0),)
-            assert 'tank.drain.capacity' in decision.detail('reason')
-    else:
-        assert 0 < remaining <= level_band
-        mark = (('tank.check.when[0]', 'tank.water <= 0 L', float(remaining), level_band),)
-        assert firing.detail('near') == firing.detail('band_entry') == mark
-        assert not contacts and not placements
+    (contact,) = contacts
+    assert contact.t == firing.t
+    assert not firing.detail('band_entry')
+    if remaining:
+        (decision,) = placements
+        assert decision.detail('placements') == (('tank.water', float(remaining), 0.0),)
+        assert 'tank.drain.capacity' in decision.detail('reason')
 
 
 def test_a_stop_after_its_moment_booked_a_resting_component_keeps_its_incoming_rates():
