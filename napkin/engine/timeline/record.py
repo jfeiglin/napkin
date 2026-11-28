@@ -368,6 +368,18 @@ def _fitted_one(sample, start, end, tolerance, name='a value'):
     return sorted(found, key=lambda piece: piece[0])
 
 
+def _layers(node):
+    """The operands of each min, max, clip and abs of a node, in layers (`switch_layers`): the corners
+    that a fit of the node finds first (`_bend_times`)."""
+    pairs = dict.fromkeys(
+        pair
+        for branch in nodes.breadth_first(node)
+        if isinstance(branch, nodes.Call) and branch.function in ('min', 'max', 'clip', 'abs')
+        for pair in switch_pairs(branch)
+    )
+    return switch_layers(tuple(pairs), {})
+
+
 def _fit_boundaries(start, end, roots, crossing):
     """Keep the endpoints of this moment span. Coalesce only located roots near a boundary."""
     if not roots:
@@ -1347,13 +1359,7 @@ class Recorder:
                 continue
             moments = self.fits.intervals(a, b)
             if layers is None:
-                pairs = dict.fromkeys(
-                    pair
-                    for branch in (nodes.breadth_first(node) if authored and not discrete else ())
-                    if isinstance(branch, nodes.Call) and branch.function in ('min', 'max', 'clip', 'abs')
-                    for pair in switch_pairs(branch)
-                )
-                layers = switch_layers(tuple(pairs), {})
+                layers = _layers(node) if authored and not discrete else ()
             # A later cutoff must retain every moment that has closed a fit.
             for origin, stop in pairwise([a, *moments, b]):
                 roots = ()
@@ -1942,6 +1948,7 @@ class Reader:
                     for name, others in dependencies:
                         self.read[name, param] = others
         self.kept = {}
+        self._fits, self._listed, self._sampler = {}, None, None  # `history`
         self._always = {}  # the id of a node -> what every evaluation of it reads (`proofs.always`)
         self._checked = {}  # a key that names a value -> its `Declaration` (`checked`)
 
@@ -2075,6 +2082,95 @@ class Reader:
             self.plan.original(name).kind in (FORMULA, REDUCE, LOOKUP, DYNAMIC, CHANGED)
             or name in self.definitions
         )
+
+    def keys(self):
+        """The keys of every value that the record lists, in the order of its histories (by key): each
+        history that its manifest names, and each value that the reader works out (`evaluates`) whose
+        key the manifest names and whose occurrence, if it has one, the trace started."""
+        manifest = self.record.manifest
+        found = {history.key for history in self.record.histories if manifest.names(history.key)}
+        for name, value in self.plan.values.items():
+            if value.key is None or not manifest.names(value.key) or not self.evaluates(name):
+                continue
+            owner = self.plan.occurrence_of(name)
+            if owner is None or owner in self.starts:
+                found.add(value.key)
+        return sorted(found, key=lambda key: (key.owner, key.steps))
+
+    def history(self, key):
+        """The pieces of a record key's value: its history in the record, for a value that the reader
+        reads from its history (and a ledger); for a value that it works out (`evaluates`), a fit of
+        the values that it gives (`_fit`), made once. A KeyError for a key that the record does not
+        list (`keys`)."""
+        name = name_of(key) if key.store is None else None
+        if name is None or not self.evaluates(name):
+            return self.record.history(key)
+        found = self._fits.get(key)
+        if found is None:
+            if self._listed is None:
+                self._listed = set(self.keys())
+            if key not in self._listed:
+                raise KeyError(f'the record does not list {key}')
+            found = self._fits[key] = self._fit(key, name)
+        return found
+
+    def _fit(self, key, name):
+        """The pieces of a value that the reader works out, fitted as the recorder fits a formula
+        (`Recorder.formula`) to the values that the reader gives: from its start (an occurrence's
+        start, else 0 h) to the end of the record, cut at the record's check times and at the pieces of
+        the histories that it reads; at the corners of a min, a max, a clip or an abs, found first;
+        a yes/no and a text at each change. A reader of its own takes the samples, so they enter
+        neither this reader's evidence nor its memory."""
+        if self._sampler is None:
+            self._sampler = Reader(self.record, self.program)
+        sampler, value = self._sampler, self.plan.values[name]
+        owner = self.plan.occurrence_of(name)
+        start, end = (self.starts[owner] if owner is not None else 0.0), float(self.record.end)
+        cuts = {start, end, *(float(t) for t in self.record.manifest.check_times or () if start < t < end)}
+        for other in needed(self.plan, [name], self.definitions):
+            if other == name or other not in self.plan.values or self.evaluates(other):
+                continue
+            try:
+                pieces = self.record.history(self.plan.values[other].key).pieces
+            except KeyError:
+                continue
+            cuts.update(float(piece.t) for piece in pieces if start < piece.t < end)
+        scale = self.comparison_scales.get(name, 1.0)
+        crossing = self.plan.numerics.crossing
+
+        def tried(t):
+            return sampler.value(key, t)
+
+        def at(t):
+            found = tried(t)
+            if isinstance(found, Unavailable):
+                raise LookupError(found.reason)
+            return found
+
+        def tolerance(t):
+            found = tried(t)
+            size = max(scale, abs(float(found))) if _line_number(found) else scale
+            return np.array([Numerics().atol_factor * size])
+
+        def operand(expression, t):
+            return lazily(expression, lambda other: sampler.at(other, t), self.units, t)
+
+        first = tried(start)
+        discrete = value.boolean or isinstance(first, (bool, str))
+        layers = (
+            _layers(value.node) if value.kind == FORMULA and value.node is not None and not discrete else ()
+        )
+        pieces = []
+        for a, b in pairwise(sorted(cuts)):
+            roots = _bend_times(layers, operand, a, b, tolerance(a), crossing) if layers else ()
+            for lo, hi in pairwise(_fit_boundaries(a, b, roots, crossing)):
+                if discrete:
+                    pieces += _switches(tried, lo, hi, tried(lo), crossing)
+                else:
+                    pieces += _numbers(at, tried, lo, hi, tried(lo), tolerance(lo), crossing)
+        sampler.found.clear()
+        sampler.read.clear()
+        return Recorder._history(key, pieces)
 
     # ---- the values of engine names ---------------------------------------------------------------
 

@@ -178,17 +178,22 @@ def recorded(program, configuration, entry):
         raise common.Failed([common.problem('configuration', error, entry)]) from None
 
 
-def held(record, program=None):
-    """The named histories of the record, plus each planned stock's implicit zero ledger when
-    the program is known. Both obey the manifest's recording request."""
+def held(record, program=None, ledgers=True):
+    """The values that a record lists, as its manifest's request allows: with the program, each value
+    that the record holds or that its reader works out (`Reader.keys`) and, with `ledgers`, each
+    planned stock's ledger (zero where no edit changed it); without the program, the histories that the
+    record holds."""
     from ..engine.timeline.plan import name_of
 
-    keys = dict.fromkeys(history.key for history in record.histories if record.manifest.names(history.key))
-    if program is not None:
-        from ..engine.timeline.record import stock_ledgers
+    if program is None:
+        keys = [history.key for history in record.histories if record.manifest.names(history.key)]
+    else:
+        from ..engine.timeline.record import Reader, stock_ledgers
 
-        keys.update(dict.fromkeys(stock_ledgers(program, record)))
-    return [name_of(key) for key in keys]
+        keys = Reader(record, program).keys()
+        if ledgers:
+            keys = [*keys, *stock_ledgers(program, record)]
+    return [name_of(key) for key in dict.fromkeys(keys)]
 
 
 class Offered:
@@ -255,7 +260,7 @@ def named(model, record):
                 written += [f'{part.path}.{leg}.{field}' for leg in ROUTE_LEGS for field in ROUTE_LEG_FIELDS]
         else:
             written.append(part.path)
-    kept = held(record)
+    kept = held(record, model.program, ledgers=False)
     found = [path for path in written if path in kept]
     return found + [
         path for path in kept if path not in found and '#' not in path and listed(model.program, path)

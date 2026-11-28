@@ -197,6 +197,10 @@ class BalancePoint(Piece):
     """A held point added to a stock or its direct alias to show the exact balance at an inclusive cutoff."""
 
 
+def _start(piece):
+    return piece.t
+
+
 @dataclass(frozen=True)
 class History:
     """The pieces of one value, in time order."""
@@ -213,14 +217,10 @@ class History:
     def at(self, time):
         """The value at a time: the last piece at or before it. A value that did not exist yet is a
         LookupError."""
-        found = None
-        for piece in self.pieces:
-            if piece.t > time:
-                break
-            found = piece
-        if found is None:
+        k = bisect_right(self.pieces, time, key=_start) - 1
+        if k < 0:
             raise LookupError(f'{self.key} has no value at {time} h')
-        return found.at(time)
+        return self.pieces[k].at(time)
 
 
 @dataclass(frozen=True)

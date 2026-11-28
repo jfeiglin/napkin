@@ -364,7 +364,7 @@ def _lagged(record, reader, key, scale, t, lag, read_at):
         read_at.append(high)
         return in_unit(reader.value(key, high), scale)
     try:
-        cuts = sorted({float(piece.t) for piece in record.history(key).pieces if low < piece.t < high})
+        cuts = sorted({float(piece.t) for piece in reader.history(key).pieces if low < piece.t < high})
     except KeyError:
         cuts = []  # no history to cut the window: its reads say why
     total = 0.0
@@ -508,18 +508,6 @@ class _Trail:
             if entry.kind in ('commit', 'fire'):
                 for name, _ in entry.detail('defines') or ():
                     self.definers.setdefault(name, []).append((position, entry))
-        # The histories of the actual rates of the flows that the record holds, by their owner
-        # (`tank.receive#` for every occurrence of an event on a receiver) and their steps.
-        self.rates = {}
-        for history in record.histories:
-            if (
-                history.key.steps
-                and history.key.steps[-1] == 'actual_rate'
-                and record.manifest.names(history.key)
-            ):
-                owner = history.key.owner
-                owner = owner.rsplit('#', 1)[0] + '#' if '#' in owner else owner
-                self.rates.setdefault((owner, history.key.steps), []).append(history)
 
     def of(self, key, times):
         """The trail of the value of a key that the report read at `times`: each part that it can read,
@@ -765,7 +753,7 @@ class _Trail:
         """The times of the pieces of a history from `start` to the end of the record, when each holds
         its value until the next; None when one moves, or the record does not keep the history."""
         try:
-            pieces = self.record.history(key).pieces
+            pieces = self.reader.history(key).pieces
         except KeyError:
             return None
         if any(piece.curve is not None or piece.rate != 0 for piece in pieces if piece.t >= start):
@@ -868,9 +856,9 @@ class _Trail:
         return Part('event', event.origin, part.owner) if isinstance(event, p.Event) else None
 
     def moved(self, part):
-        """Whether a flow moved material in the run: its actual rate is not zero on some piece that the
-        record holds. None when it did not on those and the record does not hold its rate (of the
-        flow, or of an occurrence of its event that started): it cannot say."""
+        """Whether a flow moved material in the run: its actual rate is not zero on some piece of it
+        (`Reader.history`). None when it did not on those and the record does not hold its rate (of
+        the flow, or of an occurrence of its event that started): it cannot say."""
         template = self.program.member(part.owner)[0]
         steps = part.origin[len(template.name) + 1 :].split('.')
         owner, rate = part.owner, (*steps, 'actual_rate')
@@ -878,7 +866,13 @@ class _Trail:
         if self.event_of(part) is not None:  # a flow of the event's occurrences
             owner, rate = f'{owner}.{steps[0]}#', (*steps[1:], 'actual_rate')
             keys = [Key(entry.owner, rate) for entry in self.started if entry.owner.startswith(owner)]
-        histories = self.rates.get((owner, rate), ())
+        histories = []
+        for key in keys:
+            if self.record.manifest.names(key):
+                try:
+                    histories.append(self.reader.history(key))
+                except KeyError:
+                    continue
         if any(
             not isinstance(piece.value, (bool, str, Unavailable))
             and (piece.value != 0 or piece.rate != 0 or piece.curve is not None)
