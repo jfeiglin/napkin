@@ -315,14 +315,27 @@ def radau_amount(step, end, single, *, start=None):
     return step.h * (weights[0] * a + weights[1] * b + weights[2] * c)
 
 
-def checked_amount(step, end, rate_at, rtol, absolute_rates, *, start=None):
+def leg_allowance(ends, rtol, levels):
+    """The solver's error allowance on the levels of the stores at each leg's ends (`atol + rtol ×
+    level`), the smaller of its two; 0 for a leg with no store. `ends` is the solver's absolute
+    tolerance of each store, and the store at each leg's source and at its sink (-1 outside)."""
+    atol, source, sink = ends
+    stores = np.append(atol + rtol * np.abs(levels), np.inf)  # an index of -1 reads the last: outside
+    allowed = np.minimum(stores[source], stores[sink])
+    return np.where(np.isfinite(allowed), allowed, 0.0)
+
+
+def checked_amount(step, end, rate_at, rtol, absolute_rates, *, start=None, ends=None):
     """Control the error of physical rates hidden in a store's net derivative.
 
     Six existing nodes on adjacent accepted Radau steps integrate a fifth-degree
     interpolant. Compare against the present step's third-order dense integral
     (fifth order for a complete step). On the first step check its omitted start.
     Refine the actual allocated rates on the accepted trajectory where the two
-    estimates disagree. A tiny leg has its own error budget even beside a large leg.
+    estimates disagree. A tiny leg has its own error budget even beside a large leg,
+    and a leg's amount need not be more accurate than the levels of its stores: with
+    `ends` (`leg_allowance`), its tolerance is the larger of its own and the solver's
+    allowance on its stores at `end`.
     """
     start = step.t_old if start is None else start
     amount = radau_amount(step, end, None, start=start)
@@ -348,6 +361,8 @@ def checked_amount(step, end, rate_at, rtol, absolute_rates, *, start=None):
         higher = step.h * sum(weight * rate for weight, rate in zip(weights, (*previous, *step.leg_rates)))
         estimated = higher - amount
     tolerance = np.maximum(absolute_rates * (end - start) + rtol * np.abs(amount), np.finfo(float).tiny)
+    if ends is not None:
+        tolerance = np.maximum(tolerance, leg_allowance(ends, rtol, step(end)))
     if np.all(np.abs(estimated) <= tolerance) and np.all(amount >= -tolerance):
         return np.maximum(amount, 0)
     # Normalize each connection separately so a weak circulation never inherits

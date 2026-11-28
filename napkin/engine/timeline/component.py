@@ -563,6 +563,12 @@ class ComponentWay(MovingTransfers, Way):
         self.component.state.contacted = tuple(self.component.state.contact_clocks)
         self.place = {name: k for k, name in enumerate(stores)}
         self.rates = [f'{flow}.actual_rate' for flow in system.flow_ids]
+        # The solver's tolerance of each store, and the store at each leg's ends (`leg_allowance`).
+        self.ends = (
+            system.integration_atol,
+            np.array([system.index.get(flow.source, -1) for flow in system.flows.values()]),
+            np.array([system.index.get(flow.target, -1) for flow in system.flows.values()]),
+        )
         self.flow_place = self.leg_rows = {flow: k for k, flow in enumerate(system.flow_ids)}
         self.component.field.physical_face_net = lambda row, rates: run.stock_state.physical_face_net(
             self, row, rates
@@ -737,6 +743,7 @@ class ComponentWay(MovingTransfers, Way):
                         rate_at,
                         self.run.plan.numerics.rtol,
                         self.amounts.tolerances(self.run, self.rates),
+                        ends=self.ends,
                     )
                 if end >= through:
                     break

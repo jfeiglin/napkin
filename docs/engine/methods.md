@@ -431,6 +431,12 @@ posted, and the time of the last post.
   the start of its instance (`Way.transferred`). Family, Lines and Declared use `HeldAmounts`: rate
   times time. Component, Sparse and MovingDeclared integrate each leg's rate on the accepted dense
   output (`napkin/engine/continuous/transfers.py`). Trial states of the solver never post.
+- **The accuracy of a leg's amount.** The method checks each leg's amount on a step against two quick
+  estimates. If they do not agree, it integrates the leg's rate again with more points
+  (`checked_amount`). The tolerance of a leg is the larger of two values: its own tolerance (`rtol`
+  times its amount, plus its absolute tolerance), and the solver's error allowance on the levels of
+  the stores at its ends (`atol + rtol × level`, of the smaller end). So a leg's amount is never
+  more accurate than the levels of its stores need.
 - **A read does not post.** `Stocks.stock_balance` calculates a balance at a time without a change.
   `Stocks.post_stock` posts it once at a time. The engine posts a stock at these events:
   - a stage reads or writes it

@@ -135,7 +135,9 @@ plant.pause.start()
     checkpoint = machine.run()
     restored = Run.restored(Plan.of(program, config), loads(dumps(checkpoint)))
     names = ['plant.there', 'plant.back']
-    tolerance = dict(abs=config.numerics.atol_factor, rel=config.numerics.rtol)
+    # A pipe's amount is as accurate as the levels of its tanks (`leg_allowance`): here the solver's
+    # allowance on a tank of 100 L. The two pipes carry the same error, so the tanks stay exact.
+    tolerance = dict(abs=config.numerics.rtol * 100, rel=0)
     if power:
         tolerance = dict(abs=2e-12, rel=0)
     for name in names:
@@ -152,6 +154,18 @@ plant.pause.start()
         expected = 1 / 7 if power else math.log(2)
         for amount in (whole, resumed):
             assert amount == pytest.approx(expected, **tolerance)
+
+
+def test_a_leg_is_allowed_the_smaller_allowance_of_the_stores_at_its_ends():
+    import numpy as np
+
+    from napkin.engine.continuous.transfers import leg_allowance
+
+    # Two stores: 100 L with an absolute tolerance of 1e-10 L, and 1 L with 1e-8 L; rtol is 1e-9.
+    ends = (np.array([1e-10, 1e-8]), np.array([0, 1, -1, -1]), np.array([1, -1, 0, -1]))
+    allowed = leg_allowance(ends, 1e-9, np.array([100.0, 1.0]))
+    # Between them, the smaller store's; from or to outside, its one store's; outside to outside, none.
+    assert allowed.tolist() == pytest.approx([1.1e-8, 1.1e-8, 1.001e-7, 0.0], rel=1e-12)
 
 
 def test_a_signed_route_posts_both_physical_legs_when_it_reverses():

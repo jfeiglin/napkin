@@ -1699,6 +1699,7 @@ class Sparse(MovingTransfers, Way):
                 self.plan.numerics.rtol,
                 self.amounts.tolerances(self.run, (f'{name}.actual_rate' for name in self.net.connections)),
                 start=start,
+                ends=(self.atol, self.net.source, self.net.sink),
             )
 
     def _accept(self, solution, start, end):
