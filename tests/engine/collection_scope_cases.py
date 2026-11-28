@@ -51,7 +51,7 @@ def sites(data, mode):
     group = builder.template('Site', b.input_('dest', '', 0), b.input_('weight', '', 0))
     builder.root(b.value('pick', '', a))
     lines = [f'pick = {a}', 'Site:', '    input dest = 0', '    input weight = 0']
-    for index in ((1, 0) if data.reverse else (0, 1)):
+    for index in (1, 0) if data.reverse else (0, 1):
         name = ('first', 'second')[index]
         rank, weight = data.ranks[index], data.weights[index]
         lines += [f'{name}: Site', f'    dest = {rank}', f'    weight = {weight}']

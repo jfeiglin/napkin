@@ -70,7 +70,7 @@ def test_the_same_physical_endpoint_is_admitted_once_in_canonical_units(scope, b
     ids=['upper', 'lower', 'representable', 'dynamic'],
 )
 def test_a_solver_uses_the_same_physical_endpoints_as_a_stored_field(bounds, objective, value):
-    source = f'''scenario "Solver endpoint"
+    source = f"""scenario "Solver endpoint"
     horizon 1 h
 yard:
     limit: L = 100.00000000000001 L
@@ -80,7 +80,7 @@ yard:
         objective:
             {objective}(level)
 observed: formula(L) = formula(yard.choose.level)
-'''
+"""
     compiled = compile_text(source, UNITS)
     oracle, failure = run_of(compiled.program, compiled.configuration)
     assert failure is None, failure
