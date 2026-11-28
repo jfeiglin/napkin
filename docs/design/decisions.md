@@ -471,10 +471,10 @@ refused at the end of a route. This revises the G0 rule that also refused a tall
   revises the G0 rule "A human prompt pauses one atomic stage" and `R-A5-14`. Eligibility is an
   ordinary guard. `readonly` applies only to the assignments of the model.
 - **Resume.** Use the same platform, compiled program, engine version, numerical settings and seed.
-  A run that resumes without an edit makes the same decisions in the same order. The draws stay
-  the same. The values agree closely. Inside a long solver step, the relative difference between
-  readings can exceed `rtol`. The tests compare an uninterrupted run with two resumed runs. One
-  continues in the same process. The other loads a saved checkpoint in a fresh process.
+  A run that resumes without an edit makes the same decisions in the same order, and its values
+  agree within the limits in [Reproducibility](../language/numerics.md#reproducibility). The draws
+  stay the same. The tests compare an uninterrupted run with two resumed runs. One continues in the
+  same process. The other loads a saved checkpoint in a fresh process.
 - **Edits.** An edit changes a live stored value. Types and bounds hold, and the engine calculates
   the derived rates again. A finished occurrence stays frozen. The record holds an edit of a stock
   as an external transfer. An edit that breaks a proof that a value never falls withdraws that

@@ -29,9 +29,9 @@ of a run reads is here, or is made again from what is here by the same code:
   (`solve.Solver`) with its last problem (a digest) and answer.
 
 An unaffected live Radau solver can continue its step across a moment. At a restart the live
-solver can reuse its last step size. A restored solver selects its first step. Both runs make the same
-decisions in the same order. The values agree closely. Inside a long step, the relative
-difference can exceed `rtol`. The engine also starts a new moving-solver segment
+solver can reuse its last step size. A restored solver selects its first step. The two runs then
+agree as the resume guarantee says (`docs/language/numerics.md`, "Reproducibility"). The engine also
+starts a new moving-solver segment
 (`declared.MovingDeclared.cut`), renews the HiGHS instance with its basis (`solve.Solver.renew`),
 and calculates trigger predictions again. After a restore, the engine processes the sets in the
 same order (`moment.Moment.settle`). The instances of the family and of the lines hold the rows of sets that

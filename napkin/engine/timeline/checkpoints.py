@@ -16,8 +16,8 @@ they are the same and are traced once. Nothing else of the run changed at the st
 
 **Resume in a fresh process** (`timeline.resume`) makes the run again from the checkpoint's saved
 state (`saved.py`) and continues from the stop. The run makes the same decisions in the same order
-as the uninterrupted run. The values agree closely. Inside a long solver step, the relative
-difference between readings can exceed `rtol`. The engine checks the restored logical state
+as the uninterrupted run, and its values agree within the limits in `docs/language/numerics.md`,
+"Reproducibility". The engine checks the restored logical state
 against the checkpoint (`State`). If they differ, it raises `CheckpointError`.
 
 **The budget of the record** holds at every stop. If the checkpoint's record exceeds its budget,

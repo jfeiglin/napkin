@@ -574,9 +574,8 @@ A breakpoint holds for every occurrence, or for one member or one occurrence aft
 `operator.decide.step[0]@operator`, or `depot.request_pump.step[0]@depot.request_pump#0` for the
 first occurrence only.
 
-If you resume without an edit, the run makes the same decisions in the same order. The draws
-stay the same. The values agree closely. Inside a long solver step, the relative difference
-between two readings can exceed `rtol`.
+If you resume without an edit, the run makes the same decisions in the same order, and its values
+agree within the limits in [Reproducibility](numerics.md#reproducibility). The draws stay the same.
 
 ### Checkpoints
 

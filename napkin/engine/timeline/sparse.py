@@ -1844,8 +1844,8 @@ class Sparse(MovingTransfers, Way):
     def cut(self, t):
         """Accept the incoming work through t and discard the remaining trial.
         A live solver uses its last accepted step size for the next trial. After a restore,
-        the solver selects its first step. Both runs make the same decisions in the same order.
-        Their values agree closely. Inside a long step, the relative difference can exceed rtol."""
+        the solver selects its first step. The two runs then agree as the resume guarantee says
+        (`docs/language/numerics.md`, "Reproducibility")."""
         if self.pending is not None:
             self.advance(min(t, self.pending[1]))
             self._history_rows = None

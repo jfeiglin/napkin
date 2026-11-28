@@ -17,7 +17,8 @@ R-A4a-08) is a digest of exactly these:
   stopped at each hit of the breakpoints, edited there and resumed, to the end
   (`napkin.session.play`), so the code that plays it, `session.py` and its closure, takes the place
   of the engine code in the key. For a log with no edit, the store uses the key and the record of
-  the uninterrupted run. The stops of a log are what a session saw, which the run gives again: they are
+  the uninterrupted run. That record can differ from a live play of the log within the resume
+  guarantee (`docs/language/numerics.md`, "Reproducibility"). The stops of a log are what a session saw, which the run gives again: they are
   checked as the log plays, and they are no part of the key.
 
 A change to any of these is a miss, never a stale result. The thread settings of the linear algebra

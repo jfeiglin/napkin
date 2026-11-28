@@ -19,9 +19,9 @@ within the tolerance in time of a crossing (`Numerics.crossing`), and the run mu
 of the log up to its horizon, or up to the end of its record where its budget ends it (a run stops by
 its budget where its record does, before any later stop), or the log is refused by name
 (`CheckpointError`). The run of a log (`play`) continues to the end. If the original session
-finished with no further edit, both runs make the same decisions in the same order. The draws
-stay the same and the values agree closely. Inside a long solver step, the relative difference
-between readings can exceed `rtol`. The run store keeps the run of a log under its key
+finished with no further edit, both runs make the same decisions in the same order, and their
+values agree within the limits in `docs/language/numerics.md`, "Reproducibility". The draws stay
+the same. The run store keeps the run of a log under its key
 (`napkin.store.run`).
 
 **Saving.** `save` writes the checkpoint at which the session waits, with its edits, and `load`

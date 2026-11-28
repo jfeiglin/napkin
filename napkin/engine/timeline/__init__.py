@@ -68,9 +68,8 @@ def resume(program, checkpoint):
     """Go on with a checkpoint of a run of a program, in this process or another: the run is made
     again from the checkpoint's saved state (`saved.py`), with its edits, and goes on from the stop.
     Return the completed record or the next checkpoint. If you resume without an edit, the run
-    makes the same decisions in the same order as the uninterrupted run. The values agree closely.
-    Inside a long solver step, the relative difference between readings can exceed `rtol`.
-    A checkpoint of another program or of another version of the engine is refused
+    makes the same decisions in the same order as the uninterrupted run, and its values agree within
+    the limits in `docs/language/numerics.md`, "Reproducibility". A checkpoint of another program or of another version of the engine is refused
     (`CheckpointError`), and so is one whose saved state does not make its state again."""
     if program_digest(program) != checkpoint.program:
         raise CheckpointError('the checkpoint is of another program: the SHA-256 of its bytes differs')
