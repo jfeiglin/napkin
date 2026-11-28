@@ -4,6 +4,7 @@ from bisect import bisect_left
 from dataclasses import replace
 
 from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline.record import Reader
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, dumps, loads
 from napkin.program.record import Key
@@ -65,12 +66,13 @@ def test_scope_covers_only_clock_settings_and_counts_distinct_omissions():
 
 def test_budget_cutoff_excludes_a_rate_first_installed_at_that_time():
     model = compile_text(SCOPE, UNITS)
-    key = Key('yard', ('pipe', 'request'))
+    # The stock that the pipe fills: its pieces start where the definition changes at 1 h.
+    key = Key('yard', ('sink',))
     selected = replace(model.configuration.request, everything=False, keys=(key,))
     configuration = replace(model.configuration, request=selected)
     record = Run(Plan.of(model.program, configuration)).run()
-    pipe = record.history(key)
-    starts = sorted(row.t for row in pipe.pieces[: pipe.charged_pieces()])
+    sink = record.history(key)
+    starts = sorted(row.t for row in sink.pieces[: sink.charged_pieces()])
     budget = bisect_left(starts, 1)
     assert starts[budget] == 1 and 1 in record.manifest.check_times
     small = replace(configuration, request=replace(selected, pieces=budget))
@@ -121,10 +123,18 @@ def test_an_occurrence_rate_starts_using_the_piece_budget_at_its_birth():
     full = Run(Plan.of(model.program, config)).run()
     assert full.failure is None
     at_birth = replace(config, request=replace(config.request, horizon=1))
-    opening = Run(Plan.of(model.program, at_birth)).run().history(Key('yard.work#0', ('extra', 'request')))
-    assert [(piece.t, piece.value) for piece in opening.pieces] == [(1, 2)]
-    trimmed = full.within(51)
-    limited = replace(config, request=replace(config.request, pieces=51))
+    opening = Run(Plan.of(model.program, at_birth)).run()
+    # The reader works the request out; the rate that it gives is kept from the occurrence's birth.
+    assert Reader(opening, model.program).at('yard.work#0.extra.request', 1) == 2
+    assert [piece.t for piece in opening.history(Key('yard.work#0', ('extra', 'actual_rate'))).pieces] == [1]
+    # A budget of the pieces kept before the birth stops the run there.
+    starts = sorted(
+        p.t for h in full.histories if full.manifest.names(h.key) for p in h.pieces[: h.charged_pieces()]
+    )
+    budget = bisect_left(starts, 1)
+    assert starts[budget] == 1
+    trimmed = full.within(budget)
+    limited = replace(config, request=replace(config.request, pieces=budget))
     live = Run(Plan.of(model.program, limited)).run()
 
     def charged_starts(record):

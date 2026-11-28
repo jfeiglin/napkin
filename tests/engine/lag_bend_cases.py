@@ -1,4 +1,4 @@
-"""Integrate a short triangular excess above a rising stock and check its saved history."""
+"""Integrate a short triangular excess above a rising stock and check its pieces (`Reader.history`)."""
 
 from dataclasses import replace
 from decimal import Decimal
@@ -10,7 +10,7 @@ from traceback import format_exc
 
 from napkin.engine import read, run
 from napkin.engine.report import Lag, report
-from napkin.engine.timeline.record import key_of
+from napkin.engine.timeline.record import Reader, key_of
 from napkin.model.compile import compile_text
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
@@ -86,7 +86,7 @@ def check_lag_bends(seed):
                 read(record, model.program, list(exact), grid), plain.values, delayed.values, strict=True
             ):
                 path = values.path
-                history = record.history(key_of(model.program, path))
+                history = Reader(record, model.program).history(key_of(model.program, path))
                 for t, direct in zip(interior, shown.values, strict=True):
                     expected = rate * (max(t, min(2 * t - a, b)) if path == 'yard.credit' else t)
                     _compare(errors, f'{path}/report@{t:g}', direct, expected, rate)

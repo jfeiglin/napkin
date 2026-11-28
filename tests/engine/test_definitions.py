@@ -21,6 +21,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read, run
+from napkin.engine.timeline.record import Reader
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     BOOL,
@@ -94,7 +95,7 @@ def test_a_stage_gives_a_formula_a_new_calculation_that_its_readers_follow():
     water = values(record, program, 'tank.water', [1, 2, 3, 4, 6])
     expected = [9, 8] + [8 * math.exp(-(t - 2) / 4) for t in (3, 4, 6)]
     assert water == pytest.approx(expected, rel=1e-7)
-    (history,) = [found for found in record.histories if found.key == Key('tank', ('drain',))]
+    history = Reader(record, program).history(Key('tank', ('drain',)))
     assert [history.at(time) for time in (1, 2, 4)] == pytest.approx([1, 2, 2 * math.exp(-0.5)], rel=1e-7)
     assert values(record, program, 'tank.drain', [1, 4]) == pytest.approx(
         [1, 8 * math.exp(-0.5) / 4], rel=1e-7
@@ -196,8 +197,11 @@ def test_a_request_takes_a_formula_then_a_number_again():
     times = [0, 0.5, 1, 1.5, 2, 2.5, 3, 4, 5]
     assert values(record, program, 'tank.water', times) == pytest.approx([10, 9.5, 9, 8, 7, 5.5, 4, 3, 2])
     assert values(record, program, 'tank.out.request', times) == pytest.approx([1, 1, 2, 2, 3, 3, 1, 1, 1])
-    # The history that the record keeps of the request has the pieces of each definition too.
-    (history,) = [found for found in record.histories if found.key == Key('tank', ('out', 'request'))]
+    # The record keeps the request's captured span, a number from 3 h; the reader works its formulas
+    # out, and its pieces (`Reader.history`) have those of each definition.
+    key = Key('tank', ('out', 'request'))
+    assert [float(piece.t) for piece in record.history(key).pieces] == [3.0]
+    history = Reader(record, program).history(key)
     assert [history.at(time) for time in times] == pytest.approx([1, 1, 2, 2, 3, 3, 1, 1, 1])
     agrees_with_the_oracle(program, record, ['tank.water', 'tank.out.request', 'tank.out.actual_rate'], times)
 

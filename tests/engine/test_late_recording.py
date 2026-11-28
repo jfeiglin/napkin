@@ -81,7 +81,7 @@ def test_a_checkpoint_between_siblings_sees_the_newly_needed_stock(tmp_path):
     meter_key = key_of(program, 'yard.meter')
     total_key = key_of(program, 'yard.total')
     assert checkpoint.record.history(meter_key).at(0.3) == pytest.approx((observation(0.3) - 1) / 3)
-    assert checkpoint.record.history(total_key).at(0.3) == pytest.approx(observation(0.3))
+    assert Reader(checkpoint.record, program).history(total_key).at(0.3) == pytest.approx(observation(0.3))
     (total,) = read(checkpoint.record, program, ('yard.total',), (0.2, 0.3))
     assert total.values == pytest.approx((0, observation(0.3)), rel=1e-7)
     assert all(t != 0.3 for t, _, _ in live.recorder.pieces.get('yard.meter', ()))
@@ -90,23 +90,6 @@ def test_a_checkpoint_between_siblings_sees_the_newly_needed_stock(tmp_path):
     continuation = live.resume()
     assert_resume_parity(program, selected, straight, continuation)
     assert_resume_parity(program, selected, straight, in_a_fresh_process(program, checkpoint, tmp_path))
-
-
-def test_the_first_total_piece_at_the_join_exceeds_a_one_piece_budget():
-    model, selected = meter_observation()
-    configuration = replace(selected, request=replace(selected.request, pieces=1))
-    straight = run(model.program, configuration)
-    assert straight.failure is not None and straight.failure.t == 0.3
-    assert straight.failure.detail('budget') == 1
-    assert [p.t for p in straight.history(key_of(model.program, 'yard.total')).pieces] == [0]
-    # A pause at that moment does not end the run: it keeps the record within its budget, and the
-    # run then stops by its budget there, as the run with no pause does.
-    live = Run(Plan.of(model.program, configuration), (Breakpoint('yard.watch.step[0]'),))
-    checkpoint = live.run()
-    assert isinstance(checkpoint, Checkpoint) and checkpoint.stop.t == 0.3
-    assert checkpoint.record.failure is None
-    assert [p.t for p in checkpoint.record.history(key_of(model.program, 'yard.total')).pieces] == [0]
-    assert live.resume() == straight
 
 
 def test_skipped_stock_remains_identifiable_after_its_sparse_producer_retires(tmp_path):

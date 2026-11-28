@@ -110,16 +110,6 @@ def test_held_budget_matches_the_latest_complete_prefix_that_fits(keys):
         assert sum(h.charged_pieces() for h in actual.histories if actual.manifest.names(h.key)) <= budget
 
 
-def test_clock_changes_between_held_stock_boundaries_count_toward_the_budget():
-    program = held_program(clock=True)
-    key = Key('', ('later',))
-    whole, _ = run_held(program, (key,), 100_000)
-    assert [p.value for p in whole.history(key).pieces] == [False, True]
-    limited, _ = run_held(program, (key,), 1)
-    assert limited == requested(whole.within(1), program)
-    assert limited.end == 2
-
-
 @pytest.mark.parametrize('keys', [(), (Key('', ('alias',)),)])
 def test_zero_horizon_ends_at_the_same_budget(keys):
     program = held_program()
@@ -149,7 +139,7 @@ def test_repeated_checkpoint_projections_at_an_independent_bound_keep_the_same_r
 
 def test_stage_breakpoints_on_held_bounds_and_serialized_resume_obey_the_budget():
     program = held_program(pause=True)
-    keys = (Key('', ('alias',)),)
+    keys = (Key('tanks.r0', ('water',)),)  # a stock that empties at 1 h (a formula charges no budget)
     stops = (Breakpoint('reader.pause.step[0]'), Breakpoint('reader.pause.step[1]'))
 
     def paused(budget):
@@ -169,8 +159,8 @@ def test_stage_breakpoints_on_held_bounds_and_serialized_resume_obey_the_budget(
         assert actual == requested(whole.within(budget), program)
         available = [(at, record) for at, record in checkpoints if record.within(budget).failure is None]
         assert prefixes == available
-        if budget == 1:
-            assert actual.end == 1 and not prefixes
+        if budget == 1:  # the stock's opening point and line both start at 0 h
+            assert actual.end == 0 and not prefixes
 
 
 def test_keyed_flow_stops_at_the_last_boundary_that_fits():
@@ -184,7 +174,9 @@ def test_keyed_flow_stops_at_the_last_boundary_that_fits():
     assert actual.end == max(t for t in whole.manifest.check_times if sum(at < t for at in starts) <= budget)
 
 
-@pytest.mark.parametrize('keys', [(), (Key('plant', ('alias',)),)])
+@pytest.mark.parametrize(
+    'keys', [(), (Key('plant', ('a', 'actual_rate')), Key('plant', ('b', 'actual_rate')))]
+)
 def test_summed_held_connections_keep_the_same_budget_failure_and_checkpoint_projection(keys):
     b = Builder({'L': {'volume': 1}, 'h': {'time': 1}})
     b.entity(

@@ -1,12 +1,16 @@
-"""A later producer or definition cannot change a closed interval's stored representation."""
+"""A later producer or definition cannot change what a closed interval reads: the record keeps the
+histories of what a sum or an alias reads, and its reader works the sum and the alias out from them."""
 
 from dataclasses import replace
 
+import pytest
+
+from napkin.engine import read
 from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.record import requested
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
-from napkin.program.record import BalancePoint, Key
+from napkin.program.record import Key
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
 
@@ -58,10 +62,12 @@ yard.tick.start()
     names = ('total', 'marks')
     _, whole = recorded(model, names)
     assert whole.failure is None
-    key = Key('yard', ('total',))
-    total = whole.history(key)
-    assert [(p.t, p.value, p.rate, p.curve) for p in total.pieces if p.t < 2] == [(0, 4, 2, None)]
-    assert any(p.t >= 2 and p.curve is not None for p in total.pieces)
+    early, late = [0.25 * k for k in range(8)], [2.5, 3, 3.5, 4]
+    (total,) = read(whole, model.program, ['yard.total'], early + late)
+    # Two straight stocks: 4 + 2 t before the pump starts at 2 h, a curve after it.
+    assert list(total.values[: len(early)]) == pytest.approx([4 + 2 * t for t in early], rel=1e-12)
+    assert list(total.values[len(early) :]) == pytest.approx([4 + 2 * t + (t * t - 4) / 2 for t in late])
+    assert not any(history.key == Key('yard', ('total',)) for history in whole.histories)
     for budget in (3, 4, 5):
         _, limited = recorded(model, names, budget=budget)
         assert limited == requested(whole.within(budget), model.program)
@@ -69,7 +75,8 @@ yard.tick.start()
     _, unlimited = recorded(model, ('total',))
     run, checkpoint = recorded(model, ('total',), budget=1, stop=(Breakpoint('yard.tick.step[2]'),))
     assert isinstance(checkpoint, Checkpoint) and checkpoint.stop.t == 1.5
-    assert checkpoint.record.history(key).pieces == total.pieces[:1]
+    (seen,) = read(checkpoint.record, model.program, ['yard.total'], early[:6])
+    assert seen.values == total.values[:6]
     assert run.resume() == requested(unlimited.within(1), model.program)
 
 
@@ -95,13 +102,14 @@ yard.tick.start()
     _, whole = recorded(model, names)
     _, before = recorded(model, names, horizon=1)
     assert whole.failure is None and before.failure is None
-    for name in names:
-        key = Key('yard', (name,))
-        history = whole.history(key)
-        closed = tuple(p for p in history.pieces if p.t < 2)
-        assert before.history(key).pieces == (*closed, BalancePoint(1, 3))
-        assert [(p.rate, p.curve) for p in history.pieces if p.t == 0] == [(0, None), (1, None)]
-        assert abs(history.at(3) - 9) < 1e-9
+    early = [0.25 * k for k in range(5)]
+    paths = [f'yard.{name}' for name in names]
+    # The early alias reads the level, 2 + t L, to 1 h in both runs; from 2 h it is t² L.
+    for found, seen in zip(
+        read(whole, model.program, paths, early), read(before, model.program, paths, early)
+    ):
+        assert found.values == seen.values == pytest.approx([2 + t for t in early], rel=1e-12)
+    assert [reading.values for reading in read(whole, model.program, paths, [3])] == [(9.0,), (9.0,)]
     for budget in (4, 5):
         _, limited = recorded(model, names, budget=budget)
         assert limited == requested(whole.within(budget), model.program)

@@ -721,44 +721,28 @@ class Stocks:
         return max(self.balances[name][2], min(accepted, through))
 
     def project(self, record, recorder=None):
-        """Show the exact balance of each moving stock and its direct aliases at an inclusive cutoff.
-        An added balance point is exempt from the budget. An actual posting at the cutoff still counts."""
+        """Show the exact balance of each moving stock at an inclusive cutoff. An added balance point is
+        exempt from the budget. An actual posting at the cutoff still counts."""
         end = record.end
         if record.after(end) is not None:
             return record
-        run = self.run
-        recorder = run.recorder if recorder is None else recorder
+        recorder = self.run.recorder if recorder is None else recorder
         histories = {name_of(h.key): h for h in record.histories}
         projected, amounts = {}, {}
         for name in recorder._order:
             history = histories.get(name)
-            if history is None or not history.pieces:
+            if history is None or not history.pieces or name not in self.balances:
                 continue
-            if name in self.balances:
-                at = end if record.failure is None else self._failure_balance_time(name, end)
-                actual = float(self.point(name, at, amounts)[0])
-                last = history.pieces[-1]
-                if last.curve is None and last.rate == 0 and last.at(end) == actual:
-                    continue
-                endpoint = BalancePoint(end, actual)
-            else:
-                value = run.plan.values[name]
-                if value.kind != FORMULA or not isinstance(value.node, nodes.Ref) or name in run.frozen:
-                    continue
-                source = value.node.name
-                if source not in projected:
-                    continue
-                raw = recorder.supplied_binding(name, value)
-                if raw and raw[0][0] <= end:
-                    continue
-                # The binding already owns its native prefix, including earlier definitions.
-                # Its last reading comes from the source's final history.
-                endpoint = projected[source].pieces[-1]
+            at = end if record.failure is None else self._failure_balance_time(name, end)
+            actual = float(self.point(name, at, amounts)[0])
+            last = history.pieces[-1]
+            if last.curve is None and last.rate == 0 and last.at(end) == actual:
+                continue
+            endpoint = BalancePoint(end, actual)
             pieces = history.pieces
             if pieces[-1].t == end:
-                # Keep the charge on a real landing, including the start of an alias binding.
+                # Keep the charge on a real landing.
                 last = pieces[-1]
-                actual = endpoint.at(end)
                 if last.at(end) != actual:
                     last = replace(last, value=actual, rate=0.0, curve=None)
                 pieces = (*pieces[:-1], last)

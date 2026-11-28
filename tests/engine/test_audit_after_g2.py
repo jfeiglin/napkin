@@ -19,6 +19,7 @@ import pytest
 
 from napkin.engine.report import Lag, report
 from napkin.engine.timeline import Plan, Run, read, run
+from napkin.engine.timeline.record import Reader
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SINK,
@@ -149,9 +150,14 @@ def test_a_stage_whose_second_start_fails_is_discarded_whole(where, failure):
     assert ('outside its range' if failure == 'range' else 'max_occurrences') in message
     found = read(record, program, ['depot.orders', 'depot.pace', 'depot.quiet'], [at])
     assert [reading.values for reading in found] == [(0,), (1,), (at,)]
-    # The histories that the record holds say the same, read without the engine's reader.
-    held = [record.value(Key('depot', (name,)), at) for name in ('orders', 'pace', 'quiet')]
-    assert held == [0, 1, pytest.approx(at)]
+    # The history that the record holds says the same, read without the engine's reader; the reader
+    # works `pace` and `quiet` out (the record keeps no history of them), and so do their pieces.
+    assert record.value(Key('depot', ('orders',)), at) == 0
+    curves = Reader(record, program)
+    assert [curves.history(Key('depot', (name,))).at(at) for name in ('pace', 'quiet')] == [
+        1,
+        pytest.approx(at),
+    ]
     assert not record.entries('start', 'depot.child')
     assert not record.entries('commit', 'depot.order.step[0]') and not record.entries('fire')
     assert record.trace[-1] == record.failure

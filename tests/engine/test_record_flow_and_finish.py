@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from napkin.engine.timeline import Plan, Run, read, run
-from napkin.engine.timeline.record import Recorder, key_of, requested
+from napkin.engine.timeline.record import Reader, Recorder, key_of, requested
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from tests.engine.record_history_oracle import check_history_rebuilds
@@ -94,23 +94,31 @@ def test_equal_rate_handoff_adds_the_new_pump_to_the_endpoint_reads(monkeypatch)
     rates = (1, 1, 1, 2, 2, 0, 0)
     expected = (rates, rates, (0, 1, 1, 1, 1, 1, 1))
     assert tuple(r.values for r in read(record, program, ENDPOINT_PATHS, times)) == expected
+    reader = Reader(record, program)
     for path, readings in zip(ENDPOINT_PATHS, expected, strict=True):
-        history = record.history(key_of(program, path))
+        history = reader.history(key_of(program, path))
         assert tuple(history.at(t) for t in times) == readings
     assert reference.updates and not reference.closed_spans
 
 
-@pytest.mark.parametrize(('cutoff', 'budget'), [(2, 3), (3, 4)])
-def test_budget_stop_at_and_after_handoff_matches_both_continuations(cutoff, budget, tmp_path, monkeypatch):
+@pytest.mark.parametrize('cutoff', [2, 3])
+def test_budget_stop_at_and_after_handoff_matches_both_continuations(cutoff, tmp_path, monkeypatch):
     reference = check_history_rebuilds(monkeypatch)
-    program, configuration = selected(ENDPOINT_TURNOVER, ENDPOINT_PATHS)
+    # The stock and a count of the handoffs are kept, so they use the budget; the reads of the outflow
+    # are worked out and use none.
+    source = ENDPOINT_TURNOVER.replace(
+        '            this.second.start()\n',
+        '            this.second.start()\n            this.handoffs = 1\n',
+    ).replace('    members_total =', '    handoffs = 0\n    members_total =')
+    program, configuration = selected(source, ('tank.stock', 'tank.handoffs', *ENDPOINT_PATHS))
     full = run(program, configuration)
     assert full.failure is None
     starts = sorted(
         p.t for h in full.histories if full.manifest.names(h.key) for p in h.pieces[: h.charged_pieces()]
     )
     assert cutoff in full.manifest.check_times
-    assert sum(t < cutoff for t in starts) == budget and starts[budget] == cutoff
+    budget = sum(t < cutoff for t in starts)
+    assert starts[budget] == cutoff
     bounded = replace(configuration, request=replace(configuration.request, pieces=budget))
     straight = run(program, bounded)
     assert straight.failure is not None and straight.failure.t == cutoff
@@ -188,9 +196,10 @@ yard.job.start()""",
         (3, 3, 3),
         (7, 17, 19),
     )
-    assert live_calls and max(live_calls) <= 2
-    assert {3, 5, 7} <= set(rebuilt_calls)
+    # The recorder never fits a formula of an occurrence: it keeps one piece, its value at the finish.
+    assert not live_calls and not rebuilt_calls
     assert {end for end, _ in frozen_pieces} == {2, 3, 5, 7}
     final = tuple(record.history(key_of(program, p)).pieces for p in FIRST_JOB)
+    assert [[(piece.t, piece.value) for piece in pieces] for pieces in final] == [[(2, 9)], [(2, 3)]]
     assert all(pieces == final for _, pieces in frozen_pieces)
     assert reference.updates and not reference.closed_spans

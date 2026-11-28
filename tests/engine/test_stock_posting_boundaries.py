@@ -7,7 +7,7 @@ import pytest
 
 from napkin.engine.timeline import Plan, Run, read, resume
 from napkin.model.compile import compile_text
-from napkin.program.checkpoint import Breakpoint, dumps, encode, loads
+from napkin.program.checkpoint import Breakpoint, dumps, loads
 from napkin.program.record import BalancePoint, Key
 from tests.engine.resume_parity import assert_resume_parity
 
@@ -87,7 +87,9 @@ def test_recorded_stock_at_horizon_is_the_same_rounded_balance_a_stage_can_spend
     for name, balance in (('plant.pool', 10_000_000 + delivered), ('plant.donor', 1 - delivered)):
         assert machine.stock_balance(name, 1) == balance
         assert read(record, model.program, [name], [1])[0].values == (float(balance),)
-    assert record.history(Key('plant', ('reported_pool',))).at(1) == float(10_000_000 + delivered)
+    assert read(record, model.program, ['plant.reported_pool'], [1])[0].values == (
+        float(10_000_000 + delivered),
+    )
 
 
 @pytest.mark.parametrize('cutoff', ['horizon', 'checkpoint', 'failure'])
@@ -104,9 +106,12 @@ def test_selected_stock_alias_shows_the_exact_balance_at_an_inclusive_cutoff(cut
 plant.inspect.start()
 """
     model = compile_text(source, UNITS)
-    key = Key('plant', ('reported_pool',))
+    key, pool = Key('plant', ('reported_pool',)), Key('plant', ('pool',))
     request = replace(
-        model.configuration.request, horizon=0.5 if cutoff == 'horizon' else 1, everything=False, keys=(key,)
+        model.configuration.request,
+        horizon=0.5 if cutoff == 'horizon' else 1,
+        everything=False,
+        keys=(key, pool),
     )
     stops = (Breakpoint('plant.inspect.step[0].do[0]'),) if cutoff == 'checkpoint' else ()
 
@@ -121,15 +126,15 @@ plant.inspect.start()
         assert 'division by zero' in record.failure.detail('message')
     else:
         assert record.failure is None
-    stock = record.history(Key('plant', ('pool',)))
-    alias = record.history(key)
-    # The integral of 0.1 t through half an hour is 1/80 L.
-    assert alias.at(0.5) == stock.at(0.5) == float(10_000_000 + Fraction(1, 80))
+    stock = record.history(pool)
+    # The integral of 0.1 t through half an hour is 1/80 L. The record keeps no history of the alias:
+    # its reader reads the stock's exact balance at the cutoff.
+    assert stock.at(0.5) == float(10_000_000 + Fraction(1, 80))
     assert read(record, model.program, [str(key)], [0.5])[0].values == (stock.at(0.5),)
-    assert isinstance(alias.pieces[-1], BalancePoint)
-    assert alias.pieces[-1] == stock.pieces[-1]
-    charged = len(alias.pieces) - 1
-    assert alias.charged_pieces() == charged
+    assert not any(history.key == key for history in record.histories)
+    assert isinstance(stock.pieces[-1], BalancePoint)
+    charged = len(stock.pieces) - 1
+    assert stock.charged_pieces() == charged
     assert observe(replace(request, pieces=charged)) == record
 
 
@@ -152,19 +157,15 @@ plant.inspect.start()
     live = Run(Plan.of(model.program, model.configuration), (Breakpoint('plant.inspect.step[1]'),))
     checkpoint = loads(dumps(live.run()))
     assert checkpoint.stop.t == 0.5
+    early = [0, 0.1, 0.2]
     for record in (checkpoint.record, live.resume(), resume(model.program, checkpoint)):
         assert record.failure is None
-        donor = record.history(Key('plant', ('donor',)))
-        pool = record.history(Key('plant', ('pool',)))
-        prefix = [piece for piece in donor.pieces if piece.t < 0.25]
-        for name in ('watched', 'copy'):
-            history = record.history(Key('plant', (name,)))
-            assert [piece for piece in history.pieces if piece.t < 0.25] == prefix
-            assert history.at(record.end) == pool.at(record.end)
-            assert not any(isinstance(piece, BalancePoint) for piece in history.pieces[:-1])
+        donor, pool = read(record, model.program, ['plant.donor', 'plant.pool'], [*early, record.end])
+        for found in read(record, model.program, ['plant.watched', 'plant.copy'], [*early, record.end]):
+            assert found.values == (*donor.values[:3], pool.values[3])
 
 
-def test_rebinding_a_literal_to_an_equal_stock_keeps_the_encoded_prefix():
+def test_rebinding_a_constant_to_an_equal_stock_keeps_what_it_reads():
     model = compile_text(
         """scenario "An equal opening"
     horizon 1 h
@@ -187,14 +188,12 @@ plant.inspect.start()
     early = Run(Plan.of(model.program, replace(config, request=replace(config.request, horizon=0.25)))).run()
     whole = Run(Plan.of(model.program, config)).run()
     assert early.failure is whole.failure is None
-    watched, pool = Key('plant', ('watched',)), Key('plant', ('pool',))
-    literal = early.history(watched).pieces
-    # The literal and stock have numerically equal held rates with different encodings.
-    assert literal == early.history(pool).pieces
-    assert encode(literal) != encode(early.history(pool).pieces)
-    history = whole.history(watched)
-    assert encode(tuple(piece for piece in history.pieces if piece.t < 0.5)) == encode(literal)
-    assert history.at(1) == whole.history(pool).at(1) == 2.25
+    # The record keeps no history of `watched` (a formula in each definition): its reader gives 2 L,
+    # then the pool, 2.25 L at 1 h.
+    times = [0, 0.1, 0.25]
+    assert read(early, model.program, ['plant.watched'], times)[0].values == (2, 2, 2)
+    assert read(whole, model.program, ['plant.watched'], times)[0].values == (2, 2, 2)
+    assert read(whole, model.program, ['plant.watched', 'plant.pool'], [1])[0].values == (2.25,)
 
 
 def test_two_external_edits_keep_their_small_net_transfer_after_a_restore():

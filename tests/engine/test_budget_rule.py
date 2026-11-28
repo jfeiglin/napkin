@@ -58,6 +58,15 @@ from napkin.session import Log
 from tests.engine.resume_parity import assert_resume_parity
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
+METER = Key('plant', ('meter', 'actual_rate'))
+
+
+def meter(expression):
+    """A source-to-sink flow whose request follows a dimensionless formula, in L/h: the record keeps
+    the fitted pieces of its rate (`METER`), which a budget counts; it keeps none of a formula's."""
+    return flow('meter', SOURCE, SINK, request=formula(expression * q(1, 'L/h')), capacity=q(1e12, 'L/h'))
+
+
 LONGEST = 4  # the horizon of the stored longer run
 PATHS = ['plant.w0', 'plant.w1', 'plant.ticks', 'plant.want', 'plant.total', 'plant.pipe.actual_rate']
 LEDGERS = ['plant.w0.external', 'plant.w1.external']
@@ -80,8 +89,10 @@ def test_exclusive_budget_failure_has_round_zero_with_or_without_a_later_pause()
         assert at_check.within(budget) == expected
 
 
-@pytest.mark.parametrize('path', ['water', 'report'])
+@pytest.mark.parametrize('path', ['water', 'meter.actual_rate'], ids=['water', 'report'])
 def test_unrelated_tick_checks_the_budget_without_publishing_the_open_step(monkeypatch, path):
+    """The report is a source-to-sink rate whose request is a formula of the water: the record keeps
+    its fitted pieces, which a budget counts (a formula's own pieces it keeps nowhere)."""
     from napkin.engine.timeline import plan
     from napkin.engine.timeline.record import Recorder
     from napkin.model.compile import compile_text
@@ -96,14 +107,16 @@ tank:
         request = formula(1 L/h + t * 1 L/h/h)
     flow drain: this.water -> SINK
         request = formula(0.5 L/h + t * 0.25 L/h/h)
-    report = formula(max(this.water, 10.75 L))
+    flow meter: SOURCE -> SINK
+        request = formula(max(this.water, 10.75 L) / 1 h)
+        capacity = 1000 L/h
     tick = event():
         after 1 h
 tank.tick.start()
 """,
         UNITS,
     ).program
-    key = Key('tank', (path,))
+    key = Key('tank', tuple(path.split('.')))
     config = Configuration(Request(2, everything=False, keys=(key,)))
     live = Run(Plan.of(program, config))
     checks = []
@@ -208,51 +221,16 @@ clock.tick.start()
     assert isinstance(limited.value(WATER, cutoff), Unavailable)
 
 
-def test_a_formula_landing_cleared_in_the_same_moment_does_not_exhaust_one_piece():
-    from napkin.model.compile import compile_text
-
-    model = compile_text(
-        """scenario "Two rounds at the same moment"
-    horizon 2 h
-box:
-    x = 0
-    reading = formula(2 * this.x)
-    tick = event():
-        after 1 h:
-            this.x = 1
-            this.clear_flag.start()
-    clear_flag = event():
-        after 0 h:
-            this.x = 0
-box.tick.start()
-""",
-        {'h': {'time': 1}},
-    )
-    key = Key('box', ('reading',))
-    request = replace(model.configuration.request, everything=False, keys=(key,))
-
-    def run(request):
-        return Run(Plan.of(model.program, replace(model.configuration, request=request))).run()
-
-    whole = run(request)
-    limited = run(replace(request, pieces=1))
-    assert whole.end == 2 and whole.failure is None
-    writes = [entry for entry in whole.trace if entry.kind == 'commit' and entry.t == 1]
-    assert len(writes) == 2 and writes[0].round < writes[1].round
-    assert whole.history(key).pieces == (Piece(0, 0),)
-    assert limited == whole.within(1) == whole
-
-
 def test_a_pause_between_two_rounds_keeps_the_record_within_its_budget_and_does_not_end_the_run():
     from napkin.model.compile import compile_text
 
-    # At 1 h a first round sets x = 1 and a second round clears it: the finished run has one piece.
+    # At 1 h a first round sets x = 1 and a second round clears it: x has pieces at 0 h and at 1 h, so
+    # a run within one piece stops by its budget at 1 h, with the piece before it.
     model = compile_text(
         """scenario "Two rounds at the same moment"
     horizon 2 h
 box:
     x = 0
-    reading = formula(2 * this.x)
     tick = event():
         after 1 h:
             this.x = 1
@@ -264,16 +242,18 @@ box.tick.start()
 """,
         {'h': {'time': 1}},
     )
-    key = Key('box', ('reading',))
+    key = Key('box', ('x',))
     configuration = replace(
         model.configuration,
         request=replace(model.configuration.request, everything=False, keys=(key,), pieces=1),
     )
     straight = Run(Plan.of(model.program, configuration)).run()
-    assert straight.failure is None and straight.history(key).pieces == (Piece(0, 0),)
+    assert straight.failure is not None and straight.failure.t == 1
+    assert straight.history(key).pieces == (Piece(0, 0),)
     live = Run(Plan.of(model.program, configuration), (Breakpoint('box.clear_flag.step[0]'),))
     checkpoint = live.run()
-    # Between the rounds the record holds the one piece before 1 h; the state holds x = 1.
+    # Between the rounds the record holds the one piece before 1 h; the state holds x = 1. The pause
+    # does not end the run: resumed, it stops by its budget where the run with no pause does.
     assert isinstance(checkpoint, Checkpoint) and checkpoint.stop.t == 1
     assert checkpoint.record.failure is None and checkpoint.record.history(key).pieces == (Piece(0, 0),)
     saved = loads(dumps(checkpoint))
@@ -677,113 +657,6 @@ def test_committed_posting_stops_at_the_last_boundary_that_fits(monkeypatch):
     assert visited == [1]
 
 
-@pytest.mark.parametrize('first_stage', [None, 1, 10])
-def test_a_clock_formula_exhausts_its_budget_on_the_first_completed_span(first_stage):
-    """The first completed span is [0,1] with hourly stages, otherwise [0,10].
-    The former needs one piece. With the default fit tolerance, the first piece
-    of the longer span covers [0,0.625], but there is no check at 0.625 h."""
-    from napkin.program.build import call, t
-
-    b = Builder(UNITS)
-    ticks = (
-        [
-            event(
-                'tick',
-                after(q(0, 'h'), assign(this.ticks, 0)),
-                after(q(0, 'h'), assign(this.ticks, 0)),
-                *(after(q(first_stage, 'h'), add(this.ticks, 1)) for _ in range(10 // first_stage)),
-            )
-        ]
-        if first_stage is not None
-        else []
-    )
-    b.entity(
-        'plant',
-        value('curve', '', formula(call('exp', t / q(1, 'h')))),
-        value('ticks', '', 0),
-        *ticks,
-    )
-    if ticks:
-        b.setup(start(named('plant').tick))
-    key = Key('plant', ('curve',))
-    request = Request(10, everything=False, keys=(key,), pieces=1)
-    made = Run(Plan.of(b.finish(), Configuration(request)))
-    record = made.run()
-    full_request = replace(request, pieces=1_000)
-    whole = Run(Plan.of(made.plan.program, Configuration(full_request))).run()
-    assert record == requested(whole.within(1), made.plan.program)
-    if first_stage != 1:
-        starts = charged_starts(whole)
-        assert 0 < starts[1] < 10
-        assert whole.manifest.check_times == (0, 10)
-    cutoff = 1 if first_stage == 1 else 0
-    assert record.failure is not None and record.failure.t == cutoff
-    assert record.failure.round == 0
-    if cutoff:
-        assert record.history(key).pieces[0].curve.length == cutoff
-    else:
-        assert not record.histories
-    assert made.env['plant.ticks'] == (1 if first_stage == 1 else 0)
-
-
-def test_a_completed_fit_stops_before_the_next_write_to_its_input():
-    """The first two completed spans begin at 0 and 1 h. Ticks advance the
-    recorder even though the offset will not change until 5 h."""
-    from napkin.program.build import call, t
-
-    b = Builder(UNITS)
-    b.entity(
-        'plant',
-        value('offset', '', 0),
-        value('ticks', '', 0),
-        value('curve', '', formula(call('exp', t / q(1, 'h')) + this.offset)),
-        event(
-            'tick',
-            after(q(1, 'h'), add(this.ticks, 1)),
-            after(q(1, 'h'), add(this.ticks, 1)),
-            after(q(3, 'h'), add(this.offset, 1)),
-            after(q(1, 'h'), add(this.ticks, 1)),
-        ),
-    )
-    b.setup(start(named('plant').tick))
-    key = Key('plant', ('curve',))
-    request = Request(10, everything=False, keys=(key,), pieces=1)
-    made = Run(Plan.of(b.finish(), Configuration(request)))
-    record = made.run()
-    assert record.failure is not None and record.failure.t == 1
-    assert record.history(key).pieces[0].curve.length == 1
-    assert (made.env['plant.offset'], made.env['plant.ticks']) == (0, 1)
-
-
-@pytest.mark.parametrize('offset_time', [2, 5])
-def test_a_raw_counter_and_a_curve_stop_before_the_next_input_write(offset_time):
-    """The counter and the curve each start a piece at 0 h. The counter adds
-    one at 1 h, independently of how long it takes for the offset to change."""
-    from napkin.program.build import call, t
-
-    b = Builder(UNITS)
-    b.entity(
-        'plant',
-        value('offset', '', 0),
-        value('count', '', 0),
-        value('curve', '', formula(call('exp', t / q(1, 'h')) + this.offset)),
-        event(
-            'tick',
-            after(q(1, 'h'), add(this.count, 1)),
-            after(q(offset_time - 1, 'h'), add(this.offset, 1)),
-            after(q(1, 'h'), add(this.count, 1)),
-        ),
-    )
-    b.setup(start(named('plant').tick))
-    curve = Key('plant', ('curve',))
-    request = Request(10, everything=False, keys=(curve, Key('plant', ('count',))), pieces=2)
-    made = Run(Plan.of(b.finish(), Configuration(request)))
-    record = made.run()
-    assert record.failure.t == 1
-    assert record.history(curve).pieces[0].curve.length == 1
-    assert (made.env['plant.offset'], made.env['plant.count']) == (0, 1)
-
-
 def test_a_selected_tanks_starting_line_exhausts_the_budget_before_the_tick():
     """The 10 L starting piece and the -2 L/h line both begin at 0 h."""
     request = Request(4, everything=False, keys=(WATER,), pieces=1)
@@ -795,7 +668,7 @@ def test_a_selected_tanks_starting_line_exhausts_the_budget_before_the_tick():
 
 @pytest.mark.parametrize('ticks', [32, 128])
 def test_repeated_budget_checks_append_only_the_changed_selected_pieces(ticks, monkeypatch):
-    """Double the counter at each hour. Unselected peers and past counter values need no visit."""
+    """Add one to the counter at each hour. Unselected peers and past counter values need no visit."""
     from napkin.engine.timeline import record as recording
 
     b = Builder(UNITS)
@@ -807,7 +680,7 @@ def test_repeated_budget_checks_append_only_the_changed_selected_pieces(ticks, m
         event('tick', *(after(q(1, 'h'), add(this.count, 1)) for _ in range(ticks))),
     )
     b.setup(start(named('plant').tick))
-    key = Key('plant', ('double',))
+    key = Key('plant', ('count',))  # the record keeps no history of `double`, a formula
     request = Request(ticks, everything=False, keys=(key,), pieces=ticks + 1)
     visits, materialized = [], []
     compact, record = recording._compact, recording.Recorder.record
@@ -823,7 +696,7 @@ def test_repeated_budget_checks_append_only_the_changed_selected_pieces(ticks, m
     monkeypatch.setattr(recording, '_compact', count_pieces)
     monkeypatch.setattr(recording.Recorder, 'record', count_records)
     found = Run(Plan.of(b.finish(), Configuration(request))).run()
-    assert found.history(key).at(ticks) == 2 * ticks
+    assert found.history(key).at(ticks) == ticks
     assert len(found.history(key).pieces) == ticks + 1
     assert sum(visits) <= 10 * (ticks + 1)
     assert materialized == [ticks]
@@ -865,23 +738,26 @@ def fitting_plant(curve, *, drain='still', delay=1, write_delay=1):
 
 
 @pytest.mark.parametrize('formula_kind', ['exponential', 'fast decay'])
-def test_a_breakpoint_preserves_the_completed_fits_and_the_budget_cutoff(formula_kind):
+def test_a_request_of_a_formula_alone_never_stops_at_its_budget(formula_kind):
+    """The piece budget counts the pieces that a record keeps. It keeps none of a formula (its reader
+    works the formula out from what it reads), so a request of a formula alone runs to its horizon
+    within any budget; a breakpoint keeps what the formula reads before it, and a resume gives the
+    straight run."""
     program = fitting_plant(formula_kind, write_delay=4)
     key = Key('plant', ('curve',))
     stops = (Breakpoint('plant.tick.step[0]'),)
     request = Request(10, everything=False, keys=(key,))
     whole, checkpoints = fresh(program, Configuration(request), stops, {})
     (checkpoint,) = checkpoints
-    early = tuple(p for p in checkpoint.record.history(key).pieces if p.t < 1)
-    assert early == tuple(p for p in whole.history(key).pieces if p.t < 1)
+    early = [0, 0.25, 0.5, 0.75]
+    (seen,), (found,) = read(checkpoint.record, program, [key], early), read(whole, program, [key], early)
+    assert seen.values == found.values
     for budget in (1, 2, 3):
         bounded = Configuration(Request(10, everything=False, keys=(key,), pieces=budget))
-        expected = whole.within(budget)
         straight, _ = fresh(program, bounded, (), {})
-        observed, stops_seen = fresh(program, bounded, stops, {})
-        assert outcome(straight) == outcome(expected)
+        observed, _ = fresh(program, bounded, stops, {})
+        assert straight.failure is None and straight.end == 10
         assert_resume_parity(program, bounded, straight, observed)
-        assert all(cp.stop.t <= expected.end for cp in stops_seen)
 
 
 @pytest.mark.parametrize(
@@ -896,7 +772,8 @@ def test_budget_cutoffs_follow_the_last_check_boundary_that_fits(seed):
     )
     stops = (Breakpoint('plant.tick.step[0]'), Breakpoint('plant.tick.step[1].do[0]'))
     edits = {rng.choice([1, 2]): [(Key('plant', ('offset',)), rng.choice([0.5, 2]))]}
-    for keys in ((), (Key('plant', ('curve',)),), (Key('plant', ('count',)), Key('plant', ('water',)))):
+    # (A request of the formula alone uses no budget: `test_a_request_of_a_formula_alone_never_stops_at_its_budget`.)
+    for keys in ((), (Key('plant', ('count',)), Key('plant', ('water',)))):
         horizon = 5
         whole, _ = fresh(
             program, Configuration(Request(horizon, everything=not keys, keys=keys)), stops, edits

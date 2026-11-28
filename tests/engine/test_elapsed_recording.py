@@ -56,11 +56,15 @@ def test_the_clock_survives_checkpoint_resume_and_each_budget_cutoff(tmp_path):
     assert fresh == cached == value_of(value_bytes(fresh))
     assert_resume_parity(program, config, fresh, resumed)
     assert cached.history(AMOUNT).changes == (0, 1, 1, 2, 3)
+    # The record keeps no history of `age` (its reader works it out from `amount`), so the cutoffs
+    # count the pieces of `amount`, which this record names too.
+    both = replace(config, request=replace(config.request, keys=(AGE, AMOUNT)))
+    whole = run(program, both)
     for cutoff in (1, 2, 3):
         count = sum(
-            piece.t < cutoff for h in fresh.histories if fresh.manifest.names(h.key) for piece in h.pieces
+            piece.t < cutoff for h in whole.histories if whole.manifest.names(h.key) for piece in h.pieces
         )
-        short = fresh.within(count)
+        short = whole.within(count)
         assert short.end == cutoff
         assert short.history(AMOUNT).changes == tuple(t for t in cached.history(AMOUNT).changes if t < cutoff)
         assert read(short, program, [AGE], [cutoff - 0.5])[0].values == (0.5,)

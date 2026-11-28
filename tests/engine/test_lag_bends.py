@@ -1,9 +1,10 @@
-"""The raw history and uniform-lag report keep a bend between their ordinary sampling points."""
+"""The pieces of a formula (`Reader.history`) and a uniform lag keep a bend between their ordinary sampling
+points."""
 
 import pytest
 
 from napkin.engine import run
-from napkin.engine.timeline.record import key_of
+from napkin.engine.timeline.record import Reader, key_of
 from napkin.model.compile import compile_text
 from tests.engine.lag_bend_cases import check_lag_bends
 
@@ -23,7 +24,7 @@ yard:
     )
     record = run(model.program, model.configuration)
     assert record.failure is None
-    pulse = record.history(key_of(model.program, 'yard.peak'))
+    pulse = Reader(record, model.program).history(key_of(model.program, 'yard.peak'))
     assert [pulse.at(t) for t in (0.51, 0.5195, 0.52, 0.5205, 0.53)] == pytest.approx(
         (0, 0.75, 1, 0.75, 0), abs=1e-8
     )
@@ -45,6 +46,6 @@ yard:
     )
     record = run(model.program, model.configuration)
     assert record.failure is None
-    history = record.history(key_of(model.program, 'yard.selected'))
+    history = Reader(record, model.program).history(key_of(model.program, 'yard.selected'))
     assert [history.at(t) for t in (0, 0.25, 0.5, 0.75, 1)] == pytest.approx([0, 0.25, 0.5, 0.75, 1])
     assert all(piece.t in (0, 1) for piece in history.pieces)

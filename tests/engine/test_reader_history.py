@@ -47,7 +47,8 @@ def test_the_curve_is_cut_at_a_corner_and_a_yes_no_at_its_change(ran):
     peak = [float(piece.t) for piece in reader.history(key_of(program, 'yard.peak')).pieces]
     assert any(abs(t - 0.519) < 1e-6 for t in peak) and any(abs(t - 0.521) < 1e-6 for t in peak)
     capped = reader.history(key_of(program, 'yard.capped')).pieces
-    assert [float(piece.t) for piece in capped] == pytest.approx([0, 0.3], abs=1e-6)
+    # A piece at the record's end holds its value there, as a record's history does.
+    assert [float(piece.t) for piece in capped] == pytest.approx([0, 0.3, 1], abs=1e-6)
     full = reader.history(key_of(program, 'yard.full')).pieces
     assert [(float(piece.t), piece.value) for piece in full] == [
         (0.0, False),
@@ -61,8 +62,12 @@ def test_a_value_that_the_reader_reads_from_the_record_comes_from_the_record(ran
     assert Reader(record, program).history(key) is record.history(key)
 
 
-def test_the_keys_are_the_values_of_the_record_in_its_order(ran):
+def test_the_keys_are_the_values_that_the_record_keeps_and_those_that_its_reader_works_out(ran):
     program, record = ran
-    keys = Reader(record, program).keys()
-    assert keys == [history.key for history in record.histories if record.manifest.names(history.key)]
-    assert {'yard.peak', 'yard.capped', 'yard.full'} <= {str(key) for key in keys}
+    reader = Reader(record, program)
+    keys = reader.keys()
+    stored = {history.key for history in record.histories if record.manifest.names(history.key)}
+    assert keys == sorted(keys, key=lambda key: (key.owner, key.steps)) and stored <= set(keys)
+    worked_out = set(keys) - stored
+    assert all(reader.evaluates(str(key)) for key in worked_out)
+    assert {key_of(program, path) for path in ('yard.peak', 'yard.capped', 'yard.full')} <= worked_out

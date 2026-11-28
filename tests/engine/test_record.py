@@ -13,7 +13,7 @@ import pytest
 
 from napkin.engine import read, run
 from napkin.engine.timeline import Outside
-from napkin.engine.timeline.record import key_of, unit_of
+from napkin.engine.timeline.record import Reader, key_of, unit_of
 from napkin.program.build import (
     BOOL,
     SINK,
@@ -152,7 +152,8 @@ def test_a_formula_and_a_switch_of_a_yes_or_no_between_moments():
     record = run(program, configured(3))
     assert at(record, program, 'tank.half', 0, 0.5, 2) == pytest.approx([4, 3.25, 1])
     assert at(record, program, 'tank.low', 0, 1 - 1e-6, 1 + 1e-6, 3) == (False, False, True, True)
-    (switch,) = [piece.t for piece in record.history(Key('tank', ('low',))).pieces if piece.t > 0]
+    low = Reader(record, program).history(Key('tank', ('low',)))
+    (switch,) = [piece.t for piece in low.pieces if piece.t > 0]
     assert switch == pytest.approx(1, abs=1e-8)
 
 

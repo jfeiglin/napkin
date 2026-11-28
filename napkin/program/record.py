@@ -42,10 +42,12 @@ manifest of what it holds (R-A4a-07, R-A4a-08).
   ledger `external` (`tank.water.external`, what edits brought into it from outside) belongs to the
   books of the store: a record that holds the store holds its ledger too, and a request may name the
   ledger alone. A ledger has a piece at each edit that changed its store, from the first: before it,
-  nothing came from outside, and it reads 0. A record may keep the histories of other values, which
-  a formula that it holds reads (the engine's reader evaluates the formula from them); it holds them
-  for that, not for a read of their own. A value that the record does not hold is `Unavailable` with
-  the reason, never a default.
+  nothing came from outside, and it reads 0. The record keeps no history of a value that the
+  engine's reader calculates (a formula, a reduction, a keyed read, a dynamic read, the time of a
+  change), only of what such a value reads: `Record.history` and `Record.value` give nothing for it,
+  and the engine's `read` and `Reader.history` give it. A record may keep the histories of other
+  values that such a value reads; it holds them for that, not for a read of their own. A value that
+  the record does not hold is `Unavailable` with the reason, never a default.
 - **One rule, as the run goes.** A record holds the pieces that its run made up to its end, and its
   pieces up to a time are settled once the run is past that time: a ledger begins at its first edit,
   the values of an occurrence at its start, and no later edit or start adds a piece before its own
@@ -55,8 +57,8 @@ manifest of what it holds (R-A4a-07, R-A4a-08).
   (`engine/timeline/record.requested`). A run past its budget stops where its record ends,
   before any later stop.
 - **The budget** (`Record.within`, R-A4a-07): Count the trajectory pieces and actual stock
-  postings of the requested values, including postings at the cutoff. At an inclusive cutoff,
-  the record can hold one extra point for each stock and each direct alias of that stock.
+  postings of the requested values that the record keeps, including postings at the cutoff. At an
+  inclusive cutoff, the record can hold one extra point for each stock.
   Only a point added to show the exact balance is exempt. An exclusive budget stop has no such
   point.
   If the complete record exceeds the budget, find the last check time for which the pieces
@@ -296,9 +298,10 @@ class Record:
         )
 
     def history(self, key):
-        """The history that the record keeps of a value, or KeyError: what a reader evaluates a held
-        value from (a held value is read with `value`). The index by key is made on the first read and
-        kept beside the record, which cannot change."""
+        """The history that the record keeps of a value, or KeyError, also for a value that the engine's
+        reader calculates (see the module): what a reader evaluates a held value from (a held value is
+        read with `value`). The index by key is made on the first read and kept beside the record, which
+        cannot change."""
         index = self.__dict__.get('_index')
         if index is None:
             index = {history.key: history for history in reversed(self.histories)}

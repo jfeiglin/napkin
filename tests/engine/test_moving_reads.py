@@ -22,6 +22,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read, run
+from napkin.engine.timeline.record import Reader
 from napkin.program.build import (
     BOOL,
     SINK,
@@ -260,7 +261,7 @@ def test_an_enum_formula_of_a_moving_value_changes_where_its_condition_does():
     program = b.finish()
     record = run_for(program, 8)
     assert values(record, program, 'tank.state', [1, 4.9, 5.1, 8]) == ['FULL', 'FULL', 'LOW', 'LOW']
-    (history,) = [found for found in record.histories if found.key == Key('tank', ('state',))]
+    history = Reader(record, program).history(Key('tank', ('state',)))
     assert [piece.value for piece in history.pieces] == ['FULL', 'LOW']
     assert history.pieces[1].t == pytest.approx(5, abs=1e-7)
 

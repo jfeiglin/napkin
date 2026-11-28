@@ -8,8 +8,24 @@ import pytest
 from napkin.engine.errors import SimulationError
 from napkin.engine.timeline import Plan, Run, read
 from napkin.engine.timeline import record as recording
-from napkin.engine.timeline.record import Recorder, fitted
-from napkin.program.build import Builder, add, after, call, event, formula, named, q, start, t, this, value
+from napkin.engine.timeline.record import Reader, Recorder, fitted
+from napkin.program.build import (
+    SINK,
+    SOURCE,
+    Builder,
+    add,
+    after,
+    call,
+    event,
+    flow,
+    formula,
+    named,
+    q,
+    start,
+    t,
+    this,
+    value,
+)
 from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
 from tests.engine.record_history_oracle import check_history_rebuilds
@@ -136,11 +152,13 @@ def test_a_steep_part_elsewhere_does_not_widen_a_quiet_part():
 
 
 def curve_program():
-    builder = Builder({'h': {'time': 1}})
+    builder = Builder({'h': {'time': 1}, 'L': {'volume': 1}})
     builder.entity(
         'plant',
         value('curve', '', formula(call('exp', t / q(1, 'h')))),
         value('count', '', 0),
+        # A source-to-sink rate that reads the curve: the recorder fits the curve for it as the run goes.
+        flow('meter', SOURCE, SINK, request=formula(this.curve * q(1, 'L/h')), capacity=q(1e12, 'L/h')),
         event('tick', after(q(1, 'h'), add(this.count, 1))),
     )
     builder.setup(start(named('plant').tick))
@@ -148,8 +166,8 @@ def curve_program():
 
 
 def repeated_curve_checks(monkeypatch):
-    key = Key('plant', ('curve',))
-    request = Request(2, everything=False, keys=(key,))
+    keys = (Key('plant', ('curve',)), Key('plant', ('meter', 'actual_rate')))
+    request = Request(2, everything=False, keys=keys)
     live = Run(Plan.of(curve_program(), Configuration(request)))
     checks = {}
     advance = Recorder._advance
@@ -163,7 +181,8 @@ def repeated_curve_checks(monkeypatch):
 
     def repeat(recorder, end):
         advance(recorder, end)
-        if recorder is live.recorder and end in (1, 2) and end not in checks:
+        # The meter's local steps cross the tick, so its boundaries are its own step ends.
+        if recorder is live.recorder and end > 0 and end not in checks:
             name = 'plant.curve'
             before = tuple(recorder._histories[name].pieces)
             # The tick provides a real boundary. Explicitly request the same formula again
@@ -183,7 +202,7 @@ def test_refreshing_a_curve_twice_at_a_moment_keeps_its_exact_pieces(monkeypatch
     reference = check_history_rebuilds(monkeypatch)
     record, checks = repeated_curve_checks(monkeypatch)
     assert record.failure is None
-    assert tuple(checks) == (1, 2)
+    assert len(checks) >= 2 and max(checks) == 2
     for end, (before, again) in checks.items():
         assert before[-1].curve is not None and before[-1].t < end
         assert again == before
@@ -192,7 +211,8 @@ def test_refreshing_a_curve_twice_at_a_moment_keeps_its_exact_pieces(monkeypatch
     times = (0, 0.5, 1, 1.5, 2)
     (public,) = read(record, curve_program(), ('plant.curve',), times)
     assert tuple(public.values) == tuple(exp(t) for t in times)
-    assert record.history(Key('plant', ('curve',))).pieces == checks[2][1]
+    # The record keeps no history of the curve, only the meter's rate that follows it.
+    assert not any(history.key == Key('plant', ('curve',)) for history in record.histories)
     assert reference.updates >= 4
     assert not reference.closed_spans
 
@@ -224,8 +244,8 @@ def test_a_bend_one_float_before_a_moment_uses_the_moment_boundary(monkeypatch):
     monkeypatch.setattr(recording, 'crossing_time', observe)
     result = Run(plan).run()
     assert result.failure is None
+    history = Reader(result, plan.program).history(key)
     assert (root, 0.0) in located
-    history = result.history(key)
     assert [p.t for p in history.pieces if abs(p.t - moment) <= plan.numerics.crossing] == [moment]
     assert history.at(0.5) == pytest.approx(root - 0.5, abs=plan.numerics.atol_factor, rel=0)
     assert history.at(root) == pytest.approx(0, abs=plan.numerics.atol_factor, rel=0)
@@ -248,7 +268,7 @@ def test_a_formula_keeps_both_input_boundaries_around_a_short_transition():
     live.recorder.add_pieces('plant.recovery', [(begin, 5.0, 2.0), (landed, 12.0, 0.0)])
     record = live.recorder.record(2, ongoing=True)
 
-    loss = record.history(Key('plant', ('loss',)))
+    loss = Reader(record, program).history(Key('plant', ('loss',)))
     assert [p.t for p in loss.pieces if begin <= p.t <= landed] == [begin, landed]
     times = (begin, nextafter(landed, begin), landed, nextafter(landed, 2.0))
     expected = (6.0, 6.0 + 2.0 * (times[1] - begin), 13.0, 13.0)
@@ -288,14 +308,10 @@ tank.tick.start()
     closed = simulate(replace(request, horizon=1))
     extended = simulate(request)
     assert closed.failure is None and extended.failure is None
-    for key, charged in zip(keys, (16, 32, 64), strict=True):
-        earlier = closed.history(key).pieces
-        later = extended.history(key).pieces
-        assert len(earlier) == charged
-        assert tuple(piece for piece in later if piece.t < 1) == earlier
+    for key in keys:
+        earlier = Reader(closed, model.program).history(key).pieces
+        later = Reader(extended, model.program).history(key).pieces
+        assert tuple(piece for piece in later if piece.t < 1) == tuple(
+            piece for piece in earlier if piece.t < 1
+        )
         assert any(piece.t == 1 for piece in later)
-
-    for budget in (8, 9, 10):
-        limited = simulate(replace(request, pieces=budget))
-        assert limited.failure is not None and limited.failure.detail('budget') == budget
-        assert limited == recording.requested(extended.within(budget), model.program)

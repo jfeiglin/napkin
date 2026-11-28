@@ -20,6 +20,7 @@ import pytest
 from napkin.core import expr as nodes
 from napkin.engine import read, run
 from napkin.engine.continuous.integrate import STALLED_STEPS, Limit
+from napkin.engine.timeline.record import Reader
 from napkin.model.compile import compile_text, library_units
 from napkin.model.library import empty_library
 from napkin.program import build
@@ -141,22 +142,23 @@ def test_an_input_in_a_unit_of_the_library_that_the_program_does_not_spell():
         run(program, wrong)
 
 
-def low_at(crossing):
-    """The time at which the record of `water <= 5.5 L` changes to true: water = 8 - 3t reaches
-    the comparison band just before 5/6 h; the record locates its entry within `crossing`."""
+def low_at():
+    """The time at which the pieces of `water <= 5.5 L` change to true: water = 8 - 3t reaches the
+    comparison band just before 5/6 h; the reader locates its entry within the crossing tolerance."""
     program = tank(value('low', BOOL, formula(this.water <= q(Fraction(11, 2), 'L'))))
-    record = run(program, Configuration(Request(2), numerics=Numerics(crossing=crossing)))
-    pieces = record.history(Key('tank', ('low',))).pieces
+    record = run(program, Configuration(Request(2)))
+    pieces = Reader(record, program).history(Key('tank', ('low',))).pieces
     assert [piece.value for piece in pieces] == [False, True]
     return pieces[1].t
 
 
-def test_the_engine_locates_a_change_to_the_crossing_tolerance_of_the_configuration():
-    """The fit of a yes/no checks it at Chebyshev points of [0, 2] h, 0.826 h and 1.174 h about
-    5/6 h, and halves that bracket while it is wider than the tolerance: once for 0.25 h, at 1 h."""
+def test_the_pieces_of_a_yes_or_no_locate_its_change_to_the_crossing_tolerance():
+    """The fit of a yes/no (`Reader.history`) checks it at Chebyshev points of [0, 2] h and halves the
+    bracket of its change while it is wider than the crossing tolerance (`Numerics.crossing`). The
+    record keeps no history of a formula; the run's own crossing tolerance applies to what the run
+    locates (a contact, a trigger)."""
     band_entry = (8 - 5.5 / (1 - Numerics().rtol)) / 3  # water - 5.5 = rtol × water
-    assert band_entry <= low_at(1e-8) <= band_entry + 1e-8
-    assert low_at(0.25) == pytest.approx(1, abs=1e-12)
+    assert band_entry <= low_at() <= band_entry + Numerics().crossing
 
 
 def test_a_solver_is_stalled_by_steps_shorter_than_its_moment():
@@ -173,12 +175,12 @@ def test_a_solver_is_stalled_by_steps_shorter_than_its_moment():
 
 
 def test_a_record_of_some_values_keeps_what_their_formulas_read():
-    """Only `tank.low` is asked for; the record keeps `tank.water` too, and `read` evaluates the
-    formula from it: false before 1 h, true after."""
+    """Only `tank.low` is asked for; the record keeps `tank.water`, which it reads (and no history of
+    the formula), and `read` evaluates the formula from it: false before 1 h, true after."""
     program = tank(value('low', BOOL, formula(this.water <= q(5, 'L'))))
     keys = (Key('tank', ('low',)),)
     record = run(program, Configuration(Request(2, everything=False, keys=keys)))
-    assert {history.key for history in record.histories} == {Key('tank', ('low',)), Key('tank', ('water',))}
+    assert {history.key for history in record.histories} == {Key('tank', ('water',))}
     assert at(record, program, 'tank.low', 0.5, 1.5) == [False, True]
     ((unheld,),) = (found.values for found in read(record, program, ['tank.water'], [1]))
     assert isinstance(unheld, Unavailable) and unheld.reason.startswith(

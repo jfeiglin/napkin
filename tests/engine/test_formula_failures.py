@@ -7,8 +7,9 @@ that moves passes the other, agent E's finding) the failure escaped `run()` as a
 a number that failed inside a piece held `Unavailable` over the whole piece, also where it has a
 value. The rule: a formula holds its values up to where it cannot be evaluated, found to within the
 crossing tolerance of the run as a change of a yes/no is, and `Unavailable` with the reason from
-there, on every path that reads it: the record's own history (`Record.value`), the record's reader,
-a report, and the run store, cold and warm at each horizon. The run itself never evaluates
+there, on every path that reads it: its pieces (`Reader.history`, a fit of the reader's values, as
+the record keeps no history of a formula), the record's reader, a report, and the run store, cold
+and warm at each horizon. The run itself never evaluates
 these formulas, and finishes.
 
 The expected values are worked by hand. A plant's `lo` rises from 0 L at 1 L/h toward `hi` = 1 L,
@@ -29,6 +30,7 @@ from napkin import store
 from napkin.core import ops
 from napkin.engine import read, run
 from napkin.engine.report import report
+from napkin.engine.timeline.record import Reader
 from napkin.model.compile import compile_text
 from napkin.program.record import Key, Unavailable
 
@@ -120,8 +122,9 @@ def test_a_formula_holds_its_values_until_it_cannot_be_evaluated_and_unavailable
     owner, name = path.split('.')
     key = Key(owner, (name,))
     at = times(stretches, 4)
+    pieces = Reader(record, model.program).history(key)
     for t in at:
-        assert agrees(record.value(key, t), expected(stretches, t)), (t, record.value(key, t))
+        assert agrees(pieces.at(t), expected(stretches, t)), (t, pieces.at(t))
     for found in (
         read(record, model.program, [path], at)[0].values,
         report(record, model.program, model.configuration, [path], at).values[0].values,
@@ -149,8 +152,9 @@ def test_the_run_store_gives_the_same_values_cold_and_warm_at_each_horizon(case,
     assert warm == cold and short == again == fresh
     for record in (cold, warm, short, again, fresh):
         assert record.failure is None
+        pieces = Reader(record, model.program).history(key)
         for t in at:
-            assert agrees(record.value(key, t), expected(stretches, t)), (t, record.value(key, t))
+            assert agrees(pieces.at(t), expected(stretches, t)), (t, pieces.at(t))
         for t, value in zip(at, read(record, model.program, [path], at)[0].values, strict=True):
             assert agrees(value, expected(stretches, t)), (t, value)
 
@@ -171,14 +175,15 @@ FALLS = """
 
 
 def test_a_fitted_formula_fails_where_it_divides_by_zero_and_not_on_a_side_that_it_does_not_take():
-    """The record fits each formula from 0 h (`Recorder.formula`). From 1 h, x is 0 L: `ratio` holds
-    `Unavailable` with the expression and the words of its failure, and `safe` takes its other side and
-    holds 0."""
+    """A formula is fitted from 0 h (`Reader.history`, as `Recorder.formula` fits one). From 1 h, x is
+    0 L: `ratio` holds `Unavailable` with the expression and the words of its failure, and `safe` takes
+    its other side and holds 0."""
     model = compiled(FALLS)
     record = run(model.program, model.configuration)
     assert record.failure is None, record.failure.detail('message')
-    ratio = record.history(Key('tank', ('ratio',))).pieces
-    safe = record.history(Key('tank', ('safe',))).pieces
+    reader = Reader(record, model.program)
+    ratio = reader.history(Key('tank', ('ratio',))).pieces
+    safe = reader.history(Key('tank', ('safe',))).pieces
     assert [float(piece.t) for piece in ratio] == [0.0, 1.0]
     assert not isinstance(ratio[0].value, Unavailable)
     assert isinstance(ratio[1].value, Unavailable) and 'a division by zero' in ratio[1].value.reason

@@ -246,7 +246,12 @@ The engine keeps an exact balance for each stock (`napkin/engine/timeline/stocks
 
 A run gives one record (`napkin/program/record.py`). It holds:
 
-- **Histories.** Each recorded value has a list of pieces in time order. A piece reads
+- **Histories.** Each value that the record keeps (`record.stored`) has a list of pieces in time
+  order: a raw value (a stock, a flow's rate, a written value, an input, a capture), a
+  source-to-sink rate, the captured spans of a redefined value, and the one frozen piece of an
+  occurrence's formula after its finish. The record keeps no history of a value that its reader
+  calculates: a formula, a reduction, a keyed read, a dynamic read, the time of a change. The
+  manifest names these values too, and `read` gives them. A piece reads
   `value + rate * (time - t)` from its time until the next piece. A curved piece holds a
   Chebyshev series of degree 8 or less. The recorder fits a stock over the accepted part of its
   solver step. If the step continues through a moment, the recorder can extend the fit. Each
@@ -263,17 +268,16 @@ A run gives one record (`napkin/program/record.py`). It holds:
   the times when the engine checked the piece budget.
 - **The failure,** when the run stopped. A value after the stop is `Unavailable`, with the reason.
 
-**The budget of pieces.** `request.pieces` sets the limit for the requested histories. The engine
-counts committed trajectory pieces and actual stock postings. At an inclusive cutoff, a
-posting at that time also counts.
+**The budget of pieces.** `request.pieces` sets the limit for the requested histories that the
+record keeps. The engine counts committed trajectory pieces and actual stock postings. At an
+inclusive cutoff, a posting at that time also counts. A value that the reader calculates uses no
+pieces. So a request of only such values never stops at its budget.
 
 At an inclusive cutoff, the engine can add a held point to show the exact balance of a stock.
 This applies at the horizon, at a checkpoint, and at a failure that includes the cutoff.
-If a trial step fails, the point shows the last accepted balance. A direct alias is a formula
-that only names the stock or another direct alias. The budget permits one extra point for the
-stock and one for each direct alias. This exemption applies only to a point that the engine adds
-to show the balance at the cutoff. If the last piece is a held piece with that balance, the
-engine keeps it.
+If a trial step fails, the point shows the last accepted balance. The budget permits this one
+extra point for each stock. This exemption applies only to a point that the engine adds to show the
+balance at the cutoff. If the last piece is a held piece with that balance, the engine keeps it.
 
 If the record exceeds the budget, the engine selects the latest check time whose complete
 history before that time fits the limit. It counts all charged pieces that start strictly
@@ -297,17 +301,20 @@ pieces as a run with that limit. For a request with selected keys, the engine us
 definitions and occurrences in the retained trace to select the required histories. A curve
 keeps its original coefficients and fit length when the stop falls inside its interval.
 
-An older record can have no saved check times. For that record, `Record.within(limit)` uses the
-start time of the first piece over budget. If you have the original check times, pass them with
-`Record.within(limit, check_times=times)` to use the check-boundary rule.
-
 ## `read` and `report`
 
 `napkin.read(record, program, paths, times)` gives one reading for each path, with a value for each
 time, in the declared unit of the path. A value comes only from what the record holds. Any other
 value is `Unavailable` with the reason: a time before 0 h or after the stop, a value that the record
-does not hold. A formula is evaluated at each time from the recorded values of what it reads, never
-from its fitted pieces.
+does not hold. The reader calculates a formula, a reduction, a keyed read, a dynamic read and the
+time of a change at each time, from the recorded values of what it reads.
+
+`Reader.history(key)` gives the pieces of any value that the manifest names. For a value that the
+record keeps, it gives that history. For a value that the reader calculates, it fits one curve from
+the reader's own values. It cuts the curve at the check times of the manifest, at the piece starts
+of the kept values that it reads, at the corners of a `min` or a `max`, and at each change of a
+yes/no value. A report reads these pieces for its lag windows and for the times that a value holds.
+`Reader.keys()` gives every value that the manifest names, in the order of the record.
 
 `napkin.report(record, program, configuration, paths, times, lags=None, table=None)` reads the same
 values and adds the unit, the label, the status display, the evidence trail and the near-ties of

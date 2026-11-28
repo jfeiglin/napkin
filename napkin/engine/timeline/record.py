@@ -23,17 +23,22 @@ pieces of each value of a run:
   of its value.
 - **A status display** of a member (`member.status`) is a formula whose value is the text `case[k]`
   of the case that applies (`plan.py`), made as a formula of a text is.
-- **A keyed read by the time on fixed keys** has, over each of its key intervals, the pieces of the
-  value of the member that it selects there; below its first key it holds `Unavailable`. Any other
-  keyed read is made from the histories of what can change of what it reads (its key, and what its
-  members read that the inputs do not fix), as a formula is. A reduction has its
-  pieces from the histories of its kept entries (`collections.history_of`): a sum of lines, a count,
-  an any, an all, a least or a greatest value of values that hold between moments are exact; any
-  other is fitted as a formula is. Neither has a key in the record: the formulas that read them read
-  their histories.
-- **A dynamic read** (the occurrences of an event, the flows present at an endpoint) has its pieces
-  from the histories of what its members project and of the fields that say when each is a member:
-  an occurrence is a member from its start, a flow of an occurrence while it is active.
+- **A formula, a reduction, a keyed read, a dynamic read and the time of a change** have no history
+  in the record (`stored`): its reader calculates them at each time from what the record keeps
+  (`Reader`), and `Reader.history` fits a curve of one where a report needs its pieces. The
+  recorder fits such a value during the run only where a source-to-sink rate reads it (`_fitted`,
+  the values that `needed` finds for those rates), as the rate follows its formula; the record
+  publishes the rate, not the values that it reads. Such a fit follows the rules below.
+- **A keyed read by the time on fixed keys** is fitted, over each of its key intervals, from the
+  pieces of the value of the member that it selects there; below its first key it holds
+  `Unavailable`. Any other keyed read is made from the histories of what can change of what it
+  reads (its key, and what its members read that the inputs do not fix), as a formula is. A
+  reduction is fitted from the histories of its kept entries (`collections.history_of`): a sum of
+  lines, a count, an any, an all, a least or a greatest value of values that hold between moments
+  are exact; any other is fitted as a formula is.
+- **A dynamic read** (the occurrences of an event, the flows present at an endpoint) is fitted from
+  the histories of what its members project and of the fields that say when each is a member: an
+  occurrence is a member from its start, a flow of an occurrence while it is active.
 - **An edit of a store** at a stop (`checkpoints.py`) is a transfer from or to outside in its books:
   the store's history `external` (`tank.water.external`, in the store's unit) is what edits brought
   into it so far, a piece at each edit, the first at the first edit (before it, nothing came from
@@ -44,25 +49,28 @@ pieces of each value of a run:
   no ledger of it, and an edit adds to the budget
   of pieces at its own time, never before.
 - **The time of a change** that `elapsed` reads starts with the value's creation time. The
-  value's history carries the time of every commit that changed it, including separate commits
-  at one time and exact stock postings smaller than a floating-point unit.
+  history of the value that `elapsed` reads carries the time of every commit that changed it
+  (`ChangeHistory`), including separate commits at one time and exact stock postings smaller than a
+  floating-point unit.
 - **An occurrence that a failed commit started** holds no value in the record: the record holds the
   occurrences that its trace starts, and the commit that failed is not in it (`moment.py`).
-- **A formula, and a request or a capacity written as one,** is fitted on each completed interval from the
-  histories of what it reads (a formula of an occurrence from its start, and from its finish the
-  frozen value that the run gave it, D7): between two times at which one of them has a piece, it is one piece
+- **A formula, and a request or a capacity written as one,** where the recorder fits it, is fitted
+  on each completed interval from the histories of what it reads. A formula of an occurrence keeps
+  one piece in the record: from its finish, the frozen value that the run gave it (D7). Between two
+  times at which one of what it reads has a piece, a fitted formula is one piece
   where each of them holds its value, else it is fitted as a curve is, and a yes/no takes a piece at
   each change, located to within the crossing tolerance of the run (`Numerics.crossing`). A formula
   that only names another value has that value's history. A formula that cannot be evaluated holds
   `Unavailable` with the reason, from where it cannot be, found as a change of a yes/no is, also
   inside a piece (a membership whose moving end passes the other): its values before are kept.
 
-**What a record holds** follows from its request and trace (`requested`): every value, or the values that the request
-names, what their formulas read under each definition that the trace's commits gave them
-(`needed`), and the ledgers of the books, each history in the order of its key; a piece that starts
-at the record's end holds its value there (`_finished`). The budget counts trajectory pieces and
-actual postings, including postings at the cutoff. At an inclusive cutoff, each stock and each
-of its direct aliases can have one extra point. The point shows the exact balance. The engine
+**What a record holds** follows from its request and trace (`requested`): of every value, or of
+the values that the request names and what their formulas read under each definition that the
+trace's commits gave them (`needed`), the ones that it keeps (`stored`); and the ledgers of the
+books, each history in the order of its key; a piece that starts at the record's end holds its
+value there (`_finished`). The budget counts the trajectory pieces and actual postings of the kept
+values, including postings at the cutoff; a value that the reader calculates uses none. At an
+inclusive cutoff, each stock can have one extra point. The point shows the exact balance. The engine
 excludes only these added points from the count. An exclusive budget stop has no such point.
 If the record exceeds the budget, use the latest check time whose completed prefix fits
 (`Record.within`). The prefix includes only pieces and rounds before that time. A piece from
@@ -83,9 +91,9 @@ own (`absent`); any other path is a KeyError that says why. Its `Reader` evaluat
 read and a dynamic read at each time that it is asked from the recorded values of what it reads (a
 formula of a finished occurrence reads its frozen piece; an elapsed clock reads the time of the
 last committed change), depth first with no recursion, and keeps what each
-evaluation read, which a report's evidence trail follows. It never reads a formula's fitted pieces: a
-fit is checked at a few points of each piece only, so it could lose a kink between two of them, or a
-yes/no that changes and changes back. Its plan replays this record's starts and captures under
+evaluation read, which a report's evidence trail follows. It never reads a fitted curve of such a
+value: a fit is checked at a few points of each piece only, so it could lose a kink between two of
+them, or a yes/no that changes and changes back. Its plan replays this record's starts and captures under
 the comparison settings of its manifest (`Plan.replay`).
 """
 
@@ -597,6 +605,9 @@ class Recorder:
         self._total = 0
         self._as_of = None
         self._raw_due = set()
+        # The values that a source-to-sink rate reads, fitted for that rate (`_prepare_histories`), and
+        # the times of a change (`elapsed`) of the values that the record lists.
+        self._fitted, self._elapsed = set(), set()
 
     def entry(self, t, kind, part, owner='', **details):
         """One entry of the trace, in the round where the run is (`round`: 0 is the setup)."""
@@ -821,36 +832,53 @@ class Recorder:
         )
 
     def _prepare_histories(self):
-        """Order the histories that this request retains and index their direct readers."""
+        """Order the histories that this request retains and index their direct readers: the values
+        that the record keeps (`stored`), and the values that its source-to-sink rates read, fitted for
+        those rates only (`_fitted`), as the rates follow their formulas between their anchors."""
         plan = self.plan
         request = plan.configuration.request
         started = {entry.owner for entry in self.trace if entry.kind == 'start'} | {None}
-        names = [n for n in plan.values if self.wanted(n) and plan.occurrence_of(n) in started]
-        calculated = {
+        wanted = [n for n in plan.values if self.wanted(n) and plan.occurrence_of(n) in started]
+        self._elapsed = {n for n in wanted if plan.values[n].kind == CHANGED}
+        rates = [n for n in wanted if plan.values[n].kind == RATE and plan.values[n].node is not None]
+        fitted = needed(plan, rates, plan.defined) if rates else set()
+        derived = {
             n
-            for n in names
+            for n in wanted
             if plan.values[n].kind in (CHANGED, FORMULA, REDUCE, LOOKUP, DYNAMIC)
             or (plan.values[n].kind == RATE and plan.values[n].node is not None)
             or n in plan.defined
         }
-        order = [n for n in names if n not in calculated] + plan.ordered(calculated, ever=True)
+        for name in (fitted - self._fitted) & derived:
+            # A derived value that a rate reads from now on is fitted from its start.
+            if self._histories.pop(name, None) is not None:
+                self._dirty.add(name)
+        self._fitted = fitted
+        # Every derived value is ordered, whether the record keeps it or not: the order refuses a value
+        # that reads itself, through a key that the run selects too (`Plan.ordered`).
+        ordered = plan.ordered(derived, ever=True)
+        names = [n for n in wanted if n in fitted or stored(plan, n)]
+        calculated = derived.intersection(names)
+        order = [n for n in names if n not in calculated] + [n for n in ordered if n in calculated]
         self._order = {name: k for k, name in enumerate(order)}
         self._derived = calculated
         self._readers = defaultdict(list)
         self._clock = set()
         for name in calculated:
             value = plan.values[name]
-            reads = plan.reads_ever(name)
+            reads = plan.reads_ever(name) if name in fitted else set()
             owner = plan.occurrence_of(name)
             if owner is not None:
                 reads |= {f'{owner}.active', f'{owner}.started'} - {name}
             for key in reads:
                 self._readers[key].append(name)
-            if (
-                (value.node is not None and 't' in nodes.names(value.node))
-                or name in plan.defined
-                or value.kind == DYNAMIC
-                or (name in plan.keyed and plan._chosen(plan.keyed[name]) is None)
+            if name in plan.defined or (
+                name in fitted
+                and (
+                    (value.node is not None and 't' in nodes.names(value.node))
+                    or value.kind == DYNAMIC
+                    or (name in plan.keyed and plan._chosen(plan.keyed[name]) is None)
+                )
             ):
                 self._clock.add(name)
         # Each binding starts at its commit. Re-index its readers without invalidating
@@ -859,8 +887,8 @@ class Recorder:
         for name in names:
             if name not in self._histories:
                 self._dirty.add(name)
-                if (key := plan.values[name].key) is not None and self._names(key):
-                    self._counted[name] = 0
+                if (key := plan.values[name].key) is not None and self._names(key) and stored(plan, name):
+                    self._counted.setdefault(name, 0)
         self._indexed_value_count = len(plan.values)
         self._indexed_version = plan.version
 
@@ -996,7 +1024,11 @@ class Recorder:
         )
 
     def _binding_rows(self, name, value, histories, epoch, start, end):
-        """A scalar formula, with a native alias restricted to the lifetime of its binding."""
+        """A scalar formula, with a native alias restricted to the lifetime of its binding; none for a
+        formula that no source-to-sink rate reads (`_fitted`): the reader works it out (a formula of an
+        occurrence keeps only its frozen piece, a redefined value only its captured spans)."""
+        if name not in self._fitted:
+            return []
         raw = self.supplied_binding(name, value)
         begin = raw[0][0] if raw else math.inf
         pieces = []
@@ -1083,10 +1115,10 @@ class Recorder:
         trace = (*self.trace, last) if last is not None else tuple(self.trace)
         held = []
         for name, history in self._histories.items():
-            if history.key is None or not history.pieces:
+            if history.key is None or not history.pieces or (name in plan.values and not stored(plan, name)):
                 continue
             pieces = tuple(history.pieces)
-            if plan.changed_of.get(name) in self._histories:
+            if plan.changed_of.get(name) in self._elapsed:
                 changes = self.run.changes.get(name, ())
                 through_end = bisect_right(changes, end)
                 times = (self.run.changed_start(name), *changes[:through_end])
@@ -1398,6 +1430,20 @@ class Recorder:
                     found.insert(0, (epoch, self.constants[name], 0.0))
             pieces.extend(row for row in found if row[0] < following)
         return pieces
+
+
+def stored(plan, name):
+    """Whether a record keeps the history of a value: one that its reader reads from the record (a raw
+    value; a source-to-sink rate; a value that a commit redefined, of which it keeps the captured
+    spans; a formula of an occurrence, of which it keeps the frozen piece). Not one that the reader
+    works out at each time from what it reads (a formula, a collection, a keyed or a dynamic read, the
+    time of a change: `Reader.evaluates`)."""
+    value = plan.original(name)
+    return (
+        value.kind not in (FORMULA, REDUCE, LOOKUP, DYNAMIC, CHANGED)
+        or name in plan.defined
+        or (value.kind == FORMULA and plan.occurrence_of(name) is not None)
+    )
 
 
 def needed(plan, names, definitions):
@@ -2135,7 +2181,11 @@ class Reader:
             except KeyError:
                 continue
             cuts.update(float(piece.t) for piece in pieces if start < piece.t < end)
-        scale = self.comparison_scales.get(name, 1.0)
+        # The value's own scale, as the run's (`Run.own_scale`): its declared scale, else its unit's.
+        scale = self.comparison_scales.get(name)
+        if scale is None:
+            scale = self.units.scale(value.unit) if value.unit else 1.0
+        scale = abs(scale)
         crossing = self.plan.numerics.crossing
 
         def tried(t):
@@ -2160,7 +2210,7 @@ class Reader:
         layers = (
             _layers(value.node) if value.kind == FORMULA and value.node is not None and not discrete else ()
         )
-        pieces = []
+        pieces = [] if end > start else [(start, first, 0.0)]  # a record that ends at the start
         for a, b in pairwise(sorted(cuts)):
             roots = _bend_times(layers, operand, a, b, tolerance(a), crossing) if layers else ()
             for lo, hi in pairwise(_fit_boundaries(a, b, roots, crossing)):
@@ -2168,6 +2218,10 @@ class Reader:
                     pieces += _switches(tried, lo, hi, tried(lo), crossing)
                 else:
                     pieces += _numbers(at, tried, lo, hi, tried(lo), tolerance(lo), crossing)
+        last = tried(end) if end > start else first
+        if end > start and not isinstance(last, Unavailable):
+            # A piece at the record's end holds its value there, as a record's history does (`_finished`).
+            pieces.append((end, last if discrete or not _line_number(last) else float(last), 0.0))
         sampler.found.clear()
         sampler.read.clear()
         return Recorder._history(key, pieces)

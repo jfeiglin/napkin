@@ -55,5 +55,6 @@ tank.tick.start()
     if not internal_only:
         assert 0.8 in skipped
     assert actual.trace == expected.trace
-    assert actual.history(Key('tank', ('total',))) == expected.history(Key('tank', ('total',)))
+    # The record keeps no history of a formula (the reader works `total` out); the stock's is the same.
+    assert actual.history(Key('tank', ('water',))) == expected.history(Key('tank', ('water',)))
     assert actual == expected

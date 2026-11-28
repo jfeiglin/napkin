@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from napkin.engine import run
+from napkin.engine import read, run
 from napkin.engine.timeline.collections import dynamic_value
 from napkin.engine.timeline.plan import Plan
 from napkin.engine.timeline.record import Reader, Recorder, key_of
@@ -168,13 +168,11 @@ yard.schedule.start()
     monkeypatch.setattr(Recorder, 'formula', counted)
     record = run(program, cfg)
     assert record.failure is None, record.failure
-    triple = record.history(key_of(program, 'yard.triple'))
-    assert [triple.at(t) for t in (0, 1, 3)] == [6, 9, 9]
-    sample = record.history(key_of(program, 'yard.sample#0.observation'))
-    assert sample.pieces[0].t == 3
-    assert [record.history(total).at(t) for t in (0, 1, 3, 7)] == [0, 0, 10, 10]
-    # The first sample needs the two earlier levels. Ringing either bell adds no input to triple.
-    assert [(start, end) for start, end in scans if start < 1] == [(0, 3)]
+    (total,) = read(record, program, ['yard.total'], [0, 1, 3, 7])
+    assert list(total.values) == [0, 0, 10, 10]
+    # The first sample needs the two earlier levels, which the record keeps; the reader works triple
+    # out, and the recorder fits no formula that no source-to-sink rate reads.
+    assert scans == []
 
 
 @pytest.mark.parametrize('n', SIZES)

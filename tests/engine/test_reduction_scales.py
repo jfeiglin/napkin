@@ -3,6 +3,7 @@
 import pytest
 
 from napkin.engine import read, run
+from napkin.engine.timeline.record import Reader
 from napkin.program.build import (
     BOOL,
     SINK,
@@ -42,8 +43,9 @@ def check(program, reader, keys, times, expected):
     else:
         record = run(program, cfg)
         assert record.failure is None
+        curves = Reader(record, program)
         for key, row in zip(keys, expected, strict=True):
-            assert [record.history(key).at(t) for t in times] == row
+            assert [curves.history(key).at(t) for t in times] == row
         found = [list(h.values) for h in read(record, program, keys, times)]
     assert found == expected
 

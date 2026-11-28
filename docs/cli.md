@@ -143,7 +143,8 @@ file. A flow shows its actual rate, its request and its capacity under its line.
 its legs `forward` and `backward`. A flow with legs shows its `served_fraction` and then each leg.
 Each value is in its declared unit, and a row of a member with a title shows the title in brackets.
 A number has six significant figures. A number at most `atol_factor` times the largest magnitude of
-its history shows as `0`.
+its history shows as `0`. For a value that the record does not keep, such as a formula, the largest
+magnitude comes from the numbers that the table shows.
 
 A value of an occurrence, such as `tank.deliver#0.pipe.request`, is not in the default list.
 `--value` names it. Before the occurrence starts, its value is `unavailable`.

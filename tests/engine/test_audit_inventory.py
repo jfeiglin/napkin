@@ -11,6 +11,7 @@ import pytest
 
 from napkin.engine import read, run
 from napkin.engine.timeline import Plan, Run, resume, selection
+from napkin.engine.timeline.record import Reader
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SINK,
@@ -359,7 +360,7 @@ def test_fitted_formula_in_picolitres_keeps_its_declared_scale():
     config = Configuration(Request(1, False, (key,)))
     record = run(program, config)
     assert record.failure is None
-    assert record.value(key, 0.5) == pytest.approx(0.25e-12, rel=1e-9, abs=0)
+    assert Reader(record, program).history(key).at(0.5) == pytest.approx(0.25e-12, rel=1e-9, abs=0)
 
 
 @pytest.mark.parametrize('entry', ['configured input', 'event argument'])

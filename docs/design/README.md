@@ -117,14 +117,15 @@ The configuration comes from the model and its named runs (`napkin/model/runs.py
 **edits** of the caller. It holds the inputs, the mode, the seed, the limits, the budgets, the
 numerical settings and the request of what to record (`napkin/program/config.py`).
 
-The piece budget counts the trajectory pieces of each requested formula history. A formula
-that only names a stock or a direct alias of a stock can also have one extra point at an
-inclusive cutoff. The engine adds this point only to show the stock's exact balance.
-A design that builds the history when a reader asks for it must count the same trajectory
-pieces, even if nobody reads the formula. If the record exceeds its budget, use the latest
-check time whose complete prefix fits. Count only pieces that start before that time. A reader
-can read values only before the stop. The manifest keeps the check times so that the same
-limit gives the same prefix on a completed record.
+The piece budget counts the pieces of each requested history that the record keeps
+(`record.stored`): a raw value, a source-to-sink rate, the captured spans of a redefined value,
+and the frozen piece of an occurrence's formula. A value that the reader calculates (a formula, a
+reduction, a keyed read, a dynamic read, the time of a change) has no history in the record, so it
+uses no pieces. A stock can have one extra point at an inclusive cutoff. The engine adds this point
+only to show the stock's exact balance. If the record exceeds its budget, use the latest check time
+whose complete prefix fits. Count only pieces that start before that time. A reader can read values
+only before the stop. The manifest keeps the check times so that the same limit gives the same
+prefix on a completed record.
 See [the record and its budget](../engine/README.md#the-record).
 
 ### The methods of the engine
