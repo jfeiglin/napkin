@@ -280,6 +280,11 @@ One step never mixes two branches:
 - A segment that starts at a switch starts on its far side (`integrate.far_sides`). The method
   supplies the velocity: the rates of its allocated field, so a stock held on a bound uses its
   physical net rate.
+- At a contact, a short trial on the outgoing field gives the direction of two equal operands
+  (`integrate.CurvedMotion`). If the accurate trial needs too much work, estimates with 1, 2, 4 … 32
+  equal steps decide each comparison from its own two operands. If they cannot settle a comparison
+  beyond roundoff, it starts equal, and the root at its band exit stays armed. A store that the
+  comparison does not read cannot stop the run there.
 - Between switches, each formula keeps the branch that its segment departed on
   (`integrate.branch_expression`). A held zero makes the strict comparisons false and the inclusive
   comparisons true through the whole segment, also at the trial states of the solver.

@@ -822,13 +822,16 @@ def branch_sides(surfaces, side, comparisons):
     return signs, equal
 
 
-# A cheap estimate settles a curved comparison only when both of its predictions clear the band by
-# this many times their difference, plus the solver's embedded error (`CurvedMotion.change`).
+# Two cheap estimates settle a curved comparison only when both clear its band, or both stay inside it,
+# by this many times their difference, plus the solver's embedded error (`CurvedMotion.change`).
 CHEAP_SAFETY = 4.0
 # The refined trial is tried first with at most this many rate evaluations: four DOP853 steps of 12 and
 # the first rate. Nearly all take one step. A rejected step counts too, so a trial that needs more uses
 # the cheap estimates (`CurvedMotion`).
 REFINED_EVALUATIONS = 49
+# The finest cheap estimate takes this many equal steps. The estimates of 1, 2, 4 ... steps use at most
+# about 12 × 63 rate evaluations at a contact (`CurvedMotion.change`).
+FINEST_STEPS = 32
 
 
 class _Exceeded(Exception):
@@ -862,28 +865,34 @@ class CurvedMotion:
     """Displacements along one short outgoing trial, shared by every curved comparison at a contact.
     The refined trial (DOP853 at the comparison factor) is tried first, with at most REFINED_EVALUATIONS
     rate evaluations; nearly all take one step, and then every comparison reads it. A trial that needs
-    more can take thousands (a stock that starts to move from rest has an increment far below any
-    tolerance that matters): then a comparison takes the cheap estimates (one DOP853 step, and two half
-    steps) when they settle it by a clear margin, and the whole refined trial otherwise, made at most
-    once (`change`)."""
+    more can take thousands, or never end: a stock that starts to move from rest has an increment far
+    below any tolerance that matters, and a store whose rate is only roundoff cannot meet its tolerance
+    at all. Then each comparison is judged on its own operands, with cheap estimates of 1, 2, 4 ...
+    FINEST_STEPS equal DOP853 steps (`change`). They are never refined, so no store can make them fail,
+    and they are made only as far as a comparison needs them."""
 
     def __init__(self, t, y, h, drift, rates, side_at, place, factor):
         self.t, self.y, self.h, self.rates, self.side_at, self.place = t, y, h, rates, side_at, place
         self.factor = factor
+        self.estimates = []
         displacement = h * drift
         middle = h * rates(t + h / 2, y + displacement / 2)
-        self.refined = self.cheap = None
         if np.array_equal(middle, displacement):
             self.refined = self._reader(displacement)  # a constant field: the displacement is exact
             return
         self.middle, self.displacement = middle, displacement
         found = self._trial(REFINED_EVALUATIONS)
-        if found is not None:
-            self.refined = self._reader(found)
-        else:
-            one, _ = _increments(t, y, h, rates, 1)
-            two, error = _increments(t, y, h, rates, 2)
-            self.cheap = self._reader(one), self._reader(two), self._reader(two + error), error
+        self.refined = None if found is None else self._reader(found)
+
+    def _estimate(self, k):
+        """The cheap estimate of 2**k equal steps: the motion along it, and that motion shifted by its
+        embedded error (only a finer estimate of a pair needs it)."""
+        while len(self.estimates) <= k:
+            n = len(self.estimates)
+            increments, error = _increments(self.t, self.y, self.h, self.rates, 2**n)
+            shifted = self._reader(increments + error) if n else None
+            self.estimates.append((self._reader(increments), shifted))
+        return self.estimates[k]
 
     def _reader(self, displacement):
         following = self.side_at(self.t + self.h, self.y + displacement)
@@ -899,7 +908,7 @@ class CurvedMotion:
 
     def _trial(self, limit=None):
         """The increments at the end of the refined trial, or None when it needs more than `limit` rate
-        evaluations, its rejected steps included."""
+        evaluations, its rejected steps included, or when its steps become too short to go on."""
         scale = np.maximum(abs(self.middle), abs(self.displacement))
         used = 0
 
@@ -921,17 +930,12 @@ class CurvedMotion:
                 atol=np.maximum(np.finfo(float).tiny, self.factor * scale),
             )
             while solver.status == 'running':
-                message = solver.step()
+                solver.step()
                 if solver.status == 'failed':
-                    raise SimulationError(f'cannot resolve the departing switch at {self.t:g} h: {message}')
+                    return None
         except _Exceeded:
             return None
         return solver.y
-
-    def _refined(self):
-        if self.refined is None:
-            self.refined = self._reader(self._trial())
-        return self.refined
 
     def band(self, left, right, da, db, both):
         """The band of a comparison of two moving operands: a stock has a directly integrated increment,
@@ -942,39 +946,37 @@ class CurvedMotion:
         error = math.ulp(left) + math.ulp(right) + math.ulp(left + da) + math.ulp(right + db)
         return error + self.factor * (abs(da) + abs(db))
 
-    @staticmethod
-    def unchanged(left, right, both, changes):
-        """Whether a comparison is equal without the refined trial: its two values start equal, its band
-        is zero (they are not two moving values), and each stays exactly at its own starting value in
-        every cheap estimate, the one shifted by the embedded error included. Only that case: any other
-        that the estimates cannot settle takes the refined trial."""
-        return not both and left == right and all(change == 0 for change in changes)
-
     def change(self, a, left, b, right, both):
-        """The change of a - b along the trial, zero inside the band of two moving operands. The cheap
-        estimates decide only when both predictions lie on the same side outside the band by more than
-        CHEAP_SAFETY times their difference plus the embedded error. Two estimates can miss the same turn
-        and agree, which is why the margin holds the embedded error too. A comparison that stays exactly
-        where it started is equal (`unchanged`)."""
-        if self.cheap is not None:
-            one, two, shifted, _ = self.cheap
-            da1, db1, da2, db2 = one(a, left), one(b, right), two(a, left), two(b, right)
-            p1, p2 = da1 - db1, da2 - db2
-            sa, sb = shifted(a, left), shifted(b, right)
-            if self.unchanged(left, right, both, (da1, db1, da2, db2, sa, sb)):
-                return 0
-            embedded = abs(sa - da2) + abs(sb - db2)
-            margin = CHEAP_SAFETY * abs(p1 - p2) + embedded
-            if (
-                (p1 > 0) == (p2 > 0)
-                and abs(p1) - self.band(left, right, da1, db1, both) > margin
-                and abs(p2) - self.band(left, right, da2, db2, both) > margin
-            ):
+        """The change of a - b along the trial, zero inside the band of two moving operands.
+        Without the refined trial, two successive cheap estimates (n and 2n steps) settle it, with an
+        allowance of CHEAP_SAFETY times their difference plus the embedded error of the finer one, read
+        through the two operands: both on one side outside the band by more than the allowance give the
+        finer change; both inside the band by more than the allowance give zero. Two estimates can miss
+        the same turn and agree, which is why the allowance holds the embedded error too. Else the next
+        pair of estimates. A change that FINEST_STEPS steps cannot settle is roundoff: zero, so the root
+        at the band exit stays armed (`switching_roots`) and finds a real separation. Only the two
+        operands decide: no other store can stop or slow the decision."""
+        if self.refined is not None:
+            da, db = self.refined(a, left), self.refined(b, right)
+            change = da - db
+            return 0 if both and abs(change) <= self.band(left, right, da, db, both) else change
+        coarse, _ = self._estimate(0)
+        da, db = coarse(a, left), coarse(b, right)
+        for k in range(1, FINEST_STEPS.bit_length()):
+            fine, shifted = self._estimate(k)
+            fa, fb = fine(a, left), fine(b, right)
+            p1, p2 = da - db, fa - fb
+            allowance = CHEAP_SAFETY * abs(p1 - p2) + abs(shifted(a, left) - fa) + abs(shifted(b, right) - fb)
+            outside = (
+                abs(p1) - self.band(left, right, da, db, both),
+                abs(p2) - self.band(left, right, fa, fb, both),
+            )
+            if (p1 > 0) == (p2 > 0) and min(outside) > allowance:
                 return p2
-        motion = self._refined()
-        da, db = motion(a, left), motion(b, right)
-        change = da - db
-        return 0 if both and abs(change) <= self.band(left, right, da, db, both) else change
+            if max(outside) + allowance <= 0:
+                return 0
+            da, db = fa, fb
+        return 0
 
 
 def affine_departure(pair, values, drift, place, contacted, selected, forms_for, physical, factor):
