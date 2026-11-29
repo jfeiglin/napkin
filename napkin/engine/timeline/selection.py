@@ -21,7 +21,11 @@ Ranks 2 and 3 are linear programs of HiGHS (`continuous/highs.py`); a positive p
 unknown of the program, at least the part and zero. HiGHS holds a row to an absolute tolerance, so
 its programs are in units of the part (each rate in units of the part's size, a fraction as it is),
 the rows of a claim are written in served fractions, so that the tolerance is relative to what it
-asks, and a level is the optimum value of its program, which no point of it lies past.
+asks, and a level is the optimum value of its program, which no point of it lies past. That
+optimum is only as exact as the tolerance: a claim that the hard rows serve to 1 - 1e-7 can come
+back served in full. So rank 4 first holds every row exactly; where that gives no answer, the rows
+of ranks 2 and 3 move out by the least part of HiGHS's tolerance on them that gives one, and the hard
+rows still hold exactly (`_loosened`).
 
 Rank 4 is the projection of the targets onto the rows that the earlier ranks leave. From the point of
 the last program, where that point holds every row, by the primal active-set method: where the point
@@ -186,6 +190,54 @@ def _share(rows, limits, claims):
         pending = still
 
 
+def _loosened(rows, scaled, made, units, lower, upper, target, start, size):
+    """Rank 4 where the rows of ranks 2 and 3 (those of `scaled` after `made`) and the hard rows have no
+    exact answer together: as (its rows, its answer). A level of ranks 2 and 3 is only as exact as
+    HiGHS, whose point can lie its tolerance past each row and bound: a claim that the hard rows serve
+    to 1 - 1e-7 can come back served in full, and the errors of several rows add up. So each of those
+    rows moves out by the least multiple, the same for every row, of HiGHS's tolerance on it
+    (`highs.FEASIBILITY` on the row and on each unknown that it reads) with which rank 4 has an
+    answer that holds the hard rows to `BREAKS` (as exactly as rank 4 adds a row, not only to
+    `FEASIBLE`): doubled up to 1024 times, then halved down to it. No more: rank 4 would use the room
+    (an inflow pulled toward a smaller request of its own). Past 1024 times it is no error of HiGHS."""
+    levels = list(scaled.upper[made[0] :])
+    levels += [side for f, b in scaled.equal[made[1] :] for side in ((f, b), (-f, -b))]
+    allowance = [highs.FEASIBILITY * (1.0 + float(np.abs(f).sum())) for f, _ in levels]
+    hard = _plain(rows, lower, upper)
+
+    def attempt(share):
+        final = Rows(rows.n)
+        final.upper = rows.upper + [(f / units, b + share * a) for (f, b), a in zip(levels, allowance)]
+        final.equal, final.convex = rows.equal, rows.convex
+        try:
+            found = nearest(final, lower, upper, target, start, size)
+        except SimulationError:
+            return None
+        return (final, found) if _holds(rows, hard, found, target, BREAKS) else None
+
+    low, high = 0.0, 1.0
+    found = attempt(high)
+    while found is None and high < 1024:
+        low, high = high, 2 * high
+        found = attempt(high)
+    if found is None:
+        raise SimulationError('local sharing: the rows of the nearest rates have no answer')
+    for _ in range(40):
+        middle = (low + high) / 2
+        tried = attempt(middle)
+        if tried is None:
+            low = middle
+        else:
+            high, found = middle, tried
+    # Each moved row back to where the answer holds it, so that the rows that follow it (`_exact`,
+    # `_kept`) agree with the hard rows.
+    _, x = found
+    tight = Rows(rows.n)
+    tight.upper = rows.upper + [(f / units, max(b, float(f / units @ x))) for f, b in levels]
+    tight.equal, tight.convex = rows.equal, rows.convex
+    return tight, x
+
+
 def _prefer(rows, limits, a, amount):
     """Rank 3 for one preferred route: as much of `amount` on `a.x` as can be."""
     n = rows.n
@@ -217,15 +269,15 @@ def _size(a, b, x, target):
     return abs(b) + np.abs(a) @ (np.abs(x) + np.abs(target)) + NOISE * float(np.abs(a).sum()) * scale
 
 
-def _holds(rows, plain, x, target):
-    """Whether x holds every row of a part, each to `FEASIBLE` of its size."""
+def _holds(rows, plain, x, target, within=FEASIBLE):
+    """Whether x holds every row of a part, each to `within` (`FEASIBLE`) of its size."""
     for a, b, is_equal in plain:
         gap = a @ x - b
-        if (abs(gap) if is_equal else gap) > FEASIBLE * _size(a, b, x, target):
+        if (abs(gap) if is_equal else gap) > within * _size(a, b, x, target):
             return False
     for a, parts, b in rows.convex:
         gap = a @ x + sum(max(sign * x[j], 0.0) for j, sign in parts) - b
-        if gap > FEASIBLE * (_size(a, b, x, target) + sum(abs(x[j]) for j, _ in parts)):
+        if gap > within * (_size(a, b, x, target) + sum(abs(x[j]) for j, _ in parts)):
             return False
     return True
 
@@ -495,7 +547,10 @@ def select(rows, lower, upper, tiers, prefs, target, units=None, own_scales=1.0,
     final.upper = rows.upper + [(f / units, b) for f, b in scaled.upper[made[0] :]]
     final.equal = rows.equal + [(f / units, b) for f, b in scaled.equal[made[1] :]]
     final.convex = rows.convex
-    found = nearest(final, lower, upper, target, start * units, size)
+    try:
+        found = nearest(final, lower, upper, target, start * units, size)
+    except SimulationError:
+        final, found = _loosened(rows, scaled, made, units, lower, upper, target, start * units, size)
     if not np.isfinite(found).all():
         raise SimulationError('local sharing: the rates of a part are no finite numbers')
     # The roundoff of the linear algebra is no rate: an unknown within it of zero or of a bound is
