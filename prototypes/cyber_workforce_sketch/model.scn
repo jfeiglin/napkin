@@ -640,14 +640,7 @@ cne_material_waiting:
     material_waiting: material = this.opening_material in [0 material,] @accounting
     input baseline_yield = 2.2e-5 material/labor_h in [0 material/labor_h,] @illustration
     yield_per_hour = formula(this.baseline_yield * this.role.multiplier)
-    # Processing works at its full rate while material waits, and slows to the
-    # incoming rate as the queue empties, over queue_drain_time. Without this
-    # the engine can let the queue fall below zero once staffing changes or a
-    # source starts while the queue is empty.
-    input queue_drain_time = 2 days in [1 h,] @illustration
-    available_material_rate = formula(cne_collection_active.full_output + this.material_waiting / this.queue_drain_time)
-    usable_hours = formula(min(this.role.max_hours, this.available_material_rate / this.yield_per_hour) if this.yield_per_hour > 0 material/labor_h else 0 labor_h/year) @accounting
-    full_output = formula(this.usable_hours * this.yield_per_hour)
+    full_output = formula(this.role.max_hours * this.yield_per_hour)
     # Staffing need: keep up with last quarter's collected material, and clear
     # any backlog beyond a normal buffer of buffer_time of it.
     last_total: material = 0 material @accounting
@@ -660,7 +653,7 @@ cne_material_waiting:
     process_material = event(): @accounting
         flow activity:
             flow labor: SOURCE -> this.role.hours_spent
-                request = formula(this.usable_hours)
+                request = formula(this.role.max_hours)
             flow completed: this.material_waiting -> cne_intelligence_processed.material_processed
                 request = formula(this.full_output)
             flow learning: SOURCE -> this.role.practice
