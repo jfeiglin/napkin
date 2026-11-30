@@ -265,11 +265,19 @@ class CollocationRates:
     """Capture physical rates alongside Newton's scalar RHS. Finite-difference
     Jacobian probes use SciPy's separate vectorized function. On acceptance keep
     the last solve's two interior rates and its converged endpoint rate.
-    """
 
-    def __init__(self, solver, read_rates):
+    `read_rates` gives a sample at each evaluation, and `legs` the physical rates of a sample (the
+    sample itself by default). A method that records what it computed passes `start`, its sample at
+    the solver's first state (`Radau.__init__` evaluates there before any step): each step then has
+    `samples`, its sample at its start and at its three nodes. A step's start is the end node of the
+    step before, the same state (SciPy evaluates its rates at the accepted state, `f_new`), never the
+    sample that a rejected step's error estimate left at that time."""
+
+    def __init__(self, solver, read_rates, start=None, legs=None):
         self.samples = {}
         self.previous = None
+        self.last = start
+        self.legs = (lambda sample: sample) if legs is None else legs
         original = solver.fun
 
         def evaluate(t, y):
@@ -281,10 +289,17 @@ class CollocationRates:
 
     def finish(self, step):
         first, second = step.t_old + step.h * C[:2]
-        step.leg_rates = self.samples[first], self.samples[second], self.samples[step.t]
+        nodes = self.samples[first], self.samples[second], self.samples[step.t]
+        step.leg_rates = tuple(map(self.legs, nodes))
         step.prior_rates = None
         if self.previous is not None and self.previous[0] == step.t_old:
             step.prior_rates = self.previous[1:]
+        step.start_rates = step.samples = None
+        if self.last is not None:
+            at, start = self.last
+            assert at == step.t_old, (at, step.t_old)
+            step.start_rates, step.samples = self.legs(start), (start, *nodes)
+            self.last = step.t, nodes[2]
         self.previous = step.t, step.h, step.leg_rates
         self.samples.clear()
 
@@ -352,9 +367,12 @@ def checked_amount(step, end, rate_at, rtol, absolute_rates, *, start=None, ends
     x = (end - step.t_old) / step.h
     if step.prior_rates is None or not 0.125 <= step.prior_rates[0] / step.h <= 8:
         # A restart, or two disparate step sizes, cannot support an accurate
-        # two-step interpolant. Check the omitted node on this step alone.
+        # two-step interpolant. Check the omitted node on this step alone, with the rate that the
+        # solver evaluated there when it has one.
+        opening = getattr(step, 'start_rates', None)
         estimated = (end - start) * (
-            rate_at(step.t_old) - sum(w * r for w, r in zip(_WEIGHTS[0], step.leg_rates))
+            (rate_at(step.t_old) if opening is None else opening)
+            - sum(w * r for w, r in zip(_WEIGHTS[0], step.leg_rates))
         )
     else:
         previous_h, previous = step.prior_rates

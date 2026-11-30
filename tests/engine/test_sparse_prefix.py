@@ -3,7 +3,10 @@
 from dataclasses import replace
 
 import pytest
+from numpy.polynomial import chebyshev
+from scipy.integrate._ivp.radau import C
 
+from napkin.engine.continuous.transfers import radau_amount
 from napkin.engine.errors import SimulationError
 from napkin.engine.timeline import Plan, Run, plan
 from napkin.engine.timeline.sparse import Sparse
@@ -146,18 +149,21 @@ def test_failure_beyond_an_earlier_stop_waits_until_the_failed_interval(model, m
     assert 'past the permitted rate interval' in str(finished.failure)
 
 
-def test_a_rate_undefined_beyond_a_projection_leaves_its_earlier_history_available(model, monkeypatch):
+def test_a_step_is_recorded_from_what_it_computed_without_reading_a_rate_again(model, monkeypatch):
+    """A solver's step gives one piece of each value from its own samples: the record reads no rate,
+    so a rate that could not be read again does not matter to it. A flow's piece opens at the rate at
+    the step's start, passes through the rates at its nodes, and over the whole step moves what the
+    books of the step hold."""
     run = Run(Plan.of(model.program, model.configuration))
     run.prepare()
     way = run.ways.instance_of('tank.water')
     way.last_step = 1
     end = way.peek()
-    values = way.values
+    solution = way.pending[2]
+    opening = way.values(0.0, solution(0.0))[0]
 
     def read_rate(t, y):
-        if t > end / 2:
-            raise SimulationError('undefined future rate')
-        return values(t, y)
+        raise SimulationError('the record read a rate')
 
     way.observe(end * 0.75)
     monkeypatch.setattr(way, 'values', read_rate)
@@ -165,12 +171,21 @@ def test_a_rate_undefined_beyond_a_projection_leaves_its_earlier_history_availab
     way.record_through(end / 4, view)
     assert all(view.pieces[name][0][0] == 0 for name in ('tank.water', *way.recorded))
     assert way.recorded_through is None
-    with pytest.raises(SimulationError, match='undefined future rate'):
-        way.record_through(end)
-    assert way.recorded_through is None
-    run.ways.record_accepted(end)
-    assert end / 4 < way.recorded_through < way.t
-    assert all(run.recorder.pieces[name][0][0] == 0 for name in ('tank.water', *way.recorded))
+    way.record_through(end)
+    assert way.recorded_through == way.t == end * 0.75
+    for k, name in enumerate(way.recorded):
+        ((t, value, curve),) = run.recorder.pieces[name]
+        assert t == 0 and value == opening[k]
+        for node, sample in zip(C, solution.samples[1:], strict=True):
+            assert value + curve.increase(node * solution.h) == pytest.approx(sample[1][k], rel=1e-13)
+    books = radau_amount(solution, solution.t, None)
+    for k, name in enumerate(way.recorded):
+        ((_, value, curve),) = run.recorder.pieces[name]
+        series = chebyshev.chebint(curve.coefficients) * curve.length / 2
+        moved = value * solution.h + (
+            chebyshev.chebval(1.0, series) - chebyshev.chebval(-1.0, series) - curve._start * solution.h
+        )
+        assert moved == pytest.approx(books[k], rel=1e-13)  # a plain network: one connection a flow
 
 
 def _prepared_way(model, config=None):

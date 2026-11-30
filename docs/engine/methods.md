@@ -437,7 +437,9 @@ posted, and the time of the last post.
   output (`napkin/engine/continuous/transfers.py`). Trial states of the solver never post.
 - **The accuracy of a leg's amount.** The method checks each leg's amount on a step against two quick
   estimates. If they do not agree, it integrates the leg's rate again with more points
-  (`checked_amount`). The tolerance of a leg is the larger of two values: its own tolerance (`rtol`
+  (`checked_amount`). After a restart, the quick estimate compares the step's quadratic with the
+  rate at the step's start, which the solver already evaluated there (`CollocationRates`), so the
+  check reads no rate again. The tolerance of a leg is the larger of two values: its own tolerance (`rtol`
   times its amount, plus its absolute tolerance), and the solver's error allowance on the levels of
   the stores at its ends (`atol + rtol × level`, of the smaller end). So a leg's amount is never
   more accurate than the levels of its stores need.

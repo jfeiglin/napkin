@@ -253,12 +253,18 @@ A run gives one record (`napkin/program/record.py`). It holds:
   calculates: a formula, a reduction, a keyed read, a dynamic read, the time of a change. The
   manifest names these values too, and `read` gives them. A piece reads
   `value + rate * (time - t)` from its time until the next piece. A curved piece holds a
-  Chebyshev series of degree 8 or less. The recorder fits a stock over the accepted part of its
-  solver step. If the step continues through a moment, the recorder can extend the fit. Each
-  piece start that the moment observed keeps its time. A stock that held its value over an
-  observed interval stays held there. A stock that moved stays moving there. If a longer fit
-  changes any of these conditions, the recorder keeps the earlier fit and fits the new interval
-  separately. A jump starts a new piece at the same time.
+  Chebyshev series of degree 8 or less. A step of the sparse integrator gives one piece of each
+  value from what the step computed, and the recorder reads no rate again
+  (`record.collocated`). A stock's piece is the step's dense cubic. A flow's piece is the cubic
+  through what local sharing gave at the step's start and at its three collocation nodes. Over the
+  whole step, that cubic moves what the step's books hold. A flow's history therefore has the
+  precision of the integration, and a rate that fails only between the nodes is not seen, as the
+  books do not see it. Any other method fits a value over the accepted part of its step by reading
+  it there. If the step continues through a moment, the recorder can extend that fit. Each piece
+  start that the moment observed keeps its time. A stock that held its value over an observed
+  interval stays held there. A stock that moved stays moving there. If a longer fit changes any of
+  these conditions, the recorder keeps the earlier fit and fits the new interval separately. A
+  jump starts a new piece at the same time.
 - **The trace.** One entry for each start, finish, commit, firing, draw, move, solve, edit, pause and
   failure, in order. Each entry has its time, its round, its kind, its part and its owner.
 - **Near-ties.** The detail `near` of an entry gives, for each comparison that decided within its

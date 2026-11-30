@@ -32,9 +32,13 @@ crossing tolerance, stops the run; where a setting reads a store through a condi
 says that the rates chatter there and names the stores and the flows.
 
 The recorder takes the pieces of the stores and of what the network gives of each flow (an actual
-rate, a route's signed rate, a served fraction) that the record keeps. It fits the selected
-stocks together on the accepted portion of a Radau step. It fits the actual rates on each
-accepted interval (`record.fitted`). Sets built at a horizon that is a moment of a run that goes
+rate, a route's signed rate, a served fraction) that the record keeps: one piece of each for each
+Radau step, from what the step computed (`record.collocated`). A store's piece is the step's dense
+cubic. A flow's is the cubic through what the network gave at the step's start and at its three
+collocation nodes (`transfers.CollocationRates`), whose integral over the step is the step's books.
+The record evaluates no rate again, so a rate that fails only between the nodes is not seen, as the
+books do not see it. A set with no stores has no solver: it fits what the network gives on each
+accepted interval by reading it there (`record.fitted`). Sets built at a horizon that is a moment of a run that goes
 on too take their values there, with the flags that a new segment would find (`finish`): a read at
 the horizon of a run that ends there is the read of a run that goes on, whose first step of the sets
 starts there. A reader of a condition that watches the stores reads the form of the next step
@@ -46,10 +50,12 @@ from __future__ import annotations
 import math
 from bisect import bisect_left, bisect_right
 from contextlib import contextmanager, suppress
+from operator import itemgetter
 
 import numpy as np
 import scipy.sparse as sp
 from scipy.integrate import Radau
+from scipy.integrate._ivp.radau import C
 
 from ...core import expr as nodes
 from ...core.errors import ExpressionError
@@ -73,7 +79,7 @@ from .lines import asked_of
 from .network import IN, OUT, SIDES, Asked, Instant, network_of
 from .plan import DYNAMIC, FORMULA, LOOKUP, REDUCE
 from .reads import lazily
-from .record import fitted
+from .record import collocated, fitted
 from .region import Region, key_surfaces
 from .stocks import exact_posting
 from .way import MovingTransfers, Way
@@ -931,8 +937,8 @@ class Sparse(MovingTransfers, Way):
         return values, self.net.carried(values, asked)
 
     def field(self, t, y, *, allocation=False, watched=None):
-        carried = self.values(t, y)[1]
-        self.last_carried = carried
+        primary, carried = self.values(t, y)
+        self.last_carried, self.last_rates = carried, (carried, primary)
         return self._net(carried, allocation=allocation, watched=watched)
 
     def _net(self, carried, *, allocation=False, watched=None):
@@ -1278,7 +1284,12 @@ class Sparse(MovingTransfers, Way):
         )
 
     def _record(self, solution, start, end):
-        """Build the incoming history on its original smooth interval using this installation."""
+        """Build the incoming history on its original smooth interval using this installation. A
+        solver's step gives one piece of each value from what it computed (`record.collocated`): a
+        store's dense cubic, through its start and its nodes, and a flow's cubic through what the
+        network gave there (`transfers.CollocationRates`). A set with no stores reads what the
+        network gives on the interval (`record.fitted`)."""
+        samples = getattr(solution, 'samples', None)
         if self.constant_requests:
             if start == self.held_since:
                 for k in self.kept_stores:
@@ -1289,8 +1300,12 @@ class Sparse(MovingTransfers, Way):
             def states(times):
                 return np.array([solution(at)[self.kept_stores] for at in times])
 
-            names = [self.stores[k] for k in self.kept_stores]
-            for k, rows in zip(self.kept_stores, fitted(states, start, end, tolerance, names), strict=True):
+            if samples is not None:
+                times = solution.t_old + solution.h * np.concatenate(([0.0], C))
+                columns = collocated(solution.t_old, solution.h, states(times), tolerance)
+            else:
+                columns = fitted(states, start, end, tolerance, [self.stores[k] for k in self.kept_stores])
+            for k, rows in zip(self.kept_stores, columns, strict=True):
                 yield self.stores[k], rows
 
         if self.kept_flows and not (
@@ -1299,6 +1314,12 @@ class Sparse(MovingTransfers, Way):
             tolerance = np.array(
                 [self.recorder.tolerance.get(self.recorded[k], 1e-9) for k in self.kept_flows]
             )
+            if samples is not None:
+                rows = np.array([primary[self.kept_flows] for _, primary in samples])
+                columns = collocated(solution.t_old, solution.h, rows, tolerance)
+                for k, pieces in zip(self.kept_flows, columns, strict=True):
+                    yield self.recorded[k], pieces
+                return
 
             def delivered(times):
                 rows = []
@@ -1334,9 +1355,15 @@ class Sparse(MovingTransfers, Way):
         return start, (), problem
 
     def _incoming_rows(self):
-        """Every view of this step reads the same grid and polynomial coefficients."""
+        """Every view of this step reads the same grid and polynomial coefficients. A solver's step
+        has one piece of each value for the whole step (`_record`), which covers each prefix and a
+        coalesced contact beyond its end; a set with no stores fits its interval, and extends it."""
         if self._history_rows is None:
-            self._history_rows = self._fit_incoming(self.pending[0], self._history_end)
+            if getattr(self.pending[2], 'samples', None) is not None:
+                rows = tuple(self._record(self.pending[2], self.pending[0], self._history_end))
+                self._history_rows = math.inf, rows, None
+            else:
+                self._history_rows = self._fit_incoming(self.pending[0], self._history_end)
         end, rows, problem = self._history_rows
         # A coalesced contact can extend the dense step to the authored clock.
         # All observations use that actual extension, including the terminal flush.
@@ -1532,7 +1559,7 @@ class Sparse(MovingTransfers, Way):
             solver,
             None if solver is None else vars(solver).copy(),
             capture,
-            None if capture is None else (capture.samples.copy(), capture.previous),
+            None if capture is None else (capture.samples.copy(), capture.previous, capture.last),
             (
                 self.measured,
                 getattr(self, 'last_carried', None),
@@ -1577,7 +1604,7 @@ class Sparse(MovingTransfers, Way):
             vars(kept).clear()
             vars(kept).update(state)
             if capture is not None:
-                capture.samples, capture.previous = samples
+                capture.samples, capture.previous, capture.last = samples
         self.solver, self.capture = (kept if solver else None), capture
 
     def _local_trial(self, required, local):
@@ -1621,10 +1648,18 @@ class Sparse(MovingTransfers, Way):
             self._start()
             self._pay_decision()
             numerics = self.plan.numerics
+            opening = []
+
+            def field(t, y):
+                change = self.field(t, y)
+                if not opening:  # Radau's first evaluation, at its start, before any step
+                    opening.append((t, self.last_rates))
+                return change
+
             # Time-keyed rows remain selected until the scheduled key. The incoming trial
             # may extend through its time band to bracket a simultaneous store bound.
             self.solver = Radau(
-                self.field,
+                field,
                 self.t,
                 self.y.copy(),
                 until,
@@ -1633,10 +1668,8 @@ class Sparse(MovingTransfers, Way):
                 atol=self.atol,
                 jac_sparsity=self.pattern(),
             )
-            self.capture = (
-                CollocationRates(self.solver, lambda: self.last_carried)
-                if self.amounts.single is None
-                else None
+            self.capture = CollocationRates(
+                self.solver, lambda: self.last_rates, opening[0], legs=itemgetter(0)
             )
             self.first = self.t
         solver = self.solver

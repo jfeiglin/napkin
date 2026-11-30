@@ -16,7 +16,9 @@ pieces of each value of a run:
   degree `DEGREE` over the piece, within the tolerance of the value, and a piece is cut in two until
   it does; a fit that comes out a line of a slope other than zero is a series of degree one, since
   its slope is the fit's over its span (`fitted`). A solver's segment is fitted step by step: its
-  dense output is a cubic in each step, which the series holds exactly. The state that a segment
+  dense output is a cubic in each step, which the series holds exactly. The sparse integrator
+  (`sparse.py`) gives one piece of each value for each step from what the step computed, and reads
+  no rate again (`collocated`). The state that a segment
   starts from opens its pieces, so a settled bound is a jump.
 - **The family** (`family.py`) gives exact lines: a piece of each store and of each actual rate at
   each change of its line, and a piece of a request or a capacity that is a formula at each change
@@ -110,6 +112,7 @@ from operator import attrgetter, itemgetter
 
 import numpy as np
 from numpy.polynomial import chebyshev
+from scipy.integrate._ivp.radau import C
 
 from ...core import evaluation
 from ...core import expr as nodes
@@ -277,22 +280,45 @@ def fitted(values, start, end, tolerance, names=None):
             first = values(np.array([a]))[0, columns]
             constant = np.all(nodes == first, axis=0)
         for j, k in enumerate(columns.tolist()):
-            at = found[k]
-            if constant[j]:
-                # Interpolation roundoff can give an identically held threshold a nonzero slope.
-                at.append((a, float(first[j]), 0.0))
-                continue
-            series = coefficients[:, j]
-            curved = series[2:]
-            if np.all(np.abs(curved) <= allowed[j] / 16):
-                # A line: its slope is the first coefficient over the half of the span; a constant is
-                # what any fit of it gives, and a line of another slope is the fit's (see above).
-                slope = float(series[1]) * 2.0 / (b - a) if b > a else 0.0
-                line = Curve(b - a, (float(series[0]), float(series[1])))
-                at.append((a, float(first[j]), 0.0 if slope == 0 else line))
-            else:
-                at.append((a, float(first[j]), Curve(b - a, tuple(float(c) for c in series))))
+            found[k].append(_piece(a, b - a, float(first[j]), coefficients[:, j], allowed[j], constant[j]))
     return [sorted(pieces, key=lambda piece: piece[0]) for pieces in found]
+
+
+def _piece(a, length, first, series, allowed, constant):
+    """The piece from `a` of a value that opens at `first` and follows the Chebyshev `series` over
+    `length` hours, within `allowed`. A value held identically is a constant: interpolation roundoff
+    could give it a slope. A series within its allowance of a line is a line: its slope is the first
+    coefficient over the half of the span; a constant is what any fit of it gives, and a line of
+    another slope is the series of degree one (`fitted`)."""
+    if constant:
+        return (a, first, 0.0)
+    if np.all(np.abs(series[2:]) <= allowed / 16):
+        slope = float(series[1]) * 2.0 / length if length > 0 else 0.0
+        return (a, first, 0.0 if slope == 0 else Curve(length, (float(series[0]), float(series[1]))))
+    return (a, first, Curve(length, tuple(float(c) for c in series)))
+
+
+# The samples of one solver step on [-1, 1]: its start and Radau's three collocation nodes. A store's
+# dense output is a cubic in the step, which these give again exactly; a rate's cubic is the one
+# through the rates that the solver evaluated there (`transfers.CollocationRates`).
+_STEP = np.linalg.inv(chebyshev.chebvander(np.concatenate(([-1.0], 2.0 * C - 1.0)), 3))
+
+
+def collocated(start, length, rows, tolerance):
+    """The piece of each of k values over one solver step from `start`, of `length` hours: `rows` (4
+    by k) holds each value at the step's start and at its three nodes, and each piece is the cubic
+    through those four, by the rules of `_piece`. The method's step made these numbers, so the record
+    reads no rate again. A cubic in a step evaluated at its own nodes integrates over the whole step
+    to what the three-node rule gives, which is what the books of the step hold."""
+    rows = np.asarray(rows, dtype=float)
+    coefficients = _product(_STEP, rows)
+    first = rows[0]
+    allowed = np.maximum(np.asarray(tolerance, dtype=float), RELATIVE * np.max(np.abs(rows), axis=0))
+    constant = np.all(rows == first, axis=0)
+    return [
+        [_piece(start, length, float(first[j]), coefficients[:, j], allowed[j], constant[j])]
+        for j in range(rows.shape[1])
+    ]
 
 
 _FIT_ROWS, _CHECK_ROWS, _AROUND_ROWS = _FIT_MATRIX.tolist(), _CHECK_MATRIX.tolist(), _AROUND.tolist()

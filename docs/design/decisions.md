@@ -786,3 +786,26 @@ This applies rule 1 of the ruling on physical balances in [change 29](#change-29
 
 A change of the units of display changes nothing. This limits [D8](#d8) and
 [change 29](#change-29).
+
+### Change 34
+
+**The engine evaluates only where the mathematics needs it.** The owner, 2026-11-30. This applies
+the order of [change 10](#change-10): a run of 20 minutes is not used, and 1e-7 against 1e-10 means
+nothing. A method books and records what its integrator computed, and it reads no rate again to
+draw a history.
+
+- **One piece of each value for each step of the sparse integrator** (`record.collocated`). A
+  stock's piece is the step's dense cubic. A flow's piece is the cubic through what local sharing
+  gave at the step's start and at its three collocation nodes. Over the whole step, that cubic
+  moves exactly what the step's books hold, because the three-node rule is exact to degree four.
+- **The history of a flow has the precision of the integration,** not a separate fit to 1e-10. Near
+  a kink of local sharing inside a step, the cubic can overshoot by the step's interpolation error,
+  for example a rate slightly below zero.
+- **A rate that fails only between the nodes is not seen.** The books never read it there either.
+  The fit of the record used to sample there and stop the run, by the chance of where its samples
+  fell. A set with no stores has no solver, so it still reads what the network gives on the
+  interval.
+
+The trace of a run is unchanged: each decision, each time and each near-tie is the same as before
+this change. Only the histories of the sparse integrator's values change, within the tolerances of
+the integration.
