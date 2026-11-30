@@ -30,9 +30,7 @@ cna_awaiting_assessment = { column = 6, row = 4 }
 cna_assessed            = { column = 7, row = 4 }
 
 sketch            = { column = 1, row = 5 }
-external          = { column = 2, row = 5 }
-accounts          = { column = 3, row = 5 }
-inventory_example = { column = 4, row = 5 }
+accounts          = { column = 2, row = 5 }
 
 [group]
 "CNE operational pipeline" = [
@@ -45,7 +43,7 @@ inventory_example = { column = 4, row = 5 }
     "cna_proposals", "cna_proposed", "cna_access_established", "cna_positioned",
     "cna_ready", "cna_awaiting_assessment", "cna_assessed",
 ]
-"Model controls and accounting" = ["sketch", "external", "accounts", "inventory_example"]
+"Model controls and accounting" = ["sketch", "accounts"]
 
 [arrows]
 bundle = ["reads", "follows", "changes", "fires", "moves"]

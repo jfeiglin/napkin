@@ -80,29 +80,22 @@ TaskAICurve:
     elapsed = formula(3 * t / this.midpoint)
     uplift = formula(1 + (this.eventual - 1) * (-expm1(-this.elapsed)) / (1 + exp(3 - this.elapsed)) if this.workforce.ai_enabled else 1) @illustration
 
-# Each inventory counts distinct capabilities. The CNA classification has two
-# internal buckets so a release can preserve an existing CNE dependency.
+# Each pool is a tank of distinct capabilities of one family. R&D fills it.
+# Patching leaks it continuously, whether or not a capability is used. Each
+# use by an operator step has a chance of burning the capability it uses, so
+# a step drains the tank by its expected burns per operation. CNE and CNA
+# steps that need the same family draw on the same tank.
 CapabilityPool:
     task_curve: TaskAICurve
-    permitted_use: enum[SHARED, CNE_ONLY, CNA_ONLY] = SHARED
     input opening_balance = 4 capability in [0 capability,] @illustration
     on_shelf: capability = this.opening_balance in [0 capability,] @accounting
-    in_cne_use: capability = 0 capability in [0 capability,] @accounting
-    cna_only: capability = 0 capability in [0 capability,] @accounting
-    under_both: capability = 0 capability in [0 capability,] @accounting
-    burned: capability = 0 capability in [0 capability,] @accounting
-    in_cna_use = formula(this.cna_only + this.under_both) @accounting
-    stock_total = formula(this.on_shelf + this.in_cne_use + this.in_cna_use + this.burned) @accounting
-
-    # Estimate service available to each mission as a rate. A shared unit
-    # supplies one unit of capacity in total. Its fixed split is a scenario
-    # assumption. Exclusive commitments stay with their mission until release.
-    input service_per_unit = 1 operation/capability/year in [0 operation/capability/year,] @illustration
-    input shared_cne_fraction = 0.5 fraction in [0, 1] @illustration
-    assignable = formula(this.on_shelf + this.under_both)
-    cne_fraction = formula(1 if this.permitted_use == CNE_ONLY else 0 if this.permitted_use == CNA_ONLY else this.shared_cne_fraction)
-    cne_capacity = formula((this.in_cne_use + this.assignable * this.cne_fraction) * this.service_per_unit)
-    cna_capacity = formula((this.cna_only + this.assignable * (1 - this.cne_fraction)) * this.service_per_unit)
+    # Tallies of capabilities lost by use and by patching. Side effects of a
+    # burn can read the burned tally's rate.
+    burned: capability = 0 capability @accounting
+    patched: capability = 0 capability @accounting
+    input patch_half_life = 2 years in [1 h,] @illustration
+    flow patching: this.on_shelf -> this.patched @accounting
+        request = formula(ln(2) * this.on_shelf / this.patch_half_life)
 
     # Producing one inventory family is one R&D task. Its practice and uplift are local.
     people: person = 0 person in [0 person,] @illustration
@@ -131,63 +124,6 @@ CapabilityPool:
             flow learning: SOURCE -> this.knowledge
                 request = formula(this.practice_rate * this.ai_learning)
         after 25 years
-
-    # External aggregate observations use the number whose first/last use by
-    # the named mission changed. Eligibility errors remain visible in rejected.
-    rejected: capability = 0 capability in [0 capability,] @accounting
-    record_first_use = event(mission: enum[CNE, CNA], other_active: bool, amount: capability in [0 capability,]): @accounting
-        after 0 h:
-            if (mission == CNE and this.permitted_use == CNA_ONLY) or (mission == CNA and this.permitted_use == CNE_ONLY) or (other_active and this.permitted_use != SHARED):
-                this.rejected += amount
-            else:
-                switch mission:
-                    CNE:
-                        if other_active:
-                            move amount from this.cna_only to this.under_both
-                        else:
-                            move amount from this.on_shelf to this.in_cne_use
-                    CNA:
-                        if other_active:
-                            move amount from this.in_cne_use to this.under_both
-                        else:
-                            move amount from this.on_shelf to this.cna_only
-
-    record_last_use = event(mission: enum[CNE, CNA], other_active: bool, amount: capability in [0 capability,]): @accounting
-        after 0 h:
-            switch mission:
-                CNE:
-                    if other_active:
-                        move amount from this.under_both to this.cna_only
-                    else:
-                        move amount from this.in_cne_use to this.on_shelf
-                CNA:
-                    if other_active:
-                        move amount from this.under_both to this.in_cne_use
-                    else:
-                        move amount from this.cna_only to this.on_shelf
-
-    # The report supplies the number of active CNE assets that lost their
-    # dependency. Distinct capabilities and affected assets use different units.
-    record_burn = event(previous: enum[SHELF, CNE, CNA, BOTH], amount: capability in [0 capability,], affected_assets: asset in [0 asset,]): @accounting
-        remaining_assets: asset = 0 asset in [0 asset,] @accounting
-        # Seal any whole lot earned through this instant before removing its sources.
-        until affected_assets == 0 asset or cne_value.collected_units < cne_value.received_units + 1
-        after 0 h:
-            if affected_assets > 0 asset and (amount == 0 capability or (previous != CNE and previous != BOTH)):
-                this.rejected += amount
-            else:
-                switch previous:
-                    SHELF:
-                        move amount from this.on_shelf to this.burned
-                    CNE:
-                        move amount from this.in_cne_use to this.burned
-                    CNA:
-                        move amount from this.cna_only to this.burned
-                    BOTH:
-                        move amount from this.under_both to this.burned
-                # Check the report against the live balance before booking the loss.
-                remaining_assets = cne_collection_active.assets - affected_assets
-                cne_collection_active.lost_to_burn += affected_assets
 
 ai_initial_access_pool: TaskAICurve
     workforce = workforce_rd
@@ -219,11 +155,9 @@ lateral_movement_pool: CapabilityPool
     people = 304 person @illustration
 collection_pool: CapabilityPool
     task_curve = ai_collection_pool
-    permitted_use = CNE_ONLY
     people = 304 person @illustration
 effects_pool: CapabilityPool
     task_curve = ai_effects_pool
-    permitted_use = CNA_ONLY
     people = 304 person @illustration
 
 initial_access_pool.produce.start()
@@ -247,23 +181,27 @@ OperationalState:
     knowledge: practice = 1 practice @illustration
     knowledge_factor = formula(1 + this.knowledge / (5 practice + this.knowledge)) @illustration
     yield_per_hour = formula(this.baseline_yield * this.operator_ai * this.knowledge_factor)
-    # The capability service that this step needs caps how fast it can complete
-    # work, so the step can use its people's hours only up to that rate.
-    resource_capacity: formula(operation/year) = formula(0 operation/year)
-    usable_hours = formula(min(this.max_hours, this.resource_capacity / this.yield_per_hour) if this.yield_per_hour > 0 operation/labor_h else 0 labor_h/year) @accounting
-    full_output = formula(this.usable_hours * this.yield_per_hour)
-    practice_rate = formula(this.usable_hours * (0.01 practice/labor_h) if sketch.practice_from_hours else this.full_output * (0.1 practice/operation) if sketch.practice_from_output else 0 practice/year)
+    # The capability family this step uses, and the expected number of its
+    # capabilities that one completed operation burns. The two holding states
+    # do no work, so their link is a placeholder with no burn.
+    capability: CapabilityPool = initial_access_pool
+    input burns_per_operation = 0 capability/operation in [0 capability/operation,] @illustration
+    full_output = formula(this.max_hours * this.yield_per_hour)
+    practice_rate = formula(this.max_hours * (0.01 practice/labor_h) if sketch.practice_from_hours else this.full_output * (0.1 practice/operation) if sketch.practice_from_output else 0 practice/year)
     flow forget: this.knowledge -> SINK @accounting
         request = formula(ln(2) * this.knowledge / this.half_life)
 
     accrue_work = event(destination: OperationalState): @accounting
-        # Hours, completed work and practice move at the same fraction of their
-        # full rates. An empty queue slows all of them.
+        # Hours, completed work, expected burns and practice move at the same
+        # fraction of their full rates. An empty queue or an empty capability
+        # tank slows all of them.
         flow work:
             flow hours: SOURCE -> this.hours_spent
-                request = formula(this.usable_hours)
+                request = formula(this.max_hours)
             flow completions: this.operations -> destination.operations
                 request = formula(this.full_output)
+            flow burn: this.capability.on_shelf -> this.capability.burned
+                request = formula(this.full_output * this.burns_per_operation)
             flow count: SOURCE -> this.posted_total
                 request = formula(this.full_output)
             flow learning: SOURCE -> this.knowledge
@@ -336,19 +274,22 @@ ai_cne_positioned: TaskAICurve
 # evenly over each mission's steps.
 cne_proposed: OperationalState
     operator_ai = formula(ai_cne_proposed.uplift)
-    resource_capacity = formula(initial_access_pool.cne_capacity)
+    capability = initial_access_pool
+    burns_per_operation = 0.05 capability/operation @illustration
     title "CNE proposals awaiting initial access"
     operations = 44 operation @illustration
     people = 597 person @illustration
 cne_access_established: OperationalState
     operator_ai = formula(ai_cne_access_established.uplift)
-    resource_capacity = formula(lateral_movement_pool.cne_capacity)
+    capability = lateral_movement_pool
+    burns_per_operation = 0.03 capability/operation @illustration
     title "CNE operations with access established"
     operations = 8 operation @illustration
     people = 597 person @illustration
 cne_positioned: OperationalState
     operator_ai = formula(ai_cne_positioned.uplift)
-    resource_capacity = formula(collection_pool.cne_capacity)
+    capability = collection_pool
+    burns_per_operation = 0.02 capability/operation @illustration
     title "CNE operations positioned for collection"
     operations = 5 operation @illustration
     people = 596 person @illustration
@@ -580,25 +521,29 @@ ai_cna_awaiting_assessment: TaskAICurve
 cna_proposed: OperationalState
     people = 620.5 person @illustration
     operator_ai = formula(ai_cna_proposed.uplift)
-    resource_capacity = formula(initial_access_pool.cna_capacity)
+    capability = initial_access_pool
+    burns_per_operation = 0.05 capability/operation @illustration
     title "CNA proposals awaiting initial access"
     operations = 23 operation @illustration
 cna_access_established: OperationalState
     people = 620.5 person @illustration
     operator_ai = formula(ai_cna_access_established.uplift)
-    resource_capacity = formula(lateral_movement_pool.cna_capacity)
+    capability = lateral_movement_pool
+    burns_per_operation = 0.03 capability/operation @illustration
     title "CNA operations with access established"
     operations = 5 operation @illustration
 cna_positioned: OperationalState
     people = 620.5 person @illustration
     operator_ai = formula(ai_cna_positioned.uplift)
-    resource_capacity = formula(effects_pool.cna_capacity * (1 - external.ready_capacity_share))
+    capability = effects_pool
+    burns_per_operation = 0.01 capability/operation @illustration
     title "CNA operations positioned"
     operations = 3 operation @illustration
 cna_ready: OperationalState
     people = 620.5 person @illustration
     operator_ai = formula(ai_cna_ready.uplift)
-    resource_capacity = formula(effects_pool.cna_capacity * external.ready_capacity_share)
+    capability = effects_pool
+    burns_per_operation = 0.5 capability/operation @illustration
     title "CNA operations ready for use"
     operations = 9 operation @illustration
 cna_assessment_intake: OperationalState
@@ -760,9 +705,6 @@ cna_access_established.accrue_work.start(cna_positioned)
 cna_positioned.accrue_work.start(cna_ready)
 cna_ready.accrue_work.start(cna_assessment_intake)
 
-external:
-    input ready_capacity_share = 0.25 fraction in [0, 1] @illustration
-
 # Each quarter, review which collection sources to keep. A staffing review that
 # reassigns people between tasks is not yet part of this sketch.
 accounts:
@@ -772,26 +714,6 @@ accounts:
             reset after sketch.review_interval
         after 0 h:
             cne_collection_active.review_sources.start()
-
-# Four aggregate observations: CNE use, shared use, clean release by CNA,
-# and a reported burn that affects two remaining CNE assets.
-inventory_example:
-    observations = event(): @illustration
-        sample_exists: bool = false
-        after 1 month:
-            sample_exists = initial_access_pool.on_shelf >= 1 capability
-            if sample_exists:
-                initial_access_pool.record_first_use.start(CNE, false, 1 capability)
-        after 1 month:
-            if sample_exists:
-                initial_access_pool.record_first_use.start(CNA, true, 1 capability)
-        after 1 month:
-            if sample_exists:
-                initial_access_pool.record_last_use.start(CNA, true, 1 capability)
-        after 1 month:
-            if sample_exists:
-                initial_access_pool.record_burn.start(CNE, 1 capability, min(2 asset, cne_collection_active.assets))
-inventory_example.observations.start()
 
 record illustration: assumption "Illustrative opening balances, rates, multipliers, timing and synthetic reports."
 record accounting: identity "A transfer debits and credits the same quantity. Work and practice use actual labor."
