@@ -572,28 +572,6 @@ cna_assessment: Step
     role = analysts_cna_assessment
     baseline_yield = 6.35e-6 operation/labor_h @illustration
 
-# Each whole unit of processed material or assessed operations gets one finding.
-# Fractional output carries forward. Reading the accounts does not draw again.
-OutcomeAccount:
-    completed_units: formula(ratio) = formula(0)
-    waiting_units: formula(ratio) = formula(0)
-    findings: distribution(enum[NONE, ORDINARY, HIGH]) = categorical(NONE: 0.25, ORDINARY: 0.50, HIGH: 0.25) @illustration
-    high_value: value_point = 2 value_point @illustration
-    valued_units: ratio = 0 @accounting
-    realized: value_point = 0 value_point @accounting
-    pending_units = formula(max(0, this.completed_units - this.valued_units)) @accounting
-    # The fixed assessment distribution averages one point. This estimate assumes
-    # the waiting work finishes. It is separate from the realized findings.
-    expected_outstanding = formula((this.waiting_units + this.pending_units) * (1 value_point)) @accounting
-    recognize = event(unit_id: number): @accounting
-        finding: enum[NONE, ORDINARY, HIGH] = this.findings.draw()
-        points: value_point = this.high_value if finding == HIGH else 1 value_point if finding == ORDINARY else 0 value_point
-        when this.completed_units >= this.valued_units + 1:
-            this.recognize.start(this.valued_units + 1)
-        after 0 h:
-            this.realized += points
-            this.valued_units += 1
-
 # The opening inventory has already been collected and carries its opening value.
 # At collection, seal the next lot's novelty before charging it to its source.
 # Processing in arrival order later reveals the finding from that sealed value.
@@ -665,25 +643,37 @@ cne_value:
 
 cne_value.receive.start(1)
 
-cna_value: OutcomeAccount
-    completed_units = formula(cna_assessed.operations / (1 operation))
-    waiting_units = formula(cna_awaiting_assessment.operations / (1 operation))
-    findings = categorical(NONE: 0.375, ORDINARY: 0.50, HIGH: 0.125) @illustration
-    high_value = 4 value_point @illustration
+# The value of one assessed CNA operation has two humps. With success_chance
+# the operation succeeds and is worth a value from success_value; otherwise
+# it fails and is worth failure_value. Value is kept as expected value, with
+# no draw per operation: the account carries the mean, the spread, and the
+# expected number of exceptional operations worth more than exceptional_value.
+# The curve is fixed for the run, so each total is assessed operations times
+# its per-operation figure.
+cna_value:
+    input success_chance = 0.7 fraction in [0, 1] @illustration
+    input success_value = normal(50 value_point, 15 value_point) @illustration
+    input failure_value = 0 value_point in [0 value_point,] @illustration
+    input exceptional_value = 80 value_point @illustration
+    assessed = formula(cna_assessed.operations / (1 operation)) @accounting
+    mean_per_operation = formula(this.success_chance * this.success_value.mean + (1 - this.success_chance) * this.failure_value) @accounting
+    variance_per_operation = formula(max(0 value_point ** 2, this.success_chance * (this.success_value.std ** 2 + this.success_value.mean ** 2) + (1 - this.success_chance) * this.failure_value ** 2 - this.mean_per_operation ** 2)) @accounting
+    # The chance that a successful operation, then any operation, beats the threshold.
+    success_above = formula(0.5 * (1 - erf((this.exceptional_value - this.success_value.mean) / (sqrt(2) * this.success_value.std))) if this.success_value.std > 0 value_point else (1 if this.success_value.mean > this.exceptional_value else 0)) @accounting
+    exceptional_chance = formula(this.success_chance * this.success_above + (1 - this.success_chance) * (1 if this.failure_value > this.exceptional_value else 0)) @accounting
+    expected = formula(this.assessed * this.mean_per_operation) @accounting
+    spread = formula(sqrt(this.assessed * this.variance_per_operation)) @accounting
+    expected_successes = formula(this.assessed * this.success_chance) @accounting
+    expected_exceptional = formula(this.assessed * this.exceptional_chance) @accounting
+    chance_of_any_exceptional = formula(1 - exp(-this.expected_exceptional)) @accounting
 
+# Expected value from both missions on one point scale. The CNE figure is
+# the expected value of processed material under the current source
+# accounting; its value curve comes with the collection-source mechanism.
 outcome_value:
-    # One average assessment is worth this many freshly collected material units.
-    input cna_relative_value = 1 ratio in [0,] @illustration
-    realized_total = formula(cne_value.realized + this.cna_relative_value * cna_value.realized) @accounting
-    # Novelty affects the odds at collection. Each revealed finding earns its
-    # full value. All processed CNE units now have an attributed source.
-    cna_credit = formula(this.cna_relative_value * cna_value.realized) @accounting
-    cne_credit = formula(cne_value.realized) @accounting
-    attributed_raw = formula(cne_value.realized) @accounting
-    unattributed_units = formula(0) @accounting
-    unattributed_raw = formula(0 value_point) @accounting
-    credited_total = formula(this.realized_total) @accounting
-    balanced_score = formula(this.credited_total / (1 value_point)) @accounting
+    cne_expected = formula(cne_value.processed_expected) @accounting
+    cna_expected = formula(cna_value.expected) @accounting
+    expected_total = formula(this.cne_expected + this.cna_expected) @accounting
 
 # Each quarter, review which collection sources to keep. A staffing review that
 # reassigns people between tasks is not yet part of this sketch.
