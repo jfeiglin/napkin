@@ -4,8 +4,8 @@ scenario "CNE and CNA workforce and pipeline accounts — illustrative sketch"
     resolution 90 days
     scope "Two national mission accounts. All workload, effort, capacity and timing assumptions are illustrative."
 
-# Read the file in order: workforce and roles, inventory, operational states,
-# collection, then the quarterly source review. Each proposal enters its
+# Read the file in order: workforce and roles, inventory, proposal finding,
+# queues and steps, collection, then the quarterly source review. Each proposal enters its
 # mission's initial-access queue in operation-equivalents. Assets and
 # collected material have separate units.
 #
@@ -256,43 +256,42 @@ lateral_movement_pool.produce.start()
 collection_pool.produce.start()
 effects_pool.produce.start()
 
-# Each operator task works one queue and moves completed work straight into
-# the next queue. Two states only hold arrivals: no role works them.
-OperationalState:
+# A queue holds operations waiting for the next step of their mission.
+Queue:
     operations: operation = 0 operation in [0 operation,] @illustration
-    posted_total: operation = 0 operation @accounting
-    # The two holding states do no work, so their role and capability links
-    # are placeholders with no burn.
-    role: Role = operators_cne_access
-    input baseline_yield = 7.02e-6 operation/labor_h in [0 operation/labor_h,] @illustration
-    yield_per_hour = formula(this.baseline_yield * this.role.multiplier)
-    # The capability family this step uses, and the expected number of its
-    # capabilities that one completed operation burns.
+
+# A step works one queue. Its role's people move operations from that queue
+# into the next one, and each completed operation burns its expected share of
+# the capability family the step uses. Hours, completed work, expected burns
+# and practice move at the same fraction of their full rates, so an empty
+# queue or an empty capability tank slows all of them. A step that uses no
+# capability keeps the default tank with no burn.
+Step:
+    origin: Queue
+    destination: Queue
+    role: Role
     capability: CapabilityPool = initial_access_pool
     input burns_per_operation = 0 capability/operation in [0 capability/operation,] @illustration
+    input baseline_yield = 7.02e-6 operation/labor_h in [0 operation/labor_h,] @illustration
+    yield_per_hour = formula(this.baseline_yield * this.role.multiplier)
     full_output = formula(this.role.max_hours * this.yield_per_hour)
-
-    accrue_work = event(destination: OperationalState): @accounting
-        # Hours, completed work, expected burns and practice move at the same
-        # fraction of their full rates. An empty queue or an empty capability
-        # tank slows all of them.
-        flow work:
-            flow hours: SOURCE -> this.role.hours_spent
-                request = formula(this.role.max_hours)
-            flow completions: this.operations -> destination.operations
-                request = formula(this.full_output)
-            flow burn: this.capability.on_shelf -> this.capability.burned
-                request = formula(this.full_output * this.burns_per_operation)
-            flow count: SOURCE -> this.posted_total
-                request = formula(this.full_output)
-            flow learning: SOURCE -> this.role.practice
-                request = formula(this.full_output / (1 operation))
-        after 25 years
+    completed: operation = 0 operation @accounting
+    flow work:
+        flow hours: SOURCE -> this.role.hours_spent
+            request = formula(this.role.max_hours)
+        flow completions: this.origin.operations -> this.destination.operations
+            request = formula(this.full_output)
+        flow burn: this.capability.on_shelf -> this.capability.burned
+            request = formula(this.full_output * this.burns_per_operation)
+        flow tally: SOURCE -> this.completed
+            request = formula(this.full_output)
+        flow learning: SOURCE -> this.role.practice
+            request = formula(this.full_output / (1 operation))
 
 # Both missions use the same intake rule. The grouped flow charges the
 # analyst hours and adds the resulting actionable proposals to the queue.
 ProposalGeneration:
-    destination: OperationalState
+    destination: Queue
     role: Role
     input yield_per_hour = 1.06e-5 operation/labor_h in [0 operation/labor_h,] @illustration
     effective_yield_per_hour = formula(this.yield_per_hour * this.role.multiplier)
@@ -317,28 +316,43 @@ cna_proposals: ProposalGeneration
     role = analysts_cna_proposals
     destination = cna_proposed
 
-# Preserve the former proposed and planned opening stock in a single queue.
-cne_proposed: OperationalState
+# CNE queues. The first preserves the former proposed and planned opening stock.
+cne_proposed: Queue
+    title "CNE proposals awaiting initial access"
+    operations = 44 operation @illustration
+cne_access_established: Queue
+    title "CNE operations with access established"
+    operations = 8 operation @illustration
+cne_positioned: Queue
+    title "CNE operations positioned for collection"
+    operations = 5 operation @illustration
+# Setup work arrives in operation units before conversion to asset units.
+cne_setup_deliveries: Queue
+    title "CNE collection sources set up"
+    operations = 0 operation @illustration
+
+# CNE steps.
+cne_access: Step
+    title "Establish CNE access"
+    origin = cne_proposed
+    destination = cne_access_established
     role = operators_cne_access
     capability = initial_access_pool
     burns_per_operation = 0.05 capability/operation @illustration
-    title "CNE proposals awaiting initial access"
-    operations = 44 operation @illustration
-cne_access_established: OperationalState
+cne_positioning: Step
+    title "Position a CNE operation"
+    origin = cne_access_established
+    destination = cne_positioned
     role = operators_cne_positioning
     capability = lateral_movement_pool
     burns_per_operation = 0.03 capability/operation @illustration
-    title "CNE operations with access established"
-    operations = 8 operation @illustration
-cne_positioned: OperationalState
+cne_setup: Step
+    title "Set up a collection source"
+    origin = cne_positioned
+    destination = cne_setup_deliveries
     role = operators_cne_setup
     capability = collection_pool
     burns_per_operation = 0.02 capability/operation @illustration
-    title "CNE operations positioned for collection"
-    operations = 5 operation @illustration
-
-# Setup work arrives in operation units before conversion to asset units.
-cne_setup_deliveries: OperationalState
 
 # These two entities use stocks of assets and material. Their different
 # units and task events require concrete declarations.
@@ -500,56 +514,63 @@ cne_collection_active.cohort.start(cne_collection_active.opening_assets, cne_col
 cne_collection_active.collect_material.start()
 cne_material_waiting.process_material.start()
 
-# CNA operational states. These are different instances from the CNE ones,
-# including where the mission labels look alike. The ready register can hold
-# operations over several reporting periods. Assessment is a staffed queue.
-cna_proposed: OperationalState
+# CNA queues. These are different instances from the CNE ones, including
+# where the mission labels look alike. The ready register can hold
+# operations over several reporting periods.
+cna_proposed: Queue
+    title "CNA proposals awaiting initial access"
+    operations = 23 operation @illustration
+cna_access_established: Queue
+    title "CNA operations with access established"
+    operations = 5 operation @illustration
+cna_positioned: Queue
+    title "CNA operations positioned"
+    operations = 3 operation @illustration
+cna_ready: Queue
+    title "CNA operations ready for use"
+    operations = 9 operation @illustration
+cna_awaiting_assessment: Queue
+    title "CNA operations used and awaiting assessment"
+    operations = 12 operation @illustration
+cna_assessed: Queue
+    title "CNA operations assessed"
+    operations = 0 operation @illustration
+
+# CNA steps. Assessment is analyst work and uses no capability.
+cna_access: Step
+    title "Establish CNA access"
+    origin = cna_proposed
+    destination = cna_access_established
     role = operators_cna_access
     capability = initial_access_pool
     burns_per_operation = 0.05 capability/operation @illustration
-    title "CNA proposals awaiting initial access"
-    operations = 23 operation @illustration
-cna_access_established: OperationalState
+cna_positioning: Step
+    title "Position a CNA operation"
+    origin = cna_access_established
+    destination = cna_positioned
     role = operators_cna_positioning
     capability = lateral_movement_pool
     burns_per_operation = 0.03 capability/operation @illustration
-    title "CNA operations with access established"
-    operations = 5 operation @illustration
-cna_positioned: OperationalState
+cna_preparation: Step
+    title "Prepare a CNA operation"
+    origin = cna_positioned
+    destination = cna_ready
     role = operators_cna_preparation
     capability = effects_pool
     burns_per_operation = 0.01 capability/operation @illustration
-    title "CNA operations positioned"
-    operations = 3 operation @illustration
-cna_ready: OperationalState
+cna_use: Step
+    title "Use a ready CNA operation"
+    origin = cna_ready
+    destination = cna_awaiting_assessment
     role = operators_cna_use
     capability = effects_pool
     burns_per_operation = 0.5 capability/operation @illustration
-    title "CNA operations ready for use"
-    operations = 9 operation @illustration
-cna_assessment_intake: OperationalState
-    # Only the assessment event works this queue. It draws analyst hours.
-    operations = 12 operation @illustration
-cna_awaiting_assessment:
-    title "CNA operations used and awaiting assessment"
-    role: Role = analysts_cna_assessment
-    operations = formula(cna_assessment_intake.operations) @accounting
-    input baseline_yield = 6.35e-6 operation/labor_h in [0 operation/labor_h,] @illustration
-    yield_per_hour = formula(this.baseline_yield * this.role.multiplier)
-    full_output = formula(this.role.max_hours * this.yield_per_hour)
-    assess = event(): @accounting
-        flow activity:
-            flow labor: SOURCE -> this.role.hours_spent
-                request = formula(this.role.max_hours)
-            flow completed: cna_assessment_intake.operations -> cna_assessed.operations
-                request = formula(this.full_output)
-            flow learning: SOURCE -> this.role.practice
-                request = formula(this.full_output / (1 operation))
-        after 25 years
-
-cna_assessed:
-    title "CNA operations assessed"
-    operations: operation = 0 operation in [0 operation,] @accounting
+cna_assessment: Step
+    title "Assess a CNA outcome"
+    origin = cna_awaiting_assessment
+    destination = cna_assessed
+    role = analysts_cna_assessment
+    baseline_yield = 6.35e-6 operation/labor_h @illustration
 
 # Each whole unit of processed material or assessed operations gets one finding.
 # Fractional output carries forward. Reading the accounts does not draw again.
@@ -663,17 +684,6 @@ outcome_value:
     unattributed_raw = formula(0 value_point) @accounting
     credited_total = formula(this.realized_total) @accounting
     balanced_score = formula(this.credited_total / (1 value_point)) @accounting
-
-cna_awaiting_assessment.assess.start()
-
-# Each transfer debits its queue and places completed work in the next one.
-cne_proposed.accrue_work.start(cne_access_established)
-cne_access_established.accrue_work.start(cne_positioned)
-cne_positioned.accrue_work.start(cne_setup_deliveries)
-cna_proposed.accrue_work.start(cna_access_established)
-cna_access_established.accrue_work.start(cna_positioned)
-cna_positioned.accrue_work.start(cna_ready)
-cna_ready.accrue_work.start(cna_assessment_intake)
 
 # Each quarter, review which collection sources to keep. A staffing review that
 # reassigns people between tasks is not yet part of this sketch.
