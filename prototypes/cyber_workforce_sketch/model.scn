@@ -5,18 +5,24 @@ scenario "CNE and CNA workforce and pipeline accounts — illustrative sketch"
     scope "Two national mission accounts. All workload, effort, capacity and timing assumptions are illustrative."
 
 # Read the file in order: workforce, inventory, operational states, then the
-# quarterly staffing review and external demand. Every cne_* and cna_* state below is a
-# different entity. Opportunities, operations, assets and material have separate units.
-# Each task's ai_work multiplies its specialty's AI productivity curve.
+# quarterly staffing review. Each proposal enters its mission's initial-access
+# queue in operation-equivalents. Assets and collected material have separate units.
+# Each staffed task uses one AI productivity curve for its assigned profession.
+# ai_work is a fixed task setting. It does not add a second time curve.
 # ai_learning separately controls how practice is earned.
 sketch:
     # Leave both off until the basis of practice is chosen. Turn either on to explore it.
     input practice_from_hours = false @illustration
     input practice_from_output = false @illustration
+    # At year five the assistable part of a task takes one third of its
+    # former hours, including review of the AI's work.
+    input assisted_speedup_at_five = 3 ratio in [1,] @illustration
     input opening_cne_operator_fraction = 0.5 fraction in [0, 1] @illustration
     input opening_cne_analyst_fraction = 0.5 fraction in [0, 1] @illustration
     input opening_discovery_share_of_cna = 0.25 fraction in [0, 1] @illustration
     input review_interval = 3 months in [1 h,] @illustration
+    input review_quarters = 2 in [1, 2] @illustration
+    assert this.review_quarters == 1 or this.review_quarters == 2 @accounting
     cne_operator_fraction: fraction = this.opening_cne_operator_fraction in [0, 1] @accounting
     cne_analyst_fraction: fraction = this.opening_cne_analyst_fraction in [0, 1] @accounting
     discovery_analyst_fraction: fraction = (1 - this.opening_cne_analyst_fraction) * this.opening_discovery_share_of_cna in [0, 1] @accounting
@@ -28,14 +34,15 @@ WorkforcePool:
     input headcount = 0 person in [0 person,] @illustration
     input working_hours_per_person = 2000 labor_h/person/year in [1 labor_h/person/year,] @illustration
     available_rate = formula(this.headcount * this.working_hours_per_person) @accounting
-    # Output per hour starts at 1x. The logistic grows fastest at ai_peak_time
-    # and reaches about 95% of its eventual gain at twice that time.
-    # In the optimistic scenario, the assisted share of a role's original hours
-    # takes one third as long by year five, including checking the work.
-    # At share s, the same output takes (1 - s) + s / 3 of its original time.
-    # Each ceiling is calibrated to that year-five target and the role's adoption timing.
-    input ai_ceiling = 1 ratio in [1,] @illustration
-    input ai_peak_time = 5 years in [1 h,] @illustration
+    # The original profession settings are reference points for study overrides.
+    # At those settings each task uses its own calibration. A ceiling of 1
+    # turns off AI for the profession, including individually configured tasks.
+    reference_gain: ratio = 1 ratio @illustration
+    reference_peak: h = 5 years @illustration
+    input ai_ceiling = 1 + this.reference_gain in [1,] @illustration
+    input ai_peak_time = this.reference_peak in [1 h,] @illustration
+    gain_scale: ratio = (this.ai_ceiling - 1) / this.reference_gain @accounting
+    time_scale: ratio = this.ai_peak_time / this.reference_peak @accounting
     ai_elapsed = formula(3 * t / this.ai_peak_time)
     ai_uplift = formula(1 + (this.ai_ceiling - 1) * (-expm1(-this.ai_elapsed)) / (1 + exp(3 - this.ai_elapsed))) @illustration
     spent_hours: formula(labor_h) = formula(sum(StaffAssignment.instances.where(workforce == this).spent_hours)) @accounting
@@ -45,97 +52,84 @@ WorkforcePool:
 
 workforce_rd: WorkforcePool
     headcount = 0.5 person @illustration
-    # Assume 75% of original hours benefit. A 100-hour workload takes 50 hours in year five.
-    ai_ceiling = 2.052396 ratio @illustration
-    ai_peak_time = 2.5 years @illustration
+    reference_gain = 1.052396 ratio @illustration
+    reference_peak = 2.5 years @illustration
     spent_hours = formula(sum(CapabilityPool.instances.spent_hours))
     spent_rate = formula(sum(CapabilityPool.instances.spent_hours.inflow.actual_rate))
 workforce_operators: WorkforcePool
     headcount = 0.3 person @illustration
-    # Coordination and hands-on work leave 50% of hours at their original pace.
-    # The other half brings a 100-hour workload down to 66.7 hours in year five.
-    ai_ceiling = 1.571519 ratio @illustration
-    ai_peak_time = 3 years @illustration
+    reference_gain = 0.571519 ratio @illustration
+    reference_peak = 3 years @illustration
 workforce_collection: WorkforcePool
     headcount = 0.18 person @illustration
-    # Assume 75% of hours benefit. Routine processing adopts earlier than R&D.
-    ai_ceiling = 2.011669 ratio @illustration
-    ai_peak_time = 2 years @illustration
+    reference_gain = 1.011669 ratio @illustration
+    reference_peak = 2 years @illustration
 workforce_analysts: WorkforcePool
     headcount = 0.3 person @illustration
-    # On tasks using this curve, assume 90% of hours benefit, for 40 hours per
-    # original 100 by year five. Discovery has its own fixed per-hour yield.
-    ai_ceiling = 2.501436 ratio @illustration
-    ai_peak_time = 1.5 years @illustration
+    reference_gain = 1.501436 ratio @illustration
+    reference_peak = 1.5 years @illustration
 
-# Each assignment caps the total hours per year that its mission can spend.
-# Tasks request hours from their own assignment. Joint planning can use only
-# the share that both specialties can supply. Other tasks share the remainder.
+# Each pair has one direct curve. The fractions below are scenario assumptions
+# about baseline labor hours. Calendar waits, queue capacity, and practice are
+# modeled elsewhere. For a comparable finished unit, the assistable hours
+# shrink and the remaining hours stay fixed. Fit the sigmoid to that year-five
+# target at the task's reference timing. An explicit timing edit shifts the
+# curve without recalibrating its ceiling.
+TaskAICurve:
+    workforce: WorkforcePool
+    input assistable_share = 0.5 fraction in [0, 1] @illustration
+    input typical_peak = 2 years in [1 h,] @illustration
+    target_at_five: ratio = 1 / (1 - this.assistable_share + this.assistable_share / sketch.assisted_speedup_at_five) @accounting
+    reference_elapsed: ratio = 3 * (5 years) / this.typical_peak @accounting
+    fraction_at_five: ratio = -expm1(-this.reference_elapsed) / (1 + exp(3 - this.reference_elapsed)) @accounting
+    input ceiling = 1 + this.workforce.gain_scale * (this.target_at_five - 1) / this.fraction_at_five in [1,] @illustration
+    input peak_time = max(1 h, this.typical_peak * this.workforce.time_scale) in [1 h,] @illustration
+    elapsed = formula(3 * t / this.peak_time)
+    uplift = formula(1 + (this.ceiling - 1) * (-expm1(-this.elapsed)) / (1 + exp(3 - this.elapsed)) if this.workforce.ai_ceiling > 1 else 1) @illustration
+
+# Each assignment caps the rate at which its tasks can spend hours. Tasks in
+# the same assignment share scarce hours in proportion to their requests.
 StaffAssignment:
     workforce: WorkforcePool
     fraction_assigned: formula(fraction) = formula(1)
     available_rate = formula(this.workforce.available_rate * this.fraction_assigned) @accounting
-    solo_demand: formula(labor_h/year) = formula(0 labor_h/year)
-    joint_demand: formula(labor_h/year) = formula(0 labor_h/year)
-    demand = formula(this.solo_demand + this.joint_demand)
-    first_share = formula(this.available_rate / max(this.available_rate, this.demand) if this.available_rate > 0 labor_h/year else 0)
-    joint_share: formula(ratio) = formula(0)
-    solo_supply = formula(max(0 labor_h/year, this.available_rate - this.joint_share * this.joint_demand))
-    solo_share = formula(this.solo_supply / max(this.solo_supply, this.solo_demand) if this.solo_demand > 0 labor_h/year else 0)
-    # Each task caps its labor flow at its share. The common ledger records
-    # those flows, including the paired analyst and operator hours for planning.
+    demand: formula(labor_h/year) = formula(0 labor_h/year)
+    served_share = formula(this.available_rate / max(this.available_rate, this.demand) if this.demand > 0 labor_h/year else 0)
     spent_hours: labor_h = 0 labor_h @accounting
     spent_rate: formula(labor_h/year) = formula(this.spent_hours.inflow.actual_rate) @accounting
 
 cne_operators: StaffAssignment
     workforce = workforce_operators
     fraction_assigned = formula(sketch.cne_operator_fraction)
-    solo_demand = formula(sum(OperationalState.instances.where(operator_staff == this).labor_claim))
-    joint_demand = formula(cne_proposed.review_claim)
-    joint_share = formula(cne_proposed.planning_share)
+    demand = formula(sum(OperationalState.instances.where(operator_staff == this).labor_claim))
 cna_operators: StaffAssignment
     workforce = workforce_operators
     fraction_assigned = formula(1 - sketch.cne_operator_fraction)
-    solo_demand = formula(sum(OperationalState.instances.where(operator_staff == this).labor_claim))
-    joint_demand = formula(cna_proposed.review_claim)
-    joint_share = formula(cna_proposed.planning_share)
+    demand = formula(sum(OperationalState.instances.where(operator_staff == this).labor_claim))
 cne_analysts: StaffAssignment
+    title "Analysts generating CNE proposals"
     workforce = workforce_analysts
     fraction_assigned = formula(sketch.cne_analyst_fraction)
-    solo_demand = formula(cne_proposed.analyst_only_claim)
-    joint_demand = formula(cne_proposed.joint_analyst_claim)
-    joint_share = formula(cne_proposed.planning_share)
-cna_analysts: StaffAssignment
-    workforce = workforce_analysts
-    fraction_assigned = formula(max(0, 1 - sketch.cne_analyst_fraction - sketch.discovery_analyst_fraction))
-    solo_demand = formula(cna_proposed.analyst_only_claim + cna_awaiting_assessment.claim)
-    joint_demand = formula(cna_proposed.joint_analyst_claim)
-    joint_share = formula(cna_proposed.planning_share)
+    demand = formula(this.available_rate)
 cna_discovery_staff: StaffAssignment
+    title "Analysts generating CNA proposals"
     workforce = workforce_analysts
     fraction_assigned = formula(sketch.discovery_analyst_fraction)
-
-# Every discovery enters the available stock immediately. Each completed use
-# consumes one opportunity. Unused opportunities carry forward.
-cna_opportunities:
-    title "Opportunity discovery"
-    input discoveries_per_hour = 0.1 opportunity/labor_h in [0 opportunity/labor_h,] @illustration
-    discovery_rate = formula(cna_discovery_staff.available_rate * this.discoveries_per_hour)
-    discovered = formula(cna_discovery_staff.spent_hours * this.discoveries_per_hour) @accounting
-    available: opportunity = 0 opportunity in [0 opportunity,] @accounting
-    flow discover:
-        flow hours: SOURCE -> cna_discovery_staff.spent_hours
-            request = formula(cna_discovery_staff.available_rate)
-        flow opportunities: SOURCE -> this.available
-            request = formula(this.discovery_rate)
+    demand = formula(this.available_rate)
+cna_analysts: StaffAssignment
+    title "Analysts assessing CNA outcomes"
+    workforce = workforce_analysts
+    fraction_assigned = formula(max(0, 1 - sketch.cne_analyst_fraction - sketch.discovery_analyst_fraction))
+    demand = formula(cna_awaiting_assessment.claim)
 
 cne_collection_staff: StaffAssignment
     workforce = workforce_collection
-    solo_demand = formula(cne_collection_active.claim + cne_material_waiting.claim)
+    demand = formula(cne_collection_active.claim + cne_material_waiting.claim)
 
 # Each inventory counts distinct capabilities. The CNA classification has two
 # internal buckets so a release can preserve an existing CNE dependency.
 CapabilityPool:
+    task_curve: TaskAICurve
     permitted_use: enum[SHARED, CNE_ONLY, CNA_ONLY] = SHARED
     input opening_balance = 4 capability in [0 capability,] @illustration
     on_shelf: capability = this.opening_balance in [0 capability,] @accounting
@@ -175,7 +169,8 @@ CapabilityPool:
     knowledge: practice = 0 practice @accounting
     knowledge_factor = formula(1 + this.knowledge / (5 practice + this.knowledge)) @illustration
     labor_rate = formula(this.labor_capacity if this.base_yield * this.ai_work > 0 capability/labor_h else 0 labor_h/year) @accounting
-    full_output = formula(this.labor_rate * this.base_yield * this.ai_work * workforce_rd.ai_uplift * this.knowledge_factor) @accounting
+    yield_per_hour = formula(this.base_yield * this.ai_work * this.task_curve.uplift * this.knowledge_factor)
+    full_output = formula(this.labor_rate * this.yield_per_hour) @accounting
     # Previous opening service and observed research yield. Uniform production
     # gives new inventory half an interval of service in the planning estimate.
     prior_cne_rate: operation/year = this.cne_capacity @accounting
@@ -187,15 +182,39 @@ CapabilityPool:
     cna_service: ratio = 0 @accounting
     cne_research_service: ratio = 0 @accounting
     cna_research_service: ratio = 0 @accounting
+    earlier_cne_service: ratio = 0 @accounting
+    earlier_cna_service: ratio = 0 @accounting
+    earlier_cne_research_service: ratio = 0 @accounting
+    earlier_cna_research_service: ratio = 0 @accounting
+    observed_cne_added: ratio = 0 @accounting
+    observed_cna_added: ratio = 0 @accounting
+    cne_service_shift: ratio = 0 @accounting
+    cna_service_shift: ratio = 0 @accounting
+    # Apply observed net losses as a fraction of service then available. This
+    # keeps a smaller alternative inventory nonnegative. Net gains add service.
+    cne_service_gain = formula(max(0, this.cne_service_shift))
+    cna_service_gain = formula(max(0, this.cna_service_shift))
+    cne_retention = formula(this.cne_service / (this.cne_service - this.cne_service_shift) if this.cne_service_shift < 0 else 1)
+    cna_retention = formula(this.cna_service / (this.cna_service - this.cna_service_shift) if this.cna_service_shift < 0 else 1)
     snapshot = event(): @accounting
-        research_yield: capability/labor_h = this.base_yield * this.ai_work * workforce_rd.ai_uplift * this.knowledge_factor
+        research_yield: capability/labor_h = this.yield_per_hour
         extra_service: ratio = 0
         after 0 h:
+            this.earlier_cne_service = this.cne_service
+            this.earlier_cna_service = this.cna_service
+            this.earlier_cne_research_service = this.cne_research_service
+            this.earlier_cna_research_service = this.cna_research_service
             if this.spent_hours > this.prior_spent:
                 research_yield = (this.stock_total - this.prior_stock) / (this.spent_hours - this.prior_spent)
             extra_service = research_yield * workforce_rd.available_rate * sketch.review_interval * this.service_per_unit * sketch.review_interval / (2 operation)
             this.cne_service = this.prior_cne_rate * sketch.review_interval / (1 operation)
             this.cna_service = this.prior_cna_rate * sketch.review_interval / (1 operation)
+            # Opening service changes from both production and reported transfers.
+            # Only the latter carry into a replay with a different research split.
+            this.cne_service_shift = this.cne_service - this.earlier_cne_service - this.observed_cne_added
+            this.cna_service_shift = this.cna_service - this.earlier_cna_service - this.observed_cna_added
+            this.observed_cne_added = (this.stock_total - this.prior_stock) * this.service_per_unit * sketch.review_interval * this.cne_fraction / (1 operation)
+            this.observed_cna_added = (this.stock_total - this.prior_stock) * this.service_per_unit * sketch.review_interval * (1 - this.cne_fraction) / (1 operation)
             this.cne_research_service = extra_service * this.cne_fraction
             this.cna_research_service = extra_service * (1 - this.cne_fraction)
             this.prior_fraction = this.rd_fraction
@@ -274,11 +293,36 @@ CapabilityPool:
                 remaining_assets = cne_collection_active.assets - affected_assets
                 cne_collection_active.lost_to_burn += affected_assets
 
+ai_initial_access_pool: TaskAICurve
+    workforce = workforce_rd
+    # Reusable software work shares time with integration and acceptance checks.
+    assistable_share = 0.65 fraction @illustration
+    typical_peak = 2.5 years @illustration
+ai_lateral_movement_pool: TaskAICurve
+    workforce = workforce_rd
+    # Same engineering work mix as the other general-purpose inventory.
+    assistable_share = 0.65 fraction @illustration
+    typical_peak = 2.5 years @illustration
+ai_collection_pool: TaskAICurve
+    workforce = workforce_rd
+    # Structured data formats make examples and regression checks reusable.
+    assistable_share = 0.80 fraction @illustration
+    typical_peak = 2 years @illustration
+ai_effects_pool: TaskAICurve
+    workforce = workforce_rd
+    # Independent validation takes a larger share of the engineering hours.
+    assistable_share = 0.55 fraction @illustration
+    typical_peak = 3 years @illustration
+
 initial_access_pool: CapabilityPool
+    task_curve = ai_initial_access_pool
 lateral_movement_pool: CapabilityPool
+    task_curve = ai_lateral_movement_pool
 collection_pool: CapabilityPool
+    task_curve = ai_collection_pool
     permitted_use = CNE_ONLY
 effects_pool: CapabilityPool
+    task_curve = ai_effects_pool
     permitted_use = CNA_ONLY
 
 initial_access_pool.produce.start()
@@ -289,12 +333,17 @@ effects_pool.produce.start()
 # Each staffed task moves completed work straight into its destination queue.
 OperationalState:
     operator_staff: StaffAssignment
+    # Only states that perform work override this. Two states only hold arrivals.
+    operator_ai: formula(ratio) = formula(1)
     operations: operation = 0 operation in [0 operation,] @illustration
-    # Opening work seen by the retrospective one-quarter management estimate.
+    # Keep both opening queues so the review can initialize its chosen window.
     prior_open: ratio = this.operations / (1 operation) @accounting
     quarter_open: ratio = this.operations / (1 operation) @accounting
+    earlier_open: ratio = this.operations / (1 operation) @accounting
+    window_open = formula(this.earlier_open if accounts.include_earlier > 0 else this.quarter_open)
     snapshot = event(): @accounting
         after 0 h:
+            this.earlier_open = this.quarter_open
             this.quarter_open = this.prior_open
             this.prior_open = this.operations / (1 operation)
     posted_total: operation = 0 operation @accounting
@@ -305,12 +354,11 @@ OperationalState:
     input half_life = 2 years in [1 h,] @illustration
     knowledge: practice = 1 practice @illustration
     knowledge_factor = formula(1 + this.knowledge / (5 practice + this.knowledge)) @illustration
-    yield_per_hour = formula(this.baseline_yield * this.ai_work * workforce_operators.ai_uplift * this.knowledge_factor)
+    yield_per_hour = formula(this.baseline_yield * this.ai_work * this.operator_ai * this.knowledge_factor)
     resource_capacity: formula(operation/year) = formula(0 operation/year)
-    opportunities_per_use: opportunity/operation = 0 opportunity/operation @accounting
     demand = formula(min(this.operations / this.handling_time, this.resource_capacity))
     labor_claim = formula(this.demand / this.yield_per_hour if any(this.accrue_work.occurrences.active) and this.yield_per_hour > 0 else 0 labor_h/year)
-    assigned_people: formula(person) = formula(this.labor_claim * this.operator_staff.solo_share / workforce_operators.working_hours_per_person) @accounting
+    assigned_people: formula(person) = formula(this.labor_claim * this.operator_staff.served_share / workforce_operators.working_hours_per_person) @accounting
     labor_rate: formula(labor_h/year) = formula(this.assigned_people * workforce_operators.working_hours_per_person) @accounting
     full_output = formula(this.labor_rate * this.yield_per_hour)
     practice_rate = formula(this.labor_rate * (0.01 practice/labor_h) if sketch.practice_from_hours else this.full_output * (0.1 practice/operation) if sketch.practice_from_output else 0 practice/year)
@@ -328,92 +376,85 @@ OperationalState:
                 request = formula(this.full_output)
             flow count: SOURCE -> this.posted_total
                 request = formula(this.full_output)
-            flow opportunities_used: cna_opportunities.available -> SINK
-                request = formula(this.full_output * this.opportunities_per_use)
             flow learning: SOURCE -> this.knowledge
                 request = formula(this.practice_rate * this.ai_learning)
         after 25 years
 
-# A planning queue has its own task event on each instance. Analyst hours are
-# the primary input; a fixed share of operator time is charged for staff review.
-# Each task uses one coupled flow so every leg shares the same served fraction.
-PlanningOperationalState:
-    analyst_staff: StaffAssignment
-    planning_share = formula(min(this.analyst_staff.first_share, this.destination.operator_staff.first_share)) @accounting
-    operations: operation = 0 operation in [0 operation,] @illustration
+# Both missions use the same intake rule. The grouped flow charges the
+# analyst hours and adds the resulting actionable proposals to the queue.
+ProposalGeneration:
+    staff: StaffAssignment
     destination: OperationalState
-    # Opening work seen by the retrospective one-quarter management estimate.
-    prior_open: ratio = this.operations / (1 operation) @accounting
-    quarter_open: ratio = this.operations / (1 operation) @accounting
-    snapshot = event(): @accounting
-        after 0 h:
-            this.quarter_open = this.prior_open
-            this.prior_open = this.operations / (1 operation)
-    input operator_hours_per_analyst_hour = 0.2 ratio in [0,] @illustration
-    input baseline_yield = 0.1 operation/labor_h in [0 operation/labor_h,] @illustration
-    input ai_work = 1 ratio in [0,] @illustration
-    input ai_learning = 1 ratio in [0,] @illustration
-    input half_life = 2 years in [1 h,] @illustration
-    knowledge: practice = 1 practice @illustration
-    knowledge_factor = formula(1 + this.knowledge / (5 practice + this.knowledge)) @illustration
-    # Request the hours needed to clear the current queue within its handling time.
-    input handling_time = 1 month in [1 h,] @illustration
-    yield_per_hour = formula(this.baseline_yield * this.ai_work * workforce_analysts.ai_uplift * this.knowledge_factor)
-    claim = formula(this.operations / (this.handling_time * this.yield_per_hour) if any(this.plan.occurrences.active) and this.yield_per_hour > 0 else 0 labor_h/year)
-    # The input ratio describes baseline hours. Each specialty saves time at
-    # its own rate for the same quantity of work.
-    review_claim = formula(this.claim * this.operator_hours_per_analyst_hour * workforce_analysts.ai_uplift / workforce_operators.ai_uplift)
-    analyst_only_claim = formula(this.claim if this.operator_hours_per_analyst_hour == 0 else 0 labor_h/year)
-    joint_analyst_claim = formula(this.claim - this.analyst_only_claim)
-    assigned_people: formula(person) = formula((this.analyst_only_claim * this.analyst_staff.solo_share + this.joint_analyst_claim * this.planning_share) / workforce_analysts.working_hours_per_person) @accounting
-    assigned_reviewers: formula(person) = formula(this.review_claim * this.planning_share / workforce_operators.working_hours_per_person) @accounting
-    labor_rate: formula(labor_h/year) = formula(this.assigned_people * workforce_analysts.working_hours_per_person) @accounting
-    review_rate: formula(labor_h/year) = formula(this.assigned_reviewers * workforce_operators.working_hours_per_person) @accounting
-    full_output = formula(this.labor_rate * this.yield_per_hour)
-    practice_rate = formula(this.labor_rate * (0.01 practice/labor_h) if sketch.practice_from_hours else this.full_output * (0.1 practice/operation) if sketch.practice_from_output else 0 practice/year)
-    flow forget: this.knowledge -> SINK @accounting
-        request = formula(ln(2) * this.knowledge / this.half_life)
+    task_curve: TaskAICurve
+    input yield_per_hour = 0.1 operation/labor_h in [0 operation/labor_h,] @illustration
+    effective_yield_per_hour = formula(this.yield_per_hour * this.task_curve.uplift)
+    proposal_rate = formula(this.staff.available_rate * this.effective_yield_per_hour)
+    generated: operation = 0 operation @accounting
+    flow generate:
+        flow hours: SOURCE -> this.staff.spent_hours
+            request = formula(this.staff.available_rate)
+        flow proposals: SOURCE -> this.destination.operations
+            request = formula(this.proposal_rate)
+        flow tally: SOURCE -> this.generated
+            request = formula(this.proposal_rate)
 
-    # Both specialties must be available together. The same served fraction
-    # sets analyst time, operator review, case transfers and credited learning.
-    plan = event(): @accounting
-        flow activity:
-            flow labor: SOURCE -> this.analyst_staff.spent_hours
-                request = formula(this.labor_rate)
-                capacity = formula(this.labor_rate)
-            flow operator_review: SOURCE -> this.destination.operator_staff.spent_hours
-                request = formula(this.review_rate)
-                capacity = formula(this.review_rate)
-            flow completed: this.operations -> this.destination.operations
-                request = formula(this.full_output)
-            flow learn: SOURCE -> this.knowledge
-                request = formula(this.practice_rate * this.ai_learning)
-        after 25 years
+ai_cne_proposals: TaskAICurve
+    workforce = workforce_analysts
+    # Comparing and summarizing records leaves a relevance judgment.
+    assistable_share = 0.80 fraction @illustration
+    typical_peak = 1.5 years @illustration
+ai_cna_proposals: TaskAICurve
+    workforce = workforce_analysts
+    # Similar synthesis, with more judgment about the evidence for a proposed outcome.
+    assistable_share = 0.70 fraction @illustration
+    typical_peak = 2 years @illustration
 
-# CNE operational states share the operator workforce. Each queue also needs
-# the service capacity of its resource family.
-cne_proposed: PlanningOperationalState
-    analyst_staff = cne_analysts
-    destination = cne_planned
-    title "CNE operations proposed — planning queue"
-    operations = 30 operation @illustration
-    baseline_yield = 0.12 operation/labor_h @illustration
-cne_planned: OperationalState
+cne_proposals: ProposalGeneration
+    title "CNE proposal generation"
+    task_curve = ai_cne_proposals
+    staff = cne_analysts
+    destination = cne_proposed
+cna_proposals: ProposalGeneration
+    title "CNA proposal generation"
+    task_curve = ai_cna_proposals
+    staff = cna_discovery_staff
+    destination = cna_proposed
+
+ai_cne_proposed: TaskAICurve
+    workforce = workforce_operators
+    # Documentation and status reconciliation are easier to assist than coordination.
+    assistable_share = 0.45 fraction @illustration
+    typical_peak = 2.5 years @illustration
+ai_cne_access_established: TaskAICurve
+    workforce = workforce_operators
+    # Handoffs and resolving local discrepancies take more operator attention.
+    assistable_share = 0.35 fraction @illustration
+    typical_peak = 3 years @illustration
+ai_cne_positioned: TaskAICurve
+    workforce = workforce_operators
+    # Repeated setup records and data-quality checks leave a human acceptance check.
+    assistable_share = 0.60 fraction @illustration
+    typical_peak = 2 years @illustration
+
+# Preserve the former proposed and planned opening stock in a single queue.
+cne_proposed: OperationalState
     operator_staff = cne_operators
+    operator_ai = formula(ai_cne_proposed.uplift)
     resource_capacity = formula(initial_access_pool.cne_capacity)
-    title "CNE operations planned"
-    operations = 14 operation @illustration
+    title "CNE proposals awaiting initial access"
+    operations = 44 operation @illustration
 cne_access_established: OperationalState
     operator_staff = cne_operators
+    operator_ai = formula(ai_cne_access_established.uplift)
     resource_capacity = formula(lateral_movement_pool.cne_capacity)
     title "CNE operations with access established"
     operations = 8 operation @illustration
 cne_positioned: OperationalState
     operator_staff = cne_operators
+    operator_ai = formula(ai_cne_positioned.uplift)
     resource_capacity = formula(collection_pool.cne_capacity)
     title "CNE operations positioned for collection"
     operations = 5 operation @illustration
-cne_proposed.plan.start()
 
 # Setup work arrives in operation units before conversion to asset units.
 cne_setup_deliveries: OperationalState
@@ -422,7 +463,19 @@ cne_setup_deliveries: OperationalState
 
 # These two OperationalState entities use stocks of assets and material.
 # Their different units and task events require concrete declarations.
+ai_cne_collection_active: TaskAICurve
+    workforce = workforce_collection
+    # Intake and indexing can be assisted. Unusual material still needs review.
+    assistable_share = 0.65 fraction @illustration
+    typical_peak = 2 years @illustration
+ai_cne_material_waiting: TaskAICurve
+    workforce = workforce_collection
+    # Normalizing, grouping and summarizing material are the bulk of this task.
+    assistable_share = 0.90 fraction @illustration
+    typical_peak = 1.25 years @illustration
+
 cne_collection_active:
+    task_curve: TaskAICurve = ai_cne_collection_active
     input opening_assets = 4 asset in [0 asset,] @illustration
     setup_completed = formula(cne_setup_deliveries.operations) @accounting
     # A partially formed closed source is always the youngest activated source.
@@ -547,9 +600,9 @@ cne_collection_active:
     knowledge: practice = 1 practice @illustration
     knowledge_factor = formula(1 + this.knowledge / (5 practice + this.knowledge)) @illustration
     hours_per_asset = 18 labor_h/asset/year @illustration
-    yield_per_hour = formula(this.baseline_yield * this.ai_work * workforce_collection.ai_uplift * this.knowledge_factor)
+    yield_per_hour = formula(this.baseline_yield * this.ai_work * this.task_curve.uplift * this.knowledge_factor)
     claim = formula(this.assets * this.hours_per_asset if any(this.collect_material.occurrences.active) and this.baseline_yield * this.ai_work > 0 material/labor_h else 0 labor_h/year)
-    assigned_people: formula(person) = formula(this.claim * cne_collection_staff.solo_share / workforce_collection.working_hours_per_person) @accounting
+    assigned_people: formula(person) = formula(this.claim * cne_collection_staff.served_share / workforce_collection.working_hours_per_person) @accounting
     labor_rate: formula(labor_h/year) = formula(this.assigned_people * workforce_collection.working_hours_per_person) @accounting
     full_output = formula(this.labor_rate * this.yield_per_hour)
     practice_rate = formula(this.labor_rate * (0.01 practice/labor_h) if sketch.practice_from_hours else this.full_output * (0.1 practice/material) if sketch.practice_from_output else 0 practice/year)
@@ -567,6 +620,7 @@ cne_collection_active:
         after 25 years
 
 cne_material_waiting:
+    task_curve: TaskAICurve = ai_cne_material_waiting
     input opening_material = 20 material in [0 material,] @illustration
     material_waiting: material = this.opening_material in [0 material,] @accounting
     input baseline_yield = 0.22 material/labor_h in [0 material/labor_h,] @illustration
@@ -577,9 +631,9 @@ cne_material_waiting:
     knowledge_factor = formula(1 + this.knowledge / (5 practice + this.knowledge)) @illustration
     # Request the hours needed to clear the current queue within its handling time.
     input handling_time = 1 month in [1 h,] @illustration
-    yield_per_hour = formula(this.baseline_yield * this.ai_work * workforce_collection.ai_uplift * this.knowledge_factor)
+    yield_per_hour = formula(this.baseline_yield * this.ai_work * this.task_curve.uplift * this.knowledge_factor)
     claim = formula(this.material_waiting / (this.handling_time * this.yield_per_hour) if any(this.process_material.occurrences.active) and this.yield_per_hour > 0 else 0 labor_h/year)
-    assigned_people: formula(person) = formula(this.claim * cne_collection_staff.solo_share / workforce_collection.working_hours_per_person) @accounting
+    assigned_people: formula(person) = formula(this.claim * cne_collection_staff.served_share / workforce_collection.working_hours_per_person) @accounting
     labor_rate: formula(labor_h/year) = formula(this.assigned_people * workforce_collection.working_hours_per_person) @accounting
     full_output = formula(this.labor_rate * this.yield_per_hour)
     practice_rate = formula(this.labor_rate * (0.01 practice/labor_h) if sketch.practice_from_hours else this.full_output * (0.1 practice/material) if sketch.practice_from_output else 0 practice/year)
@@ -607,31 +661,53 @@ cne_material_waiting.process_material.start()
 # CNA operational states. These are different instances from the CNE ones,
 # including where the mission labels look alike. The ready register can hold
 # operations over several reporting periods. Assessment is a staffed queue.
-cna_proposed: PlanningOperationalState
-    analyst_staff = cna_analysts
-    destination = cna_planned
-    operator_hours_per_analyst_hour = 0.35 ratio @illustration
-    title "CNA operations proposed — planning queue"
-    operations = 16 operation @illustration
-    baseline_yield = 0.10 operation/labor_h @illustration
-cna_planned: OperationalState
+ai_cna_proposed: TaskAICurve
+    workforce = workforce_operators
+    # Same shared task as CNE access.
+    assistable_share = 0.45 fraction @illustration
+    typical_peak = 2.5 years @illustration
+ai_cna_access_established: TaskAICurve
+    workforce = workforce_operators
+    # Same shared task as CNE positioning.
+    assistable_share = 0.35 fraction @illustration
+    typical_peak = 3 years @illustration
+ai_cna_positioned: TaskAICurve
+    workforce = workforce_operators
+    # Preparing records leaves more hands-on checking than source setup.
+    assistable_share = 0.50 fraction @illustration
+    typical_peak = 2.5 years @illustration
+ai_cna_ready: TaskAICurve
+    workforce = workforce_operators
+    # The most coordination-heavy task has the least routine paperwork.
+    assistable_share = 0.25 fraction @illustration
+    typical_peak = 3 years @illustration
+ai_cna_awaiting_assessment: TaskAICurve
+    workforce = workforce_analysts
+    # Organizing evidence and drafting findings are easier than judging causation.
+    assistable_share = 0.60 fraction @illustration
+    typical_peak = 2.25 years @illustration
+
+cna_proposed: OperationalState
     operator_staff = cna_operators
+    operator_ai = formula(ai_cna_proposed.uplift)
     resource_capacity = formula(initial_access_pool.cna_capacity)
-    title "CNA operations planned"
-    operations = 7 operation @illustration
+    title "CNA proposals awaiting initial access"
+    operations = 23 operation @illustration
 cna_access_established: OperationalState
     operator_staff = cna_operators
+    operator_ai = formula(ai_cna_access_established.uplift)
     resource_capacity = formula(lateral_movement_pool.cna_capacity)
     title "CNA operations with access established"
     operations = 5 operation @illustration
 cna_positioned: OperationalState
     operator_staff = cna_operators
+    operator_ai = formula(ai_cna_positioned.uplift)
     resource_capacity = formula(effects_pool.cna_capacity * (1 - external.ready_capacity_share))
     title "CNA operations positioned"
     operations = 3 operation @illustration
 cna_ready: OperationalState
     operator_staff = cna_operators
-    opportunities_per_use = 1 opportunity/operation @accounting
+    operator_ai = formula(ai_cna_ready.uplift)
     resource_capacity = formula(effects_pool.cna_capacity * external.ready_capacity_share)
     title "CNA operations ready for use"
     operations = 9 operation @illustration
@@ -642,6 +718,7 @@ cna_assessment_intake: OperationalState
     operations = 12 operation @illustration
 cna_awaiting_assessment:
     title "CNA operations used and awaiting assessment"
+    task_curve: TaskAICurve = ai_cna_awaiting_assessment
     operations = formula(cna_assessment_intake.operations) @accounting
     input baseline_yield = 0.06 operation/labor_h in [0 operation/labor_h,] @illustration
     input ai_work = 1 ratio in [0,] @illustration
@@ -651,9 +728,9 @@ cna_awaiting_assessment:
     knowledge_factor = formula(1 + this.knowledge / (5 practice + this.knowledge)) @illustration
     # Request the hours needed to clear the current queue within its handling time.
     input handling_time = 1 month in [1 h,] @illustration
-    yield_per_hour = formula(this.baseline_yield * this.ai_work * workforce_analysts.ai_uplift * this.knowledge_factor)
+    yield_per_hour = formula(this.baseline_yield * this.ai_work * this.task_curve.uplift * this.knowledge_factor)
     claim = formula(this.operations / (this.handling_time * this.yield_per_hour) if any(this.assess.occurrences.active) and this.yield_per_hour > 0 else 0 labor_h/year)
-    assigned_people: formula(person) = formula(this.claim * cna_analysts.solo_share / workforce_analysts.working_hours_per_person) @accounting
+    assigned_people: formula(person) = formula(this.claim * cna_analysts.served_share / workforce_analysts.working_hours_per_person) @accounting
     labor_rate: formula(labor_h/year) = formula(this.assigned_people * workforce_analysts.working_hours_per_person) @accounting
     full_output = formula(this.labor_rate * this.yield_per_hour)
     practice_rate = formula(this.labor_rate * (0.01 practice/labor_h) if sketch.practice_from_hours else this.full_output * (0.1 practice/operation) if sketch.practice_from_output else 0 practice/year)
@@ -787,139 +864,104 @@ outcome_value:
     credited_total = formula(this.realized_total) @accounting
     balanced_score = formula(this.credited_total / (1 value_point)) @accounting
 
-cna_proposed.plan.start()
 cna_awaiting_assessment.assess.start()
 
-# All seven state tasks claim from the operator workforce alongside planning review.
-cne_planned.accrue_work.start(cne_access_established)
+# Each transfer debits its queue and places completed work in the next one.
+cne_proposed.accrue_work.start(cne_access_established)
 cne_access_established.accrue_work.start(cne_positioned)
 cne_positioned.accrue_work.start(cne_setup_deliveries)
-cna_planned.accrue_work.start(cna_access_established)
+cna_proposed.accrue_work.start(cna_access_established)
 cna_access_established.accrue_work.start(cna_positioned)
 cna_positioned.accrue_work.start(cna_ready)
 cna_ready.accrue_work.start(cna_assessment_intake)
 
-# The review estimates how much of each task one whole specialty could finish
-# in one quarter. Use the observed share of hours requested by the task so a
-# mission that received no staff can still report its unfunded demand. Average
-# the opening and closing estimates of output per year over the observed time.
+# The review estimates the fraction of one specialty's available hours needed
+# to finish one unit of each task. It averages productivity at both ends of
+# each completed period, including periods when a task received no work.
 WorkEstimate:
     staff: StaffAssignment
-    claim: formula(labor_h/year) = formula(0 labor_h/year)
     yield_per_hour: formula(ratio/labor_h) = formula(0 ratio/labor_h)
-    demand_fraction = formula(this.claim / this.staff.demand if this.staff.demand > 0 labor_h/year else 0)
-    full_team_rate: formula(ratio/year) = formula(this.staff.workforce.available_rate * this.demand_fraction * this.yield_per_hour)
-    opening_rate: ratio/year = 0 ratio/year @accounting
+    potential_rate = formula(this.staff.workforce.available_rate * this.yield_per_hour)
+    opening_potential: ratio/year = 0 ratio/year @accounting
+    team_units: ratio = 0 @accounting
+    earlier_team_units: ratio = 0 @accounting
+    cost = formula(1 / this.team_units if this.team_units > 0 else 0)
+    earlier_cost = formula(1 / this.earlier_team_units if this.earlier_team_units > 0 else 0)
     measured_at: h = 0 h @accounting
-    units: ratio = 0 @accounting
     snapshot = event(): @accounting
         after 0 h:
-            this.units = (t - this.measured_at) * (this.opening_rate + this.full_team_rate) / 2
-            this.opening_rate = this.full_team_rate
+            this.earlier_team_units = this.team_units
+            this.team_units = (t - this.measured_at) * (this.opening_potential + this.potential_rate) / 2
+            this.opening_potential = this.potential_rate
             this.measured_at = t
 
-estimate_cne_planning: WorkEstimate
+estimate_cne_proposals: WorkEstimate
     staff = cne_analysts
-    claim = formula(cne_proposed.claim)
-    yield_per_hour = formula(cne_proposed.yield_per_hour / (1 operation))
-
-estimate_cne_review: WorkEstimate
-    staff = cne_operators
-    claim = formula(cne_proposed.review_claim)
-    yield_per_hour = formula(cne_proposed.yield_per_hour * workforce_operators.ai_uplift / (cne_proposed.operator_hours_per_analyst_hour * workforce_analysts.ai_uplift * (1 operation)) if cne_proposed.operator_hours_per_analyst_hour > 0 else 0 ratio/labor_h)
+    yield_per_hour = formula(cne_proposals.effective_yield_per_hour / (1 operation))
 
 estimate_cne_access: WorkEstimate
     staff = cne_operators
-    claim = formula(cne_planned.labor_claim)
-    yield_per_hour = formula(cne_planned.yield_per_hour / (1 operation))
+    yield_per_hour = formula(cne_proposed.yield_per_hour / (1 operation))
 
 estimate_cne_position: WorkEstimate
     staff = cne_operators
-    claim = formula(cne_access_established.labor_claim)
     yield_per_hour = formula(cne_access_established.yield_per_hour / (1 operation))
 
 estimate_cne_setup: WorkEstimate
     staff = cne_operators
-    claim = formula(cne_positioned.labor_claim)
     yield_per_hour = formula(cne_positioned.yield_per_hour / (1 operation))
 
 estimate_collect: WorkEstimate
     staff = cne_collection_staff
-    claim = formula(cne_collection_active.claim)
     yield_per_hour = formula(cne_collection_active.yield_per_hour / (1 material))
 
 estimate_process: WorkEstimate
     staff = cne_collection_staff
-    claim = formula(cne_material_waiting.claim)
     yield_per_hour = formula(cne_material_waiting.yield_per_hour / (1 material))
 
-estimate_cna_planning: WorkEstimate
-    staff = cna_analysts
-    claim = formula(cna_proposed.claim)
-    yield_per_hour = formula(cna_proposed.yield_per_hour / (1 operation))
-
-estimate_cna_review: WorkEstimate
-    staff = cna_operators
-    claim = formula(cna_proposed.review_claim)
-    yield_per_hour = formula(cna_proposed.yield_per_hour * workforce_operators.ai_uplift / (cna_proposed.operator_hours_per_analyst_hour * workforce_analysts.ai_uplift * (1 operation)) if cna_proposed.operator_hours_per_analyst_hour > 0 else 0 ratio/labor_h)
+estimate_cna_proposals: WorkEstimate
+    staff = cna_discovery_staff
+    yield_per_hour = formula(cna_proposals.effective_yield_per_hour / (1 operation))
 
 estimate_cna_access: WorkEstimate
     staff = cna_operators
-    claim = formula(cna_planned.labor_claim)
-    yield_per_hour = formula(cna_planned.yield_per_hour / (1 operation))
+    yield_per_hour = formula(cna_proposed.yield_per_hour / (1 operation))
 
 estimate_cna_position: WorkEstimate
     staff = cna_operators
-    claim = formula(cna_access_established.labor_claim)
     yield_per_hour = formula(cna_access_established.yield_per_hour / (1 operation))
 
 estimate_cna_prepare: WorkEstimate
     staff = cna_operators
-    claim = formula(cna_positioned.labor_claim)
     yield_per_hour = formula(cna_positioned.yield_per_hour / (1 operation))
 
 estimate_cna_use: WorkEstimate
     staff = cna_operators
-    claim = formula(cna_ready.labor_claim)
     yield_per_hour = formula(cna_ready.yield_per_hour / (1 operation))
 
 estimate_assess: WorkEstimate
     staff = cna_analysts
-    claim = formula(cna_awaiting_assessment.claim)
     yield_per_hour = formula(cna_awaiting_assessment.yield_per_hour / (1 operation))
 
 # The time-zero snapshot takes the opening rates after setup has started the tasks.
 WorkEstimate.instances.snapshot.start()
 
-# Proposals are external. Discovery has its own labor account.
 external:
-    input cne_intake = 10 operation in [0 operation,] @illustration
-    input cna_intake = 8 operation in [0 operation,] @illustration
     input ready_capacity_share = 0.25 fraction in [0, 1] @illustration
-    annual_demand = event(): @illustration
-        when t >= 1 year:
-            this.annual_demand.start()
-            reset after 1 year
-        after 0 h:
-            cne_proposed.operations += this.cne_intake
-            cna_proposed.operations += this.cna_intake
 
-# Expected points up to a position in the FIFO queue. Interpolate inside the
-# sealed lot at that position. Only a partially collected, unsealed lot uses
-# the price observed at the opening of the quarter.
-InventoryPrefix:
+# Interpolate only inside sealed lots known at the window opening. Use the
+# opening price for any fraction of material that had not been sealed yet.
+ReviewPrefix:
     position: formula(ratio) = formula(0)
-    points = formula(this.position * accounts.opening_tail_price if accounts.opening_sealed == 0 else accounts.opening_sealed_points + (this.position - accounts.opening_sealed) * accounts.opening_tail_price if this.position >= accounts.opening_sealed else cne_value.receive.occurrences.by(unit_id).at(this.position + 1).prefix_before / (1 value_point) + (this.position + 1 - cne_value.receive.occurrences.by(unit_id).at(this.position + 1).unit_id) * cne_value.receive.occurrences.by(unit_id).at(this.position + 1).novelty)
+    points = formula(this.position * accounts.material_start_opening_tail_price if accounts.material_start_opening_sealed == 0 else accounts.material_start_opening_sealed_points + (this.position - accounts.material_start_opening_sealed) * accounts.material_start_opening_tail_price if this.position >= accounts.material_start_opening_sealed else cne_value.receive.occurrences.by(unit_id).at(this.position + 1).prefix_before / (1 value_point) + (this.position + 1 - cne_value.receive.occurrences.by(unit_id).at(this.position + 1).unit_id) * cne_value.receive.occurrences.by(unit_id).at(this.position + 1).novelty)
 
-backlog_start: InventoryPrefix
-    position = formula(accounts.opening_processed)
+material_prefix_start: ReviewPrefix
+    position = formula(accounts.material_start_opening_processed)
+material_prefix_end: ReviewPrefix
+    position = formula(accounts.material_start_opening_processed + accounts.material_first_backlog + accounts.material_last_backlog)
 
-backlog_end: InventoryPrefix
-    position = formula(accounts.opening_processed + accounts.backlog_processed)
-
-# The review uses a one-interval management estimate. Only delivered material
-# and finished assessments earn value. Intermediate quantities are feasibility
-# bounds; within each mission queues continue to share staff throughout the run.
+# Quarterly management chooses one roster over its completed lookback window.
+# Only delivered work earns points. The operating queues themselves continue to run normally.
 accounts:
     assert sum(CapabilityPool.instances.rd_fraction) == 1 @accounting
     prior_assets: asset = cne_collection_active.assets @accounting
@@ -940,41 +982,65 @@ accounts:
     opening_sealed: number = 0 @accounting
     opening_sealed_points: ratio = 0 @accounting
     opening_processed: ratio = 0 @accounting
-    # With no observed demand for either task, its staff share gives no estimate.
-    # Use the hours of their one shared workforce. Process the opening queue first;
-    # producing and processing each further unit costs both tasks' hours.
-    review_hours: labor_h = 0 labor_h @accounting
-    collect_yield: material/labor_h = 0 material/labor_h @accounting
-    process_yield: material/labor_h = 0 material/labor_h @accounting
-    missing_task_share = formula(estimate_collect.units <= 0 or estimate_process.units <= 0)
-    process_capacity = formula(this.review_hours * this.process_yield / (1 material) if this.missing_task_share else estimate_process.units)
-    backlog_processed = formula(min(this.quarter_material, this.process_capacity))
-    hours_after_backlog = formula(max(0 labor_h, this.review_hours - this.backlog_processed * (1 material) / this.process_yield) if this.process_yield > 0 material/labor_h else 0 labor_h)
-    joint_capacity = formula(this.hours_after_backlog / ((1 / this.collect_yield + 1 / this.process_yield) * (1 material)) if this.collect_yield > 0 material/labor_h and this.process_yield > 0 material/labor_h else 0)
-    collect_capacity = formula(this.joint_capacity if this.missing_task_share else estimate_collect.units)
-    backlog_points = formula(backlog_end.points - backlog_start.points)
-    output_per_setup = formula(this.asset_output * cne_collection_active.assets_per_setup * (1 operation/asset) / 2)
-    # A new source contributes half a quarter of production. For a linear
-    # forecast, price its share of the common collection and processing capacity
-    # at the largest possible setup volume. At smaller volumes this understates
-    # the new source's share. Established sources keep their opening unit value.
-    setup_limit = formula(min(estimate_cne_setup.units, cne_positioned.quarter_open + cne_access_established.quarter_open + cne_planned.quarter_open + cne_proposed.quarter_open, collection_pool.cne_service + collection_pool.cne_research_service))
-    extra_supply = formula(this.output_per_setup * this.setup_limit)
-    total_weight = formula(this.asset_output * this.opening_source_weight + this.extra_supply)
-    usable_new_supply = formula(min(this.collect_capacity, max(0, this.process_capacity - this.backlog_processed), this.quarter_assets * this.asset_output + this.extra_supply))
-    fresh_units_per_setup = formula(this.usable_new_supply * this.output_per_setup / this.total_weight if this.total_weight > 0 else 0)
+    material_earlier_quarter_material: ratio = 0 @accounting
+    material_earlier_quarter_assets: ratio = 0 @accounting
+    material_earlier_asset_output: ratio = 0 @accounting
+    material_earlier_opening_source_price: ratio = 0 @accounting
+    material_earlier_opening_source_weight: ratio = 0 @accounting
+    material_earlier_opening_tail_price: ratio = 0 @accounting
+    material_earlier_opening_sealed: number = 0 @accounting
+    material_earlier_opening_sealed_points: ratio = 0 @accounting
+    material_earlier_opening_processed: ratio = 0 @accounting
+    material_prior_setup_count: ratio = cne_collection_active.setup_completed / (1 operation) @accounting
+    material_opening_setup_count: ratio = 0 @accounting
+    material_earlier_setup_count: ratio = 0 @accounting
+    material_start_quarter_material = formula(this.material_earlier_quarter_material if this.include_earlier > 0 else this.quarter_material)
+    material_start_quarter_assets = formula(this.material_earlier_quarter_assets if this.include_earlier > 0 else this.quarter_assets)
+    material_start_opening_source_price = formula(this.material_earlier_opening_source_price if this.include_earlier > 0 else this.opening_source_price)
+    material_start_opening_source_weight = formula(this.material_earlier_opening_source_weight if this.include_earlier > 0 else this.opening_source_weight)
+    material_start_opening_tail_price = formula(this.material_earlier_opening_tail_price if this.include_earlier > 0 else this.opening_tail_price)
+    material_start_opening_sealed = formula(this.material_earlier_opening_sealed if this.include_earlier > 0 else this.opening_sealed)
+    material_start_opening_sealed_points = formula(this.material_earlier_opening_sealed_points if this.include_earlier > 0 else this.opening_sealed_points)
+    material_start_opening_processed = formula(this.material_earlier_opening_processed if this.include_earlier > 0 else this.opening_processed)
+    # Start each alternative at the window's actual opening. Apply the fraction
+    # of the first period's available source mass that survived to the next opening.
+    material_assets_per_setup = formula(cne_collection_active.assets_per_setup * (1 operation/asset))
+    material_first_available = formula(this.material_earlier_quarter_assets + this.material_assets_per_setup * max(0, this.material_opening_setup_count - this.material_earlier_setup_count))
+    material_retention = formula(clip(this.quarter_assets / this.material_first_available, 0, 1) if this.include_earlier > 0 and this.material_first_available > 0 else 1)
+    # The collection workforce serves the opening queue first. These units and
+    # their FIFO prefix prices are fixed before alternative assignments are scored.
+    material_first_backlog = formula(min(this.material_start_quarter_material, estimate_process.earlier_team_units) * this.include_earlier)
+    material_last_backlog = formula(min(max(0, this.material_start_quarter_material - this.material_first_backlog), estimate_process.team_units))
+    material_backlog_points = formula(material_prefix_end.points - material_prefix_start.points)
+    material_first_room = formula(max(0, 1 - this.material_first_backlog * estimate_process.earlier_cost) * this.include_earlier)
+    material_last_room = formula(max(0, 1 - this.material_last_backlog * estimate_process.cost))
+    # Each period reserves a feasible proportional part of incumbent supply.
+    # Additional material from fresh sources can earn a premium even at fixed
+    # processing volume. Freeze hypothetical unit values during the short window.
+    material_first_supply = formula(this.include_earlier * this.material_earlier_asset_output)
+    material_last_supply = formula(this.asset_output)
+    material_first_incumbent = formula(this.material_first_supply * this.material_start_quarter_assets)
+    material_last_incumbent = formula(this.material_last_supply * this.material_start_quarter_assets * this.material_retention)
+    material_first_weight = formula(this.material_first_supply * this.material_start_opening_source_weight)
+    material_last_weight = formula(this.material_last_supply * this.material_start_opening_source_weight * this.material_retention)
+    material_first_new = formula(this.material_first_supply * this.material_assets_per_setup / 2)
+    material_last_new = formula(this.material_last_supply * this.material_assets_per_setup / 2)
+    material_carry_new = formula(this.material_last_supply * this.material_assets_per_setup * this.material_retention)
+    material_first_max = formula(this.material_first_incumbent + this.material_first_new * estimate_cne_setup.earlier_team_units)
+    material_last_max = formula(this.material_last_incumbent + this.material_carry_new * estimate_cne_setup.earlier_team_units * this.include_earlier + this.material_last_new * estimate_cne_setup.team_units)
+    material_first_funded = formula(min(1, this.material_first_room / ((estimate_collect.earlier_cost + estimate_process.earlier_cost) * this.material_first_max)) if estimate_collect.earlier_team_units > 0 and estimate_process.earlier_team_units > 0 and this.material_first_max > 0 else 0)
+    material_last_funded = formula(min(1, this.material_last_room / ((estimate_collect.cost + estimate_process.cost) * this.material_last_max)) if estimate_collect.team_units > 0 and estimate_process.team_units > 0 and this.material_last_max > 0 else 0)
     previous_operator: fraction = sketch.opening_cne_operator_fraction @accounting
     previous_analyst: fraction = sketch.opening_cne_analyst_fraction @accounting
     previous_discovery: fraction = sketch.discovery_analyst_fraction @accounting
-    prior_opportunities: ratio = 0 @accounting
-    opening_opportunities: ratio = 0 @accounting
-    cne_review_required = formula(1 if cne_proposed.operator_hours_per_analyst_hour > 0 else 0)
-    cna_review_required = formula(1 if cna_proposed.operator_hours_per_analyst_hour > 0 else 0)
-    full_team_discoveries = formula(workforce_analysts.available_rate * sketch.review_interval * cna_opportunities.discoveries_per_hour / (1 opportunity))
+    # A zero first slice gives the same problem for the first review and for a one-quarter lookback.
+    include_earlier: ratio = 0 @accounting
+    reviews_done: number = 0 @accounting
     forecast_points: value_point = 0 value_point @accounting
 
     staffing = solver:
         inputs:
+            old = this.include_earlier
             op_old = this.previous_operator
             an_old = this.previous_analyst
             discovery_old = this.previous_discovery
@@ -982,48 +1048,51 @@ accounts:
             rd_l_old = lateral_movement_pool.prior_fraction
             rd_c_old = collection_pool.prior_fraction
             rd_e_old = effects_pool.prior_fraction
-            q_cne_proposed = cne_proposed.quarter_open
-            q_cne_planned = cne_planned.quarter_open
-            q_cne_access_established = cne_access_established.quarter_open
-            q_cne_positioned = cne_positioned.quarter_open
-            q_cna_proposed = cna_proposed.quarter_open
-            q_cna_planned = cna_planned.quarter_open
-            q_cna_access_established = cna_access_established.quarter_open
-            q_cna_positioned = cna_positioned.quarter_open
-            q_cna_ready = cna_ready.quarter_open
-            q_cna_assessment_intake = cna_assessment_intake.quarter_open
-            staff_cne_planning = estimate_cne_planning.units
-            staff_cne_review = estimate_cne_review.units
-            staff_cne_access = estimate_cne_access.units
-            staff_cne_position = estimate_cne_position.units
-            staff_cne_setup = estimate_cne_setup.units
-            staff_collect = this.collect_capacity
-            staff_process = this.process_capacity
-            staff_cna_planning = estimate_cna_planning.units
-            staff_cna_review = estimate_cna_review.units
-            staff_cna_access = estimate_cna_access.units
-            staff_cna_position = estimate_cna_position.units
-            staff_cna_prepare = estimate_cna_prepare.units
-            staff_cna_use = estimate_cna_use.units
-            staff_assess = estimate_assess.units
+            q_cne_proposed = cne_proposed.window_open
+            q_cne_access_established = cne_access_established.window_open
+            q_cne_positioned = cne_positioned.window_open
+            q_cna_proposed = cna_proposed.window_open
+            q_cna_access_established = cna_access_established.window_open
+            q_cna_positioned = cna_positioned.window_open
+            q_cna_ready = cna_ready.window_open
+            q_cna_assessment_intake = cna_assessment_intake.window_open
+            proposals_e = estimate_cne_proposals
+            task_ea = estimate_cne_access
+            task_ep = estimate_cne_position
+            setup = estimate_cne_setup
+            proposals_a = estimate_cna_proposals
+            task_aa = estimate_cna_access
+            task_ap = estimate_cna_position
+            prepare = estimate_cna_prepare
+            use_a = estimate_cna_use
+            assessment = estimate_assess
             access = initial_access_pool
             lateral = lateral_movement_pool
             collection = collection_pool
             effects = effects_pool
-            review_cne = this.cne_review_required
-            review_cna = this.cna_review_required
-            available_assets = this.quarter_assets
-            waiting_material = this.quarter_material
-            material_per_asset = this.asset_output
-            assets_per_setup = cne_collection_active.assets_per_setup
             ready_share = external.ready_capacity_share
-            available_opportunities = this.opening_opportunities
-            new_discoveries = this.full_team_discoveries
-            backlog = this.backlog_processed
-            backlog_value = this.backlog_points
-            incumbent_value = this.opening_source_price
-            fresh_per_setup = this.fresh_units_per_setup
             relative_value = outcome_value.cna_relative_value
+            m_backlog_points = this.material_backlog_points
+            m_price = this.material_start_opening_source_price
+            m_old1 = this.material_first_incumbent
+            m_old2 = this.material_last_incumbent
+            m_weight1 = this.material_first_weight
+            m_weight2 = this.material_last_weight
+            m_new1 = this.material_first_new
+            m_new2 = this.material_last_new
+            m_carry_new = this.material_carry_new
+            m_funded1 = this.material_first_funded
+            m_funded2 = this.material_last_funded
+            m_room1 = this.material_first_room
+            m_room2 = this.material_last_room
+            m_collect_cap1 = estimate_collect.earlier_team_units
+            m_collect_cap2 = estimate_collect.team_units
+            m_process_cap1 = estimate_process.earlier_team_units
+            m_process_cap2 = estimate_process.team_units
+            m_collect_cost1 = estimate_collect.earlier_cost
+            m_collect_cost2 = estimate_collect.cost
+            m_process_cost1 = estimate_process.earlier_cost
+            m_process_cost2 = estimate_process.cost
         solve_for:
             operator_cne: fraction = op_old in [0, 1]
             analyst_cne: fraction = an_old in [0, 1]
@@ -1032,81 +1101,143 @@ accounts:
             research_lateral: fraction = rd_l_old in [0, 1]
             research_collection: fraction = rd_c_old in [0, 1]
             research_effects: fraction = rd_e_old in [0, 1]
-            plans_e: ratio in [0,]
-            access_e: ratio in [0,]
-            position_e: ratio in [0,]
-            setups: ratio in [0,]
-            new_material: ratio in [0,]
-            processed: ratio in [0,]
-            fresh_processed: ratio in [0,]
+            access_e_1: ratio in [0,]
+            position_e_1: ratio in [0,]
+            setups_1: ratio in [0,]
+            access_a_1: ratio in [0,]
+            position_a_1: ratio in [0,]
+            prepared_1: ratio in [0,]
+            used_1: ratio in [0,]
+            assessed_1: ratio in [0,]
+            access_e_2: ratio in [0,]
+            position_e_2: ratio in [0,]
+            setups_2: ratio in [0,]
+            access_a_2: ratio in [0,]
+            position_a_2: ratio in [0,]
+            prepared_2: ratio in [0,]
+            used_2: ratio in [0,]
+            assessed_2: ratio in [0,]
+            m_collect_1: ratio in [0,]
+            m_process_1: ratio in [0,]
+            m_fresh_1: ratio in [0,]
+            m_collect_2: ratio in [0,]
+            m_process_2: ratio in [0,]
+            m_fresh_2: ratio in [0,]
             inventory_points: ratio in [0,]
-            plans_a: ratio in [0,]
-            access_a: ratio in [0,]
-            position_a: ratio in [0,]
-            prepared: ratio in [0,]
-            used: ratio in [0,]
-            assessed: ratio in [0,]
         constraints:
             research_access + research_lateral + research_collection + research_effects == 1
             analyst_cne + analyst_discovery <= 1
 
-            plans_e <= q_cne_proposed
-            plans_e <= staff_cne_planning * analyst_cne
-            plans_e * review_cne <= staff_cne_review * operator_cne
-            access_e <= q_cne_planned + plans_e
-            access_e <= staff_cne_access * operator_cne
-            access_e <= access.cne_service + access.cne_research_service * research_access
-            position_e <= q_cne_access_established + access_e
-            position_e <= staff_cne_position * operator_cne
-            position_e <= lateral.cne_service + lateral.cne_research_service * research_lateral
-            setups <= q_cne_positioned + position_e
-            setups <= staff_cne_setup * operator_cne
-            setups <= collection.cne_service + collection.cne_research_service * research_collection
-            new_material <= staff_collect
-            new_material <= material_per_asset * (available_assets + setups * assets_per_setup * (1 operation/asset) / 2)
-            processed <= waiting_material + new_material
-            processed <= staff_process
-            processed >= backlog
-            fresh_processed <= processed - backlog
-            fresh_processed <= fresh_per_setup * setups
-            inventory_points == backlog_value + incumbent_value * (processed - backlog) + (1 - incumbent_value) * fresh_processed
+            # Period 1: candidate completions leave one queue and enter the next.
+            # Each mission can serve its opening queue and the proposals its analysts produce.
+            access_e_1 <= old * (q_cne_proposed + proposals_e.earlier_team_units * analyst_cne)
+            access_e_1 <= old * task_ea.earlier_team_units
+            position_e_1 <= old * q_cne_access_established + access_e_1
+            position_e_1 <= old * task_ep.earlier_team_units
+            setups_1 <= old * q_cne_positioned + position_e_1
+            setups_1 <= old * setup.earlier_team_units
+            access_a_1 <= old * (q_cna_proposed + proposals_a.earlier_team_units * analyst_discovery)
+            access_a_1 <= old * task_aa.earlier_team_units
+            position_a_1 <= old * q_cna_access_established + access_a_1
+            position_a_1 <= old * task_ap.earlier_team_units
+            prepared_1 <= old * q_cna_positioned + position_a_1
+            prepared_1 <= old * prepare.earlier_team_units
+            used_1 <= old * q_cna_ready + prepared_1
+            used_1 <= old * use_a.earlier_team_units
+            assessed_1 <= old * q_cna_assessment_intake + used_1
+            assessed_1 <= old * assessment.earlier_team_units
 
-            plans_a <= q_cna_proposed
-            plans_a <= staff_cna_planning * (1 - analyst_cne - analyst_discovery)
-            plans_a * review_cna <= staff_cna_review * (1 - operator_cne)
-            access_a <= q_cna_planned + plans_a
-            access_a <= staff_cna_access * (1 - operator_cne)
-            access_a <= access.cna_service + access.cna_research_service * research_access
-            position_a <= q_cna_access_established + access_a
-            position_a <= staff_cna_position * (1 - operator_cne)
-            position_a <= lateral.cna_service + lateral.cna_research_service * research_lateral
-            prepared <= q_cna_positioned + position_a
-            prepared <= staff_cna_prepare * (1 - operator_cne)
-            prepared <= (1 - ready_share) * (effects.cna_service + effects.cna_research_service * research_effects)
-            used <= q_cna_ready + prepared
-            used <= staff_cna_use * (1 - operator_cne)
-            used <= ready_share * (effects.cna_service + effects.cna_research_service * research_effects)
-            used <= available_opportunities + new_discoveries * analyst_discovery
-            assessed <= q_cna_assessment_intake + used
-            assessed <= staff_assess * (1 - analyst_cne - analyst_discovery)
+            # All tasks charging the same specialty share one period-1 budget.
+            task_ea.earlier_cost * access_e_1 + task_ep.earlier_cost * position_e_1 + setup.earlier_cost * setups_1 <= old * operator_cne
+            assessment.earlier_cost * assessed_1 <= old * (1 - analyst_cne - analyst_discovery)
+            task_aa.earlier_cost * access_a_1 + task_ap.earlier_cost * position_a_1 + prepare.earlier_cost * prepared_1 + use_a.earlier_cost * used_1 <= old * (1 - operator_cne)
+
+            # Preserve the model's service budgets for each inventory in period 1.
+            access_e_1 <= (old * (access.earlier_cne_service + access.earlier_cne_research_service * research_access))
+            position_e_1 <= (old * (lateral.earlier_cne_service + lateral.earlier_cne_research_service * research_lateral))
+            setups_1 <= (old * (collection.earlier_cne_service + collection.earlier_cne_research_service * research_collection))
+            access_a_1 <= (old * (access.earlier_cna_service + access.earlier_cna_research_service * research_access))
+            position_a_1 <= (old * (lateral.earlier_cna_service + lateral.earlier_cna_research_service * research_lateral))
+            prepared_1 <= (1 - ready_share) * (old * (effects.earlier_cna_service + effects.earlier_cna_research_service * research_effects))
+            used_1 <= ready_share * (old * (effects.earlier_cna_service + effects.earlier_cna_research_service * research_effects))
+
+            # Period 2: candidate completions leave one queue and enter the next.
+            # Unserved proposals carry across the boundary between retrospective periods.
+            access_e_1 + access_e_2 <= q_cne_proposed + (old * proposals_e.earlier_team_units + proposals_e.team_units) * analyst_cne
+            access_e_2 <= task_ea.team_units
+            position_e_1 + position_e_2 <= q_cne_access_established + access_e_1 + access_e_2
+            position_e_2 <= task_ep.team_units
+            setups_1 + setups_2 <= q_cne_positioned + position_e_1 + position_e_2
+            setups_2 <= setup.team_units
+            access_a_1 + access_a_2 <= q_cna_proposed + (old * proposals_a.earlier_team_units + proposals_a.team_units) * analyst_discovery
+            access_a_2 <= task_aa.team_units
+            position_a_1 + position_a_2 <= q_cna_access_established + access_a_1 + access_a_2
+            position_a_2 <= task_ap.team_units
+            prepared_1 + prepared_2 <= q_cna_positioned + position_a_1 + position_a_2
+            prepared_2 <= prepare.team_units
+            used_1 + used_2 <= q_cna_ready + prepared_1 + prepared_2
+            used_2 <= use_a.team_units
+            assessed_1 + assessed_2 <= q_cna_assessment_intake + used_1 + used_2
+            assessed_2 <= assessment.team_units
+
+            # All tasks charging the same specialty share one period-2 budget.
+            task_ea.cost * access_e_2 + task_ep.cost * position_e_2 + setup.cost * setups_2 <= operator_cne
+            assessment.cost * assessed_2 <= (1 - analyst_cne - analyst_discovery)
+            task_aa.cost * access_a_2 + task_ap.cost * position_a_2 + prepare.cost * prepared_2 + use_a.cost * used_2 <= (1 - operator_cne)
+
+            # Preserve the model's service budgets for each inventory in period 2.
+            access_e_2 <= ((1 - old) * access.cne_service + old * (access.cne_service_gain + access.cne_retention * (access.earlier_cne_service + 2 * access.earlier_cne_research_service * research_access)) + access.cne_research_service * research_access)
+            position_e_2 <= ((1 - old) * lateral.cne_service + old * (lateral.cne_service_gain + lateral.cne_retention * (lateral.earlier_cne_service + 2 * lateral.earlier_cne_research_service * research_lateral)) + lateral.cne_research_service * research_lateral)
+            setups_2 <= ((1 - old) * collection.cne_service + old * (collection.cne_service_gain + collection.cne_retention * (collection.earlier_cne_service + 2 * collection.earlier_cne_research_service * research_collection)) + collection.cne_research_service * research_collection)
+            access_a_2 <= ((1 - old) * access.cna_service + old * (access.cna_service_gain + access.cna_retention * (access.earlier_cna_service + 2 * access.earlier_cna_research_service * research_access)) + access.cna_research_service * research_access)
+            position_a_2 <= ((1 - old) * lateral.cna_service + old * (lateral.cna_service_gain + lateral.cna_retention * (lateral.earlier_cna_service + 2 * lateral.earlier_cna_research_service * research_lateral)) + lateral.cna_research_service * research_lateral)
+            prepared_2 <= (1 - ready_share) * ((1 - old) * effects.cna_service + old * (effects.cna_service_gain + effects.cna_retention * (effects.earlier_cna_service + 2 * effects.earlier_cna_research_service * research_effects)) + effects.cna_research_service * research_effects)
+            used_2 <= ready_share * ((1 - old) * effects.cna_service + old * (effects.cna_service_gain + effects.cna_retention * (effects.earlier_cna_service + 2 * effects.earlier_cna_research_service * research_effects)) + effects.cna_research_service * research_effects)
+
+            m_collect_1 <= m_collect_cap1 * old
+            m_process_1 <= m_process_cap1 * old
+            m_collect_2 <= m_collect_cap2
+            m_process_2 <= m_process_cap2
+            m_collect_cost1 * m_collect_1 + m_process_cost1 * m_process_1 <= m_room1
+            m_collect_cost2 * m_collect_2 + m_process_cost2 * m_process_2 <= m_room2
+            m_collect_1 <= m_old1 + m_new1 * setups_1
+            m_collect_2 <= m_old2 + m_carry_new * setups_1 + m_new2 * setups_2
+            m_process_1 <= m_collect_1
+            # Carry Q1 work into Q2. Only count production that gets processed inside
+            # the window. Each unit keeps the price of the period when it was collected.
+            m_process_1 + m_process_2 == m_collect_1 + m_collect_2
+            m_fresh_1 <= m_funded1 * m_new1 * setups_1
+            m_fresh_1 <= m_collect_1 - m_funded1 * m_weight1
+            m_fresh_2 <= m_funded2 * (m_carry_new * setups_1 + m_new2 * setups_2)
+            m_fresh_2 <= m_collect_2 - m_funded2 * m_weight2
+            inventory_points == m_backlog_points + m_price * (m_process_1 + m_process_2) + (1 - m_price) * (m_fresh_1 + m_fresh_2)
         objective:
-            maximize(inventory_points + relative_value * assessed)
-            # On equally valuable plans, minimize changes in the assignment shares.
+            maximize(inventory_points + relative_value * (assessed_1 + assessed_2))
+            # Preserve the prior allocation among equally valuable assignments.
             minimize(max(0, operator_cne - op_old) + max(0, op_old - operator_cne) + max(0, analyst_cne - an_old) + max(0, an_old - analyst_cne) + max(0, analyst_discovery - discovery_old) + max(0, discovery_old - analyst_discovery) + max(0, research_access - rd_a_old) + max(0, rd_a_old - research_access) + max(0, research_lateral - rd_l_old) + max(0, rd_l_old - research_lateral) + max(0, research_collection - rd_c_old) + max(0, rd_c_old - research_collection) + max(0, research_effects - rd_e_old) + max(0, rd_e_old - research_effects))
 
     snapshot = event(): @accounting
         after 0 h:
+            this.include_earlier = 1 if sketch.review_quarters == 2 and this.reviews_done > 0 else 0
+            this.reviews_done += 1
+            this.material_earlier_quarter_material = this.quarter_material
+            this.material_earlier_quarter_assets = this.quarter_assets
+            this.material_earlier_asset_output = this.asset_output
+            this.material_earlier_opening_source_price = this.opening_source_price
+            this.material_earlier_opening_source_weight = this.opening_source_weight
+            this.material_earlier_opening_tail_price = this.opening_tail_price
+            this.material_earlier_opening_sealed = this.opening_sealed
+            this.material_earlier_opening_sealed_points = this.opening_sealed_points
+            this.material_earlier_opening_processed = this.opening_processed
+            this.material_earlier_setup_count = this.material_opening_setup_count
+            this.material_opening_setup_count = this.material_prior_setup_count
+            this.material_prior_setup_count = cne_collection_active.setup_completed / (1 operation)
             this.previous_operator = sketch.cne_operator_fraction
             this.previous_analyst = sketch.cne_analyst_fraction
             this.previous_discovery = sketch.discovery_analyst_fraction
-            this.opening_opportunities = this.prior_opportunities
-            this.prior_opportunities = cna_opportunities.available / (1 opportunity)
             this.quarter_assets = this.prior_assets / (1 asset)
             this.quarter_material = this.prior_material / (1 material)
             this.prior_material = cne_material_waiting.material_waiting
-            this.review_hours = cne_collection_staff.available_rate * sketch.review_interval
-            this.collect_yield = cne_collection_active.yield_per_hour
-            this.process_yield = cne_material_waiting.yield_per_hour
             this.asset_output = cne_collection_active.hours_per_asset * (1 asset) * sketch.review_interval * cne_collection_active.yield_per_hour / (1 material)
             this.opening_sealed = this.prior_sealed
             this.opening_sealed_points = this.prior_sealed_points
@@ -1118,6 +1249,7 @@ accounts:
             this.prior_sealed_points = cne_value.received_expected / (1 value_point)
             this.prior_processed = cne_value.completed_units
             this.prior_tail_price = cne_collection_active.portfolio_novelty
+
 
     # The next interval opens after all of this review's exits have settled.
     open_portfolio = event(): @accounting
@@ -1133,7 +1265,6 @@ accounts:
         after 0 h:
             WorkEstimate.instances.snapshot.start()
             OperationalState.instances.snapshot.start()
-            PlanningOperationalState.instances.snapshot.start()
             CapabilityPool.instances.snapshot.start()
             this.snapshot.start()
         # The snapshots commit in the next round. Read the settled plan after that.
@@ -1146,7 +1277,7 @@ accounts:
             lateral_movement_pool.rd_fraction = this.staffing.research_lateral
             collection_pool.rd_fraction = this.staffing.research_collection
             effects_pool.rd_fraction = this.staffing.research_effects
-            this.forecast_points = (this.staffing.inventory_points + outcome_value.cna_relative_value * this.staffing.assessed) * (1 value_point)
+            this.forecast_points = (this.staffing.inventory_points + outcome_value.cna_relative_value * (this.staffing.assessed_1 + this.staffing.assessed_2)) * (1 value_point)
             cne_collection_active.review_sources.start()
 
 # Four aggregate observations: CNE use, shared use, clean release by CNA,

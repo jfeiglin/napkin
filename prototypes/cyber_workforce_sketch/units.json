@@ -14,13 +14,6 @@
     "scale": 1,
     "description": "One expected operation in a mission-level account."
   },
-  "opportunity": {
-    "dimensions": {
-      "opportunity": 1
-    },
-    "scale": 1,
-    "description": "One expected opportunity identified by analysts."
-  },
   "asset": {
     "dimensions": {
       "asset": 1
