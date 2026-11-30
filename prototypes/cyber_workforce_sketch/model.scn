@@ -35,6 +35,9 @@ scenario "CNE and CNA workforce and pipeline accounts — illustrative sketch"
 # group's people are split in proportion to the hours each role's work needs
 # at its current productivity: keeping up with what arrives, plus clearing
 # any backlog beyond a normal buffer, or keeping a capability stock topped up.
+# New operations are started only as fast as the line can carry them: the
+# first step of each line supplies what the next step can take on, keeping a
+# normal buffer between them, so a pile of untouched proposals is no backlog.
 # Each review moves staffing part of the way to that split. The split between
 # missions is a leadership decision, so each group keeps its opening size.
 sketch:
@@ -118,9 +121,14 @@ Role:
     crew_floor = formula(sketch.minimum_crew * this.opening_people) @accounting
     # A minimum crew, plus the group's other people in proportion to need.
     target = formula(this.crew_floor + this.group.spare * this.need / this.group.total_need if this.group.total_need > 0 labor_h/year else this.people) @accounting
+    planned: person = 0 person @accounting
+    # Every role fixes its target before any role moves, since a need can read
+    # another role's staffing. Then each moves part of the way to its target.
     review = event(): @accounting
         after 0 h:
-            this.people += sketch.adjustment * (this.target - this.people)
+            this.planned = this.target
+        after 0 h:
+            this.people += sketch.adjustment * (this.planned - this.people)
     max_hours = formula(this.people * this.workforce.working_hours_per_person) @accounting
     hours_spent: labor_h = 0 labor_h @accounting
     input ai_eventual = 1 ratio in [1,] @illustration
@@ -369,7 +377,8 @@ Step:
     full_output = formula(this.role.max_hours * this.yield_per_hour)
     completed: operation = 0 operation @accounting
     # Staffing need: keep up with last quarter's arrivals into the queue, and
-    # clear any backlog beyond a normal buffer of buffer_time of arrivals.
+    # clear any backlog beyond a normal buffer of buffer_time of arrivals. The
+    # first step of a line replaces this with what the next step can take on.
     last_queue: operation = 0 operation @accounting
     last_completed: operation = 0 operation @accounting
     arrival_rate = formula(max(0 operation/year, (this.origin.operations - this.last_queue + this.completed - this.last_completed) / sketch.review_interval)) @accounting
@@ -451,6 +460,9 @@ cne_access: Step
     role = operators_cne_access
     capability = initial_access_pool
     burns_per_operation = 0.05 capability/operation @illustration
+    # The first step of its line: start only what cne_positioning can take on, and move
+    # the queue between them toward a normal buffer of buffer_time of that.
+    hours_needed = formula(max(0 operation/year, cne_positioning.full_output + (cne_positioning.full_output * sketch.buffer_time - cne_access_established.operations) / sketch.clearing_time) / this.yield_per_hour if this.yield_per_hour > 0 operation/labor_h else 0 labor_h/year)
 cne_positioning: Step
     title "Position a CNE operation"
     origin = cne_access_established
@@ -697,6 +709,9 @@ cna_access: Step
     role = operators_cna_access
     capability = initial_access_pool
     burns_per_operation = 0.05 capability/operation @illustration
+    # The first step of its line: start only what cna_positioning can take on, and move
+    # the queue between them toward a normal buffer of buffer_time of that.
+    hours_needed = formula(max(0 operation/year, cna_positioning.full_output + (cna_positioning.full_output * sketch.buffer_time - cna_access_established.operations) / sketch.clearing_time) / this.yield_per_hour if this.yield_per_hour > 0 operation/labor_h else 0 labor_h/year)
 cna_positioning: Step
     title "Position a CNA operation"
     origin = cna_access_established
