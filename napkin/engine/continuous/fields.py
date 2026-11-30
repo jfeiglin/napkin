@@ -164,7 +164,10 @@ class Field:
             found = self._faces[key] = (zero, right, np.nextafter(self.system.lower[right], np.inf))
         return found
 
-    def rates(self, at, state, *, trial=False, allocation=False):
+    def rates(self, at, state, *, trial=False, allocation=False, watched=None):
+        """The rate of each state. The departure comparison applies to the states on their active
+        bounds, or to `watched` where given (`departure.settle` also compares the states that it just
+        released)."""
         s, run = self.system, self.run
         lower, flows = s.lower, s.flows
         diagnostics = self.context.diagnostics
@@ -227,10 +230,14 @@ class Field:
         derivative, self.delivered = self.allocation.allocated(
             state, base, requested, run.active_bounds, run.zero_faces, bound_key
         )
-        if run.active_bounds:
+        if run.active_bounds or watched is not None:
             held = np.zeros(len(state), dtype=bool)
             for row, _ in run.active_bounds:
                 held[row] = True
+            compared = held if watched is None else np.asarray(watched, dtype=bool)
+        else:
+            held = compared = None
+        if compared is not None and compared.any():
             traffic = s.abs_flow_matrix @ np.abs(self.delivered) + np.abs(base)
 
             def terms(i):
@@ -241,8 +248,8 @@ class Field:
                         side.append(sign * base[i])
                 return incoming, outgoing
 
-            derivative = departure.rates(derivative, traffic, held, terms)
-            if self.physical_face_net is not None and not allocation:
+            derivative = departure.rates(derivative, traffic, compared, terms)
+            if self.physical_face_net is not None and not allocation and held.any():
                 for row in np.flatnonzero(
                     held & (derivative == 0) & (traffic > 0) & (s.lower != s.upper)
                 ).tolist():

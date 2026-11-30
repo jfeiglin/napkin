@@ -323,7 +323,16 @@ the sum of its incoming and outgoing rates. Equality keeps the bound.
 - Near that boundary, the engine compares the individual rates in exact arithmetic before they cancel
   (`departure.refined`).
 - When numerical uncertainty still covers the boundary, the stock keeps its bound and the trace gets
-  a `settle` entry with a near-tie (`departure.record_tie`).
+  a `settle` entry with a near-tie (`departure.record_tie`). A rate that the general solver of local
+  sharing gives is uncertain by at least `selection.FEASIBLE` (10⁻⁹) of its size, the accuracy to
+  which the solver holds its rows and claims (`network.Instant`, `measure`).
+- Every method decides which stocks stay on their bounds by one rule (`departure.settle`): Lines
+  (`network.Instant.settle`), Component (`continuous/bounds.py` `refresh_bounds`), Sparse
+  (`Sparse._flags`), Declared (`DeclaredWay._settled`) and MovingDeclared (`MovingDeclared._settle`).
+  A store whose rates with it held move it off its bound is released, and the rates are found again.
+  Where its rates with it free move it back past the bound that it left, no rates hold just after
+  the moment, and the run stops by name ([change 10](../design/decisions.md#change-10)). A store on
+  both of its bounds leaves only the one that its rate moves it off.
 
 The ledger keeps what the legs carried. In this package an inlet of 1 L/h and an outlet of
 0.999999999999 L/h meet an empty stock:

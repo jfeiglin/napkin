@@ -94,7 +94,7 @@ from .. import departure
 from ..errors import SimulationError
 from . import plan as plans
 from .pools import Csr
-from .selection import Rows, select
+from .selection import FEASIBLE, Rows, select
 
 OUT, IN = 0, 1  # the two sides of a store: its outflow and its inflow
 SIDES = ('outflow', 'inflow')
@@ -882,29 +882,26 @@ class Instant:
         where they wait no more. Where the values with the store free move it back past its bound,
         no rates hold just after the instant (held, they move it off; free, back): the rates switch
         back and forth at its bound, and the run stops, naming it (docs/design/decisions.md, change 10: a run that cannot
-        answer stops by name). A net rate within the roundoff of its flows holds a store where it is."""
+        answer stops by name). A net rate within the roundoff of its flows holds a store where it is.
+        The rule is the one of every method (`departure.settle`); the part is solved again whenever
+        the flags change."""
         found = self.solve(part)
-        while True:
-            leaving = [
-                s
-                for s, change in self._nets(part, found)
-                if (self.lower[s] and change > 0) or (self.upper[s] and change < 0)
-            ]
-            if not leaving:
-                return found
-            saved = [(s, bool(self.lower[s]), bool(self.upper[s])) for s in leaving]
-            self.lower[leaving] = False
-            self.upper[leaving] = False
-            found = self.solve(part)
-            nets = dict(self._nets(part, found, leaving))
-            back = [s for s, low, high in saved if (low and nets[s] < 0) or (high and nets[s] > 0)]
-            if back:
-                which = 'lower' if dict((s, low) for s, low, _ in saved)[back[0]] else 'upper'
-                raise SimulationError(
-                    f'{self._name(back[0])}: local sharing has no rates that hold just after the moment: '
-                    f'held at its {which} bound, its sharing moves it off, and free, back past it; the '
-                    'rates switch back and forth at its bound'
-                )
+        stores = [s for s, _ in self._nets(part, found)]
+        if not stores:
+            return found
+        index = np.array(stores)
+        solved = {'values': found, 'flags': (self.lower[index].copy(), self.upper[index].copy())}
+
+        def nets(low, high, watched):
+            flags = solved['flags']
+            if not (np.array_equal(low, flags[0]) and np.array_equal(high, flags[1])):
+                self.lower[index], self.upper[index] = low, high
+                solved['values'], solved['flags'] = self.solve(part), (low.copy(), high.copy())
+            found = dict(self._nets(part, solved['values'], [s for s, w in zip(stores, watched) if w]))
+            return np.array([found.get(s, 0.0) for s in stores])
+
+        departure.settle(self.lower[index], self.upper[index], nets, lambda i: self._name(stores[i]))
+        return solved['values']
 
     def _nets(self, part, values, stores=None):
         """(store, net rate) of each store of a part that its bound couples, held at one bound only
@@ -1229,12 +1226,19 @@ class Instant:
             tiers.setdefault(place, []).append((a, wanted))
 
         def measure(raw, refined):
+            # The general solver holds each row and claim only to FEASIBLE of its size, so a rate
+            # that it gives is known to that part of itself at best, whatever its refinement moved:
+            # a net rate at a store within the sum of these is no departure (`face_rate`).
             for k, flow in enumerate(part):
                 for c in mine[flow]:
                     self.rate_errors.pop(c, None)
                     if refined[k] in (low[k], high[k], target[k]):
                         continue
-                    uncertainty = max(abs(refined[k] - raw[k]), math.ulp(float(refined[k])))
+                    uncertainty = max(
+                        abs(refined[k] - raw[k]),
+                        math.ulp(float(refined[k])),
+                        FEASIBLE * max(abs(float(refined[k])), abs(float(target[k]))),
+                    )
                     self.rate_errors[c] = uncertainty * (request[c] if net.roles[c] == LEG else 1.0)
 
         try:

@@ -930,20 +930,23 @@ class Sparse(MovingTransfers, Way):
         self.measured = instant if instant.rate_errors else None
         return values, self.net.carried(values, asked)
 
-    def field(self, t, y, *, allocation=False):
+    def field(self, t, y, *, allocation=False, watched=None):
         carried = self.values(t, y)[1]
         self.last_carried = carried
-        return self._net(carried, allocation=allocation)
+        return self._net(carried, allocation=allocation, watched=watched)
 
-    def _net(self, carried, *, allocation=False):
+    def _net(self, carried, *, allocation=False, watched=None):
+        """The net rate into each store. The departure comparison applies to the held stores, or to
+        `watched` where given (`departure.settle` also compares the stores that it just released)."""
         change = self.incidence @ carried
         held = self.lower_flags | self.upper_flags
-        if held.any():
+        compared = held if watched is None else watched
+        gross = self.traffic @ np.abs(carried) if (compared.any() or held.any()) else None
+        if compared.any():
             # On a held face, proportional shares can sum a last bit above the inflow.
             # Use the same flow-balance roundoff as Lines; an interior level keeps its headroom.
-            gross = self.traffic @ np.abs(carried)
             if self.measured is not None:
-                candidates = np.flatnonzero(held & (gross > 0) & (np.abs(change) <= 1e-7 * gross))
+                candidates = np.flatnonzero(compared & (gross > 0) & (np.abs(change) <= 1e-7 * gross))
                 for i in candidates.tolist():
                     change[i] = self.measured.face_rate(
                         i,
@@ -955,15 +958,13 @@ class Sparse(MovingTransfers, Way):
             change = departure.rates(
                 change,
                 gross,
-                held,
+                compared,
                 lambda i: (carried[self.net.ends[IN].of(i)], carried[self.net.ends[OUT].of(i)]),
             )
-            if not allocation:
-                one_face = self.lower_flags ^ self.upper_flags
-                for row in np.flatnonzero(
-                    (change == 0) & (gross > 0) & self.through_stores & one_face
-                ).tolist():
-                    change[row] = self.run.stock_state.physical_face_net(self, row, carried)
+        if held.any() and not allocation:
+            one_face = self.lower_flags ^ self.upper_flags
+            for row in np.flatnonzero((change == 0) & (gross > 0) & self.through_stores & one_face).tolist():
+                change[row] = self.run.stock_state.physical_face_net(self, row, carried)
         return change
 
     def _held(self, t, y):
@@ -1243,21 +1244,23 @@ class Sparse(MovingTransfers, Way):
     # ---- the segments -----------------------------------------------------------------------------
 
     def _flags(self):
-        """The flags of a new segment: a store on a bound is held there while its sharing keeps it."""
+        """The flags of a new segment: a store on a bound is held there while its sharing keeps it,
+        by the rule of every method (`departure.settle`): where its sharing with it free moves it back
+        past the bound that it left, no rates hold just after the moment and the run stops by name."""
         y = self.y
         at_lower, at_upper = self.faces.flags(y)
         self.held_levels = y
-        self.lower_flags, self.upper_flags = at_lower, at_upper
-        for _ in range(len(y) + 1):
-            change = self.field(self.t, y, allocation=True)
-            leaving = (self.lower_flags & (change > 0)) | (self.upper_flags & (change < 0))
-            if not leaving.any():
-                if self.measured is not None:
-                    for i, data in self.measured.uncertain.items():
-                        departure.record_tie(self.recorder, self.t, self.stores[i], *data)
-                break
-            self.lower_flags &= ~leaving
-            self.upper_flags &= ~leaving
+
+        def nets(low, high, watched):
+            self.lower_flags, self.upper_flags = low, high
+            return self.field(self.t, y, allocation=True, watched=watched)
+
+        self.lower_flags, self.upper_flags = departure.settle(
+            at_lower, at_upper, nets, lambda i: self.stores[i]
+        )
+        if self.measured is not None:
+            for i, data in self.measured.uncertain.items():
+                departure.record_tie(self.recorder, self.t, self.stores[i], *data)
 
         self.armed_faces = self.faces.armed(
             self.lower_flags, self.upper_flags, releases=(self.held_levels, self.atol)

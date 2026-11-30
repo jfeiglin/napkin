@@ -1027,30 +1027,33 @@ class DeclaredWay(Way):
                 self._trace_answer(t, solved=False)
                 return answer, low & ~leaving, high & ~leaving
         x = self._solved(t, problem, arrays)
-        flows, results = self._values(arrays, x)
-        for _ in range(len(self.stores)):
-            leaving = self._moved(flows, low ^ high, low, inward=True)
-            if not leaving.any():
-                break
-            again = self._formed(t, low & ~leaving, high & ~leaving)
-            found = self._solved(t, again[0], again[1])
-            moved = self._values(again[1], found)
-            back = self._moved(moved[0], leaving, low, inward=False)
-            if back.any():
-                raise SimulationError(self._no_answer(int(np.flatnonzero(back)[0]), bool(low[back][0])))
-            low, high = low & ~leaving, high & ~leaving
-            signature, x, (flows, results) = again[2], found, moved
+        # The release rule of every method (`departure.settle`), with the problem formed and solved
+        # again whenever the flags change. A store on both of its bounds stays there.
+        pinned = low & high
+        solved = {'flags': (low.copy(), high.copy()), 'answer': (signature, x, self._values(arrays, x))}
+
+        def nets(one_low, one_high, watched):
+            full_low, full_high = one_low | pinned, one_high | pinned
+            flags = solved['flags']
+            if not (np.array_equal(full_low, flags[0]) and np.array_equal(full_high, flags[1])):
+                again = self._formed(t, full_low, full_high)
+                found = self._solved(t, again[0], again[1])
+                solved['flags'] = (full_low.copy(), full_high.copy())
+                solved['answer'] = (again[2], found, self._values(again[1], found))
+            return self._face_rates(solved['answer'][2][0], watched, publish=True)
+
+        one_low, one_high = departure.settle(
+            low & ~pinned, high & ~pinned, nets, lambda i: self.stores[i], *self._who()
+        )
+        low, high = one_low | pinned, one_high | pinned
+        signature, x, (flows, results) = solved['answer']
         ways.last[sid] = (signature, x)
         self._trace_answer(t, solved=True)
         return (flows, results), low, high
 
-    def _no_answer(self, s, lower):
-        """What a store says that no answer of the solver holds just after the moment at its bound."""
-        return (
-            f'{self.stores[s]}: the solver {self.declared.id} has no answer that holds just after the '
-            f'moment: held at its {"lower" if lower else "upper"} bound, its answer moves it off, and '
-            'free, back past it; the rates switch back and forth at its bound'
-        )
+    def _who(self):
+        """The words of this solver in the failure of `departure.settle`."""
+        return f'the solver {self.declared.id} has no answer that holds', 'its answer'
 
     def _moved(self, flows, stores, low, inward):
         """The flags of the stores of `stores` (each on its lower bound where `low` holds, else on its
@@ -1777,27 +1780,21 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         for name in departing:
             self.low[self.place[name]] = self.high[self.place[name]] = False
         self._select(t, contacts)
-        released = was_low = None
-        for _ in range(len(self.stores) + 1):
+        answered = {}
+
+        def nets(low, high, watched):
+            self.low, self.high = low, high
             self.trial = self._held(self.y)
             try:
-                flows, results = self.answer(t, self.low, self.high)
-                held = self.low | self.high
-                rate = self._face_rates(flows, held if released is None else held | released, publish=True)
+                answered['answer'] = self.answer(t, low, high)
+                return self._face_rates(answered['answer'][0], watched, publish=True)
             finally:
                 self.trial = None
-            if released is not None:
-                # A store released here that the answer free moves back past its bound: no answer
-                # holds just after t.
-                back = released & ((was_low & (rate < 0)) | (~was_low & (rate > 0)))
-                if back.any():
-                    s = int(np.flatnonzero(back)[0])
-                    raise SimulationError(self._no_answer(s, bool(was_low[s])))
-            leaving = (self.low & (rate > 0)) | (self.high & (rate < 0))
-            if not leaving.any():
-                break
-            released, was_low = leaving, self.low.copy()
-            self.low, self.high = self.low & ~leaving, self.high & ~leaving
+
+        self.low, self.high = departure.settle(
+            self.low, self.high, nets, lambda i: self.stores[i], *self._who()
+        )
+        flows, results = answered['answer']
         self._trace_answer(t, solved=True)
         changed = self._publish(t, flows, results)
         if self.held_problem:

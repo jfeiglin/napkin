@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .. import departure
 from ..errors import SimulationError
 
 
@@ -42,14 +43,19 @@ def check_bounds(system, state, *, at=None, targets=None, solution=None):
 
 
 def refresh_bounds(system, run, field):
-    """The bounds the state rests on after a moment; an inward rate releases its bound at once."""
+    """The bounds the state rests on after a moment, by the rule of every method (`departure.settle`):
+    a rate that moves a state off its bound releases it, and where the rates with it free move it
+    back past that bound, no rates hold just after the moment and the run stops by name."""
     s = system
     run.active_bounds.clear()
     low, high = s.faces.flags(run.y)
-    run.active_bounds.update((i, 'min') for i in np.flatnonzero(low).tolist())
-    run.active_bounds.update((i, 'max') for i in np.flatnonzero(high).tolist())
-    if run.active_bounds:
-        derivative = field.rates(run.time, run.y, allocation=True)
-        for i, bound in list(run.active_bounds):
-            if (bound == 'min' and derivative[i] > 0) or (bound == 'max' and derivative[i] < 0):
-                run.active_bounds.remove((i, bound))
+    if not (low | high).any():
+        return
+
+    def nets(lower, upper, watched):
+        run.active_bounds.clear()
+        run.active_bounds.update((i, 'min') for i in np.flatnonzero(lower).tolist())
+        run.active_bounds.update((i, 'max') for i in np.flatnonzero(upper).tolist())
+        return field.rates(run.time, run.y, allocation=True, watched=watched)
+
+    departure.settle(low, high, nets, lambda i: s.state_ids[i])
