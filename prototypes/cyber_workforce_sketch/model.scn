@@ -1,6 +1,6 @@
 scenario "CNE and CNA workforce and pipeline accounts — illustrative sketch"
     summary "How do task productivity, retained practice and finite hours change aggregate work and queues?"
-    horizon 25 years
+    horizon 5 years
     resolution 90 days
     scope "Two national mission accounts. All workload, effort, capacity and timing assumptions are illustrative."
 
@@ -496,12 +496,12 @@ cne_collection_active:
     # This is assets >= 0 written as two linear comparisons that the
     # engine can check continuously, including during a closed source's setup.
     assert this.activated_assets >= this.reserved_closures + this.lost_to_burn or this.latest_closed_end >= this.reserved_closures + this.lost_to_burn @accounting
-    # Measure source weights relative to the best remaining value so the ratios
-    # stay usable even when every absolute expected value rounds to zero.
-    best_log_novelty = formula(this.cohort.occurrences.by(live_rank).at(1).log_novelty if any(this.cohort.occurrences.live) else 0)
     lowest_log_novelty = formula(this.cohort.occurrences.by(weakest_rank).at(0).log_novelty if any(this.cohort.occurrences.live) else 0)
-    portfolio_weight = formula(sum(this.cohort.occurrences.source_weight))
-    portfolio_novelty = formula(sum(this.cohort.occurrences.weighted_novelty) / this.portfolio_weight if this.portfolio_weight > 0 asset else 0)
+    # Every live asset receives the same collection hours, so each source
+    # supplies material in proportion to its live size, whatever its novelty.
+    live_mass = formula(sum(this.cohort.occurrences.live_size))
+    # The expected novelty of the next unit collected from the live sources.
+    portfolio_novelty = formula(sum(this.cohort.occurrences.weighted_novelty) / this.live_mass if this.live_mass > 0 asset else 0)
     cohort = event(first_asset: asset, end_asset: asset, starts_after: operation, opening: bool): @accounting
         started_working: h = t
         unused_time: h = 0 h
@@ -526,11 +526,10 @@ cne_collection_active:
         live_rank = formula(1 / (1 - log_novelty) if live else 0)
         weakest_rank = formula(-live_rank if live else -2)
         better_size = formula(live_size if log_novelty > this.lowest_log_novelty else 0 asset)
-        source_weight = formula(live_size * exp(min(0, log_novelty - this.best_log_novelty)) if live_size > 0 asset else 0 asset)
-        weighted_novelty = formula(source_weight * next_novelty)
-        # A source owns the interval starting at the sum of all earlier weights.
+        weighted_novelty = formula(live_size * next_novelty)
+        # A source owns the interval starting at the sum of all earlier live sizes.
         # The negative key keeps empty intervals out of a draw, including at zero.
-        weight_start = formula(sum(this.cohort.occurrences.where(first_asset < first_asset).source_weight) if source_weight > 0 asset else -1 asset)
+        mass_start = formula(sum(this.cohort.occurrences.where(first_asset < first_asset).live_size) if live_size > 0 asset else -1 asset)
         # Advance the start clock only while this source has no active fraction.
         flow wait_for_setup: SOURCE -> unused_time
             request = formula(1 if not opening and this.setup_completed <= starts_after else 0)
@@ -797,7 +796,7 @@ cne_value:
         source_started: h = 0 h
         source_position: asset = 0 asset
         source_quantile: ratio = 0
-        total_weight: asset = 0 asset
+        total_mass: asset = 0 asset
         prior_source_material: material = 0 material
         opening_share: ratio = 0
         novelty: ratio = 1
@@ -807,8 +806,8 @@ cne_value:
             if unit_id > this.opening_units:
                 collected_at = t
                 source_quantile = uniform(0, 1).draw()
-                total_weight = cne_collection_active.portfolio_weight
-                source_position = cne_collection_active.cohort.occurrences.by(weight_start).at(source_quantile * total_weight).first_asset
+                total_mass = cne_collection_active.live_mass
+                source_position = cne_collection_active.cohort.occurrences.by(mass_start).at(source_quantile * total_mass).first_asset
                 source_started = cne_collection_active.cohort.occurrences.by(first_asset).at(source_position).source_started
                 opening_share = clip(this.opening_units - (unit_id - 1), 0, 1)
                 prior_source_material = cne_collection_active.cohort.occurrences.by(first_asset).at(source_position).material_collected
@@ -971,13 +970,11 @@ accounts:
     asset_output: ratio = 0 @accounting
     initial_source_price = formula(exp(-ln(2) * (cne_material_waiting.opening_material / cne_value.novelty_half_amount) / (cne_collection_active.opening_assets / (1 asset))) if cne_collection_active.opening_assets > 0 asset else 0)
     prior_source_price: ratio = this.initial_source_price @accounting
-    prior_source_weight: ratio = this.initial_source_price * cne_collection_active.opening_assets / (1 asset) @accounting
     prior_tail_price: ratio = 1 @accounting
     prior_sealed: number = 0 @accounting
     prior_sealed_points: ratio = 0 @accounting
     prior_processed: ratio = 0 @accounting
     opening_source_price: ratio = 0 @accounting
-    opening_source_weight: ratio = 0 @accounting
     opening_tail_price: ratio = 1 @accounting
     opening_sealed: number = 0 @accounting
     opening_sealed_points: ratio = 0 @accounting
@@ -986,7 +983,6 @@ accounts:
     material_earlier_quarter_assets: ratio = 0 @accounting
     material_earlier_asset_output: ratio = 0 @accounting
     material_earlier_opening_source_price: ratio = 0 @accounting
-    material_earlier_opening_source_weight: ratio = 0 @accounting
     material_earlier_opening_tail_price: ratio = 0 @accounting
     material_earlier_opening_sealed: number = 0 @accounting
     material_earlier_opening_sealed_points: ratio = 0 @accounting
@@ -997,7 +993,6 @@ accounts:
     material_start_quarter_material = formula(this.material_earlier_quarter_material if this.include_earlier > 0 else this.quarter_material)
     material_start_quarter_assets = formula(this.material_earlier_quarter_assets if this.include_earlier > 0 else this.quarter_assets)
     material_start_opening_source_price = formula(this.material_earlier_opening_source_price if this.include_earlier > 0 else this.opening_source_price)
-    material_start_opening_source_weight = formula(this.material_earlier_opening_source_weight if this.include_earlier > 0 else this.opening_source_weight)
     material_start_opening_tail_price = formula(this.material_earlier_opening_tail_price if this.include_earlier > 0 else this.opening_tail_price)
     material_start_opening_sealed = formula(this.material_earlier_opening_sealed if this.include_earlier > 0 else this.opening_sealed)
     material_start_opening_sealed_points = formula(this.material_earlier_opening_sealed_points if this.include_earlier > 0 else this.opening_sealed_points)
@@ -1021,8 +1016,6 @@ accounts:
     material_last_supply = formula(this.asset_output)
     material_first_incumbent = formula(this.material_first_supply * this.material_start_quarter_assets)
     material_last_incumbent = formula(this.material_last_supply * this.material_start_quarter_assets * this.material_retention)
-    material_first_weight = formula(this.material_first_supply * this.material_start_opening_source_weight)
-    material_last_weight = formula(this.material_last_supply * this.material_start_opening_source_weight * this.material_retention)
     material_first_new = formula(this.material_first_supply * this.material_assets_per_setup / 2)
     material_last_new = formula(this.material_last_supply * this.material_assets_per_setup / 2)
     material_carry_new = formula(this.material_last_supply * this.material_assets_per_setup * this.material_retention)
@@ -1076,8 +1069,6 @@ accounts:
             m_price = this.material_start_opening_source_price
             m_old1 = this.material_first_incumbent
             m_old2 = this.material_last_incumbent
-            m_weight1 = this.material_first_weight
-            m_weight2 = this.material_last_weight
             m_new1 = this.material_first_new
             m_new2 = this.material_last_new
             m_carry_new = this.material_carry_new
@@ -1207,9 +1198,11 @@ accounts:
             # the window. Each unit keeps the price of the period when it was collected.
             m_process_1 + m_process_2 == m_collect_1 + m_collect_2
             m_fresh_1 <= m_funded1 * m_new1 * setups_1
-            m_fresh_1 <= m_collect_1 - m_funded1 * m_weight1
+            # Incumbent sources keep their funded share of collection. Only
+            # collection beyond that share comes from new sources.
+            m_fresh_1 <= m_collect_1 - m_funded1 * m_old1
             m_fresh_2 <= m_funded2 * (m_carry_new * setups_1 + m_new2 * setups_2)
-            m_fresh_2 <= m_collect_2 - m_funded2 * m_weight2
+            m_fresh_2 <= m_collect_2 - m_funded2 * m_old2
             inventory_points == m_backlog_points + m_price * (m_process_1 + m_process_2) + (1 - m_price) * (m_fresh_1 + m_fresh_2)
         objective:
             maximize(inventory_points + relative_value * (assessed_1 + assessed_2))
@@ -1224,7 +1217,6 @@ accounts:
             this.material_earlier_quarter_assets = this.quarter_assets
             this.material_earlier_asset_output = this.asset_output
             this.material_earlier_opening_source_price = this.opening_source_price
-            this.material_earlier_opening_source_weight = this.opening_source_weight
             this.material_earlier_opening_tail_price = this.opening_tail_price
             this.material_earlier_opening_sealed = this.opening_sealed
             this.material_earlier_opening_sealed_points = this.opening_sealed_points
@@ -1243,7 +1235,6 @@ accounts:
             this.opening_sealed_points = this.prior_sealed_points
             this.opening_processed = this.prior_processed
             this.opening_source_price = this.prior_source_price
-            this.opening_source_weight = this.prior_source_weight
             this.opening_tail_price = this.prior_tail_price
             this.prior_sealed = cne_value.received_units
             this.prior_sealed_points = cne_value.received_expected / (1 value_point)
@@ -1256,7 +1247,6 @@ accounts:
         after 0 h:
             this.prior_assets = cne_collection_active.assets
             this.prior_source_price = cne_collection_active.portfolio_novelty
-            this.prior_source_weight = cne_collection_active.portfolio_weight * exp(cne_collection_active.best_log_novelty) / (1 asset)
 
     quarterly_review = event(): @accounting
         when t >= sketch.review_interval:
