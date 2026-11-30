@@ -35,9 +35,10 @@ The recorder takes the pieces of the stores and of what the network gives of eac
 rate, a route's signed rate, a served fraction) that the record keeps: one piece of each for each
 Radau step, from what the step computed (`record.collocated`). A store's piece is the step's dense
 cubic. A flow's is the cubic through what the network gave at the step's start and at its three
-collocation nodes (`transfers.CollocationRates`), whose integral over the step is the step's books.
-The record evaluates no rate again, so a rate that fails only between the nodes is not seen, as the
-books do not see it. A set with no stores has no solver: it fits what the network gives on each
+collocation nodes (`transfers.CollocationRates`): over the whole step it moves what the step's books
+hold. Where the flow jumped at the start (a flow that begins to ask), its piece is the quadratic
+through the nodes, which the step integrated. The record evaluates no rate again, so a rate that
+fails only between the nodes is not seen, as the books do not see it. A set with no stores has no solver: it fits what the network gives on each
 accepted interval by reading it there (`record.fitted`). Sets built at a horizon that is a moment of a run that goes
 on too take their values there, with the flags that a new segment would find (`finish`): a read at
 the horizon of a run that ends there is the read of a run that goes on, whose first step of the sets
@@ -1287,7 +1288,8 @@ class Sparse(MovingTransfers, Way):
         """Build the incoming history on its original smooth interval using this installation. A
         solver's step gives one piece of each value from what it computed (`record.collocated`): a
         store's dense cubic, through its start and its nodes, and a flow's cubic through what the
-        network gave there (`transfers.CollocationRates`). A set with no stores reads what the
+        network gave there (`transfers.CollocationRates`), or where the flow jumped at the start, the
+        quadratic through the nodes that the step integrated. A set with no stores reads what the
         network gives on the interval (`record.fitted`)."""
         samples = getattr(solution, 'samples', None)
         if self.constant_requests:
@@ -1316,7 +1318,7 @@ class Sparse(MovingTransfers, Way):
             )
             if samples is not None:
                 rows = np.array([primary[self.kept_flows] for _, primary in samples])
-                columns = collocated(solution.t_old, solution.h, rows, tolerance)
+                columns = collocated(solution.t_old, solution.h, rows, tolerance, jumps=True)
                 for k, pieces in zip(self.kept_flows, columns, strict=True):
                     yield self.recorded[k], pieces
                 return

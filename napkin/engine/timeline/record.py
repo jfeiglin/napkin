@@ -298,23 +298,42 @@ def _piece(a, length, first, series, allowed, constant):
     return (a, first, Curve(length, tuple(float(c) for c in series)))
 
 
-# The samples of one solver step on [-1, 1]: its start and Radau's three collocation nodes. A store's
-# dense output is a cubic in the step, which these give again exactly; a rate's cubic is the one
-# through the rates that the solver evaluated there (`transfers.CollocationRates`).
-_STEP = np.linalg.inv(chebyshev.chebvander(np.concatenate(([-1.0], 2.0 * C - 1.0)), 3))
+# The points of one solver step on [-1, 1] at which it computed its values: its start and Radau's
+# three collocation nodes. A store's dense output is the cubic through all four. The quadratic through
+# the nodes is the rate that the step integrated (`transfers.CollocationRates`): the store's dense
+# derivative, and the step's books on every prefix (`transfers.radau_amount`).
+_COLLOCATION = 2.0 * C - 1.0
+_THROUGH = {
+    3: np.linalg.inv(chebyshev.chebvander(_COLLOCATION, 2)),
+    4: np.linalg.inv(chebyshev.chebvander(np.concatenate(([-1.0], _COLLOCATION)), 3)),
+}
 
 
-def collocated(start, length, rows, tolerance):
-    """The piece of each of k values over one solver step from `start`, of `length` hours: `rows` (4
-    by k) holds each value at the step's start and at its three nodes, and each piece is the cubic
-    through those four, by the rules of `_piece`. The method's step made these numbers, so the record
-    reads no rate again. A cubic in a step evaluated at its own nodes integrates over the whole step
-    to what the three-node rule gives, which is what the books of the step hold."""
+def collocated(start, length, rows, tolerance, jumps=False):
+    """The piece of each of k values over one solver step from `start`, of `length` hours, from what
+    the step computed: `rows` (4 by k) holds each value at the step's start and at its three nodes.
+    Each piece is the cubic through the four, by the rules of `_piece`: a store's dense output
+    exactly, and over the whole step a rate's books. The record reads no value again.
+
+    With `jumps` (rates), a value whose start is further from the quadratic through its nodes than
+    the nodes are from one another (and than its tolerance) jumped at the start, as a flow does that
+    begins to ask there: its piece is that quadratic, which the step integrated, and it opens where
+    the quadratic starts."""
     rows = np.asarray(rows, dtype=float)
-    coefficients = _product(_STEP, rows)
-    first = rows[0]
+    coefficients = _product(_THROUGH[4], rows)
+    first = rows[0].copy()
     allowed = np.maximum(np.asarray(tolerance, dtype=float), RELATIVE * np.max(np.abs(rows), axis=0))
-    constant = np.all(rows == first, axis=0)
+    constant = np.all(rows == rows[0], axis=0)
+    if jumps:
+        nodes = rows[1:]
+        quadratic = _product(_THROUGH[3], nodes)
+        opening = chebyshev.chebval(-1.0, quadratic)
+        jumped = np.abs(rows[0] - opening) > np.maximum(allowed, np.ptp(nodes, axis=0))
+        if jumped.any():
+            level = np.all(nodes == nodes[0], axis=0)
+            coefficients[:, jumped] = np.vstack([quadratic, np.zeros(quadratic.shape[1])])[:, jumped]
+            first[jumped] = np.where(level, nodes[0], opening)[jumped]
+            constant[jumped] = level[jumped]
     return [
         [_piece(start, length, float(first[j]), coefficients[:, j], allowed[j], constant[j])]
         for j in range(rows.shape[1])

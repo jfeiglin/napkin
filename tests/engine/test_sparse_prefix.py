@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+import numpy as np
 import pytest
 from numpy.polynomial import chebyshev
 from scipy.integrate._ivp.radau import C
@@ -9,6 +10,7 @@ from scipy.integrate._ivp.radau import C
 from napkin.engine.continuous.transfers import radau_amount
 from napkin.engine.errors import SimulationError
 from napkin.engine.timeline import Plan, Run, plan
+from napkin.engine.timeline.record import collocated
 from napkin.engine.timeline.sparse import Sparse
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, dumps, loads
@@ -173,19 +175,31 @@ def test_a_step_is_recorded_from_what_it_computed_without_reading_a_rate_again(m
     assert way.recorded_through is None
     way.record_through(end)
     assert way.recorded_through == way.t == end * 0.75
-    for k, name in enumerate(way.recorded):
-        ((t, value, curve),) = run.recorder.pieces[name]
-        assert t == 0 and value == opening[k]
-        for node, sample in zip(C, solution.samples[1:], strict=True):
-            assert value + curve.increase(node * solution.h) == pytest.approx(sample[1][k], rel=1e-13)
     books = radau_amount(solution, solution.t, None)
     for k, name in enumerate(way.recorded):
-        ((_, value, curve),) = run.recorder.pieces[name]
-        series = chebyshev.chebint(curve.coefficients) * curve.length / 2
-        moved = value * solution.h + (
-            chebyshev.chebval(1.0, series) - chebyshev.chebval(-1.0, series) - curve._start * solution.h
-        )
+        ((t, value, curve),) = run.recorder.pieces[name]
+        assert t == 0 and value == opening[k] and curve.length == solution.h
+        for node, sample in zip(C, solution.samples[1:], strict=True):
+            assert value + curve.increase(node * solution.h) == pytest.approx(sample[1][k], rel=1e-13)
+        integral = chebyshev.chebint(curve.coefficients)
+        rise = (chebyshev.chebval(1.0, integral) - chebyshev.chebval(-1.0, integral)) * curve.length / 2
+        moved = value * solution.h + rise - curve._start * solution.h
         assert moved == pytest.approx(books[k], rel=1e-13)  # a plain network: one connection a flow
+
+
+def test_a_rate_that_jumps_at_the_start_of_a_step_follows_what_the_step_integrated():
+    """A flow that begins to ask at a step's start has no served fraction there (0) and all of it
+    just after: its piece is the quadratic through the nodes, which opens at what holds just after.
+    A rate that moves smoothly opens at its start and passes through its nodes."""
+    nodes = 2 * C - 1
+    smooth = 1 + 0.3 * np.concatenate(([-1.0], nodes)) ** 3
+    rows = np.array([[0.0, 1.0, 1.0, 1.0], smooth]).T
+    (jumped,), (curved,) = collocated(5.0, 2.0, rows, [1e-10, 1e-10], jumps=True)
+    assert jumped == (5.0, 1.0, 0.0)
+    t, value, curve = curved
+    assert (t, value) == (5.0, smooth[0])
+    for x, expected in zip(nodes, smooth[1:], strict=True):
+        assert value + curve.increase((x + 1) * 1.0) == pytest.approx(expected, rel=1e-14)
 
 
 def _prepared_way(model, config=None):

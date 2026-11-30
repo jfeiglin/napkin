@@ -796,11 +796,15 @@ draw a history.
 
 - **One piece of each value for each step of the sparse integrator** (`record.collocated`). A
   stock's piece is the step's dense cubic. A flow's piece is the cubic through what local sharing
-  gave at the step's start and at its three collocation nodes. Over the whole step, that cubic
-  moves exactly what the step's books hold, because the three-node rule is exact to degree four.
-- **The history of a flow has the precision of the integration,** not a separate fit to 1e-10. Near
-  a kink of local sharing inside a step, the cubic can overshoot by the step's interpolation error,
-  for example a rate slightly below zero.
+  gave at the step's start and at its three collocation nodes; over the whole step it moves exactly
+  what the step's books hold, because the three-node rule is exact to degree four. A flow whose
+  start is further from the quadratic through its nodes than the nodes are from one another jumped
+  at the start, as a flow does that begins to ask there: its piece is that quadratic, the rate that
+  the step integrated, and it opens at what holds just after.
+- **The history of a flow has the precision of the integration,** not a separate fit to 1e-10.
+  Between the nodes a piece can miss a rate by the step's interpolation error: near a kink of local
+  sharing inside a step, a rate slightly below zero, or a small rate off by a few percent of
+  itself, while the amount that it moves stays within the books' tolerance.
 - **A rate that fails only between the nodes is not seen.** The books never read it there either.
   The fit of the record used to sample there and stop the run, by the chance of where its samples
   fell. A set with no stores has no solver, so it still reads what the network gives on the
@@ -809,3 +813,4 @@ draw a history.
 The trace of a run is unchanged: each decision, each time and each near-tie is the same as before
 this change. Only the histories of the sparse integrator's values change, within the tolerances of
 the integration.
+

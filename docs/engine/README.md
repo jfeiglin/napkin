@@ -257,9 +257,10 @@ A run gives one record (`napkin/program/record.py`). It holds:
   value from what the step computed, and the recorder reads no rate again
   (`record.collocated`). A stock's piece is the step's dense cubic. A flow's piece is the cubic
   through what local sharing gave at the step's start and at its three collocation nodes. Over the
-  whole step, that cubic moves what the step's books hold. A flow's history therefore has the
-  precision of the integration, and a rate that fails only between the nodes is not seen, as the
-  books do not see it. Any other method fits a value over the accepted part of its step by reading
+  whole step, it moves what the step's books hold. A flow that jumped at the start, as one does that
+  begins to ask there, has the quadratic through the nodes, which the step integrated: it opens at
+  what holds just after. A flow's history therefore has the precision of the integration, not of a
+  separate fit. A rate that fails only between the nodes is not seen, as the books do not see it. Any other method fits a value over the accepted part of its step by reading
   it there. If the step continues through a moment, the recorder can extend that fit. Each piece
   start that the moment observed keeps its time. A stock that held its value over an observed
   interval stays held there. A stock that moved stays moving there. If a longer fit changes any of

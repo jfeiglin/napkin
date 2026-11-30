@@ -269,9 +269,10 @@ class CollocationRates:
     `read_rates` gives a sample at each evaluation, and `legs` the physical rates of a sample (the
     sample itself by default). A method that records what it computed passes `start`, its sample at
     the solver's first state (`Radau.__init__` evaluates there before any step): each step then has
-    `samples`, its sample at its start and at its three nodes. A step's start is the end node of the
-    step before, the same state (SciPy evaluates its rates at the accepted state, `f_new`), never the
-    sample that a rejected step's error estimate left at that time."""
+    `samples`, its sample at its start and at its three nodes (`record.collocated`), and
+    `start_rates`. A step's start is the end node of the step before, the same state (SciPy evaluates
+    its rates at the accepted state, `f_new`), never the sample that a rejected step's error
+    estimate left at that time."""
 
     def __init__(self, solver, read_rates, start=None, legs=None):
         self.samples = {}
