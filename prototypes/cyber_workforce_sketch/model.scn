@@ -378,8 +378,8 @@ cne_collection_active:
     forming_end: asset = this.opening_assets + this.assets_per_setup * (1 operation) @accounting
     forming_burned_start: capability = 0 capability @accounting
     forming_closed: bool = false @accounting
-    forming_born = formula(max(0 asset, min(this.forming_end, this.activated_assets) - this.forming_first))
-    forming_live = formula(this.forming_born * exp(-this.burn_loss_fraction * max(0 capability, this.capability.burned - this.forming_burned_start)) if not this.forming_closed else 0 asset)
+    forming_born = formula(max(0 asset, this.activated_assets - this.forming_first))
+    forming_live = formula(this.forming_born * exp(-this.burn_loss_fraction * (this.capability.burned - this.forming_burned_start)) if not this.forming_closed else 0 asset)
     # Every live asset receives the same collection hours, so each source
     # supplies material in proportion to its live size, whatever its novelty.
     assets = formula(this.live_scale * exp(-this.burn_loss_fraction * this.capability.burned) + this.forming_live) @accounting
@@ -394,7 +394,7 @@ cne_collection_active:
     yield_per_hour = formula(this.baseline_yield * this.role.multiplier)
     # The role can use its people's hours only up to what the live sources absorb.
     usable_hours = formula(min(this.role.max_hours, this.assets * this.hours_per_asset)) @accounting
-    hours_per_live_asset = formula(min(this.hours_per_asset, this.role.max_hours / max(this.assets, 1e-12 asset)) if this.assets > 0 asset else 0 labor_h/asset/year) @accounting
+    hours_per_live_asset = formula(min(this.hours_per_asset, this.role.max_hours / (this.assets + 1e-12 asset))) @accounting
     full_output = formula(this.usable_hours * this.yield_per_hour)
     cohort = event(first_asset: asset, end_asset: asset, starts_after: operation, opening: bool): @accounting
         # Opening inventory has already used the opening sources in proportion to their sizes.
@@ -407,8 +407,8 @@ cne_collection_active:
         log_novelty = formula(-ln(2) * material_collected / cne_value.novelty_half_amount)
         next_novelty = formula(exp(log_novelty))
         # Burned collection capabilities shrink every live source proportionally.
-        survival = formula(exp(-this.burn_loss_fraction * max(0 capability, this.capability.burned - burned_at_start)))
-        born_size = formula(max(0 asset, min(end_asset, this.activated_assets) - first_asset))
+        survival = formula(exp(-this.burn_loss_fraction * (this.capability.burned - burned_at_start)))
+        born_size = formula(end_asset - first_asset if opening or formed else max(0 asset, this.activated_assets - first_asset))
         live_size = formula(born_size * survival if not closed else 0 asset)
         burned_size = formula(born_size - live_size if not closed else burned_at_close)
         retired_size = formula(max(0 asset, born_size - burned_at_close) if closed else 0 asset)
@@ -421,16 +421,25 @@ cne_collection_active:
         weighted_novelty = formula(live_size * next_novelty)
         cohort_hours = formula(live_size * this.hours_per_live_asset)
         cohort_output = formula(cohort_hours * this.yield_per_hour)
+        cohort_units_rate = formula(cohort_output / (1 material))
+        cohort_exceptional_chance = formula(0.5 * (1 - erf((ln(cne_value.exceptional_value / (1 value_point)) - cne_value.log_median - log_novelty) / (sqrt(2) * cne_value.log_sigma))))
         # Deplete each live source continuously at the portfolio rate per asset,
         # scaled by the formed share while setup is still completing.
-        cohort_depletion = formula(this.hours_per_live_asset * this.yield_per_hour * born_size * (1 asset / (end_asset - first_asset)) if live and end_asset > first_asset else 0 material/year)
-        # Hours, collected material, capability burns, practice and source
-        # depletion move together at one served fraction.
+        cohort_depletion = formula(this.hours_per_live_asset * this.yield_per_hour * born_size * (1 asset / (end_asset - first_asset)) if not closed and end_asset > first_asset else 0 material/year)
+        # Hours, collected material, sealed expected value/variance/exceptional
+        # counts, capability burns, practice and source depletion move together
+        # at one served fraction.
         flow collect:
             flow labor: SOURCE -> this.role.hours_spent
                 request = formula(cohort_hours)
             flow completed: SOURCE -> cne_material_waiting.material_waiting
                 request = formula(cohort_output)
+            flow expected_value: SOURCE -> cne_value.waiting_expected
+                request = formula(cohort_units_rate * next_novelty * cne_value.mean_per_fresh_unit)
+            flow value_variance: SOURCE -> cne_value.waiting_variance
+                request = formula(cohort_units_rate * (next_novelty ** 2) * cne_value.variance_per_fresh_unit)
+            flow exceptional: SOURCE -> cne_value.waiting_exceptional
+                request = formula(cohort_units_rate * cohort_exceptional_chance)
             flow burn: this.capability.on_shelf -> this.capability.burned
                 request = formula(cohort_output * this.burns_per_material)
             flow learning: SOURCE -> this.role.practice
@@ -456,8 +465,6 @@ cne_collection_active:
         after 0 h:
             material_collected = 0 material
     close_source = event(source_key: asset in [0 asset,]): @accounting
-        # A lot already collected keeps its source and expected value.
-        until cne_value.collected_units < cne_value.received_units + 1
         after 0 h:
             if count(this.cohort.occurrences.where(first_asset == source_key)) > 0:
                 if this.cohort.occurrences.by(first_asset).at(source_key).live:
@@ -480,7 +487,6 @@ cne_collection_active:
         other_hours: labor_h = 0 labor_h
         backlog_hours: labor_h = 0 labor_h
         hours_per_unit: labor_h/material = 0 labor_h/material
-        backlog_units: number = 0
         backlog_price: ratio = 0
         closures_before: number = 0
         release: bool = false
@@ -496,13 +502,13 @@ cne_collection_active:
                 hours_per_unit = 1 / this.yield_per_hour + 1 / cne_material_waiting.yield_per_hour
                 better_hours = better_mass * this.hours_per_asset * sketch.review_interval * this.yield_per_hour * hours_per_unit
                 other_hours = other_mass * this.hours_per_asset * sketch.review_interval * this.yield_per_hour * hours_per_unit
-                # Existing sealed material costs only processing hours. Price
-                # this queue at the mean expected value sealed into its lots.
-                backlog_units = cne_value.received_units - cne_value.valued_units
-                if backlog_units > 0:
-                    backlog_price = cne_value.expected_outstanding / (backlog_units * (1 value_point))
+                # Existing waiting material costs only processing hours. Price
+                # this queue from the waiting value tank in fresh-unit
+                # equivalents, guarded against dividing by an empty queue.
+                if cne_material_waiting.material_waiting > cne_value.empty_queue_threshold and cne_value.mean_per_fresh_unit > 0 value_point:
+                    backlog_price = cne_value.waiting_value_per_unit / cne_value.mean_per_fresh_unit
                     if backlog_price * cne_material_waiting.yield_per_hour * hours_per_unit > candidate_price:
-                        backlog_hours = min(cne_material_waiting.material_waiting, backlog_units * (1 material)) / cne_material_waiting.yield_per_hour
+                        backlog_hours = cne_material_waiting.material_waiting / cne_material_waiting.yield_per_hour
                         better_hours += backlog_hours
                         other_hours += backlog_hours
                 if better_hours > 0 labor_h and other_hours >= quarter_hours:
@@ -519,12 +525,18 @@ cne_material_waiting:
     input opening_material = 20 material in [0 material,] @illustration
     material_waiting: material = this.opening_material in [0 material,] @accounting
     input baseline_yield = 2.2e-5 material/labor_h in [0 material/labor_h,] @illustration
+    # Drain time over which remaining backlog is cleared as the queue approaches
+    # empty, keeping processing throttled cleanly via usable_hours instead of
+    # hitting an empty-stock served-fraction split when cohorts spawn.
+    input queue_drain_time = 2 days in [1 h,] @illustration
     yield_per_hour = formula(this.baseline_yield * this.role.multiplier)
-    full_output = formula(this.role.max_hours * this.yield_per_hour)
+    available_material_rate = formula(cne_collection_active.full_output + this.material_waiting / this.queue_drain_time)
+    usable_hours = formula(min(this.role.max_hours, this.available_material_rate / this.yield_per_hour) if this.yield_per_hour > 0 material/labor_h else 0 labor_h/year) @accounting
+    full_output = formula(this.usable_hours * this.yield_per_hour)
     process_material = event(): @accounting
         flow activity:
             flow labor: SOURCE -> this.role.hours_spent
-                request = formula(this.role.max_hours)
+                request = formula(this.usable_hours)
             flow completed: this.material_waiting -> cne_intelligence_processed.material_processed
                 request = formula(this.full_output)
             flow learning: SOURCE -> this.role.practice
@@ -596,65 +608,64 @@ cna_assessment: Step
     role = analysts_cna_assessment
     baseline_yield = 6.35e-6 operation/labor_h @illustration
 
-# The opening inventory has already been collected and carries its opening value.
-# At collection, seal the next lot's novelty before charging it to its source.
-# Processing in arrival order later reveals the finding from that sealed value.
+# The value of one freshly collected unit of CNE material follows a long-tailed
+# lognormal curve, scaled by its source's freshness at collection. Value is
+# kept as expected value, with no draw per unit: the mean, variance and
+# expected count of exceptional units (worth more than exceptional_value) are
+# fixed at collection, travel with unprocessed material in waiting tanks, and
+# are realized as material is processed.
 cne_value:
     input novelty_half_amount = 7.2 material in [0 material,] @illustration
     assert this.novelty_half_amount > 0 material @accounting
-    completed_units = formula(cne_intelligence_processed.material_processed / (1 material))
-    waiting_units = formula(cne_material_waiting.material_waiting / (1 material))
+    input fresh_value = lognormal(0.38 value_point, 4.0) @illustration
+    input exceptional_value = 10 value_point in [1e-6 value_point,] @illustration
+    # Small floor combined in quadrature with waiting material so value-tank
+    # outflows track waiting / material_waiting accurately while the queue holds
+    # material, have zero sensitivity to material_waiting roundoff near zero,
+    # and never divide by zero when the queue empties.
+    input empty_queue_threshold = 0.25 material in [1e-6 material,] @illustration
+    mean_per_fresh_unit = formula(this.fresh_value.mean) @accounting
+    variance_per_fresh_unit = formula(this.fresh_value.std ** 2) @accounting
+    # Log-space parameters of the fresh lognormal curve, derived from mean and
+    # std so changing fresh_value updates tail probabilities automatically.
+    log_sigma = formula(sqrt(log1p((this.fresh_value.std / this.fresh_value.mean) ** 2)))
+    log_median = formula(ln(this.fresh_value.mean / (1 value_point)) - 0.5 * this.log_sigma ** 2)
+    fresh_exceptional_chance = formula(0.5 * (1 - erf((ln(this.exceptional_value / (1 value_point)) - this.log_median) / (sqrt(2) * this.log_sigma)))) @accounting
+
+    # Opening waiting material was collected fresh (freshness 1).
     opening_units = formula(cne_material_waiting.opening_material / (1 material))
-    collected_units = formula(this.waiting_units + this.completed_units)
-    received_units: number = 0 @accounting
-    valued_units: number = 0 @accounting
-    pending_units = formula(max(0, this.completed_units - this.valued_units)) @accounting
-    received_expected: value_point = 0 value_point @accounting
-    processed_expected: value_point = 0 value_point @accounting
-    # Expected value of sealed lots that have yet to receive a finding.
-    expected_outstanding = formula(this.received_expected - this.processed_expected) @accounting
-    realized: value_point = 0 value_point @accounting
+    waiting_expected: value_point = this.opening_units * this.mean_per_fresh_unit in [0 value_point,] @accounting
+    waiting_variance: value_point*value_point = this.opening_units * this.variance_per_fresh_unit in [0 value_point*value_point,] @accounting
+    waiting_exceptional: ratio = this.opening_units * this.fresh_exceptional_chance in [0,] @accounting
 
-    receive = event(unit_id: number): @accounting
-        collected_at: h = 0 h
-        opening_share: ratio = 0
-        novelty: ratio = 1
-        prefix_before: value_point = 0 value_point
-        until this.collected_units >= unit_id
-        after 0 h:
-            if unit_id > this.opening_units:
-                collected_at = t
-                opening_share = clip(this.opening_units - (unit_id - 1), 0, 1)
-                novelty = opening_share + (1 - opening_share) * cne_collection_active.portfolio_novelty
-            prefix_before = this.received_expected
-            this.received_units = unit_id
-            this.received_expected += novelty * (1 value_point)
-            this.receive.start(unit_id + 1)
+    # Realized totals for processed CNE material. Exceptional counts are in
+    # material units and stay separate from CNA exceptional operations.
+    expected: value_point = 0 value_point in [0 value_point,] @accounting
+    realized_variance: value_point*value_point = 0 value_point*value_point in [0 value_point*value_point,] @accounting
+    spread = formula(sqrt(this.realized_variance)) @accounting
+    expected_exceptional: ratio = 0 in [0,] @accounting
+    chance_of_any_exceptional = formula(1 - exp(-this.expected_exceptional)) @accounting
 
-    recognize = event(unit_id: number): @accounting
-        novelty: ratio = 1
-        quantile: ratio = 0
-        finding: enum[NONE, ORDINARY, HIGH] = NONE
-        points: value_point = 0 value_point
-        when this.completed_units >= this.valued_units + 1:
-            this.recognize.start(this.valued_units + 1)
-        until this.received_units >= unit_id
-        after 0 h:
-            novelty = this.receive.occurrences.by(unit_id).at(unit_id).novelty
-            quantile = uniform(0, 1).draw()
-            # At freshness q, high has probability 0.25q and ordinary 0.50q.
-            if quantile >= 1 - 0.25 * novelty:
-                finding = HIGH
-                points = 2 value_point
-            else:
-                if quantile >= 1 - 0.75 * novelty:
-                    finding = ORDINARY
-                    points = 1 value_point
-            this.realized += points
-            this.processed_expected += novelty * (1 value_point)
-            this.valued_units += 1
+    # Value per waiting unit, falling back to current incoming value per unit
+    # when the material queue is essentially empty.
+    waiting_value_per_unit = formula(this.waiting_expected / (max(cne_material_waiting.material_waiting, this.empty_queue_threshold) / (1 material)) if cne_material_waiting.material_waiting > this.empty_queue_threshold else cne_collection_active.portfolio_novelty * this.mean_per_fresh_unit) @accounting
 
-cne_value.receive.start(1)
+    # Realize waiting value as material is processed. Keeping these flows
+    # outside process_material's grouped flow ensures a nearly empty value tank
+    # can never throttle physical processing. Dividing by sqrt(waiting_units^2 +
+    # empty_units^2) matches waiting / material_waiting while the queue holds
+    # material, has zero slope in material_waiting at zero, and smoothly passes
+    # incoming value through when the queue empties without 0/0 or chattering.
+    processing_units_rate = formula(cne_material_waiting.full_output / (1 material))
+    waiting_units = formula(cne_material_waiting.material_waiting / (1 material))
+    empty_units = formula(this.empty_queue_threshold / (1 material))
+    realize_denom = formula(sqrt(this.waiting_units ** 2 + this.empty_units ** 2))
+    flow realize_expected: this.waiting_expected -> this.expected @accounting
+        request = formula(this.processing_units_rate * this.waiting_expected / this.realize_denom)
+    flow realize_variance: this.waiting_variance -> this.realized_variance @accounting
+        request = formula(this.processing_units_rate * this.waiting_variance / this.realize_denom)
+    flow realize_exceptional: this.waiting_exceptional -> this.expected_exceptional @accounting
+        request = formula(this.processing_units_rate * this.waiting_exceptional / this.realize_denom)
 
 # The value of one assessed CNA operation has two humps. With success_chance
 # the operation succeeds and is worth a value from success_value; otherwise
@@ -680,11 +691,10 @@ cna_value:
     expected_exceptional = formula(this.assessed * this.exceptional_chance) @accounting
     chance_of_any_exceptional = formula(1 - exp(-this.expected_exceptional)) @accounting
 
-# Expected value from both missions on one point scale. The CNE figure is
-# the expected value of processed material under the current source
-# accounting; its value curve comes with the collection-source mechanism.
+# Expected value from both missions on one point scale. Exceptional counts
+# stay separate on cne_value (material units) and cna_value (operations).
 outcome_value:
-    cne_expected = formula(cne_value.processed_expected) @accounting
+    cne_expected = formula(cne_value.expected) @accounting
     cna_expected = formula(cna_value.expected) @accounting
     expected_total = formula(this.cne_expected + this.cna_expected) @accounting
 
