@@ -1,8 +1,9 @@
 scenario "CNE and CNA workforce and pipeline accounts — illustrative sketch"
     summary "How do task productivity, retained practice and finite hours change aggregate work and queues?"
     horizon 5 years
+    scope "Two national mission accounts. All workload, effort, capacity and timing assumptions are
+        illustrative."
     resolution 90 days
-    scope "Two national mission accounts. All workload, effort, capacity and timing assumptions are illustrative."
 
 # Read the file in order: workforce and roles, inventory, proposal finding,
 # queues and steps, collection, then the quarterly source review. Each proposal enters its
@@ -134,14 +135,14 @@ Role:
     input ai_eventual = 1 ratio in [1,] @illustration
     input ai_midpoint = 2 years in [1 h,] @illustration
     ai_progress = formula(3 * t / this.ai_midpoint)
-    uplift = formula(1 + (this.ai_eventual - 1) * (-expm1(-this.ai_progress)) / (1 + exp(3 - this.ai_progress)) if this.workforce.ai_enabled else 1) @illustration
+    uplift = formula(1 + (this.ai_eventual - 1) * -expm1(-this.ai_progress) / (1 + exp(3 - this.ai_progress)) if this.workforce.ai_enabled else 1) @illustration
     input learning_eventual = 1.5 ratio in [1,] @illustration
     input learning_midpoint = 30 ratio in [0.01,] @illustration
     input learning_half_life = 2 years in [1 h,] @illustration
     input opening_practice = this.learning_midpoint in [0,] @illustration
     practice: ratio = this.opening_practice in [0,] @accounting
     learning_progress = formula(3 * this.practice / this.learning_midpoint)
-    learning = formula(1 + (this.learning_eventual - 1) * (-expm1(-this.learning_progress)) / (1 + exp(3 - this.learning_progress))) @illustration
+    learning = formula(1 + (this.learning_eventual - 1) * -expm1(-this.learning_progress) / (1 + exp(3 - this.learning_progress))) @illustration
     multiplier = formula(this.uplift * this.learning)
     flow forget: this.practice -> SINK @accounting
         request = formula(ln(2) * this.practice / this.learning_half_life)
@@ -331,16 +332,14 @@ CapabilityPool:
     snapshot = event(): @accounting
         after 0 h:
             this.last_lost = this.burned + this.patched
-    produce = event(): @accounting
-        # Hours, new capabilities and practice move at the same fraction of their full rates.
-        flow production:
-            flow labor: SOURCE -> this.role.hours_spent
-                request = formula(this.role.max_hours)
-            flow inventory: SOURCE -> this.on_shelf
-                request = formula(this.full_output)
-            flow learning: SOURCE -> this.role.practice
-                request = formula(this.full_output / (1 capability))
-        after 25 years
+    # Hours, new capabilities and practice move at the same fraction of their full rates.
+    flow production:
+        flow labor: SOURCE -> this.role.hours_spent
+            request = formula(this.role.max_hours)
+        flow inventory: SOURCE -> this.on_shelf
+            request = formula(this.full_output)
+        flow learning: SOURCE -> this.role.practice
+            request = formula(this.full_output / (1 capability))
 
 initial_access_pool: CapabilityPool
     role = rd_initial_access
@@ -350,11 +349,6 @@ collection_pool: CapabilityPool
     role = rd_collection
 effects_pool: CapabilityPool
     role = rd_effects
-
-initial_access_pool.produce.start()
-lateral_movement_pool.produce.start()
-collection_pool.produce.start()
-effects_pool.produce.start()
 
 # A queue holds operations waiting for the next step of their mission.
 Queue:
@@ -563,7 +557,7 @@ cne_collection_active:
             flow expected_value: SOURCE -> cne_value.waiting_expected
                 request = formula(cohort_units_rate * next_novelty * cne_value.mean_per_fresh_unit)
             flow value_variance: SOURCE -> cne_value.waiting_variance
-                request = formula(cohort_units_rate * (next_novelty ** 2) * cne_value.variance_per_fresh_unit)
+                request = formula(cohort_units_rate * next_novelty ** 2 * cne_value.variance_per_fresh_unit)
             flow exceptional: SOURCE -> cne_value.waiting_exceptional
                 request = formula(cohort_units_rate * cohort_exceptional_chance)
             flow burn: this.capability.on_shelf -> this.capability.burned
@@ -662,22 +656,20 @@ cne_material_waiting:
     snapshot = event(): @accounting
         after 0 h:
             this.last_total = cne_intelligence_processed.material_processed + this.material_waiting
-    process_material = event(): @accounting
-        flow activity:
-            flow labor: SOURCE -> this.role.hours_spent
-                request = formula(this.role.max_hours)
-            flow completed: this.material_waiting -> cne_intelligence_processed.material_processed
-                request = formula(this.full_output)
-            flow learning: SOURCE -> this.role.practice
-                request = formula(this.full_output / (1 material))
-        after 25 years
+    # Hours, processed material and practice move at the same fraction of their full rates.
+    flow activity:
+        flow labor: SOURCE -> this.role.hours_spent
+            request = formula(this.role.max_hours)
+        flow completed: this.material_waiting -> cne_intelligence_processed.material_processed
+            request = formula(this.full_output)
+        flow learning: SOURCE -> this.role.practice
+            request = formula(this.full_output / (1 material))
 
 cne_intelligence_processed:
     material_processed: material = 0 material in [0 material,] @accounting
 
 cne_collection_active.cohort.start(0 asset, min(1 asset, cne_collection_active.opening_assets), 0 operation, true)
 cne_collection_active.cohort.start(cne_collection_active.opening_assets, cne_collection_active.opening_assets + cne_collection_active.assets_per_setup * (1 operation), 0 operation, false)
-cne_material_waiting.process_material.start()
 
 # CNA queues. These are different instances from the CNE ones, including
 # where the mission labels look alike. The ready register can hold
@@ -767,13 +759,13 @@ cne_value:
     # Opening waiting material was collected fresh (freshness 1).
     opening_units = formula(cne_material_waiting.opening_material / (1 material))
     waiting_expected: value_point = this.opening_units * this.mean_per_fresh_unit in [0 value_point,] @accounting
-    waiting_variance: value_point*value_point = this.opening_units * this.variance_per_fresh_unit in [0 value_point*value_point,] @accounting
+    waiting_variance: value_point * value_point = this.opening_units * this.variance_per_fresh_unit in [0 value_point * value_point,] @accounting
     waiting_exceptional: ratio = this.opening_units * this.fresh_exceptional_chance in [0,] @accounting
 
     # Realized totals for processed CNE material. Exceptional counts are in
     # material units and stay separate from CNA exceptional operations.
     expected: value_point = 0 value_point in [0 value_point,] @accounting
-    realized_variance: value_point*value_point = 0 value_point*value_point in [0 value_point*value_point,] @accounting
+    realized_variance: value_point * value_point = 0 value_point * value_point in [0 value_point * value_point,] @accounting
     spread = formula(sqrt(this.realized_variance)) @accounting
     expected_exceptional: ratio = 0 in [0,] @accounting
     chance_of_any_exceptional = formula(1 - exp(-this.expected_exceptional)) @accounting
@@ -783,7 +775,7 @@ cne_value:
     waiting_value_per_unit = formula(this.waiting_expected / (max(cne_material_waiting.material_waiting, this.empty_queue_threshold) / (1 material)) if cne_material_waiting.material_waiting > this.empty_queue_threshold else cne_collection_active.portfolio_novelty * this.mean_per_fresh_unit) @accounting
 
     # Realize waiting value as material is processed. Keeping these flows
-    # outside process_material's grouped flow ensures a nearly empty value tank
+    # outside processing's grouped flow ensures a nearly empty value tank
     # can never throttle physical processing. Dividing by sqrt(waiting_units^2 +
     # empty_units^2) matches waiting / material_waiting while the queue holds
     # material, has zero slope in material_waiting at zero, and smoothly passes
@@ -815,7 +807,7 @@ cna_value:
     mean_per_operation = formula(this.success_chance * this.success_value.mean + (1 - this.success_chance) * this.failure_value) @accounting
     variance_per_operation = formula(max(0 value_point ** 2, this.success_chance * (this.success_value.std ** 2 + this.success_value.mean ** 2) + (1 - this.success_chance) * this.failure_value ** 2 - this.mean_per_operation ** 2)) @accounting
     # The chance that a successful operation, then any operation, beats the threshold.
-    success_above = formula(0.5 * (1 - erf((this.exceptional_value - this.success_value.mean) / (sqrt(2) * this.success_value.std))) if this.success_value.std > 0 value_point else (1 if this.success_value.mean > this.exceptional_value else 0)) @accounting
+    success_above = formula(0.5 * (1 - erf((this.exceptional_value - this.success_value.mean) / (sqrt(2) * this.success_value.std))) if this.success_value.std > 0 value_point else 1 if this.success_value.mean > this.exceptional_value else 0) @accounting
     exceptional_chance = formula(this.success_chance * this.success_above + (1 - this.success_chance) * (1 if this.failure_value > this.exceptional_value else 0)) @accounting
     expected = formula(this.assessed * this.mean_per_operation) @accounting
     spread = formula(sqrt(this.assessed * this.variance_per_operation)) @accounting
@@ -853,5 +845,6 @@ Step.instances.snapshot.start()
 CapabilityPool.instances.snapshot.start()
 cne_material_waiting.snapshot.start()
 
-record illustration: assumption "Illustrative opening balances, rates, multipliers, timing and synthetic reports."
-record accounting: identity "A transfer debits and credits the same quantity. Practice counts actual completed work."
+record illustration: assumption "Illustrative opening balances, rates, multipliers and timing."
+record accounting: identity "A transfer debits and credits the same quantity. Practice counts actual completed
+    work."

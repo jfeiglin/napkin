@@ -44,3 +44,5 @@ The two-thirds saving on eligible work is an optimistic five-year extrapolation.
 To change one role, edit its ai_eventual or ai_midpoint in model.scn, where each role is named by its profession and task. To turn off AI for a profession, set its workforce's ai_enabled to false. All four switches off give the no-AI baseline.
 
 [Five-year curve chart](task-productivity.png) · [Monthly readings for all tasks](task-curves.csv)
+
+`plot_task_curves.py` writes both from the AI values of the roles in model.scn: run `python prototypes/cyber_workforce_sketch/plot_task_curves.py` from the repository root after changing one (it needs matplotlib).
