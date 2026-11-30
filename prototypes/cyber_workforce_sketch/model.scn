@@ -4,26 +4,33 @@ scenario "CNE and CNA workforce and pipeline accounts — illustrative sketch"
     resolution 90 days
     scope "Two national mission accounts. All workload, effort, capacity and timing assumptions are illustrative."
 
-# Read the file in order: workforce, inventory, operational states, then the
-# quarterly source review. Each proposal enters its mission's initial-access
-# queue in operation-equivalents. Assets and collected material have separate units.
-# Each profession's task has one AI productivity curve. Each profession has an
-# AI switch. ai_learning separately controls how practice is earned.
+# Read the file in order: workforce and roles, inventory, operational states,
+# collection, then the quarterly source review. Each proposal enters its
+# mission's initial-access queue in operation-equivalents. Assets and
+# collected material have separate units.
 #
-# Every task works the same way. A number of a profession's people is
-# assigned to it. Their hours flow from SOURCE at people times working hours
-# per person, and the task turns them into output at its yield per hour.
-# Hours, output and practice are one grouped flow, so they move at the same
-# fraction of their full rates. When the task's input runs out, or another
-# limit binds, the task slows and the rest of its people's hours go unspent.
-# Assignments stay fixed until something changes them; the staffing review
-# that chooses them is not yet part of this sketch.
+# A role is one profession's work on one task. It holds the people assigned
+# to the task, the hours they spend, the AI curve for that work and the
+# institution's know-how of it. Every task works the same way. Its role's
+# hours flow from SOURCE at people times working hours per person, and the
+# task turns them into output at its base yield times the role's AI and
+# learning multipliers. Hours, output and practice are one grouped flow, so
+# they move at the same fraction of their full rates. When the task's input
+# runs out, or another limit binds, the task slows and the rest of its
+# people's hours go unspent. Assignments stay fixed until something changes
+# them; the staffing review that chooses them is not yet part of this sketch.
+# Each task has one role today. A task that needs two professions would have
+# a role for each, and would run as fast as its scarcer role allows.
+#
+# Know-how is a tank of practice, counted in completed units of the task's
+# work. Each unit of work adds one unit of practice, and the tank leaks with
+# a half-life as people leave and methods drift. Practice raises output per
+# hour on the same sigmoid as AI, driven by the practice in the tank instead
+# of by time. Each role opens at its learning midpoint. The placeholder
+# midpoints are about the practice a role holds at its opening work, so a
+# role that keeps its opening pace keeps its opening know-how.
 sketch:
-    # Leave both off until the basis of practice is chosen. Turn either on to explore it.
-    input practice_from_hours = false @illustration
-    input practice_from_output = false @illustration
     input review_interval = 3 months in [1 h,] @illustration
-    assert not (this.practice_from_hours and this.practice_from_output) @accounting
     # A profession cannot assign more people than it has.
     assert workforce_rd.assigned_people <= workforce_rd.headcount @accounting
     assert workforce_operators.assigned_people <= workforce_operators.headcount @accounting
@@ -31,54 +38,177 @@ sketch:
     assert workforce_analysts.assigned_people <= workforce_analysts.headcount @accounting
 
 # Headcount is measured in full-time equivalents. Spread productive hours
-# uniformly across calendar time. Count hours when a task spends them.
-# Each profession sums the people and spent hours of its own tasks.
+# uniformly across calendar time. Count hours when a role spends them.
 WorkforcePool:
     input headcount = 0 person in [0 person,] @illustration
     input working_hours_per_person = 2000 labor_h/person/year in [1 labor_h/person/year,] @illustration
     available_rate = formula(this.headcount * this.working_hours_per_person) @accounting
-    # Off gives every task of this profession its output per hour without AI.
+    # Off gives every role of this profession its output per hour without AI.
     input ai_enabled = true @illustration
-    assigned_people: formula(person) = formula(0 person) @accounting
-    spent_hours: formula(labor_h) = formula(0 labor_h) @accounting
-    spent_rate: formula(labor_h/year) = formula(0 labor_h/year) @accounting
-    working_people = formula(this.spent_rate / this.working_hours_per_person) @accounting
+    assigned_people: formula(person) = formula(sum(Role.instances.where(workforce == this).people)) @accounting
+    spent_hours: formula(labor_h) = formula(sum(Role.instances.where(workforce == this).hours_spent)) @accounting
+    spent_rate: formula(labor_h/year) = formula(sum(Role.instances.where(workforce == this).hours_spent.inflow.actual_rate)) @accounting
+    working_people: formula(person) = formula(this.spent_rate / this.working_hours_per_person) @accounting
     idle_hours: formula(labor_h) = formula(max(0 labor_h, this.available_rate * t - this.spent_hours)) @accounting
 
 # Operators, analysts and R&D follow the sourced national headcounts in
 # scenarios/cyber_learning_loop. The collection headcount is a placeholder.
 workforce_rd: WorkforcePool
     headcount = 1216 person @illustration
-    assigned_people = formula(sum(CapabilityPool.instances.people))
-    spent_hours = formula(sum(CapabilityPool.instances.hours_spent))
-    spent_rate = formula(sum(CapabilityPool.instances.hours_spent.inflow.actual_rate))
 workforce_operators: WorkforcePool
     headcount = 4272 person @illustration
-    assigned_people = formula(sum(OperationalState.instances.people))
-    spent_hours = formula(sum(OperationalState.instances.hours_spent))
-    spent_rate = formula(sum(OperationalState.instances.hours_spent.inflow.actual_rate))
 workforce_collection: WorkforcePool
     headcount = 1800 person @illustration
-    assigned_people = formula(cne_collection_active.people + cne_material_waiting.people)
-    spent_hours = formula(cne_collection_active.hours_spent + cne_material_waiting.hours_spent)
-    spent_rate = formula(cne_collection_active.hours_spent.inflow.actual_rate + cne_material_waiting.hours_spent.inflow.actual_rate)
 workforce_analysts: WorkforcePool
     headcount = 2834 person @illustration
-    assigned_people = formula(sum(ProposalGeneration.instances.people) + cna_awaiting_assessment.people)
-    spent_hours = formula(sum(ProposalGeneration.instances.hours_spent) + cna_awaiting_assessment.hours_spent)
-    spent_rate = formula(sum(ProposalGeneration.instances.hours_spent.inflow.actual_rate) + cna_awaiting_assessment.hours_spent.inflow.actual_rate)
 
-# Each profession's task has one AI multiplier on its output per labor hour,
-# for a finished unit of fixed quality. The sigmoid starts at exactly 1x,
-# rises fastest near the midpoint, where it has about half its gain, reaches
-# about 95% of its gain at twice the midpoint and levels off at eventual.
-# calibration.md gives the basis of each task's two values.
-TaskAICurve:
+# One profession's work on one task. The AI multiplier rises with time on a
+# sigmoid that starts at exactly 1x, has about half its gain at ai_midpoint,
+# about 95% of its gain at twice that, and levels off at ai_eventual.
+# calibration.md gives the basis of each role's two AI values. The learning
+# multiplier follows the same sigmoid in the practice held in the role's tank.
+Role:
     workforce: WorkforcePool
-    input eventual = 1 ratio in [1,] @illustration
-    input midpoint = 2 years in [1 h,] @illustration
-    elapsed = formula(3 * t / this.midpoint)
-    uplift = formula(1 + (this.eventual - 1) * (-expm1(-this.elapsed)) / (1 + exp(3 - this.elapsed)) if this.workforce.ai_enabled else 1) @illustration
+    people: person = 0 person in [0 person,] @illustration
+    max_hours = formula(this.people * this.workforce.working_hours_per_person) @accounting
+    hours_spent: labor_h = 0 labor_h @accounting
+    input ai_eventual = 1 ratio in [1,] @illustration
+    input ai_midpoint = 2 years in [1 h,] @illustration
+    ai_progress = formula(3 * t / this.ai_midpoint)
+    uplift = formula(1 + (this.ai_eventual - 1) * (-expm1(-this.ai_progress)) / (1 + exp(3 - this.ai_progress)) if this.workforce.ai_enabled else 1) @illustration
+    input learning_eventual = 1.5 ratio in [1,] @illustration
+    input learning_midpoint = 30 ratio in [0.01,] @illustration
+    input learning_half_life = 2 years in [1 h,] @illustration
+    input opening_practice = this.learning_midpoint in [0,] @illustration
+    practice: ratio = this.opening_practice in [0,] @accounting
+    learning_progress = formula(3 * this.practice / this.learning_midpoint)
+    learning = formula(1 + (this.learning_eventual - 1) * (-expm1(-this.learning_progress)) / (1 + exp(3 - this.learning_progress))) @illustration
+    multiplier = formula(this.uplift * this.learning)
+    flow forget: this.practice -> SINK @accounting
+        request = formula(ln(2) * this.practice / this.learning_half_life)
+
+# R&D: one role per capability family. The opening split of people is a placeholder.
+rd_initial_access: Role
+    workforce = workforce_rd
+    people = 304 person @illustration
+    # Reusable software work shares time with integration and acceptance checks.
+    ai_eventual = 1.80 ratio @illustration
+    ai_midpoint = 2.5 years @illustration
+    learning_midpoint = 45 ratio @illustration
+rd_lateral_movement: Role
+    workforce = workforce_rd
+    people = 304 person @illustration
+    # Same engineering work mix as the other general-purpose inventory.
+    ai_eventual = 1.80 ratio @illustration
+    ai_midpoint = 2.5 years @illustration
+    learning_midpoint = 45 ratio @illustration
+rd_collection: Role
+    workforce = workforce_rd
+    people = 304 person @illustration
+    # Structured data formats make examples and regression checks reusable.
+    ai_eventual = 2.16 ratio @illustration
+    ai_midpoint = 2 years @illustration
+    learning_midpoint = 45 ratio @illustration
+rd_effects: Role
+    workforce = workforce_rd
+    people = 304 person @illustration
+    # Independent validation takes a larger share of the engineering hours.
+    ai_eventual = 1.66 ratio @illustration
+    ai_midpoint = 3 years @illustration
+    learning_midpoint = 45 ratio @illustration
+
+# Operators: the opening split follows the sourced mission split, 1,790
+# surveillance operators on CNE and 2,482 attack operators on CNA, spread
+# evenly over each mission's steps.
+operators_cne_access: Role
+    workforce = workforce_operators
+    people = 597 person @illustration
+    # Documentation and status reconciliation are easier to assist than coordination.
+    ai_eventual = 1.45 ratio @illustration
+    ai_midpoint = 2.5 years @illustration
+    learning_midpoint = 30 ratio @illustration
+operators_cne_positioning: Role
+    workforce = workforce_operators
+    people = 597 person @illustration
+    # Handoffs and resolving local discrepancies take more operator attention.
+    ai_eventual = 1.35 ratio @illustration
+    ai_midpoint = 3 years @illustration
+    learning_midpoint = 30 ratio @illustration
+operators_cne_setup: Role
+    workforce = workforce_operators
+    people = 596 person @illustration
+    # Repeated setup records and data-quality checks leave a human acceptance check.
+    ai_eventual = 1.67 ratio @illustration
+    ai_midpoint = 2 years @illustration
+    learning_midpoint = 30 ratio @illustration
+operators_cna_access: Role
+    workforce = workforce_operators
+    people = 620.5 person @illustration
+    # The same work as CNE access.
+    ai_eventual = 1.45 ratio @illustration
+    ai_midpoint = 2.5 years @illustration
+    learning_midpoint = 30 ratio @illustration
+operators_cna_positioning: Role
+    workforce = workforce_operators
+    people = 620.5 person @illustration
+    # The same work as CNE positioning.
+    ai_eventual = 1.35 ratio @illustration
+    ai_midpoint = 3 years @illustration
+    learning_midpoint = 30 ratio @illustration
+operators_cna_preparation: Role
+    workforce = workforce_operators
+    people = 620.5 person @illustration
+    # Preparing records leaves more hands-on checking than source setup.
+    ai_eventual = 1.53 ratio @illustration
+    ai_midpoint = 2.5 years @illustration
+    learning_midpoint = 30 ratio @illustration
+operators_cna_use: Role
+    workforce = workforce_operators
+    people = 620.5 person @illustration
+    # The most coordination-heavy task has the least routine paperwork.
+    ai_eventual = 1.23 ratio @illustration
+    ai_midpoint = 3 years @illustration
+    learning_midpoint = 30 ratio @illustration
+
+# Analysts: surveillance analysts find CNE proposals; attack analysts find CNA
+# proposals or assess CNA outcomes.
+analysts_cne_proposals: Role
+    workforce = workforce_analysts
+    people = 1790 person @illustration
+    # Comparing and summarizing records leaves a relevance judgment.
+    ai_eventual = 2.14 ratio @illustration
+    ai_midpoint = 1.5 years @illustration
+    learning_midpoint = 135 ratio @illustration
+analysts_cna_proposals: Role
+    workforce = workforce_analysts
+    people = 261 person @illustration
+    # Similar synthesis, with more judgment about the evidence for a proposed outcome.
+    ai_eventual = 1.89 ratio @illustration
+    ai_midpoint = 2 years @illustration
+    learning_midpoint = 20 ratio @illustration
+analysts_cna_assessment: Role
+    workforce = workforce_analysts
+    people = 783 person @illustration
+    # Organizing evidence and drafting findings are easier than judging causation.
+    ai_eventual = 1.68 ratio @illustration
+    ai_midpoint = 2.25 years @illustration
+    learning_midpoint = 35 ratio @illustration
+
+# Collection staff collect material from live sources and process it.
+collection_collect: Role
+    workforce = workforce_collection
+    people = 640 person @illustration
+    # Intake and indexing can be assisted. Unusual material still needs review.
+    ai_eventual = 1.77 ratio @illustration
+    ai_midpoint = 2 years @illustration
+    learning_midpoint = 100 ratio @illustration
+collection_process: Role
+    workforce = workforce_collection
+    people = 1160 person @illustration
+    # Normalizing, grouping and summarizing material are the bulk of this task.
+    ai_eventual = 2.50 ratio @illustration
+    ai_midpoint = 1.25 years @illustration
+    learning_midpoint = 100 ratio @illustration
 
 # Each pool is a tank of distinct capabilities of one family. R&D fills it.
 # Patching leaks it continuously, whether or not a capability is used. Each
@@ -86,7 +216,7 @@ TaskAICurve:
 # a step drains the tank by its expected burns per operation. CNE and CNA
 # steps that need the same family draw on the same tank.
 CapabilityPool:
-    task_curve: TaskAICurve
+    role: Role
     input opening_balance = 4 capability in [0 capability,] @illustration
     on_shelf: capability = this.opening_balance in [0 capability,] @accounting
     # Tallies of capabilities lost by use and by patching. Side effects of a
@@ -97,68 +227,29 @@ CapabilityPool:
     flow patching: this.on_shelf -> this.patched @accounting
         request = formula(ln(2) * this.on_shelf / this.patch_half_life)
 
-    # Producing one inventory family is one R&D task. Its practice and uplift are local.
-    people: person = 0 person in [0 person,] @illustration
-    max_hours = formula(this.people * workforce_rd.working_hours_per_person) @accounting
-    hours_spent: labor_h = 0 labor_h @accounting
+    # Producing one inventory family is one R&D task.
     input base_yield = 2.06e-5 capability/labor_h in [0 capability/labor_h,] @illustration
-    input ai_learning = 1 ratio in [0,] @illustration
-    input half_life = 1 year in [1 h,] @illustration
-    input hour_practice = 0.1 practice/labor_h in [0 practice/labor_h,] @illustration
-    input output_practice = 1 practice/capability in [0 practice/capability,] @illustration
-    # Nonnegative inflow and proportional decay keep this stock nonnegative.
-    knowledge: practice = 0 practice @accounting
-    knowledge_factor = formula(1 + this.knowledge / (5 practice + this.knowledge)) @illustration
-    yield_per_hour = formula(this.base_yield * this.task_curve.uplift * this.knowledge_factor)
-    full_output = formula(this.max_hours * this.yield_per_hour) @accounting
-    practice_rate = formula(this.max_hours * this.hour_practice if sketch.practice_from_hours else this.full_output * this.output_practice if sketch.practice_from_output else 0 practice/h) @illustration
-    flow forget: this.knowledge -> SINK @accounting
-        request = formula(ln(2) * this.knowledge / this.half_life)
+    yield_per_hour = formula(this.base_yield * this.role.multiplier)
+    full_output = formula(this.role.max_hours * this.yield_per_hour) @accounting
     produce = event(): @accounting
-        # A single served fraction ties actual labor, output, and practice together.
+        # Hours, new capabilities and practice move at the same fraction of their full rates.
         flow production:
-            flow labor: SOURCE -> this.hours_spent
-                request = formula(this.max_hours)
+            flow labor: SOURCE -> this.role.hours_spent
+                request = formula(this.role.max_hours)
             flow inventory: SOURCE -> this.on_shelf
                 request = formula(this.full_output)
-            flow learning: SOURCE -> this.knowledge
-                request = formula(this.practice_rate * this.ai_learning)
+            flow learning: SOURCE -> this.role.practice
+                request = formula(this.full_output / (1 capability))
         after 25 years
 
-ai_initial_access_pool: TaskAICurve
-    workforce = workforce_rd
-    # Reusable software work shares time with integration and acceptance checks.
-    eventual = 1.80 ratio @illustration
-    midpoint = 2.5 years @illustration
-ai_lateral_movement_pool: TaskAICurve
-    workforce = workforce_rd
-    # Same engineering work mix as the other general-purpose inventory.
-    eventual = 1.80 ratio @illustration
-    midpoint = 2.5 years @illustration
-ai_collection_pool: TaskAICurve
-    workforce = workforce_rd
-    # Structured data formats make examples and regression checks reusable.
-    eventual = 2.16 ratio @illustration
-    midpoint = 2 years @illustration
-ai_effects_pool: TaskAICurve
-    workforce = workforce_rd
-    # Independent validation takes a larger share of the engineering hours.
-    eventual = 1.66 ratio @illustration
-    midpoint = 3 years @illustration
-
-# The opening split of R&D people across the four programs is a placeholder.
 initial_access_pool: CapabilityPool
-    task_curve = ai_initial_access_pool
-    people = 304 person @illustration
+    role = rd_initial_access
 lateral_movement_pool: CapabilityPool
-    task_curve = ai_lateral_movement_pool
-    people = 304 person @illustration
+    role = rd_lateral_movement
 collection_pool: CapabilityPool
-    task_curve = ai_collection_pool
-    people = 304 person @illustration
+    role = rd_collection
 effects_pool: CapabilityPool
-    task_curve = ai_effects_pool
-    people = 304 person @illustration
+    role = rd_effects
 
 initial_access_pool.produce.start()
 lateral_movement_pool.produce.start()
@@ -166,153 +257,93 @@ collection_pool.produce.start()
 effects_pool.produce.start()
 
 # Each operator task works one queue and moves completed work straight into
-# the next queue. Two states only hold arrivals and have no people.
+# the next queue. Two states only hold arrivals: no role works them.
 OperationalState:
-    # Only states that perform work override this.
-    operator_ai: formula(ratio) = formula(1)
     operations: operation = 0 operation in [0 operation,] @illustration
     posted_total: operation = 0 operation @accounting
-    people: person = 0 person in [0 person,] @illustration
-    max_hours = formula(this.people * workforce_operators.working_hours_per_person) @accounting
-    hours_spent: labor_h = 0 labor_h @accounting
+    # The two holding states do no work, so their role and capability links
+    # are placeholders with no burn.
+    role: Role = operators_cne_access
     input baseline_yield = 7.02e-6 operation/labor_h in [0 operation/labor_h,] @illustration
-    input ai_learning = 1 ratio in [0,] @illustration
-    input half_life = 2 years in [1 h,] @illustration
-    knowledge: practice = 1 practice @illustration
-    knowledge_factor = formula(1 + this.knowledge / (5 practice + this.knowledge)) @illustration
-    yield_per_hour = formula(this.baseline_yield * this.operator_ai * this.knowledge_factor)
+    yield_per_hour = formula(this.baseline_yield * this.role.multiplier)
     # The capability family this step uses, and the expected number of its
-    # capabilities that one completed operation burns. The two holding states
-    # do no work, so their link is a placeholder with no burn.
+    # capabilities that one completed operation burns.
     capability: CapabilityPool = initial_access_pool
     input burns_per_operation = 0 capability/operation in [0 capability/operation,] @illustration
-    full_output = formula(this.max_hours * this.yield_per_hour)
-    practice_rate = formula(this.max_hours * (0.01 practice/labor_h) if sketch.practice_from_hours else this.full_output * (0.1 practice/operation) if sketch.practice_from_output else 0 practice/year)
-    flow forget: this.knowledge -> SINK @accounting
-        request = formula(ln(2) * this.knowledge / this.half_life)
+    full_output = formula(this.role.max_hours * this.yield_per_hour)
 
     accrue_work = event(destination: OperationalState): @accounting
         # Hours, completed work, expected burns and practice move at the same
         # fraction of their full rates. An empty queue or an empty capability
         # tank slows all of them.
         flow work:
-            flow hours: SOURCE -> this.hours_spent
-                request = formula(this.max_hours)
+            flow hours: SOURCE -> this.role.hours_spent
+                request = formula(this.role.max_hours)
             flow completions: this.operations -> destination.operations
                 request = formula(this.full_output)
             flow burn: this.capability.on_shelf -> this.capability.burned
                 request = formula(this.full_output * this.burns_per_operation)
             flow count: SOURCE -> this.posted_total
                 request = formula(this.full_output)
-            flow learning: SOURCE -> this.knowledge
-                request = formula(this.practice_rate * this.ai_learning)
+            flow learning: SOURCE -> this.role.practice
+                request = formula(this.full_output / (1 operation))
         after 25 years
 
 # Both missions use the same intake rule. The grouped flow charges the
 # analyst hours and adds the resulting actionable proposals to the queue.
 ProposalGeneration:
     destination: OperationalState
-    task_curve: TaskAICurve
-    people: person = 0 person in [0 person,] @illustration
-    max_hours = formula(this.people * workforce_analysts.working_hours_per_person) @accounting
-    hours_spent: labor_h = 0 labor_h @accounting
+    role: Role
     input yield_per_hour = 1.06e-5 operation/labor_h in [0 operation/labor_h,] @illustration
-    effective_yield_per_hour = formula(this.yield_per_hour * this.task_curve.uplift)
-    proposal_rate = formula(this.max_hours * this.effective_yield_per_hour)
+    effective_yield_per_hour = formula(this.yield_per_hour * this.role.multiplier)
+    proposal_rate = formula(this.role.max_hours * this.effective_yield_per_hour)
     generated: operation = 0 operation @accounting
     flow generate:
-        flow hours: SOURCE -> this.hours_spent
-            request = formula(this.max_hours)
+        flow hours: SOURCE -> this.role.hours_spent
+            request = formula(this.role.max_hours)
         flow proposals: SOURCE -> this.destination.operations
             request = formula(this.proposal_rate)
         flow tally: SOURCE -> this.generated
             request = formula(this.proposal_rate)
+        flow learning: SOURCE -> this.role.practice
+            request = formula(this.proposal_rate / (1 operation))
 
-ai_cne_proposals: TaskAICurve
-    workforce = workforce_analysts
-    # Comparing and summarizing records leaves a relevance judgment.
-    eventual = 2.14 ratio @illustration
-    midpoint = 1.5 years @illustration
-ai_cna_proposals: TaskAICurve
-    workforce = workforce_analysts
-    # Similar synthesis, with more judgment about the evidence for a proposed outcome.
-    eventual = 1.89 ratio @illustration
-    midpoint = 2 years @illustration
-
-# The opening analyst split follows the sourced mission split: surveillance
-# analysts find CNE proposals; attack analysts find CNA proposals or assess.
 cne_proposals: ProposalGeneration
     title "CNE proposal generation"
-    task_curve = ai_cne_proposals
+    role = analysts_cne_proposals
     destination = cne_proposed
-    people = 1790 person @illustration
 cna_proposals: ProposalGeneration
     title "CNA proposal generation"
-    task_curve = ai_cna_proposals
+    role = analysts_cna_proposals
     destination = cna_proposed
-    people = 261 person @illustration
-
-ai_cne_proposed: TaskAICurve
-    workforce = workforce_operators
-    # Documentation and status reconciliation are easier to assist than coordination.
-    eventual = 1.45 ratio @illustration
-    midpoint = 2.5 years @illustration
-ai_cne_access_established: TaskAICurve
-    workforce = workforce_operators
-    # Handoffs and resolving local discrepancies take more operator attention.
-    eventual = 1.35 ratio @illustration
-    midpoint = 3 years @illustration
-ai_cne_positioned: TaskAICurve
-    workforce = workforce_operators
-    # Repeated setup records and data-quality checks leave a human acceptance check.
-    eventual = 1.67 ratio @illustration
-    midpoint = 2 years @illustration
 
 # Preserve the former proposed and planned opening stock in a single queue.
-# The opening operator split follows the sourced mission split: 1,790
-# surveillance operators on CNE and 2,482 attack operators on CNA, spread
-# evenly over each mission's steps.
 cne_proposed: OperationalState
-    operator_ai = formula(ai_cne_proposed.uplift)
+    role = operators_cne_access
     capability = initial_access_pool
     burns_per_operation = 0.05 capability/operation @illustration
     title "CNE proposals awaiting initial access"
     operations = 44 operation @illustration
-    people = 597 person @illustration
 cne_access_established: OperationalState
-    operator_ai = formula(ai_cne_access_established.uplift)
+    role = operators_cne_positioning
     capability = lateral_movement_pool
     burns_per_operation = 0.03 capability/operation @illustration
     title "CNE operations with access established"
     operations = 8 operation @illustration
-    people = 597 person @illustration
 cne_positioned: OperationalState
-    operator_ai = formula(ai_cne_positioned.uplift)
+    role = operators_cne_setup
     capability = collection_pool
     burns_per_operation = 0.02 capability/operation @illustration
     title "CNE operations positioned for collection"
     operations = 5 operation @illustration
-    people = 596 person @illustration
 
 # Setup work arrives in operation units before conversion to asset units.
 cne_setup_deliveries: OperationalState
-    knowledge = 0 practice @accounting
 
-# These two OperationalState entities use stocks of assets and material.
-# Their different units and task events require concrete declarations.
-ai_cne_collection_active: TaskAICurve
-    workforce = workforce_collection
-    # Intake and indexing can be assisted. Unusual material still needs review.
-    eventual = 1.77 ratio @illustration
-    midpoint = 2 years @illustration
-ai_cne_material_waiting: TaskAICurve
-    workforce = workforce_collection
-    # Normalizing, grouping and summarizing material are the bulk of this task.
-    eventual = 2.50 ratio @illustration
-    midpoint = 1.25 years @illustration
-
+# These two entities use stocks of assets and material. Their different
+# units and task events require concrete declarations.
 cne_collection_active:
-    task_curve: TaskAICurve = ai_cne_collection_active
+    role: Role = collection_collect
     input opening_assets = 4 asset in [0 asset,] @illustration
     setup_completed = formula(cne_setup_deliveries.operations) @accounting
     # A partially formed closed source is always the youngest activated source.
@@ -427,58 +458,38 @@ cne_collection_active:
         after 0 h:
             if release:
                 this.review_sources.start()
-    people: person = 640 person in [0 person,] @illustration
-    max_hours = formula(this.people * workforce_collection.working_hours_per_person) @accounting
-    hours_spent: labor_h = 0 labor_h @accounting
     input baseline_yield = 4e-5 material/labor_h in [0 material/labor_h,] @illustration
-    input ai_learning = 1 ratio in [0,] @illustration
-    input half_life = 2 years in [1 h,] @illustration
-    knowledge: practice = 1 practice @illustration
-    knowledge_factor = formula(1 + this.knowledge / (5 practice + this.knowledge)) @illustration
     # Each live source can absorb at most this many collection hours a year.
     hours_per_asset = 180000 labor_h/asset/year @illustration
-    yield_per_hour = formula(this.baseline_yield * this.task_curve.uplift * this.knowledge_factor)
-    # The task can use its people's hours only up to what the live sources absorb.
-    usable_hours = formula(min(this.max_hours, this.assets * this.hours_per_asset)) @accounting
+    yield_per_hour = formula(this.baseline_yield * this.role.multiplier)
+    # The role can use its people's hours only up to what the live sources absorb.
+    usable_hours = formula(min(this.role.max_hours, this.assets * this.hours_per_asset)) @accounting
     full_output = formula(this.usable_hours * this.yield_per_hour)
-    practice_rate = formula(this.usable_hours * (0.01 practice/labor_h) if sketch.practice_from_hours else this.full_output * (0.1 practice/material) if sketch.practice_from_output else 0 practice/year)
-    flow forget: this.knowledge -> SINK @accounting
-        request = formula(ln(2) * this.knowledge / this.half_life)
     collect_material = event(): @accounting
         flow activity:
-            flow labor: SOURCE -> this.hours_spent
+            flow labor: SOURCE -> this.role.hours_spent
                 request = formula(this.usable_hours)
             flow completed: SOURCE -> cne_material_waiting.material_waiting
                 request = formula(this.full_output)
-            flow learn: SOURCE -> this.knowledge
-                request = formula(this.practice_rate * this.ai_learning)
+            flow learning: SOURCE -> this.role.practice
+                request = formula(this.full_output / (1 material))
         after 25 years
 
 cne_material_waiting:
-    task_curve: TaskAICurve = ai_cne_material_waiting
+    role: Role = collection_process
     input opening_material = 20 material in [0 material,] @illustration
     material_waiting: material = this.opening_material in [0 material,] @accounting
-    people: person = 1160 person in [0 person,] @illustration
-    max_hours = formula(this.people * workforce_collection.working_hours_per_person) @accounting
-    hours_spent: labor_h = 0 labor_h @accounting
     input baseline_yield = 2.2e-5 material/labor_h in [0 material/labor_h,] @illustration
-    input ai_learning = 1 ratio in [0,] @illustration
-    input half_life = 2 years in [1 h,] @illustration
-    knowledge: practice = 1 practice @illustration
-    knowledge_factor = formula(1 + this.knowledge / (5 practice + this.knowledge)) @illustration
-    yield_per_hour = formula(this.baseline_yield * this.task_curve.uplift * this.knowledge_factor)
-    full_output = formula(this.max_hours * this.yield_per_hour)
-    practice_rate = formula(this.max_hours * (0.01 practice/labor_h) if sketch.practice_from_hours else this.full_output * (0.1 practice/material) if sketch.practice_from_output else 0 practice/year)
-    flow forget: this.knowledge -> SINK @accounting
-        request = formula(ln(2) * this.knowledge / this.half_life)
+    yield_per_hour = formula(this.baseline_yield * this.role.multiplier)
+    full_output = formula(this.role.max_hours * this.yield_per_hour)
     process_material = event(): @accounting
         flow activity:
-            flow labor: SOURCE -> this.hours_spent
-                request = formula(this.max_hours)
+            flow labor: SOURCE -> this.role.hours_spent
+                request = formula(this.role.max_hours)
             flow completed: this.material_waiting -> cne_intelligence_processed.material_processed
                 request = formula(this.full_output)
-            flow learn: SOURCE -> this.knowledge
-                request = formula(this.practice_rate * this.ai_learning)
+            flow learning: SOURCE -> this.role.practice
+                request = formula(this.full_output / (1 material))
         after 25 years
 
 cne_intelligence_processed:
@@ -492,89 +503,48 @@ cne_material_waiting.process_material.start()
 # CNA operational states. These are different instances from the CNE ones,
 # including where the mission labels look alike. The ready register can hold
 # operations over several reporting periods. Assessment is a staffed queue.
-ai_cna_proposed: TaskAICurve
-    workforce = workforce_operators
-    # Same shared task as CNE access.
-    eventual = 1.45 ratio @illustration
-    midpoint = 2.5 years @illustration
-ai_cna_access_established: TaskAICurve
-    workforce = workforce_operators
-    # Same shared task as CNE positioning.
-    eventual = 1.35 ratio @illustration
-    midpoint = 3 years @illustration
-ai_cna_positioned: TaskAICurve
-    workforce = workforce_operators
-    # Preparing records leaves more hands-on checking than source setup.
-    eventual = 1.53 ratio @illustration
-    midpoint = 2.5 years @illustration
-ai_cna_ready: TaskAICurve
-    workforce = workforce_operators
-    # The most coordination-heavy task has the least routine paperwork.
-    eventual = 1.23 ratio @illustration
-    midpoint = 3 years @illustration
-ai_cna_awaiting_assessment: TaskAICurve
-    workforce = workforce_analysts
-    # Organizing evidence and drafting findings are easier than judging causation.
-    eventual = 1.68 ratio @illustration
-    midpoint = 2.25 years @illustration
-
 cna_proposed: OperationalState
-    people = 620.5 person @illustration
-    operator_ai = formula(ai_cna_proposed.uplift)
+    role = operators_cna_access
     capability = initial_access_pool
     burns_per_operation = 0.05 capability/operation @illustration
     title "CNA proposals awaiting initial access"
     operations = 23 operation @illustration
 cna_access_established: OperationalState
-    people = 620.5 person @illustration
-    operator_ai = formula(ai_cna_access_established.uplift)
+    role = operators_cna_positioning
     capability = lateral_movement_pool
     burns_per_operation = 0.03 capability/operation @illustration
     title "CNA operations with access established"
     operations = 5 operation @illustration
 cna_positioned: OperationalState
-    people = 620.5 person @illustration
-    operator_ai = formula(ai_cna_positioned.uplift)
+    role = operators_cna_preparation
     capability = effects_pool
     burns_per_operation = 0.01 capability/operation @illustration
     title "CNA operations positioned"
     operations = 3 operation @illustration
 cna_ready: OperationalState
-    people = 620.5 person @illustration
-    operator_ai = formula(ai_cna_ready.uplift)
+    role = operators_cna_use
     capability = effects_pool
     burns_per_operation = 0.5 capability/operation @illustration
     title "CNA operations ready for use"
     operations = 9 operation @illustration
 cna_assessment_intake: OperationalState
     # Only the assessment event works this queue. It draws analyst hours.
-    knowledge = 0 practice @accounting
     operations = 12 operation @illustration
 cna_awaiting_assessment:
     title "CNA operations used and awaiting assessment"
-    task_curve: TaskAICurve = ai_cna_awaiting_assessment
+    role: Role = analysts_cna_assessment
     operations = formula(cna_assessment_intake.operations) @accounting
-    people: person = 783 person in [0 person,] @illustration
-    max_hours = formula(this.people * workforce_analysts.working_hours_per_person) @accounting
-    hours_spent: labor_h = 0 labor_h @accounting
     input baseline_yield = 6.35e-6 operation/labor_h in [0 operation/labor_h,] @illustration
-    input ai_learning = 1 ratio in [0,] @illustration
-    input half_life = 2 years in [1 h,] @illustration
-    knowledge: practice = 1 practice @illustration
-    knowledge_factor = formula(1 + this.knowledge / (5 practice + this.knowledge)) @illustration
-    yield_per_hour = formula(this.baseline_yield * this.task_curve.uplift * this.knowledge_factor)
-    full_output = formula(this.max_hours * this.yield_per_hour)
-    practice_rate = formula(this.max_hours * (0.01 practice/labor_h) if sketch.practice_from_hours else this.full_output * (0.1 practice/operation) if sketch.practice_from_output else 0 practice/year)
-    flow forget: this.knowledge -> SINK @accounting
-        request = formula(ln(2) * this.knowledge / this.half_life)
+    yield_per_hour = formula(this.baseline_yield * this.role.multiplier)
+    full_output = formula(this.role.max_hours * this.yield_per_hour)
     assess = event(): @accounting
         flow activity:
-            flow labor: SOURCE -> this.hours_spent
-                request = formula(this.max_hours)
+            flow labor: SOURCE -> this.role.hours_spent
+                request = formula(this.role.max_hours)
             flow completed: cna_assessment_intake.operations -> cna_assessed.operations
                 request = formula(this.full_output)
-            flow learn: SOURCE -> this.knowledge
-                request = formula(this.practice_rate * this.ai_learning)
+            flow learning: SOURCE -> this.role.practice
+                request = formula(this.full_output / (1 operation))
         after 25 years
 
 cna_assessed:
@@ -716,4 +686,4 @@ accounts:
             cne_collection_active.review_sources.start()
 
 record illustration: assumption "Illustrative opening balances, rates, multipliers, timing and synthetic reports."
-record accounting: identity "A transfer debits and credits the same quantity. Work and practice use actual labor."
+record accounting: identity "A transfer debits and credits the same quantity. Practice counts actual completed work."

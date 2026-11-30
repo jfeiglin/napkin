@@ -41,12 +41,5 @@
     },
     "scale": 1,
     "description": "One distinct capability in an inventory."
-  },
-  "practice": {
-    "dimensions": {
-      "practice": 1
-    },
-    "scale": 1,
-    "description": "One unit of retained task-specific practice."
   }
 }

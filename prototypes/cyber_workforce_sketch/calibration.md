@@ -2,7 +2,7 @@
 
 The curves measure completed output per labor hour for a given task, holding the unit of output and its quality fixed. Each staffed task has one curve for the profession doing that task. The staffing review reads the same yield as the live work queue.
 
-The model takes two values for each task. Its **eventual** multiplier is the level the curve levels off at once AI is fully absorbed. Its **midpoint** is the year of fastest growth. Each curve starts at exactly 1×, has about half its gain at the midpoint and about 95% of its gain at twice the midpoint. Each profession has an AI switch, `ai_enabled`, that sets all of its tasks to 1×.
+The model takes two AI values for each role, one profession's work on one task. Its **ai_eventual** multiplier is the level the curve levels off at once AI is fully absorbed. Its **ai_midpoint** is the year of fastest growth. Each curve starts at exactly 1×, has about half its gain at the midpoint and about 95% of its gain at twice the midpoint. Each profession has an AI switch, `ai_enabled`, that sets all of its roles to 1×. A role's institutional know-how is a separate multiplier, described in model.scn.
 
 ## How the eventual multipliers were chosen
 
@@ -41,6 +41,6 @@ Peng and colleagues found a large gain on a bounded software assignment. METR fo
 
 The two-thirds saving on eligible work is an optimistic five-year extrapolation. Direct estimates of each mission task’s assistable hours and timing would require task-level observations. The model treats changes in quality and side effects as separate questions. The most consequential assumptions to replace with observations are the time spent verifying output and the share of each role’s working hours actually devoted to the tasks.
 
-To change one task, edit its eventual or midpoint under its ai_ entry in model.scn. To turn off AI for a profession, set its workforce's ai_enabled to false. All four switches off give the no-AI baseline.
+To change one role, edit its ai_eventual or ai_midpoint in model.scn, where each role is named by its profession and task. To turn off AI for a profession, set its workforce's ai_enabled to false. All four switches off give the no-AI baseline.
 
 [Five-year curve chart](task-productivity.png) · [Monthly readings for all tasks](task-curves.csv)
