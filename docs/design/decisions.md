@@ -814,3 +814,11 @@ The trace of a run is unchanged: each decision, each time and each near-tie is t
 this change. Only the histories of the sparse integrator's values change, within the tolerances of
 the integration.
 
+- **Local sharing has its closed form for flows with legs.** Groups in supply order (R-A3-09) hold a
+  flow with legs through its one leg in a group, as a directed flow is held. The general solver
+  (`selection.select`) is left to the parts that really couple: a flow with legs in two groups, or
+  in a group and supplying an empty stock, and a route. A task of a pull line between two
+  queues, one of them empty, no longer calls the solver at each evaluation. The closed form gives
+  the selection order's answer up to roundoff ([change 18](#change-18)). The solver's answer is
+  known only to `selection.FEASIBLE` of its size, so a near-tie that this inaccuracy alone made can
+  disappear from a trace.

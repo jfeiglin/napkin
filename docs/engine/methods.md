@@ -148,7 +148,10 @@ stock is a straight line.
   - the flows at the stock that met its bound
   - the flows whose requests or capacities changed
   - the stocks that left a bound.
-- A part has a closed form where one holds (one flow, or groups in supply order). Else
+- A part has a closed form where one holds (one flow, or groups in supply order). Groups in
+  supply order hold flows with legs too: such a flow meets a group through its one leg there, and
+  its other legs carry the same fraction of their requests. A part with a route, or with a flow
+  with legs in a group that also supplies an empty stock, has no closed form. Else
   `selection.select` applies the selection order of local sharing. The order is the hard rows, fair
   sharing tier by tier, the preferred routes, then the values nearest their targets.
 - Sometimes every flow is directed and rigid, and no endpoint has a capacity or a request. Then a

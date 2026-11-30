@@ -5,8 +5,9 @@ there; where its rates with it held move it off, it is free just after; where it
 move it back past the bound that it left, no rates hold just after the moment, and the run stops by
 name. A net rate within the accuracy of the rates is no departure.
 
-The model: a tank of 1 L that empties at 1 h, whose inflow and outflow are flows with legs, so that
-local sharing at the empty tank comes from the general solver (`selection.select`). Its inflow reads a
+The model: a tank of 1 L that empties at 1 h, whose inflow and outflow are flows with legs. Local
+sharing at the empty tank has a closed form (groups in supply order); the test takes it from the
+general solver instead (`selection.select`), whose answers the rule must hold too. Its inflow reads a
 moving clock (the sparse integrator) or nothing that moves (lines). Held at its lower bound, the tank
 gives its outflow what comes in: 1 L/h of the 2 L/h that it asks.
 
@@ -69,6 +70,7 @@ tank:
 def with_slack(monkeypatch, slack):
     """The general solver, giving each served fraction inside its bounds short by `slack` of itself
     after the solver has measured its answer. Gives the number of such fractions of each call."""
+    monkeypatch.setattr(network.Instant, '_groups', lambda self, part: None)  # the general solver
     real = network.select
     calls = []
 

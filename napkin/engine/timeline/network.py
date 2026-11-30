@@ -67,14 +67,18 @@ capacity or a request. A part is solved alone, by a closed form where one holds,
   an endpoint that it alone serves (a request is soft); a route's signed request within the
   capacities of its legs; a flow with legs at the largest fraction, up to one, that its legs'
   capacities allow;
-- **groups in supply order**, for a part of directed flows (R-A3-09: a proportional group alone and
-  a priority order are exact closed forms). A group is the outflow of a store at its lower bound,
-  which shares what flows in, or an endpoint of two flows or more with a capacity. The form holds
-  when each flow is in one group at most, no store of the part rests on its upper bound with
-  inflows, no endpoint of two flows makes a request, and every flow into a store at its lower bound
-  is rigid (its capacity at most its request), so that nothing later raises it. The groups go
-  upstream first, and each fills its claims tier by tier within what it has: equal served
-  fractions within the capacities (water-filling).
+- **groups in supply order**, for a part of directed flows and flows with legs (R-A3-09: a
+  proportional group alone and a priority order are exact closed forms). A group is the outflow of
+  a store at its lower bound, which shares what flows in, or an endpoint of two flows or more with
+  a capacity. A flow with legs meets the groups through one leg at most: the leg's capacity is the
+  flow's fraction of its request that its legs allow, and its other legs carry the fraction that
+  its group gives that leg. The form holds when each flow is in one group at most, no store of the
+  part rests on its upper bound with inflows, no endpoint of two flows makes a request, every
+  directed flow into a store at its lower bound is rigid (its capacity at most its request), so
+  that nothing later raises it, and no flow with legs in a group supplies a store at its lower
+  bound (its fraction would be known only after its group). A leg is rigid: its fraction is at
+  most one. The groups go upstream first, and each fills its claims tier by tier within what it
+  has: equal served fractions within the capacities (water-filling).
 
 Where local sharing has no answer that the oracle defines, the run stops with a failure that names
 the stores (`SimulationError`): a ring of stores at their lower bound that feed one another, and a
@@ -959,7 +963,7 @@ class Instant:
         method and what it reads besides the part."""
         if len(part) == 1 and not self.coupled(part[0]):
             return ('alone',)
-        found = self._groups(part) if (self.net.kinds[part] == DIRECTED).all() else None
+        found = None if (self.net.kinds[part] == ROUTE).any() else self._groups(part)
         return ('_general',) if found is None else found
 
     def _solved(self, part, prepared):
@@ -975,16 +979,22 @@ class Instant:
         return supply_depths(self.net, self.lower, self.carries)
 
     def _groups(self, part):
-        """How a part of directed flows is solved by groups in supply order (see the module), or None
-        where that form does not hold: one inlet and one outlet of a store (`_paired`), or the groups
-        in their order (`_grouped`). It reads connections: each flow of the part is one."""
+        """How a part of directed flows and flows with legs is solved by groups in supply order (see
+        the module), or None where that form does not hold: one inlet and one outlet of a store of
+        directed flows (`_paired`), or the groups in their order (`_grouped`). It reads connections:
+        a directed flow is one, and a flow with legs meets the groups through one leg at most, which
+        a group holds; its other legs carry its fraction of their requests. A flow with legs that a
+        group holds supplies no store at its lower bound: its fraction is known only after its group,
+        and the depths that order the groups follow connections, not flows."""
         net, asked, lower, upper = self.net, self.asked, self.lower, self.upper
         request, capacity = asked.request, self.capacity
-        part = [int(c) for c in (part if net.plain else net.first[part])]
+        flows = [int(f) for f in part]
+        directed = bool((net.kinds[flows] == DIRECTED).all())
+        part = [c for f in flows for c in self._connections(f)]
         if (self.extra[part] > 0).any():
             return None  # a flow with a claim of its own endpoint beside its own claim
         stores = sorted({int(s) for f in part for s in (net.source[f], net.sink[f]) if s >= 0})
-        if len(part) == 2 and not any(request[c] > 0 and not is_claim(request[c]) for c in part):
+        if directed and len(part) == 2 and not any(request[c] > 0 and not is_claim(request[c]) for c in part):
             constrained = [
                 s for s in stores if (lower[s] and net.counts[OUT][s]) or (upper[s] and net.counts[IN][s])
             ]
@@ -1012,7 +1022,10 @@ class Instant:
             ):
                 return None  # an aggregate request
             if lower[s] and len(outs):
-                if not all(capacity[g] <= request[g] or capacity[g] == 0 for g in ins.tolist()):
+                # A leg carries at most its request: its flow's fraction is at most one.
+                if not all(
+                    net.roles[g] == LEG or capacity[g] <= request[g] or capacity[g] == 0 for g in ins.tolist()
+                ):
                     return None  # a flow into an empty store that a later claim could raise
                 groups.append(('supply', s, outs))
             elif len(outs) >= 2 and math.isfinite(asked.end_capacity[OUT][s]):
@@ -1024,6 +1037,16 @@ class Instant:
                 if f in member:
                     return None  # a flow in two groups
                 member[f] = k
+        held = {}  # the leg of each flow with legs that a group holds
+        for c in member:
+            if net.roles[c] == LEG:
+                if int(net.of[c]) in held or (request[c] > 0 and not is_claim(request[c])):
+                    return None  # two legs of one flow in groups, or a leg that asks less than a claim
+                held[int(net.of[c])] = c
+        if held and any(
+            int(net.of[g]) in held for kind, s, _ in groups if kind == 'supply' for g in net.ends[IN].of(s)
+        ):
+            return None  # a flow with legs in a group that supplies a store at its lower bound
         depth = self.depths()
         order = []
         for k, (kind, s, members) in enumerate(groups):
@@ -1039,7 +1062,14 @@ class Instant:
                 [g for g in net.ends[IN].of(s).tolist() if self.carries[g]] if kind == 'supply' else None
             )
             steps.append((members, IN if kind == 'in' else OUT, s, supplied, self._tiers(members)))
-        return ('_grouped', part, [f for f in part if f not in member], steps)
+        free = [c for c in part if c not in member and int(net.of[c]) not in held]
+        # What each flow reads: a directed flow its connection's rate, and a flow with legs the
+        # fraction of the request of its leg that a group holds (-1: none).
+        reads = [
+            (int(net.first[f]), None) if directed or net.kinds[f] == DIRECTED else (held.get(f, -1), f)
+            for f in flows
+        ]
+        return ('_grouped', reads, free, steps)
 
     def _paired(self, part, connections, inlet, outlet, s):
         """The rates of one inlet and one outlet of a store (`paired_rates`), in the order of the
@@ -1050,16 +1080,35 @@ class Instant:
         )
         return np.array([incoming if c == inlet else outgoing for c in connections])
 
-    def _grouped(self, part, connections, free, steps):
-        """The rates of a part by its groups in order (`_groups`): each connection in no group at its
-        request within its capacity, and each group by its fill."""
-        request, capacity = self.asked.request, self.capacity
+    def _grouped(self, part, reads, free, steps):
+        """The values of a part by its groups in order (`_groups`): each connection in no group at its
+        request within its capacity, and each group by its fill. A leg's capacity is its flow's
+        fraction of its request, as far as its legs allow (`_fraction`); a flow with legs serves what
+        its group gives its leg, as a fraction of the leg's request, or else that fraction."""
+        net, request, capacity = self.net, self.asked.request, self.capacity
+        fractions = {}
+        for _, f in reads:
+            if f is not None:
+                if not fractions:
+                    capacity = capacity.copy()
+                mine = net.conns.of(f)
+                fractions[f] = self._fraction(mine)
+                capacity[mine] = fractions[f] * request[mine]
         rates = {f: float(min(request[f], capacity[f])) for f in free}
         for members, side, s, supplied, tiers in steps:
             for f in members:
                 rates[f] = 0.0  # a member that flows into its own store brings nothing
-            rates.update(self._fill(tiers, members, side, s, rates.__getitem__, supplied))
-        return np.array([rates[f] for f in connections])
+            rates.update(self._fill(tiers, members, side, s, rates.__getitem__, supplied, capacity))
+        return np.array(
+            [
+                rates[c]
+                if f is None
+                else rates[c] / request[c]
+                if c >= 0 and is_claim(request[c])
+                else fractions[f]
+                for c, f in reads
+            ]
+        )
 
     def fill(self, members, side, s, rate_of, supplied=None):
         """The rates of the connections `members` of one group at the endpoint (side, s): its claims
@@ -1067,7 +1116,7 @@ class Instant:
         store at its lower bound, within what its inflows `supplied` bring (`rate_of` gives their
         rates), each tier by equal served fractions within the capacities (water-filling). A member
         that asks nothing gets nothing; when none asks, what flows in does not matter."""
-        return self._fill(self._tiers(members), members, side, s, rate_of, supplied)
+        return self._fill(self._tiers(members), members, side, s, rate_of, supplied, self.capacity)
 
     def _tiers(self, members):
         """The claims of `members` (`is_claim`), tier by tier by layer: an array of connections each."""
@@ -1078,10 +1127,10 @@ class Instant:
             for layer in sorted({int(self.layer[net.of[f]]) for f in claims})
         ]
 
-    def _fill(self, tiers, members, side, s, rate_of, supplied):
-        """`fill` with the tiers of its claims (`_tiers`)."""
+    def _fill(self, tiers, members, side, s, rate_of, supplied, capacity):
+        """`fill` with the tiers of its claims (`_tiers`) and the capacity of each connection."""
         asked = self.asked
-        request, capacity = asked.request, self.capacity
+        request = asked.request
         rates = dict.fromkeys(members, 0.0)
         if not tiers:
             return rates
