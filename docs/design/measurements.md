@@ -328,3 +328,51 @@ Times are in CPU seconds. The function times include their callees and overlap.
 At 200 cells, the budget check used 50.59 CPU seconds to bound the piece count in
 `Recorder._fits_bound`. Complete assembly of the two sums grew 4.79× and 5.39×
 with successive doublings. The solver's own history fit grew 2.26× and 2.27×.
+
+## Evaluating only where the mathematics needs it
+
+[Change 34](decisions.md#change-34) measured on the 5-year workforce prototype
+(`prototypes/cyber_workforce_sketch/model.scn`), sampled, seed 1, on one machine of four cores.
+Before is `8c4cebd`; after is `21fa815`.
+
+| Work | Before | After |
+| --- | ---: | ---: |
+| Complete run | 347 s | 43 s |
+| Evaluations of the sparse set's network | 107,573 | 25,351 |
+| ... of them to fit the record | 82,160 | 0 |
+| Calls of the general solver of local sharing (`selection.select`) | 77,548 | 0 |
+| Radau steps | 2,144 | 2,146 |
+
+- **The record.** It read every flow again at Chebyshev points after each step, about 38 times a
+  step, against about 12 evaluations for the step itself. It now takes each step's pieces from the
+  step's own samples (`record.collocated`).
+- **The general solver.** It ran on every evaluation once a queue between two tasks was empty (from
+  2.85 years), at about 2.6 ms for a part of two unknowns. The closed form of supply order now holds
+  flows with legs.
+- **What remains,** in a run with the logger: about 12 s in formulas, 9 s in building sets again
+  (87 sets in the run), 3 s in local sharing, and the rest in Radau's algebra, triggers and books.
+
+**The verification.** `python -m tools.verify` compared the `all` set (258 cases) with the capture
+of `8c4cebd`.
+- **The record change (`495aeaf`, `14e8d1b`)** changed no trace entry of any case, record or
+  resumed.
+- **The closed form (`21fa815`)** changed 5 traces: the roundoff residual of one near-tie placement
+  in the Washington DC variants (3.2e-14 against 1.8e-14 in a band of 1e-6). The time, the placement
+  and every decision were the same.
+- **253 of 258 cases agree numerically.** The 5 others differ where Change 34 says they may:
+  - in 4 heat-wave runs, a death rate of 1.2e-8 people/h differs by 3.3e-10 between nodes, against a
+    flow tolerance of 1e-10;
+  - in the prototype, the served fraction of a collection cohort reads 1 instead of 0 at the instant
+    at which the cohort begins to ask.
+
+**Measured and not adopted.**
+- **A rebuilt set that takes its stores' last step size.** Steps fell 17%, but evaluations rose 5%:
+  after a moment, the inherited step was rejected and taken again more often than the cold start
+  ramped up.
+- **A write that does not change a value starts no rebuild.** 39 of the year's 466 writes were such,
+  each in a moment that built the same set again for other writes.
+- **A step accepted only when its opening rate is resolved,** in place of the books'
+  re-integration. It would have rejected 211 of 280 steps of a year of the prototype that the books
+  accept. Over a whole step, the opening's error integrates to zero.
+- **Component and moving declared solvers recording from their samples.** Their records cost 0.00 to
+  0.02 s in the catalogue's models.
