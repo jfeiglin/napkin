@@ -7,16 +7,12 @@ scenario "CNE and CNA workforce and pipeline accounts — illustrative sketch"
 # Read the file in order: workforce, inventory, operational states, then the
 # quarterly staffing review. Each proposal enters its mission's initial-access
 # queue in operation-equivalents. Assets and collected material have separate units.
-# Each staffed task uses one AI productivity curve for its assigned profession.
-# ai_work is a fixed task setting. It does not add a second time curve.
-# ai_learning separately controls how practice is earned.
+# Each profession's task has one AI productivity curve. Each profession has an
+# AI switch. ai_learning separately controls how practice is earned.
 sketch:
     # Leave both off until the basis of practice is chosen. Turn either on to explore it.
     input practice_from_hours = false @illustration
     input practice_from_output = false @illustration
-    # At year five the assistable part of a task takes one third of its
-    # former hours, including review of the AI's work.
-    input assisted_speedup_at_five = 3 ratio in [1,] @illustration
     input opening_cne_operator_fraction = 0.5 fraction in [0, 1] @illustration
     input opening_cne_analyst_fraction = 0.5 fraction in [0, 1] @illustration
     input opening_discovery_share_of_cna = 0.25 fraction in [0, 1] @illustration
@@ -34,17 +30,8 @@ WorkforcePool:
     input headcount = 0 person in [0 person,] @illustration
     input working_hours_per_person = 2000 labor_h/person/year in [1 labor_h/person/year,] @illustration
     available_rate = formula(this.headcount * this.working_hours_per_person) @accounting
-    # The original profession settings are reference points for study overrides.
-    # At those settings each task uses its own calibration. A ceiling of 1
-    # turns off AI for the profession, including individually configured tasks.
-    reference_gain: ratio = 1 ratio @illustration
-    reference_peak: h = 5 years @illustration
-    input ai_ceiling = 1 + this.reference_gain in [1,] @illustration
-    input ai_peak_time = this.reference_peak in [1 h,] @illustration
-    gain_scale: ratio = (this.ai_ceiling - 1) / this.reference_gain @accounting
-    time_scale: ratio = this.ai_peak_time / this.reference_peak @accounting
-    ai_elapsed = formula(3 * t / this.ai_peak_time)
-    ai_uplift = formula(1 + (this.ai_ceiling - 1) * (-expm1(-this.ai_elapsed)) / (1 + exp(3 - this.ai_elapsed))) @illustration
+    # Off gives every task of this profession its output per hour without AI.
+    input ai_enabled = true @illustration
     spent_hours: formula(labor_h) = formula(sum(StaffAssignment.instances.where(workforce == this).spent_hours)) @accounting
     spent_rate: formula(labor_h/year) = formula(sum(StaffAssignment.instances.where(workforce == this).spent_rate)) @accounting
     assigned_people: formula(person) = formula(this.spent_rate / this.working_hours_per_person) @accounting
@@ -52,40 +39,26 @@ WorkforcePool:
 
 workforce_rd: WorkforcePool
     headcount = 0.5 person @illustration
-    reference_gain = 1.052396 ratio @illustration
-    reference_peak = 2.5 years @illustration
     spent_hours = formula(sum(CapabilityPool.instances.spent_hours))
     spent_rate = formula(sum(CapabilityPool.instances.spent_hours.inflow.actual_rate))
 workforce_operators: WorkforcePool
     headcount = 0.3 person @illustration
-    reference_gain = 0.571519 ratio @illustration
-    reference_peak = 3 years @illustration
 workforce_collection: WorkforcePool
     headcount = 0.18 person @illustration
-    reference_gain = 1.011669 ratio @illustration
-    reference_peak = 2 years @illustration
 workforce_analysts: WorkforcePool
     headcount = 0.3 person @illustration
-    reference_gain = 1.501436 ratio @illustration
-    reference_peak = 1.5 years @illustration
 
-# Each pair has one direct curve. The fractions below are scenario assumptions
-# about baseline labor hours. Calendar waits, queue capacity, and practice are
-# modeled elsewhere. For a comparable finished unit, the assistable hours
-# shrink and the remaining hours stay fixed. Fit the sigmoid to that year-five
-# target at the task's reference timing. An explicit timing edit shifts the
-# curve without recalibrating its ceiling.
+# Each profession's task has one AI multiplier on its output per labor hour,
+# for a finished unit of fixed quality. The sigmoid starts at exactly 1x,
+# rises fastest near the midpoint, where it has about half its gain, reaches
+# about 95% of its gain at twice the midpoint and levels off at eventual.
+# calibration.md gives the basis of each task's two values.
 TaskAICurve:
     workforce: WorkforcePool
-    input assistable_share = 0.5 fraction in [0, 1] @illustration
-    input typical_peak = 2 years in [1 h,] @illustration
-    target_at_five: ratio = 1 / (1 - this.assistable_share + this.assistable_share / sketch.assisted_speedup_at_five) @accounting
-    reference_elapsed: ratio = 3 * (5 years) / this.typical_peak @accounting
-    fraction_at_five: ratio = -expm1(-this.reference_elapsed) / (1 + exp(3 - this.reference_elapsed)) @accounting
-    input ceiling = 1 + this.workforce.gain_scale * (this.target_at_five - 1) / this.fraction_at_five in [1,] @illustration
-    input peak_time = max(1 h, this.typical_peak * this.workforce.time_scale) in [1 h,] @illustration
-    elapsed = formula(3 * t / this.peak_time)
-    uplift = formula(1 + (this.ceiling - 1) * (-expm1(-this.elapsed)) / (1 + exp(3 - this.elapsed)) if this.workforce.ai_ceiling > 1 else 1) @illustration
+    input eventual = 1 ratio in [1,] @illustration
+    input midpoint = 2 years in [1 h,] @illustration
+    elapsed = formula(3 * t / this.midpoint)
+    uplift = formula(1 + (this.eventual - 1) * (-expm1(-this.elapsed)) / (1 + exp(3 - this.elapsed)) if this.workforce.ai_enabled else 1) @illustration
 
 # Each assignment caps the rate at which its tasks can spend hours. Tasks in
 # the same assignment share scarce hours in proportion to their requests.
@@ -160,7 +133,6 @@ CapabilityPool:
     spent_hours: labor_h = 0 labor_h @accounting
         inflow.capacity = formula(this.labor_capacity)
     input base_yield = 0.05 capability/labor_h in [0 capability/labor_h,] @illustration
-    input ai_work = 1 ratio in [0,] @illustration
     input ai_learning = 1 ratio in [0,] @illustration
     input half_life = 1 year in [1 h,] @illustration
     input hour_practice = 0.1 practice/labor_h in [0 practice/labor_h,] @illustration
@@ -168,8 +140,8 @@ CapabilityPool:
     # Nonnegative inflow and proportional decay keep this stock nonnegative.
     knowledge: practice = 0 practice @accounting
     knowledge_factor = formula(1 + this.knowledge / (5 practice + this.knowledge)) @illustration
-    labor_rate = formula(this.labor_capacity if this.base_yield * this.ai_work > 0 capability/labor_h else 0 labor_h/year) @accounting
-    yield_per_hour = formula(this.base_yield * this.ai_work * this.task_curve.uplift * this.knowledge_factor)
+    labor_rate = formula(this.labor_capacity if this.base_yield > 0 capability/labor_h else 0 labor_h/year) @accounting
+    yield_per_hour = formula(this.base_yield * this.task_curve.uplift * this.knowledge_factor)
     full_output = formula(this.labor_rate * this.yield_per_hour) @accounting
     # Previous opening service and observed research yield. Uniform production
     # gives new inventory half an interval of service in the planning estimate.
@@ -296,23 +268,23 @@ CapabilityPool:
 ai_initial_access_pool: TaskAICurve
     workforce = workforce_rd
     # Reusable software work shares time with integration and acceptance checks.
-    assistable_share = 0.65 fraction @illustration
-    typical_peak = 2.5 years @illustration
+    eventual = 1.80 ratio @illustration
+    midpoint = 2.5 years @illustration
 ai_lateral_movement_pool: TaskAICurve
     workforce = workforce_rd
     # Same engineering work mix as the other general-purpose inventory.
-    assistable_share = 0.65 fraction @illustration
-    typical_peak = 2.5 years @illustration
+    eventual = 1.80 ratio @illustration
+    midpoint = 2.5 years @illustration
 ai_collection_pool: TaskAICurve
     workforce = workforce_rd
     # Structured data formats make examples and regression checks reusable.
-    assistable_share = 0.80 fraction @illustration
-    typical_peak = 2 years @illustration
+    eventual = 2.16 ratio @illustration
+    midpoint = 2 years @illustration
 ai_effects_pool: TaskAICurve
     workforce = workforce_rd
     # Independent validation takes a larger share of the engineering hours.
-    assistable_share = 0.55 fraction @illustration
-    typical_peak = 3 years @illustration
+    eventual = 1.66 ratio @illustration
+    midpoint = 3 years @illustration
 
 initial_access_pool: CapabilityPool
     task_curve = ai_initial_access_pool
@@ -349,12 +321,11 @@ OperationalState:
     posted_total: operation = 0 operation @accounting
     input baseline_yield = 0.1 operation/labor_h in [0 operation/labor_h,] @illustration
     input handling_time = 1 month in [1 h,] @illustration
-    input ai_work = 1 ratio in [0,] @illustration
     input ai_learning = 1 ratio in [0,] @illustration
     input half_life = 2 years in [1 h,] @illustration
     knowledge: practice = 1 practice @illustration
     knowledge_factor = formula(1 + this.knowledge / (5 practice + this.knowledge)) @illustration
-    yield_per_hour = formula(this.baseline_yield * this.ai_work * this.operator_ai * this.knowledge_factor)
+    yield_per_hour = formula(this.baseline_yield * this.operator_ai * this.knowledge_factor)
     resource_capacity: formula(operation/year) = formula(0 operation/year)
     demand = formula(min(this.operations / this.handling_time, this.resource_capacity))
     labor_claim = formula(this.demand / this.yield_per_hour if any(this.accrue_work.occurrences.active) and this.yield_per_hour > 0 else 0 labor_h/year)
@@ -401,13 +372,13 @@ ProposalGeneration:
 ai_cne_proposals: TaskAICurve
     workforce = workforce_analysts
     # Comparing and summarizing records leaves a relevance judgment.
-    assistable_share = 0.80 fraction @illustration
-    typical_peak = 1.5 years @illustration
+    eventual = 2.14 ratio @illustration
+    midpoint = 1.5 years @illustration
 ai_cna_proposals: TaskAICurve
     workforce = workforce_analysts
     # Similar synthesis, with more judgment about the evidence for a proposed outcome.
-    assistable_share = 0.70 fraction @illustration
-    typical_peak = 2 years @illustration
+    eventual = 1.89 ratio @illustration
+    midpoint = 2 years @illustration
 
 cne_proposals: ProposalGeneration
     title "CNE proposal generation"
@@ -423,18 +394,18 @@ cna_proposals: ProposalGeneration
 ai_cne_proposed: TaskAICurve
     workforce = workforce_operators
     # Documentation and status reconciliation are easier to assist than coordination.
-    assistable_share = 0.45 fraction @illustration
-    typical_peak = 2.5 years @illustration
+    eventual = 1.45 ratio @illustration
+    midpoint = 2.5 years @illustration
 ai_cne_access_established: TaskAICurve
     workforce = workforce_operators
     # Handoffs and resolving local discrepancies take more operator attention.
-    assistable_share = 0.35 fraction @illustration
-    typical_peak = 3 years @illustration
+    eventual = 1.35 ratio @illustration
+    midpoint = 3 years @illustration
 ai_cne_positioned: TaskAICurve
     workforce = workforce_operators
     # Repeated setup records and data-quality checks leave a human acceptance check.
-    assistable_share = 0.60 fraction @illustration
-    typical_peak = 2 years @illustration
+    eventual = 1.67 ratio @illustration
+    midpoint = 2 years @illustration
 
 # Preserve the former proposed and planned opening stock in a single queue.
 cne_proposed: OperationalState
@@ -466,13 +437,13 @@ cne_setup_deliveries: OperationalState
 ai_cne_collection_active: TaskAICurve
     workforce = workforce_collection
     # Intake and indexing can be assisted. Unusual material still needs review.
-    assistable_share = 0.65 fraction @illustration
-    typical_peak = 2 years @illustration
+    eventual = 1.77 ratio @illustration
+    midpoint = 2 years @illustration
 ai_cne_material_waiting: TaskAICurve
     workforce = workforce_collection
     # Normalizing, grouping and summarizing material are the bulk of this task.
-    assistable_share = 0.90 fraction @illustration
-    typical_peak = 1.25 years @illustration
+    eventual = 2.50 ratio @illustration
+    midpoint = 1.25 years @illustration
 
 cne_collection_active:
     task_curve: TaskAICurve = ai_cne_collection_active
@@ -593,14 +564,13 @@ cne_collection_active:
             else:
                 accounts.open_portfolio.start()
     input baseline_yield = 0.4 material/labor_h in [0 material/labor_h,] @illustration
-    input ai_work = 1 ratio in [0,] @illustration
     input ai_learning = 1 ratio in [0,] @illustration
     input half_life = 2 years in [1 h,] @illustration
     knowledge: practice = 1 practice @illustration
     knowledge_factor = formula(1 + this.knowledge / (5 practice + this.knowledge)) @illustration
     hours_per_asset = 18 labor_h/asset/year @illustration
-    yield_per_hour = formula(this.baseline_yield * this.ai_work * this.task_curve.uplift * this.knowledge_factor)
-    claim = formula(this.assets * this.hours_per_asset if any(this.collect_material.occurrences.active) and this.baseline_yield * this.ai_work > 0 material/labor_h else 0 labor_h/year)
+    yield_per_hour = formula(this.baseline_yield * this.task_curve.uplift * this.knowledge_factor)
+    claim = formula(this.assets * this.hours_per_asset if any(this.collect_material.occurrences.active) and this.baseline_yield > 0 material/labor_h else 0 labor_h/year)
     assigned_people: formula(person) = formula(this.claim * cne_collection_staff.served_share / workforce_collection.working_hours_per_person) @accounting
     labor_rate: formula(labor_h/year) = formula(this.assigned_people * workforce_collection.working_hours_per_person) @accounting
     full_output = formula(this.labor_rate * this.yield_per_hour)
@@ -623,14 +593,13 @@ cne_material_waiting:
     input opening_material = 20 material in [0 material,] @illustration
     material_waiting: material = this.opening_material in [0 material,] @accounting
     input baseline_yield = 0.22 material/labor_h in [0 material/labor_h,] @illustration
-    input ai_work = 1 ratio in [0,] @illustration
     input ai_learning = 1 ratio in [0,] @illustration
     input half_life = 2 years in [1 h,] @illustration
     knowledge: practice = 1 practice @illustration
     knowledge_factor = formula(1 + this.knowledge / (5 practice + this.knowledge)) @illustration
     # Request the hours needed to clear the current queue within its handling time.
     input handling_time = 1 month in [1 h,] @illustration
-    yield_per_hour = formula(this.baseline_yield * this.ai_work * this.task_curve.uplift * this.knowledge_factor)
+    yield_per_hour = formula(this.baseline_yield * this.task_curve.uplift * this.knowledge_factor)
     claim = formula(this.material_waiting / (this.handling_time * this.yield_per_hour) if any(this.process_material.occurrences.active) and this.yield_per_hour > 0 else 0 labor_h/year)
     assigned_people: formula(person) = formula(this.claim * cne_collection_staff.served_share / workforce_collection.working_hours_per_person) @accounting
     labor_rate: formula(labor_h/year) = formula(this.assigned_people * workforce_collection.working_hours_per_person) @accounting
@@ -663,28 +632,28 @@ cne_material_waiting.process_material.start()
 ai_cna_proposed: TaskAICurve
     workforce = workforce_operators
     # Same shared task as CNE access.
-    assistable_share = 0.45 fraction @illustration
-    typical_peak = 2.5 years @illustration
+    eventual = 1.45 ratio @illustration
+    midpoint = 2.5 years @illustration
 ai_cna_access_established: TaskAICurve
     workforce = workforce_operators
     # Same shared task as CNE positioning.
-    assistable_share = 0.35 fraction @illustration
-    typical_peak = 3 years @illustration
+    eventual = 1.35 ratio @illustration
+    midpoint = 3 years @illustration
 ai_cna_positioned: TaskAICurve
     workforce = workforce_operators
     # Preparing records leaves more hands-on checking than source setup.
-    assistable_share = 0.50 fraction @illustration
-    typical_peak = 2.5 years @illustration
+    eventual = 1.53 ratio @illustration
+    midpoint = 2.5 years @illustration
 ai_cna_ready: TaskAICurve
     workforce = workforce_operators
     # The most coordination-heavy task has the least routine paperwork.
-    assistable_share = 0.25 fraction @illustration
-    typical_peak = 3 years @illustration
+    eventual = 1.23 ratio @illustration
+    midpoint = 3 years @illustration
 ai_cna_awaiting_assessment: TaskAICurve
     workforce = workforce_analysts
     # Organizing evidence and drafting findings are easier than judging causation.
-    assistable_share = 0.60 fraction @illustration
-    typical_peak = 2.25 years @illustration
+    eventual = 1.68 ratio @illustration
+    midpoint = 2.25 years @illustration
 
 cna_proposed: OperationalState
     operator_staff = cna_operators
@@ -720,14 +689,13 @@ cna_awaiting_assessment:
     task_curve: TaskAICurve = ai_cna_awaiting_assessment
     operations = formula(cna_assessment_intake.operations) @accounting
     input baseline_yield = 0.06 operation/labor_h in [0 operation/labor_h,] @illustration
-    input ai_work = 1 ratio in [0,] @illustration
     input ai_learning = 1 ratio in [0,] @illustration
     input half_life = 2 years in [1 h,] @illustration
     knowledge: practice = 1 practice @illustration
     knowledge_factor = formula(1 + this.knowledge / (5 practice + this.knowledge)) @illustration
     # Request the hours needed to clear the current queue within its handling time.
     input handling_time = 1 month in [1 h,] @illustration
-    yield_per_hour = formula(this.baseline_yield * this.ai_work * this.task_curve.uplift * this.knowledge_factor)
+    yield_per_hour = formula(this.baseline_yield * this.task_curve.uplift * this.knowledge_factor)
     claim = formula(this.operations / (this.handling_time * this.yield_per_hour) if any(this.assess.occurrences.active) and this.yield_per_hour > 0 else 0 labor_h/year)
     assigned_people: formula(person) = formula(this.claim * cna_analysts.served_share / workforce_analysts.working_hours_per_person) @accounting
     labor_rate: formula(labor_h/year) = formula(this.assigned_people * workforce_analysts.working_hours_per_person) @accounting
