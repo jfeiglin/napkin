@@ -358,50 +358,60 @@ cne_setup: Step
 # units and task events require concrete declarations.
 cne_collection_active:
     role: Role = collection_collect
+    capability: CapabilityPool = collection_pool
     input opening_assets = 4 asset in [0 asset,] @illustration
-    setup_completed = formula(cne_setup_deliveries.operations) @accounting
-    # A partially formed closed source is always the youngest activated source.
-    # Count its reserved width only as that outstanding part of setup completes.
-    latest_closed_end = formula(max(this.cohort.occurrences.closed_end) if count(this.cohort.occurrences) > 0 else 0 asset)
-    reserved_closures = formula(sum(this.cohort.occurrences.closed_width))
-    retired_assets = formula(this.reserved_closures - max(0 asset, this.latest_closed_end - this.activated_assets)) @accounting
-    closed_sources = formula(count(this.cohort.occurrences.closed)) @accounting
-    lost_to_burn: asset = 0 asset @accounting
     input assets_per_setup = 1 asset/operation in [0 asset/operation,] @illustration
-    # Each completed fraction collects immediately. Fractions of one setup
-    # operation share the time its first fraction came into use. The opening
-    # assets all have age zero at the start. A voluntary closure names one
-    # source. An external loss removes the oldest remaining mass.
-    exited_assets = formula(this.retired_assets + this.lost_to_burn)
+    input burns_per_material = 0.002 capability/material in [0 capability/material,] @illustration
+    # Fraction of live sources lost per burned collection capability.
+    input burn_loss_fraction = 0.2 ratio/capability in [0 ratio/capability,] @illustration
+    setup_completed = formula(cne_setup_deliveries.operations) @accounting
     activated_assets = formula(this.opening_assets + this.setup_completed * this.assets_per_setup) @accounting
-    assets = formula(this.activated_assets - this.exited_assets) @accounting
-    # This is assets >= 0 written as two linear comparisons that the
-    # engine can check continuously, including during a closed source's setup.
-    assert this.activated_assets >= this.reserved_closures + this.lost_to_burn or this.latest_closed_end >= this.reserved_closures + this.lost_to_burn @accounting
-    lowest_log_novelty = formula(this.cohort.occurrences.by(weakest_rank).at(0).log_novelty if any(this.cohort.occurrences.live) else 0)
+    retired_assets = formula(sum(this.cohort.occurrences.retired_size)) @accounting
+    closed_sources = formula(count(this.cohort.occurrences.closed)) @accounting
+    lost_to_burn = formula(sum(this.cohort.occurrences.burned_size)) @accounting
+    exited_assets = formula(this.retired_assets + this.lost_to_burn)
+    # Track total live assets from static stocks (setup completions and burns)
+    # plus event-updated cohort weights so collection flows need no dynamic sum
+    # over cohorts. Every formed live cohort shrinks by the same burn factor.
+    live_scale: asset = this.opening_assets @accounting
+    forming_first: asset = this.opening_assets @accounting
+    forming_end: asset = this.opening_assets + this.assets_per_setup * (1 operation) @accounting
+    forming_burned_start: capability = 0 capability @accounting
+    forming_closed: bool = false @accounting
+    forming_born = formula(max(0 asset, min(this.forming_end, this.activated_assets) - this.forming_first))
+    forming_live = formula(this.forming_born * exp(-this.burn_loss_fraction * max(0 capability, this.capability.burned - this.forming_burned_start)) if not this.forming_closed else 0 asset)
     # Every live asset receives the same collection hours, so each source
     # supplies material in proportion to its live size, whatever its novelty.
-    live_mass = formula(sum(this.cohort.occurrences.live_size))
+    assets = formula(this.live_scale * exp(-this.burn_loss_fraction * this.capability.burned) + this.forming_live) @accounting
+    # Both terms of assets are nonnegative once live_scale is nonnegative.
+    assert this.live_scale >= 0 asset @accounting
+    lowest_log_novelty = formula(this.cohort.occurrences.by(weakest_rank).at(0).log_novelty if any(this.cohort.occurrences.live) else 0)
     # The expected novelty of the next unit collected from the live sources.
-    portfolio_novelty = formula(sum(this.cohort.occurrences.weighted_novelty) / this.live_mass if this.live_mass > 0 asset else 0)
+    portfolio_novelty = formula(sum(this.cohort.occurrences.weighted_novelty) / this.assets if this.assets > 0 asset else 0) @accounting
+    input baseline_yield = 4e-5 material/labor_h in [0 material/labor_h,] @illustration
+    # Each live source can absorb at most this many collection hours a year.
+    hours_per_asset = 180000 labor_h/asset/year @illustration
+    yield_per_hour = formula(this.baseline_yield * this.role.multiplier)
+    # The role can use its people's hours only up to what the live sources absorb.
+    usable_hours = formula(min(this.role.max_hours, this.assets * this.hours_per_asset)) @accounting
+    hours_per_live_asset = formula(min(this.hours_per_asset, this.role.max_hours / max(this.assets, 1e-12 asset)) if this.assets > 0 asset else 0 labor_h/asset/year) @accounting
+    full_output = formula(this.usable_hours * this.yield_per_hour)
     cohort = event(first_asset: asset, end_asset: asset, starts_after: operation, opening: bool): @accounting
-        started_working: h = t
-        unused_time: h = 0 h
-        source_started = formula(started_working + unused_time)
         # Opening inventory has already used the opening sources in proportion to their sizes.
-        material_collected: material = cne_material_waiting.opening_material * ((end_asset - first_asset) / this.opening_assets) if opening and this.opening_assets > 0 asset else 0 material @accounting
-        closed: bool = false @accounting
+        material_collected: material = cne_material_waiting.opening_material * (1 asset / this.opening_assets) if opening and this.opening_assets > 0 asset else 0 material @accounting
+        burned_at_start: capability = this.capability.burned
         burned_at_close: asset = 0 asset @accounting
+        formed: bool = false @accounting
+        closed: bool = false @accounting
+        scale_weight = formula((end_asset - first_asset) * exp(this.burn_loss_fraction * burned_at_start))
         log_novelty = formula(-ln(2) * material_collected / cne_value.novelty_half_amount)
         next_novelty = formula(exp(log_novelty))
+        # Burned collection capabilities shrink every live source proportionally.
+        survival = formula(exp(-this.burn_loss_fraction * max(0 capability, this.capability.burned - burned_at_start)))
         born_size = formula(max(0 asset, min(end_asset, this.activated_assets) - first_asset))
-        # The FIFO burn counter indexes only mass eligible for an external loss.
-        # Closing a cohort takes its unburned width out of every later cohort's index.
-        closed_width = formula(end_asset - first_asset - burned_at_close if closed else 0 asset)
-        closed_end = formula(end_asset if closed else 0 asset)
-        burn_start = formula(first_asset - sum(this.cohort.occurrences.where(first_asset < first_asset).closed_width))
+        live_size = formula(born_size * survival if not closed else 0 asset)
+        burned_size = formula(born_size - live_size if not closed else burned_at_close)
         retired_size = formula(max(0 asset, born_size - burned_at_close) if closed else 0 asset)
-        live_size = formula(max(0 asset, born_size - max(0 asset, this.lost_to_burn - burn_start)) if not closed else 0 asset)
         live = formula(live_size > 0 asset)
         # A positive rank preserves the ordering even when exp(log_novelty)
         # underflows. Closed and pending sources rank below every live source.
@@ -409,40 +419,66 @@ cne_collection_active:
         weakest_rank = formula(-live_rank if live else -2)
         better_size = formula(live_size if log_novelty > this.lowest_log_novelty else 0 asset)
         weighted_novelty = formula(live_size * next_novelty)
-        # A source owns the interval starting at the sum of all earlier live sizes.
-        # The negative key keeps empty intervals out of a draw, including at zero.
-        mass_start = formula(sum(this.cohort.occurrences.where(first_asset < first_asset).live_size) if live_size > 0 asset else -1 asset)
-        # Advance the start clock only while this source has no active fraction.
-        flow wait_for_setup: SOURCE -> unused_time
-            request = formula(1 if not opening and this.setup_completed <= starts_after else 0)
+        cohort_hours = formula(live_size * this.hours_per_live_asset)
+        cohort_output = formula(cohort_hours * this.yield_per_hour)
+        # Deplete each live source continuously at the portfolio rate per asset,
+        # scaled by the formed share while setup is still completing.
+        cohort_depletion = formula(this.hours_per_live_asset * this.yield_per_hour * born_size * (1 asset / (end_asset - first_asset)) if live and end_asset > first_asset else 0 material/year)
+        # Hours, collected material, capability burns, practice and source
+        # depletion move together at one served fraction.
+        flow collect:
+            flow labor: SOURCE -> this.role.hours_spent
+                request = formula(cohort_hours)
+            flow completed: SOURCE -> cne_material_waiting.material_waiting
+                request = formula(cohort_output)
+            flow burn: this.capability.on_shelf -> this.capability.burned
+                request = formula(cohort_output * this.burns_per_material)
+            flow learning: SOURCE -> this.role.practice
+                request = formula(cohort_output / (1 material))
+            flow deplete: SOURCE -> material_collected
+                request = formula(cohort_depletion)
         until opening or this.setup_completed >= starts_after + 1 operation
         after 0 h:
-            started_working += unused_time
-            unused_time = 0 h
+            formed = true
+            if not opening and not closed:
+                this.live_scale += scale_weight
             if opening:
                 if end_asset < this.opening_assets:
                     this.cohort.start(end_asset, min(end_asset + 1 asset, this.opening_assets), 0 operation, true)
             else:
+                this.forming_first = end_asset
+                this.forming_end = end_asset + this.assets_per_setup * (1 operation)
+                this.forming_burned_start = this.capability.burned
+                this.forming_closed = false
                 if this.assets_per_setup > 0 asset/operation:
                     this.cohort.start(end_asset, end_asset + this.assets_per_setup * (1 operation), starts_after + 1 operation, false)
-        # Keep the ledger writable while any fraction of this source remains.
-        until closed or this.lost_to_burn >= burn_start + end_asset - first_asset
+        until closed
+        after 0 h:
+            material_collected = 0 material
     close_source = event(source_key: asset in [0 asset,]): @accounting
         # A lot already collected keeps its source and expected value.
         until cne_value.collected_units < cne_value.received_units + 1
         after 0 h:
             if count(this.cohort.occurrences.where(first_asset == source_key)) > 0:
                 if this.cohort.occurrences.by(first_asset).at(source_key).live:
+                    if this.cohort.occurrences.by(first_asset).at(source_key).formed:
+                        this.live_scale = max(0 asset, this.live_scale - this.cohort.occurrences.by(first_asset).at(source_key).scale_weight)
+                    else:
+                        this.forming_closed = true
                     this.cohort.occurrences.by(first_asset).at(source_key).burned_at_close = this.cohort.occurrences.by(first_asset).at(source_key).born_size - this.cohort.occurrences.by(first_asset).at(source_key).live_size
                     this.cohort.occurrences.by(first_asset).at(source_key).closed = true
     # At a review, keep a source unless more valuable work can fill the
     # collection profession's quarter of hours without it.
     review_sources = event(): @accounting
         candidate_key: asset = 0 asset
+        candidate_size: asset = 0 asset
         candidate_price: ratio = 0
         better_mass: asset = 0 asset
+        other_mass: asset = 0 asset
         quarter_hours: labor_h = 0 labor_h
         better_hours: labor_h = 0 labor_h
+        other_hours: labor_h = 0 labor_h
+        backlog_hours: labor_h = 0 labor_h
         hours_per_unit: labor_h/material = 0 labor_h/material
         backlog_units: number = 0
         backlog_price: ratio = 0
@@ -452,19 +488,24 @@ cne_collection_active:
             quarter_hours = workforce_collection.available_rate * sketch.review_interval
             if quarter_hours > 0 labor_h and this.yield_per_hour > 0 material/labor_h and cne_material_waiting.yield_per_hour > 0 material/labor_h and any(this.cohort.occurrences.live):
                 candidate_key = this.cohort.occurrences.by(weakest_rank).at(0).first_asset
+                candidate_size = this.cohort.occurrences.by(first_asset).at(candidate_key).live_size
                 candidate_price = this.cohort.occurrences.by(first_asset).at(candidate_key).next_novelty
                 better_mass = sum(this.cohort.occurrences.better_size)
+                other_mass = max(0 asset, this.assets - candidate_size)
                 # New material costs both collection and processing hours.
                 hours_per_unit = 1 / this.yield_per_hour + 1 / cne_material_waiting.yield_per_hour
                 better_hours = better_mass * this.hours_per_asset * sketch.review_interval * this.yield_per_hour * hours_per_unit
+                other_hours = other_mass * this.hours_per_asset * sketch.review_interval * this.yield_per_hour * hours_per_unit
                 # Existing sealed material costs only processing hours. Price
                 # this queue at the mean expected value sealed into its lots.
                 backlog_units = cne_value.received_units - cne_value.valued_units
                 if backlog_units > 0:
                     backlog_price = cne_value.expected_outstanding / (backlog_units * (1 value_point))
                     if backlog_price * cne_material_waiting.yield_per_hour * hours_per_unit > candidate_price:
-                        better_hours += min(cne_material_waiting.material_waiting, backlog_units * (1 material)) / cne_material_waiting.yield_per_hour
-                if better_hours >= quarter_hours:
+                        backlog_hours = min(cne_material_waiting.material_waiting, backlog_units * (1 material)) / cne_material_waiting.yield_per_hour
+                        better_hours += backlog_hours
+                        other_hours += backlog_hours
+                if better_hours > 0 labor_h and other_hours >= quarter_hours:
                     closures_before = this.closed_sources
                     release = true
                     this.close_source.start(candidate_key)
@@ -472,22 +513,6 @@ cne_collection_active:
         after 0 h:
             if release:
                 this.review_sources.start()
-    input baseline_yield = 4e-5 material/labor_h in [0 material/labor_h,] @illustration
-    # Each live source can absorb at most this many collection hours a year.
-    hours_per_asset = 180000 labor_h/asset/year @illustration
-    yield_per_hour = formula(this.baseline_yield * this.role.multiplier)
-    # The role can use its people's hours only up to what the live sources absorb.
-    usable_hours = formula(min(this.role.max_hours, this.assets * this.hours_per_asset)) @accounting
-    full_output = formula(this.usable_hours * this.yield_per_hour)
-    collect_material = event(): @accounting
-        flow activity:
-            flow labor: SOURCE -> this.role.hours_spent
-                request = formula(this.usable_hours)
-            flow completed: SOURCE -> cne_material_waiting.material_waiting
-                request = formula(this.full_output)
-            flow learning: SOURCE -> this.role.practice
-                request = formula(this.full_output / (1 material))
-        after 25 years
 
 cne_material_waiting:
     role: Role = collection_process
@@ -511,7 +536,6 @@ cne_intelligence_processed:
 
 cne_collection_active.cohort.start(0 asset, min(1 asset, cne_collection_active.opening_assets), 0 operation, true)
 cne_collection_active.cohort.start(cne_collection_active.opening_assets, cne_collection_active.opening_assets + cne_collection_active.assets_per_setup * (1 operation), 0 operation, false)
-cne_collection_active.collect_material.start()
 cne_material_waiting.process_material.start()
 
 # CNA queues. These are different instances from the CNE ones, including
@@ -593,11 +617,6 @@ cne_value:
 
     receive = event(unit_id: number): @accounting
         collected_at: h = 0 h
-        source_started: h = 0 h
-        source_position: asset = 0 asset
-        source_quantile: ratio = 0
-        total_mass: asset = 0 asset
-        prior_source_material: material = 0 material
         opening_share: ratio = 0
         novelty: ratio = 1
         prefix_before: value_point = 0 value_point
@@ -605,14 +624,8 @@ cne_value:
         after 0 h:
             if unit_id > this.opening_units:
                 collected_at = t
-                source_quantile = uniform(0, 1).draw()
-                total_mass = cne_collection_active.live_mass
-                source_position = cne_collection_active.cohort.occurrences.by(mass_start).at(source_quantile * total_mass).first_asset
-                source_started = cne_collection_active.cohort.occurrences.by(first_asset).at(source_position).source_started
                 opening_share = clip(this.opening_units - (unit_id - 1), 0, 1)
-                prior_source_material = cne_collection_active.cohort.occurrences.by(first_asset).at(source_position).material_collected
-                novelty = opening_share + (1 - opening_share) * cne_collection_active.cohort.occurrences.by(first_asset).at(source_position).next_novelty
-                cne_collection_active.cohort.occurrences.by(first_asset).at(source_position).material_collected += (1 - opening_share) * (1 material)
+                novelty = opening_share + (1 - opening_share) * cne_collection_active.portfolio_novelty
             prefix_before = this.received_expected
             this.received_units = unit_id
             this.received_expected += novelty * (1 value_point)
