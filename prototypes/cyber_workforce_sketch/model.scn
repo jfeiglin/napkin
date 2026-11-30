@@ -525,18 +525,12 @@ cne_material_waiting:
     input opening_material = 20 material in [0 material,] @illustration
     material_waiting: material = this.opening_material in [0 material,] @accounting
     input baseline_yield = 2.2e-5 material/labor_h in [0 material/labor_h,] @illustration
-    # Drain time over which remaining backlog is cleared as the queue approaches
-    # empty, keeping processing throttled cleanly via usable_hours instead of
-    # hitting an empty-stock served-fraction split when cohorts spawn.
-    input queue_drain_time = 2 days in [1 h,] @illustration
     yield_per_hour = formula(this.baseline_yield * this.role.multiplier)
-    available_material_rate = formula(cne_collection_active.full_output + this.material_waiting / this.queue_drain_time)
-    usable_hours = formula(min(this.role.max_hours, this.available_material_rate / this.yield_per_hour) if this.yield_per_hour > 0 material/labor_h else 0 labor_h/year) @accounting
-    full_output = formula(this.usable_hours * this.yield_per_hour)
+    full_output = formula(this.role.max_hours * this.yield_per_hour)
     process_material = event(): @accounting
         flow activity:
             flow labor: SOURCE -> this.role.hours_spent
-                request = formula(this.usable_hours)
+                request = formula(this.role.max_hours)
             flow completed: this.material_waiting -> cne_intelligence_processed.material_processed
                 request = formula(this.full_output)
             flow learning: SOURCE -> this.role.practice
