@@ -129,11 +129,11 @@ def test_failure_beyond_an_earlier_stop_waits_until_the_failed_interval(model, m
     field = Sparse.field
     failed_at = []
 
-    def fail_after(self, t, y, *, allocation=False):
+    def fail_after(self, t, y, *, allocation=False, watched=None):
         if t > 1.1:
             failed_at.append(t)
             raise ArithmeticError('past the permitted rate interval')
-        return field(self, t, y, allocation=allocation)
+        return field(self, t, y, allocation=allocation, watched=watched)
 
     monkeypatch.setattr(Sparse, 'field', fail_after)
     live = Run(Plan.of(model.program, model.configuration), (Breakpoint('tank.pause.step[0]'),))
