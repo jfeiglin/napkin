@@ -28,12 +28,13 @@ import matplotlib.pyplot as plt  # noqa: E402
 import napkin  # noqa: E402
 
 YEAR = 8760.0
-MONTHS = 60
+MONTHS = 96
 # Each profession's AI curve applies to every task of that profession.
 PROFESSIONS = {
     'workforce_developers': 'Developers',
     'workforce_operators': 'Operators',
     'workforce_analysts': 'Analysts',
+    'workforce_authority': 'Decision-makers',
 }
 # The reference categorical palette in its fixed order, with a dash pattern and an end marker for
 # each slot, so that no line is told apart by color alone.
@@ -41,6 +42,7 @@ SERIES = [
     ('#257de0', '-', 'o'),
     ('#f47230', '--', 's'),
     ('#00b894', '-.', '^'),
+    ('#f2a600', ':', 'D'),
 ]
 INK, SECOND, GRID = '#191919', '#666666', '#e3e3e3'
 
@@ -85,7 +87,7 @@ def main():
     figure.text(
         0.08,
         0.875,
-        'Output per labor-hour relative to year 0, for every task of the profession.',
+        'Output per labor-hour relative to year 0 (decisions per person for decision-makers).',
         fontsize=10.5,
         color=SECOND,
     )
@@ -113,9 +115,9 @@ def main():
             annotation_clip=False,
         )
     top = max(max(curve) for curve in curves.values())
-    axes.set_xlim(0, 5)
+    axes.set_xlim(0, MONTHS / 12)
     axes.set_ylim(0.95, top + 0.1)
-    axes.set_xticks(range(6))
+    axes.set_xticks(range(MONTHS // 12 + 1))
     axes.set_xlabel('Model year', fontsize=9, color=SECOND)
     axes.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f'{v:g}×'))
     axes.grid(axis='y', color=GRID, linewidth=0.8)

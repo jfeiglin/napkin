@@ -1,54 +1,111 @@
-# AI productivity assumptions for the five-year workforce prototype
+# AI assumptions for the cyber workforce prototype
 
-> **Status (rebuild in progress).** The model now has one AI curve for each profession, not one for
-> each task: developers 1.80× at a 2.5-year midpoint, operators 1.45× at 2.5 years, analysts 1.90× at
-> 2 years. These are placeholders taken from the typical values of the table below. A later step of
-> the rebuild rewrites this page from new evidence, adds the decision-makers' curve and pairs each
-> curve with the risks it brings. The per-task table below is kept for reference.
+The numbers here are central placeholders for a hypothetical state, chosen from public evidence. They
+are not measurements of any real organization. Step 8 of the rebuild sweeps AI strength and danger
+around them; the result the model is built to show is whether the effects share breaks out or stays
+trapped across that range, not any single run.
 
-The curves measure completed output per labor hour for a given task, holding the unit of output and its quality fixed. Each staffed task has one curve for the profession doing that task. The staffing review reads the same yield as the live work queue.
+## How AI enters the model
 
-The model takes two AI values for each role, one profession's work on one task. Its **ai_eventual** multiplier is the level the curve levels off at once AI is fully absorbed. Its **ai_midpoint** is the year of fastest growth. Each curve starts at exactly 1×, has about half its gain at the midpoint and about 95% of its gain at twice the midpoint. Each profession has an AI switch, `ai_enabled`, that sets all of its roles to 1×. A role's institutional know-how is a separate multiplier, described in model.scn.
+**One curve per profession.** AI raises output per labor hour for every task of a profession on one
+sigmoid in time: `1 + (ai_eventual − 1) · S(3t / ai_midpoint)`, with `S(x) = (1 − e^−x) / (1 + e^(3 − x))`.
+It starts at exactly 1×, has about half its gain at the midpoint and about 95% at twice the midpoint.
+For decision-makers it raises decisions per person. Inside a profession, the evidence differs between
+tasks (vulnerability research is measured far better than effects), mainly because few people
+outside the classified space can judge effects, not because the work differs; so the model keeps one
+curve per profession.
 
-## How the eventual multipliers were chosen
+| Profession | `ai_eventual` | `ai_midpoint` | Basis |
+|---|---:|---:|---|
+| Developers | 2.5× | 2 years | Vulnerability research at mass scale now [5][6][15]; exploit writing a 2026 step change, limited to the top models [5][16] |
+| Operators | 2.0× | 2.5 years | AI-run access and collection in the wild [1][3], partial on test ranges [7][8], noisy [14] |
+| Analysts | 3.0× | 2 years | Targeting and reporting volume up 10–100× in kinetic cases [31][34]; the largest volume effect in collection [1][14][36] |
+| Decision-makers | 1.3× | 3 years | AI mostly packages material for the decision [29][30]; humans stay at the gates [1][41] |
 
-Consider 100 analyst-hours spent on outcome assessment. The assumption is that 60 hours go to work such as organizing evidence and drafting findings. By year five, that component takes 20 hours, including routine checks. The remaining 40 hours for independent judgment still take 40 hours. The same output therefore takes 60 hours in total, or 1.67× as much output per hour. A 40% saving on the assistable component instead gives 100 / (40 + 36) = 1.32×.
+**Every state takes all of AI's uplift, and all of its danger.** There is no reliance setting. Each
+danger is its base times `1 + strength · (uplift − 1)`, where uplift is the multiplier of the
+profession that drives it (`ai_danger` in model.scn):
 
-With assistable share *f* and assisted-component speedup *s*, the year-five multiplier is 1 / [(1 − f) + f / s]. The optimistic assumption is *s* = 3. Each task's eventual multiplier is the level that brings its curve to that multiplier at year five at its midpoint, rounded to two decimals. The model holds the rounded eventual values, not *f* or *s*. A sensitivity run with *s* = 5/3 therefore needs new eventual values from the same calculation. Institutional learning, headcount, queues and capability availability have their own equations. This calculation measures the AI contribution alone.
+| Danger | Driven by | Base | Strength | At full uplift | Basis |
+|---|---|---:|---:|---|---|
+| Exposure: the chance an operation is noticed, and the rate for live collection | the step's own profession (operators) | per step | 1 | 2× as often | "trade stealth for velocity… forensically noisy" [14]; ranges flagged more as models went further [8][9] |
+| Wrong or stale targets | analysts | 10% | 1.5 | 40% | Maven's object identification about 60% accurate against 84% for humans [30]; Minab blamed on stale data through a faster pipeline [30][31]; Lavender about 10% error at about 20 seconds of review [35][U] |
+| Unintended effects (miss or overshoot) | developers and operators, averaged | 15% | 1 | about 2.25× | OT range reached by a mechanism the model did not understand [9]; plans held up in only 60–74% of repeat runs [26][U] |
+| Optimistic assessment: perceived success inflated by this share | analysts | 0 | 0.25 | +50% | agents overstate findings and claim success after failing [1][21][23]; a targeting AI 25% accurate at 90% confidence [30] |
 
-## Work assumptions
+Approval scrutiny needs no separate danger: as AI raises what analysts and operators send up, each
+desk's pace rises past its normal rate and its catch falls (`authority`). Assessment optimism also
+teaches less: an inflated assessment adds lessons only for its true part.
 
-The percentages below are illustrative shares of the hours people spend working. The fast-adopting end assumes structured material, repeated work and results that can be checked cheaply. Work involving ambiguous evidence, coordination or independent validation reaches its fastest rate of improvement later. All numerical shares and the timing of uptake are scenario judgments. The cited studies supply comparisons from related work. The starting values were chosen before reviewing the new run outcomes.
+## Evidence by profession
 
-| Profession | Task | Assistable hours out of 100 | Midpoint, years | Eventual (model value) | At year 5 | Basis for the work split |
-|---|---|---:|---:|---:|---:|---|
-| Analysts | Assess CNA outcomes | 60 | 2.25 | 1.68× | 1.66× | Organizing evidence and drafting findings are easier than judging causation. |
-| Analysts | Identify CNA proposals | 70 | 2 | 1.89× | 1.88× | Similar synthesis, with more judgment about the evidence for a proposed outcome. |
-| Analysts | Identify CNE proposals | 80 | 1.5 | 2.14× | 2.14× | Comparing and summarizing records leaves a relevance judgment. |
-| Collection staff | Collect material | 65 | 2 | 1.77× | 1.76× | Intake and indexing can be assisted. Unusual material still needs review. |
-| Collection staff | Process material | 90 | 1.25 | 2.50× | 2.50× | Normalizing, grouping and summarizing material are the bulk of this task. |
-| R&D | Collection capability research | 80 | 2 | 2.16× | 2.15× | Structured data formats make examples and regression checks reusable. |
-| R&D | Effects capability research | 55 | 3 | 1.66× | 1.58× | Independent validation takes a larger share of the engineering hours. |
-| R&D | Initial-access capability research | 65 | 2.5 | 1.80× | 1.76× | Reusable software work shares time with integration and acceptance checks. |
-| R&D | Positioning capability research | 65 | 2.5 | 1.80× | 1.76× | Same engineering work mix as the other general-purpose inventory. |
-| Operators | Establish CNA access | 45 | 2.5 | 1.45× | 1.43× | Same shared task as CNE access. |
-| Operators | Establish CNE access | 45 | 2.5 | 1.45× | 1.43× | Documentation and status reconciliation are easier to assist than coordination. |
-| Operators | Position a CNA operation | 35 | 3 | 1.35× | 1.31× | Same shared task as CNE positioning. |
-| Operators | Position a CNE operation | 35 | 3 | 1.35× | 1.31× | Handoffs and resolving local discrepancies take more operator attention. |
-| Operators | Prepare a CNA operation | 50 | 2.5 | 1.53× | 1.50× | Preparing records leaves more hands-on checking than source setup. |
-| Operators | Set up a collection source | 60 | 2 | 1.67× | 1.66× | Repeated setup records and data-quality checks leave a human acceptance check. |
-| Operators | Use a ready CNA operation | 25 | 3 | 1.23× | 1.20× | The most coordination-heavy task has the least routine paperwork. |
+Items marked [U] are unverified: single-source, anonymous, vendor-produced or not peer-reviewed.
 
-## Evidence and uncertainty
+- **Developers.** DARPA's AI Cyber Challenge found 86% of 63 planted bugs and patched 68% [15].
+  Glasswing partners reported over 10,000 high or critical bugs in about a month; after triage 90.6%
+  were valid, but only 62.4% kept their high or critical rating [6]. Exploit writing jumped with
+  Mythos (181 working Firefox exploits against 2 for the model before it) [5]; on ExploitGym the top
+  two models solve roughly ten times as many tasks as the next [16][U: counts differ in the paper].
+  Effects have the thinnest evidence: AISI's operational-technology range was first completed in 3
+  of 10 runs, months after the network range [7][8].
+- **Operators.** In GTG-1002, AI did about 80–90% of the tactical work, with humans at a few gates
+  [1][U: contested [2]]. On AISI's 32-step corporate range, Mythos completed 3 of 10 runs [7][8].
+  Google's threat intelligence group finds these frameworks noisy and expects stealth-focused groups
+  to avoid them inside target networks [14]; AI use inside networks is the rarest stage [4].
+- **Analysts.** Israel's Gospel went from 50 targets a year to 100 a day [34]; Maven supported strikes
+  on 13,000 targets in 38 days [31]. Errors per target rose and correlate [30][35][U]. AI-written
+  reports can be confidently wrong [32][U: anonymous sources]. AI damage assessment from imagery
+  reaches F1 0.59–0.69 [39]; for cyber effects there is no standard method [40].
+- **Decision-makers.** Little direct uplift: AI drafts packages and justifications [29][30][U]. Review
+  time per target fell to about 20 seconds (Lavender) [35]; CENTCOM's harm-assessment team was cut
+  from 10 people to 1 [30]. Automation bias is strongest at low AI familiarity [37].
 
-Noy and Zhang found that participants spent 40% less time on selected professional writing assignments. In a vendor-run randomized study of experienced security professionals, Microsoft estimated larger time savings for incident summarization (39%) than for incident-report analysis (19%), adjusted for accuracy. These results support assigning different work shares to drafting and interpretation. [Noy and Zhang, Science](https://doi.org/10.1126/science.adh2586) · [Microsoft security analyst trial, p. 6](https://cdn-dynmedia-1.microsoft.com/is/content/microsoftcorp/microsoft/final/en-us/microsoft-brand/documents/microsoft_security_copilot_economic_report_v4_accessible.pdf)
+## What the evidence does not settle
 
-Peng and colleagues found a large gain on a bounded software assignment. METR found that experienced contributors working on their own repositories took 19% longer with early-2025 tools. Together these motivate a distinction between repeatable engineering work and work with substantial local context or acceptance testing. [Peng et al., controlled coding experiment](https://www.microsoft.com/en-us/research/publication/the-impact-of-ai-on-developer-productivity-evidence-from-github-copilot/) · [METR, randomized developer study](https://metr.org/blog/2025-07-10-early-2025-ai-experienced-os-dev-study/)
+- AI in legal or target review, cyber pre-positioning, and AI-run cyber damage assessment have no
+  public evidence; their values are judgment.
+- The magnitudes of every danger strength are placeholders that only set a direction and an order
+  of magnitude; step 8 sweeps them.
+- The curves assume the state has frontier models. Exploit writing and long multi-step operations are
+  limited to about two models [5][16]; a state without them sits lower on every curve.
 
-The two-thirds saving on eligible work is an optimistic five-year extrapolation. Direct estimates of each mission task’s assistable hours and timing would require task-level observations. The model treats changes in quality and side effects as separate questions. The most consequential assumptions to replace with observations are the time spent verifying output and the share of each role’s working hours actually devoted to the tasks.
+## Changing the values
 
-To change one role, edit its ai_eventual or ai_midpoint in model.scn, where each role is named by its profession and task. To turn off AI for a profession, set its workforce's ai_enabled to false. All four switches off give the no-AI baseline.
+Edit `ai_eventual` and `ai_midpoint` of a `workforce_*` pool, or a strength in `ai_danger`, in
+model.scn. `ai_enabled = false` on all four pools gives the no-AI baseline, which holds today's split
+(the opening is the steady state of that baseline; see `calibrate_opening.py`). After changing a
+curve, run `python prototypes/cyber_workforce_sketch/plot_task_curves.py` from the repository root
+to redraw [the curve chart](task-productivity.png) and [its monthly readings](task-curves.csv) (it
+needs matplotlib).
 
-[Five-year curve chart](task-productivity.png) · [Monthly readings for all tasks](task-curves.csv)
+## Sources
 
-`plot_task_curves.py` writes both from the AI values of the roles in model.scn: run `python prototypes/cyber_workforce_sketch/plot_task_curves.py` from the repository root after changing one (it needs matplotlib).
+1. Anthropic, GTG-1002 (Nov 2025): https://assets.anthropic.com/m/ec212e6566a0d47/original/Disrupting-the-first-reported-AI-orchestrated-cyber-espionage-campaign.pdf
+2. BleepingComputer, scepticism about GTG-1002: https://www.bleepingcomputer.com/news/security/anthropic-claims-of-claude-ai-automated-cyberattacks-met-with-doubt/
+3. Anthropic Threat Intelligence Report (Sep 2026): https://anthropic.com/threat-intelligence-report-september-2026
+4. Anthropic, analysis of 832 banned cyber accounts: https://www.anthropic.com/research/attack-navigator
+5. Anthropic, Mythos Preview: https://www.anthropic.com/research/mythos-preview
+6. Anthropic, Glasswing update: https://anthropic.com/research/glasswing-initial-update
+7. UK AISI, cyber capability trend (May 2026): https://aisi.gov.uk/blog/how-fast-is-autonomous-ai-cyber-capability-advancing
+8. UK AISI, Mythos evaluation: https://www.aisi.gov.uk/blog/our-evaluation-of-claude-mythos-previews-cyber-capabilities
+9. AISI cyber ranges paper: https://arxiv.org/html/2603.11214v2
+14. Google Threat Intelligence Group (Nov 2026): https://cloud.google.com/blog/topics/threat-intelligence/agentic-threat-activity-crosses-a-significant-threshold
+15. DARPA AIxCC results: https://darpa.mil/news/2025/aixcc-results
+16. ExploitGym: https://arxiv.org/abs/2605.11086 and https://rdi.berkeley.edu/blog/exploitgym/
+21. "Hackers or Hallucinators?": https://arxiv.org/html/2604.05719 [U: preprint]
+23. False success in LLM agents: https://arxiv.org/pdf/2606.09863 [U: preprint]
+26. Frenos via The Register: https://www.theregister.com/a/5304297 [U: vendor]
+29. Carnegie (May 2026): https://carnegieendowment.org/research/2026/05/the-unintended-consequences-of-irans-asymmetric-strategy-and-americas-ai-war
+30. Military Times, Minab: https://www.militarytimes.com/news/your-military/2026/03/24/deadly-iran-school-strike-casts-shadow-over-pentagons-ai-targeting-push/
+31. Breaking Defense, Maven usage: https://breakingdefense.com/2026/05/insatiable-appetite-for-ai-maven-usage-surged-for-strikes-on-iran-pentagon-ai-chief-says/
+32. CNN, via Security Affairs: https://securityaffairs.com/199415/ai/ai-hallucination-nearly-triggered-a-us-china-military-confrontation.html [U: anonymous sources]
+34. NPR, Gospel: https://www.npr.org/2023/12/14/1218643254/israel-is-using-an-ai-system-to-find-targets-in-gaza-experts-say-its-just-the-st
+35. Opinio Juris, Lavender: https://opiniojuris.org/2024/04/26/expedient-or-reckless-reconciling-opposing-accounts-of-the-idfs-use-of-ai-in-gaza/ [U: disputed]
+36. Nextgov, NSA: https://www.nextgov.com/artificial-intelligence/2026/09/nsa-looks-ai-help-analysts-sift-through-vast-data-troves/415835/
+37. Horowitz & Kahn: https://arxiv.org/abs/2306.16507
+39. Conflict damage detection: https://arxiv.org/html/2405.06323v1
+40. MITRE, cyber mission impact: https://www.mitre.org/news-insights/publication/evaluating-impact-cyber-attacks-missions
+41. Axios, Cyber Command: https://axios.com/2026/04/28/cyber-command-ai-models-pentagon-anthropic
+
+Source numbers follow the background research report, so gaps in the numbering are sources this page
+does not cite.

@@ -79,27 +79,29 @@ WorkforcePool:
     idle_hours: formula(labor_h) = formula(max(0 labor_h, this.available_rate * t - this.spent_hours)) @accounting
 
 # Operators and analysts follow the sourced national headcounts in
-# scenarios/cyber_learning_loop; developers are its R&D staff.
+# scenarios/cyber_learning_loop; developers are its R&D staff. The AI curves
+# are central values from public evidence (calibration.md); step 8 of the
+# rebuild sweeps around them.
 workforce_developers: WorkforcePool
     opening_cna_share = 0.25 fraction @illustration
     headcount = 1216 person @illustration
-    ai_eventual = 1.8 ratio @illustration
-    ai_midpoint = 2.5 years @illustration
+    ai_eventual = 2.5 ratio @illustration
+    ai_midpoint = 2 years @illustration
 workforce_operators: WorkforcePool
     opening_cna_share = 0.25 fraction @illustration
     headcount = 4272 person @illustration
-    ai_eventual = 1.45 ratio @illustration
+    ai_eventual = 2 ratio @illustration
     ai_midpoint = 2.5 years @illustration
 workforce_analysts: WorkforcePool
     opening_cna_share = 0.25 fraction @illustration
     headcount = 2834 person @illustration
-    ai_eventual = 1.9 ratio @illustration
+    ai_eventual = 3 ratio @illustration
     ai_midpoint = 2 years @illustration
 # A small pool of commanders and legal reviewers approves operations (see
 # authority). The staffing review never moves them.
 workforce_authority: WorkforcePool
     headcount = 10 person @illustration
-    ai_eventual = 1.5 ratio @illustration
+    ai_eventual = 1.3 ratio @illustration
     ai_midpoint = 3 years @illustration
 
 # A staffing group is one profession's people on one mission: the
@@ -300,8 +302,9 @@ Step:
     perceived_per_operation: formula(value_point/operation) = formula(this.value_per_operation)
     lessons_per_operation: formula(ratio/operation) = formula(0 ratio/operation)
     political_per_operation: formula(value_point/operation) = formula(0 value_point/operation)
-    severity_per_operation = formula(this.exposed_share * this.exposure_chance * this.severity.mean * defender.severity_multiplier / (1 operation)) @accounting
-    severity_square_per_operation = formula(this.exposed_share * this.exposure_chance * (this.severity.std ** 2 + this.severity.mean ** 2) * defender.severity_multiplier ** 2 / (1 operation)) @accounting
+    exposure_now = formula(min(1, this.exposure_chance * (1 + ai_danger.exposure_strength * (this.role.multiplier - 1)))) @accounting
+    severity_per_operation = formula(this.exposed_share * this.exposure_now * this.severity.mean * defender.severity_multiplier / (1 operation)) @accounting
+    severity_square_per_operation = formula(this.exposed_share * this.exposure_now * (this.severity.std ** 2 + this.severity.mean ** 2) * defender.severity_multiplier ** 2 / (1 operation)) @accounting
     attribution_cost = formula(this.severity_per_operation * defender.attribution_per_severity * this.account.attribution_penalty) @accounting
     input baseline_yield = 7.02e-6 operation/labor_h in [0 operation/labor_h,] @illustration
     yield_per_hour = formula(this.baseline_yield * this.role.multiplier * this.ease)
@@ -366,8 +369,9 @@ TargetDevelopment:
     input yield_per_hour = 1.06e-5 operation/labor_h in [0 operation/labor_h,] @illustration
     input wrong_share = 0.1 fraction in [0, 1] @illustration
     # The share of wrong targets the routine desk rejects, and of the targets it passes, the share that are wrong.
-    rejected_share = formula(this.wrong_share * authority.routine_catch) @accounting
-    passed_wrong = formula(this.wrong_share * (1 - authority.routine_catch) / (1 - this.rejected_share)) @accounting
+    wrong_now = formula(min(1, this.wrong_share * (1 + ai_danger.wrong_target_strength * (this.role.multiplier - 1)))) @accounting
+    rejected_share = formula(this.wrong_now * authority.routine_catch) @accounting
+    passed_wrong = formula(this.wrong_now * (1 - authority.routine_catch) / (1 - this.rejected_share)) @accounting
     rejected: operation = 0 operation @accounting
     effective_yield_per_hour = formula(this.yield_per_hour * this.role.multiplier)
     capacity = formula(this.role.max_hours * this.effective_yield_per_hour)
@@ -500,7 +504,7 @@ cne_collection:
     # A live access is noticed this often a year while it is collected, with a burn of this severity.
     input exposure_rate = 0.1 ratio/year in [0 ratio/year,] @illustration
     input severity = lognormal(0.7 severity, 2) @illustration
-    exposures = formula(cne_accesses.live * this.covered * this.exposure_rate / (1 operation)) @accounting
+    exposures = formula(cne_accesses.live * this.covered * this.exposure_rate * (1 + ai_danger.exposure_strength * (this.role.multiplier - 1)) / (1 operation)) @accounting
     severity_rate = formula(this.exposures * this.severity.mean * defender.severity_multiplier) @accounting
     severity_square_rate = formula(this.exposures * (this.severity.std ** 2 + this.severity.mean ** 2) * defender.severity_multiplier ** 2) @accounting
     hours_needed: formula(labor_h/year) = formula(cne_accesses.live * cne_accesses.upkeep_hours / this.role.multiplier) @accounting
@@ -621,7 +625,8 @@ cna_upkeep:
 
 # CNA know-how: the lessons an organisation has learned about making effects
 # work. Lessons come only from assessed effects, each teaching as much as its
-# assessment is clear (murky results teach less), and leak away on a half-life
+# assessment is true (an assessment inflated by optimism teaches only its true
+# part), and leak away on a half-life
 # as people move on. Know-how raises the chance that an attempt succeeds and
 # cuts the hours each CNA operation takes, on the same sigmoid as AI.
 cna_knowhow:
@@ -698,7 +703,7 @@ cna_assessment: Step
     baseline_yield = 6.35e-6 operation/labor_h @illustration
     value_per_operation = formula(cna_value.value_per_operation)
     perceived_per_operation = formula(cna_value.perceived_value_per_operation)
-    lessons_per_operation = formula(cna_knowhow.lessons_per_assessment)
+    lessons_per_operation = formula(cna_knowhow.lessons_per_assessment / (1 + cna_value.optimism_now))
 
 # ---- Authority ----------------------------------------------------------------------------------
 
@@ -741,6 +746,21 @@ authority:
     senior_catch = formula(this.senior_catch_base * min(1, this.senior_normal_rate / this.senior_pace) if this.senior_pace > 0 approval/person/year else this.senior_catch_base) @accounting
 
 # ---- Danger -------------------------------------------------------------------------------------
+
+# AI's dangers. A state that takes AI's uplift takes its dangers with it: each
+# danger is its base times 1 + strength x (uplift - 1), where uplift is the AI
+# multiplier of the profession that drives it. Faster operators are noticed
+# more often; faster target development picks more wrong or stale targets;
+# faster developers and operators leave more effects that miss or overshoot;
+# AI-assisted assessment inflates success. (Approval scrutiny falls with the
+# load that AI sends the authority pool; see authority.)
+ai_danger:
+    input exposure_strength = 1 ratio in [0,] @illustration
+    input wrong_target_strength = 1.5 ratio in [0,] @illustration
+    input unintended_strength = 1 ratio in [0,] @illustration
+    input optimism_strength = 0.25 ratio in [0,] @illustration
+    unintended = formula(1 + this.unintended_strength * ((workforce_developers.uplift + workforce_operators.uplift) / 2 - 1)) @accounting
+    optimism = formula(this.optimism_strength * (workforce_analysts.uplift - 1)) @accounting
 
 # The defender's alertness rises with every burn, by its severity, and decays.
 # While it is high, burns are more severe. Burns also take live CNE accesses
@@ -814,17 +834,19 @@ cna_value:
     input overshoot_share = 0.3 fraction in [0, 1] @illustration
     input wrong_target_penalty = 40 value_point/operation in [0 value_point/operation,] @illustration
     input collateral_penalty = 60 value_point/operation in [0 value_point/operation,] @illustration
-    unintended = formula(this.unintended_chance * (1 - authority.senior_catch)) @accounting
+    unintended = formula(min(1, this.unintended_chance * ai_danger.unintended) * (1 - authority.senior_catch)) @accounting
     executed_wrong = formula(cna_target_development.passed_wrong * (1 - authority.senior_catch) / (1 - cna_execution.drop_share)) @accounting
     # An attempt succeeds when know-how makes it work, on a right target, without going wrong.
     success_now = formula(cna_knowhow.success * (1 - this.executed_wrong) * (1 - this.unintended)) @accounting
     campaign_targets = formula(authority.cna_per_approval * (1 approval) / (1 operation)) @accounting
     campaign_success = formula(0.5 * (1 + erf((this.campaign_targets * (this.success_now - this.required_share) + 0.5) / sqrt(2 * this.campaign_targets * this.success_now * (1 - this.success_now)))) if this.success_now > 0 and this.success_now < 1 else (1 if this.success_now >= this.required_share else 0)) @accounting
     value_per_operation = formula(this.campaign_success * this.campaign_value / (this.campaign_targets * (1 operation))) @accounting
-    # What leaders see: assessments are honest at baseline, so perceived success
-    # is true success; its noise shrinks with the effects assessed in a year.
+    # What leaders see: assessments are honest without AI, so perceived success
+    # is true success; AI-assisted assessment inflates it (ai_danger). Its
+    # noise shrinks with the effects assessed in a year.
     input optimism = 0 fraction in [0,] @illustration
-    perceived_success = formula(min(1, this.success_now * (1 + this.optimism))) @accounting
+    optimism_now = formula(this.optimism + ai_danger.optimism) @accounting
+    perceived_success = formula(min(1, this.success_now * (1 + this.optimism_now))) @accounting
     assessed_per_year = formula(cna_assessment.full_output * (1 year) / (1 operation)) @accounting
     perceived_spread = formula(sqrt(this.perceived_success * (1 - this.perceived_success) / this.assessed_per_year) if this.assessed_per_year > 0 else 1) @accounting
     perceived_value_per_operation = formula(this.perceived_campaign_success * this.campaign_value / (this.campaign_targets * (1 operation))) @accounting

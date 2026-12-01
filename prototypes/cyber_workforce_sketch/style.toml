@@ -44,6 +44,7 @@ authority = { column = 3, row = 5 }
 sketch    = { column = 1, row = 5 }
 accounts  = { column = 2, row = 5 }
 leadership = { column = 1, row = 6 }
+ai_danger  = { column = 2, row = 6 }
 
 [group]
 "CNE kill chain" = [
@@ -61,6 +62,7 @@ leadership = { column = 1, row = 6 }
 "Learning" = ["cna_knowhow", "delegation"]
 "Model controls and accounting" = ["sketch", "accounts"]
 "Leadership" = ["leadership"]
+"AI dangers" = ["ai_danger"]
 
 [arrows]
 bundle = ["reads", "follows", "changes", "fires", "moves"]
