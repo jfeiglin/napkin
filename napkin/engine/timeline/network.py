@@ -1228,8 +1228,6 @@ class Instant:
                             carried = carried + term(members)[0]
                             prefs.append((carried, wanted))
         low, high, target = np.zeros(n), np.full(n, math.inf), np.zeros(n)
-        units = np.ones(n)
-        rates = [k for k, f in enumerate(part) if net.kinds[f] != LEGS]
         ceilings = physical_capacities(net, asked.capacity, [mine[f][0] for f in part], lower, upper)
         for f in part:
             k, cs = place[f], mine[f]
@@ -1260,15 +1258,6 @@ class Instant:
                         rows.at_most(request[c] * one, asked.capacity[c])
                 if asking:
                     claim(one, 1.0)
-        # The programs read each rate in units of the part's size, and a fraction as it is.
-        sizes = [float(x) for x in request[[c for f in part for c in mine[f]]] if is_claim(x)]
-        sizes += [
-            float(x)
-            for x in asked.capacity[[c for f in part for c in mine[f]]]
-            if math.isfinite(x) and is_claim(x)
-        ]
-        sizes += [float(x) for x in asked.end_request[:, stores].ravel() if is_claim(x)]
-        units[rates] = max(sizes, default=1.0)
         tiers = {}
         places = claim_order(net, lower, upper, self.carries, [claim for claim, _, _ in claims])
         for place, (_, a, wanted) in zip(places, claims):
@@ -1298,7 +1287,6 @@ class Instant:
                 [tiers[key] for key in sorted(tiers)],
                 prefs,
                 target,
-                units,
                 net.own_scales[list(part)],
                 measure,
             )

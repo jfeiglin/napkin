@@ -100,7 +100,6 @@ def test_a_level_that_highs_gives_within_its_tolerance_takes_what_the_hard_rows_
         [claims],
         [],
         [0.001] + [0.002] * outflows,
-        np.full(n, 0.002),
     )
     assert found[0] == carried
     assert found[1:] == pytest.approx([carried / outflows] * outflows, rel=1e-12)
@@ -225,7 +224,7 @@ def test_a_leg_capacity_just_below_its_request_serves_what_it_allows(asked, drai
     for gap in np.geomspace(1e-10, 1e-6, 33):
         rows, tiers = crossing(gap, asked, drains)
         n = rows.n
-        found = select(rows, np.zeros(n), np.ones(n), tiers, [], np.ones(n), np.ones(n))
+        found = select(rows, np.zeros(n), np.ones(n), tiers, [], np.ones(n))
         expected = [1 - gap] + [min(1.0, made / used * (1 - gap)) for made, used in drains]
         assert holds(rows, found), gap
         assert found == pytest.approx(expected, rel=highs.FEASIBILITY), gap
@@ -278,5 +277,5 @@ def test_every_part_that_rests_at_zero_rates_gets_rates_that_hold_its_hard_rows(
     for seed in range(first, first + 200):
         rows, tiers, prefs = chain(seed)
         n = rows.n
-        found = select(rows, np.zeros(n), np.ones(n), tiers, prefs, np.ones(n), np.ones(n))
+        found = select(rows, np.zeros(n), np.ones(n), tiers, prefs, np.ones(n))
         assert holds(rows, found), seed

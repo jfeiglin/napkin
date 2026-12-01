@@ -35,6 +35,11 @@ OPTIONS.simplex_strategy = highs.simplex_constants.SimplexStrategy.kSimplexStrat
 FEASIBILITY = OPTIONS.primal_feasibility_tolerance
 # linprog's check of a solution (`_check_result`), with its default tolerance of 1e-9.
 TOLERANCE = np.sqrt(1e-9) * 10
+# The solver refuses a program with a coefficient of LARGEST (1e15) or more (its "Model error", which
+# linprog reports with the status of a program that has no answer, 2), drops each coefficient of
+# SMALLEST (1e-9) or less without a word, and reads a bound of BOUNDLESS (1e20) or more as none.
+LARGEST, SMALLEST = OPTIONS.large_matrix_value, OPTIONS.small_matrix_value
+BOUNDLESS = OPTIONS.infinite_bound
 
 
 def bounded(values):

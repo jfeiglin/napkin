@@ -258,7 +258,7 @@ def test_local_sharing_keeps_a_small_delivery_in_a_large_part(small):
 @pytest.mark.parametrize('constraint', ['empty store', 'junction', 'directional capacity'])
 def test_an_idle_served_fraction_keeps_a_tiny_supply_row(supply, constraint):
     # A fixed inlet supplies a part of the outlet's request. A third flow with
-    # no open legs has a dimensionless fraction, whose unit is one.
+    # no open legs has a dimensionless fraction, held at zero.
     request = 2.0**-80
     inlet = supply * request
     rows = selection.Rows(3)
@@ -271,7 +271,7 @@ def test_an_idle_served_fraction_keeps_a_tiny_supply_row(supply, constraint):
         rows.with_parts([-1, 0, 0], [(1, 1)], 0)
     target = [inlet, request, 0]
     claims = [[(np.array([0, 1, 0]), request)]]
-    rates = selection.select(rows, [inlet, 0, 0], target, claims, [], target, [request, request, 1])
+    rates = selection.select(rows, [inlet, 0, 0], target, claims, [], target)
     assert tuple(rates) == (inlet, inlet, 0)
 
 
@@ -316,9 +316,9 @@ def sharing(monkeypatch, seed, routes):
         found.append((rows, lower, upper, target, claims, answer, rest, np.array(made)))
         return made
 
-    def published(rows, lower, upper, tiers, prefs, target, units, scales, measure):
+    def published(rows, lower, upper, tiers, prefs, target, scales, measure):
         before = len(found)
-        made = selection.select(rows, lower, upper, tiers, prefs, target, units, scales, measure)
+        made = selection.select(rows, lower, upper, tiers, prefs, target, scales, measure)
         if len(found) == before:
             # A fully served feasible target needs no projection or rounding candidates.
             # Rank 2 fixes each served fraction to one. An alternative may exceed its

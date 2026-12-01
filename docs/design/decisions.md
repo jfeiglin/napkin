@@ -9,7 +9,7 @@ the entry says what replaced it.
 | --- | --- | --- |
 | D0 to D17 | The rulings of gate G0 (`scratch/rewrite/g0-decisions.md` at commit `af5428b`) | 2026-11-18 |
 | Changes 1 to 29 | "Changes after G0" in `scratch/rewrite/PLAN.md` at commit `af5428b` | 2026-11-18 to 2026-11-21 |
-| Changes 30 to 33 | The decisions of the last round of the owner | after 2026-11-21 |
+| Changes 30 to 35 | The decisions of the last round of the owner | after 2026-11-21 |
 
 An identifier such as `R-A5-05` names a ruling of a prototype. These rulings are in
 `scratch/rewrite/rulings.md` and in the `FINDINGS.md` file of each prototype, at commit
@@ -822,3 +822,47 @@ the integration.
   the selection order's answer up to roundoff ([change 18](#change-18)). The solver's answer is
   known only to `selection.FEASIBLE` of its size, so a near-tie that this inaccuracy alone made can
   disappear from a trace.
+
+### Change 35
+
+**Local sharing gives HiGHS each program in the units of its own terms.** The owner, 2026-12-01
+(the design). Two details below refine it and await the owner: the unit of a rate is raised to what
+its rows can ask of it, and a row's bound is not one of its terms. This applies
+[change 10](#change-10) and [change 18](#change-18).
+
+HiGHS refuses a program with a coefficient of 10¹⁵ or more, and linprog reports it as a program with
+no answer. It drops a coefficient of 10⁻⁹ or less without a word, and it holds each row only to an
+absolute tolerance. The programs of local sharing used to read every rate in units of the part's
+largest request, and every row over that size. So a small claim beside large flows came near either
+end: a half-life outflow that asked 4·10⁻²⁰ L/h from a store of dust had a coefficient of 5·10²¹, and
+the run stopped as if the hard rows had no answer; one that asked about 10⁻¹² of its store got a
+noise from HiGHS, or no answer; and a flow with legs that paid 10⁵ an hour and took a rare item at
+10⁻⁴ an hour had a term of 5·10⁻¹⁰ in the item's row, which HiGHS dropped, and it was served in full
+where it could have three quarters.
+
+The rule (`napkin/engine/timeline/selection.py`):
+
+- A program reads each unknown in its own unit (`_units`): a rate's target, raised to what the hard
+  rows that it meets can ask it to carry (the least of their largest terms at the targets), within
+  its bounds; a served fraction's one. A full store asks its outflow to carry what its inflows claim,
+  whatever the outflow's own request. With none of these, its bound, else the size of the part.
+- Each hard row is over its largest term, so a coefficient is its term's share of its row. A bound is
+  not a term: a capacity of 10¹² beside flows of 10 does not shrink them. Each claim is in served
+  fractions, `a·x / request`.
+- A claim whose request is within the roundoff of the largest term that it meets (32 ε of the terms
+  of its rows at their targets, or of its own row) is no claim of fair sharing or of a preferred
+  route: no row tells it from zero, and its unknowns keep their targets in the last rank. Each other
+  claim is known to that roundoff over its request, and to 10⁻⁹ at least. So no coefficient of a
+  claim reaches 1/(32 ε), about 1.4·10¹⁴.
+- A program with a coefficient that HiGHS refuses, or one that it drops while the term is more than
+  the roundoff of its row (32 ε of its largest term), stops the run by name (`_check`). A term within
+  that roundoff is nothing that a float tells from zero.
+
+This replaces the units of the part (`network.Instant._general`) and the scaling of a row whose terms
+were all small (`_row_units`). The answers are the same up to roundoff wherever the programs had one.
+
+**Open.** A claim between about 10⁻¹⁴ and 10⁻¹¹ of the terms that it meets has a coefficient
+between 10¹¹ and 10¹⁴, and HiGHS can still give no answer for it (its status "Unknown"). The run
+then stops by name. A threshold of 10⁻⁹ (HiGHS's smallest coefficient) in place of the roundoff ends
+these stops, but a claim below it would get what the others leave and not its fair share, which
+`tests/engine/test_published_answers.py` (a delivery of 10⁻¹³ L/h in a junction of 1 L/h) forbids.

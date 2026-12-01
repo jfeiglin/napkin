@@ -18,12 +18,22 @@ selection order with no objective (spec, "Local allocation"; the oracle's `tests
    distance.
 
 Ranks 2 and 3 are linear programs of HiGHS (`continuous/highs.py`); a positive part takes one more
-unknown of the program, at least the part and zero. HiGHS holds a row to an absolute tolerance, so
-its programs are in units of the part (each rate in units of the part's size, a fraction as it is),
-the rows of a claim are written in served fractions, so that the tolerance is relative to what it
-asks, and a level is the optimum value of its program, which no point of it lies past. That
-optimum is only as exact as the tolerance: a claim that the hard rows serve to 1 - 1e-7 can come
-back served in full, and the row of its level then lies past the hard rows. So each reader of the
+unknown of the program, at least the part and zero. HiGHS holds each row to an absolute tolerance,
+drops a coefficient of 1e-9 or less without a word, and refuses one of 1e15 or more (`highs.SMALLEST`,
+`highs.LARGEST`). So a program reads each unknown in its own unit, the scale that it has in the part
+(`_units`: a rate's target, raised to what the rows that it meets can ask it to carry, within its
+bounds; a served fraction's one), and each hard row over its largest term (a bound is no term): a
+coefficient is its term's share of its row, and the tolerance is relative to the row. The row of a
+claim is written in served fractions, a.x / request, so that the tolerance is relative to what it
+asks. A claim within the roundoff of the largest term that it meets (`ROUNDOFF` of the rows of its
+unknowns at their targets, or of its own row) is none of ranks 2 and 3: no row tells it from zero,
+and its unknowns keep their targets in rank 4. Each other claim is known to that roundoff over its
+request (TIGHT at least): it rises above a level, or is served at all, only by more (`_share`). So
+no coefficient of a claim reaches 1 / ROUNDOFF, and a program that HiGHS would still not read as it
+is written stops the run by name (`_check`). A level is the optimum value of its program, which no
+point of it lies past. That optimum is only as exact as the tolerance: a claim that the hard rows
+serve to 1 - 1e-7 can come back served in full, and the row of its level then lies past the hard
+rows. So each reader of the
 levels holds them exactly first, and where that gives no answer, the levels move out by the least
 part of HiGHS's tolerance on them that gives one, and the hard rows still hold exactly
 (`_least_room`). The readers are each later program of ranks 2 and 3 (`_program`; HiGHS can find no
@@ -60,9 +70,11 @@ import numpy as np
 
 from ...core.units import rational
 from ..continuous import highs
+from ..departure import SUM_ERROR
 from ..errors import SimulationError
 from ..solve.solver import farther, rate_rounding
 
+ROUNDOFF = SUM_ERROR  # the roundoff of a row, as a part of its largest term (of a sum: `departure`)
 TIGHT = 1e-9  # a claim can rise above its level only by more than this part of it (the oracle's)
 FEASIBLE = 1e-9  # a row holds to this part of the size of its terms
 BREAKS = 1e-12  # rank 4 takes a row that the point breaks by more than this part of its terms
@@ -197,17 +209,45 @@ def _solved(rows, limits, cost, upper, equal):
         b_ub.append(b)
     a_eq = [wide(a) for a, _ in rows.equal] + [wide(a) for a, _ in equal]
     b_eq = [b for _, b in rows.equal] + [b for _, b in equal]
+    a_ub = np.array(a_ub, dtype=float).reshape(len(a_ub), total)
+    a_eq = np.array(a_eq, dtype=float).reshape(len(a_eq), total)
+    _check(np.vstack([a_ub, a_eq]))
     found = highs.solve(
         np.concatenate([np.asarray(cost, dtype=float), np.zeros(extra)]),
-        np.array(a_ub, dtype=float).reshape(len(a_ub), total),
+        a_ub,
         np.array(b_ub, dtype=float),
-        np.array(a_eq, dtype=float).reshape(len(a_eq), total) if a_eq else None,
+        a_eq if len(a_eq) else None,
         np.array(b_eq, dtype=float) if b_eq else None,
         [*limits, *[(0.0, math.inf)] * extra],
     )
     if found.success:
         found.x = found.x[:width]
     return found
+
+
+def _check(matrix):
+    """Stop the run where HiGHS would not solve the program as it is written: a coefficient that it
+    refuses (`highs.LARGEST` or more: it would report the program as one with no answer), or one
+    that it drops (`highs.SMALLEST` or less) whose term is more than the roundoff of its row
+    (`ROUNDOFF` of the row's largest term): the answer would leave that term out without a word. The
+    units of the programs keep every unknown at about one, so a coefficient is the size of its term
+    (`select`)."""
+    size = np.abs(matrix)
+    largest = float(size.max(initial=0.0))
+    if largest >= highs.LARGEST:
+        raise SimulationError(
+            f'local sharing: a program with a coefficient of {largest:g}, which HiGHS refuses '
+            f'(from {highs.LARGEST:g})'
+        )
+    dropped = (size > 0) & (size <= highs.SMALLEST)
+    if dropped.any():
+        size, dropped = size[dropped.any(axis=1)], dropped[dropped.any(axis=1)]
+        share = size.max(axis=1, where=dropped, initial=0.0) / size.max(axis=1)
+        if share.max() > ROUNDOFF:
+            raise SimulationError(
+                f'local sharing: a program with a term of {float(share.max()):g} of its row, which '
+                f'HiGHS drops (from {highs.SMALLEST:g} down)'
+            )
 
 
 def _failed(result, what):
@@ -222,7 +262,8 @@ def _failed(result, what):
 
 
 def _share(rows, limits, claims):
-    """Rank 2 for the claims of one tier: their rows are added to `rows`, in served fractions.
+    """Rank 2 for the claims of one tier, each (f, tolerance) in the units of the programs: f.z is
+    its served fraction, known to `tolerance` (`select`). Their rows are added to `rows`.
 
     A served fraction counts from zero (spec, "Selection order"): a route's claim is its signed rate
     in the direction of its request, below zero where it carries against it, and its fraction is
@@ -230,9 +271,11 @@ def _share(rows, limits, claims):
     that no point serves is held at zero and nothing more, and a route may carry against its request
     to make room for another one; where every claim left can be served alone, but not all of them
     together, the tier is shared on their signed fractions, as before (the oracle's
-    `order._maxmin`)."""
+    `order._maxmin`). A claim is served at all, or rises above a level, only by more than its
+    tolerance."""
     n = rows.n
-    pending = [np.asarray(a, dtype=float) / r for a, r in claims]  # f.x is the served fraction
+    pending = [f for f, _ in claims]
+    tolerance = {id(f): known for f, known in claims}
     while pending:
         cost = np.zeros(n + 1)
         cost[-1] = -1.0
@@ -251,7 +294,7 @@ def _share(rows, limits, claims):
             unserved = []
             for f in pending:
                 found = _program(rows, limits, -f, [])
-                if getattr(found, 'status', 0) != 3 and found.success and -found.fun <= TIGHT:
+                if getattr(found, 'status', 0) != 3 and found.success and -found.fun <= tolerance[id(f)]:
                     unserved.append(f)
             if unserved:
                 for f in unserved:
@@ -268,7 +311,7 @@ def _share(rows, limits, claims):
                 continue
             if not found.success:
                 _failed(found, 'a claim at its fair level')
-            if -found.fun > level + TIGHT:
+            if -found.fun > level + tolerance[id(f)]:
                 still.append(f)
             else:
                 rows.equal_to(f, level)
@@ -308,10 +351,10 @@ def _loosened(rows, scaled, units, lower, upper, target, start, size):
     return tight, x
 
 
-def _prefer(rows, limits, a, amount):
-    """Rank 3 for one preferred route: as much of `amount` on `a.x` as can be."""
+def _prefer(rows, limits, share):
+    """Rank 3 for one preferred route: as much of its amount on it as can be, where share.z is the
+    part of the amount on the route in the units of the programs (`select`)."""
     n = rows.n
-    share = np.asarray(a, dtype=float) / amount  # the part of the amount on the route
     cost = np.zeros(n + 1)
     cost[-1] = -1.0
     found = _program(rows, [*limits, (-math.inf, 1.0)], cost, [(np.concatenate([-share, [1.0]]), 0.0)])
@@ -514,19 +557,21 @@ def _dual(rows, plain, lower, upper, target):
 
 
 def size_of(rows, upper, tiers, prefs, target):
-    """The size of a part whose unknowns are all rates: its largest request or preferred amount,
-    else its largest finite capacity or row, else one."""
+    """The size of a part: its largest request or preferred amount, else its largest finite capacity
+    or row, else one. It is the unit of an unknown that has no scale of its own (`_units`); a number at
+    or below the smallest normal float sizes nothing (`network.TINY`)."""
+    tiny = float(np.finfo(float).tiny)
     asked = [abs(float(r)) for claims in tiers for _, r in claims]
     asked += [abs(float(amount)) for _, amount in prefs]
     asked += np.abs(np.asarray(target, dtype=float)).tolist()
     found = max(asked, default=0.0)
-    if found > 0.0:
+    if found > tiny:
         return found
     limits = [float(c) for c in np.asarray(upper, dtype=float) if math.isfinite(c)]
     limits += [abs(b) for _, b in (*rows.upper, *rows.equal)]
     limits += [abs(b) for _, _, b in rows.convex]
     found = max(limits, default=0.0)
-    return found if found > 0.0 else 1.0
+    return found if found > tiny else 1.0
 
 
 def _serves_in_full(rows, lower, upper, tiers, target):
@@ -551,34 +596,46 @@ def _serves_in_full(rows, lower, upper, tiers, target):
     )
 
 
-def _row_units(a, b, parts=None):
-    """Express a hard row in units of its own terms when all are below one.
+def _units(rows, lower, upper, target, fallback):
+    """The unit of each unknown in the programs, its own scale, as (the units, the size of each term
+    of each hard row over the unknowns, the scale of each hard row). A positive part is a term of its
+    unknown, and a bound is no term. A row's scale is its largest term with each unknown at its
+    target. An unknown's scale is its target (a target at or below the smallest normal float sizes
+    nothing, as it is no claim: `network.TINY`), raised to the least scale of the rows that it meets,
+    which can ask it to carry that much (a full store asks its outflow to make the room that its
+    inflows claim), and within its bounds: a served fraction's is one. With none of these, its bound,
+    else `fallback()`, the size of the part."""
+    found = [np.abs(a) for a, _ in (*rows.upper, *rows.equal)]
+    for a, parts, _ in rows.convex:
+        found.append(np.abs(a))
+        for j, sign in parts:
+            found[-1][j] += abs(sign)
+    terms = np.array(found).reshape(len(found), rows.n)
+    tiny = float(np.finfo(float).tiny)
+    own = np.where(np.abs(target) > tiny, np.abs(target), 0.0)
+    scales = (terms * own).max(axis=1, initial=0.0)
+    meets = (terms > 0) & (scales[:, None] > 0)
+    reach = np.divide(scales[:, None], terms, out=np.full(terms.shape, np.inf), where=meets)
+    reach = reach.min(axis=0, initial=np.inf)
+    units = np.maximum(own, np.where(np.isfinite(reach), reach, 0.0))
+    span = np.maximum(*(np.where(np.isfinite(side), np.abs(side), 0.0) for side in (lower, upper)))
+    units = np.where(span > 0, np.minimum(units, span), units)
+    if (units <= tiny).any():
+        units = np.where(units > tiny, units, np.where(span > tiny, span, fallback()))
+    return units, terms, scales
 
-    A part may mix rates with dimensionless served fractions. A fraction's unit
-    of one must not make a supply or capacity row of very small rates vanish in
-    the linear program. A common power of two preserves each coefficient.
-    """
-    largest = max(abs(b), float(np.abs(a).max(initial=0)), *(abs(s) for _, s in parts or ()))
-    shift = -math.frexp(largest)[1] if 0 < largest < 0.5 else 0
-    if shift:
-        a, b = np.ldexp(a, shift), math.ldexp(b, shift)
-        if parts is not None:
-            parts = tuple((j, math.ldexp(s, shift)) for j, s in parts)
-    return (a, b) if parts is None else (a, parts, b)
 
-
-def select(rows, lower, upper, tiers, prefs, target, units=None, own_scales=1.0, measure=None):
+def select(rows, lower, upper, tiers, prefs, target, own_scales=1.0, measure=None):
     """The unknowns of one coupled part: `rows` (`Rows`, in the units of the rates), the bounds of
     each unknown (-inf and inf for none), the tiers of claims in order (each a list of (a,
     request)), the preferred routes in order (each (a, amount)) and the target of each unknown
     (rank 4).
 
-    HiGHS holds a row to an absolute tolerance, so its programs are in units of the part: each
-    unknown in its own unit (`units`: the size of the part for a rate, one for a served fraction;
-    all rates in the units of `size_of` when it is None), and each row over the size of the part.
-    The selection order gives the same answer in any unit (a served fraction is a ratio, and the
-    rows scale with the rates), so the change is exact but for roundoff. Rank 4 is in the units of
-    the rates, as the distance is: its tolerances are relative to each row."""
+    The programs of ranks 2 and 3 read each unknown in its own unit (`_units`), each hard row over
+    its largest term, and each claim in served fractions (see the module). The selection order gives
+    the same answer in any unit (a served fraction is a ratio, and the rows scale with the rates), so
+    the change is exact but for roundoff. Rank 4 is in the units of the rates, as the distance is: its
+    tolerances are relative to each row."""
     n = rows.n
     lower, upper = np.asarray(lower, dtype=float), np.asarray(upper, dtype=float)
     target = np.asarray(target, dtype=float)
@@ -586,29 +643,50 @@ def select(rows, lower, upper, tiers, prefs, target, units=None, own_scales=1.0,
         if measure is not None:
             measure(target, target)
         return target.copy()
-    if units is None:
-        units = np.full(n, size_of(rows, upper, tiers, prefs, target))
-    units = np.asarray(units, dtype=float)
+    units, terms, scales = _units(
+        rows, lower, upper, target, lambda: size_of(rows, upper, tiers, prefs, target)
+    )
     size = float(units.max(initial=1.0))
-    # The programs read z = x / units, and each row over the size of the part.
+
+    def resolution(a, request):
+        """A claim's request over the largest term that it meets: of the hard rows of its unknowns,
+        at their targets, and of its own row, in the units of the programs."""
+        a = np.abs(np.asarray(a, dtype=float))
+        meets = (terms[:, a > 0] > 0).any(axis=1)
+        return request / max(request, float((a * units).max()), float(scales[meets].max(initial=0.0)))
+
+    def over(a, b, parts=None):
+        """A hard row in the units of the programs, over its largest term. A bound that its terms
+        cannot reach in any float that HiGHS holds is one that it reads as none (`highs.BOUNDLESS`)."""
+        a, moved = a * units, tuple((j, s * units[j]) for j, s in parts or ())
+        largest = max([float(np.abs(a).max(initial=0.0)), *(abs(s) for _, s in moved)])
+        if largest > 0:
+            b = float(np.clip(b / largest, -highs.BOUNDLESS, highs.BOUNDLESS))
+            a, moved = a / largest, tuple((j, s / largest) for j, s in moved)
+        return (a, b) if parts is None else (a, moved, b)
+
+    # The programs read z = x / units.
     scaled = Rows(n)
-    scaled.upper = [_row_units(a * units / size, b / size) for a, b in rows.upper]
-    scaled.equal = [_row_units(a * units / size, b / size) for a, b in rows.equal]
-    scaled.convex = [
-        _row_units(a * units / size, b / size, tuple((j, s * units[j] / size) for j, s in parts))
-        for a, parts, b in rows.convex
-    ]
+    scaled.upper = [over(a, b) for a, b in rows.upper]
+    scaled.equal = [over(a, b) for a, b in rows.equal]
+    scaled.convex = [over(a, b, parts) for a, parts, b in rows.convex]
     limits = [(float(lo / u), float(hi / u)) for lo, hi, u in zip(lower, upper, units)]
     found = _program(scaled, limits, np.zeros(n))
     if not found.success:
         _failed(found, 'the hard rows')
     start = found.x
+    # A claim or a preferred route within the roundoff of what it meets is none of ranks 2 and 3 (no
+    # row tells it from zero), and its unknowns keep their targets in rank 4; each other claim is
+    # known to that roundoff over its request.
+    known = [[(np.asarray(a, dtype=float), r, resolution(a, r)) for a, r in claims] for claims in tiers]
+    known = [[(a, r, q) for a, r, q in claims if q > ROUNDOFF] for claims in known]
+    prefs = [(np.asarray(a, dtype=float), amount) for a, amount in prefs if resolution(a, amount) > ROUNDOFF]
     # The rows that ranks 2 and 3 add from here on hold their levels (`Rows.levels`).
     scaled.hard = made = len(scaled.upper), len(scaled.equal)
-    for claims in tiers:
-        _share(scaled, limits, [(np.asarray(a, dtype=float) * units / size, r / size) for a, r in claims])
+    for claims in known:
+        _share(scaled, limits, [(a * units / r, max(TIGHT, ROUNDOFF / q)) for a, r, q in claims])
     for a, amount in prefs:
-        start = _prefer(scaled, limits, np.asarray(a, dtype=float) * units / size, amount / size)
+        start = _prefer(scaled, limits, a * units / amount)
     if tiers and not prefs:
         found = _program(scaled, limits, np.zeros(n))
         if not found.success:
@@ -634,7 +712,7 @@ def select(rows, lower, upper, tiers, prefs, target, units=None, own_scales=1.0,
         with np.errstate(invalid='ignore'):
             near = np.isfinite(bound) & (np.abs(snapped - bound) <= 1e-12 * (units + np.abs(bound)))
         snapped[near] = bound[near]
-    claims = [claim for tier in tiers for claim in tier] + list(prefs)
+    claims = [(a, r) for tier in known for a, r, _ in tier] + prefs
     candidates = (_exact(final, lower, upper, snapped, target), snapped)
     selected = _kept(final, lower, upper, target, claims, found, candidates, own_scales)
     if measure is not None:

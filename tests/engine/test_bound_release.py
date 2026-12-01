@@ -74,8 +74,8 @@ def with_slack(monkeypatch, slack):
     real = network.select
     calls = []
 
-    def select(rows, lower, upper, tiers, prefs, target, units=None, own_scales=1.0, measure=None):
-        found = real(rows, lower, upper, tiers, prefs, target, units, own_scales, measure)
+    def select(rows, lower, upper, tiers, prefs, target, own_scales=1.0, measure=None):
+        found = real(rows, lower, upper, tiers, prefs, target, own_scales, measure)
         lower, upper, target = (np.asarray(x, dtype=float) for x in (lower, upper, target))
         inside = (found != 0) & (found != lower) & (found != upper) & (found != target)
         calls.append(int(inside.sum()))

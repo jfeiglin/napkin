@@ -154,6 +154,15 @@ stock is a straight line.
   with legs in a group that also supplies an empty stock, has no closed form. Else
   `selection.select` applies the selection order of local sharing. The order is the hard rows, fair
   sharing tier by tier, the preferred routes, then the values nearest their targets.
+- Fair sharing and the preferred routes are linear programs of HiGHS, which refuses a coefficient of
+  10¹⁵ or more, drops one of 10⁻⁹ or less, and holds each row to an absolute tolerance. A program
+  reads each unknown in its own unit: a rate's target, raised to what the rows that it meets can ask
+  it to carry, within its bounds, and a served fraction's one. Each hard row is over its largest
+  term, so a coefficient is its term's share of its row, and each claim is in served fractions. A
+  claim within the roundoff of the largest term that it meets (32 ε of it) is no claim of fair
+  sharing: no row tells it from zero, and it keeps its target in the last rank. Each other claim is
+  known to that roundoff over its request. A program that HiGHS would still not read as written stops
+  the run by name ([change 35](../design/decisions.md#change-35)).
 - Sometimes every flow is directed and rigid, and no endpoint has a capacity or a request. Then a
   moment solves only the groups downstream of the change, upstream first.
 
