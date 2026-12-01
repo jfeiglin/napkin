@@ -1,0 +1,415 @@
+From 2d1ab2c835481ff4244b50bc402dae0616fb085e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 07:12:12 +0000
+Subject: [PATCH] PROTOTYPE, for the owner's ruling: let a store slide on its
+ bound where no rates hold
+
+Not for merging as it is. Where a store held on its lower bound is moved off
+by local sharing, and free is moved back past it (the cyber prototype's
+cna_ready at 3.51 y with effects burned 5x, and at 13.99 y in the threshold
+sweep's half-danger cells), the run stops today by name (change 10), and the
+oracle stops the same way. The cause is the language's rule: a store's bound
+flag drives both its row and its supply depth, the order of the claims. Freed,
+cna_ready lowers the depth of cna_awaiting_assessment, so assessment's claim
+joins preparation's and execution's tier; max-min fair sharing then lets it
+pull execution's share of the empty effects shelf up at preparation's
+expense, and the queue drains.
+
+The rule of this prototype (local sharing only, Lines and Sparse, and the
+oracle): such a store slides. It stays on its bound with its row, and the
+claims take the order that they have with it free. Its row then binds, so the
+rates keep it there: execution takes what preparation brings (the Filippov
+sliding answer of the queue). A sliding store that its rates move off still
+stops the run by name. It acts only where a run stops today, so every run that
+finishes today gives the same answer.
+
+Not covered: declared solvers (DeclaredWay, MovingDeclared) and Component
+still stop; inside a segment of the sparse integrator a sliding store slides
+until its row goes slack or the segment ends (the held answer is not watched);
+no spec or methods text.
+
+Checked: tests/engine (8346 passed); tools.verify check against
+verify_base_228b259: 258 of 258 cases agree. The cyber runs that stopped
+(effects x2.5, x5, x10 at seed 1; the half-danger sweep cell) run through,
+with readings identical to the base run before the instant where it stopped.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YAC5JTvnWGwDy86ofEDJSk
+---
+ napkin/engine/departure.py         | 33 ++++++++++++++----
+ napkin/engine/timeline/lines.py    |  7 +++-
+ napkin/engine/timeline/network.py  | 44 ++++++++++++++++++-----
+ napkin/engine/timeline/sparse.py   | 16 +++++----
+ tests/engine/test_bound_release.py | 56 ++++++++++++++++++++++++++++++
+ tests/reference/network.py         | 19 ++++++++--
+ 6 files changed, 151 insertions(+), 24 deletions(-)
+
+diff --git a/napkin/engine/departure.py b/napkin/engine/departure.py
+index 105201e..90b043a 100644
+--- a/napkin/engine/departure.py
++++ b/napkin/engine/departure.py
+@@ -42,7 +42,9 @@ def rates(net, traffic, held, terms):
+     return result
+ 
+ 
+-def settle(low, high, nets, name, who='local sharing has no rates that hold', moves='its sharing'):
++def settle(
++    low, high, nets, name, who='local sharing has no rates that hold', moves='its sharing', slide=False
++):
+     """The flags of the stores that stay on their bounds just after an instant: the one rule of
+     every method (docs/design/decisions.md, change 10). A store rests on a bound while its rates keep
+     it there. Where its rates with it held move it off, it is free just after: its flag is cleared,
+@@ -50,27 +52,44 @@ def settle(low, high, nets, name, who='local sharing has no rates that hold', mo
+     left, no rates hold just after the instant (held, they move it off; free, back past it), and the
+     run stops, naming the store.
+ 
++    PROTOTYPE (`slide`, local sharing only): where its rates free move it back, the store slides
++    instead: it stays on its bound with its row, and the order of the claims is the one that it has
++    free (`nets(low, high, watched, sliding)`). Its row then binds, so the rates keep it there. A
++    sliding store that its rates move off has no rates that hold, and the run stops as before.
++
+     `low` and `high` flag the stores held on their lower and upper bounds. `nets(low, high, watched)`
+     gives the net rate into each store (what flows in less what flows out) with those flags, after
+     the departure comparison (`rates`, or `refined` with the measured uncertainty of the rates) for
+     each store of `watched`: a net within it is zero. The values of other stores are not read.
+     `name(i)` names a store. Each bound is left on its own: a store on both of its bounds (lower and
+     upper equal) that a net rate moves up leaves its lower bound and stays on its upper. Gives the
+-    flags that hold."""
++    flags that hold (and, with `slide`, the sliding stores)."""
+     low, high = np.array(low, dtype=bool), np.array(high, dtype=bool)
+-    net = nets(low, high, low | high)
++    sliding = np.zeros(low.size, dtype=bool) if slide else None
++
++    def read(watched):
++        return nets(low, high, watched) if sliding is None else nets(low, high, watched, sliding)
++
++    net = read(low | high)
+     for _ in range(2 * low.size + 1):
+         from_low, from_high = low & (net > 0), high & (net < 0)
+         if not (from_low | from_high).any():
+             break
++        if sliding is not None and (sliding & (from_low | from_high)).any():
++            i = int(np.flatnonzero(sliding & (from_low | from_high))[0])
++            raise SimulationError(no_rates(name(i), bool(from_low[i]), who, moves))
+         low, high = low & ~from_low, high & ~from_high
+         free = (from_low | from_high) & ~(low | high)
+-        net = nets(low, high, low | high | free)
++        net = read(low | high | free)
+         back = (free & from_low & (net < 0)) | (free & from_high & (net > 0))
+         if back.any():
+-            i = int(np.flatnonzero(back)[0])
+-            raise SimulationError(no_rates(name(i), bool(from_low[i]), who, moves))
+-    return low, high
++            if sliding is None:
++                i = int(np.flatnonzero(back)[0])
++                raise SimulationError(no_rates(name(i), bool(from_low[i]), who, moves))
++            sliding = sliding | back
++            low, high = low | (back & from_low), high | (back & from_high)
++            net = read(low | high)
++    return (low, high) if sliding is None else (low, high, sliding)
+ 
+ 
+ def no_rates(store, lower, who='local sharing has no rates that hold', moves='its sharing'):
+diff --git a/napkin/engine/timeline/lines.py b/napkin/engine/timeline/lines.py
+index 04b06f1..02c6ff8 100644
+--- a/napkin/engine/timeline/lines.py
++++ b/napkin/engine/timeline/lines.py
+@@ -192,6 +192,9 @@ class Lines(Way):
+                 if before == [(bool(instant.lower[s]), bool(instant.upper[s])) for s in stores]:
+                     break
+             found = instant.settle(part)
++            for s in sorted(stores):
++                if instant.sliding[s]:  # PROTOTYPE: a store that slides on its bound (`departure.settle`)
++                    self.recorder.entry(t, 'settle', self.stores[s], sliding=True)
+             done.update(part)
+             for g, value in zip(part, found.tolist()):
+                 if value != self.value[g]:
+@@ -264,6 +267,8 @@ class Lines(Way):
+         self.instant = Instant(self.net, self.asked, np.zeros(count, dtype=bool), np.zeros(count, dtype=bool))
+         self._flags(range(count), t)
+         self.value = self.instant.values(after=True)
++        for s in np.flatnonzero(self.instant.sliding).tolist():  # PROTOTYPE (`departure.settle`)
++            self.recorder.entry(t, 'settle', self.stores[s], sliding=True)
+         self.selected = bool(self.instant.selected)
+         self.rate = self.net.carried(self.value, self.asked)
+         for k, name in enumerate(self.recorded):
+@@ -284,7 +289,7 @@ class Lines(Way):
+             changed.update(net.of[net.ends[side].of(s)].tolist())
+         changed = {f for f in changed if not self.dead_flows[f]}
+         self.asked = asked
+-        self.instant = Instant(net, asked, self.instant.lower, self.instant.upper)
++        self.instant = Instant(net, asked, self.instant.lower, self.instant.upper, self.instant.sliding)
+         self._moment(t, changed)
+ 
+     def _moment(self, t, seeds, forced=()):
+diff --git a/napkin/engine/timeline/network.py b/napkin/engine/timeline/network.py
+index 1a6cabb..7477f7f 100644
+--- a/napkin/engine/timeline/network.py
++++ b/napkin/engine/timeline/network.py
+@@ -682,9 +682,12 @@ class Instant:
+     lower and upper bounds (flags, which the caller may change between calls of `parts` and
+     `solve`)."""
+ 
+-    def __init__(self, network, asked, lower, upper):
++    def __init__(self, network, asked, lower, upper, sliding=None):
+         self.net, self.asked = network, asked
+         self.lower, self.upper = lower, upper
++        # PROTOTYPE: the stores that slide on a bound (`departure.settle`): held by their rows, and in
++        # the order of the claims as if they held stock.
++        self.sliding = np.zeros(len(lower), dtype=bool) if sliding is None else sliding
+         net = network
+         # A connection's capacity within those of the endpoints that it alone serves, and the
+         # largest request of those endpoints.
+@@ -867,6 +870,7 @@ class Instant:
+             (
+                 self.lower,
+                 self.upper,
++                self.sliding,
+                 self.carries,
+                 asked.request > 0,
+                 is_claim(asked.request),
+@@ -889,22 +893,43 @@ class Instant:
+         answer stops by name). A net rate within the roundoff of its flows holds a store where it is.
+         The rule is the one of every method (`departure.settle`); the part is solved again whenever
+         the flags change."""
++        net = self.net
++        ends = sorted(
++            {
++                int(e)
++                for f in part
++                for c in self._connections(f)
++                for e in (net.source[c], net.sink[c])
++                if e >= 0
++            }
++        )
++        self.sliding[ends] = False
+         found = self.solve(part)
+         stores = [s for s, _ in self._nets(part, found)]
+         if not stores:
+             return found
+         index = np.array(stores)
+-        solved = {'values': found, 'flags': (self.lower[index].copy(), self.upper[index].copy())}
++        none = np.zeros(len(stores), dtype=bool)
++        solved = {'values': found, 'flags': (self.lower[index].copy(), self.upper[index].copy(), none)}
+ 
+-        def nets(low, high, watched):
++        def nets(low, high, watched, sliding):
+             flags = solved['flags']
+-            if not (np.array_equal(low, flags[0]) and np.array_equal(high, flags[1])):
+-                self.lower[index], self.upper[index] = low, high
+-                solved['values'], solved['flags'] = self.solve(part), (low.copy(), high.copy())
++            if not (
++                np.array_equal(low, flags[0])
++                and np.array_equal(high, flags[1])
++                and np.array_equal(sliding, flags[2])
++            ):
++                self.lower[index], self.upper[index], self.sliding[index] = low, high, sliding
++                solved['values'], solved['flags'] = (
++                    self.solve(part),
++                    (low.copy(), high.copy(), sliding.copy()),
++                )
+             found = dict(self._nets(part, solved['values'], [s for s, w in zip(stores, watched) if w]))
+             return np.array([found.get(s, 0.0) for s in stores])
+ 
+-        departure.settle(self.lower[index], self.upper[index], nets, lambda i: self._name(stores[i]))
++        departure.settle(
++            self.lower[index], self.upper[index], nets, lambda i: self._name(stores[i]), slide=True
++        )
+         return solved['values']
+ 
+     def _nets(self, part, values, stores=None):
+@@ -994,6 +1019,8 @@ class Instant:
+         if (self.extra[part] > 0).any():
+             return None  # a flow with a claim of its own endpoint beside its own claim
+         stores = sorted({int(s) for f in part for s in (net.source[f], net.sink[f]) if s >= 0})
++        if self.sliding[stores].any():
++            return None  # PROTOTYPE: a sliding store's claims take the order that it has free
+         if directed and len(part) == 2 and not any(request[c] > 0 and not is_claim(request[c]) for c in part):
+             constrained = [
+                 s for s in stores if (lower[s] and net.counts[OUT][s]) or (upper[s] and net.counts[IN][s])
+@@ -1259,7 +1286,8 @@ class Instant:
+                 if asking:
+                     claim(one, 1.0)
+         tiers = {}
+-        places = claim_order(net, lower, upper, self.carries, [claim for claim, _, _ in claims])
++        free = ~self.sliding  # PROTOTYPE: a sliding store orders the claims as if free
++        places = claim_order(net, lower & free, upper & free, self.carries, [claim for claim, _, _ in claims])
+         for place, (_, a, wanted) in zip(places, claims):
+             tiers.setdefault(place, []).append((a, wanted))
+ 
+diff --git a/napkin/engine/timeline/sparse.py b/napkin/engine/timeline/sparse.py
+index 3b6acf0..2a76295 100644
+--- a/napkin/engine/timeline/sparse.py
++++ b/napkin/engine/timeline/sparse.py
+@@ -690,6 +690,7 @@ class Sparse(MovingTransfers, Way):
+         self.held_levels = self.y
+         self.lower_flags = np.zeros(len(stores), dtype=bool)
+         self.upper_flags = np.zeros(len(stores), dtype=bool)
++        self.sliding_flags = np.zeros(len(stores), dtype=bool)  # PROTOTYPE (`departure.settle`)
+         # Every trajectory is recorded whatever the request (`Recorder.refresh_needed`).
+         self.kept_stores = list(range(len(stores)))
+         self.kept_flows = list(range(len(self.recorded)))
+@@ -851,7 +852,7 @@ class Sparse(MovingTransfers, Way):
+         for at, settings, gives in self.levels[:-1]:
+             found[at] = settings(t, y, rates)
+             asked = self._asked(found, t, y, rates)
+-            values = Instant(self.net, asked, self.lower_flags, self.upper_flags).values()
++            values = Instant(self.net, asked, self.lower_flags, self.upper_flags, self.sliding_flags).values()
+             rates.update((name, float(values[k])) for k, name in gives)
+         return found, rates
+ 
+@@ -932,7 +933,7 @@ class Sparse(MovingTransfers, Way):
+             values = self.outputs(t, trial)
+             return values, values
+         asked = self.asked(t, trial)
+-        instant = Instant(self.net, asked, self.lower_flags, self.upper_flags)
++        instant = Instant(self.net, asked, self.lower_flags, self.upper_flags, self.sliding_flags)
+         values = instant.values()
+         self.measured = instant if instant.rate_errors else None
+         return values, self.net.carried(values, asked)
+@@ -1231,6 +1232,7 @@ class Sparse(MovingTransfers, Way):
+             self.asked(self.t, self.faces.trial(self.y)),
+             self.lower_flags,
+             self.upper_flags,
++            self.sliding_flags,
+         )
+         reads = [list(found) for found in self.reads]
+         coupled = [f for f in range(len(self.flows)) if instant.coupled(f)]
+@@ -1258,13 +1260,15 @@ class Sparse(MovingTransfers, Way):
+         at_lower, at_upper = self.faces.flags(y)
+         self.held_levels = y
+ 
+-        def nets(low, high, watched):
+-            self.lower_flags, self.upper_flags = low, high
++        def nets(low, high, watched, sliding):
++            self.lower_flags, self.upper_flags, self.sliding_flags = low, high, sliding
+             return self.field(self.t, y, allocation=True, watched=watched)
+ 
+-        self.lower_flags, self.upper_flags = departure.settle(
+-            at_lower, at_upper, nets, lambda i: self.stores[i]
++        self.lower_flags, self.upper_flags, self.sliding_flags = departure.settle(
++            at_lower, at_upper, nets, lambda i: self.stores[i], slide=True
+         )
++        for i in np.flatnonzero(self.sliding_flags).tolist():
++            self.recorder.entry(self.t, 'settle', self.stores[i], sliding=True)
+         if self.measured is not None:
+             for i, data in self.measured.uncertain.items():
+                 departure.record_tie(self.recorder, self.t, self.stores[i], *data)
+diff --git a/tests/engine/test_bound_release.py b/tests/engine/test_bound_release.py
+index df829f9..9541a60 100644
+--- a/tests/engine/test_bound_release.py
++++ b/tests/engine/test_bound_release.py
+@@ -162,3 +162,59 @@ def test_the_rule_releases_until_the_flags_stay():
+         ([False, True], [False, False]),
+         ([False, False], [False, False]),
+     ]
++
++
++QUEUE = """scenario "A queue between two steps that share an empty shelf"
++    horizon 2 h
++
++shelf:
++    stock: L = 0 L in [0 L,]
++    flow production: SOURCE -> this.stock
++        request = 1 L/h
++        capacity = 1 L/h
++
++line:
++    accessed: L = 100 L in [0 L,]
++    ready: L = 0 L in [0 L,]
++    awaiting: L = 0 L in [0 L,]
++    done: L = 0 L
++    burned: L = 0 L
++    flow prep:
++        flow take: this.accessed -> this.ready
++            request = 0.3 L/h
++        flow burn: shelf.stock -> this.burned
++            request = 0.2 L/h
++    flow exec:
++        flow take: this.ready -> this.awaiting
++            request = 0.06 L/h
++        flow burn: shelf.stock -> this.burned
++            request = 1.6 L/h
++    flow assess:
++        flow take: this.awaiting -> this.done
++            request = 0.5 L/h
++"""
++
++
++def test_a_queue_that_held_fills_and_free_empties_slides_on_its_bound():
++    """PROTOTYPE (the cyber prototype's cna_ready, docs/design/decisions.md change 10). Held, the
++    queue's outflow waits for its inflow: prep and exec share the shelf equally (5/9 each), and the
++    queue fills. Free, assessment (downstream of an empty store that exec feeds) joins their tier and
++    pulls exec up at prep's expense, and the queue empties. Neither holds just after; the queue slides:
++    held by its row, its claims in their order free. Its row binds: exec takes what prep brings, and the
++    shelf is shared by 0.2 x_p + 1.6 x_e = 1 with x_p = x_e / 5, so x_e = 1 / 1.64. The oracle agrees."""
++    from tests.reference.from_program import config_of, model_of, values_at
++    from tests.reference.run import Run as Oracle
++
++    program = compile_text(QUEUE, UNITS).program
++    configuration = Configuration(Request(2.0))
++    record = Run(Plan.of(program, configuration)).run()
++    assert record.failure is None
++    done, ready = Key('line', ('done',)), Key('line', ('ready',))
++    assert abs(record.history(ready).at(2.0)) <= 1e-12
++    assert record.history(done).at(2.0) == pytest.approx(2 * 0.06 / 1.64, rel=1e-9)
++    assert any(entry.kind == 'settle' and entry.detail('sliding') for entry in record.trace)
++    oracle = Oracle(model_of(program), config_of(program, configuration))
++    oracle.run()
++    found = values_at(oracle, program, [done, ready], [2])
++    assert float(found[done][0]) == pytest.approx(2 * 0.06 / 1.64, rel=1e-12)
++    assert float(found[ready][0]) == 0
+diff --git a/tests/reference/network.py b/tests/reference/network.py
+index 6615390..83a9b7a 100644
+--- a/tests/reference/network.py
++++ b/tests/reference/network.py
+@@ -66,6 +66,8 @@ class Component:
+     busy: bool = False
+     done: bool = False
+     released: frozenset = frozenset()  # (store, 'lo' or 'hi'): a bound that its solve does not hold
++    # PROTOTYPE: (store, 'lo' or 'hi'): a bound that its solve holds, the claims ordered as if free
++    sliding: frozenset = frozenset()
+     signature: tuple = None  # the signature of the problem that its solve settled on (`_moving`)
+ 
+ 
+@@ -280,6 +282,14 @@ def solve(run, comp):
+             trial = _after(run, comp)
+             found = _select(run, comp, trial)
+             back = _moved(trial, found, leaving, inward=False)
++            if back and not comp.sols:
++                # PROTOTYPE: the store slides: held by its row, its claims in the order that they have
++                # free; its row binds, so the answer keeps it there.
++                comp.released = comp.released - back
++                comp.sliding = comp.sliding | back
++                trial = _after(run, comp)
++                found = _select(run, comp, trial)
++                back = _moved(trial, found, comp.sliding, inward=True)
+             if back:
+                 cell, which = sorted(back, key=lambda b: label(b[0]))[0]
+                 who = (
+@@ -505,7 +515,7 @@ def _supply_depths(at_store, comp, shut):
+     depth = {}
+ 
+     def of(cell, path=()):
+-        if cell is None or not _held(cell, 'lo', comp):
++        if cell is None or not _held(cell, 'lo', comp) or (cell, 'lo') in comp.sliding:
+             return 0
+         if cell in path:
+             raise NotCovered(
+@@ -522,7 +532,12 @@ def _supply_depths(at_store, comp, shut):
+ 
+ def _full(cell, comp):
+     """Whether a store is full: held at its upper bound and not at its lower bound."""
+-    return cell is not None and _held(cell, 'hi', comp) and not _held(cell, 'lo', comp)
++    return (
++        cell is not None
++        and _held(cell, 'hi', comp)
++        and (cell, 'hi') not in comp.sliding  # PROTOTYPE
++        and not _held(cell, 'lo', comp)
++    )
+ 
+ 
+ def _room_depths(at_store, comp, shut):
+-- 
+2.43.0
+
