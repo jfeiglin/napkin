@@ -7,12 +7,16 @@ year. Writes sweep-threshold.csv (one row per run and year) and prints the CNA s
 
     python prototypes/cyber_workforce_sketch/sweep_threshold.py [--years 15] [--jobs 3]
         [--decisions 1.3,2,3,4,6] [--dangers 0,0.5,1,1.5] [--out sweep-threshold.csv]
+        [--set name=value ...]
+
+`--set` fixes an input for every run of the grid (a JSON value: 1, 0.5, true), to test a variant.
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import json
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -45,8 +49,8 @@ SERIES = {
 
 
 def run(case):
-    decisions, danger, years = case
-    sets = {'workforce_authority.ai_eventual': decisions, **{k: v * danger for k, v in STRENGTHS.items()}}
+    decisions, danger, years, fixed = case
+    sets = {'workforce_authority.ai_eventual': decisions, **{k: v * danger for k, v in STRENGTHS.items()}, **fixed}
     model = napkin.load_scenario(str(HERE / 'model.scn'))
     cfg = model.configure(edits=edits_for(model, {'set': sets}))
     cfg = replace(cfg, request=replace(cfg.request, horizon=years * YEAR))
@@ -73,10 +77,12 @@ def main():
     parser.add_argument('--decisions', default=','.join(f'{d:g}' for d in DECISIONS))
     parser.add_argument('--dangers', default=','.join(f'{g:g}' for g in DANGERS))
     parser.add_argument('--out', default='sweep-threshold.csv')
+    parser.add_argument('--set', action='append', default=[], metavar='NAME=VALUE')
     args = parser.parse_args()
+    fixed = {name: json.loads(value) for name, value in (item.split('=', 1) for item in args.set)}
     decisions_grid = [float(x) for x in args.decisions.split(',')]
     dangers_grid = [float(x) for x in args.dangers.split(',')]
-    cases = [(d, g, args.years) for g in dangers_grid for d in decisions_grid]
+    cases = [(d, g, args.years, fixed) for g in dangers_grid for d in decisions_grid]
     results = []
     with ProcessPoolExecutor(args.jobs) as pool:
         for decisions, danger, seconds, failure, rows in pool.map(run, cases):

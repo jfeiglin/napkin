@@ -69,7 +69,7 @@ WorkforcePool:
     # The share of the profession on CNA, which leadership moves once a year.
     input opening_cna_share = 0 fraction in [0, 1] @illustration
     cna_share: fraction = this.opening_cna_share in [0, 1] @accounting
-    target_cna_share = formula(max(leadership.cna_floor, this.opening_cna_share * leadership.cna_index / (this.opening_cna_share * leadership.cna_index + (1 - this.opening_cna_share) * leadership.cne_index)) if this.opening_cna_share * leadership.cna_index + (1 - this.opening_cna_share) * leadership.cne_index > 0 else this.cna_share) @accounting
+    target_cna_share = formula(max(leadership.cna_floor, this.opening_cna_share * leadership.cna_pull / (this.opening_cna_share * leadership.cna_pull + (1 - this.opening_cna_share) * leadership.cne_pull)) if this.opening_cna_share * leadership.cna_pull + (1 - this.opening_cna_share) * leadership.cne_pull > 0 else this.cna_share) @accounting
     ai_progress = formula(3 * t / this.ai_midpoint)
     uplift = formula(1 + (this.ai_eventual - 1) * -expm1(-this.ai_progress) / (1 + exp(3 - this.ai_progress)) if this.ai_enabled else 1) @illustration
     assigned_people: formula(person) = formula(sum(Role.instances.where(workforce == this).people)) @accounting
@@ -901,9 +901,13 @@ cna_value:
 # so the opening split is where leadership starts: a mission whose return
 # rises against its first year gains people, one whose return falls loses
 # them. Each review moves every profession part of the way to its target, and
-# a floor keeps a minimum effects force.
+# a floor keeps a minimum effects force. Responsiveness is how strongly the
+# split follows the returns: at 1 the shares are in proportion to the indexed
+# returns; above 1 leadership favours the better mission more than in
+# proportion.
 leadership:
     input interval = 1 year in [1 h,] @illustration
+    input responsiveness = 1 ratio in [0,] @illustration
     # The weight of the latest year in the smoothed return.
     input smoothing = 0.5 fraction in [0, 1] @illustration
     input adjustment = 0.25 fraction in [0, 1] @illustration
@@ -923,6 +927,8 @@ leadership:
     cna_base: value_point/labor_h = 0 value_point/labor_h @accounting
     cne_index = formula(max(0, this.cne_return / this.cne_base) if this.cne_base > 0 value_point/labor_h else 1) @accounting
     cna_index = formula(max(0, this.cna_return / this.cna_base) if this.cna_base > 0 value_point/labor_h else 1) @accounting
+    cne_pull = formula(this.cne_index ** this.responsiveness) @accounting
+    cna_pull = formula(this.cna_index ** this.responsiveness) @accounting
     review = event(): @accounting
         after 0 h:
             this.next_review += this.interval
