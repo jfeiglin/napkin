@@ -8,10 +8,10 @@ scenario "CNE and CNA workforce and kill chains — illustrative sketch"
 # Read the file in order: the professions and their roles, the capability
 # pools, the CNE kill chain (target development, access, live accesses that
 # age, collection, reporting), the CNA kill chain (target development, access,
-# preparation, execution, assessment), the authority pool's approvals, the
-# danger, the mission accounts (exposure, politics, hours, value and return
-# per hour), the value of each mission, leadership's yearly split of each
-# profession between the missions, then the quarterly review.
+# preparation, execution, assessment, and its tempo), the authority pool's
+# approvals, the danger, the mission accounts (exposure, politics, hours,
+# value and return per hour), the value of each mission, leadership's yearly
+# split of each profession between the missions, then the quarterly review.
 #
 # The opening stocks (queues, live accesses, held access, shelves, know-how,
 # alertness, people per role) are the steady state of today's split with AI
@@ -708,6 +708,19 @@ cna_assessment: Step
     value_per_operation = formula(cna_value.value_per_operation)
     perceived_per_operation = formula(cna_value.perceived_value_per_operation)
     lessons_per_operation = formula(cna_knowhow.lessons_per_assessment / (1 + cna_value.optimism_now))
+
+# The CNA kill chain's tempo, read from its queues (Little's law: what waits
+# in a queue over what leaves it a year is how long an operation waits there).
+# Lead time runs from the routine desk's approval of a target to the effect's
+# execution; access age at use is how long access is held before the effect
+# runs; targets hit at once are the targets under one approval to execute.
+cna_tempo:
+    targets_wait = formula(cna_targets.operations / cna_targets.operations.outflow.actual_rate if cna_targets.operations.outflow.actual_rate > 0 operation/year else 0 year) @accounting
+    access_wait = formula(cna_accessed.operations / cna_accessed.operations.outflow.actual_rate if cna_accessed.operations.outflow.actual_rate > 0 operation/year else 0 year) @accounting
+    ready_wait = formula(cna_ready.operations / cna_ready.operations.outflow.actual_rate if cna_ready.operations.outflow.actual_rate > 0 operation/year else 0 year) @accounting
+    lead_time = formula(this.targets_wait + this.access_wait + this.ready_wait) @accounting
+    access_age_at_use = formula(this.access_wait + this.ready_wait) @accounting
+    targets_at_once = formula(authority.cna_per_approval * (1 approval)) @accounting
 
 # ---- Authority ----------------------------------------------------------------------------------
 
