@@ -7,13 +7,16 @@ share of them that hit a wrong or stale target or overshoot into collateral dama
 cost. Writes sweep-uplift.csv (one row per run and year).
 
     python prototypes/cyber_workforce_sketch/sweep_uplift.py [--years 20] [--jobs 4]
-        [--uplifts 0,0.5,1,2,3] [--dangers 0,0.5,1] [--out sweep-uplift.csv]
+        [--uplifts 0,0.5,1,2,3] [--dangers 0,0.5,1] [--out sweep-uplift.csv] [--set name=value ...]
+
+`--set` fixes an input for every run of the grid (a JSON value: 0.8, true), to test a variant.
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import json
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -53,8 +56,12 @@ SERIES = {
 
 
 def run(case):
-    uplift, danger, years = case
-    sets = {**{k: 1 + uplift * (c - 1) for k, c in CEILINGS.items()}, **{k: v * danger for k, v in STRENGTHS.items()}}
+    uplift, danger, years, fixed = case
+    sets = {
+        **{k: 1 + uplift * (c - 1) for k, c in CEILINGS.items()},
+        **{k: v * danger for k, v in STRENGTHS.items()},
+        **fixed,
+    }
     model = napkin.load_scenario(str(HERE / 'model.scn'))
     cfg = model.configure(edits=edits_for(model, {'set': sets}))
     cfg = replace(cfg, request=replace(cfg.request, horizon=years * YEAR))
@@ -81,10 +88,12 @@ def main():
     parser.add_argument('--uplifts', default='0,0.5,1,2,3')
     parser.add_argument('--dangers', default='0,0.5,1')
     parser.add_argument('--out', default='sweep-uplift.csv')
+    parser.add_argument('--set', action='append', default=[], metavar='NAME=VALUE')
     args = parser.parse_args()
+    fixed = {name: json.loads(value) for name, value in (item.split('=', 1) for item in args.set)}
     uplifts = [float(x) for x in args.uplifts.split(',')]
     dangers = [float(x) for x in args.dangers.split(',')]
-    cases = [(u, g, args.years) for g in dangers for u in uplifts]
+    cases = [(u, g, args.years, fixed) for g in dangers for u in uplifts]
     results = []
     with ProcessPoolExecutor(args.jobs) as pool:
         for uplift, danger, seconds, failure, rows in pool.map(run, cases):
