@@ -175,54 +175,54 @@ developers_effects: Role
 analysts_cne_targets: Role
     workforce = workforce_analysts
     group = cne_analysts
-    opening_people = 320 person @illustration
+    opening_people = 327.7 person @illustration
     need = formula(cne_target_development.hours_needed)
 analysts_cne_reporting: Role
     workforce = workforce_analysts
     group = cne_analysts
-    opening_people = 1805.5 person @illustration
+    opening_people = 1797.8 person @illustration
     need = formula(cne_reporting.hours_needed)
 operators_cne_access: Role
     workforce = workforce_operators
     group = cne_operators
-    opening_people = 476.7 person @illustration
+    opening_people = 483.9 person @illustration
     need = formula(cne_access.hours_needed)
 operators_cne_upkeep: Role
     workforce = workforce_operators
     group = cne_operators
-    opening_people = 2727.3 person @illustration
+    opening_people = 2720.1 person @illustration
     need = formula(cne_collection.hours_needed)
 analysts_cna_targets: Role
     workforce = workforce_analysts
     group = cna_analysts
-    opening_people = 291.6 person @illustration
+    opening_people = 326.9 person @illustration
     need = formula(cna_target_development.hours_needed)
 analysts_cna_assessment: Role
     workforce = workforce_analysts
     group = cna_analysts
-    opening_people = 416.9 person @illustration
+    opening_people = 381.6 person @illustration
     need = formula(cna_assessment.hours_needed)
 # CNA operators open in proportion to the hours each task took in a first
 # year, the upkeep of held access included.
 operators_cna_access: Role
     workforce = workforce_operators
     group = cna_operators
-    opening_people = 316.7 person @illustration
+    opening_people = 312 person @illustration
     need = formula(cna_access.hours_needed)
 operators_cna_preparation: Role
     workforce = workforce_operators
     group = cna_operators
-    opening_people = 316.5 person @illustration
+    opening_people = 314.5 person @illustration
     need = formula(cna_preparation.hours_needed)
 operators_cna_execution: Role
     workforce = workforce_operators
     group = cna_operators
-    opening_people = 291.3 person @illustration
+    opening_people = 288.8 person @illustration
     need = formula(cna_execution.hours_needed)
 operators_cna_upkeep: Role
     workforce = workforce_operators
     group = cna_operators
-    opening_people = 143.5 person @illustration
+    opening_people = 152.7 person @illustration
     need = formula(cna_upkeep.hours_needed)
 
 # Each pool is a tank of distinct capabilities. Developers fill it. Patching
@@ -260,12 +260,12 @@ CapabilityPool:
 access_tools: CapabilityPool
     title "Access tools (both missions)"
     role = developers_access
-    opening_balance = 100.9 capability @illustration
+    opening_balance = 100.5 capability @illustration
 effects: CapabilityPool
     title "Effects (CNA)"
     role = developers_effects
     charged_whole = true @illustration
-    opening_balance = 19.35 capability @illustration
+    opening_balance = 16.31 capability @illustration
 
 # A queue holds operations waiting for the next step of their kill chain.
 Queue:
@@ -395,7 +395,7 @@ TargetDevelopment:
 
 cne_targets: Queue
     title "CNE targets developed, awaiting access"
-    operations = 2.757 operation @illustration
+    operations = 2.828 operation @illustration
 cne_target_development: TargetDevelopment
     title "Develop CNE targets"
     role = analysts_cne_targets
@@ -407,13 +407,13 @@ cne_target_development: TargetDevelopment
 # A live access is a CNE operation in place. It ages through three stages.
 cne_new: Queue
     title "Live CNE accesses, new"
-    operations = 5.183 operation @illustration
+    operations = 5.275 operation @illustration
 cne_established: Queue
     title "Live CNE accesses, established"
-    operations = 7.225 operation @illustration
+    operations = 7.278 operation @illustration
 cne_old: Queue
     title "Live CNE accesses, old"
-    operations = 16.61 operation @illustration
+    operations = 16.19 operation @illustration
 # Accesses that ended: lost to the target (patching, rebuilds, discovery) or ended by choice.
 cne_lost: Queue
     title "CNE accesses lost"
@@ -448,7 +448,7 @@ cne_accesses:
     input material_old = 4 material/operation/year in [0 material/operation/year,] @illustration
     live = formula(cne_new.operations + cne_established.operations + cne_old.operations) @accounting
     # The value of an hour of CNE work: last quarter's CNE value over its CNE hours.
-    input opening_value_per_hour = 1.723e-05 value_point/labor_h in [0 value_point/labor_h,] @illustration
+    input opening_value_per_hour = 1.722e-05 value_point/labor_h in [0 value_point/labor_h,] @illustration
     value_per_hour: value_point/labor_h = this.opening_value_per_hour @accounting
     last_value: value_point = 0 value_point @accounting
     last_hours: labor_h = 0 labor_h @accounting
@@ -571,7 +571,7 @@ cne_reporting:
 
 cna_targets: Queue
     title "CNA targets developed, awaiting access"
-    operations = 2.387 operation @illustration
+    operations = 1.431 operation @illustration
 cna_target_development: TargetDevelopment
     title "Develop CNA targets"
     role = analysts_cna_targets
@@ -581,10 +581,10 @@ cna_target_development: TargetDevelopment
     limit = formula(this.capacity * authority.routine_served)
 cna_accessed: Queue
     title "CNA operations with access"
-    operations = 3.487 operation @illustration
+    operations = 3.684 operation @illustration
 cna_ready: Queue
     title "CNA operations prepared and held ready"
-    operations = 1.045 operation @illustration
+    operations = 1.179 operation @illustration
 cna_awaiting_assessment: Queue
     title "CNA effects executed, awaiting assessment"
     operations = 0 operation @illustration
@@ -630,8 +630,10 @@ cna_upkeep:
 # as people move on. Know-how raises the chance that an attempt succeeds and
 # cuts the hours each CNA operation takes, on the same sigmoid as AI.
 cna_knowhow:
-    input opening_lessons = 8.884 ratio in [0,] @illustration
-    input lessons_midpoint = 40 ratio in [0.01,] @illustration
+    input opening_lessons = 10.05 ratio in [0,] @illustration
+    # Today's know-how settles at about 80% of the midpoint, just below the
+    # curve's steep part: effects improve sharply if practice roughly doubles.
+    input lessons_midpoint = 12.5 ratio in [0.01,] @illustration
     input half_life = 3 years in [1 h,] @illustration
     input lessons_per_assessment = 0.5 ratio/operation in [0 ratio/operation,] @illustration
     input success_floor = 0.3 fraction in [0, 1] @illustration
@@ -766,7 +768,7 @@ ai_danger:
 # While it is high, burns are more severe. Burns also take live CNE accesses
 # with them, and can be attributed, at a political cost.
 defender:
-    input opening_alertness = 0.4859 ratio in [0,] @illustration
+    input opening_alertness = 0.5551 ratio in [0,] @illustration
     alertness: ratio = this.opening_alertness in [0,] @accounting
     input alertness_per_severity = 0.02 ratio/severity in [0 ratio/severity,] @illustration
     input alertness_half_life = 1 year in [1 h,] @illustration
