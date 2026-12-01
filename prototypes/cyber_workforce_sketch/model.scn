@@ -9,7 +9,8 @@ scenario "CNE and CNA workforce and kill chains — illustrative sketch"
 # pools, the CNE kill chain (target development, access, live accesses that
 # age, collection, reporting), the CNA kill chain (target development, access,
 # preparation, execution, assessment), the authority pool's approvals, the
-# value accounts, then the quarterly review.
+# danger, the mission accounts (exposure, politics, hours, value and return
+# per hour), the value of each mission, then the quarterly review.
 #
 # Three professions, developers, operators and analysts, each work on both
 # missions. A staffing group is one profession's people on one mission (for
@@ -94,6 +95,7 @@ StaffingGroup:
     crew_floors: formula(person) = formula(sum(Role.instances.where(group == this).crew_floor)) @accounting
     spare: formula(person) = formula(this.size - this.crew_floors) @accounting
     total_need: formula(labor_h/year) = formula(sum(Role.instances.where(group == this).need)) @accounting
+    hours_spent: formula(labor_h) = formula(sum(Role.instances.where(group == this).hours_spent)) @accounting
 
 cne_operators: StaffingGroup
     title "Operators on CNE"
@@ -172,27 +174,38 @@ analysts_cna_assessment: Role
     group = cna_analysts
     opening_people = 408.5 person @illustration
     need = formula(cna_assessment.hours_needed)
+# CNA operators open in proportion to the hours each task took in a first
+# year, the upkeep of held access included.
 operators_cna_access: Role
     workforce = workforce_operators
     group = cna_operators
-    opening_people = 356 person @illustration
+    opening_people = 297.5 person @illustration
     need = formula(cna_access.hours_needed)
 operators_cna_preparation: Role
     workforce = workforce_operators
     group = cna_operators
-    opening_people = 356 person @illustration
+    opening_people = 297.5 person @illustration
     need = formula(cna_preparation.hours_needed)
 operators_cna_execution: Role
     workforce = workforce_operators
     group = cna_operators
-    opening_people = 356 person @illustration
+    opening_people = 264.5 person @illustration
     need = formula(cna_execution.hours_needed)
+operators_cna_upkeep: Role
+    workforce = workforce_operators
+    group = cna_operators
+    opening_people = 208.5 person @illustration
+    need = formula(cna_upkeep.hours_needed)
 
 # Each pool is a tank of distinct capabilities. Developers fill it. Patching
 # leaks it continuously, whether or not a capability is used. Each use by an
 # operator step has a chance of burning the capability it uses, so a step
 # drains the tank by its expected burns per operation. Both missions draw on
 # the access tools; only CNA execution uses effects.
+#
+# A mission is charged the developer hours that replace the access tools it
+# burns. Effects serve CNA alone, so CNA is charged all of their developers'
+# hours instead, and nothing more for each effect it burns.
 CapabilityPool:
     role: Role
     input opening_balance = 10 capability in [0 capability,] @illustration
@@ -206,6 +219,8 @@ CapabilityPool:
         request = formula(ln(2) * this.on_shelf / this.patch_half_life)
     input base_yield = 2.06e-5 capability/labor_h in [0 capability/labor_h,] @illustration
     yield_per_hour = formula(this.base_yield * this.role.multiplier)
+    input charged_whole = false @illustration
+    replacement_hours = formula(0 labor_h/capability if this.charged_whole else (1 / this.yield_per_hour if this.yield_per_hour > 0 capability/labor_h else 0 labor_h/capability)) @accounting
     full_output = formula(this.role.max_hours * this.yield_per_hour) @accounting
     # Hours and new capabilities move at the same fraction of their full rates.
     flow production:
@@ -220,6 +235,7 @@ access_tools: CapabilityPool
 effects: CapabilityPool
     title "Effects (CNA)"
     role = developers_effects
+    charged_whole = true @illustration
 
 # A queue holds operations waiting for the next step of their kill chain.
 Queue:
@@ -286,6 +302,8 @@ Step:
             request = formula(this.full_output * this.drop_share)
         flow burn: this.capability.on_shelf -> this.capability.burned
             request = formula(this.full_output * this.severity_per_operation * this.capability.per_severity)
+        flow replace: SOURCE -> this.account.tool_hours
+            request = formula(this.full_output * this.severity_per_operation * this.capability.per_severity * this.capability.replacement_hours)
         flow tally: SOURCE -> this.completed
             request = formula(this.full_output)
         flow severity: SOURCE -> this.account.severity
@@ -397,15 +415,14 @@ cne_accesses:
     # The value of an hour of CNE work: last quarter's CNE value over its CNE hours.
     input opening_value_per_hour = 2.5e-5 value_point/labor_h in [0 value_point/labor_h,] @illustration
     value_per_hour: value_point/labor_h = this.opening_value_per_hour @accounting
-    cne_hours = formula(operators_cne_access.hours_spent + operators_cne_upkeep.hours_spent + analysts_cne_targets.hours_spent + analysts_cne_reporting.hours_spent) @accounting
     last_value: value_point = 0 value_point @accounting
     last_hours: labor_h = 0 labor_h @accounting
     review = event(): @accounting
         after 0 h:
-            if this.cne_hours > this.last_hours:
-                this.value_per_hour = (cne_value.expected - this.last_value) / (this.cne_hours - this.last_hours)
+            if cne_account.stage_hours > this.last_hours:
+                this.value_per_hour = (cne_value.expected - this.last_value) / (cne_account.stage_hours - this.last_hours)
             this.last_value = cne_value.expected
-            this.last_hours = this.cne_hours
+            this.last_hours = cne_account.stage_hours
     # What keeping one access alive for a year is worth in other CNE work.
     upkeep_value = formula(this.upkeep_hours / operators_cne_upkeep.multiplier * this.value_per_hour) @accounting
     flow mature: cne_new.operations -> cne_established.operations @accounting
@@ -419,7 +436,8 @@ cne_accesses:
     flow lose_old: cne_old.operations -> cne_lost.operations @accounting
         request = formula(ln(2) * cne_old.operations / this.loss_half_life)
     # Burns take live accesses with them: CNE's own, and CNA's on borrowed access.
-    burn_loss_rate = formula((this.cne_severity_rate * defender.accesses_per_severity + cna_doctrine.borrow_share * this.cna_severity_rate * defender.borrowed_accesses_per_severity)) @accounting
+    borrowed_loss_rate = formula(cna_doctrine.borrow_share * this.cna_severity_rate * defender.borrowed_accesses_per_severity) @accounting
+    burn_loss_rate = formula(this.cne_severity_rate * defender.accesses_per_severity + this.borrowed_loss_rate) @accounting
     cne_severity_rate = formula(cne_access.full_output * cne_access.severity_per_operation + cne_collection.severity_rate) @accounting
     cna_severity_rate = formula(cna_preparation.full_output * cna_preparation.severity_per_operation + cna_execution.full_output * cna_execution.severity_per_operation) @accounting
     flow burn_new: cne_new.operations -> cne_lost.operations @accounting
@@ -434,6 +452,14 @@ cne_accesses:
         request = formula(cne_established.operations / this.end_time if this.material_established * cne_value.value_per_material < this.upkeep_value else 0 operation/year)
     flow end_old: cne_old.operations -> cne_ended.operations @accounting
         request = formula(cne_old.operations / this.end_time if this.material_old * cne_value.value_per_material < this.upkeep_value else 0 operation/year)
+    # A borrowed access that a CNA burn takes with it would have gone on
+    # yielding what an average live access yields now, over its expected
+    # remaining life. CNA is charged that lost collection, in the CNE hours that
+    # would deliver it.
+    value_per_access = formula(cne_collection.full_material * cne_collection.covered * (1 - cne_target_development.passed_wrong) * cne_value.value_per_material / this.live if this.live > 0 operation else 0 value_point/operation/year) @accounting
+    remaining_life = formula(this.loss_half_life / ln(2)) @accounting
+    flow charge_borrowed: SOURCE -> cna_account.surveillance_lost @accounting
+        request = formula(this.borrowed_loss_rate * this.value_per_access * this.remaining_life / this.value_per_hour if this.value_per_hour > 0 value_point/labor_h else 0 labor_h/year)
 
 # Operators keep live accesses alive and run collection on them. Each access
 # needs upkeep hours a year; with fewer hours, collection runs at the share of
@@ -460,9 +486,13 @@ cne_collection:
         flow material: SOURCE -> cne_material.waiting
             request = formula(this.full_material * this.covered * (1 - cne_target_development.passed_wrong))
     # Burns from collection: tools, the account, alertness and attribution. Tools
-    # burn only while there are tools to burn; collection does not wait for them.
-    flow burn: access_tools.on_shelf -> access_tools.burned @accounting
-        request = formula(this.severity_rate * access_tools.per_severity)
+    # burn, and CNE is charged the hours to replace them, only while there are
+    # tools to burn; collection does not wait for them.
+    flow burn: @accounting
+        flow tools: access_tools.on_shelf -> access_tools.burned
+            request = formula(this.severity_rate * access_tools.per_severity)
+        flow replace: SOURCE -> cne_account.tool_hours
+            request = formula(this.severity_rate * access_tools.per_severity * access_tools.replacement_hours)
     flow exposed: SOURCE -> cne_account.severity @accounting
         request = formula(this.severity_rate)
     flow exposed_square: SOURCE -> cne_account.severity_square @accounting
@@ -497,6 +527,8 @@ cne_reporting:
             request = formula(this.role.max_hours)
         flow reported: cne_material.waiting -> cne_material.reported
             request = formula(this.full_output)
+        flow value: SOURCE -> cne_account.value
+            request = formula(this.full_output * cne_value.value_per_material)
 
 # ---- CNA kill chain ----------------------------------------------------------------------------
 
@@ -525,17 +557,34 @@ cna_assessed: Queue
 # A share of CNA operations borrows a live CNE access instead of building its
 # own: it costs fewer hours and is not noticed while gained, but a burn later
 # in the operation can take the CNE access with it. Access that is gained or
-# prepared and held decays while it waits for its moment.
+# prepared and held decays while it waits for its moment, and dedicated access
+# needs upkeep while it waits (cna_upkeep): what upkeep does not cover lapses
+# over lapse_time.
 cna_doctrine:
     input borrow_share = 0.3 fraction in [0, 1] @illustration
     input borrow_saving = 0.7 fraction in [0, 1] @illustration
     input held_half_life = 2 years in [1 h,] @illustration
+    # Keeping a held access alive, without collecting on it.
+    input held_upkeep_hours = 90000 labor_h/operation/year in [0 labor_h/operation/year,] @illustration
+    input lapse_time = 3 months in [1 h,] @illustration
+    held = formula(cna_accessed.operations + cna_ready.operations) @accounting
+    dedicated_held = formula(this.held * (1 - this.borrow_share)) @accounting
+    lapse_rate = formula((1 - this.borrow_share) * (1 - cna_upkeep.covered) / this.lapse_time) @accounting
     flow decay_accessed: cna_accessed.operations -> cna_lost.operations @accounting
-        request = formula(ln(2) * cna_accessed.operations / this.held_half_life)
+        request = formula(cna_accessed.operations * (ln(2) / this.held_half_life + this.lapse_rate))
     flow decay_ready: cna_ready.operations -> cna_lost.operations @accounting
-        request = formula(ln(2) * cna_ready.operations / this.held_half_life)
+        request = formula(cna_ready.operations * (ln(2) / this.held_half_life + this.lapse_rate))
 cna_lost: Queue
     title "CNA access lost while held"
+
+# Operators keep held dedicated CNA access alive until its moment. Borrowed
+# access rides on CNE's upkeep.
+cna_upkeep:
+    role: Role = operators_cna_upkeep
+    hours_needed: formula(labor_h/year) = formula(cna_doctrine.dedicated_held * cna_doctrine.held_upkeep_hours / this.role.multiplier) @accounting
+    covered = formula(min(1, this.role.max_hours / this.hours_needed) if this.hours_needed > 0 labor_h/year else 1) @accounting
+    flow work: SOURCE -> this.role.hours_spent @accounting
+        request = formula(min(this.role.max_hours, this.hours_needed))
 
 # CNA know-how: the lessons an organisation has learned about making effects
 # work. Lessons come only from assessed effects, each teaching as much as its
@@ -673,8 +722,12 @@ defender:
     flow calm: this.alertness -> SINK @accounting
         request = formula(ln(2) * this.alertness / this.alertness_half_life)
 
-# What each mission's operations cost in exposure and politics, and the value
-# assessed. Severity is kept as its expected total and its spread.
+# What each mission's operations cost in exposure, politics and hours, and
+# the value they deliver. Severity is kept as its expected total and its
+# spread. A mission's hours are its people's hours, the developer hours that
+# replace the access tools it burns, and, for CNA, the CNE collection lost
+# with burned borrowed accesses, in CNE hours. Its return is its value net of
+# political cost, per hour, in the mission's own value points.
 MissionAccount:
     input attribution_penalty = 10 value_point in [0 value_point,] @illustration
     severity: severity = 0 severity @accounting
@@ -682,20 +735,28 @@ MissionAccount:
     spread = formula(sqrt(this.severity_square)) @accounting
     political: value_point = 0 value_point @accounting
     value: value_point = 0 value_point @accounting
+    stage_hours: formula(labor_h) = formula(0 labor_h) @accounting
+    tool_hours: labor_h = 0 labor_h @accounting
+    surveillance_lost: labor_h = 0 labor_h @accounting
+    hours = formula(this.stage_hours + this.tool_hours + this.surveillance_lost) @accounting
+    net_value = formula(this.value - this.political) @accounting
+    return_per_hour = formula(this.net_value / this.hours if this.hours > 0 labor_h else 0 value_point/labor_h) @accounting
 
 cne_account: MissionAccount
-    title "CNE exposure and politics"
+    title "CNE exposure, politics, hours and reported value"
     attribution_penalty = 5 value_point @illustration
+    stage_hours = formula(cne_operators.hours_spent + cne_analysts.hours_spent)
 cna_account: MissionAccount
-    title "CNA exposure, politics and assessed value"
+    title "CNA exposure, politics, hours and assessed value"
     attribution_penalty = 30 value_point @illustration
+    stage_hours = formula(cna_operators.hours_spent + cna_analysts.hours_spent + effects_developers.hours_spent)
 
 # ---- Value ------------------------------------------------------------------------------------
 
 # Each unit of reported CNE material is worth value_per_material.
 cne_value:
     input value_per_material = 1 value_point/material in [0 value_point/material,] @illustration
-    expected = formula(cne_material.reported * this.value_per_material) @accounting
+    expected = formula(cne_account.value) @accounting
 
 # A CNA campaign of n targets achieves its purpose when at least required_share
 # of them succeed, each with the chance that know-how gives an attempt now. The
@@ -731,6 +792,11 @@ cna_value:
     perceived_campaign_success = formula(0.5 * (1 + erf((this.campaign_targets * (this.perceived_success - this.required_share) + 0.5) / sqrt(2 * this.campaign_targets * this.perceived_success * (1 - this.perceived_success)))) if this.perceived_success > 0 and this.perceived_success < 1 else (1 if this.perceived_success >= this.required_share else 0)) @accounting
     political_per_operation = formula(this.executed_wrong * this.wrong_target_penalty + this.unintended * this.overshoot_share * this.collateral_penalty) @accounting
     expected = formula(cna_account.value) @accounting
+    # What an executed effect has cost so far, all CNA hours counted, and its
+    # political cost and assessed value.
+    cost_per_effect = formula(cna_account.hours / cna_execution.completed if cna_execution.completed > 0 operation else 0 labor_h/operation) @accounting
+    political_per_effect = formula(cna_account.political / cna_execution.completed if cna_execution.completed > 0 operation else 0 value_point/operation) @accounting
+    value_per_effect = formula(cna_account.value / cna_execution.completed if cna_execution.completed > 0 operation else 0 value_point/operation) @accounting
 
 # Each quarter the staffing review moves people between the roles of each
 # group. Then the quarter's measurements restart.
