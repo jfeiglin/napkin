@@ -4,7 +4,7 @@ HiGHS refuses a program with a coefficient of 1e15 or more, and linprog then rep
 with no answer; it drops a coefficient of 1e-9 or less without a word; and it holds each row only to
 an absolute tolerance. Local sharing writes each unknown in its own unit, each hard row over its
 largest term and each claim in served fractions, so that a coefficient is its term's share of its row,
-and a claim within the roundoff of the rows that it meets keeps its target instead of a fair share
+and a claim of 1e-9 or less of the rows that it meets keeps its target instead of a fair share
 (`selection._units`, `selection.select`). The programs used to read each rate in units of
 the part's largest request, so a small claim beside large flows, or a small term in a row of large
 ones, came near either end:
@@ -12,10 +12,10 @@ ones, came near either end:
 - a claim of 1e-20 L/h in a part of 1 L/h had a coefficient of 1e20, and the run stopped with "the
   hard rows and the levels before it have no answer"; one of about 1e-12 of its store gave HiGHS a
   program that it could not answer, or a noise that made no progress. A half-life outflow from a store
-  that holds dust asks such amounts, and the cyber prototype stopped at them. A claim within the
-  roundoff of its store is none now, and the programs keep every coefficient below 1e15; but HiGHS can
-  still give no answer for a claim between about 1e-14 and 1e-11 of its store, and the run then stops
-  by name (an open question for the owner, docs/design/decisions.md, change 35);
+  that holds dust asks such amounts, and the cyber prototype stopped at them. HiGHS cannot read a
+  claim's served fraction below its own precision, 1e-9 of what the claim meets (it answers "unknown"
+  between about 1e-14 and 1e-11 of the store), so a claim of 1e-9 or less of its store is none now: it
+  gets what the others leave, within 1e-9 of the store (docs/design/decisions.md, change 35);
 - a flow with legs that pays 1e5 a hour and takes a rare item at 1e-4 a hour from a store that it
   shares had a term of 5e-10 in the store's row, which HiGHS dropped: the flow paid for all that it
   asked, where it can have three quarters of it, without a word;
@@ -64,24 +64,19 @@ def shelf(patching):
     return rows, np.zeros(3), [1.0, 1.0, math.inf], tiers, [], [1.0, 1.0, patching]
 
 
-def test_a_claim_at_every_scale_below_its_store_has_its_share_or_stops_the_run_by_name():
-    """From 1 L/h down to 1e-40 L/h (161 requests). Each answer is the selection order's to the
-    roundoff of the shelf's flows: a claim above it has its fair share, and one within it is none and
-    has what the others leave, here nothing. HiGHS can still give no answer between about 1e-14 and
-    1e-11 of the shelf's 2 L/h (9 of the requests), and the run stops by name; never with another
-    answer. The programs used to stop for 114 of the requests, from 2e-12 L/h down."""
-    stopped = []
+def test_a_claim_at_every_scale_below_its_store_has_its_share_or_what_the_others_leave():
+    """From 1 L/h down to 1e-40 L/h (161 requests), every program has an answer, the selection
+    order's: a claim above 1e-9 of the shelf's 2 L/h has its fair share, and one of 1e-9 or less is
+    none and has what the others leave, here nothing, within 1e-9 of the shelf. The programs used to
+    stop for 114 of the requests, from 2e-12 L/h down."""
     for patching in np.geomspace(1.0, 1e-40, 161):
-        try:
-            found = selection.select(*shelf(patching))
-        except SimulationError as problem:
-            assert str(problem).startswith('local sharing: '), problem
-            stopped.append(patching / 2)
-            continue
+        found = selection.select(*shelf(patching))
         level = 1 / (2 + patching)
         assert found[0] == 1.0, patching
-        assert found[1:] == pytest.approx([level, patching * level], rel=1e-12, abs=1e-14), patching
-    assert all(selection.ROUNDOFF < share < 1e-11 for share in stopped), stopped
+        if patching / 2 > highs.SMALLEST:
+            assert found[1:] == pytest.approx([level, patching * level], rel=1e-12, abs=1e-14), patching
+        else:
+            assert found[1:] == pytest.approx([level, patching * level], rel=0, abs=2 * highs.SMALLEST), patching
 
 
 def effects(patching):
@@ -101,21 +96,23 @@ def effects(patching):
 def test_the_part_at_which_the_cyber_prototype_stopped_has_its_answer(patching):
     """Patching asked 5.9e-13 (fair sharing made no progress) and 4.4e-20 (a coefficient of 5e21, which
     HiGHS refused). Preparation, assessment and patching share the shelf at one level, about 0.58,
-    and use takes what assessment's level needs of it (assessment can have 1.451 / 2.144 of use)."""
+    and use takes what assessment's level needs of it (assessment can have 1.451 / 2.144 of use).
+    Patching of 1e-9 or less of the shelf's largest flow (7.256e-3) is no claim and gets what the
+    others leave, within 1e-9 of that flow; above it, it has its share to the shelf's roundoff."""
     found = selection.select(*effects(patching))
     ratio = 2.144e-3 / 1.451e-3
     level = 6.232e-3 / (patching + 1.51e-5 + 7.256e-3 * ratio)
     assert found[1] == 1.0
     assert found[2:] == pytest.approx([level, level * ratio, level], rel=1e-9)
-    assert abs(found[0] - patching * level) <= selection.ROUNDOFF * 7.256e-3
+    claim = patching / 7.256e-3 > highs.SMALLEST
+    assert abs(found[0] - patching * level) <= (selection.ROUNDOFF if claim else highs.SMALLEST) * 7.256e-3
 
 
 def test_a_half_life_outflow_beside_an_empty_shelf_runs_through_every_scale(monkeypatch):
     """The shelf of `shelf` in a run: patching asks 1 L/h times e^(-t / 0.015 h), down to 1e-21 L/h
     and less, past where its coefficient used to reach 1e15 (2e-15 L/h). The run ends, and `use` has its
     fair share at each time; it stopped at 0.38 h, where patching asked about 1e-11 L/h and HiGHS gave
-    no answer for its claim. (With most other time constants HiGHS still gives none there, and the run
-    stops by name: see the module.)"""
+    no answer for its claim."""
     constant, hours = 0.015, 0.75
     general(monkeypatch)
     b = Builder(UNITS)

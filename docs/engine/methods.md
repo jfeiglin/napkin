@@ -159,10 +159,11 @@ stock is a straight line.
   reads each unknown in its own unit: a rate's target, raised to what the rows that it meets can ask
   it to carry, within its bounds, and a served fraction's one. Each hard row is over its largest
   term, so a coefficient is its term's share of its row, and each claim is in served fractions. A
-  claim within the roundoff of the largest term that it meets (32 ε of it) is no claim of fair
-  sharing: no row tells it from zero, and it keeps its target in the last rank. Each other claim is
-  known to that roundoff over its request. A program that HiGHS would still not read as written stops
-  the run by name ([change 35](../design/decisions.md#change-35)).
+  claim of 10⁻⁹ or less of the largest term that it meets is no claim of fair sharing: HiGHS cannot
+  read its served fraction to its own precision, so it keeps its target in the last rank and gets
+  what the others leave, within 10⁻⁹ of what it meets. Each other claim is known to the roundoff of
+  what it meets (32 ε of it) over its request. A program that HiGHS would still not read as written
+  stops the run by name ([change 35](../design/decisions.md#change-35)).
 - Sometimes every flow is directed and rigid, and no endpoint has a capacity or a request. Then a
   moment solves only the groups downstream of the change, upstream first.
 

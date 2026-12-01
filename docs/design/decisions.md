@@ -825,10 +825,10 @@ the integration.
 
 ### Change 35
 
-**Local sharing gives HiGHS each program in the units of its own terms.** The owner, 2026-12-01
-(the design). Two details below refine it and await the owner: the unit of a rate is raised to what
-its rows can ask of it, and a row's bound is not one of its terms. This applies
-[change 10](#change-10) and [change 18](#change-18).
+**Local sharing gives HiGHS each program in the units of its own terms, and a claim below HiGHS's
+precision gets what the others leave.** The owner, 2026-12-01: the design, its two refinements (the
+unit of a rate is raised to what its rows can ask of it, and a row's bound is not one of its terms),
+and the threshold of 10⁻⁹ below. This applies [change 10](#change-10) and [change 18](#change-18).
 
 HiGHS refuses a program with a coefficient of 10¹⁵ or more, and linprog reports it as a program with
 no answer. It drops a coefficient of 10⁻⁹ or less without a word, and it holds each row only to an
@@ -849,11 +849,12 @@ The rule (`napkin/engine/timeline/selection.py`):
 - Each hard row is over its largest term, so a coefficient is its term's share of its row. A bound is
   not a term: a capacity of 10¹² beside flows of 10 does not shrink them. Each claim is in served
   fractions, `a·x / request`.
-- A claim whose request is within the roundoff of the largest term that it meets (32 ε of the terms
-  of its rows at their targets, or of its own row) is no claim of fair sharing or of a preferred
-  route: no row tells it from zero, and its unknowns keep their targets in the last rank. Each other
-  claim is known to that roundoff over its request, and to 10⁻⁹ at least. So no coefficient of a
-  claim reaches 1/(32 ε), about 1.4·10¹⁴.
+- A claim whose request is 10⁻⁹ or less of the largest term that it meets (`highs.SMALLEST`, of the
+  terms of its rows at their targets, or of its own row) is no claim of fair sharing or of a
+  preferred route, and its unknowns keep their targets in the last rank: it gets what the others
+  leave, within 10⁻⁹ of what it meets. Each other claim is known to the roundoff of what it meets
+  (32 ε of those terms) over its request, and to 10⁻⁹ at least. So no coefficient of a claim reaches
+  10⁹.
 - A program with a coefficient that HiGHS refuses, or one that it drops while the term is more than
   the roundoff of its row (32 ε of its largest term), stops the run by name (`_check`). A term within
   that roundoff is nothing that a float tells from zero.
@@ -861,8 +862,17 @@ The rule (`napkin/engine/timeline/selection.py`):
 This replaces the units of the part (`network.Instant._general`) and the scaling of a row whose terms
 were all small (`_row_units`). The answers are the same up to roundoff wherever the programs had one.
 
-**Open.** A claim between about 10⁻¹⁴ and 10⁻¹¹ of the terms that it meets has a coefficient
-between 10¹¹ and 10¹⁴, and HiGHS can still give no answer for it (its status "Unknown"). The run
-then stops by name. A threshold of 10⁻⁹ (HiGHS's smallest coefficient) in place of the roundoff ends
-these stops, but a claim below it would get what the others leave and not its fair share, which
-`tests/engine/test_published_answers.py` (a delivery of 10⁻¹³ L/h in a junction of 1 L/h) forbids.
+**Why 10⁻⁹ and not the roundoff.** With the line at the roundoff (32 ε), a claim between about
+10⁻¹⁴ and 10⁻¹¹ of the terms that it meets had a coefficient between 10¹¹ and 10¹⁴, and HiGHS could
+give no answer for it (its status "Unknown"): 9 of 161 requests of a half-life outflow beside an
+empty shelf, and the cyber prototype's ×10 burns at 1.63 years. HiGHS reads a program only to its
+own precision, and a served fraction below 10⁻⁹ of what the claim meets is below it, whatever the
+units. So the line is HiGHS's smallest coefficient. The cost: a claim below it is not shared fairly
+but gets what the others leave, an error of at most 10⁻⁹ of what it meets, the order of the engine's
+tolerance on a row. A delivery of 10⁻¹³ L/h in a junction of 1 L/h gets nothing where its fair share
+is 10⁻¹³ L/h (`tests/engine/test_published_answers.py`, which promised that share before).
+
+**A known limit.** A flow with legs whose leg in a store is below that store's roundoff (say 10⁻²⁰ of
+an oversubscribed store) is not limited by the store: it is served in full where the exact fraction
+is less. The old programs did the same. The amount is below the roundoff of the store, so no reading
+shows it, and the guard allows it.

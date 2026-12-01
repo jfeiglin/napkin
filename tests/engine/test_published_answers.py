@@ -232,11 +232,12 @@ def test_a_small_request_split_between_two_pipes_is_met_as_the_solver_meets_it(u
 
 
 @pytest.mark.parametrize('small', [1e-13, 5e-13])
-def test_local_sharing_keeps_a_small_delivery_in_a_large_part(small):
-    """A [0, 0] junction whose outflow passes 1 L/h shares it proportionally between a delivery that
-    asks 1 L/h and one that asks 1e-13 or 5e-13 L/h. By hand: each is served the fraction
-    1 / (1 + small), so the small one gets small / (1 + small), which local sharing once snapped to
-    zero as the roundoff of a part of 1 L/h."""
+def test_a_delivery_below_highs_precision_gets_what_the_others_leave(small):
+    """A [0, 0] junction whose outflow passes 1 L/h shares it between a delivery that asks 1 L/h and
+    one that asks 1e-13 or 5e-13 L/h. By hand, each is served the fraction 1 / (1 + small). The small
+    one asks less than 1e-9 of what it meets, below what HiGHS can read of its served fraction, so it
+    is no claim of fair sharing and gets what the big one leaves: within 1e-9 L/h of its fair share
+    (docs/design/decisions.md, change 35), and the big one keeps its fair share to 1e-12."""
     b = Builder(UNITS)
     b.entity(
         'junction',
@@ -251,7 +252,8 @@ def test_local_sharing_keeps_a_small_delivery_in_a_large_part(small):
     keys = [Key('junction', (name, 'actual_rate')) for name in ('big', 'small')]
     big, found = (reading.values[0] for reading in read(record, source, keys, [0.5]))
     assert big == pytest.approx(1 / (1 + small), rel=1e-12)
-    assert found == pytest.approx(small / (1 + small), rel=1e-3, abs=0)
+    assert 0 <= found <= small
+    assert found == pytest.approx(small / (1 + small), rel=0, abs=1e-9)
 
 
 @pytest.mark.parametrize('supply', [0, 0.375])

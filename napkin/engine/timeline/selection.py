@@ -25,12 +25,14 @@ drops a coefficient of 1e-9 or less without a word, and refuses one of 1e15 or m
 bounds; a served fraction's one), and each hard row over its largest term (a bound is no term): a
 coefficient is its term's share of its row, and the tolerance is relative to the row. The row of a
 claim is written in served fractions, a.x / request, so that the tolerance is relative to what it
-asks. A claim within the roundoff of the largest term that it meets (`ROUNDOFF` of the rows of its
-unknowns at their targets, or of its own row) is none of ranks 2 and 3: no row tells it from zero,
-and its unknowns keep their targets in rank 4. Each other claim is known to that roundoff over its
-request (TIGHT at least): it rises above a level, or is served at all, only by more (`_share`). So
-no coefficient of a claim reaches 1 / ROUNDOFF, and a program that HiGHS would still not read as it
-is written stops the run by name (`_check`). A level is the optimum value of its program, which no
+asks. A claim of `highs.SMALLEST` (1e-9) or less of the largest term that it meets (of the rows of
+its unknowns at their targets, or of its own row) is none of ranks 2 and 3: HiGHS cannot find its
+served fraction to its own precision (it answers such programs "unknown"), and its unknowns keep
+their targets in rank 4, so it gets what the others leave, within 1e-9 of what it meets
+(docs/design/decisions.md, change 35). Each other claim is known to the roundoff of what it meets
+over its request (`ROUNDOFF`, TIGHT at least): it rises above a level, or is served at all, only by
+more (`_share`). So no coefficient of a claim reaches 1 / highs.SMALLEST, and a program that HiGHS
+would still not read as it is written stops the run by name (`_check`). A level is the optimum value of its program, which no
 point of it lies past. That optimum is only as exact as the tolerance: a claim that the hard rows
 serve to 1 - 1e-7 can come back served in full, and the row of its level then lies past the hard
 rows. So each reader of the
@@ -675,12 +677,12 @@ def select(rows, lower, upper, tiers, prefs, target, own_scales=1.0, measure=Non
     if not found.success:
         _failed(found, 'the hard rows')
     start = found.x
-    # A claim or a preferred route within the roundoff of what it meets is none of ranks 2 and 3 (no
-    # row tells it from zero), and its unknowns keep their targets in rank 4; each other claim is
-    # known to that roundoff over its request.
+    # A claim or a preferred route of highs.SMALLEST or less of what it meets is none of ranks 2 and 3
+    # (HiGHS cannot read its served fraction), and its unknowns keep their targets in rank 4; each
+    # other claim is known to the roundoff of what it meets over its request.
     known = [[(np.asarray(a, dtype=float), r, resolution(a, r)) for a, r in claims] for claims in tiers]
-    known = [[(a, r, q) for a, r, q in claims if q > ROUNDOFF] for claims in known]
-    prefs = [(np.asarray(a, dtype=float), amount) for a, amount in prefs if resolution(a, amount) > ROUNDOFF]
+    known = [[(a, r, q) for a, r, q in claims if q > highs.SMALLEST] for claims in known]
+    prefs = [(np.asarray(a, dtype=float), amount) for a, amount in prefs if resolution(a, amount) > highs.SMALLEST]
     # The rows that ranks 2 and 3 add from here on hold their levels (`Rows.levels`).
     scaled.hard = made = len(scaled.upper), len(scaled.equal)
     for claims in known:
