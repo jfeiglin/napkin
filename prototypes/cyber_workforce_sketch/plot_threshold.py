@@ -7,7 +7,10 @@ the point where the senior desk stops binding give the same run, so they share o
 sweep-threshold-edge.png reads all three sweeps (the coarse one and the two refinements,
 sweep-fine-danger.csv and sweep-fine-decisions.csv) at year 15: the CNA share along the danger scale
 for each decision ceiling, and along the decision ceiling for each danger scale. A run that stopped
-before year 15 shows its last reading, marked. It needs matplotlib, which the engine does not. Run it from the
+before year 15 shows its last reading, marked.
+
+sweep-smoothing.png reads sweep-smooth-<variant>.csv: the CNA share at year 20 along the danger scale
+(decisions 2x) for each variant that switches off one mechanism, beside the current model. It needs matplotlib, which the engine does not. Run it from the
 repository root:
 
     python prototypes/cyber_workforce_sketch/plot_threshold.py
@@ -142,6 +145,72 @@ def edge():
     figure.savefig(HERE / 'sweep-threshold-edge.png', facecolor='white')
 
 
+VARIANTS = {
+    'adjust': 'Leadership moves\nall the way each year',
+    'smoothing': "Leadership reads only\nlast year's returns",
+    'respond': 'Leadership strongly\nfavours the better mission',
+    'absorb': 'Each report worth the\nsame at any volume',
+    'defender': "Defender's alertness\nheld at today's level",
+}
+
+
+def final_shares(variant, year=20):
+    """{danger: (CNA share at `year` or the last reading before it, whether the run stopped earlier)}."""
+    found = {}
+    for row in csv.DictReader(open(HERE / f'sweep-smooth-{variant}.csv')):
+        if row['cna_share'] == '' or int(row['year']) > year:
+            continue
+        danger = float(row['danger'])
+        if danger not in found or int(row['year']) >= found[danger][2]:
+            found[danger] = (float(row['cna_share']), int(row['year']) < year, int(row['year']))
+    return {g: v[:2] for g, v in sorted(found.items())}
+
+
+def smoothing():
+    base = final_shares('base')
+    figure, axes = plt.subplots(1, len(VARIANTS), figsize=(14, 4.6), dpi=200, sharey=True, facecolor='white')
+    figure.subplots_adjust(left=0.05, right=0.99, top=0.66, bottom=0.14, wspace=0.08)
+    figure.text(0.05, 0.94, 'What smooths the threshold', fontsize=17, fontweight='bold', color=INK)
+    figure.text(
+        0.05,
+        0.885,
+        "CNA share of each profession at year 20 against AI's danger (decision-makers' AI 2×), with one mechanism "
+        'changed in each panel. A cross is a run that stopped earlier: its last reading.',
+        fontsize=10.5,
+        color=SECOND,
+    )
+    color, dash, marker = SERIES[0]
+    for ax, (variant, title) in zip(axes, VARIANTS.items(), strict=True):
+        ax.axhline(TODAY, color=REFERENCE, linewidth=1, linestyle=(0, (2, 2)), zorder=1)
+        dangers = list(base)
+        ax.plot(dangers, [base[g][0] for g in dangers], color=REFERENCE, linewidth=2, linestyle='--', zorder=2)
+        for g in dangers:
+            ax.plot([g], [base[g][0]], marker='X' if base[g][1] else 'o', markersize=6, color=REFERENCE,
+                    markeredgecolor='white', markeredgewidth=1.2, zorder=2)
+        shares = final_shares(variant)
+        ax.plot(list(shares), [v for v, _ in shares.values()], color=color, linestyle=dash, linewidth=2, zorder=3)
+        for g, (v, early) in shares.items():
+            ax.plot([g], [v], marker='X' if early else marker, markersize=7, color=color, markeredgecolor='white',
+                    markeredgewidth=1.5, zorder=4)
+        ax.set_title(title, fontsize=9.5, color=INK, loc='left', pad=8)
+        ax.set_xlim(0.45, 1.15)
+        ax.set_xticks([0.5, 0.7, 0.9, 1.1])
+        ax.set_xlabel("Danger scale", fontsize=9, color=SECOND)
+        style(ax)
+        ax.set_ylim(0.08, 0.4)
+    axes[0].annotate('today', (0.45, TODAY), xytext=(4, -5), textcoords='offset points', ha='left', va='top',
+                     fontsize=8, color=SECOND)
+    handles = [
+        matplotlib.lines.Line2D([], [], color=color, linestyle=dash, marker=marker, linewidth=2, markersize=6,
+                                markeredgecolor='white'),
+        matplotlib.lines.Line2D([], [], color=REFERENCE, linestyle='--', marker='o', linewidth=2, markersize=6,
+                                markeredgecolor='white'),
+    ]
+    figure.legend(handles, ['With the change', 'Current model'], loc='upper left', bbox_to_anchor=(0.045, 0.84),
+                  ncol=2, frameon=False, fontsize=9.5, labelcolor=INK, handlelength=3)
+    figure.savefig(HERE / 'sweep-smoothing.png', facecolor='white')
+
+
 def main():
     runs = load()
     figure, axes = plt.subplots(1, len(PANELS), figsize=(13, 4.9), dpi=200, sharey=True, facecolor='white')
@@ -195,6 +264,7 @@ def main():
                   handlelength=3)
     figure.savefig(HERE / 'sweep-threshold.png', facecolor='white')
     edge()
+    smoothing()
 
 
 if __name__ == '__main__':
