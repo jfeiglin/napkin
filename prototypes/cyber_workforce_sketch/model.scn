@@ -200,6 +200,8 @@ CapabilityPool:
     burned: capability = 0 capability @accounting
     patched: capability = 0 capability @accounting
     input patch_half_life = 2 years in [1 h,] @illustration
+    # Capabilities a burn destroys for each point of its severity.
+    input per_severity = 0.5 capability/severity in [0 capability/severity,] @illustration
     flow patching: this.on_shelf -> this.patched @accounting
         request = formula(ln(2) * this.on_shelf / this.patch_half_life)
     input base_yield = 2.06e-5 capability/labor_h in [0 capability/labor_h,] @illustration
@@ -230,18 +232,38 @@ Queue:
 # capability tank slows all of them. A step that uses no capability keeps the
 # default pool with no burn. A step takes on at most its limit a year (its
 # capacity unless its line sets one), and spends only the hours that needs.
+#
+# An operation of a step is noticed with exposure_chance, and a noticed one is
+# burned with a severity that varies (a lognormal: its median and geometric
+# spread; a mission account keeps the expected severity and its spread). A burn destroys the step's
+# capabilities in proportion to its severity, raises the defender's alertness,
+# and can be attributed, at a political cost. A step can also drop a share of
+# its operations (caught at approval), and book value or political cost for
+# each operation it completes.
 Step:
     origin: Queue
     destination: Queue
     role: Role
+    account: MissionAccount = cna_account
     capability: CapabilityPool = access_tools
-    input burns_per_operation = 0 capability/operation in [0 capability/operation,] @illustration
+    input exposure_chance = 0 fraction in [0, 1] @illustration
+    input severity = lognormal(0.7 severity, 2) @illustration
+    # The share of operations that can be noticed, and how easy the work is now.
+    exposed_share: formula(fraction) = formula(1)
+    ease: formula(ratio) = formula(1)
+    drop_share: formula(fraction) = formula(0)
+    value_per_operation: formula(value_point/operation) = formula(0 value_point/operation)
+    political_per_operation: formula(value_point/operation) = formula(0 value_point/operation)
+    severity_per_operation = formula(this.exposed_share * this.exposure_chance * this.severity.mean * defender.severity_multiplier / (1 operation)) @accounting
+    severity_square_per_operation = formula(this.exposed_share * this.exposure_chance * (this.severity.std ** 2 + this.severity.mean ** 2) * defender.severity_multiplier ** 2 / (1 operation)) @accounting
+    attribution_cost = formula(this.severity_per_operation * defender.attribution_per_severity * this.account.attribution_penalty) @accounting
     input baseline_yield = 7.02e-6 operation/labor_h in [0 operation/labor_h,] @illustration
-    yield_per_hour = formula(this.baseline_yield * this.role.multiplier)
+    yield_per_hour = formula(this.baseline_yield * this.role.multiplier * this.ease)
     capacity = formula(this.role.max_hours * this.yield_per_hour)
     limit: formula(operation/year) = formula(this.capacity)
     full_output = formula(min(this.capacity, this.limit))
     completed: operation = 0 operation @accounting
+    dropped: operation = 0 operation @accounting
     # Staffing need: keep up with last quarter's arrivals into the queue, and
     # clear any backlog beyond a normal buffer of buffer_time of arrivals, up
     # to the step's limit.
@@ -258,17 +280,31 @@ Step:
         flow hours: SOURCE -> this.role.hours_spent
             request = formula(this.full_output / this.yield_per_hour if this.yield_per_hour > 0 operation/labor_h else 0 labor_h/year)
         flow completions: this.origin.operations -> this.destination.operations
-            request = formula(this.full_output)
+            request = formula(this.full_output * (1 - this.drop_share))
+        flow drop: this.origin.operations -> this.dropped
+            request = formula(this.full_output * this.drop_share)
         flow burn: this.capability.on_shelf -> this.capability.burned
-            request = formula(this.full_output * this.burns_per_operation)
+            request = formula(this.full_output * this.severity_per_operation * this.capability.per_severity)
         flow tally: SOURCE -> this.completed
             request = formula(this.full_output)
+        flow severity: SOURCE -> this.account.severity
+            request = formula(this.full_output * this.severity_per_operation)
+        flow severity_square: SOURCE -> this.account.severity_square
+            request = formula(this.full_output * this.severity_square_per_operation)
+        flow alarm: SOURCE -> defender.alertness
+            request = formula(this.full_output * this.severity_per_operation * defender.alertness_per_severity)
+        flow political: SOURCE -> this.account.political
+            request = formula(this.full_output * (this.political_per_operation + this.attribution_cost))
+        flow value: SOURCE -> this.account.value
+            request = formula(this.full_output * this.value_per_operation)
 
 # Analysts develop targets for a kill chain. Their staffing need is what the
 # first step after them can take on, plus moving the queue between them toward
 # a normal buffer of buffer_time of that. Taking targets on needs the routine
 # desk's approval, one decision for each campaign of campaign_size targets, so
 # development runs at most at its limit, and spends only the hours that needs.
+# A share of developed targets is wrong or stale; the routine desk's scrutiny
+# rejects some of them, and the rest go on down the kill chain.
 TargetDevelopment:
     destination: Queue
     role: Role
@@ -276,6 +312,11 @@ TargetDevelopment:
     next_step: Step
     campaign_size: formula(operation/approval) = formula(1 operation/approval)
     input yield_per_hour = 1.06e-5 operation/labor_h in [0 operation/labor_h,] @illustration
+    input wrong_share = 0.1 fraction in [0, 1] @illustration
+    # The share of wrong targets the routine desk rejects, and of the targets it passes, the share that are wrong.
+    rejected_share = formula(this.wrong_share * authority.routine_catch) @accounting
+    passed_wrong = formula(this.wrong_share * (1 - authority.routine_catch) / (1 - this.rejected_share)) @accounting
+    rejected: operation = 0 operation @accounting
     effective_yield_per_hour = formula(this.yield_per_hour * this.role.multiplier)
     capacity = formula(this.role.max_hours * this.effective_yield_per_hour)
     limit: formula(operation/year) = formula(this.capacity)
@@ -288,7 +329,9 @@ TargetDevelopment:
         flow hours: SOURCE -> this.role.hours_spent
             request = formula(this.target_rate / this.effective_yield_per_hour if this.effective_yield_per_hour > 0 operation/labor_h else 0 labor_h/year)
         flow targets: SOURCE -> this.destination.operations
-            request = formula(this.target_rate)
+            request = formula(this.target_rate * (1 - this.rejected_share))
+        flow reject: SOURCE -> this.rejected
+            request = formula(this.target_rate * this.rejected_share)
         flow tally: SOURCE -> this.developed
             request = formula(this.target_rate)
 
@@ -326,8 +369,12 @@ cne_access: Step
     origin = cne_targets
     destination = cne_new
     role = operators_cne_access
+    account = cne_account
     capability = access_tools
-    burns_per_operation = 0.05 capability/operation @illustration
+    exposure_chance = 0.1 fraction @illustration
+    severity = lognormal(0.7 severity, 2) @illustration
+    ease = formula(defender.success_multiplier)
+    political_per_operation = formula(0 value_point/operation)
     # Operators take on only the accesses that upkeep can keep alive.
     limit = formula(cne_collection.room)
 
@@ -370,6 +417,16 @@ cne_accesses:
         request = formula(ln(2) * cne_established.operations / this.loss_half_life)
     flow lose_old: cne_old.operations -> cne_lost.operations @accounting
         request = formula(ln(2) * cne_old.operations / this.loss_half_life)
+    # Burns take live accesses with them: CNE's own, and CNA's on borrowed access.
+    burn_loss_rate = formula((this.cne_severity_rate * defender.accesses_per_severity + cna_doctrine.borrow_share * this.cna_severity_rate * defender.borrowed_accesses_per_severity)) @accounting
+    cne_severity_rate = formula(cne_access.full_output * cne_access.severity_per_operation + cne_collection.severity_rate) @accounting
+    cna_severity_rate = formula(cna_preparation.full_output * cna_preparation.severity_per_operation + cna_execution.full_output * cna_execution.severity_per_operation) @accounting
+    flow burn_new: cne_new.operations -> cne_lost.operations @accounting
+        request = formula(cne_new.operations * this.burn_loss_rate / this.live if this.live > 0 operation else 0 operation/year)
+    flow burn_established: cne_established.operations -> cne_lost.operations @accounting
+        request = formula(cne_established.operations * this.burn_loss_rate / this.live if this.live > 0 operation else 0 operation/year)
+    flow burn_old: cne_old.operations -> cne_lost.operations @accounting
+        request = formula(cne_old.operations * this.burn_loss_rate / this.live if this.live > 0 operation else 0 operation/year)
     flow end_new: cne_new.operations -> cne_ended.operations @accounting
         request = formula(cne_new.operations / this.end_time if this.material_new * cne_value.value_per_material < this.upkeep_value else 0 operation/year)
     flow end_established: cne_established.operations -> cne_ended.operations @accounting
@@ -382,6 +439,12 @@ cne_accesses:
 # its upkeep that the hours cover.
 cne_collection:
     role: Role = operators_cne_upkeep
+    # A live access is noticed this often a year while it is collected, with a burn of this severity.
+    input exposure_rate = 0.1 ratio/year in [0 ratio/year,] @illustration
+    input severity = lognormal(0.7 severity, 2) @illustration
+    exposures = formula(cne_accesses.live * this.covered * this.exposure_rate / (1 operation)) @accounting
+    severity_rate = formula(this.exposures * this.severity.mean * defender.severity_multiplier) @accounting
+    severity_square_rate = formula(this.exposures * (this.severity.std ** 2 + this.severity.mean ** 2) * defender.severity_multiplier ** 2) @accounting
     hours_needed: formula(labor_h/year) = formula(cne_accesses.live * cne_accesses.upkeep_hours / this.role.multiplier) @accounting
     covered = formula(min(1, this.role.max_hours / this.hours_needed) if this.hours_needed > 0 labor_h/year else 0) @accounting
     full_material = formula(cne_new.operations * cne_accesses.material_new + cne_established.operations * cne_accesses.material_established + cne_old.operations * cne_accesses.material_old) @accounting
@@ -394,7 +457,19 @@ cne_collection:
         flow hours: SOURCE -> this.role.hours_spent
             request = formula(min(this.role.max_hours, this.hours_needed))
         flow material: SOURCE -> cne_material.waiting
-            request = formula(this.full_material * this.covered)
+            request = formula(this.full_material * this.covered * (1 - cne_target_development.passed_wrong))
+    # Burns from collection: tools, the account, alertness and attribution. Tools
+    # burn only while there are tools to burn; collection does not wait for them.
+    flow burn: access_tools.on_shelf -> access_tools.burned @accounting
+        request = formula(this.severity_rate * access_tools.per_severity)
+    flow exposed: SOURCE -> cne_account.severity @accounting
+        request = formula(this.severity_rate)
+    flow exposed_square: SOURCE -> cne_account.severity_square @accounting
+        request = formula(this.severity_square_rate)
+    flow alarm: SOURCE -> defender.alertness @accounting
+        request = formula(this.severity_rate * defender.alertness_per_severity)
+    flow political: SOURCE -> cne_account.political @accounting
+        request = formula(this.severity_rate * defender.attribution_per_severity * cne_account.attribution_penalty)
 
 cne_material:
     title "CNE collected material"
@@ -446,35 +521,61 @@ cna_awaiting_assessment: Queue
 cna_assessed: Queue
     title "CNA effects assessed"
 
+# A share of CNA operations borrows a live CNE access instead of building its
+# own: it costs fewer hours and is not noticed while gained, but a burn later
+# in the operation can take the CNE access with it. Access that is gained or
+# prepared and held decays while it waits for its moment.
+cna_doctrine:
+    input borrow_share = 0.3 fraction in [0, 1] @illustration
+    input borrow_saving = 0.7 fraction in [0, 1] @illustration
+    input held_half_life = 2 years in [1 h,] @illustration
+    flow decay_accessed: cna_accessed.operations -> cna_lost.operations @accounting
+        request = formula(ln(2) * cna_accessed.operations / this.held_half_life)
+    flow decay_ready: cna_ready.operations -> cna_lost.operations @accounting
+        request = formula(ln(2) * cna_ready.operations / this.held_half_life)
+cna_lost: Queue
+    title "CNA access lost while held"
+
 cna_access: Step
     title "Gain CNA access"
     origin = cna_targets
     destination = cna_accessed
     role = operators_cna_access
     capability = access_tools
-    burns_per_operation = 0.05 capability/operation @illustration
+    exposure_chance = 0.1 fraction @illustration
+    severity = lognormal(0.7 severity, 2) @illustration
+    exposed_share = formula(1 - cna_doctrine.borrow_share)
+    ease = formula(1 / (1 - cna_doctrine.borrow_share * cna_doctrine.borrow_saving))
 cna_preparation: Step
     title "Prepare an effect"
     origin = cna_accessed
     destination = cna_ready
     role = operators_cna_preparation
     capability = effects
-    burns_per_operation = 0.01 capability/operation @illustration
+    exposure_chance = 0.05 fraction @illustration
+    severity = lognormal(0.7 severity, 2) @illustration
+# Executing an effect needs the senior desk's approval for each campaign. The
+# senior desk drops the wrong targets it catches; the rest are executed, and
+# cost politically. Its scrutiny also catches some effects that would go
+# wrong, which are fixed before they run.
 cna_execution: Step
     title "Execute an effect"
     origin = cna_ready
     destination = cna_awaiting_assessment
     role = operators_cna_execution
     capability = effects
-    burns_per_operation = 0.5 capability/operation @illustration
-    # Executing an effect needs the senior desk's approval for each campaign.
+    exposure_chance = 0.6 fraction @illustration
+    severity = lognormal(2 severity, 2.5) @illustration
     limit = formula(authority.senior_capacity * authority.cna_campaign.mean)
+    drop_share = formula(cna_target_development.passed_wrong * authority.senior_catch)
+    political_per_operation = formula(cna_value.political_per_operation)
 cna_assessment: Step
     title "Assess an effect"
     origin = cna_awaiting_assessment
     destination = cna_assessed
     role = analysts_cna_assessment
     baseline_yield = 6.35e-6 operation/labor_h @illustration
+    value_per_operation = formula(cna_value.value_per_operation)
 
 # ---- Authority ----------------------------------------------------------------------------------
 
@@ -488,8 +589,15 @@ cna_assessment: Step
 authority:
     input routine_share = 0.6 fraction in [0, 1] @illustration
     input senior_share = 0.4 fraction in [0, 1] @illustration
-    input routine_rate = 4 approval/person/year in [0 approval/person/year,] @illustration
-    input senior_rate = 0.5 approval/person/year in [0 approval/person/year,] @illustration
+    # The most decisions a person can make a year, and the normal pace at which
+    # each gets full scrutiny. Past the normal pace, scrutiny falls in
+    # proportion: at twice the pace, half the catch.
+    input routine_rate = 8 approval/person/year in [0 approval/person/year,] @illustration
+    input senior_rate = 0.6 approval/person/year in [0 approval/person/year,] @illustration
+    input routine_normal_rate = 4 approval/person/year in [0 approval/person/year,] @illustration
+    input senior_normal_rate = 0.4 approval/person/year in [0 approval/person/year,] @illustration
+    input routine_catch_base = 0.7 fraction in [0, 1] @illustration
+    input senior_catch_base = 0.7 fraction in [0, 1] @illustration
     input cne_campaign = normal(5 operation/approval, 1 operation/approval) @illustration
     input cna_campaign = normal(2 operation/approval, 0.5 operation/approval) @illustration
     routine_capacity = formula(workforce_authority.headcount * this.routine_share * this.routine_rate * workforce_authority.uplift) @accounting
@@ -502,6 +610,46 @@ authority:
     senior_approved = formula(cna_execution.completed / this.cna_campaign.mean) @accounting
     routine_use = formula((cne_target_development.target_rate / this.cne_campaign.mean + cna_target_development.target_rate / this.cna_campaign.mean) / this.routine_capacity if this.routine_capacity > 0 approval/year else 0) @accounting
     senior_use = formula(cna_execution.full_output / this.cna_campaign.mean / this.senior_capacity if this.senior_capacity > 0 approval/year else 0) @accounting
+    routine_pace = formula((cne_target_development.target_rate / this.cne_campaign.mean + cna_target_development.target_rate / this.cna_campaign.mean) / (workforce_authority.headcount * this.routine_share)) @accounting
+    senior_pace = formula(cna_execution.full_output / this.cna_campaign.mean / (workforce_authority.headcount * this.senior_share)) @accounting
+    routine_catch = formula(this.routine_catch_base * min(1, this.routine_normal_rate / this.routine_pace) if this.routine_pace > 0 approval/person/year else this.routine_catch_base) @accounting
+    senior_catch = formula(this.senior_catch_base * min(1, this.senior_normal_rate / this.senior_pace) if this.senior_pace > 0 approval/person/year else this.senior_catch_base) @accounting
+
+# ---- Danger -------------------------------------------------------------------------------------
+
+# The defender's alertness rises with every burn, by its severity, and decays.
+# While it is high, burns are more severe, CNE access is harder to gain, and
+# CNA effects succeed less often. Burns also take live CNE accesses with them,
+# and can be attributed, at a political cost.
+defender:
+    alertness: ratio = 0 in [0,] @accounting
+    input alertness_per_severity = 0.02 ratio/severity in [0 ratio/severity,] @illustration
+    input alertness_half_life = 1 year in [1 h,] @illustration
+    input success_effect = 0.5 ratio in [0,] @illustration
+    input accesses_per_severity = 0.05 operation/severity in [0 operation/severity,] @illustration
+    input borrowed_accesses_per_severity = 0.3 operation/severity in [0 operation/severity,] @illustration
+    input attribution_per_severity = 0.02 fraction/severity in [0 fraction/severity,] @illustration
+    severity_multiplier = formula(1 + this.alertness) @accounting
+    success_multiplier = formula(1 / (1 + this.success_effect * this.alertness)) @accounting
+    flow calm: this.alertness -> SINK @accounting
+        request = formula(ln(2) * this.alertness / this.alertness_half_life)
+
+# What each mission's operations cost in exposure and politics, and the value
+# assessed. Severity is kept as its expected total and its spread.
+MissionAccount:
+    input attribution_penalty = 10 value_point in [0 value_point,] @illustration
+    severity: severity = 0 severity @accounting
+    severity_square: severity * severity = 0 severity * severity @accounting
+    spread = formula(sqrt(this.severity_square)) @accounting
+    political: value_point = 0 value_point @accounting
+    value: value_point = 0 value_point @accounting
+
+cne_account: MissionAccount
+    title "CNE exposure and politics"
+    attribution_penalty = 5 value_point @illustration
+cna_account: MissionAccount
+    title "CNA exposure, politics and assessed value"
+    attribution_penalty = 30 value_point @illustration
 
 # ---- Value ------------------------------------------------------------------------------------
 
@@ -512,11 +660,24 @@ cne_value:
 
 # An assessed CNA effect succeeds with success_chance and is then worth
 # success_value; otherwise it is worth nothing. Kept as expected value.
+#
+# Some effects go wrong: they miss their purpose (no value), and a share of
+# those overshoot it (collateral, at a political cost). The senior desk's
+# scrutiny fixes some before they run. An effect on a wrong or stale target
+# that got through both desks is worth nothing and costs politically.
 cna_value:
     input success_chance = 0.7 fraction in [0, 1] @illustration
     input success_value = 50 value_point/operation in [0 value_point/operation,] @illustration
-    expected = formula(cna_assessed.operations * this.success_chance * this.success_value) @accounting
-    expected_successes = formula(cna_assessed.operations * this.success_chance) @accounting
+    input unintended_chance = 0.15 fraction in [0, 1] @illustration
+    input overshoot_share = 0.3 fraction in [0, 1] @illustration
+    input wrong_target_penalty = 40 value_point/operation in [0 value_point/operation,] @illustration
+    input collateral_penalty = 60 value_point/operation in [0 value_point/operation,] @illustration
+    unintended = formula(this.unintended_chance * (1 - authority.senior_catch)) @accounting
+    executed_wrong = formula(cna_target_development.passed_wrong * (1 - authority.senior_catch) / (1 - cna_execution.drop_share)) @accounting
+    success_now = formula(this.success_chance * defender.success_multiplier * (1 - this.executed_wrong) * (1 - this.unintended)) @accounting
+    value_per_operation = formula(this.success_now * this.success_value) @accounting
+    political_per_operation = formula(this.executed_wrong * this.wrong_target_penalty + this.unintended * this.overshoot_share * this.collateral_penalty) @accounting
+    expected = formula(cna_account.value) @accounting
 
 # Each quarter the staffing review moves people between the roles of each
 # group. Then the quarter's measurements restart.

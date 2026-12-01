@@ -41,5 +41,12 @@
     },
     "scale": 1,
     "description": "One decision of the authority pool, approving one campaign of targets."
+  },
+  "severity": {
+    "dimensions": {
+      "severity": 1
+    },
+    "scale": 1,
+    "description": "One point of exposure severity: a minor burn is about one point."
   }
 }
