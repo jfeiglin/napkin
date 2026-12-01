@@ -6,6 +6,7 @@ records each run's CNA share, the two missions' indexed returns and CNA's succes
 year. Writes sweep-threshold.csv (one row per run and year) and prints the CNA share at the horizon.
 
     python prototypes/cyber_workforce_sketch/sweep_threshold.py [--years 15] [--jobs 3]
+        [--decisions 1.3,2,3,4,6] [--dangers 0,0.5,1,1.5] [--out sweep-threshold.csv]
 """
 
 from __future__ import annotations
@@ -69,8 +70,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--years', type=float, default=15)
     parser.add_argument('--jobs', type=int, default=3)
+    parser.add_argument('--decisions', default=','.join(f'{d:g}' for d in DECISIONS))
+    parser.add_argument('--dangers', default=','.join(f'{g:g}' for g in DANGERS))
+    parser.add_argument('--out', default='sweep-threshold.csv')
     args = parser.parse_args()
-    cases = [(d, g, args.years) for g in DANGERS for d in DECISIONS]
+    decisions_grid = [float(x) for x in args.decisions.split(',')]
+    dangers_grid = [float(x) for x in args.dangers.split(',')]
+    cases = [(d, g, args.years) for g in dangers_grid for d in decisions_grid]
     results = []
     with ProcessPoolExecutor(args.jobs) as pool:
         for decisions, danger, seconds, failure, rows in pool.map(run, cases):
@@ -78,17 +84,17 @@ def main():
             note = f'  FAILED at year {last["year"]}: {failure[:90]}' if failure else ''
             print(f'decisions {decisions:>4}x  danger {danger:>4}  {seconds:5.0f}s  CNA share {last["cna_share"]:.3f}{note}', flush=True)
             results.append((decisions, danger, failure, rows))
-    with open(HERE / 'sweep-threshold.csv', 'w', newline='') as handle:
+    with open(HERE / args.out, 'w', newline='') as handle:
         writer = csv.DictWriter(handle, ['decisions', 'danger', 'year', *SERIES, 'failure'], lineterminator='\n')
         writer.writeheader()
         for decisions, danger, failure, rows in sorted(results, key=lambda r: (r[1], r[0])):
             for row in rows:
                 writer.writerow({**row, 'failure': failure if row is rows[-1] else ''})
     print('\nCNA share at the horizon (rows: danger scale; columns: decision-makers\' AI ceiling)')
-    print('danger ' + ''.join(f'{d:>8}x' for d in DECISIONS))
-    for danger in DANGERS:
+    print('danger ' + ''.join(f'{d:>8}x' for d in decisions_grid))
+    for danger in dangers_grid:
         cells = []
-        for decisions in DECISIONS:
+        for decisions in decisions_grid:
             _, _, failure, rows = next(r for r in results if r[0] == decisions and r[1] == danger)
             last = next((r for r in reversed(rows) if r['cna_share'] != ''), rows[0])
             cells.append(f'{last["cna_share"]:>8.3f}{"!" if failure else " "}')
