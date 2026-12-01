@@ -765,7 +765,8 @@ ai_danger:
     optimism = formula(this.optimism_strength * (workforce_analysts.uplift - 1)) @accounting
 
 # The defender's alertness rises with every burn, by its severity, and decays.
-# While it is high, burns are more severe. Burns also take live CNE accesses
+# While it is high, burns are more severe, up to a limit: a defender cannot
+# get better without bound. Burns also take live CNE accesses
 # with them, and can be attributed, at a political cost.
 defender:
     input opening_alertness = 0.5551 ratio in [0,] @illustration
@@ -775,7 +776,9 @@ defender:
     input accesses_per_severity = 0.05 operation/severity in [0 operation/severity,] @illustration
     input borrowed_accesses_per_severity = 0.3 operation/severity in [0 operation/severity,] @illustration
     input attribution_per_severity = 0.02 fraction/severity in [0 fraction/severity,] @illustration
-    severity_multiplier = formula(1 + this.alertness) @accounting
+    # Burns are at most this many times as severe as against a calm defender.
+    input max_severity_multiplier = 2 ratio in [1,] @illustration
+    severity_multiplier = formula(min(this.max_severity_multiplier, 1 + this.alertness)) @accounting
     flow calm: this.alertness -> SINK @accounting
         request = formula(ln(2) * this.alertness / this.alertness_half_life)
 
