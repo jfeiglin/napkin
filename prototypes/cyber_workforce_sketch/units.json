@@ -12,14 +12,7 @@
       "operation": 1
     },
     "scale": 1,
-    "description": "One expected operation in a mission-level account."
-  },
-  "asset": {
-    "dimensions": {
-      "asset": 1
-    },
-    "scale": 1,
-    "description": "One active collection asset in the aggregate register."
+    "description": "One operation in a mission-level account: a target taken on, a live access, or an effect."
   },
   "material": {
     "dimensions": {
@@ -33,7 +26,7 @@
       "outcome_value": 1
     },
     "scale": 1,
-    "description": "The illustrative mean value of one material unit collected from a fresh source."
+    "description": "One illustrative point of mission value: the value of one unit of reported CNE material."
   },
   "capability": {
     "dimensions": {

@@ -3,46 +3,48 @@ card_width = 185
 stocks = 6
 
 [place]
-cne_proposals              = { column = 1, row = 1 }
-cne_proposed               = { column = 2, row = 1 }
-cne_access_established     = { column = 3, row = 1 }
-cne_positioned             = { column = 4, row = 1 }
-cne_collection_active      = { column = 5, row = 1 }
-cne_material_waiting       = { column = 6, row = 1 }
-cne_intelligence_processed = { column = 7, row = 1 }
+cne_target_development = { column = 1, row = 1 }
+cne_targets            = { column = 2, row = 1 }
+cne_access             = { column = 3, row = 1 }
+cne_new                = { column = 4, row = 1 }
+cne_established        = { column = 5, row = 1 }
+cne_old                = { column = 6, row = 1 }
+cne_accesses           = { column = 5, row = 2 }
+cne_collection         = { column = 6, row = 2 }
+cne_material           = { column = 7, row = 1 }
+cne_reporting          = { column = 7, row = 2 }
+cne_lost               = { column = 4, row = 2 }
+cne_ended              = { column = 3, row = 2 }
 
-workforce_rd         = { column = 2, row = 2 }
-workforce_operators  = { column = 3, row = 2 }
-workforce_collection = { column = 5, row = 2 }
-workforce_analysts   = { column = 6, row = 2 }
+workforce_developers = { column = 2, row = 3 }
+workforce_operators  = { column = 3, row = 3 }
+workforce_analysts   = { column = 4, row = 3 }
+access_tools         = { column = 5, row = 3 }
+effects              = { column = 6, row = 3 }
 
-initial_access_pool   = { column = 2, row = 3 }
-lateral_movement_pool = { column = 3, row = 3 }
-collection_pool       = { column = 5, row = 3 }
-effects_pool          = { column = 6, row = 3 }
+cna_target_development  = { column = 1, row = 4 }
+cna_targets             = { column = 2, row = 4 }
+cna_accessed            = { column = 3, row = 4 }
+cna_ready               = { column = 4, row = 4 }
+cna_awaiting_assessment = { column = 5, row = 4 }
+cna_assessed            = { column = 6, row = 4 }
 
-cna_proposals           = { column = 1, row = 4 }
-cna_proposed            = { column = 2, row = 4 }
-cna_access_established  = { column = 3, row = 4 }
-cna_positioned          = { column = 4, row = 4 }
-cna_ready               = { column = 5, row = 4 }
-cna_awaiting_assessment = { column = 6, row = 4 }
-cna_assessed            = { column = 7, row = 4 }
-
-sketch            = { column = 1, row = 5 }
-accounts          = { column = 2, row = 5 }
+cne_value = { column = 7, row = 3 }
+cna_value = { column = 7, row = 4 }
+sketch    = { column = 1, row = 5 }
+accounts  = { column = 2, row = 5 }
 
 [group]
-"CNE operational pipeline" = [
-    "cne_proposals", "cne_proposed", "cne_access_established", "cne_positioned",
-    "cne_collection_active", "cne_material_waiting", "cne_intelligence_processed",
+"CNE kill chain" = [
+    "cne_target_development", "cne_targets", "cne_access", "cne_new", "cne_established", "cne_old",
+    "cne_accesses", "cne_collection", "cne_material", "cne_reporting", "cne_lost", "cne_ended",
 ]
-"Workforce" = ["workforce_rd", "workforce_operators", "workforce_collection", "workforce_analysts"]
-"Capability pools" = ["initial_access_pool", "lateral_movement_pool", "collection_pool", "effects_pool"]
-"CNA operational pipeline" = [
-    "cna_proposals", "cna_proposed", "cna_access_established", "cna_positioned",
-    "cna_ready", "cna_awaiting_assessment", "cna_assessed",
+"Workforce" = ["workforce_developers", "workforce_operators", "workforce_analysts"]
+"Capability pools" = ["access_tools", "effects"]
+"CNA kill chain" = [
+    "cna_target_development", "cna_targets", "cna_accessed", "cna_ready", "cna_awaiting_assessment", "cna_assessed",
 ]
+"Value" = ["cne_value", "cna_value"]
 "Model controls and accounting" = ["sketch", "accounts"]
 
 [arrows]

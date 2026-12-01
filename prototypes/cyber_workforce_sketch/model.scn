@@ -1,46 +1,32 @@
-scenario "CNE and CNA workforce and pipeline accounts — illustrative sketch"
-    summary "How do task productivity, retained practice and finite hours change aggregate work and queues?"
+scenario "CNE and CNA workforce and kill chains — illustrative sketch"
+    summary "How do three professions, two kill chains and AI productivity shape what a state's surveillance and effects missions deliver?"
     horizon 5 years
     scope "Two national mission accounts. All workload, effort, capacity and timing assumptions are
         illustrative."
     resolution 90 days
 
-# Read the file in order: workforce and roles, inventory, proposal finding,
-# queues and steps, collection, then the quarterly source review. Each proposal enters its
-# mission's initial-access queue in operation-equivalents. Assets and
-# collected material have separate units.
+# Read the file in order: the professions and their roles, the capability
+# pools, the CNE kill chain (target development, access, live accesses that
+# age, collection, reporting), the CNA kill chain (target development, access,
+# preparation, execution, assessment), the value accounts, then the quarterly
+# review.
 #
-# A role is one profession's work on one task. It holds the people assigned
-# to the task, the hours they spend, the AI curve for that work and the
-# institution's know-how of it. Every task works the same way. Its role's
-# hours flow from SOURCE at people times working hours per person, and the
-# task turns them into output at its base yield times the role's AI and
-# learning multipliers. Hours, output and practice are one grouped flow, so
-# they move at the same fraction of their full rates. When the task's input
-# runs out, or another limit binds, the task slows and the rest of its
-# people's hours go unspent. Between quarterly reviews each role keeps its
-# people; the staffing review moves them.
-# Each task has one role today. A task that needs two professions would have
-# a role for each, and would run as fast as its scarcer role allows.
-#
-# Know-how is a tank of practice, counted in completed units of the task's
-# work. Each unit of work adds one unit of practice, and the tank leaks with
-# a half-life as people leave and methods drift. Practice raises output per
-# hour on the same sigmoid as AI, driven by the practice in the tank instead
-# of by time. Each role opens at its learning midpoint. The placeholder
-# midpoints are about the practice a role holds at its opening work, so a
-# role that keeps its opening pace keeps its opening know-how.
+# Three professions, developers, operators and analysts, each work on both
+# missions. A staffing group is one profession's people on one mission (for
+# developers: access tools or effects). A role is one profession's work on one
+# task of a kill chain. Its hours flow from SOURCE at people times working
+# hours per person, and the task turns them into output at its base yield
+# times the profession's AI multiplier. Hours and output are one grouped flow,
+# so a task whose input runs out slows and leaves the rest of its people's
+# hours unspent.
 #
 # The quarterly staffing review puts people where the work is. Within each
-# profession and mission, every role keeps a minimum crew, and the rest of the
-# group's people are split in proportion to the hours each role's work needs
-# at its current productivity: keeping up with what arrives, plus clearing
-# any backlog beyond a normal buffer, or keeping a capability stock topped up.
-# New operations are started only as fast as the line can carry them: the
-# first step of each line supplies what the next step can take on, keeping a
-# normal buffer between them, so a pile of untouched proposals is no backlog.
-# Each review moves staffing part of the way to that split. The split between
-# missions is a leadership decision, so each group keeps its opening size.
+# group, every role keeps a minimum crew, and the rest of the group's people
+# are split in proportion to the hours each role's work needs at its current
+# productivity: keeping up with what arrives, plus clearing any backlog beyond
+# a normal buffer. Target development supplies what the next step can take on.
+# Each review moves staffing part of the way to that split. Each group keeps
+# its opening size: surveillance leads in every profession.
 sketch:
     input review_interval = 3 months in [1 h,] @illustration
     # Off keeps every role at its opening staff.
@@ -49,52 +35,58 @@ sketch:
     input adjustment = 0.25 fraction in [0, 1] @illustration
     # Every role keeps at least this share of its opening staff.
     input minimum_crew = 0.1 fraction in [0, 1] @illustration
-    # A normal queue holds this much time of arrivals, and a capability stock
-    # aims to cover this much time of losses. Larger gaps close over clearing_time.
+    # A normal queue holds this much time of arrivals. Larger gaps close over clearing_time.
     input buffer_time = 3 months in [0 h,] @illustration
-    input stock_cover = 1 year in [0 h,] @illustration
     input clearing_time = 1 year in [1 h,] @illustration
     # A profession cannot assign more people than it has.
-    assert workforce_rd.assigned_people <= workforce_rd.headcount @accounting
+    assert workforce_developers.assigned_people <= workforce_developers.headcount @accounting
     assert workforce_operators.assigned_people <= workforce_operators.headcount @accounting
-    assert workforce_collection.assigned_people <= workforce_collection.headcount @accounting
     assert workforce_analysts.assigned_people <= workforce_analysts.headcount @accounting
 
 # Headcount is measured in full-time equivalents. Spread productive hours
-# uniformly across calendar time. Count hours when a role spends them.
+# uniformly across calendar time. Count hours when a role spends them. AI
+# raises every role's output per hour in a profession on one sigmoid in time
+# that starts at exactly 1x, has about half its gain at ai_midpoint, about 95%
+# of its gain at twice that, and levels off at ai_eventual.
 WorkforcePool:
     input headcount = 0 person in [0 person,] @illustration
     input working_hours_per_person = 2000 labor_h/person/year in [1 labor_h/person/year,] @illustration
     available_rate = formula(this.headcount * this.working_hours_per_person) @accounting
     # Off gives every role of this profession its output per hour without AI.
     input ai_enabled = true @illustration
+    input ai_eventual = 1 ratio in [1,] @illustration
+    input ai_midpoint = 2 years in [1 h,] @illustration
+    ai_progress = formula(3 * t / this.ai_midpoint)
+    uplift = formula(1 + (this.ai_eventual - 1) * -expm1(-this.ai_progress) / (1 + exp(3 - this.ai_progress)) if this.ai_enabled else 1) @illustration
     assigned_people: formula(person) = formula(sum(Role.instances.where(workforce == this).people)) @accounting
     spent_hours: formula(labor_h) = formula(sum(Role.instances.where(workforce == this).hours_spent)) @accounting
     spent_rate: formula(labor_h/year) = formula(sum(Role.instances.where(workforce == this).hours_spent.inflow.actual_rate)) @accounting
     working_people: formula(person) = formula(this.spent_rate / this.working_hours_per_person) @accounting
     idle_hours: formula(labor_h) = formula(max(0 labor_h, this.available_rate * t - this.spent_hours)) @accounting
 
-# Operators, analysts and R&D follow the sourced national headcounts in
-# scenarios/cyber_learning_loop. The collection headcount is a placeholder.
-workforce_rd: WorkforcePool
+# Operators and analysts follow the sourced national headcounts in
+# scenarios/cyber_learning_loop; developers are its R&D staff.
+workforce_developers: WorkforcePool
     headcount = 1216 person @illustration
+    ai_eventual = 1.8 ratio @illustration
+    ai_midpoint = 2.5 years @illustration
 workforce_operators: WorkforcePool
     headcount = 4272 person @illustration
-workforce_collection: WorkforcePool
-    headcount = 1800 person @illustration
+    ai_eventual = 1.45 ratio @illustration
+    ai_midpoint = 2.5 years @illustration
 workforce_analysts: WorkforcePool
     headcount = 2834 person @illustration
+    ai_eventual = 1.9 ratio @illustration
+    ai_midpoint = 2 years @illustration
 
-# A staffing group is one profession's people on one mission. R&D serves both
-# missions and is one group. A group keeps its opening size.
+# A staffing group is one profession's people on one mission. A group keeps its
+# opening size.
 StaffingGroup:
     size: formula(person) = formula(sum(Role.instances.where(group == this).opening_people)) @accounting
     crew_floors: formula(person) = formula(sum(Role.instances.where(group == this).crew_floor)) @accounting
     spare: formula(person) = formula(this.size - this.crew_floors) @accounting
     total_need: formula(labor_h/year) = formula(sum(Role.instances.where(group == this).need)) @accounting
 
-rd_staff: StaffingGroup
-    title "R&D, both missions"
 cne_operators: StaffingGroup
     title "Operators on CNE"
 cna_operators: StaffingGroup
@@ -103,14 +95,12 @@ cne_analysts: StaffingGroup
     title "Analysts on CNE"
 cna_analysts: StaffingGroup
     title "Analysts on CNA"
-collection_staff: StaffingGroup
-    title "Collection staff"
+access_developers: StaffingGroup
+    title "Developers on access tools (both missions)"
+effects_developers: StaffingGroup
+    title "Developers on effects (CNA)"
 
-# One profession's work on one task. The AI multiplier rises with time on a
-# sigmoid that starts at exactly 1x, has about half its gain at ai_midpoint,
-# about 95% of its gain at twice that, and levels off at ai_eventual.
-# calibration.md gives the basis of each role's two AI values. The learning
-# multiplier follows the same sigmoid in the practice held in the role's tank.
+# One profession's work on one task.
 Role:
     workforce: WorkforcePool
     group: StaffingGroup
@@ -132,698 +122,358 @@ Role:
             this.people += sketch.adjustment * (this.planned - this.people)
     max_hours = formula(this.people * this.workforce.working_hours_per_person) @accounting
     hours_spent: labor_h = 0 labor_h @accounting
-    input ai_eventual = 1 ratio in [1,] @illustration
-    input ai_midpoint = 2 years in [1 h,] @illustration
-    ai_progress = formula(3 * t / this.ai_midpoint)
-    uplift = formula(1 + (this.ai_eventual - 1) * -expm1(-this.ai_progress) / (1 + exp(3 - this.ai_progress)) if this.workforce.ai_enabled else 1) @illustration
-    input learning_eventual = 1.5 ratio in [1,] @illustration
-    input learning_midpoint = 30 ratio in [0.01,] @illustration
-    input learning_half_life = 2 years in [1 h,] @illustration
-    input opening_practice = this.learning_midpoint in [0,] @illustration
-    practice: ratio = this.opening_practice in [0,] @accounting
-    learning_progress = formula(3 * this.practice / this.learning_midpoint)
-    learning = formula(1 + (this.learning_eventual - 1) * -expm1(-this.learning_progress) / (1 + exp(3 - this.learning_progress))) @illustration
-    multiplier = formula(this.uplift * this.learning)
-    flow forget: this.practice -> SINK @accounting
-        request = formula(ln(2) * this.practice / this.learning_half_life)
+    multiplier = formula(this.workforce.uplift)
 
-# R&D: one role per capability family. The opening split of people is a placeholder.
-rd_initial_access: Role
-    workforce = workforce_rd
+# Opening staff: surveillance leads. Operators and analysts put 75% on CNE;
+# developers put 75% on access tools, which both missions use.
+developers_access: Role
+    workforce = workforce_developers
+    group = access_developers
+    opening_people = 912 person @illustration
+developers_effects: Role
+    workforce = workforce_developers
+    group = effects_developers
     opening_people = 304 person @illustration
-    group = rd_staff
-    need = formula(initial_access_pool.hours_needed)
-    # Reusable software work shares time with integration and acceptance checks.
-    ai_eventual = 1.80 ratio @illustration
-    ai_midpoint = 2.5 years @illustration
-    learning_midpoint = 45 ratio @illustration
-rd_lateral_movement: Role
-    workforce = workforce_rd
-    opening_people = 304 person @illustration
-    group = rd_staff
-    need = formula(lateral_movement_pool.hours_needed)
-    # Same engineering work mix as the other general-purpose inventory.
-    ai_eventual = 1.80 ratio @illustration
-    ai_midpoint = 2.5 years @illustration
-    learning_midpoint = 45 ratio @illustration
-rd_collection: Role
-    workforce = workforce_rd
-    opening_people = 304 person @illustration
-    group = rd_staff
-    need = formula(collection_pool.hours_needed)
-    # Structured data formats make examples and regression checks reusable.
-    ai_eventual = 2.16 ratio @illustration
-    ai_midpoint = 2 years @illustration
-    learning_midpoint = 45 ratio @illustration
-rd_effects: Role
-    workforce = workforce_rd
-    opening_people = 304 person @illustration
-    group = rd_staff
-    need = formula(effects_pool.hours_needed)
-    # Independent validation takes a larger share of the engineering hours.
-    ai_eventual = 1.66 ratio @illustration
-    ai_midpoint = 3 years @illustration
-    learning_midpoint = 45 ratio @illustration
-
-# Operators: the opening split follows the sourced mission split, 1,790
-# surveillance operators on CNE and 2,482 attack operators on CNA, spread
-# evenly over each mission's steps.
+analysts_cne_targets: Role
+    workforce = workforce_analysts
+    group = cne_analysts
+    opening_people = 800 person @illustration
+    need = formula(cne_target_development.hours_needed)
+analysts_cne_reporting: Role
+    workforce = workforce_analysts
+    group = cne_analysts
+    opening_people = 1325.5 person @illustration
+    need = formula(cne_reporting.hours_needed)
 operators_cne_access: Role
     workforce = workforce_operators
-    opening_people = 597 person @illustration
     group = cne_operators
+    opening_people = 1100 person @illustration
     need = formula(cne_access.hours_needed)
-    # Documentation and status reconciliation are easier to assist than coordination.
-    ai_eventual = 1.45 ratio @illustration
-    ai_midpoint = 2.5 years @illustration
-    learning_midpoint = 30 ratio @illustration
-operators_cne_positioning: Role
+operators_cne_upkeep: Role
     workforce = workforce_operators
-    opening_people = 597 person @illustration
     group = cne_operators
-    need = formula(cne_positioning.hours_needed)
-    # Handoffs and resolving local discrepancies take more operator attention.
-    ai_eventual = 1.35 ratio @illustration
-    ai_midpoint = 3 years @illustration
-    learning_midpoint = 30 ratio @illustration
-operators_cne_setup: Role
-    workforce = workforce_operators
-    opening_people = 596 person @illustration
-    group = cne_operators
-    need = formula(cne_setup.hours_needed)
-    # Repeated setup records and data-quality checks leave a human acceptance check.
-    ai_eventual = 1.67 ratio @illustration
-    ai_midpoint = 2 years @illustration
-    learning_midpoint = 30 ratio @illustration
-operators_cna_access: Role
-    workforce = workforce_operators
-    opening_people = 620.5 person @illustration
-    group = cna_operators
-    need = formula(cna_access.hours_needed)
-    # The same work as CNE access.
-    ai_eventual = 1.45 ratio @illustration
-    ai_midpoint = 2.5 years @illustration
-    learning_midpoint = 30 ratio @illustration
-operators_cna_positioning: Role
-    workforce = workforce_operators
-    opening_people = 620.5 person @illustration
-    group = cna_operators
-    need = formula(cna_positioning.hours_needed)
-    # The same work as CNE positioning.
-    ai_eventual = 1.35 ratio @illustration
-    ai_midpoint = 3 years @illustration
-    learning_midpoint = 30 ratio @illustration
-operators_cna_preparation: Role
-    workforce = workforce_operators
-    opening_people = 620.5 person @illustration
-    group = cna_operators
-    need = formula(cna_preparation.hours_needed)
-    # Preparing records leaves more hands-on checking than source setup.
-    ai_eventual = 1.53 ratio @illustration
-    ai_midpoint = 2.5 years @illustration
-    learning_midpoint = 30 ratio @illustration
-operators_cna_use: Role
-    workforce = workforce_operators
-    opening_people = 620.5 person @illustration
-    group = cna_operators
-    need = formula(cna_use.hours_needed)
-    # The most coordination-heavy task has the least routine paperwork.
-    ai_eventual = 1.23 ratio @illustration
-    ai_midpoint = 3 years @illustration
-    learning_midpoint = 30 ratio @illustration
-
-# Analysts: surveillance analysts find CNE proposals; attack analysts find CNA
-# proposals or assess CNA outcomes.
-analysts_cne_proposals: Role
+    opening_people = 2104 person @illustration
+    need = formula(cne_collection.hours_needed)
+analysts_cna_targets: Role
     workforce = workforce_analysts
-    opening_people = 1790 person @illustration
-    group = cne_analysts
-    need = formula(cne_proposals.hours_needed)
-    # Comparing and summarizing records leaves a relevance judgment.
-    ai_eventual = 2.14 ratio @illustration
-    ai_midpoint = 1.5 years @illustration
-    learning_midpoint = 135 ratio @illustration
-analysts_cna_proposals: Role
-    workforce = workforce_analysts
-    opening_people = 261 person @illustration
     group = cna_analysts
-    need = formula(cna_proposals.hours_needed)
-    # Similar synthesis, with more judgment about the evidence for a proposed outcome.
-    ai_eventual = 1.89 ratio @illustration
-    ai_midpoint = 2 years @illustration
-    learning_midpoint = 20 ratio @illustration
+    opening_people = 300 person @illustration
+    need = formula(cna_target_development.hours_needed)
 analysts_cna_assessment: Role
     workforce = workforce_analysts
-    opening_people = 783 person @illustration
     group = cna_analysts
+    opening_people = 408.5 person @illustration
     need = formula(cna_assessment.hours_needed)
-    # Organizing evidence and drafting findings are easier than judging causation.
-    ai_eventual = 1.68 ratio @illustration
-    ai_midpoint = 2.25 years @illustration
-    learning_midpoint = 35 ratio @illustration
+operators_cna_access: Role
+    workforce = workforce_operators
+    group = cna_operators
+    opening_people = 356 person @illustration
+    need = formula(cna_access.hours_needed)
+operators_cna_preparation: Role
+    workforce = workforce_operators
+    group = cna_operators
+    opening_people = 356 person @illustration
+    need = formula(cna_preparation.hours_needed)
+operators_cna_execution: Role
+    workforce = workforce_operators
+    group = cna_operators
+    opening_people = 356 person @illustration
+    need = formula(cna_execution.hours_needed)
 
-# Collection staff collect material from live sources and process it.
-collection_collect: Role
-    workforce = workforce_collection
-    opening_people = 640 person @illustration
-    group = collection_staff
-    need = formula(cne_collection_active.hours_needed)
-    # Intake and indexing can be assisted. Unusual material still needs review.
-    ai_eventual = 1.77 ratio @illustration
-    ai_midpoint = 2 years @illustration
-    learning_midpoint = 100 ratio @illustration
-collection_process: Role
-    workforce = workforce_collection
-    opening_people = 1160 person @illustration
-    group = collection_staff
-    need = formula(cne_material_waiting.hours_needed)
-    # Normalizing, grouping and summarizing material are the bulk of this task.
-    ai_eventual = 2.50 ratio @illustration
-    ai_midpoint = 1.25 years @illustration
-    learning_midpoint = 100 ratio @illustration
-
-# Each pool is a tank of distinct capabilities of one family. R&D fills it.
-# Patching leaks it continuously, whether or not a capability is used. Each
-# use by an operator step has a chance of burning the capability it uses, so
-# a step drains the tank by its expected burns per operation. CNE and CNA
-# steps that need the same family draw on the same tank.
+# Each pool is a tank of distinct capabilities. Developers fill it. Patching
+# leaks it continuously, whether or not a capability is used. Each use by an
+# operator step has a chance of burning the capability it uses, so a step
+# drains the tank by its expected burns per operation. Both missions draw on
+# the access tools; only CNA execution uses effects.
 CapabilityPool:
     role: Role
-    input opening_balance = 4 capability in [0 capability,] @illustration
+    input opening_balance = 10 capability in [0 capability,] @illustration
     on_shelf: capability = this.opening_balance in [0 capability,] @accounting
-    # Tallies of capabilities lost by use and by patching. Side effects of a
-    # burn can read the burned tally's rate.
     burned: capability = 0 capability @accounting
     patched: capability = 0 capability @accounting
     input patch_half_life = 2 years in [1 h,] @illustration
     flow patching: this.on_shelf -> this.patched @accounting
         request = formula(ln(2) * this.on_shelf / this.patch_half_life)
-
-    # Producing one inventory family is one R&D task.
     input base_yield = 2.06e-5 capability/labor_h in [0 capability/labor_h,] @illustration
     yield_per_hour = formula(this.base_yield * this.role.multiplier)
     full_output = formula(this.role.max_hours * this.yield_per_hour) @accounting
-    # Staffing need: replace last quarter's losses, and top the stock up to a
-    # target that covers stock_cover of such losses.
-    last_lost: capability = 0 capability @accounting
-    loss_rate = formula(max(0 capability/year, (this.burned + this.patched - this.last_lost) / sketch.review_interval)) @accounting
-    target_stock = formula(this.loss_rate * sketch.stock_cover) @accounting
-    hours_needed: formula(labor_h/year) = formula((this.loss_rate + max(0 capability, this.target_stock - this.on_shelf) / sketch.clearing_time) / this.yield_per_hour if this.yield_per_hour > 0 capability/labor_h else 0 labor_h/year) @accounting
-    snapshot = event(): @accounting
-        after 0 h:
-            this.last_lost = this.burned + this.patched
-    # Hours, new capabilities and practice move at the same fraction of their full rates.
+    # Hours and new capabilities move at the same fraction of their full rates.
     flow production:
         flow labor: SOURCE -> this.role.hours_spent
             request = formula(this.role.max_hours)
         flow inventory: SOURCE -> this.on_shelf
             request = formula(this.full_output)
-        flow learning: SOURCE -> this.role.practice
-            request = formula(this.full_output / (1 capability))
 
-initial_access_pool: CapabilityPool
-    role = rd_initial_access
-lateral_movement_pool: CapabilityPool
-    role = rd_lateral_movement
-collection_pool: CapabilityPool
-    role = rd_collection
-effects_pool: CapabilityPool
-    role = rd_effects
+access_tools: CapabilityPool
+    title "Access tools (both missions)"
+    role = developers_access
+effects: CapabilityPool
+    title "Effects (CNA)"
+    role = developers_effects
 
-# A queue holds operations waiting for the next step of their mission.
+# A queue holds operations waiting for the next step of their kill chain.
 Queue:
     operations: operation = 0 operation in [0 operation,] @illustration
 
 # A step works one queue. Its role's people move operations from that queue
 # into the next one, and each completed operation burns its expected share of
-# the capability family the step uses. Hours, completed work, expected burns
-# and practice move at the same fraction of their full rates, so an empty
-# queue or an empty capability tank slows all of them. A step that uses no
-# capability keeps the default tank with no burn.
+# the capability the step uses. Hours, completed work and expected burns move
+# at the same fraction of their full rates, so an empty queue or an empty
+# capability tank slows all of them. A step that uses no capability keeps the
+# default pool with no burn. A step takes on at most its limit a year (its
+# capacity unless its line sets one), and spends only the hours that needs.
 Step:
     origin: Queue
     destination: Queue
     role: Role
-    capability: CapabilityPool = initial_access_pool
+    capability: CapabilityPool = access_tools
     input burns_per_operation = 0 capability/operation in [0 capability/operation,] @illustration
     input baseline_yield = 7.02e-6 operation/labor_h in [0 operation/labor_h,] @illustration
     yield_per_hour = formula(this.baseline_yield * this.role.multiplier)
-    full_output = formula(this.role.max_hours * this.yield_per_hour)
+    capacity = formula(this.role.max_hours * this.yield_per_hour)
+    limit: formula(operation/year) = formula(this.capacity)
+    full_output = formula(min(this.capacity, this.limit))
     completed: operation = 0 operation @accounting
     # Staffing need: keep up with last quarter's arrivals into the queue, and
-    # clear any backlog beyond a normal buffer of buffer_time of arrivals. The
-    # first step of a line replaces this with what the next step can take on.
+    # clear any backlog beyond a normal buffer of buffer_time of arrivals, up
+    # to the step's limit.
     last_queue: operation = 0 operation @accounting
     last_completed: operation = 0 operation @accounting
     arrival_rate = formula(max(0 operation/year, (this.origin.operations - this.last_queue + this.completed - this.last_completed) / sketch.review_interval)) @accounting
     normal_queue = formula(this.arrival_rate * sketch.buffer_time) @accounting
-    hours_needed: formula(labor_h/year) = formula((this.arrival_rate + max(0 operation, this.origin.operations - this.normal_queue) / sketch.clearing_time) / this.yield_per_hour if this.yield_per_hour > 0 operation/labor_h else 0 labor_h/year) @accounting
+    hours_needed: formula(labor_h/year) = formula(min(this.arrival_rate + max(0 operation, this.origin.operations - this.normal_queue) / sketch.clearing_time, this.limit) / this.yield_per_hour if this.yield_per_hour > 0 operation/labor_h else 0 labor_h/year) @accounting
     snapshot = event(): @accounting
         after 0 h:
             this.last_queue = this.origin.operations
             this.last_completed = this.completed
     flow work:
         flow hours: SOURCE -> this.role.hours_spent
-            request = formula(this.role.max_hours)
+            request = formula(this.full_output / this.yield_per_hour if this.yield_per_hour > 0 operation/labor_h else 0 labor_h/year)
         flow completions: this.origin.operations -> this.destination.operations
             request = formula(this.full_output)
         flow burn: this.capability.on_shelf -> this.capability.burned
             request = formula(this.full_output * this.burns_per_operation)
         flow tally: SOURCE -> this.completed
             request = formula(this.full_output)
-        flow learning: SOURCE -> this.role.practice
-            request = formula(this.full_output / (1 operation))
 
-# Both missions use the same intake rule. The grouped flow charges the
-# analyst hours and adds the resulting actionable proposals to the queue.
-ProposalGeneration:
+# Analysts develop targets for a kill chain. Their staffing need is what the
+# first step after them can take on, plus moving the queue between them toward
+# a normal buffer of buffer_time of that.
+TargetDevelopment:
     destination: Queue
     role: Role
-    # The step that takes these proposals on.
+    # The step that takes these targets on.
     next_step: Step
     input yield_per_hour = 1.06e-5 operation/labor_h in [0 operation/labor_h,] @illustration
     effective_yield_per_hour = formula(this.yield_per_hour * this.role.multiplier)
-    proposal_rate = formula(this.role.max_hours * this.effective_yield_per_hour)
-    generated: operation = 0 operation @accounting
-    # Staffing need: supply what the next step can take on, and move the queue
-    # toward a normal buffer of buffer_time of that.
+    target_rate = formula(this.role.max_hours * this.effective_yield_per_hour)
+    developed: operation = 0 operation @accounting
     take_up = formula(this.next_step.full_output) @accounting
     normal_queue = formula(this.take_up * sketch.buffer_time) @accounting
     hours_needed: formula(labor_h/year) = formula(max(0 operation/year, this.take_up + (this.normal_queue - this.destination.operations) / sketch.clearing_time) / this.effective_yield_per_hour if this.effective_yield_per_hour > 0 operation/labor_h else 0 labor_h/year) @accounting
-    flow generate:
+    flow develop:
         flow hours: SOURCE -> this.role.hours_spent
             request = formula(this.role.max_hours)
-        flow proposals: SOURCE -> this.destination.operations
-            request = formula(this.proposal_rate)
-        flow tally: SOURCE -> this.generated
-            request = formula(this.proposal_rate)
-        flow learning: SOURCE -> this.role.practice
-            request = formula(this.proposal_rate / (1 operation))
+        flow targets: SOURCE -> this.destination.operations
+            request = formula(this.target_rate)
+        flow tally: SOURCE -> this.developed
+            request = formula(this.target_rate)
 
-cne_proposals: ProposalGeneration
-    title "CNE proposal generation"
-    role = analysts_cne_proposals
-    destination = cne_proposed
+# ---- CNE kill chain ----------------------------------------------------------------------------
+
+cne_targets: Queue
+    title "CNE targets developed, awaiting access"
+    operations = 10 operation @illustration
+cne_target_development: TargetDevelopment
+    title "Develop CNE targets"
+    role = analysts_cne_targets
+    destination = cne_targets
     next_step = cne_access
-cna_proposals: ProposalGeneration
-    title "CNA proposal generation"
-    role = analysts_cna_proposals
-    destination = cna_proposed
-    next_step = cna_access
 
-# CNE queues. The first preserves the former proposed and planned opening stock.
-cne_proposed: Queue
-    title "CNE proposals awaiting initial access"
-    operations = 44 operation @illustration
-cne_access_established: Queue
-    title "CNE operations with access established"
-    operations = 8 operation @illustration
-cne_positioned: Queue
-    title "CNE operations positioned for collection"
-    operations = 5 operation @illustration
-# Setup work arrives in operation units before conversion to asset units.
-cne_setup_deliveries: Queue
-    title "CNE collection sources set up"
-    operations = 0 operation @illustration
+# A live access is a CNE operation in place. It ages through three stages.
+cne_new: Queue
+    title "Live CNE accesses, new"
+    operations = 4 operation @illustration
+cne_established: Queue
+    title "Live CNE accesses, established"
+    operations = 6 operation @illustration
+cne_old: Queue
+    title "Live CNE accesses, old"
+    operations = 4 operation @illustration
+# Accesses that ended: lost to the target (patching, rebuilds, discovery) or ended by choice.
+cne_lost: Queue
+    title "CNE accesses lost"
+cne_ended: Queue
+    title "CNE accesses ended by choice"
 
-# CNE steps.
 cne_access: Step
-    title "Establish CNE access"
-    origin = cne_proposed
-    destination = cne_access_established
+    title "Gain CNE access"
+    origin = cne_targets
+    destination = cne_new
     role = operators_cne_access
-    capability = initial_access_pool
+    capability = access_tools
     burns_per_operation = 0.05 capability/operation @illustration
-    # The first step of its line: start only what cne_positioning can take on, and move
-    # the queue between them toward a normal buffer of buffer_time of that.
-    hours_needed = formula(max(0 operation/year, cne_positioning.full_output + (cne_positioning.full_output * sketch.buffer_time - cne_access_established.operations) / sketch.clearing_time) / this.yield_per_hour if this.yield_per_hour > 0 operation/labor_h else 0 labor_h/year)
-cne_positioning: Step
-    title "Position a CNE operation"
-    origin = cne_access_established
-    destination = cne_positioned
-    role = operators_cne_positioning
-    capability = lateral_movement_pool
-    burns_per_operation = 0.03 capability/operation @illustration
-cne_setup: Step
-    title "Set up a collection source"
-    origin = cne_positioned
-    destination = cne_setup_deliveries
-    role = operators_cne_setup
-    capability = collection_pool
-    burns_per_operation = 0.02 capability/operation @illustration
+    # Operators take on only the accesses that upkeep can keep alive.
+    limit = formula(cne_collection.room)
 
-# These two entities use stocks of assets and material. Their different
-# units and task events require concrete declarations.
-cne_collection_active:
-    role: Role = collection_collect
-    capability: CapabilityPool = collection_pool
-    input opening_assets = 4 asset in [0 asset,] @illustration
-    input assets_per_setup = 1 asset/operation in [0 asset/operation,] @illustration
-    input burns_per_material = 0.002 capability/material in [0 capability/material,] @illustration
-    # Fraction of live sources lost per burned collection capability.
-    input burn_loss_fraction = 0.2 ratio/capability in [0 ratio/capability,] @illustration
-    setup_completed = formula(cne_setup_deliveries.operations) @accounting
-    activated_assets = formula(this.opening_assets + this.setup_completed * this.assets_per_setup) @accounting
-    retired_assets = formula(sum(this.cohort.occurrences.retired_size)) @accounting
-    closed_sources = formula(count(this.cohort.occurrences.closed)) @accounting
-    lost_to_burn = formula(sum(this.cohort.occurrences.burned_size)) @accounting
-    exited_assets = formula(this.retired_assets + this.lost_to_burn)
-    # Track total live assets from static stocks (setup completions and burns)
-    # plus event-updated cohort weights so collection flows need no dynamic sum
-    # over cohorts. Every formed live cohort shrinks by the same burn factor.
-    live_scale: asset = this.opening_assets @accounting
-    forming_first: asset = this.opening_assets @accounting
-    forming_end: asset = this.opening_assets + this.assets_per_setup * (1 operation) @accounting
-    forming_burned_start: capability = 0 capability @accounting
-    forming_closed: bool = false @accounting
-    forming_born = formula(max(0 asset, this.activated_assets - this.forming_first))
-    forming_live = formula(this.forming_born * exp(-this.burn_loss_fraction * (this.capability.burned - this.forming_burned_start)) if not this.forming_closed else 0 asset)
-    # Every live asset receives the same collection hours, so each source
-    # supplies material in proportion to its live size, whatever its novelty.
-    assets = formula(this.live_scale * exp(-this.burn_loss_fraction * this.capability.burned) + this.forming_live) @accounting
-    # Both terms of assets are nonnegative once live_scale is nonnegative.
-    assert this.live_scale >= 0 asset @accounting
-    lowest_log_novelty = formula(this.cohort.occurrences.by(weakest_rank).at(0).log_novelty if any(this.cohort.occurrences.live) else 0)
-    # The expected novelty of the next unit collected from the live sources.
-    portfolio_novelty = formula(sum(this.cohort.occurrences.weighted_novelty) / this.assets if this.assets > 0 asset else 0) @accounting
-    input baseline_yield = 4e-5 material/labor_h in [0 material/labor_h,] @illustration
-    # Each live source can absorb at most this many collection hours a year.
-    hours_per_asset = 180000 labor_h/asset/year @illustration
-    yield_per_hour = formula(this.baseline_yield * this.role.multiplier)
-    # The role can use its people's hours only up to what the live sources absorb.
-    usable_hours = formula(min(this.role.max_hours, this.assets * this.hours_per_asset)) @accounting
-    # Staffing need: the hours the live sources can absorb.
-    hours_needed: formula(labor_h/year) = formula(this.assets * this.hours_per_asset) @accounting
-    hours_per_live_asset = formula(min(this.hours_per_asset, this.role.max_hours / (this.assets + 1e-12 asset))) @accounting
-    full_output = formula(this.usable_hours * this.yield_per_hour)
-    cohort = event(first_asset: asset, end_asset: asset, starts_after: operation, opening: bool): @accounting
-        # Opening inventory has already used the opening sources in proportion to their sizes.
-        material_collected: material = cne_material_waiting.opening_material * (1 asset / this.opening_assets) if opening and this.opening_assets > 0 asset else 0 material @accounting
-        burned_at_start: capability = this.capability.burned
-        burned_at_close: asset = 0 asset @accounting
-        formed: bool = false @accounting
-        closed: bool = false @accounting
-        scale_weight = formula((end_asset - first_asset) * exp(this.burn_loss_fraction * burned_at_start))
-        log_novelty = formula(-ln(2) * material_collected / cne_value.novelty_half_amount)
-        next_novelty = formula(exp(log_novelty))
-        # Burned collection capabilities shrink every live source proportionally.
-        survival = formula(exp(-this.burn_loss_fraction * (this.capability.burned - burned_at_start)))
-        born_size = formula(end_asset - first_asset if opening or formed else max(0 asset, this.activated_assets - first_asset))
-        live_size = formula(born_size * survival if not closed else 0 asset)
-        burned_size = formula(born_size - live_size if not closed else burned_at_close)
-        retired_size = formula(max(0 asset, born_size - burned_at_close) if closed else 0 asset)
-        live = formula(live_size > 0 asset)
-        # A positive rank preserves the ordering even when exp(log_novelty)
-        # underflows. Closed and pending sources rank below every live source.
-        live_rank = formula(1 / (1 - log_novelty) if live else 0)
-        weakest_rank = formula(-live_rank if live else -2)
-        better_size = formula(live_size if log_novelty > this.lowest_log_novelty else 0 asset)
-        weighted_novelty = formula(live_size * next_novelty)
-        cohort_hours = formula(live_size * this.hours_per_live_asset)
-        cohort_output = formula(cohort_hours * this.yield_per_hour)
-        cohort_units_rate = formula(cohort_output / (1 material))
-        cohort_exceptional_chance = formula(0.5 * (1 - erf((ln(cne_value.exceptional_value / (1 value_point)) - cne_value.log_median - log_novelty) / (sqrt(2) * cne_value.log_sigma))))
-        # Deplete each live source continuously at the portfolio rate per asset,
-        # scaled by the formed share while setup is still completing.
-        cohort_depletion = formula(this.hours_per_live_asset * this.yield_per_hour * born_size * (1 asset / (end_asset - first_asset)) if not closed and end_asset > first_asset else 0 material/year)
-        # Hours, collected material, sealed expected value/variance/exceptional
-        # counts, capability burns, practice and source depletion move together
-        # at one served fraction.
-        flow collect:
-            flow labor: SOURCE -> this.role.hours_spent
-                request = formula(cohort_hours)
-            flow completed: SOURCE -> cne_material_waiting.material_waiting
-                request = formula(cohort_output)
-            flow expected_value: SOURCE -> cne_value.waiting_expected
-                request = formula(cohort_units_rate * next_novelty * cne_value.mean_per_fresh_unit)
-            flow value_variance: SOURCE -> cne_value.waiting_variance
-                request = formula(cohort_units_rate * next_novelty ** 2 * cne_value.variance_per_fresh_unit)
-            flow exceptional: SOURCE -> cne_value.waiting_exceptional
-                request = formula(cohort_units_rate * cohort_exceptional_chance)
-            flow burn: this.capability.on_shelf -> this.capability.burned
-                request = formula(cohort_output * this.burns_per_material)
-            flow learning: SOURCE -> this.role.practice
-                request = formula(cohort_output / (1 material))
-            flow deplete: SOURCE -> material_collected
-                request = formula(cohort_depletion)
-        until opening or this.setup_completed >= starts_after + 1 operation
+# Live accesses age from new to established to old. An older access reports
+# less that is new. Each stage loses accesses to the target at a half-life. An
+# access is ended when what it yields a year is worth less than the operator
+# hours that keep it alive, valued at what an hour of CNE work delivered last
+# quarter (the mission's average return).
+cne_accesses:
+    input new_years = 1 year in [1 h,] @illustration
+    input established_years = 2 years in [1 h,] @illustration
+    input loss_half_life = 4 years in [1 h,] @illustration
+    input end_time = 3 months in [1 h,] @illustration
+    input upkeep_hours = 180000 labor_h/operation/year in [0 labor_h/operation/year,] @illustration
+    input material_new = 10 material/operation/year in [0 material/operation/year,] @illustration
+    input material_established = 7 material/operation/year in [0 material/operation/year,] @illustration
+    input material_old = 4 material/operation/year in [0 material/operation/year,] @illustration
+    live = formula(cne_new.operations + cne_established.operations + cne_old.operations) @accounting
+    # The value of an hour of CNE work: last quarter's CNE value over its CNE hours.
+    input opening_value_per_hour = 2.5e-5 value_point/labor_h in [0 value_point/labor_h,] @illustration
+    value_per_hour: value_point/labor_h = this.opening_value_per_hour @accounting
+    cne_hours = formula(operators_cne_access.hours_spent + operators_cne_upkeep.hours_spent + analysts_cne_targets.hours_spent + analysts_cne_reporting.hours_spent) @accounting
+    last_value: value_point = 0 value_point @accounting
+    last_hours: labor_h = 0 labor_h @accounting
+    review = event(): @accounting
         after 0 h:
-            formed = true
-            if not opening and not closed:
-                this.live_scale += scale_weight
-            if opening:
-                if end_asset < this.opening_assets:
-                    this.cohort.start(end_asset, min(end_asset + 1 asset, this.opening_assets), 0 operation, true)
-            else:
-                this.forming_first = end_asset
-                this.forming_end = end_asset + this.assets_per_setup * (1 operation)
-                this.forming_burned_start = this.capability.burned
-                this.forming_closed = false
-                if this.assets_per_setup > 0 asset/operation:
-                    this.cohort.start(end_asset, end_asset + this.assets_per_setup * (1 operation), starts_after + 1 operation, false)
-        until closed
-        after 0 h:
-            material_collected = 0 material
-    close_source = event(source_key: asset in [0 asset,]): @accounting
-        after 0 h:
-            if count(this.cohort.occurrences.where(first_asset == source_key)) > 0:
-                if this.cohort.occurrences.by(first_asset).at(source_key).live:
-                    if this.cohort.occurrences.by(first_asset).at(source_key).formed:
-                        this.live_scale = max(0 asset, this.live_scale - this.cohort.occurrences.by(first_asset).at(source_key).scale_weight)
-                    else:
-                        this.forming_closed = true
-                    this.cohort.occurrences.by(first_asset).at(source_key).burned_at_close = this.cohort.occurrences.by(first_asset).at(source_key).born_size - this.cohort.occurrences.by(first_asset).at(source_key).live_size
-                    this.cohort.occurrences.by(first_asset).at(source_key).closed = true
-    # At a review, keep a source unless more valuable work can fill the
-    # collection profession's quarter of hours without it.
-    review_sources = event(): @accounting
-        candidate_key: asset = 0 asset
-        candidate_size: asset = 0 asset
-        candidate_price: ratio = 0
-        better_mass: asset = 0 asset
-        other_mass: asset = 0 asset
-        quarter_hours: labor_h = 0 labor_h
-        better_hours: labor_h = 0 labor_h
-        other_hours: labor_h = 0 labor_h
-        backlog_hours: labor_h = 0 labor_h
-        hours_per_unit: labor_h/material = 0 labor_h/material
-        backlog_price: ratio = 0
-        closures_before: number = 0
-        release: bool = false
-        after 0 h:
-            quarter_hours = workforce_collection.available_rate * sketch.review_interval
-            if quarter_hours > 0 labor_h and this.yield_per_hour > 0 material/labor_h and cne_material_waiting.yield_per_hour > 0 material/labor_h and any(this.cohort.occurrences.live):
-                candidate_key = this.cohort.occurrences.by(weakest_rank).at(0).first_asset
-                candidate_size = this.cohort.occurrences.by(first_asset).at(candidate_key).live_size
-                candidate_price = this.cohort.occurrences.by(first_asset).at(candidate_key).next_novelty
-                better_mass = sum(this.cohort.occurrences.better_size)
-                other_mass = max(0 asset, this.assets - candidate_size)
-                # New material costs both collection and processing hours.
-                hours_per_unit = 1 / this.yield_per_hour + 1 / cne_material_waiting.yield_per_hour
-                better_hours = better_mass * this.hours_per_asset * sketch.review_interval * this.yield_per_hour * hours_per_unit
-                other_hours = other_mass * this.hours_per_asset * sketch.review_interval * this.yield_per_hour * hours_per_unit
-                # Existing waiting material costs only processing hours. Price
-                # this queue from the waiting value tank in fresh-unit
-                # equivalents, guarded against dividing by an empty queue.
-                if cne_material_waiting.material_waiting > cne_value.empty_queue_threshold and cne_value.mean_per_fresh_unit > 0 value_point:
-                    backlog_price = cne_value.waiting_value_per_unit / cne_value.mean_per_fresh_unit
-                    if backlog_price * cne_material_waiting.yield_per_hour * hours_per_unit > candidate_price:
-                        backlog_hours = cne_material_waiting.material_waiting / cne_material_waiting.yield_per_hour
-                        better_hours += backlog_hours
-                        other_hours += backlog_hours
-                if better_hours > 0 labor_h and other_hours >= quarter_hours:
-                    closures_before = this.closed_sources
-                    release = true
-                    this.close_source.start(candidate_key)
-        until not release or this.closed_sources > closures_before
-        after 0 h:
-            if release:
-                this.review_sources.start()
+            if this.cne_hours > this.last_hours:
+                this.value_per_hour = (cne_value.expected - this.last_value) / (this.cne_hours - this.last_hours)
+            this.last_value = cne_value.expected
+            this.last_hours = this.cne_hours
+    # What keeping one access alive for a year is worth in other CNE work.
+    upkeep_value = formula(this.upkeep_hours / operators_cne_upkeep.multiplier * this.value_per_hour) @accounting
+    flow mature: cne_new.operations -> cne_established.operations @accounting
+        request = formula(cne_new.operations / this.new_years)
+    flow age: cne_established.operations -> cne_old.operations @accounting
+        request = formula(cne_established.operations / this.established_years)
+    flow lose_new: cne_new.operations -> cne_lost.operations @accounting
+        request = formula(ln(2) * cne_new.operations / this.loss_half_life)
+    flow lose_established: cne_established.operations -> cne_lost.operations @accounting
+        request = formula(ln(2) * cne_established.operations / this.loss_half_life)
+    flow lose_old: cne_old.operations -> cne_lost.operations @accounting
+        request = formula(ln(2) * cne_old.operations / this.loss_half_life)
+    flow end_new: cne_new.operations -> cne_ended.operations @accounting
+        request = formula(cne_new.operations / this.end_time if this.material_new * cne_value.value_per_material < this.upkeep_value else 0 operation/year)
+    flow end_established: cne_established.operations -> cne_ended.operations @accounting
+        request = formula(cne_established.operations / this.end_time if this.material_established * cne_value.value_per_material < this.upkeep_value else 0 operation/year)
+    flow end_old: cne_old.operations -> cne_ended.operations @accounting
+        request = formula(cne_old.operations / this.end_time if this.material_old * cne_value.value_per_material < this.upkeep_value else 0 operation/year)
 
-cne_material_waiting:
-    role: Role = collection_process
-    input opening_material = 20 material in [0 material,] @illustration
-    material_waiting: material = this.opening_material in [0 material,] @accounting
-    input baseline_yield = 2.2e-5 material/labor_h in [0 material/labor_h,] @illustration
+# Operators keep live accesses alive and run collection on them. Each access
+# needs upkeep hours a year; with fewer hours, collection runs at the share of
+# its upkeep that the hours cover.
+cne_collection:
+    role: Role = operators_cne_upkeep
+    hours_needed: formula(labor_h/year) = formula(cne_accesses.live * cne_accesses.upkeep_hours / this.role.multiplier) @accounting
+    covered = formula(min(1, this.role.max_hours / this.hours_needed) if this.hours_needed > 0 labor_h/year else 0) @accounting
+    full_material = formula(cne_new.operations * cne_accesses.material_new + cne_established.operations * cne_accesses.material_established + cne_old.operations * cne_accesses.material_old) @accounting
+    # The live accesses that upkeep's people can keep alive, and the rate at
+    # which new ones fit: replace the accesses being lost, and close the gap to
+    # what upkeep can hold over clearing_time.
+    holdable = formula(this.role.max_hours * this.role.multiplier / cne_accesses.upkeep_hours if cne_accesses.upkeep_hours > 0 labor_h/operation/year else 0 operation) @accounting
+    room = formula(max(0 operation/year, ln(2) * cne_accesses.live / cne_accesses.loss_half_life + (this.holdable - cne_accesses.live) / sketch.clearing_time)) @accounting
+    flow work:
+        flow hours: SOURCE -> this.role.hours_spent
+            request = formula(min(this.role.max_hours, this.hours_needed))
+        flow material: SOURCE -> cne_material.waiting
+            request = formula(this.full_material * this.covered)
+
+cne_material:
+    title "CNE collected material"
+    waiting: material = 20 material in [0 material,] @illustration
+    reported: material = 0 material in [0 material,] @accounting
+
+# Analysts exploit collected material and report it.
+cne_reporting:
+    role: Role = analysts_cne_reporting
+    input baseline_yield = 6e-5 material/labor_h in [0 material/labor_h,] @illustration
     yield_per_hour = formula(this.baseline_yield * this.role.multiplier)
     full_output = formula(this.role.max_hours * this.yield_per_hour)
     # Staffing need: keep up with last quarter's collected material, and clear
     # any backlog beyond a normal buffer of buffer_time of it.
     last_total: material = 0 material @accounting
-    arrival_rate = formula(max(0 material/year, (cne_intelligence_processed.material_processed + this.material_waiting - this.last_total) / sketch.review_interval)) @accounting
+    arrival_rate = formula(max(0 material/year, (cne_material.reported + cne_material.waiting - this.last_total) / sketch.review_interval)) @accounting
     normal_queue = formula(this.arrival_rate * sketch.buffer_time) @accounting
-    hours_needed: formula(labor_h/year) = formula((this.arrival_rate + max(0 material, this.material_waiting - this.normal_queue) / sketch.clearing_time) / this.yield_per_hour if this.yield_per_hour > 0 material/labor_h else 0 labor_h/year) @accounting
+    hours_needed: formula(labor_h/year) = formula((this.arrival_rate + max(0 material, cne_material.waiting - this.normal_queue) / sketch.clearing_time) / this.yield_per_hour if this.yield_per_hour > 0 material/labor_h else 0 labor_h/year) @accounting
     snapshot = event(): @accounting
         after 0 h:
-            this.last_total = cne_intelligence_processed.material_processed + this.material_waiting
-    # Hours, processed material and practice move at the same fraction of their full rates.
-    flow activity:
-        flow labor: SOURCE -> this.role.hours_spent
+            this.last_total = cne_material.reported + cne_material.waiting
+    flow work:
+        flow hours: SOURCE -> this.role.hours_spent
             request = formula(this.role.max_hours)
-        flow completed: this.material_waiting -> cne_intelligence_processed.material_processed
+        flow reported: cne_material.waiting -> cne_material.reported
             request = formula(this.full_output)
-        flow learning: SOURCE -> this.role.practice
-            request = formula(this.full_output / (1 material))
 
-cne_intelligence_processed:
-    material_processed: material = 0 material in [0 material,] @accounting
+# ---- CNA kill chain ----------------------------------------------------------------------------
 
-cne_collection_active.cohort.start(0 asset, min(1 asset, cne_collection_active.opening_assets), 0 operation, true)
-cne_collection_active.cohort.start(cne_collection_active.opening_assets, cne_collection_active.opening_assets + cne_collection_active.assets_per_setup * (1 operation), 0 operation, false)
-
-# CNA queues. These are different instances from the CNE ones, including
-# where the mission labels look alike. The ready register can hold
-# operations over several reporting periods.
-cna_proposed: Queue
-    title "CNA proposals awaiting initial access"
-    operations = 23 operation @illustration
-cna_access_established: Queue
-    title "CNA operations with access established"
+cna_targets: Queue
+    title "CNA targets developed, awaiting access"
     operations = 5 operation @illustration
-cna_positioned: Queue
-    title "CNA operations positioned"
+cna_target_development: TargetDevelopment
+    title "Develop CNA targets"
+    role = analysts_cna_targets
+    destination = cna_targets
+    next_step = cna_access
+cna_accessed: Queue
+    title "CNA operations with access"
     operations = 3 operation @illustration
 cna_ready: Queue
-    title "CNA operations ready for use"
-    operations = 9 operation @illustration
+    title "CNA operations prepared and held ready"
+    operations = 5 operation @illustration
 cna_awaiting_assessment: Queue
-    title "CNA operations used and awaiting assessment"
-    operations = 12 operation @illustration
+    title "CNA effects executed, awaiting assessment"
+    operations = 4 operation @illustration
 cna_assessed: Queue
-    title "CNA operations assessed"
-    operations = 0 operation @illustration
+    title "CNA effects assessed"
 
-# CNA steps. Assessment is analyst work and uses no capability.
 cna_access: Step
-    title "Establish CNA access"
-    origin = cna_proposed
-    destination = cna_access_established
+    title "Gain CNA access"
+    origin = cna_targets
+    destination = cna_accessed
     role = operators_cna_access
-    capability = initial_access_pool
+    capability = access_tools
     burns_per_operation = 0.05 capability/operation @illustration
-    # The first step of its line: start only what cna_positioning can take on, and move
-    # the queue between them toward a normal buffer of buffer_time of that.
-    hours_needed = formula(max(0 operation/year, cna_positioning.full_output + (cna_positioning.full_output * sketch.buffer_time - cna_access_established.operations) / sketch.clearing_time) / this.yield_per_hour if this.yield_per_hour > 0 operation/labor_h else 0 labor_h/year)
-cna_positioning: Step
-    title "Position a CNA operation"
-    origin = cna_access_established
-    destination = cna_positioned
-    role = operators_cna_positioning
-    capability = lateral_movement_pool
-    burns_per_operation = 0.03 capability/operation @illustration
 cna_preparation: Step
-    title "Prepare a CNA operation"
-    origin = cna_positioned
+    title "Prepare an effect"
+    origin = cna_accessed
     destination = cna_ready
     role = operators_cna_preparation
-    capability = effects_pool
+    capability = effects
     burns_per_operation = 0.01 capability/operation @illustration
-cna_use: Step
-    title "Use a ready CNA operation"
+cna_execution: Step
+    title "Execute an effect"
     origin = cna_ready
     destination = cna_awaiting_assessment
-    role = operators_cna_use
-    capability = effects_pool
+    role = operators_cna_execution
+    capability = effects
     burns_per_operation = 0.5 capability/operation @illustration
 cna_assessment: Step
-    title "Assess a CNA outcome"
+    title "Assess an effect"
     origin = cna_awaiting_assessment
     destination = cna_assessed
     role = analysts_cna_assessment
     baseline_yield = 6.35e-6 operation/labor_h @illustration
 
-# The value of one freshly collected unit of CNE material follows a long-tailed
-# lognormal curve, scaled by its source's freshness at collection. Value is
-# kept as expected value, with no draw per unit: the mean, variance and
-# expected count of exceptional units (worth more than exceptional_value) are
-# fixed at collection, travel with unprocessed material in waiting tanks, and
-# are realized as material is processed.
+# ---- Value ------------------------------------------------------------------------------------
+
+# Each unit of reported CNE material is worth value_per_material.
 cne_value:
-    input novelty_half_amount = 7.2 material in [0 material,] @illustration
-    assert this.novelty_half_amount > 0 material @accounting
-    input fresh_value = lognormal(0.38 value_point, 4.0) @illustration
-    input exceptional_value = 10 value_point in [1e-6 value_point,] @illustration
-    # Small floor combined in quadrature with waiting material so value-tank
-    # outflows track waiting / material_waiting accurately while the queue holds
-    # material, have zero sensitivity to material_waiting roundoff near zero,
-    # and never divide by zero when the queue empties.
-    input empty_queue_threshold = 0.25 material in [1e-6 material,] @illustration
-    mean_per_fresh_unit = formula(this.fresh_value.mean) @accounting
-    variance_per_fresh_unit = formula(this.fresh_value.std ** 2) @accounting
-    # Log-space parameters of the fresh lognormal curve, derived from mean and
-    # std so changing fresh_value updates tail probabilities automatically.
-    log_sigma = formula(sqrt(log1p((this.fresh_value.std / this.fresh_value.mean) ** 2)))
-    log_median = formula(ln(this.fresh_value.mean / (1 value_point)) - 0.5 * this.log_sigma ** 2)
-    fresh_exceptional_chance = formula(0.5 * (1 - erf((ln(this.exceptional_value / (1 value_point)) - this.log_median) / (sqrt(2) * this.log_sigma)))) @accounting
+    input value_per_material = 1 value_point/material in [0 value_point/material,] @illustration
+    expected = formula(cne_material.reported * this.value_per_material) @accounting
 
-    # Opening waiting material was collected fresh (freshness 1).
-    opening_units = formula(cne_material_waiting.opening_material / (1 material))
-    waiting_expected: value_point = this.opening_units * this.mean_per_fresh_unit in [0 value_point,] @accounting
-    waiting_variance: value_point * value_point = this.opening_units * this.variance_per_fresh_unit in [0 value_point * value_point,] @accounting
-    waiting_exceptional: ratio = this.opening_units * this.fresh_exceptional_chance in [0,] @accounting
-
-    # Realized totals for processed CNE material. Exceptional counts are in
-    # material units and stay separate from CNA exceptional operations.
-    expected: value_point = 0 value_point in [0 value_point,] @accounting
-    realized_variance: value_point * value_point = 0 value_point * value_point in [0 value_point * value_point,] @accounting
-    spread = formula(sqrt(this.realized_variance)) @accounting
-    expected_exceptional: ratio = 0 in [0,] @accounting
-    chance_of_any_exceptional = formula(1 - exp(-this.expected_exceptional)) @accounting
-
-    # Value per waiting unit, falling back to current incoming value per unit
-    # when the material queue is essentially empty.
-    waiting_value_per_unit = formula(this.waiting_expected / (max(cne_material_waiting.material_waiting, this.empty_queue_threshold) / (1 material)) if cne_material_waiting.material_waiting > this.empty_queue_threshold else cne_collection_active.portfolio_novelty * this.mean_per_fresh_unit) @accounting
-
-    # Realize waiting value as material is processed. Keeping these flows
-    # outside processing's grouped flow ensures a nearly empty value tank
-    # can never throttle physical processing. Dividing by sqrt(waiting_units^2 +
-    # empty_units^2) matches waiting / material_waiting while the queue holds
-    # material, has zero slope in material_waiting at zero, and smoothly passes
-    # incoming value through when the queue empties without 0/0 or chattering.
-    processing_units_rate = formula(cne_material_waiting.full_output / (1 material))
-    waiting_units = formula(cne_material_waiting.material_waiting / (1 material))
-    empty_units = formula(this.empty_queue_threshold / (1 material))
-    realize_denom = formula(sqrt(this.waiting_units ** 2 + this.empty_units ** 2))
-    flow realize_expected: this.waiting_expected -> this.expected @accounting
-        request = formula(this.processing_units_rate * this.waiting_expected / this.realize_denom)
-    flow realize_variance: this.waiting_variance -> this.realized_variance @accounting
-        request = formula(this.processing_units_rate * this.waiting_variance / this.realize_denom)
-    flow realize_exceptional: this.waiting_exceptional -> this.expected_exceptional @accounting
-        request = formula(this.processing_units_rate * this.waiting_exceptional / this.realize_denom)
-
-# The value of one assessed CNA operation has two humps. With success_chance
-# the operation succeeds and is worth a value from success_value; otherwise
-# it fails and is worth failure_value. Value is kept as expected value, with
-# no draw per operation: the account carries the mean, the spread, and the
-# expected number of exceptional operations worth more than exceptional_value.
-# The curve is fixed for the run, so each total is assessed operations times
-# its per-operation figure.
+# An assessed CNA effect succeeds with success_chance and is then worth
+# success_value; otherwise it is worth nothing. Kept as expected value.
 cna_value:
     input success_chance = 0.7 fraction in [0, 1] @illustration
-    input success_value = normal(50 value_point, 15 value_point) @illustration
-    input failure_value = 0 value_point in [0 value_point,] @illustration
-    input exceptional_value = 80 value_point @illustration
-    assessed = formula(cna_assessed.operations / (1 operation)) @accounting
-    mean_per_operation = formula(this.success_chance * this.success_value.mean + (1 - this.success_chance) * this.failure_value) @accounting
-    variance_per_operation = formula(max(0 value_point ** 2, this.success_chance * (this.success_value.std ** 2 + this.success_value.mean ** 2) + (1 - this.success_chance) * this.failure_value ** 2 - this.mean_per_operation ** 2)) @accounting
-    # The chance that a successful operation, then any operation, beats the threshold.
-    success_above = formula(0.5 * (1 - erf((this.exceptional_value - this.success_value.mean) / (sqrt(2) * this.success_value.std))) if this.success_value.std > 0 value_point else 1 if this.success_value.mean > this.exceptional_value else 0) @accounting
-    exceptional_chance = formula(this.success_chance * this.success_above + (1 - this.success_chance) * (1 if this.failure_value > this.exceptional_value else 0)) @accounting
-    expected = formula(this.assessed * this.mean_per_operation) @accounting
-    spread = formula(sqrt(this.assessed * this.variance_per_operation)) @accounting
-    expected_successes = formula(this.assessed * this.success_chance) @accounting
-    expected_exceptional = formula(this.assessed * this.exceptional_chance) @accounting
-    chance_of_any_exceptional = formula(1 - exp(-this.expected_exceptional)) @accounting
-
-# Expected value from both missions on one point scale. Exceptional counts
-# stay separate on cne_value (material units) and cna_value (operations).
-outcome_value:
-    cne_expected = formula(cne_value.expected) @accounting
-    cna_expected = formula(cna_value.expected) @accounting
-    expected_total = formula(this.cne_expected + this.cna_expected) @accounting
+    input success_value = 50 value_point/operation in [0 value_point/operation,] @illustration
+    expected = formula(cna_assessed.operations * this.success_chance * this.success_value) @accounting
+    expected_successes = formula(cna_assessed.operations * this.success_chance) @accounting
 
 # Each quarter the staffing review moves people between the roles of each
-# group. Then the quarter's measurements restart and the source review runs.
+# group. Then the quarter's measurements restart.
 accounts:
     quarterly_review = event(): @accounting
         when t >= sketch.review_interval:
@@ -836,15 +486,12 @@ accounts:
         after 0 h
         after 0 h:
             Step.instances.snapshot.start()
-            CapabilityPool.instances.snapshot.start()
-            cne_material_waiting.snapshot.start()
-            cne_collection_active.review_sources.start()
+            cne_reporting.snapshot.start()
+            cne_accesses.review.start()
 
 # The first quarter's measurements start at the opening.
 Step.instances.snapshot.start()
-CapabilityPool.instances.snapshot.start()
-cne_material_waiting.snapshot.start()
+cne_reporting.snapshot.start()
 
 record illustration: assumption "Illustrative opening balances, rates, multipliers and timing."
-record accounting: identity "A transfer debits and credits the same quantity. Practice counts actual completed
-    work."
+record accounting: identity "A transfer debits and credits the same quantity."

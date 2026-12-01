@@ -1,5 +1,11 @@
 # AI productivity assumptions for the five-year workforce prototype
 
+> **Status (rebuild in progress).** The model now has one AI curve for each profession, not one for
+> each task: developers 1.80× at a 2.5-year midpoint, operators 1.45× at 2.5 years, analysts 1.90× at
+> 2 years. These are placeholders taken from the typical values of the table below. A later step of
+> the rebuild rewrites this page from new evidence, adds the decision-makers' curve and pairs each
+> curve with the risks it brings. The per-task table below is kept for reference.
+
 The curves measure completed output per labor hour for a given task, holding the unit of output and its quality fixed. Each staffed task has one curve for the profession doing that task. The staffing review reads the same yield as the live work queue.
 
 The model takes two AI values for each role, one profession's work on one task. Its **ai_eventual** multiplier is the level the curve levels off at once AI is fully absorbed. Its **ai_midpoint** is the year of fastest growth. Each curve starts at exactly 1×, has about half its gain at the midpoint and about 95% of its gain at twice the midpoint. Each profession has an AI switch, `ai_enabled`, that sets all of its roles to 1×. A role's institutional know-how is a separate multiplier, described in model.scn.
