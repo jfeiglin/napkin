@@ -175,61 +175,65 @@ developers_effects: Role
 analysts_cne_targets: Role
     workforce = workforce_analysts
     group = cne_analysts
-    opening_people = 327.7 person @illustration
+    opening_people = 450.1 person @illustration
     need = formula(cne_target_development.hours_needed)
 analysts_cne_reporting: Role
     workforce = workforce_analysts
     group = cne_analysts
-    opening_people = 1797.8 person @illustration
+    opening_people = 1675.4 person @illustration
     need = formula(cne_reporting.hours_needed)
 operators_cne_access: Role
     workforce = workforce_operators
     group = cne_operators
-    opening_people = 483.9 person @illustration
+    opening_people = 735.7 person @illustration
     need = formula(cne_access.hours_needed)
 operators_cne_upkeep: Role
     workforce = workforce_operators
     group = cne_operators
-    opening_people = 2720.1 person @illustration
+    opening_people = 2468.3 person @illustration
     need = formula(cne_collection.hours_needed)
 analysts_cna_targets: Role
     workforce = workforce_analysts
     group = cna_analysts
-    opening_people = 326.9 person @illustration
+    opening_people = 334.5 person @illustration
     need = formula(cna_target_development.hours_needed)
 analysts_cna_assessment: Role
     workforce = workforce_analysts
     group = cna_analysts
-    opening_people = 381.6 person @illustration
+    opening_people = 374 person @illustration
     need = formula(cna_assessment.hours_needed)
 # CNA operators open in proportion to the hours each task took in a first
 # year, the upkeep of held access included.
 operators_cna_access: Role
     workforce = workforce_operators
     group = cna_operators
-    opening_people = 312 person @illustration
+    opening_people = 321.9 person @illustration
     need = formula(cna_access.hours_needed)
 operators_cna_preparation: Role
     workforce = workforce_operators
     group = cna_operators
-    opening_people = 314.5 person @illustration
+    opening_people = 357.4 person @illustration
     need = formula(cna_preparation.hours_needed)
 operators_cna_execution: Role
     workforce = workforce_operators
     group = cna_operators
-    opening_people = 288.8 person @illustration
+    opening_people = 296.8 person @illustration
     need = formula(cna_execution.hours_needed)
 operators_cna_upkeep: Role
     workforce = workforce_operators
     group = cna_operators
-    opening_people = 152.7 person @illustration
+    opening_people = 91.9 person @illustration
     need = formula(cna_upkeep.hours_needed)
 
 # Each pool is a tank of distinct capabilities. Developers fill it. Patching
-# leaks it continuously, whether or not a capability is used. Each use by an
-# operator step has a chance of burning the capability it uses, so a step
-# drains the tank by its expected burns per operation. Both missions draw on
-# the access tools; only CNA execution uses effects.
+# leaks it continuously, whether or not a capability is used. Using a tool
+# does not use it up: an operation carries a few tools (a count that varies
+# between operations; the model reads its mean), and a noticed operation
+# loses all of them. Each tool is shared by the operations in flight that
+# carry tools of the pool, on average their tools over the tools on the
+# shelf, so a burn can end other operations too, and more of them when the
+# shelf runs low. Both missions draw on the access tools; only CNA
+# preparation and execution use effects.
 #
 # A mission is charged the developer hours that replace the access tools it
 # burns. Effects serve CNA alone, so CNA is charged all of their developers'
@@ -241,8 +245,15 @@ CapabilityPool:
     burned: capability = 0 capability @accounting
     patched: capability = 0 capability @accounting
     input patch_half_life = 2 years in [1 h,] @illustration
-    # Capabilities a burn destroys for each point of its severity.
-    input per_severity = 0.5 capability/severity in [0 capability/severity,] @illustration
+    # The tools one operation carries, a count that varies between operations.
+    input tools_per_operation = pert(1 capability/operation, 2 capability/operation, 3 capability/operation) @illustration
+    tools_carried = formula(this.tools_per_operation.mean * (1 operation) / (1 capability)) @accounting
+    # Burned tools of the pool a year, each weighted by the chance that its
+    # burn ends the other operations that carry it (each pool's line).
+    spreading_rate: formula(capability/year) = formula(0 capability/year) @accounting
+    # The share of the operations that carry tools of the pool that a burn
+    # ends a year. An operation cannot share more tools than there are.
+    spread_rate = formula(this.spreading_rate * this.tools_carried / max(this.on_shelf, this.tools_carried * (1 capability))) @accounting
     flow patching: this.on_shelf -> this.patched @accounting
         request = formula(ln(2) * this.on_shelf / this.patch_half_life)
     input base_yield = 2.06e-5 capability/labor_h in [0 capability/labor_h,] @illustration
@@ -260,12 +271,15 @@ CapabilityPool:
 access_tools: CapabilityPool
     title "Access tools (both missions)"
     role = developers_access
-    opening_balance = 100.5 capability @illustration
+    spreading_rate = formula(cne_access.spreading + cna_access.spreading + cna_preparation.side_spreading + cna_execution.side_spreading + cne_collection.spreading)
+    opening_balance = 78.81 capability @illustration
 effects: CapabilityPool
     title "Effects (CNA)"
     role = developers_effects
+    tools_per_operation = pert(1 capability/operation, 1.25 capability/operation, 2 capability/operation) @illustration
+    spreading_rate = formula(cna_preparation.spreading + cna_execution.spreading)
     charged_whole = true @illustration
-    opening_balance = 16.31 capability @illustration
+    opening_balance = 21.95 capability @illustration
 
 # A queue holds operations waiting for the next step of their kill chain.
 Queue:
@@ -279,13 +293,19 @@ Queue:
 # default pool with no burn. A step takes on at most its limit a year (its
 # capacity unless its line sets one), and spends only the hours that needs.
 #
-# An operation of a step is noticed with exposure_chance, and a noticed one is
-# burned with a severity that varies (a lognormal: its median and geometric
-# spread; a mission account keeps the expected severity and its spread). A burn destroys the step's
-# capabilities in proportion to its severity, raises the defender's alertness,
-# and can be attributed, at a political cost. A step can also drop a share of
-# its operations (caught at approval), and book value or political cost for
-# each operation it completes.
+# An operation of a step is noticed with exposure_chance, with a severity that
+# varies (a lognormal: its median and geometric spread; a mission account
+# keeps the expected severity and its spread). Severity raises the defender's
+# alertness and can be attributed, at a political cost. Investigators find a
+# noticed operation's tools with a chance that rises with severity; found
+# tools burn, all of them: those of the step's pool, and for a CNA operation
+# also its access tools, and other operations that carry them end with a
+# small chance (the pool's spread). A noticed operation that has not yet
+# fired can also be stopped (an attempt fails, a held operation is lost),
+# with a chance that rises with severity; an executed effect is noticed
+# because it landed, so it cannot be. A step can also drop a share of its
+# operations (caught at approval), and book value or political cost for each
+# operation it completes.
 Step:
     origin: Queue
     destination: Queue
@@ -303,7 +323,22 @@ Step:
     lessons_per_operation: formula(ratio/operation) = formula(0 ratio/operation)
     political_per_operation: formula(value_point/operation) = formula(0 value_point/operation)
     exposure_now = formula(min(1, this.exposure_chance * (1 + ai_danger.exposure_strength * (this.role.multiplier - 1)))) @accounting
-    severity_per_operation = formula(this.exposed_share * this.exposure_now * this.severity.mean * defender.severity_multiplier / (1 operation)) @accounting
+    # The share of its operations that is noticed, how severe that is now, and
+    # the chances that its tools are found (and burn), that it is stopped, and
+    # that a burn ends each other operation that carries its tools.
+    input stoppable = true @illustration
+    noticed = formula(this.exposed_share * this.exposure_now) @accounting
+    burn_severity = formula(this.severity.mean * defender.severity_multiplier) @accounting
+    find_chance = formula(-expm1(-defender.find_per_severity * this.burn_severity)) @accounting
+    end_chance = formula(-expm1(-defender.end_per_severity * this.burn_severity) if this.stoppable else 0) @accounting
+    spread_chance = formula(-expm1(-defender.spread_per_severity * this.burn_severity)) @accounting
+    # Tools of another pool that the operation also carries.
+    side_tools: formula(capability/operation) = formula(0 capability/operation)
+    burned_per_operation = formula(this.noticed * this.find_chance * this.capability.tools_per_operation.mean) @accounting
+    side_burned_per_operation = formula(this.noticed * this.find_chance * this.side_tools) @accounting
+    spreading = formula(this.full_output * this.burned_per_operation * this.spread_chance) @accounting
+    side_spreading = formula(this.full_output * this.side_burned_per_operation * this.spread_chance) @accounting
+    severity_per_operation = formula(this.noticed * this.burn_severity / (1 operation)) @accounting
     severity_square_per_operation = formula(this.exposed_share * this.exposure_now * (this.severity.std ** 2 + this.severity.mean ** 2) * defender.severity_multiplier ** 2 / (1 operation)) @accounting
     attribution_cost = formula(this.severity_per_operation * defender.attribution_per_severity * this.account.attribution_penalty) @accounting
     input baseline_yield = 7.02e-6 operation/labor_h in [0 operation/labor_h,] @illustration
@@ -313,6 +348,7 @@ Step:
     full_output = formula(min(this.capacity, this.limit))
     completed: operation = 0 operation @accounting
     dropped: operation = 0 operation @accounting
+    ended: operation = 0 operation @accounting
     # Staffing need: keep up with last quarter's arrivals into the queue, and
     # clear any backlog beyond a normal buffer of buffer_time of arrivals, up
     # to the step's limit.
@@ -329,13 +365,15 @@ Step:
         flow hours: SOURCE -> this.role.hours_spent
             request = formula(this.full_output / this.yield_per_hour if this.yield_per_hour > 0 operation/labor_h else 0 labor_h/year)
         flow completions: this.origin.operations -> this.destination.operations
-            request = formula(this.full_output * (1 - this.drop_share))
+            request = formula(this.full_output * (1 - this.drop_share) * (1 - this.noticed * this.end_chance))
         flow drop: this.origin.operations -> this.dropped
             request = formula(this.full_output * this.drop_share)
+        flow end: this.origin.operations -> this.ended
+            request = formula(this.full_output * (1 - this.drop_share) * this.noticed * this.end_chance)
         flow burn: this.capability.on_shelf -> this.capability.burned
-            request = formula(this.full_output * this.severity_per_operation * this.capability.per_severity)
+            request = formula(this.full_output * this.burned_per_operation)
         flow replace: SOURCE -> this.account.tool_hours
-            request = formula(this.full_output * this.severity_per_operation * this.capability.per_severity * this.capability.replacement_hours)
+            request = formula(this.full_output * this.burned_per_operation * this.capability.replacement_hours)
         flow tally: SOURCE -> this.completed
             request = formula(this.full_output)
         flow severity: SOURCE -> this.account.severity
@@ -350,6 +388,14 @@ Step:
             request = formula(this.full_output * this.value_per_operation)
         flow seen: SOURCE -> this.account.perceived
             request = formula(this.full_output * this.perceived_per_operation)
+    # A CNA operation whose tools are found also loses its access tools; they
+    # burn, and CNA is charged for them, only while there are tools to burn,
+    # and the step does not wait for them.
+    flow side_burn: @accounting
+        flow tools: access_tools.on_shelf -> access_tools.burned
+            request = formula(this.full_output * this.side_burned_per_operation)
+        flow replace: SOURCE -> this.account.tool_hours
+            request = formula(this.full_output * this.side_burned_per_operation * access_tools.replacement_hours)
         flow learn: SOURCE -> cna_knowhow.lessons
             request = formula(this.full_output * this.lessons_per_operation)
 
@@ -395,7 +441,7 @@ TargetDevelopment:
 
 cne_targets: Queue
     title "CNE targets developed, awaiting access"
-    operations = 2.828 operation @illustration
+    operations = 4.067 operation @illustration
 cne_target_development: TargetDevelopment
     title "Develop CNE targets"
     role = analysts_cne_targets
@@ -407,13 +453,13 @@ cne_target_development: TargetDevelopment
 # A live access is a CNE operation in place. It ages through three stages.
 cne_new: Queue
     title "Live CNE accesses, new"
-    operations = 5.275 operation @illustration
+    operations = 6.093 operation @illustration
 cne_established: Queue
     title "Live CNE accesses, established"
-    operations = 7.278 operation @illustration
+    operations = 6.982 operation @illustration
 cne_old: Queue
     title "Live CNE accesses, old"
-    operations = 16.19 operation @illustration
+    operations = 9.367 operation @illustration
 # Accesses that ended: lost to the target (patching, rebuilds, discovery) or ended by choice.
 cne_lost: Queue
     title "CNE accesses lost"
@@ -448,7 +494,7 @@ cne_accesses:
     input material_old = 4 material/operation/year in [0 material/operation/year,] @illustration
     live = formula(cne_new.operations + cne_established.operations + cne_old.operations) @accounting
     # The value of an hour of CNE work: last quarter's CNE value over its CNE hours.
-    input opening_value_per_hour = 1.722e-05 value_point/labor_h in [0 value_point/labor_h,] @illustration
+    input opening_value_per_hour = 1.777e-05 value_point/labor_h in [0 value_point/labor_h,] @illustration
     value_per_hour: value_point/labor_h = this.opening_value_per_hour @accounting
     last_value: value_point = 0 value_point @accounting
     last_hours: labor_h = 0 labor_h @accounting
@@ -470,11 +516,12 @@ cne_accesses:
         request = formula(ln(2) * cne_established.operations / this.loss_half_life)
     flow lose_old: cne_old.operations -> cne_lost.operations @accounting
         request = formula(ln(2) * cne_old.operations / this.loss_half_life)
-    # Burns take live accesses with them: CNE's own, and CNA's on borrowed access.
-    borrowed_loss_rate = formula(cna_doctrine.borrow_share * this.cna_severity_rate * defender.borrowed_accesses_per_severity) @accounting
-    burn_loss_rate = formula(this.cne_severity_rate * defender.accesses_per_severity + this.borrowed_loss_rate) @accounting
-    cne_severity_rate = formula(cne_access.full_output * cne_access.severity_per_operation + cne_collection.severity_rate) @accounting
-    cna_severity_rate = formula(cna_preparation.full_output * cna_preparation.severity_per_operation + cna_execution.full_output * cna_execution.severity_per_operation) @accounting
+    # Burns end live accesses: a noticed access stopped while it is collected,
+    # a borrowed access when the tools of the CNA operation on it are found
+    # (they are its tools), and any access whose tools a burn elsewhere takes
+    # (the access tools' spread).
+    borrowed_loss_rate = formula(cna_doctrine.borrow_share * (cna_preparation.full_output * cna_preparation.noticed * cna_preparation.find_chance + cna_execution.full_output * cna_execution.noticed * cna_execution.find_chance)) @accounting
+    burn_loss_rate = formula(cne_collection.exposures * cne_collection.end_chance * (1 operation) + this.borrowed_loss_rate + this.live * access_tools.spread_rate) @accounting
     flow burn_new: cne_new.operations -> cne_lost.operations @accounting
         request = formula(cne_new.operations * this.burn_loss_rate / this.live if this.live > 0 operation else 0 operation/year)
     flow burn_established: cne_established.operations -> cne_lost.operations @accounting
@@ -506,6 +553,11 @@ cne_collection:
     input severity = lognormal(0.7 severity, 2) @illustration
     exposures = formula(cne_accesses.live * this.covered * this.exposure_rate * (1 + ai_danger.exposure_strength * (this.role.multiplier - 1)) / (1 operation)) @accounting
     severity_rate = formula(this.exposures * this.severity.mean * defender.severity_multiplier) @accounting
+    end_chance = formula(-expm1(-defender.end_per_severity * this.severity.mean * defender.severity_multiplier)) @accounting
+    spread_chance = formula(-expm1(-defender.spread_per_severity * this.severity.mean * defender.severity_multiplier)) @accounting
+    find_chance = formula(-expm1(-defender.find_per_severity * this.severity.mean * defender.severity_multiplier)) @accounting
+    burned_rate = formula(this.exposures * (1 operation) * this.find_chance * access_tools.tools_per_operation.mean) @accounting
+    spreading = formula(this.burned_rate * this.spread_chance) @accounting
     severity_square_rate = formula(this.exposures * (this.severity.std ** 2 + this.severity.mean ** 2) * defender.severity_multiplier ** 2) @accounting
     hours_needed: formula(labor_h/year) = formula(cne_accesses.live * cne_accesses.upkeep_hours / this.role.multiplier) @accounting
     covered = formula(min(1, this.role.max_hours / this.hours_needed) if this.hours_needed > 0 labor_h/year else 0) @accounting
@@ -522,14 +574,15 @@ cne_collection:
             request = formula(min(this.role.max_hours, this.hours_needed))
         flow material: SOURCE -> cne_material.waiting
             request = formula(this.material_rate)
-    # Burns from collection: tools, the account, alertness and attribution. Tools
-    # burn, and CNE is charged the hours to replace them, only while there are
-    # tools to burn; collection does not wait for them.
+    # Burns from collection: a noticed access loses its tools when they are
+    # found, and severity goes to the account, alertness and attribution. Tools burn, and CNE is
+    # charged the hours to replace them, only while there are tools to burn;
+    # collection does not wait for them.
     flow burn: @accounting
         flow tools: access_tools.on_shelf -> access_tools.burned
-            request = formula(this.severity_rate * access_tools.per_severity)
+            request = formula(this.burned_rate)
         flow replace: SOURCE -> cne_account.tool_hours
-            request = formula(this.severity_rate * access_tools.per_severity * access_tools.replacement_hours)
+            request = formula(this.burned_rate * access_tools.replacement_hours)
     flow exposed: SOURCE -> cne_account.severity @accounting
         request = formula(this.severity_rate)
     flow exposed_square: SOURCE -> cne_account.severity_square @accounting
@@ -573,7 +626,7 @@ cne_reporting:
 
 cna_targets: Queue
     title "CNA targets developed, awaiting access"
-    operations = 1.431 operation @illustration
+    operations = 0 operation @illustration
 cna_target_development: TargetDevelopment
     title "Develop CNA targets"
     role = analysts_cna_targets
@@ -583,10 +636,10 @@ cna_target_development: TargetDevelopment
     limit = formula(this.capacity * authority.routine_served)
 cna_accessed: Queue
     title "CNA operations with access"
-    operations = 3.684 operation @illustration
+    operations = 1.094 operation @illustration
 cna_ready: Queue
     title "CNA operations prepared and held ready"
-    operations = 1.179 operation @illustration
+    operations = 1.557 operation @illustration
 cna_awaiting_assessment: Queue
     title "CNA effects executed, awaiting assessment"
     operations = 0 operation @illustration
@@ -610,9 +663,9 @@ cna_doctrine:
     dedicated_held = formula(this.held * (1 - this.borrow_share)) @accounting
     lapse_rate = formula((1 - this.borrow_share) * (1 - cna_upkeep.covered) / this.lapse_time) @accounting
     flow decay_accessed: cna_accessed.operations -> cna_lost.operations @accounting
-        request = formula(cna_accessed.operations * (ln(2) / this.held_half_life + this.lapse_rate))
+        request = formula(cna_accessed.operations * (ln(2) / this.held_half_life + this.lapse_rate + access_tools.spread_rate))
     flow decay_ready: cna_ready.operations -> cna_lost.operations @accounting
-        request = formula(cna_ready.operations * (ln(2) / this.held_half_life + this.lapse_rate))
+        request = formula(cna_ready.operations * (ln(2) / this.held_half_life + this.lapse_rate + access_tools.spread_rate + effects.spread_rate))
 cna_lost: Queue
     title "CNA access lost while held"
 
@@ -632,7 +685,7 @@ cna_upkeep:
 # as people move on. Know-how raises the chance that an attempt succeeds and
 # cuts the hours each CNA operation takes, on the same sigmoid as AI.
 cna_knowhow:
-    input opening_lessons = 10.05 ratio in [0,] @illustration
+    input opening_lessons = 10.28 ratio in [0,] @illustration
     # Today's know-how settles at about 80% of the midpoint, just below the
     # curve's steep part: effects improve sharply if practice roughly doubles.
     input lessons_midpoint = 12.5 ratio in [0.01,] @illustration
@@ -676,6 +729,7 @@ cna_access: Step
     ease = formula(cna_knowhow.efficiency / (1 - cna_doctrine.borrow_share * cna_doctrine.borrow_saving))
 cna_preparation: Step
     title "Prepare an effect"
+    side_tools = formula(access_tools.tools_per_operation.mean)
     origin = cna_accessed
     destination = cna_ready
     role = operators_cna_preparation
@@ -689,13 +743,16 @@ cna_preparation: Step
 # wrong, which are fixed before they run.
 cna_execution: Step
     title "Execute an effect"
+    side_tools = formula(access_tools.tools_per_operation.mean)
     origin = cna_ready
     destination = cna_awaiting_assessment
     role = operators_cna_execution
     capability = effects
     ease = formula(cna_knowhow.efficiency)
-    exposure_chance = 0.6 fraction @illustration
+    # An executed effect is noticed because it landed.
+    exposure_chance = 0.9 fraction @illustration
     severity = lognormal(2 severity, 2.5) @illustration
+    stoppable = false @illustration
     limit = formula(authority.senior_capacity * authority.cna_per_approval)
     drop_share = formula(cna_target_development.passed_wrong * authority.senior_catch)
     political_per_operation = formula(cna_value.political_per_operation)
@@ -781,15 +838,19 @@ ai_danger:
 
 # The defender's alertness rises with every burn, by its severity, and decays.
 # While it is high, burns are more severe, up to a limit: a defender cannot
-# get better without bound. Burns also take live CNE accesses
-# with them, and can be attributed, at a political cost.
+# get better without bound. Burns can be attributed, at a political cost.
 defender:
-    input opening_alertness = 0.5551 ratio in [0,] @illustration
+    input opening_alertness = 0.9199 ratio in [0,] @illustration
     alertness: ratio = this.opening_alertness in [0,] @accounting
     input alertness_per_severity = 0.02 ratio/severity in [0 ratio/severity,] @illustration
     input alertness_half_life = 1 year in [1 h,] @illustration
-    input accesses_per_severity = 0.05 operation/severity in [0 operation/severity,] @illustration
-    input borrowed_accesses_per_severity = 0.3 operation/severity in [0 operation/severity,] @illustration
+    # A noticed operation of severity S has its tools found with chance
+    # 1 - e^(-find x S), is stopped (if it has not fired) with 1 - e^(-end x S),
+    # and each other operation that carries a burned tool ends with
+    # 1 - e^(-spread x S).
+    input find_per_severity = 0.3 ratio/severity in [0 ratio/severity,] @illustration
+    input end_per_severity = 0.5 ratio/severity in [0 ratio/severity,] @illustration
+    input spread_per_severity = 0.1 ratio/severity in [0 ratio/severity,] @illustration
     input attribution_per_severity = 0.02 fraction/severity in [0 fraction/severity,] @illustration
     # Burns are at most this many times as severe as against a calm defender.
     input max_severity_multiplier = 2 ratio in [1,] @illustration
@@ -840,7 +901,7 @@ cna_account: MissionAccount
 # (calibrate_opening.py).
 cne_value:
     input value_per_material = 1 value_point/material in [0 value_point/material,] @illustration
-    input reference_volume = 163 material/year in [0 material/year,] @illustration
+    input reference_volume = 142.5 material/year in [0 material/year,] @illustration
     input absorption = 0.5 ratio in [0, 1] @illustration
     value_now = formula(this.value_per_material * (this.reference_volume / cne_collection.material_rate) ** this.absorption if cne_collection.material_rate > 0 material/year and this.reference_volume > 0 material/year else this.value_per_material) @accounting
     expected = formula(cne_account.value) @accounting
