@@ -43,6 +43,7 @@ cna_value = { column = 7, row = 4 }
 authority = { column = 3, row = 5 }
 sketch    = { column = 1, row = 5 }
 accounts  = { column = 2, row = 5 }
+leadership = { column = 1, row = 6 }
 
 [group]
 "CNE kill chain" = [
@@ -59,6 +60,7 @@ accounts  = { column = 2, row = 5 }
 "Danger" = ["defender", "cne_account", "cna_account", "cna_doctrine"]
 "Learning" = ["cna_knowhow", "delegation"]
 "Model controls and accounting" = ["sketch", "accounts"]
+"Leadership" = ["leadership"]
 
 [arrows]
 bundle = ["reads", "follows", "changes", "fires", "moves"]

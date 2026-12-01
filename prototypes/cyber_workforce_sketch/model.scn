@@ -10,7 +10,8 @@ scenario "CNE and CNA workforce and kill chains — illustrative sketch"
 # age, collection, reporting), the CNA kill chain (target development, access,
 # preparation, execution, assessment), the authority pool's approvals, the
 # danger, the mission accounts (exposure, politics, hours, value and return
-# per hour), the value of each mission, then the quarterly review.
+# per hour), the value of each mission, leadership's yearly split of each
+# profession between the missions, then the quarterly review.
 #
 # Three professions, developers, operators and analysts, each work on both
 # missions. A staffing group is one profession's people on one mission (for
@@ -26,8 +27,9 @@ scenario "CNE and CNA workforce and kill chains — illustrative sketch"
 # are split in proportion to the hours each role's work needs at its current
 # productivity: keeping up with what arrives, plus clearing any backlog beyond
 # a normal buffer. Target development supplies what the next step can take on.
-# Each review moves staffing part of the way to that split. Each group keeps
-# its opening size: surveillance leads in every profession.
+# Each review moves staffing part of the way to that split. Each group's size
+# is its profession's share on that mission, which leadership sets once a year
+# (leadership); surveillance leads in every profession at the opening.
 sketch:
     input review_interval = 3 months in [1 h,] @illustration
     # Off keeps every role at its opening staff.
@@ -59,6 +61,10 @@ WorkforcePool:
     input ai_enabled = true @illustration
     input ai_eventual = 1 ratio in [1,] @illustration
     input ai_midpoint = 2 years in [1 h,] @illustration
+    # The share of the profession on CNA, which leadership moves once a year.
+    input opening_cna_share = 0 fraction in [0, 1] @illustration
+    cna_share: fraction = this.opening_cna_share in [0, 1] @accounting
+    target_cna_share = formula(max(leadership.cna_floor, this.opening_cna_share * leadership.cna_index / (this.opening_cna_share * leadership.cna_index + (1 - this.opening_cna_share) * leadership.cne_index)) if this.opening_cna_share * leadership.cna_index + (1 - this.opening_cna_share) * leadership.cne_index > 0 else this.cna_share) @accounting
     ai_progress = formula(3 * t / this.ai_midpoint)
     uplift = formula(1 + (this.ai_eventual - 1) * -expm1(-this.ai_progress) / (1 + exp(3 - this.ai_progress)) if this.ai_enabled else 1) @illustration
     assigned_people: formula(person) = formula(sum(Role.instances.where(workforce == this).people)) @accounting
@@ -70,14 +76,17 @@ WorkforcePool:
 # Operators and analysts follow the sourced national headcounts in
 # scenarios/cyber_learning_loop; developers are its R&D staff.
 workforce_developers: WorkforcePool
+    opening_cna_share = 0.25 fraction @illustration
     headcount = 1216 person @illustration
     ai_eventual = 1.8 ratio @illustration
     ai_midpoint = 2.5 years @illustration
 workforce_operators: WorkforcePool
+    opening_cna_share = 0.25 fraction @illustration
     headcount = 4272 person @illustration
     ai_eventual = 1.45 ratio @illustration
     ai_midpoint = 2.5 years @illustration
 workforce_analysts: WorkforcePool
+    opening_cna_share = 0.25 fraction @illustration
     headcount = 2834 person @illustration
     ai_eventual = 1.9 ratio @illustration
     ai_midpoint = 2 years @illustration
@@ -88,10 +97,13 @@ workforce_authority: WorkforcePool
     ai_eventual = 1.5 ratio @illustration
     ai_midpoint = 3 years @illustration
 
-# A staffing group is one profession's people on one mission. A group keeps its
-# opening size.
+# A staffing group is one profession's people on one mission: the
+# profession's CNA share of its headcount, or the rest.
 StaffingGroup:
-    size: formula(person) = formula(sum(Role.instances.where(group == this).opening_people)) @accounting
+    workforce: WorkforcePool
+    input on_cna = false @illustration
+    opening_size: formula(person) = formula(sum(Role.instances.where(group == this).opening_people)) @accounting
+    size: formula(person) = formula(this.workforce.headcount * (this.workforce.cna_share if this.on_cna else 1 - this.workforce.cna_share)) @accounting
     crew_floors: formula(person) = formula(sum(Role.instances.where(group == this).crew_floor)) @accounting
     spare: formula(person) = formula(this.size - this.crew_floors) @accounting
     total_need: formula(labor_h/year) = formula(sum(Role.instances.where(group == this).need)) @accounting
@@ -99,16 +111,25 @@ StaffingGroup:
 
 cne_operators: StaffingGroup
     title "Operators on CNE"
+    workforce = workforce_operators
 cna_operators: StaffingGroup
     title "Operators on CNA"
+    workforce = workforce_operators
+    on_cna = true @illustration
 cne_analysts: StaffingGroup
     title "Analysts on CNE"
+    workforce = workforce_analysts
 cna_analysts: StaffingGroup
     title "Analysts on CNA"
+    workforce = workforce_analysts
+    on_cna = true @illustration
 access_developers: StaffingGroup
     title "Developers on access tools (both missions)"
+    workforce = workforce_developers
 effects_developers: StaffingGroup
     title "Developers on effects (CNA)"
+    workforce = workforce_developers
+    on_cna = true @illustration
 
 # One profession's work on one task.
 Role:
@@ -119,7 +140,7 @@ Role:
     # The hours a year this role's work needs at its current productivity.
     # Each role reads the measure of its own task.
     need: formula(labor_h/year) = formula(0 labor_h/year) @accounting
-    crew_floor = formula(sketch.minimum_crew * this.opening_people) @accounting
+    crew_floor = formula(sketch.minimum_crew * this.opening_people * this.group.size / this.group.opening_size) @accounting
     # A minimum crew, plus the group's other people in proportion to need.
     target = formula(this.crew_floor + this.group.spare * this.need / this.group.total_need if this.group.total_need > 0 labor_h/year else this.people) @accounting
     planned: person = 0 person @accounting
@@ -269,6 +290,7 @@ Step:
     ease: formula(ratio) = formula(1)
     drop_share: formula(fraction) = formula(0)
     value_per_operation: formula(value_point/operation) = formula(0 value_point/operation)
+    perceived_per_operation: formula(value_point/operation) = formula(this.value_per_operation)
     lessons_per_operation: formula(ratio/operation) = formula(0 ratio/operation)
     political_per_operation: formula(value_point/operation) = formula(0 value_point/operation)
     severity_per_operation = formula(this.exposed_share * this.exposure_chance * this.severity.mean * defender.severity_multiplier / (1 operation)) @accounting
@@ -316,6 +338,8 @@ Step:
             request = formula(this.full_output * (this.political_per_operation + this.attribution_cost))
         flow value: SOURCE -> this.account.value
             request = formula(this.full_output * this.value_per_operation)
+        flow seen: SOURCE -> this.account.perceived
+            request = formula(this.full_output * this.perceived_per_operation)
         flow learn: SOURCE -> cna_knowhow.lessons
             request = formula(this.full_output * this.lessons_per_operation)
 
@@ -529,6 +553,8 @@ cne_reporting:
             request = formula(this.full_output)
         flow value: SOURCE -> cne_account.value
             request = formula(this.full_output * cne_value.value_per_material)
+        flow seen: SOURCE -> cne_account.perceived
+            request = formula(this.full_output * cne_value.value_per_material)
 
 # ---- CNA kill chain ----------------------------------------------------------------------------
 
@@ -664,6 +690,7 @@ cna_assessment: Step
     role = analysts_cna_assessment
     baseline_yield = 6.35e-6 operation/labor_h @illustration
     value_per_operation = formula(cna_value.value_per_operation)
+    perceived_per_operation = formula(cna_value.perceived_value_per_operation)
     lessons_per_operation = formula(cna_knowhow.lessons_per_assessment)
 
 # ---- Authority ----------------------------------------------------------------------------------
@@ -735,6 +762,9 @@ MissionAccount:
     spread = formula(sqrt(this.severity_square)) @accounting
     political: value_point = 0 value_point @accounting
     value: value_point = 0 value_point @accounting
+    # What leaders see of the value.
+    perceived: value_point = 0 value_point @accounting
+    perceived_net = formula(this.perceived - this.political) @accounting
     stage_hours: formula(labor_h) = formula(0 labor_h) @accounting
     tool_hours: labor_h = 0 labor_h @accounting
     surveillance_lost: labor_h = 0 labor_h @accounting
@@ -789,6 +819,7 @@ cna_value:
     perceived_success = formula(min(1, this.success_now * (1 + this.optimism))) @accounting
     assessed_per_year = formula(cna_assessment.full_output * (1 year) / (1 operation)) @accounting
     perceived_spread = formula(sqrt(this.perceived_success * (1 - this.perceived_success) / this.assessed_per_year) if this.assessed_per_year > 0 else 1) @accounting
+    perceived_value_per_operation = formula(this.perceived_campaign_success * this.campaign_value / (this.campaign_targets * (1 operation))) @accounting
     perceived_campaign_success = formula(0.5 * (1 + erf((this.campaign_targets * (this.perceived_success - this.required_share) + 0.5) / sqrt(2 * this.campaign_targets * this.perceived_success * (1 - this.perceived_success)))) if this.perceived_success > 0 and this.perceived_success < 1 else (1 if this.perceived_success >= this.required_share else 0)) @accounting
     political_per_operation = formula(this.executed_wrong * this.wrong_target_penalty + this.unintended * this.overshoot_share * this.collateral_penalty) @accounting
     expected = formula(cna_account.value) @accounting
@@ -798,13 +829,77 @@ cna_value:
     political_per_effect = formula(cna_account.political / cna_execution.completed if cna_execution.completed > 0 operation else 0 value_point/operation) @accounting
     value_per_effect = formula(cna_account.value / cna_execution.completed if cna_execution.completed > 0 operation else 0 value_point/operation) @accounting
 
+# ---- Leadership -------------------------------------------------------------------------------
+
+# Once a year, leadership reads what each mission returned per hour over the
+# past year as it perceives it: perceived value net of political cost, over
+# all the mission's hours (the mission accounts). It smooths each return and
+# compares it with the mission's return in the first year. Each profession's
+# target CNA share is its opening share, weighted by the two indexed returns,
+# so the opening split is where leadership starts: a mission whose return
+# rises against its first year gains people, one whose return falls loses
+# them. Each review moves every profession part of the way to its target, and
+# a floor keeps a minimum effects force.
+leadership:
+    input interval = 1 year in [1 h,] @illustration
+    # The weight of the latest year in the smoothed return.
+    input smoothing = 0.5 fraction in [0, 1] @illustration
+    input adjustment = 0.25 fraction in [0, 1] @illustration
+    input cna_floor = 0.05 fraction in [0, 1] @illustration
+    next_review: h = 1 year @accounting
+    reviews: ratio = 0 @accounting
+    last_cne_net: value_point = 0 value_point @accounting
+    last_cne_hours: labor_h = 0 labor_h @accounting
+    last_cna_net: value_point = 0 value_point @accounting
+    last_cna_hours: labor_h = 0 labor_h @accounting
+    # Last year's return, the smoothed return, and the first year's return.
+    cne_year: value_point/labor_h = 0 value_point/labor_h @accounting
+    cna_year: value_point/labor_h = 0 value_point/labor_h @accounting
+    cne_return: value_point/labor_h = 0 value_point/labor_h @accounting
+    cna_return: value_point/labor_h = 0 value_point/labor_h @accounting
+    cne_base: value_point/labor_h = 0 value_point/labor_h @accounting
+    cna_base: value_point/labor_h = 0 value_point/labor_h @accounting
+    cne_index = formula(max(0, this.cne_return / this.cne_base) if this.cne_base > 0 value_point/labor_h else 1) @accounting
+    cna_index = formula(max(0, this.cna_return / this.cna_base) if this.cna_base > 0 value_point/labor_h else 1) @accounting
+    review = event(): @accounting
+        after 0 h:
+            this.next_review += this.interval
+            if cne_account.hours > this.last_cne_hours:
+                this.cne_year = (cne_account.perceived_net - this.last_cne_net) / (cne_account.hours - this.last_cne_hours)
+            if cna_account.hours > this.last_cna_hours:
+                this.cna_year = (cna_account.perceived_net - this.last_cna_net) / (cna_account.hours - this.last_cna_hours)
+            if this.reviews == 0:
+                this.cne_base = this.cne_year
+                this.cna_base = this.cna_year
+                this.cne_return = this.cne_year
+                this.cna_return = this.cna_year
+            else:
+                this.cne_return += this.smoothing * (this.cne_year - this.cne_return)
+                this.cna_return += this.smoothing * (this.cna_year - this.cna_return)
+            this.reviews += 1
+            this.last_cne_net = cne_account.perceived_net
+            this.last_cne_hours = cne_account.hours
+            this.last_cna_net = cna_account.perceived_net
+            this.last_cna_hours = cna_account.hours
+        after 0 h:
+            workforce_developers.cna_share += this.adjustment * (workforce_developers.target_cna_share - workforce_developers.cna_share)
+            workforce_operators.cna_share += this.adjustment * (workforce_operators.target_cna_share - workforce_operators.cna_share)
+            workforce_analysts.cna_share += this.adjustment * (workforce_analysts.target_cna_share - workforce_analysts.cna_share)
+
 # Each quarter the staffing review moves people between the roles of each
-# group. Then the quarter's measurements restart.
+# group, after leadership's yearly split when one is due. Then the quarter's
+# measurements restart.
 accounts:
     quarterly_review = event(): @accounting
         when t >= sketch.review_interval:
             this.quarterly_review.start()
             reset after sketch.review_interval
+        after 0 h:
+            if t >= leadership.next_review - 1 h:
+                leadership.review.start()
+        # Leadership's split commits before the staffing review reads it.
+        after 0 h
+        after 0 h
         after 0 h:
             if sketch.staffing_review:
                 Role.instances.review.start()
