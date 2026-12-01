@@ -373,8 +373,6 @@ cne_access: Step
     capability = access_tools
     exposure_chance = 0.1 fraction @illustration
     severity = lognormal(0.7 severity, 2) @illustration
-    ease = formula(defender.success_multiplier)
-    political_per_operation = formula(0 value_point/operation)
     # Operators take on only the accesses that upkeep can keep alive.
     limit = formula(cne_collection.room)
 
@@ -618,19 +616,16 @@ authority:
 # ---- Danger -------------------------------------------------------------------------------------
 
 # The defender's alertness rises with every burn, by its severity, and decays.
-# While it is high, burns are more severe, CNE access is harder to gain, and
-# CNA effects succeed less often. Burns also take live CNE accesses with them,
-# and can be attributed, at a political cost.
+# While it is high, burns are more severe. Burns also take live CNE accesses
+# with them, and can be attributed, at a political cost.
 defender:
     alertness: ratio = 0 in [0,] @accounting
     input alertness_per_severity = 0.02 ratio/severity in [0 ratio/severity,] @illustration
     input alertness_half_life = 1 year in [1 h,] @illustration
-    input success_effect = 0.5 ratio in [0,] @illustration
     input accesses_per_severity = 0.05 operation/severity in [0 operation/severity,] @illustration
     input borrowed_accesses_per_severity = 0.3 operation/severity in [0 operation/severity,] @illustration
     input attribution_per_severity = 0.02 fraction/severity in [0 fraction/severity,] @illustration
     severity_multiplier = formula(1 + this.alertness) @accounting
-    success_multiplier = formula(1 / (1 + this.success_effect * this.alertness)) @accounting
     flow calm: this.alertness -> SINK @accounting
         request = formula(ln(2) * this.alertness / this.alertness_half_life)
 
@@ -674,7 +669,7 @@ cna_value:
     input collateral_penalty = 60 value_point/operation in [0 value_point/operation,] @illustration
     unintended = formula(this.unintended_chance * (1 - authority.senior_catch)) @accounting
     executed_wrong = formula(cna_target_development.passed_wrong * (1 - authority.senior_catch) / (1 - cna_execution.drop_share)) @accounting
-    success_now = formula(this.success_chance * defender.success_multiplier * (1 - this.executed_wrong) * (1 - this.unintended)) @accounting
+    success_now = formula(this.success_chance * (1 - this.executed_wrong) * (1 - this.unintended)) @accounting
     value_per_operation = formula(this.success_now * this.success_value) @accounting
     political_per_operation = formula(this.executed_wrong * this.wrong_target_penalty + this.unintended * this.overshoot_share * this.collateral_penalty) @accounting
     expected = formula(cna_account.value) @accounting
