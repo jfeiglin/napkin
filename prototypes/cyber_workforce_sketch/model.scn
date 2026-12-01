@@ -835,9 +835,11 @@ cne_value:
 # A CNA campaign of n targets achieves its purpose when at least required_share
 # of them succeed, each with the chance that know-how gives an attempt now. The
 # chance that enough succeed is the binomial's, by the normal approximation
-# with a continuity correction; each target carries an equal part of the
-# campaign's value. When an attempt's chance beats the share needed, bigger
-# campaigns are more reliable; when it doesn't, less. Kept as expected value.
+# with a continuity correction. A campaign that achieves its purpose is worth
+# target_value for each of its targets, so delegating more targets to one
+# approval does not dilute them. When an attempt's chance beats the share
+# needed, bigger campaigns are more reliable; when it doesn't, less. Kept as
+# expected value.
 #
 # Some effects go wrong: they miss their purpose (no value), and a share of
 # those overshoot it (collateral, at a political cost). The senior desk's
@@ -845,7 +847,8 @@ cne_value:
 # that got through both desks is worth nothing and costs politically.
 cna_value:
     input required_share = 0.6 fraction in [0, 1] @illustration
-    input campaign_value = 100 value_point in [0 value_point,] @illustration
+    # A campaign is worth this much for each of its targets, if it achieves its purpose.
+    input target_value = 50 value_point/operation in [0 value_point/operation,] @illustration
     input unintended_chance = 0.15 fraction in [0, 1] @illustration
     input overshoot_share = 0.3 fraction in [0, 1] @illustration
     input wrong_target_penalty = 40 value_point/operation in [0 value_point/operation,] @illustration
@@ -856,7 +859,7 @@ cna_value:
     success_now = formula(cna_knowhow.success * (1 - this.executed_wrong) * (1 - this.unintended)) @accounting
     campaign_targets = formula(authority.cna_per_approval * (1 approval) / (1 operation)) @accounting
     campaign_success = formula(0.5 * (1 + erf((this.campaign_targets * (this.success_now - this.required_share) + 0.5) / sqrt(2 * this.campaign_targets * this.success_now * (1 - this.success_now)))) if this.success_now > 0 and this.success_now < 1 else (1 if this.success_now >= this.required_share else 0)) @accounting
-    value_per_operation = formula(this.campaign_success * this.campaign_value / (this.campaign_targets * (1 operation))) @accounting
+    value_per_operation = formula(this.campaign_success * this.target_value) @accounting
     # What leaders see: assessments are honest without AI, so perceived success
     # is true success; AI-assisted assessment inflates it (ai_danger). Its
     # noise shrinks with the effects assessed in a year.
@@ -865,7 +868,7 @@ cna_value:
     perceived_success = formula(min(1, this.success_now * (1 + this.optimism_now))) @accounting
     assessed_per_year = formula(cna_assessment.full_output * (1 year) / (1 operation)) @accounting
     perceived_spread = formula(sqrt(this.perceived_success * (1 - this.perceived_success) / this.assessed_per_year) if this.assessed_per_year > 0 else 1) @accounting
-    perceived_value_per_operation = formula(this.perceived_campaign_success * this.campaign_value / (this.campaign_targets * (1 operation))) @accounting
+    perceived_value_per_operation = formula(this.perceived_campaign_success * this.target_value) @accounting
     perceived_campaign_success = formula(0.5 * (1 + erf((this.campaign_targets * (this.perceived_success - this.required_share) + 0.5) / sqrt(2 * this.campaign_targets * this.perceived_success * (1 - this.perceived_success)))) if this.perceived_success > 0 and this.perceived_success < 1 else (1 if this.perceived_success >= this.required_share else 0)) @accounting
     political_per_operation = formula(this.executed_wrong * this.wrong_target_penalty + this.unintended * this.overshoot_share * this.collateral_penalty) @accounting
     expected = formula(cna_account.value) @accounting
