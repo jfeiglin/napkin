@@ -5,7 +5,8 @@ it settles, and writes the settled stocks into model.scn as the opening values: 
 CNE accesses by age, held CNA access, collected material, the capability shelves, CNA know-how,
 defender alertness, CNE value per hour, and each role's people within its group. A run then starts
 in a steady state at today's split, so what moves it is the loop and AI, not the opening numbers
-settling. Rerun it after changing a structural input, and for each state profile.
+settling. It also writes today's volume of CNE material as the reference against which more volume
+is worth less (`cne_value.reference_volume`). Rerun it after changing a structural input, and for each state profile.
 
     python prototypes/cyber_workforce_sketch/calibrate_opening.py [--years 30] [--passes 2]
     python prototypes/cyber_workforce_sketch/calibrate_opening.py --check [--years 15]
@@ -50,6 +51,8 @@ STOCKS = [
     ('cna_knowhow.lessons', 'cna_knowhow', 'opening_lessons', 'ratio'),
     ('defender.alertness', 'defender', 'opening_alertness', 'ratio'),
     ('cne_accesses.value_per_hour', 'cne_accesses', 'opening_value_per_hour', 'value_point/labor_h'),
+    # Not a stock: today's volume of CNE material, against which more volume is worth less.
+    ('cne_collection.material_rate', 'cne_value', 'reference_volume', 'material/year'),
 ]
 
 

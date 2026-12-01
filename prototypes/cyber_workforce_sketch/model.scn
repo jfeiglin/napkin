@@ -482,16 +482,16 @@ cne_accesses:
     flow burn_old: cne_old.operations -> cne_lost.operations @accounting
         request = formula(cne_old.operations * this.burn_loss_rate / this.live if this.live > 0 operation else 0 operation/year)
     flow end_new: cne_new.operations -> cne_ended.operations @accounting
-        request = formula(cne_new.operations / this.end_time if this.material_new * cne_value.value_per_material < this.upkeep_value else 0 operation/year)
+        request = formula(cne_new.operations / this.end_time if this.material_new * cne_value.value_now < this.upkeep_value else 0 operation/year)
     flow end_established: cne_established.operations -> cne_ended.operations @accounting
-        request = formula(cne_established.operations / this.end_time if this.material_established * cne_value.value_per_material < this.upkeep_value else 0 operation/year)
+        request = formula(cne_established.operations / this.end_time if this.material_established * cne_value.value_now < this.upkeep_value else 0 operation/year)
     flow end_old: cne_old.operations -> cne_ended.operations @accounting
-        request = formula(cne_old.operations / this.end_time if this.material_old * cne_value.value_per_material < this.upkeep_value else 0 operation/year)
+        request = formula(cne_old.operations / this.end_time if this.material_old * cne_value.value_now < this.upkeep_value else 0 operation/year)
     # A borrowed access that a CNA burn takes with it would have gone on
     # yielding what an average live access yields now, over its expected
     # remaining life. CNA is charged that lost collection, in the CNE hours that
     # would deliver it.
-    value_per_access = formula(cne_collection.full_material * cne_collection.covered * (1 - cne_target_development.passed_wrong) * cne_value.value_per_material / this.live if this.live > 0 operation else 0 value_point/operation/year) @accounting
+    value_per_access = formula(cne_collection.material_rate * cne_value.value_now / this.live if this.live > 0 operation else 0 value_point/operation/year) @accounting
     remaining_life = formula(this.loss_half_life / ln(2)) @accounting
     flow charge_borrowed: SOURCE -> cna_account.surveillance_lost @accounting
         request = formula(this.borrowed_loss_rate * this.value_per_access * this.remaining_life / this.value_per_hour if this.value_per_hour > 0 value_point/labor_h else 0 labor_h/year)
@@ -510,6 +510,8 @@ cne_collection:
     hours_needed: formula(labor_h/year) = formula(cne_accesses.live * cne_accesses.upkeep_hours / this.role.multiplier) @accounting
     covered = formula(min(1, this.role.max_hours / this.hours_needed) if this.hours_needed > 0 labor_h/year else 0) @accounting
     full_material = formula(cne_new.operations * cne_accesses.material_new + cne_established.operations * cne_accesses.material_established + cne_old.operations * cne_accesses.material_old) @accounting
+    # The material collection delivers a year: what upkeep covers, less what comes from wrong targets.
+    material_rate = formula(this.full_material * this.covered * (1 - cne_target_development.passed_wrong)) @accounting
     # The live accesses that upkeep's people can keep alive, and the rate at
     # which new ones fit: replace the accesses being lost, and close the gap to
     # what upkeep can hold over clearing_time.
@@ -519,7 +521,7 @@ cne_collection:
         flow hours: SOURCE -> this.role.hours_spent
             request = formula(min(this.role.max_hours, this.hours_needed))
         flow material: SOURCE -> cne_material.waiting
-            request = formula(this.full_material * this.covered * (1 - cne_target_development.passed_wrong))
+            request = formula(this.material_rate)
     # Burns from collection: tools, the account, alertness and attribution. Tools
     # burn, and CNE is charged the hours to replace them, only while there are
     # tools to burn; collection does not wait for them.
@@ -563,9 +565,9 @@ cne_reporting:
         flow reported: cne_material.waiting -> cne_material.reported
             request = formula(this.full_output)
         flow value: SOURCE -> cne_account.value
-            request = formula(this.full_output * cne_value.value_per_material)
+            request = formula(this.full_output * cne_value.value_now)
         flow seen: SOURCE -> cne_account.perceived
-            request = formula(this.full_output * cne_value.value_per_material)
+            request = formula(this.full_output * cne_value.value_now)
 
 # ---- CNA kill chain ----------------------------------------------------------------------------
 
@@ -816,9 +818,18 @@ cna_account: MissionAccount
 
 # ---- Value ------------------------------------------------------------------------------------
 
-# Each unit of reported CNE material is worth value_per_material.
+# Each unit of reported CNE material is worth value_per_material at today's
+# volume of collection, and less as volume grows past it: the people and
+# decisions that use intelligence can absorb only so much. A unit is worth
+# value_per_material x (reference_volume / volume)^absorption, so the total
+# value grows as volume^(1 - absorption); at 0.5, twice the intelligence is
+# worth about 1.41 times as much. reference_volume is today's steady state
+# (calibrate_opening.py).
 cne_value:
     input value_per_material = 1 value_point/material in [0 value_point/material,] @illustration
+    input reference_volume = 163 material/year in [0 material/year,] @illustration
+    input absorption = 0.5 ratio in [0, 1] @illustration
+    value_now = formula(this.value_per_material * (this.reference_volume / cne_collection.material_rate) ** this.absorption if cne_collection.material_rate > 0 material/year and this.reference_volume > 0 material/year else this.value_per_material) @accounting
     expected = formula(cne_account.value) @accounting
 
 # A CNA campaign of n targets achieves its purpose when at least required_share
