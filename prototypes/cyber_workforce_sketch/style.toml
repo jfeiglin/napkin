@@ -19,6 +19,7 @@ cne_ended              = { column = 3, row = 2 }
 workforce_developers = { column = 2, row = 3 }
 workforce_operators  = { column = 3, row = 3 }
 workforce_analysts   = { column = 4, row = 3 }
+workforce_authority  = { column = 1, row = 3 }
 access_tools         = { column = 5, row = 3 }
 effects              = { column = 6, row = 3 }
 
@@ -31,6 +32,7 @@ cna_assessed            = { column = 6, row = 4 }
 
 cne_value = { column = 7, row = 3 }
 cna_value = { column = 7, row = 4 }
+authority = { column = 3, row = 5 }
 sketch    = { column = 1, row = 5 }
 accounts  = { column = 2, row = 5 }
 
@@ -39,12 +41,13 @@ accounts  = { column = 2, row = 5 }
     "cne_target_development", "cne_targets", "cne_access", "cne_new", "cne_established", "cne_old",
     "cne_accesses", "cne_collection", "cne_material", "cne_reporting", "cne_lost", "cne_ended",
 ]
-"Workforce" = ["workforce_developers", "workforce_operators", "workforce_analysts"]
+"Workforce" = ["workforce_developers", "workforce_operators", "workforce_analysts", "workforce_authority"]
 "Capability pools" = ["access_tools", "effects"]
 "CNA kill chain" = [
     "cna_target_development", "cna_targets", "cna_accessed", "cna_ready", "cna_awaiting_assessment", "cna_assessed",
 ]
 "Value" = ["cne_value", "cna_value"]
+"Authority" = ["authority"]
 "Model controls and accounting" = ["sketch", "accounts"]
 
 [arrows]

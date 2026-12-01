@@ -8,8 +8,8 @@ scenario "CNE and CNA workforce and kill chains — illustrative sketch"
 # Read the file in order: the professions and their roles, the capability
 # pools, the CNE kill chain (target development, access, live accesses that
 # age, collection, reporting), the CNA kill chain (target development, access,
-# preparation, execution, assessment), the value accounts, then the quarterly
-# review.
+# preparation, execution, assessment), the authority pool's approvals, the
+# value accounts, then the quarterly review.
 #
 # Three professions, developers, operators and analysts, each work on both
 # missions. A staffing group is one profession's people on one mission (for
@@ -42,6 +42,8 @@ sketch:
     assert workforce_developers.assigned_people <= workforce_developers.headcount @accounting
     assert workforce_operators.assigned_people <= workforce_operators.headcount @accounting
     assert workforce_analysts.assigned_people <= workforce_analysts.headcount @accounting
+    # The authority pool's two desks share it.
+    assert authority.routine_share + authority.senior_share <= 1 @accounting
 
 # Headcount is measured in full-time equivalents. Spread productive hours
 # uniformly across calendar time. Count hours when a role spends them. AI
@@ -78,6 +80,12 @@ workforce_analysts: WorkforcePool
     headcount = 2834 person @illustration
     ai_eventual = 1.9 ratio @illustration
     ai_midpoint = 2 years @illustration
+# A small pool of commanders and legal reviewers approves operations (see
+# authority). The staffing review never moves them.
+workforce_authority: WorkforcePool
+    headcount = 10 person @illustration
+    ai_eventual = 1.5 ratio @illustration
+    ai_midpoint = 3 years @illustration
 
 # A staffing group is one profession's people on one mission. A group keeps its
 # opening size.
@@ -258,22 +266,27 @@ Step:
 
 # Analysts develop targets for a kill chain. Their staffing need is what the
 # first step after them can take on, plus moving the queue between them toward
-# a normal buffer of buffer_time of that.
+# a normal buffer of buffer_time of that. Taking targets on needs the routine
+# desk's approval, one decision for each campaign of campaign_size targets, so
+# development runs at most at its limit, and spends only the hours that needs.
 TargetDevelopment:
     destination: Queue
     role: Role
     # The step that takes these targets on.
     next_step: Step
+    campaign_size: formula(operation/approval) = formula(1 operation/approval)
     input yield_per_hour = 1.06e-5 operation/labor_h in [0 operation/labor_h,] @illustration
     effective_yield_per_hour = formula(this.yield_per_hour * this.role.multiplier)
-    target_rate = formula(this.role.max_hours * this.effective_yield_per_hour)
+    capacity = formula(this.role.max_hours * this.effective_yield_per_hour)
+    limit: formula(operation/year) = formula(this.capacity)
+    target_rate = formula(min(this.capacity, this.limit))
     developed: operation = 0 operation @accounting
     take_up = formula(this.next_step.full_output) @accounting
     normal_queue = formula(this.take_up * sketch.buffer_time) @accounting
-    hours_needed: formula(labor_h/year) = formula(max(0 operation/year, this.take_up + (this.normal_queue - this.destination.operations) / sketch.clearing_time) / this.effective_yield_per_hour if this.effective_yield_per_hour > 0 operation/labor_h else 0 labor_h/year) @accounting
+    hours_needed: formula(labor_h/year) = formula(min(max(0 operation/year, this.take_up + (this.normal_queue - this.destination.operations) / sketch.clearing_time), this.limit) / this.effective_yield_per_hour if this.effective_yield_per_hour > 0 operation/labor_h else 0 labor_h/year) @accounting
     flow develop:
         flow hours: SOURCE -> this.role.hours_spent
-            request = formula(this.role.max_hours)
+            request = formula(this.target_rate / this.effective_yield_per_hour if this.effective_yield_per_hour > 0 operation/labor_h else 0 labor_h/year)
         flow targets: SOURCE -> this.destination.operations
             request = formula(this.target_rate)
         flow tally: SOURCE -> this.developed
@@ -289,6 +302,8 @@ cne_target_development: TargetDevelopment
     role = analysts_cne_targets
     destination = cne_targets
     next_step = cne_access
+    campaign_size = formula(authority.cne_campaign.mean)
+    limit = formula(this.capacity * authority.routine_served)
 
 # A live access is a CNE operation in place. It ages through three stages.
 cne_new: Queue
@@ -417,6 +432,8 @@ cna_target_development: TargetDevelopment
     role = analysts_cna_targets
     destination = cna_targets
     next_step = cna_access
+    campaign_size = formula(authority.cna_campaign.mean)
+    limit = formula(this.capacity * authority.routine_served)
 cna_accessed: Queue
     title "CNA operations with access"
     operations = 3 operation @illustration
@@ -450,12 +467,41 @@ cna_execution: Step
     role = operators_cna_execution
     capability = effects
     burns_per_operation = 0.5 capability/operation @illustration
+    # Executing an effect needs the senior desk's approval for each campaign.
+    limit = formula(authority.senior_capacity * authority.cna_campaign.mean)
 cna_assessment: Step
     title "Assess an effect"
     origin = cna_awaiting_assessment
     destination = cna_assessed
     role = analysts_cna_assessment
     baseline_yield = 6.35e-6 operation/labor_h @illustration
+
+# ---- Authority ----------------------------------------------------------------------------------
+
+# The authority pool approves operations at two desks, each a fixed share of the
+# pool. The routine desk approves taking targets on, for both missions; the
+# senior desk approves executing CNA effects (CNE needs no approval for each
+# collection). One decision approves one campaign. A campaign's size varies
+# around a typical size for its mission; the desks plan on the mean. When the
+# routine desk cannot approve all that analysts develop, each mission's
+# targets are cut by the same share.
+authority:
+    input routine_share = 0.6 fraction in [0, 1] @illustration
+    input senior_share = 0.4 fraction in [0, 1] @illustration
+    input routine_rate = 4 approval/person/year in [0 approval/person/year,] @illustration
+    input senior_rate = 0.5 approval/person/year in [0 approval/person/year,] @illustration
+    input cne_campaign = normal(5 operation/approval, 1 operation/approval) @illustration
+    input cna_campaign = normal(2 operation/approval, 0.5 operation/approval) @illustration
+    routine_capacity = formula(workforce_authority.headcount * this.routine_share * this.routine_rate * workforce_authority.uplift) @accounting
+    senior_capacity = formula(workforce_authority.headcount * this.senior_share * this.senior_rate * workforce_authority.uplift) @accounting
+    # What analysts could develop, in campaigns, and the share of it the routine desk can approve.
+    routine_requested = formula(cne_target_development.capacity / this.cne_campaign.mean + cna_target_development.capacity / this.cna_campaign.mean) @accounting
+    routine_served = formula(min(1, this.routine_capacity / this.routine_requested) if this.routine_requested > 0 approval/year else 1) @accounting
+    # Approvals given so far, and each desk's use of its capacity now.
+    routine_approved = formula(cne_target_development.developed / this.cne_campaign.mean + cna_target_development.developed / this.cna_campaign.mean) @accounting
+    senior_approved = formula(cna_execution.completed / this.cna_campaign.mean) @accounting
+    routine_use = formula((cne_target_development.target_rate / this.cne_campaign.mean + cna_target_development.target_rate / this.cna_campaign.mean) / this.routine_capacity if this.routine_capacity > 0 approval/year else 0) @accounting
+    senior_use = formula(cna_execution.full_output / this.cna_campaign.mean / this.senior_capacity if this.senior_capacity > 0 approval/year else 0) @accounting
 
 # ---- Value ------------------------------------------------------------------------------------
 

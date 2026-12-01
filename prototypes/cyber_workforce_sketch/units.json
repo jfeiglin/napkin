@@ -34,5 +34,12 @@
     },
     "scale": 1,
     "description": "One distinct capability in an inventory."
+  },
+  "approval": {
+    "dimensions": {
+      "approval": 1
+    },
+    "scale": 1,
+    "description": "One decision of the authority pool, approving one campaign of targets."
   }
 }
