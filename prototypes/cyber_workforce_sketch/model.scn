@@ -253,6 +253,7 @@ Step:
     ease: formula(ratio) = formula(1)
     drop_share: formula(fraction) = formula(0)
     value_per_operation: formula(value_point/operation) = formula(0 value_point/operation)
+    lessons_per_operation: formula(ratio/operation) = formula(0 ratio/operation)
     political_per_operation: formula(value_point/operation) = formula(0 value_point/operation)
     severity_per_operation = formula(this.exposed_share * this.exposure_chance * this.severity.mean * defender.severity_multiplier / (1 operation)) @accounting
     severity_square_per_operation = formula(this.exposed_share * this.exposure_chance * (this.severity.std ** 2 + this.severity.mean ** 2) * defender.severity_multiplier ** 2 / (1 operation)) @accounting
@@ -297,6 +298,8 @@ Step:
             request = formula(this.full_output * (this.political_per_operation + this.attribution_cost))
         flow value: SOURCE -> this.account.value
             request = formula(this.full_output * this.value_per_operation)
+        flow learn: SOURCE -> cna_knowhow.lessons
+            request = formula(this.full_output * this.lessons_per_operation)
 
 # Analysts develop targets for a kill chain. Their staffing need is what the
 # first step after them can take on, plus moving the queue between them toward
@@ -505,7 +508,7 @@ cna_target_development: TargetDevelopment
     role = analysts_cna_targets
     destination = cna_targets
     next_step = cna_access
-    campaign_size = formula(authority.cna_campaign.mean)
+    campaign_size = formula(authority.cna_per_approval)
     limit = formula(this.capacity * authority.routine_served)
 cna_accessed: Queue
     title "CNA operations with access"
@@ -534,6 +537,42 @@ cna_doctrine:
 cna_lost: Queue
     title "CNA access lost while held"
 
+# CNA know-how: the lessons an organisation has learned about making effects
+# work. Lessons come only from assessed effects, each teaching as much as its
+# assessment is clear (murky results teach less), and leak away on a half-life
+# as people move on. Know-how raises the chance that an attempt succeeds and
+# cuts the hours each CNA operation takes, on the same sigmoid as AI.
+cna_knowhow:
+    input opening_lessons = 20 ratio in [0,] @illustration
+    input lessons_midpoint = 40 ratio in [0.01,] @illustration
+    input half_life = 3 years in [1 h,] @illustration
+    input lessons_per_assessment = 0.5 ratio/operation in [0 ratio/operation,] @illustration
+    input success_floor = 0.3 fraction in [0, 1] @illustration
+    input success_ceiling = 0.9 fraction in [0, 1] @illustration
+    input efficiency_ceiling = 1.5 ratio in [1,] @illustration
+    lessons: ratio = this.opening_lessons in [0,] @accounting
+    progress = formula(3 * this.lessons / this.lessons_midpoint)
+    learned = formula(-expm1(-this.progress) / (1 + exp(3 - this.progress))) @accounting
+    success = formula(this.success_floor + (this.success_ceiling - this.success_floor) * this.learned) @accounting
+    efficiency = formula(1 + (this.efficiency_ceiling - 1) * this.learned) @accounting
+    flow forget: this.lessons -> SINK @accounting
+        request = formula(ln(2) * this.lessons / this.half_life)
+
+# Delegation: how many CNA targets one approval covers, as a multiple of the
+# base campaign size. It grows while leaders' perceived campaign success is
+# above a confidence bar, toward max_level as success rises further, and falls
+# back toward 1 when it drops, moving over a doctrine lag.
+delegation:
+    input max_level = 3 ratio in [1,] @illustration
+    input confidence_bar = 0.7 fraction in [0, 1] @illustration
+    input lag = 2 years in [1 h,] @illustration
+    level: ratio = 1 in [1,] @accounting
+    target_level = formula(1 + (this.max_level - 1) * min(1, max(0, (cna_value.perceived_campaign_success - this.confidence_bar) / (1 - this.confidence_bar)))) @accounting
+    flow grow: SOURCE -> this.level @accounting
+        request = formula(max(0, this.target_level - this.level) / this.lag)
+    flow shrink: this.level -> SINK @accounting
+        request = formula(max(0, this.level - this.target_level) / this.lag)
+
 cna_access: Step
     title "Gain CNA access"
     origin = cna_targets
@@ -543,13 +582,14 @@ cna_access: Step
     exposure_chance = 0.1 fraction @illustration
     severity = lognormal(0.7 severity, 2) @illustration
     exposed_share = formula(1 - cna_doctrine.borrow_share)
-    ease = formula(1 / (1 - cna_doctrine.borrow_share * cna_doctrine.borrow_saving))
+    ease = formula(cna_knowhow.efficiency / (1 - cna_doctrine.borrow_share * cna_doctrine.borrow_saving))
 cna_preparation: Step
     title "Prepare an effect"
     origin = cna_accessed
     destination = cna_ready
     role = operators_cna_preparation
     capability = effects
+    ease = formula(cna_knowhow.efficiency)
     exposure_chance = 0.05 fraction @illustration
     severity = lognormal(0.7 severity, 2) @illustration
 # Executing an effect needs the senior desk's approval for each campaign. The
@@ -562,9 +602,10 @@ cna_execution: Step
     destination = cna_awaiting_assessment
     role = operators_cna_execution
     capability = effects
+    ease = formula(cna_knowhow.efficiency)
     exposure_chance = 0.6 fraction @illustration
     severity = lognormal(2 severity, 2.5) @illustration
-    limit = formula(authority.senior_capacity * authority.cna_campaign.mean)
+    limit = formula(authority.senior_capacity * authority.cna_per_approval)
     drop_share = formula(cna_target_development.passed_wrong * authority.senior_catch)
     political_per_operation = formula(cna_value.political_per_operation)
 cna_assessment: Step
@@ -574,6 +615,7 @@ cna_assessment: Step
     role = analysts_cna_assessment
     baseline_yield = 6.35e-6 operation/labor_h @illustration
     value_per_operation = formula(cna_value.value_per_operation)
+    lessons_per_operation = formula(cna_knowhow.lessons_per_assessment)
 
 # ---- Authority ----------------------------------------------------------------------------------
 
@@ -598,18 +640,20 @@ authority:
     input senior_catch_base = 0.7 fraction in [0, 1] @illustration
     input cne_campaign = normal(5 operation/approval, 1 operation/approval) @illustration
     input cna_campaign = normal(2 operation/approval, 0.5 operation/approval) @illustration
+    # CNA targets under one approval: the campaign size, grown by delegation.
+    cna_per_approval = formula(this.cna_campaign.mean * delegation.level) @accounting
     routine_capacity = formula(workforce_authority.headcount * this.routine_share * this.routine_rate * workforce_authority.uplift) @accounting
     senior_capacity = formula(workforce_authority.headcount * this.senior_share * this.senior_rate * workforce_authority.uplift) @accounting
     # What analysts could develop, in campaigns, and the share of it the routine desk can approve.
-    routine_requested = formula(cne_target_development.capacity / this.cne_campaign.mean + cna_target_development.capacity / this.cna_campaign.mean) @accounting
+    routine_requested = formula(cne_target_development.capacity / this.cne_campaign.mean + cna_target_development.capacity / this.cna_per_approval) @accounting
     routine_served = formula(min(1, this.routine_capacity / this.routine_requested) if this.routine_requested > 0 approval/year else 1) @accounting
     # Approvals given so far, and each desk's use of its capacity now.
-    routine_approved = formula(cne_target_development.developed / this.cne_campaign.mean + cna_target_development.developed / this.cna_campaign.mean) @accounting
-    senior_approved = formula(cna_execution.completed / this.cna_campaign.mean) @accounting
-    routine_use = formula((cne_target_development.target_rate / this.cne_campaign.mean + cna_target_development.target_rate / this.cna_campaign.mean) / this.routine_capacity if this.routine_capacity > 0 approval/year else 0) @accounting
-    senior_use = formula(cna_execution.full_output / this.cna_campaign.mean / this.senior_capacity if this.senior_capacity > 0 approval/year else 0) @accounting
-    routine_pace = formula((cne_target_development.target_rate / this.cne_campaign.mean + cna_target_development.target_rate / this.cna_campaign.mean) / (workforce_authority.headcount * this.routine_share)) @accounting
-    senior_pace = formula(cna_execution.full_output / this.cna_campaign.mean / (workforce_authority.headcount * this.senior_share)) @accounting
+    routine_approved = formula(cne_target_development.developed / this.cne_campaign.mean + cna_target_development.developed / this.cna_per_approval) @accounting
+    senior_approved = formula(cna_execution.completed / this.cna_per_approval) @accounting
+    routine_use = formula((cne_target_development.target_rate / this.cne_campaign.mean + cna_target_development.target_rate / this.cna_per_approval) / this.routine_capacity if this.routine_capacity > 0 approval/year else 0) @accounting
+    senior_use = formula(cna_execution.full_output / this.cna_per_approval / this.senior_capacity if this.senior_capacity > 0 approval/year else 0) @accounting
+    routine_pace = formula((cne_target_development.target_rate / this.cne_campaign.mean + cna_target_development.target_rate / this.cna_per_approval) / (workforce_authority.headcount * this.routine_share)) @accounting
+    senior_pace = formula(cna_execution.full_output / this.cna_per_approval / (workforce_authority.headcount * this.senior_share)) @accounting
     routine_catch = formula(this.routine_catch_base * min(1, this.routine_normal_rate / this.routine_pace) if this.routine_pace > 0 approval/person/year else this.routine_catch_base) @accounting
     senior_catch = formula(this.senior_catch_base * min(1, this.senior_normal_rate / this.senior_pace) if this.senior_pace > 0 approval/person/year else this.senior_catch_base) @accounting
 
@@ -653,24 +697,38 @@ cne_value:
     input value_per_material = 1 value_point/material in [0 value_point/material,] @illustration
     expected = formula(cne_material.reported * this.value_per_material) @accounting
 
-# An assessed CNA effect succeeds with success_chance and is then worth
-# success_value; otherwise it is worth nothing. Kept as expected value.
+# A CNA campaign of n targets achieves its purpose when at least required_share
+# of them succeed, each with the chance that know-how gives an attempt now. The
+# chance that enough succeed is the binomial's, by the normal approximation
+# with a continuity correction; each target carries an equal part of the
+# campaign's value. When an attempt's chance beats the share needed, bigger
+# campaigns are more reliable; when it doesn't, less. Kept as expected value.
 #
 # Some effects go wrong: they miss their purpose (no value), and a share of
 # those overshoot it (collateral, at a political cost). The senior desk's
 # scrutiny fixes some before they run. An effect on a wrong or stale target
 # that got through both desks is worth nothing and costs politically.
 cna_value:
-    input success_chance = 0.7 fraction in [0, 1] @illustration
-    input success_value = 50 value_point/operation in [0 value_point/operation,] @illustration
+    input required_share = 0.6 fraction in [0, 1] @illustration
+    input campaign_value = 100 value_point in [0 value_point,] @illustration
     input unintended_chance = 0.15 fraction in [0, 1] @illustration
     input overshoot_share = 0.3 fraction in [0, 1] @illustration
     input wrong_target_penalty = 40 value_point/operation in [0 value_point/operation,] @illustration
     input collateral_penalty = 60 value_point/operation in [0 value_point/operation,] @illustration
     unintended = formula(this.unintended_chance * (1 - authority.senior_catch)) @accounting
     executed_wrong = formula(cna_target_development.passed_wrong * (1 - authority.senior_catch) / (1 - cna_execution.drop_share)) @accounting
-    success_now = formula(this.success_chance * (1 - this.executed_wrong) * (1 - this.unintended)) @accounting
-    value_per_operation = formula(this.success_now * this.success_value) @accounting
+    # An attempt succeeds when know-how makes it work, on a right target, without going wrong.
+    success_now = formula(cna_knowhow.success * (1 - this.executed_wrong) * (1 - this.unintended)) @accounting
+    campaign_targets = formula(authority.cna_per_approval * (1 approval) / (1 operation)) @accounting
+    campaign_success = formula(0.5 * (1 + erf((this.campaign_targets * (this.success_now - this.required_share) + 0.5) / sqrt(2 * this.campaign_targets * this.success_now * (1 - this.success_now)))) if this.success_now > 0 and this.success_now < 1 else (1 if this.success_now >= this.required_share else 0)) @accounting
+    value_per_operation = formula(this.campaign_success * this.campaign_value / (this.campaign_targets * (1 operation))) @accounting
+    # What leaders see: assessments are honest at baseline, so perceived success
+    # is true success; its noise shrinks with the effects assessed in a year.
+    input optimism = 0 fraction in [0,] @illustration
+    perceived_success = formula(min(1, this.success_now * (1 + this.optimism))) @accounting
+    assessed_per_year = formula(cna_assessment.full_output * (1 year) / (1 operation)) @accounting
+    perceived_spread = formula(sqrt(this.perceived_success * (1 - this.perceived_success) / this.assessed_per_year) if this.assessed_per_year > 0 else 1) @accounting
+    perceived_campaign_success = formula(0.5 * (1 + erf((this.campaign_targets * (this.perceived_success - this.required_share) + 0.5) / sqrt(2 * this.campaign_targets * this.perceived_success * (1 - this.perceived_success)))) if this.perceived_success > 0 and this.perceived_success < 1 else (1 if this.perceived_success >= this.required_share else 0)) @accounting
     political_per_operation = formula(this.executed_wrong * this.wrong_target_penalty + this.unintended * this.overshoot_share * this.collateral_penalty) @accounting
     expected = formula(cna_account.value) @accounting
 

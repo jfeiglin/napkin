@@ -36,6 +36,8 @@ cne_account = { column = 5, row = 5 }
 cna_account = { column = 6, row = 5 }
 cna_doctrine = { column = 7, row = 5 }
 cna_lost    = { column = 8, row = 4 }
+cna_knowhow = { column = 8, row = 5 }
+delegation  = { column = 9, row = 5 }
 cna_value = { column = 7, row = 4 }
 authority = { column = 3, row = 5 }
 sketch    = { column = 1, row = 5 }
@@ -54,6 +56,7 @@ accounts  = { column = 2, row = 5 }
 "Value" = ["cne_value", "cna_value"]
 "Authority" = ["authority"]
 "Danger" = ["defender", "cne_account", "cna_account", "cna_doctrine"]
+"Learning" = ["cna_knowhow", "delegation"]
 "Model controls and accounting" = ["sketch", "accounts"]
 
 [arrows]
