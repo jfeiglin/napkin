@@ -1,8 +1,13 @@
-"""Draw sweep-threshold.png from sweep-threshold.csv (`sweep_threshold.py`).
+"""Draw sweep-threshold.png and sweep-threshold-edge.png from the sweeps' CSV files (`sweep_threshold.py`).
 
-One panel for each scale of AI's dangers, each with the CNA share of every profession over the run for
-each ceiling of decision-makers' AI. Ceilings past the point where the senior desk stops binding give
-the same run, so they share one line. It needs matplotlib, which the engine does not. Run it from the
+sweep-threshold.png has one panel for each scale of AI's dangers, each with the CNA share of every
+profession over the run for each ceiling of decision-makers' AI (sweep-threshold.csv). Ceilings past
+the point where the senior desk stops binding give the same run, so they share one line.
+
+sweep-threshold-edge.png reads all three sweeps (the coarse one and the two refinements,
+sweep-fine-danger.csv and sweep-fine-decisions.csv) at year 15: the CNA share along the danger scale
+for each decision ceiling, and along the decision ceiling for each danger scale. A run that stopped
+before year 15 shows its last reading, marked. It needs matplotlib, which the engine does not. Run it from the
 repository root:
 
     python prototypes/cyber_workforce_sketch/plot_threshold.py
@@ -54,6 +59,87 @@ def lines(runs, danger):
 
 def label(ceilings):
     return f'{ceilings[0]:g}×' if len(ceilings) == 1 else f'{ceilings[0]:g}× to {ceilings[-1]:g}×'
+
+
+def share_at(year=15):
+    """{(decisions, danger): (CNA share at `year`, or the last before it, whether that is earlier)}."""
+    found = {}
+    for name in ('sweep-threshold.csv', 'sweep-fine-danger.csv', 'sweep-fine-decisions.csv'):
+        for row in csv.DictReader(open(HERE / name)):
+            if row['cna_share'] == '' or int(row['year']) > year:
+                continue
+            key = (float(row['decisions']), float(row['danger']))
+            if key not in found or int(row['year']) >= found[key][2]:
+                found[key] = (float(row['cna_share']), int(row['year']) < year, int(row['year']))
+    return {k: v[:2] for k, v in found.items()}
+
+
+def style(ax):
+    ax.axhline(TODAY, color=REFERENCE, linewidth=1, linestyle=(0, (2, 2)), zorder=1)
+    ax.set_ylim(0.1, 0.42)
+    ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f'{v:.0%}'))
+    ax.grid(axis='y', color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+    for side in ('top', 'right'):
+        ax.spines[side].set_visible(False)
+    for side in ('left', 'bottom'):
+        ax.spines[side].set_color('#bdbdbd')
+    ax.tick_params(colors=SECOND, labelsize=9, length=0)
+
+
+def edge():
+    shares = share_at(15)
+    figure, (left, right) = plt.subplots(1, 2, figsize=(12, 5), dpi=200, sharey=True, facecolor='white')
+    figure.subplots_adjust(left=0.07, right=0.93, top=0.78, bottom=0.13, wspace=0.12)
+    figure.text(0.07, 0.94, 'How sharp is the threshold?', fontsize=17, fontweight='bold', color=INK)
+    figure.text(
+        0.07,
+        0.885,
+        'CNA share of each profession at year 15, across all three sweeps. Today: 25%. '
+        'A marker with a cross is a run that stopped earlier: its last reading.',
+        fontsize=10.5,
+        color=SECOND,
+    )
+    # Along the danger scale: one line for each decision ceiling, colored as in sweep-threshold.png. The
+    # lines meet at high danger, so a legend names them.
+    handles, names = [], []
+    for slot, decisions in enumerate((1.3, 2.0, 3.0)):
+        color, dash, marker = SERIES[slot]
+        points = sorted((g, v) for (d, g), v in shares.items() if d == decisions)
+        left.plot([g for g, _ in points], [v for _, (v, _) in points], color=color, linestyle=dash, linewidth=2,
+                  zorder=3)
+        for g, (v, early) in points:
+            left.plot([g], [v], marker='X' if early else marker, markersize=7, color=color,
+                      markeredgecolor='white', markeredgewidth=1.5, zorder=4)
+        handles.append(matplotlib.lines.Line2D([], [], color=color, linestyle=dash, marker=marker, linewidth=2,
+                                               markersize=6, markeredgecolor='white'))
+        names.append(f"Decision-makers' AI {decisions:g}×" if decisions < 3 else "Decision-makers' AI 3× to 6×")
+    left.set_title("Along AI's danger, for each ceiling of decision-makers' AI", fontsize=10.5, color=INK,
+                   loc='left', pad=8)
+    left.set_xlabel("Scale on AI's four danger strengths (1 = central)", fontsize=9, color=SECOND)
+    left.set_xlim(0, 1.5)
+    left.legend(handles, names, loc='upper right', frameon=False, fontsize=9, labelcolor=INK, handlelength=3)
+    style(left)
+    # Along the decision ceiling: one line for each danger scale, a magnitude, in one hue light to dark.
+    ramp = {0.0: '#84b9f3', 0.5: '#338ced', 1.0: '#1b64be', 1.5: '#0e3d7e'}
+    for danger, color in ramp.items():
+        points = sorted((d, v) for (d, g), v in shares.items() if g == danger and d <= 3)
+        right.plot([d for d, _ in points], [v for _, (v, _) in points], color=color, linewidth=2, zorder=3)
+        for d, (v, early) in points:
+            right.plot([d], [v], marker='X' if early else 'o', markersize=7, color=color, markeredgecolor='white',
+                       markeredgewidth=1.5, zorder=4)
+        last_d, (last_v, _) = points[-1]
+        right.annotate(f'danger {danger:g}', (last_d, last_v), xytext=(8, 0), textcoords='offset points',
+                       va='center', fontsize=9, color=INK, annotation_clip=False)
+    right.set_title("Along decision-makers' AI, for each scale of danger", fontsize=10.5, color=INK, loc='left',
+                    pad=8)
+    right.set_xlabel("Ceiling of decision-makers' AI (3× to 6× give the same run)", fontsize=9, color=SECOND)
+    right.set_xlim(1.3, 3)
+    right.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f'{v:g}×'))
+    style(right)
+    left.annotate('today', (0, TODAY), xytext=(4, -5), textcoords='offset points', ha='left', va='top', fontsize=8,
+                  color=SECOND)
+    figure.savefig(HERE / 'sweep-threshold-edge.png', facecolor='white')
 
 
 def main():
@@ -108,6 +194,7 @@ def main():
                   bbox_to_anchor=(0.055, 0.86), ncol=len(handles), frameon=False, fontsize=9.5, labelcolor=INK,
                   handlelength=3)
     figure.savefig(HERE / 'sweep-threshold.png', facecolor='white')
+    edge()
 
 
 if __name__ == '__main__':
