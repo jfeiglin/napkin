@@ -2,7 +2,8 @@
 
 Three panels against AI's uplift, one line for each scale of AI's dangers: the CNA effects executed a
 year, those that succeed, and those that do harm (a wrong or stale target, or an effect that overshoots
-into collateral damage), each as a multiple of today's (the run with no AI), at the last year of each
+into collateral damage), each as the change in percent from the same settings with AI held at 1x (the
+run with no AI; AI's dangers scale with its gain, so they vanish there too), at the last year of each
 run. Lines join the runs that reached the horizon; a run that stopped early is a cross at its last
 year, not joined.
 
@@ -10,8 +11,8 @@ sweep-uplift-tipping.png compares where today sits against the tipping point: to
 (sweep-uplift.csv and sweep-uplift-quarter.csv), a delegation bar of 0.8 instead of 0.7
 (sweep-uplift-bar08.csv), and know-how further below the learning curve's steep part, a midpoint of
 16 lessons instead of 12.5 (sweep-uplift-mid16.csv, from its own recalibrated copy of the model). One
-panel for each scale of AI's dangers, the effects executed a year against AI's uplift, as a multiple
-of each placement's own no-AI run. It needs matplotlib. Run it from the
+panel for each scale of AI's dangers, the effects executed a year against AI's uplift, as the change
+in percent from each placement's own run with AI held at 1x. It needs matplotlib. Run it from the
 repository root:
 
     python prototypes/cyber_workforce_sketch/plot_uplift.py
@@ -53,6 +54,14 @@ def measures(series):
     return {'executed': executed, 'successful': executed * float(row['success']), 'harmful': executed * harmful}, last
 
 
+def change(value, baseline):
+    """The change from the same settings with AI held at 1x (no AI), in percent."""
+    return (value / baseline - 1) * 100
+
+
+PERCENT = matplotlib.ticker.FuncFormatter(lambda v, _: f'{v:+,.0f}%' if v else '0%')
+
+
 def main():
     runs = load()
     horizon = max(max(series) for series in runs.values())
@@ -69,7 +78,7 @@ def main():
     figure.text(
         0.06,
         0.905,
-        f'Year {horizon:g}, as a multiple of today (no AI: {today["executed"]:.1f} executed, '
+        f'Year {horizon:g}: change from the same settings with AI held at 1× ({today["executed"]:.1f} executed, '
         f'{today["successful"]:.1f} succeed, {today["harmful"]:.1f} do harm a year). '
         'Harm: a wrong or stale target, or collateral damage.',
         fontsize=10,
@@ -78,16 +87,16 @@ def main():
     figure.text(0.06, 0.875, 'A cross is a run that stopped early (an engine limit), at its last year.',
                 fontsize=10, color=SECOND)
     for ax, (key, title) in zip(axes, panels.items(), strict=True):
-        ax.axhline(1, color=REFERENCE, linewidth=1, linestyle=(0, (2, 2)), zorder=1)
+        ax.axhline(0, color=REFERENCE, linewidth=1, linestyle=(0, (2, 2)), zorder=1)
         for danger, color in RAMP.items():
             points = sorted((u, *measures(s)) for (u, g), s in runs.items() if g == danger)
-            done = [(u, m[key] / today[key]) for u, m, last in points if last == horizon]
+            done = [(u, change(m[key], today[key])) for u, m, last in points if last == horizon]
             ax.plot([u for u, _ in done], [y for _, y in done], color=color, linewidth=2, zorder=3)
             ax.plot([u for u, _ in done], [y for _, y in done], linestyle='none', marker='o', markersize=6,
                     color=color, markeredgecolor='white', markeredgewidth=1.5, zorder=4)
             for u, m, last in points:
                 if last < horizon:
-                    y = m[key] / today[key]
+                    y = change(m[key], today[key])
                     ax.plot([u], [y], marker='X', markersize=8, color=color, markeredgecolor='white',
                             markeredgewidth=1.5, zorder=4)
                     ax.annotate(f'year {last}', (u, y), xytext=(6, -2), textcoords='offset points', fontsize=7.5,
@@ -98,8 +107,8 @@ def main():
         ax.set_title(title, fontsize=10.5, color=INK, loc='left', pad=8)
         ax.set_xlabel("AI's uplift (1 = the central curves)", fontsize=9, color=SECOND)
         ax.set_xticks([0, 0.5, 1, 2, 3])
-        ax.set_ylim(bottom=0)
-        ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f'{v:g}×'))
+        ax.set_ylim(bottom=-100)
+        ax.yaxis.set_major_formatter(PERCENT)
         ax.grid(axis='y', color=GRID, linewidth=0.8)
         ax.set_axisbelow(True)
         for side in ('top', 'right'):
@@ -107,7 +116,7 @@ def main():
         for side in ('left', 'bottom'):
             ax.spines[side].set_color('#bdbdbd')
         ax.tick_params(colors=SECOND, labelsize=9, length=0)
-    axes[0].annotate('today', (0, 1), xytext=(4, -5), textcoords='offset points', ha='left', va='top', fontsize=8,
+    axes[0].annotate('AI at 1×', (0, 0), xytext=(4, -5), textcoords='offset points', ha='left', va='top', fontsize=8,
                      color=SECOND)
     handles = [matplotlib.lines.Line2D([], [], color=c, linewidth=2, marker='o', markersize=6, markeredgecolor='white')
                for c in RAMP.values()]
@@ -132,7 +141,7 @@ def tipping():
     figure.subplots_adjust(left=0.06, right=0.98, top=0.68, bottom=0.12, wspace=0.08)
     figure.text(0.06, 0.95, 'How much AI it takes to tip CNA into much more', fontsize=17, fontweight='bold',
                 color=INK)
-    figure.text(0.06, 0.905, 'Effects executed a year in year 20, as a multiple of the same placement with no AI, for '
+    figure.text(0.06, 0.905, 'Effects executed a year in year 20: change from the same placement with AI held at 1×, for '
                 'three placements of today against the tipping point.', fontsize=10, color=SECOND)
     figure.text(0.06, 0.875, 'A cross is a run that stopped early (an engine limit), at its last year.', fontsize=10,
                 color=SECOND)
@@ -144,24 +153,24 @@ def tipping():
         color, dash, marker = SERIES[slot]
         for ax, danger in zip(axes, RAMP, strict=True):
             points = [(u, *measures(runs[(u, danger)])) for u in uplifts if (u, danger) in runs]
-            done = [(u, m['executed'] / today['executed']) for u, m, last in points if last == horizon]
+            done = [(u, change(m['executed'], today['executed'])) for u, m, last in points if last == horizon]
             ax.plot([u for u, _ in done], [y for _, y in done], color=color, linestyle=dash, linewidth=2, zorder=3)
             ax.plot([u for u, _ in done], [y for _, y in done], linestyle='none', marker=marker, markersize=6,
                     color=color, markeredgecolor='white', markeredgewidth=1.5, zorder=4)
             for u, m, last in points:
                 if last < horizon:
-                    ax.plot([u], [m['executed'] / today['executed']], marker='X', markersize=8, color=color,
+                    ax.plot([u], [change(m['executed'], today['executed'])], marker='X', markersize=8, color=color,
                             markeredgecolor='white', markeredgewidth=1.5, zorder=4)
         handles.append(matplotlib.lines.Line2D([], [], color=color, linestyle=dash, marker=marker, linewidth=2,
                                                markersize=6, markeredgecolor='white'))
     for ax, danger in zip(axes, RAMP, strict=True):
-        ax.axhline(1, color=REFERENCE, linewidth=1, linestyle=(0, (2, 2)), zorder=1)
+        ax.axhline(0, color=REFERENCE, linewidth=1, linestyle=(0, (2, 2)), zorder=1)
         ax.set_title(NAMES[danger], fontsize=10.5, color=INK, loc='left', pad=8)
         ax.set_xlabel("AI's uplift (1 = the central curves)", fontsize=9, color=SECOND)
         ax.set_xticks(uplifts)
         ax.set_xticklabels(['0', '¼', '½', '1', '2'])
-        ax.set_ylim(0, 5.2)
-        ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f'{v:g}×'))
+        ax.set_ylim(-20, 420)
+        ax.yaxis.set_major_formatter(PERCENT)
         ax.grid(axis='y', color=GRID, linewidth=0.8)
         ax.set_axisbelow(True)
         for side in ('top', 'right'):
@@ -169,7 +178,7 @@ def tipping():
         for side in ('left', 'bottom'):
             ax.spines[side].set_color('#bdbdbd')
         ax.tick_params(colors=SECOND, labelsize=9, length=0)
-    axes[0].annotate('no AI', (2, 1), xytext=(-2, 4), textcoords='offset points', ha='right', fontsize=8,
+    axes[0].annotate('AI at 1×', (2, 0), xytext=(-2, 4), textcoords='offset points', ha='right', fontsize=8,
                      color=SECOND)
     figure.legend(handles, list(PLACEMENTS), loc='upper left', bbox_to_anchor=(0.055, 0.845), ncol=3, frameon=False,
                   fontsize=9.5, labelcolor=INK, handlelength=3)
