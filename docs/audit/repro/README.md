@@ -61,6 +61,7 @@ napkin run docs/audit/repro/pulse.scn --value tank.seen --at 19h
 | `boundary_150.py 147` | 3.3 | 151 stocks: `('sparse', 151)`. The run completes: a, b, c, d = 77.880078, 0.0, 0.0, 22.119922 at 0.25 h. |
 | `component_refusals.py` | 3.3 | Seed 38 of `tests/engine/test_clock_moments.py`: Component stops at 2 h, the reference interpreter completes, and Sparse completes within 8.88e-16 of the reference. `0 200 600` runs the 200 seeds. |
 | `oracle_rises.py` | 3.4 | The reference interpreter on `pulse_three_answers.scn`: `tank.x` = 2.0, 9.95025, 12.45025, 4.35025 L at 1, 5, 10, 19 h, and `tank.seen` = 10.1 L. With `_rises` changed in memory: 1.9, 7.5, 10.0, 1.9 L, and 2.0 L. |
+| `oracle_rises.py core` | 3.4 | The same model without the stock `seen` and its flow: 2 stocks, 3 flows. The reference interpreter gives `tank.x` = 2.0, 10.0, 20.0, 38.0 L: the outflow never starts. With `_rises` changed in memory: 1.9, 7.5, 10.0, 1.9 L. |
 | `resume.py` | 3.5 | washington_dc stops at 155.4375 h. `Run.restored` refuses the checkpoint: 1 of 753 values differs (`fairfax_water.finished`, on Sparse). It takes 10 to 30 s. |
 | `uncaught_refusals.py` | 3.6 | Three programs that the check of a program accepts. `run()` raises `napkin.engine.timeline.plan.Outside` for each one. |
 | `front_ends.py` | 3.9 | `Builder` accepts `8 L + 1 h`: the stock starts at 9.0 L, and the run completes. The compiler of model text refuses: "+ needs one dimension on both sides: L and h". |

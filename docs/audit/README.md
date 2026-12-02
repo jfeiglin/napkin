@@ -257,6 +257,7 @@ see the change. Component sees it. The plan chooses the method, not the modeler.
 | The same pulse where the plan chooses Sparse itself, because the stock has an endpoint capacity that never binds (`repro/pulse_plan_picks_sparse.scn`) | Sparse | 2.0 L | **0.0 L** | [V] |
 | That model with `resolution 0.25 h` (`repro/pulse_resolution.scn`) | Sparse | 2.0 L | **0.0 L** | [V] |
 | A pulse 0.1 h wide in a rate that reads a stock (reviewer e4) | Component / Sparse | 0.177245385 | right to 3e-12 / **0** | [R] |
+| The smallest model: 2 stocks and 3 flows, no setting, no capacity. A demand `max(0, …)` that is positive for 6 h, on a stock with two inflows (reviewer x2, table C) | Sparse | 5 L at 6 h, 16 L at 24 h | **3 L and 12 L** | [R] |
 
 In each row `record.failure` is `None`. In the pulse model the record itself holds `x = 10.975 L` at
 9.5 h, above the mark, while the flow that the condition switches stays at zero. In the third row
@@ -352,6 +353,10 @@ with a constant inflow of 2 L/h and an outflow that rises from zero. The exact a
 | Reference interpreter | 9.95 | 10.1 | none, no `NotCovered` |
 
 Three implementations give three answers, and two of them are wrong without a failure.
+
+The stock `seen` is not needed for the defect. [V] With `clock`, `x` and their three flows only
+(`repro/oracle_rises.py core`), the outflow never starts. The interpreter then gives x = 2t: 38.0 L
+at 19 h in place of 1.9 L.
 
 **Cause.** [V] `tests/reference/network.py:942-953`, `_rises`, tests `(f.src, 'lo') not in
 comp.faces`. It reads the bounds that the stocks touch at the moment. It must read the bounds that
