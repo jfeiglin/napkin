@@ -355,9 +355,9 @@ Three implementations give three answers, and two of them are wrong without a fa
 
 **Cause.** [V] `tests/reference/network.py:942-953`, `_rises`, tests `(f.src, 'lo') not in
 comp.faces`. It reads the bounds that the stocks touch at the moment. It must read the bounds that
-still hold after the release, `comp.faces - comp.released`, which the same function uses some lines
-below. A stock that sits on its bound and leaves it at that moment still "starves" an outflow whose
-request is zero now and rises. With that one change, made in memory only
+still hold after the release, `comp.faces - comp.released`, which its caller `_carried` reads some
+lines below (`:1011`). A stock that sits on its bound and leaves it at that moment still "starves"
+an outflow whose request is zero now and rises. With that one change, made in memory only
 (`repro/oracle_rises.py`), the interpreter gives x = 1.9, 7.5, 10.0, 1.9 at 1, 5, 10, 19 h and
 `seen` = 2.0.
 
