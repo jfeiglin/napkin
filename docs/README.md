@@ -60,6 +60,7 @@ compiler, [CONTRIBUTING.md](../CONTRIBUTING.md) and the design.
 | [known-issues.md](known-issues.md) | Find the known issues, what to do about each, and the possible future features. |
 | [scoping/README.md](scoping/README.md) | Learn how a page plans a future feature before the work starts. |
 | [scoping/solver-speed.md](scoping/solver-speed.md) | Read the plan for the speed of declared solvers, and its measurements. |
+| [audit/README.md](audit/README.md) | Read the audit of the engine of December 2026: the defects that it found, the causes of the known issues, the dead code, and the plan to improve the engine. |
 
 ## The catalogue
 

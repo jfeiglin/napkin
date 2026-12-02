@@ -1,0 +1,24 @@
+# Section 4.4 of the audit. order_one_tank.scn with a second full tank behind the first, and the
+# same 1 L/h through both. The engine gives f1 = 1 L/h and f2 = 0 L/h, with no failure.
+scenario "Two flows share an outflow capacity; two full tanks"
+    horizon 1 h
+
+src:
+    s: L = 100 L in [0 L,]
+        outflow.capacity = 1 L/h
+    flow f1: this.s -> SINK
+        request = 1 L/h
+    flow f2: this.s -> tanks.y
+        request = 1 L/h
+
+tanks:
+    y: L = 10 L in [0 L, 10 L]
+    z: L = 10 L in [0 L, 10 L]
+    flow k: SOURCE -> this.y
+        request = 5 L/h
+    flow g: this.y -> this.z
+        request = 1 L/h
+        capacity = 1 L/h
+    flow h: this.z -> SINK
+        request = 1 L/h
+        capacity = 1 L/h
