@@ -291,8 +291,12 @@ of `program/build.py`, the same builder that tests use
    `program/check.py`, `check(program)`.
 5. `model/solvers.py`, `problems(program)`, checks what each solver says about what it determines.
 
-A refusal of step 4 or 5 becomes a `Problem` at the line of the declared part that it names. So a
-model text and a program that a test builds have one set of rules.
+A refusal of step 4 or 5 becomes a `Problem` at the line of the declared part that it names.
+
+A program that a test builds passes step 4 only. The checker of step 4 does not infer the units and
+the types of expressions, and it does not detect cycles. Only the analysis of the model text does
+these checks. So the builder accepts programs that the compiler refuses, for example
+`q(8, 'L') + q(1, 'h')`, and a run of such a program can complete ([known issues](known-issues.md)).
 
 ## The program
 
@@ -381,8 +385,9 @@ except ProgramError as error:
 ```
 
 `check.py` is the only place that states what an engine can rely on. The front end refuses most
-problems earlier, with its own message at the line. The checker refuses the same problems in a
-program that the builder makes. Its codes are in the module docstring of `program/check.py`. They
+problems earlier, with its own message at the line. The checker refuses these problems in a program
+that the builder makes, except the units and the types of expressions and the cycles: only the front
+end checks these. The codes of the checker are in the module docstring of `program/check.py`. They
 include `unknown_name`, `unknown_unit`, `duplicate_name`, `range`, `kind`, `link_unset`, `no_value`,
 `two_writers`, `readonly_write`, `fixed_write`, `result_write`, `assign_value`, `flow_end` and
 `parameter_end`. They also include `route_end`, `flow_units`, `move_end`, `formula_draws`,

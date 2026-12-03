@@ -206,6 +206,13 @@ The table of the campaign, its raw samples, schedules and calibrations are in
 `final-speed-raw.zip` (SHA-256
 `e32c9df76d73c497db0f5f051bd2ff1791e9135db0347967ffa384064d5009cc`).
 
+**At commit `3cefe5f`, Component is slower on the tanks.** In the table above, a run of the Component
+tanks takes about 0.55 s, and a run of the Sparse tanks 1.97 s. The audit of December 2026 timed the
+same script at `3cefe5f`, on a loaded machine of four cores: 1.83 to 2.09 s on Component, and 1.09 to
+1.32 s on Sparse. So Component took 1.4 to 1.7 times the time of Sparse. 76% of its time was in
+`record.fitted`, which evaluates the rates again at the points of the fit. Sparse uses the samples of
+its own steps (review e4 of [the audit](../audit/README.md)).
+
 ## A stock at its bound
 
 An experiment made a trigger wait for the solver to report that a stock reached its bound.
@@ -351,6 +358,13 @@ Before is `8c4cebd`; after is `21fa815`.
   flows with legs.
 - **What remains,** in a run with the logger: about 12 s in formulas, 9 s in building sets again
   (87 sets in the run), 3 s in local sharing, and the rest in Radau's algebra, triggers and books.
+- **At commit `3cefe5f`, the general solver runs again.** The table holds for its sampled run at
+  `21fa815` only. In the half-year run of the prototype at `3cefe5f`, the general path
+  (`Instant._general`) ran 1,299 times with 6,275 programs of HiGHS: 4.97 s of 7.48 s. In the median
+  run of the prototype over five years, 17,211 calls of `selection.select` took 92 s of 139 s. Each
+  call solves a part in which two legs of one flow are in two groups, which the closed form does not
+  hold. The audit did not find why the count changed after `21fa815` (reviews e1 and e3 of
+  [the audit](../audit/README.md)).
 
 **The verification.** `python -m tools.verify` compared the `all` set (258 cases) with the capture
 of `8c4cebd`.

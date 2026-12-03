@@ -259,18 +259,19 @@ solver or another platform. The trace says where this can happen.
 
 ## Numerical settings
 
-The configuration of a run holds its numerical settings. A model sets only the longest step, with
+The configuration of a run holds its numerical settings. A model sets only the step cap, with
 `resolution` on its scenario line.
 
 | Setting | Default | What it sets |
 | --- | ---: | --- |
 | `rtol` | 1e-9 | Sets the relative tolerance for integration. It also affects the comparison factor. |
 | `atol_factor` | 1e-10 | Sets the absolute tolerance for a stock as a fraction of its scale. It also affects the comparison factor. |
-| `max_step` | 1 h | The longest step of integration. `resolution` sets it for the default run. |
+| `max_step` | 1 h | The step cap. `resolution` sets it for the default run. Its meaning depends on the method ([methods.md](../engine/methods.md#integration-tolerances)): on Component, the interval at which the engine reads the roots and the rates inside a long step; on MovingDeclared, the longest step of the solver. Sparse does not read it. |
 | `max_evaluations` | 2,000,000 | The most evaluations of the rates in one run |
 | `crossing` | 1e-8 h | The tolerance in time of a crossing, and the least time between two moments that the engine tells apart |
 
-The engine chooses its own steps. A run that needs finer steps sets `max_step`.
+The engine chooses its own steps. A run that needs finer steps on Component or MovingDeclared sets
+`max_step`.
 
 ## Reproducibility
 

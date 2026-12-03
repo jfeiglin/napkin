@@ -91,7 +91,7 @@ scenario "Piano tuners"
 | `horizon D` | The end of the default run, a time such as `30 days`. A package needs it. |
 | `scope "…"` | Whom or what the values cover |
 | `library "PATH"` | The folder of a shared library of units and evidence (its `vocabulary.json`), from the folder of the main file |
-| `resolution D` | The longest step of the integration (`max_step`) in the default run |
+| `resolution D` | The step cap of the integration (`max_step`) in the default run. Its meaning depends on the method ([numerics.md](numerics.md#numerical-settings)). |
 
 A variant writes its own scenario line. Each line that it writes replaces the line of the main
 file. A variant cannot name a library: it reads the library of its package. The title of a variant
