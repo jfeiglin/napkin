@@ -7,6 +7,7 @@ import hashlib
 import json
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -68,13 +69,14 @@ def test_the_record_of_a_run_obeys_each_rule(ran):
             (Piece(0.0, 4.0, -10.0),),
             ('bounds crew.work at 2 h', 'conservation crew.work at 0 h'),
         ),
-        # 5 L/h through a flow whose capacity is 3 L/h, which the stock does not receive.
-        ('crew.fill.actual_rate', (Piece(0.0, 5.0),), ('capacities crew.fill.actual_rate at 0 h',)),
+        # 5 L/h through a flow whose capacity is 3 L/h, which the stock does not receive: the rule reads
+        # the middle of the piece.
+        ('crew.fill.actual_rate', (Piece(0.0, 5.0),), ('capacities crew.fill.actual_rate at 1 h',)),
         # A fraction of 1.5 serves each leg more than its request.
         (
             'crew.restore.served_fraction',
             (Piece(0.0, 1.5),),
-            ('requests crew.restore.served_fraction at 0 h', 'requests crew.restore.job.actual_rate at 0 h'),
+            ('requests crew.restore.served_fraction at 1 h',),
         ),
     ],
 )
@@ -90,6 +92,24 @@ def test_a_violation_within_the_band_of_the_run_is_none(ran):
     model, record = ran
     within = broken(model, record, 'crew.work', Piece(0.0, 4.0, -8.0), Piece(0.5, -1e-12))
     assert verify.invariants(model, within, model.configuration.numerics) == []
+
+
+def test_a_rate_that_steps_inside_a_piece_of_its_stock_is_checked_with_its_fit(ran):
+    """One line from 10 L to 12 L over the 2 h holds the flows: 4 L in and 2 L out. The outflow stops at
+    0.5 h, inside the piece, where the quadrature of the rates is not exact; the fit of each rate cuts
+    there."""
+    model, record = ran
+    line = broken(model, record, 'crew.hours', Piece(0.0, 10.0, 1.0), Piece(2.0, 12.0))
+    assert verify.invariants(model, line, model.configuration.numerics) == []
+
+
+def test_a_rule_reads_the_middle_of_each_piece_away_from_its_moments():
+    """A piece starts at a moment: the rules read no piece shorter than twice the crossing tolerance."""
+    history = SimpleNamespace(
+        pieces=(Piece(0.0, 1.0), Piece(1.0, 2.0), Piece(1.0 + 1e-9, 3.0), Piece(3.0, 4.0))
+    )
+    reader = SimpleNamespace(history=lambda key: history)
+    assert verify._times(reader, ['value'], 4.0, 1e-8) == [0.5, 0.5 * (1.0 + 1e-9 + 3.0), 3.5]
 
 
 def test_a_rule_keeps_the_first_violation_of_each_value_for_a_few_values():

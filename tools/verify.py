@@ -61,20 +61,28 @@ of its declared unit.
   run sets it from their values when its value starts, and the record does not keep these apart.
 - **conservation**: over each piece [a, b] of the history of a stock, the change of its level is the
   amount of its inflow minus the amount of its outflow (the integrals of the actual rates of its two
-  endpoints, exact over each piece that the reader gives them), within
+  endpoints), within
   `factor * max(scale, |level(a)|, |level(b)|, |in| + |out|) + atol * (scale_in + scale_out) * (b - a)`:
   the band of the run for the levels and the amounts, plus the tolerance to which a record fits a rate
-  (`atol` times the scale of the rate) over the piece. The rule does not read a stock when the record
-  does not list each endpoint that the stock has (a selected record).
+  (`atol` times the scale of the rate) over the piece. The amounts are first the Gauss-Legendre sums
+  of the rates that the reader gives (`_quadrature`). These sums are exact for a rate that is a sum of
+  rates of the record when no piece of these starts in [a, b]. If the change is more than half the
+  tolerance from them, the rule integrates the fit of each rate (`Reader.history`), exactly over each
+  piece of the fit. The fit cuts at each piece of what the rate reads. Only this second check gives a
+  violation. The rule does not read a stock when the record does not list each endpoint that the
+  stock has (a selected record).
 - **capacities**: the actual rate of a flow, of a leg or of an endpoint (the size of the signed rate of
-  a route) is not more than its capacity, at the start and the middle of each piece of the rate and of
-  a held capacity, within `factor * max(|rate|, |capacity|, floor_rate, floor_capacity)`. A floor is
-  the comparison scale of a value at that time (`Reader.comparison_floor`, change 29): its declared
-  scale or one unit, or for a formula the largest contribution of the values that it reads.
-- **requests**: the served fraction of a flow with legs is in [0, 1] within `factor * max(1, |f|)`,
-  and the actual rate of each of its legs is not more than its request, within the band of the
-  capacities. The request of a directed flow, of a route and of an endpoint is soft: the actual rate
-  can be more (the objective of a solver, an endpoint that pulls), so no rule reads it.
+  a route) is not more than its capacity, at the middle of each piece of the rate and of a held
+  capacity, within `factor * max(|rate|, |capacity|, floor_rate, floor_capacity)`. A floor is the
+  comparison scale of a value at that time (`Reader.comparison_floor`, change 29): its declared scale
+  or one unit, or for a formula the largest contribution of the values that it reads. The rule does
+  not read a piece that is shorter than twice the crossing tolerance of the run (`Numerics.crossing`):
+  it reads no time near a moment at which the rate or a held capacity changes (`_times`).
+- **requests**: the served fraction of a flow with legs is in [0, 1] within `factor * max(1, |f|)`, at
+  the same times. The actual rate of a leg is its served fraction times its request (a formula), so no
+  rule reads it against its request. The request of a directed flow, of a route and of an endpoint is
+  soft: the actual rate can be more (the objective of a solver, an endpoint that pulls), so no rule
+  reads it.
 
 A violation is `RULE PATH at T h: what`, the first one of each value, for at most `KEPT` values of a
 rule; one of a resumed record starts with `resumed`; `unreadable: ...` says that the rules cannot read
@@ -485,6 +493,9 @@ def baseline(commit, out, chosen, jobs):
 RULES = ('bounds', 'conservation', 'capacities', 'requests')
 KEPT = 8  # the values of one rule whose first violation a capture keeps
 SIDES = ('outflow', 'inflow')
+# Gauss-Legendre points and weights on [-1, 1] (`_quadrature`): five points integrate a polynomial of
+# degree 9 exactly, and a piece of a record has degree 8 or less.
+GAUSS = tuple(zip(*(column.tolist() for column in np.polynomial.legendre.leggauss(5))))
 
 
 def _invariants(model, record, numerics):
@@ -509,7 +520,7 @@ def invariants(model, record, numerics):
     found = {
         'bounds': _bounds(stocks, reader, factor, scales, end),
         'conservation': _conservation(stocks, reader, factor, float(numerics.atol_factor), scales, end),
-        **_limits(model.program, reader, factor, end),
+        **_limits(model.program, reader, factor, float(numerics.crossing), end),
     }
     return [line for rule in RULES for line in _kept(rule, found[rule])]
 
@@ -651,9 +662,23 @@ def _integral(pieces, starts, a, b):
     return total
 
 
-def _endpoints(key, reader, scales):
-    """{side: (pieces, their times, scale)} of the actual rate of each endpoint of a stock that a flow
-    meets (`SIDES`), as the reader gives them; None when the record does not list one of them."""
+def _quadrature(reader, rate, a, b):
+    """The integral of a rate from a to b from the values that the reader gives at the points of
+    `GAUSS`: exact when the rate is a polynomial of degree 9 or less on [a, b], as a sum of rates of
+    the record is when no piece of these starts between a and b. None when one of the values is no
+    number."""
+    half, total = 0.5 * (b - a), 0.0
+    for point, weight in GAUSS:
+        value = _real(reader.value(rate, a + (point + 1.0) * half))
+        if value is None:
+            return None
+        total += weight * value
+    return half * total
+
+
+def _endpoints(key, reader, listed, scales):
+    """{side: (key, scale)} of the actual rate of each endpoint of a stock that a flow meets (`SIDES`);
+    None when the record does not list one of them (`listed`, `Reader.keys`)."""
     from napkin.program.record import Key
 
     found = {}
@@ -663,35 +688,54 @@ def _endpoints(key, reader, scales):
             reader.checked(rate)
         except KeyError:
             continue  # no flow meets the stock on this side
-        try:
-            pieces = reader.history(rate).pieces
-        except KeyError:
+        if rate not in listed:
             return None
-        found[side] = (pieces, [float(piece.t) for piece in pieces], _scale(reader, rate, scales))
+        found[side] = (rate, _scale(reader, rate, scales))
     return found
+
+
+def _balance(start, stop, amounts, factor, scale, fitted):
+    """What the flows of a stock bring over a piece (its net amount from the amounts of its sides),
+    how far that is from the change of its level, and the tolerance (see the module)."""
+    net = amounts.get('inflow', 0.0) - amounts.get('outflow', 0.0)
+    gross = sum(abs(amount) for amount in amounts.values())
+    return net, abs(stop - start - net), factor * max(scale, abs(start), abs(stop), gross) + fitted
 
 
 def _conservation(stocks, reader, factor, atol, scales, end):
     """(key, time, what) where the change of a stock over a piece of its history is not what its flows
-    bring, beyond the tolerance (see the module)."""
+    bring, beyond the tolerance (see the module): first with the amounts of `_quadrature`, and for a
+    piece that they leave more than half the tolerance from its change, with the integrals of the rates
+    that the reader fits (`Reader.history`), exact over each piece of the fit."""
+    listed = set(reader.keys())
     found = []
     for history, _ in stocks:
-        sides = _endpoints(history.key, reader, scales)
+        sides = _endpoints(history.key, reader, listed, scales)
         if not sides:
             continue
         scale = _scale(reader, history.key, scales)
-        fitted = atol * sum(size for *_, size in sides.values())
+        fitted = atol * sum(size for _, size in sides.values())
+        exact = {}  # side -> the pieces of the fit of its rate and their times, made when a piece needs them
         for piece, a, b in _spans(history, end):
             if b <= a:
                 continue
             start, stop = _real(piece.at(a)), _real(piece.at(b))
-            amounts = {side: _integral(pieces, starts, a, b) for side, (pieces, starts, _) in sides.items()}
-            if start is None or stop is None or None in amounts.values():
+            if start is None or stop is None:
                 continue
-            net = amounts.get('inflow', 0.0) - amounts.get('outflow', 0.0)
-            gross = sum(abs(amount) for amount in amounts.values())
-            tolerance = factor * max(scale, abs(start), abs(stop), gross) + fitted * (b - a)
-            if abs(stop - start - net) > tolerance:
+            amounts = {side: _quadrature(reader, rate, a, b) for side, (rate, _) in sides.items()}
+            if None not in amounts.values():
+                _, gap, tolerance = _balance(start, stop, amounts, factor, scale, fitted * (b - a))
+                if gap <= 0.5 * tolerance:
+                    continue
+            for side, (rate, _) in sides.items():
+                if side not in exact:
+                    pieces = reader.history(rate).pieces
+                    exact[side] = (pieces, [float(each.t) for each in pieces])
+            amounts = {side: _integral(pieces, starts, a, b) for side, (pieces, starts) in exact.items()}
+            if None in amounts.values():
+                continue
+            net, gap, tolerance = _balance(start, stop, amounts, factor, scale, fitted * (b - a))
+            if gap > tolerance:
                 found.append(
                     (
                         history.key,
@@ -703,26 +747,26 @@ def _conservation(stocks, reader, factor, atol, scales, end):
     return found
 
 
-def _times(reader, keys, end):
-    """The times at which a rule reads a value: the start and the middle of each piece of the histories
-    of the keys (as the reader gives them; none of a value that the record keeps no history of), and
-    the end of the record."""
-    times = {end}
+def _times(reader, keys, end, crossing):
+    """The times at which a rule reads a value: the middle of each piece of the histories of the keys
+    (as the reader gives them; none of a value that the record keeps no history of) that is longer
+    than twice the crossing tolerance. A piece starts at a moment. Near a moment, a formula can have a
+    value that the run gives it neither before nor after the moment: the run decides a comparison of
+    a stock at a bound by where the stock goes, and the reader by its level (water_controls_wipe,
+    washington_dc, at 36.09 h)."""
+    times = set()
     for key in keys:
         try:
             history = reader.history(key)
         except KeyError:
             continue
-        for _, a, b in _spans(history, end):
-            times.add(a)
-            if b > a:
-                times.add(0.5 * (a + b))
-    return sorted(t for t in times if t <= end)
+        times.update(0.5 * (a + b) for _, a, b in _spans(history, end) if b - a > 2.0 * crossing)
+    return sorted(times)
 
 
-def _limits(program, reader, factor, end):
+def _limits(program, reader, factor, crossing, end):
     """{'capacities': ..., 'requests': ...}: (key, time, what) where an actual rate is more than its
-    capacity or the request of a leg by more than the band, or a served fraction is out of [0, 1]."""
+    capacity by more than the band, or a served fraction is out of [0, 1]."""
     from napkin.engine.timeline.record import declaration
     from napkin.program import parts
     from napkin.program.record import Key
@@ -733,24 +777,24 @@ def _limits(program, reader, factor, end):
     for key in listed:
         last = key.steps[-1] if key.steps and key.store is None else None
         if last == 'served_fraction':
-            for t in _times(reader, [key], end):
+            for t in _times(reader, [key], end, crossing):
                 fraction = _real(reader.value(key, t))
                 band = factor * max(1.0, abs(fraction or 0.0))
                 if fraction is not None and not -band <= fraction <= 1.0 + band:
                     found['requests'].append((key, t, f'{fraction!r} is out of [0, 1]'))
             continue
-        if last not in ('capacity', 'request'):
+        if last != 'capacity':
             continue
         declared = declaration(program, key)
         leg = declared.what == 'leg' and declared.part.kind != parts.REVERSIBLE  # of a flow with legs
-        if not (leg or (last == 'capacity' and declared.what in ('flow', 'endpoint'))):
+        if not (leg or declared.what in ('flow', 'endpoint')):
             continue
         rate = Key(key.owner, (*key.steps[:-1], 'actual_rate'))
         if rate not in names:
             continue
         signed = declared.what == 'flow' and declared.part.kind == parts.REVERSIBLE
         held = [] if reader.evaluates(str(key)) else [key]
-        for t in _times(reader, [rate, *held], end):
+        for t in _times(reader, [rate, *held], end, crossing):
             actual, limit = _real(reader.value(rate, t)), _real(reader.value(key, t))
             if actual is None or limit is None:
                 continue
@@ -760,8 +804,9 @@ def _limits(program, reader, factor, end):
             floors = [reader.comparison_floor(each, t) for each in (rate, key)]
             band = factor * max(abs(actual), abs(limit), *(floor for floor in floors if floor is not None))
             if excess > band:
-                rule = 'capacities' if last == 'capacity' else 'requests'
-                found[rule].append((rate, t, f'{actual!r} is more than its {last} {limit!r} by {excess:.3g}'))
+                found['capacities'].append(
+                    (rate, t, f'{actual!r} is more than its capacity {limit!r} by {excess:.3g}')
+                )
     return found
 
 
