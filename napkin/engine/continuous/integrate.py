@@ -1751,11 +1751,6 @@ def numerical_segment(system, run, field, context, roots, end, repayment_surface
         run.contact_clocks,
     )
     run.right_faces.update(departing_ledgers(s, run, field, at_switch, field.environment(time, y)))
-    # Every numerical field observes declared physical resolution. An evolving
-    # clock state can create the same forcing as literal time. The exact affine
-    # and compartment kernels supply structurally proved fast paths.
-    context.settings['resolution_policy'] = 'physical_resolution_cap'
-    context.settings['actual_max_step_h'] = s.max_step
 
     def integrate(until=end):
         # Physical resolution complements adaptive error control.
@@ -1780,7 +1775,6 @@ def numerical_segment(system, run, field, context, roots, end, repayment_surface
             rtol=s.cfg.rtol,
             atol=getattr(s, 'integration_atol', s.atol),
             jac_sparsity=field.jacobian_pattern(),
-            max_step=s.solver_step,
         )
 
     try:
@@ -1817,14 +1811,6 @@ def numerical_segment(system, run, field, context, roots, end, repayment_surface
                 raise stopped
         raise SimulationError(f'Integrator failed: {solution.message}', kind='integration_failed')
     reached = float(solution.t[-1])
-    context.settings['integration_segments'].append(
-        {
-            'start_h': start,
-            'end_h': reached,
-            'max_step_h': s.max_step,
-            'resolution_policy': 'physical_resolution_cap',
-        }
-    )
     armed = roots + switches
     solution.contacts = [(at, armed[k]) for at, k in solution.root_candidates]
     located = {}

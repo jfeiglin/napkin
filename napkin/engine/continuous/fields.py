@@ -29,7 +29,7 @@ class Field:
     def __init__(self, system, run, context):
         self.system = system
         self.run = run
-        self.context = context  # the formulas, the diagnostics and the settings (`system.Context`)
+        self.context = context  # the formulas and the diagnostics (`system.Context`)
         self.leg_rates = None
         self.guard_for = None
         self.paired_requests = None

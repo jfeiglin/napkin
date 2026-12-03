@@ -71,7 +71,7 @@ from ...expressions import evaluate
 from ...program.checkpoint import CheckpointError
 from ...program.config import ConfigurationError
 from ...program.record import Entry, Manifest, Record, Unavailable
-from ..continuous.system import run_settings, step_cap
+from ..continuous.system import step_cap
 from ..continuous.walk import walked
 from ..failures import Outside, SimulationError, kind_of
 from .chance import Chance
@@ -155,7 +155,6 @@ class Run:
     def __init__(self, plan, breakpoints=()):
         self.plan = plan
         self.cap = step_cap(plan.numerics)
-        self.settings = run_settings(plan.numerics, self.cap)
         self.recorder = Recorder(plan, {}, {})
         self.recorder.run = self
         self.now = 0.0  # also carries the time of a numerical trial for diagnostics

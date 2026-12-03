@@ -60,7 +60,7 @@ from ..continuous.fields import Field
 from ..continuous.integrate import flow_switches, starting_sides, switching_surfaces
 from ..continuous.kernels import Affine, MatrixExponential
 from ..continuous.segment import advance
-from ..continuous.system import Context, solver_step
+from ..continuous.system import Context
 from ..continuous.system import Run as State
 from ..continuous.transfers import (
     MovingAmounts,
@@ -102,7 +102,6 @@ class Network:
         self.monotone = np.array([kinds[name] == 'cumulative' for name in names], dtype=bool)
         self.flows = dict(flows)
         self.flow_ids = tuple(self.flows)
-        self.flow_index = {key: j for j, key in enumerate(self.flow_ids)}
         self.computed = dict(computed)
         self.evolving = set(evolving)
         self.flow_matrix = np.zeros((len(names), len(self.flows)))
@@ -134,13 +133,13 @@ class Network:
         # The names that each expression reads are found once.
         self._expanded, self._reads = {}, {}
 
-    def of(self, numerics, units, horizon, cap, solver_step, atol, slack, values):
-        """The system of one run: its numerical settings, its step cap and the longest step of its
-        solver, the absolute tolerance and the lower slack of each store, and the values of the
-        inputs that it reads, which its generated programs hold as literals."""
+    def of(self, numerics, units, cap, atol, slack, values):
+        """The system of one run: its numerical settings, its step cap, the absolute tolerance and
+        the lower slack of each store, and the values of the inputs that it reads, which its
+        generated programs hold as literals."""
         own = copy.copy(self)
-        own.cfg, own.units, own.horizon = numerics, units, horizon
-        own.max_step, own.solver_step = cap, solver_step
+        own.cfg, own.units = numerics, units
+        own.max_step = cap
         own.atol, own.ledger_slack = np.array(atol, dtype=float), np.array(slack, dtype=float)
         own.values = {name: values[name] for name in self.parameters}
         hidden = set(self.state_ids) | self.store_names | set(self.computed) | {'t'}
@@ -430,9 +429,7 @@ class ComponentWay(MovingTransfers, Way):
             a + (numerics.rtol * run.own_scale(name) if kinds[name] == 'cumulative' else 0.0)
             for a, name in zip(atol, stores)
         ]
-        system = network.of(
-            numerics, plan.units, plan.horizon, run.cap, solver_step(numerics), atol, slack, known
-        )
+        system = network.of(numerics, plan.units, run.cap, atol, slack, known)
         system.faces = StockFaces.of(run, stores, system.lower, system.upper)
         system.integration_atol = np.array([numerics.atol_factor * run.sizes[name] for name in stores])
         context = Context(
@@ -441,7 +438,6 @@ class ComponentWay(MovingTransfers, Way):
             [(name, computed[name]['expr']) for name in connected.formulas],
             plan.units,
             system.bounds,
-            run.settings,
             missing,
         )
         if captured is None:

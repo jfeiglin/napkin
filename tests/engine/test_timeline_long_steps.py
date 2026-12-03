@@ -16,6 +16,7 @@ Each test also states the property that makes it a test of the long steps: the s
 steps than the run has caps, or one of its steps holds the times that the test is about.
 """
 
+import functools
 import importlib
 import math
 from itertools import pairwise
@@ -28,7 +29,7 @@ from napkin.engine.continuous.kernels import MatrixExponential
 from napkin.engine.timeline import Plan, Run
 from napkin.program import build
 from napkin.program.build import SOURCE, Builder, flow, formula, fsum, ifelse, input_, q, t, this, value
-from napkin.program.config import Configuration, Request
+from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
 
 UNITS = {'h': {'time': 1}, 'day': ({'time': 1}, 24)}
@@ -134,8 +135,9 @@ def test_a_short_pulse_of_a_rate_in_a_long_quiet_time_is_not_jumped_over(monkeyp
     assert found == pytest.approx(areas, rel=1e-6)
     assert at(record, program, 'total', 42 * DAY) == pytest.approx([sum(areas)], rel=1e-7)
     long = solver_steps(program, 42 * DAY)
-    running = importlib.import_module('napkin.engine.timeline.component')
-    monkeypatch.setattr(running, 'solver_step', lambda numerics: numerics.max_step)
+    # The same solver, with the step cap of the run as its longest step.
+    integrate = importlib.import_module('napkin.engine.continuous.integrate')
+    monkeypatch.setattr(integrate, 'radau', functools.partial(integrate.radau, max_step=Numerics().max_step))
     limited = solver_steps(program, 42 * DAY)
     assert max(b - a for a, b in limited) <= 1.0 + 1e-12 < max(b - a for a, b in long)
     assert 0 < len(long) < len(limited) / 2

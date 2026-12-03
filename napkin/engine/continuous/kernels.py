@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any
 
 import numpy as np
 
@@ -59,14 +58,6 @@ def expm(matrix):
     for _ in range(squarings):
         found = found @ found
     return found
-
-
-@dataclass
-class Segment:
-    start: float
-    end: float
-    solution: Any
-    store: dict  # the discrete store throughout the segment
 
 
 # The closed-form solutions of a segment, as values rather than closures so a record of them pickles.
