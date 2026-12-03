@@ -2220,7 +2220,7 @@ class Reader:
         sampler, value = self._sampler, self.plan.values[name]
         owner = self.plan.occurrence_of(name)
         start, end = (self.starts[owner] if owner is not None else 0.0), float(self.record.end)
-        cuts = {start, end, *(float(t) for t in self.record.manifest.check_times or () if start < t < end)}
+        cuts = {start, end, *(float(t) for t in self.record.manifest.check_times if start < t < end)}
         for other in needed(self.plan, [name], self.definitions):
             if other == name or other not in self.plan.values or self.evaluates(other):
                 continue

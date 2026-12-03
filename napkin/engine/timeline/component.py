@@ -198,7 +198,7 @@ class Network:
             if kept is None:
                 path.add(name)
                 try:
-                    kept, hit = yield self._expand(self.computed[name]['expr'], path)
+                    kept, hit = yield self._expand(self.computed[name], path)
                 finally:
                     path.discard(name)
                 cyclic |= hit
@@ -315,7 +315,7 @@ class Component:
         """{a switching surface: the flows whose rates read it, through formulas}."""
         s = self.system
         if 'deciding' not in s.analysis:
-            formulas = {name: found['expr'] for name, found in s.computed.items()}
+            formulas = dict(s.computed)
             moving = s.evolving | {'t'}
             s.analysis['deciding'] = flow_switches(
                 ((name, [flow.rate]) for name, flow in s.flows.items()),
@@ -394,7 +394,7 @@ class ComponentWay(MovingTransfers, Way):
                     raise SimulationError(str(problem), kind='evaluation') from None
             else:
                 node = plan.values[name].node
-            computed[name] = {'expr': node}
+            computed[name] = node
         leaves = set()
         for flow in flows.values():
             leaves |= plan.field_inputs(plan.expansion(flow.rate)).leaves
@@ -434,7 +434,7 @@ class ComponentWay(MovingTransfers, Way):
         context = Context(
             stores,
             {name: known[name] for name in parameters},
-            [(name, computed[name]['expr']) for name in connected.formulas],
+            [(name, computed[name]) for name in connected.formulas],
             plan.units,
             system.bounds,
             missing,

@@ -370,7 +370,7 @@ class Breaks:
                 f'({_difference(found, checkpoint.state)})'
             )
         stop = checkpoint.stop
-        self.stops = list(checkpoint.stops or (stop,))
+        self.stops = list(checkpoint.stops)
         self.edits = list(checkpoint.edits)
         for k, edit in enumerate(self.edits):
             if edit.hit == stop.hit and stop.at == stop.next and k not in self.done:

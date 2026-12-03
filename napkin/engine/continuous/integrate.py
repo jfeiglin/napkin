@@ -719,7 +719,7 @@ def switching_surfaces(system):
     s = system
     if 'switching' not in s.analysis:
         sources = [f.rate for f in s.flows.values()]
-        formulas = {name: found['expr'] for name, found in s.computed.items()}
+        formulas = dict(s.computed)
         moving = s.evolving | {'t'}
         surfaces = surfaces_of(sources, formulas, lambda node: s.expanded_names(node) & moving)
         s.analysis['switching'] = surfaces

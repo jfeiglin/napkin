@@ -245,7 +245,7 @@ class Classifier:
                 if name in index:
                     return lower[index[name]] >= 0
                 if name in computed and name not in visiting:
-                    return (yield nonnegative(computed[name]['expr'], visiting | {name}))
+                    return (yield nonnegative(computed[name], visiting | {name}))
             if isinstance(n, nodes.Binary):
                 if n.op in ('add', 'mul'):
                     return (yield nonnegative(n.left, visiting)) and (yield nonnegative(n.right, visiting))
@@ -274,7 +274,7 @@ class Classifier:
         def formula(name, facts):
             proving.add(name)
             try:
-                return (yield self._zero_of(computed[name]['expr'], facts))
+                return (yield self._zero_of(computed[name], facts))
             finally:
                 proving.discard(name)
 
@@ -347,7 +347,7 @@ class Classifier:
             if name in s.computed and name not in seen:
                 seen.add(name)
                 try:
-                    moves = yield self._moves(s.computed[name]['expr'], seen)
+                    moves = yield self._moves(s.computed[name], seen)
                 finally:
                     seen.discard(name)
                 if moves:
@@ -390,8 +390,8 @@ def repayment_shapes(system):
     if 'repayment' in s.analysis:
         return s.analysis['repayment']
     shapes = []
-    for signal in s.computed.values():
-        for node in nodes.breadth_first(signal['expr']):
+    for formula in s.computed.values():
+        for node in nodes.breadth_first(formula):
             if not (isinstance(node, nodes.Call) and node.function == 'min' and len(node.args) == 2):
                 continue
             left, right = node.args
@@ -441,7 +441,7 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
     repayment_surfaces = []
     proven_zero, dynamic_dependencies = classifier.proven_zero, classifier.dynamic_dependencies
     env = field.environment(start, state)
-    aliases = {name: signal['expr'] for name, signal in s.computed.items()}
+    aliases = dict(s.computed)
     static_names = set(env) - dynamic_dependencies - set(aliases)
     repayment_certificates = {}
     coverage = {}

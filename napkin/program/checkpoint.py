@@ -178,9 +178,9 @@ class Checkpoint:
     stop: Stop
     state: State
     record: record.Record
-    edits: tuple[Edit, ...] = ()
-    saved: tuple = ()
-    stops: tuple[Stop, ...] = ()  # older checkpoints identify only their current stop
+    edits: tuple[Edit, ...]
+    saved: tuple
+    stops: tuple[Stop, ...]
 
     def edit(self, target, value):
         """This checkpoint with one more edit at its stop: `target` a record key, and `value` in its

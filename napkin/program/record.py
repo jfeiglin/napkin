@@ -65,8 +65,7 @@ manifest of what it holds (R-A4a-07, R-A4a-08).
   strictly before that time fit. The record ends before all rounds at that time. Its failure
   entry names the budget. A read at or after that time gives `Unavailable`. Only requested
   values use the budget. At a breakpoint the run checks the complete prefix before it gives
-  a checkpoint. Older records that do not include check times use the first excess opening
-  as their cutoff, unless the caller supplies the check times.
+  a checkpoint.
 """
 
 from __future__ import annotations
@@ -265,8 +264,8 @@ class Manifest:
     comparison_scales: tuple[tuple[str, float], ...] = ()
     # First committed installation at which each mixed time-dependent rate was outside the pulse guard.
     unchecked_time_rates: tuple[tuple[str, Number], ...] = ()
-    # Distinct quota check times, in increasing order. Older records have no check clock.
-    check_times: tuple[float, ...] | None = None
+    # Distinct quota check times, in increasing order.
+    check_times: tuple[float, ...] = ()
     method: str | None = None
 
     def names(self, key):
@@ -397,8 +396,6 @@ class Record:
         the cutoff and keep the original basis of each earlier curve.
         """
         check_times = self.manifest.check_times
-        if check_times is None:
-            raise ValueError('a record without check times cannot be cut to a budget of pieces')
         held = [history for history in self.histories if self.manifest.names(history.key)]
         if sum(history.charged_pieces() for history in held) <= pieces:
             # Tightening a previously trimmed budget can select the same boundary.
