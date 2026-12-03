@@ -43,7 +43,7 @@ import numpy as np
 from .. import departure
 from ..allocation import StockFaces
 from ..continuous.transfers import HeldAmounts
-from ..errors import SimulationError
+from ..failures import SimulationError
 from .contacts import continued_lines, put_lines
 from .family import Columns, due_through
 from .network import BACKWARD, FORWARD, IN, OUT, SIDES, Asked, Instant, network_of
@@ -146,7 +146,9 @@ class Lines(Way):
                     if numbers.ndim == 1
                     else f'{self.stores[where[1]]}.{SIDES[where[0]]}'
                 )
-                raise SimulationError(f'{part}: a {what} that is {numbers[tuple(where)]:g} at {t:g} h')
+                raise SimulationError(
+                    f'{part}: a {what} that is {numbers[tuple(where)]:g} at {t:g} h', kind='bad_setting'
+                )
         return Asked(request, capacity, end_request, end_capacity)
 
     # ---- lines ------------------------------------------------------------------------------------
@@ -230,7 +232,8 @@ class Lines(Way):
                     departure.record_tie(self.recorder, t, self.stores[s], *instant.uncertain[s])
                 if (low and slope < 0) or (high and slope > 0):
                     raise SimulationError(
-                        f'{self.stores[s]}: local sharing moves it past its bound at {t:g} h'
+                        f'{self.stores[s]}: local sharing moves it past its bound at {t:g} h',
+                        kind='past_bound',
                     )
                 if slope != 0.0 and (instant.lower[s] or instant.upper[s]):
                     # Held by the closed form of groups (`_downstream`), which a release would not
@@ -445,9 +448,13 @@ def asked_of(net, raw, t):
         signed = np.zeros(len(raw), dtype=bool)
     if not np.isfinite(raw).all():
         k = int(np.flatnonzero(~np.isfinite(raw))[0])
-        raise SimulationError(f'{net.connections[k]}: a request that is {raw[k]:g} at {t:g} h')
+        raise SimulationError(
+            f'{net.connections[k]}: a request that is {raw[k]:g} at {t:g} h', kind='bad_setting'
+        )
     negative = (raw < 0) & ~signed & ~net.free_pipe
     if negative.any():
         k = int(np.flatnonzero(negative)[0])
-        raise SimulationError(f'Negative flow rates: {net.connections[k]} asks {raw[k]:g} at {t:g} h')
+        raise SimulationError(
+            f'Negative flow rates: {net.connections[k]} asks {raw[k]:g} at {t:g} h', kind='bad_setting'
+        )
     return request

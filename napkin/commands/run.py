@@ -164,7 +164,7 @@ def recorded(program, configuration, entry):
     the stored record when one covers the run, else a new run. A part that the engine does not run,
     and a configuration that the program cannot take, are a Failed."""
     from .. import store
-    from ..engine.timeline import Outside
+    from ..engine.failures import Outside
     from ..program.config import ConfigurationError
 
     common.stored()

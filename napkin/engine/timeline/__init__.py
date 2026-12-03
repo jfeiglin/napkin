@@ -9,8 +9,8 @@ It reads a program (`napkin/program`) under a run configuration and gives the re
   (`paused`); `Run(plan, breakpoints).run()` then `.edit(...)` and `.resume()` goes on in place, and
   `resume(program, checkpoint)` goes on in a fresh process (`checkpoints.py`). Both return the
   completed record or the next checkpoint.
-- `Plan.of(program, configuration)`: what the run reads of the program (`plan.py`), and `Outside`,
-  the refusal of a part that the engine does not run, with its reason.
+- `Plan.of(program, configuration)`: what the run reads of the program (`plan.py`). It refuses a part
+  that the engine does not run, with its reason (`napkin.engine.failures.Outside`).
 - `read(record, program, paths, times)`: the values of named paths at chosen times, each in its
   declared unit (`record.py`).
 - `methods_for(program, configuration)`: the methods that can hold each connected set of a run at its
@@ -51,14 +51,14 @@ from dataclasses import replace
 
 from ...program.checkpoint import CheckpointError
 from ...program.config import METHODS
-from ..errors import SimulationError
+from ..failures import SimulationError
 from .chance import paused
 from .checkpoints import engine_version, program_digest
-from .plan import SOLVED, Outside, Plan, holds
+from .plan import SOLVED, Plan, holds
 from .record import Reading, read
 from .run import Run
 
-__all__ = ['Outside', 'Plan', 'Reading', 'Run', 'methods_for', 'paused', 'read', 'resume', 'run']
+__all__ = ['Plan', 'Reading', 'Run', 'methods_for', 'paused', 'read', 'resume', 'run']
 
 
 def run(program, configuration, breakpoints=()):

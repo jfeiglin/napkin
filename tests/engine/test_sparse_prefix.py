@@ -8,7 +8,7 @@ from numpy.polynomial import chebyshev
 from scipy.integrate._ivp.radau import C
 
 from napkin.engine.continuous.transfers import radau_amount
-from napkin.engine.errors import SimulationError
+from napkin.engine.failures import SimulationError
 from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.record import collocated
 from napkin.engine.timeline.sparse import Sparse
@@ -171,7 +171,7 @@ def test_a_step_is_recorded_from_what_it_computed_without_reading_a_rate_again(m
     opening = way.values(0.0, solution(0.0))[0]
 
     def read_rate(t, y):
-        raise SimulationError('the record read a rate')
+        raise SimulationError('the record read a rate', kind='internal')
 
     way.observe(end * 0.75)
     monkeypatch.setattr(way, 'values', read_rate)
@@ -292,7 +292,7 @@ def test_a_restored_run_keeps_local_steps_off_after_a_failed_trial(model, monkey
     def fail_once(way, until):
         if until > way.run.limit and not failed:
             failed.append(until)
-            raise SimulationError('a rate undefined past the calendar')
+            raise SimulationError('a rate undefined past the calendar', kind='evaluation')
         return prepare(way, until)
 
     monkeypatch.setattr(Sparse, '_prepare_step', fail_once)

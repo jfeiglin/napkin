@@ -34,7 +34,7 @@ from dataclasses import replace
 import numpy as np
 
 from ..core.errors import ExpressionError
-from ..engine.errors import SimulationError
+from ..engine.failures import SimulationError
 from ..engine.timeline.component import ComponentWay
 from ..engine.timeline.plan import COMPONENT, DECLARED, SPARSE, STATE, Plan
 from ..engine.timeline.record import key_of

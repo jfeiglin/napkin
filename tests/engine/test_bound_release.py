@@ -29,7 +29,7 @@ import numpy as np
 import pytest
 
 from napkin.engine import departure
-from napkin.engine.errors import SimulationError
+from napkin.engine.failures import SimulationError
 from napkin.engine.timeline import Plan, Run, network
 from napkin.model.compile import compile_text
 from napkin.program.config import Configuration, Request

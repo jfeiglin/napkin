@@ -10,7 +10,7 @@ import numpy as np
 from ...expressions import ExpressionError, compile_program, evaluate, names_in
 from .. import departure
 from ..allocation import Allocation
-from ..errors import SimulationError
+from ..failures import SimulationError
 from .integrate import branch_expression
 from .system import Formulas
 
@@ -18,7 +18,7 @@ from .system import Formulas
 def finite(value, where, diagnostics):
     value = float(value)
     if not math.isfinite(value):
-        raise SimulationError(f'Nonfinite {where}', diagnostics)
+        raise SimulationError(f'Nonfinite {where}', diagnostics, kind='bad_setting')
     return value
 
 
@@ -173,7 +173,9 @@ class Field:
         diagnostics = self.context.diagnostics
         run.evaluations += 1
         if run.evaluations > s.cfg.max_evaluations:
-            raise SimulationError('Numerical evaluation budget exceeded', diagnostics)
+            raise SimulationError(
+                'Numerical evaluation budget exceeded', diagnostics, kind='evaluation_budget'
+            )
         # Integrators evaluate rejected internal stages outside the physical
         # domain. Extend the vector field using boundary values for those trial
         # stages only; stored/accepted states are never clipped and are checked.
@@ -206,7 +208,9 @@ class Field:
                     ]
                 )
             except ExpressionError as exc:
-                raise SimulationError(f'Rate evaluation failed at {at:g} h: {exc}', diagnostics) from exc
+                raise SimulationError(
+                    f'Rate evaluation failed at {at:g} h: {exc}', diagnostics, kind='evaluation'
+                ) from exc
         # A solver stage beyond a max(0, x) switch can see a negative smooth continuation.
         # Check the authored request at that state. Outside its selected branch the continuation
         # is only an ODE trial; at a located endpoint publish the nonnegative limit.
@@ -223,7 +227,7 @@ class Field:
                 else:
                     requested[j] = 0.0
             if bad:
-                raise SimulationError(f'Negative flow rates: {bad}', diagnostics)
+                raise SimulationError(f'Negative flow rates: {bad}', diagnostics, kind='bad_setting')
         # The rates of the states, and the rates that the flows deliver, after the bounds.
         if self.paired_requests is not None and run.active_bounds:
             self.paired_requests(at, trial_state, requested, run.active_bounds)
@@ -256,7 +260,7 @@ class Field:
                     derivative[row] = self.physical_face_net(row, self.delivered)
         if not extended and np.any(derivative[s.monotone] < 0):
             name = next(name for i, name in enumerate(s.state_ids) if s.monotone[i] and derivative[i] < 0)
-            raise SimulationError(f'Nondecreasing state {name} has a negative rate')
+            raise SimulationError(f'Nondecreasing state {name} has a negative rate', kind='internal')
         return derivative
 
     def jacobian_pattern(self):

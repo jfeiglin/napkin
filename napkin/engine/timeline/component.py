@@ -68,7 +68,7 @@ from ..continuous.transfers import (
     radau_amount,
 )
 from ..continuous.walk import walked
-from ..errors import SimulationError
+from ..failures import SimulationError
 from .collections import node_of
 from .contacts import put_bounds
 from .network import paired_rates
@@ -250,7 +250,8 @@ class Held(Allocation):
                     raise SimulationError(
                         f'{store}: rests on a bound between a flow in and a flow out whose rates move, '
                         'where local sharing could raise a flow above its request; give the flows of '
-                        'this store capacities at their requests'
+                        'this store capacities at their requests',
+                        kind='method_cannot_hold',
                     )
         return found, faces
 
@@ -275,7 +276,9 @@ class Component:
             cost, self.decided, self.decision_cost = self.decision_cost, False, 0
             if state.evaluations + cost > s.cfg.max_evaluations:
                 state.evaluations = s.cfg.max_evaluations + 1
-                raise SimulationError('Numerical evaluation budget exceeded', self.context.diagnostics)
+                raise SimulationError(
+                    'Numerical evaluation budget exceeded', self.context.diagnostics, kind='evaluation_budget'
+                )
             state.evaluations += cost
         else:
             self.settle()
@@ -286,7 +289,7 @@ class Component:
         last = np.array(solution(found.end) if numerical is None else numerical.y[:, -1], dtype=float)
         if numerical is not None:
             if found.end <= start:
-                raise SimulationError('Integration made no progress at a boundary')
+                raise SimulationError('Integration made no progress at a boundary', kind='integration_failed')
             # The accepted points of the solver are checked too: a fine output cannot hide a state
             # outside its bounds.
             for k in range(len(numerical.t) - 1):
@@ -390,7 +393,7 @@ class ComponentWay(MovingTransfers, Way):
                 try:
                     node = node_of(plan.reductions[name], run.kept_of(name))
                 except ExpressionError as problem:
-                    raise SimulationError(str(problem)) from None
+                    raise SimulationError(str(problem), kind='evaluation') from None
             else:
                 node = plan.values[name].node
             computed[name] = {'expr': node}
@@ -587,7 +590,9 @@ class ComponentWay(MovingTransfers, Way):
         self.still = self.still + 1 if segment.end <= segment.start else 0
         limit = self.run.plan.configuration.limits.max_rounds
         if self.still > limit:
-            raise SimulationError(f'{self.flows[0]}: {limit} segments of no length at {segment.start:g} h')
+            raise SimulationError(
+                f'{self.flows[0]}: {limit} segments of no length at {segment.start:g} h', kind='round_limit'
+            )
         return list(self.stores), list(self.rates), True
 
     def _commit(self, segment):

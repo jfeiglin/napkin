@@ -23,7 +23,7 @@ from scipy.integrate._ivp.radau import C
 from ...core import expr as nodes
 from ...core.literals import Literals, node_parts
 from ...core.units import rational
-from ..errors import SimulationError
+from ..failures import SimulationError
 from .walk import walked
 
 
@@ -125,7 +125,7 @@ def certified_amount(rate, a, b, label, points=()):
     else:
         answer = quad(rate, a, b, epsabs=0, epsrel=1e-13, full_output=True)
     if len(answer) > 3:
-        raise SimulationError(f'{label}: {answer[3]}')
+        raise SimulationError(f'{label}: {answer[3]}', kind='transfer_uncertified')
     parts = answer[2]
     total = Fraction(0)
     for lo, hi in zip(parts['alist'][: parts['last']], parts['blist'][: parts['last']]):
@@ -405,7 +405,9 @@ def checked_amount(step, end, rate_at, rtol, absolute_rates, *, start=None, ends
         full_output=True,
     )
     if not info.success and info.status != 2:
-        raise SimulationError('Cannot certify the transferred amounts on the accepted interval')
+        raise SimulationError(
+            'Cannot certify the transferred amounts on the accepted interval', kind='transfer_uncertified'
+        )
     return np.maximum(result * tolerance, 0)
 
 

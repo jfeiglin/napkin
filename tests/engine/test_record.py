@@ -12,7 +12,7 @@ import math
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline import Outside
+from napkin.engine.failures import Outside
 from napkin.engine.timeline.record import Reader, key_of, unit_of
 from napkin.program.build import (
     BOOL,

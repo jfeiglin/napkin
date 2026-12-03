@@ -18,7 +18,7 @@ from scipy.integrate._ivp.radau import C
 from ...core import derivatives, expr, intervals, ops
 from ...core.comparisons import against
 from ...core.errors import ExpressionError
-from ..errors import SimulationError
+from ..failures import SimulationError
 from ..solvers import retry_shorter
 from .transfers import _WEIGHTS
 

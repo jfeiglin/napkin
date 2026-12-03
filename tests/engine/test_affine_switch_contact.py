@@ -10,7 +10,7 @@ from napkin.core import expr as nodes
 from napkin.engine import read, run
 from napkin.engine.continuous import integrate
 from napkin.engine.continuous.integrate import consistent_departure
-from napkin.engine.errors import SimulationError
+from napkin.engine.failures import SimulationError
 from napkin.model.compile import compile_text
 from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key

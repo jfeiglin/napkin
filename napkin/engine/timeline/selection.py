@@ -73,7 +73,7 @@ import numpy as np
 from ...core.units import rational
 from ..continuous import highs
 from ..departure import SUM_ERROR
-from ..errors import SimulationError
+from ..failures import SimulationError
 from ..solve.solver import farther, rate_rounding
 
 ROUNDOFF = SUM_ERROR  # the roundoff of a row, as a part of its largest term (of a sum: `departure`)
@@ -239,7 +239,8 @@ def _check(matrix):
     if largest >= highs.LARGEST:
         raise SimulationError(
             f'local sharing: a program with a coefficient of {largest:g}, which HiGHS refuses '
-            f'(from {highs.LARGEST:g})'
+            f'(from {highs.LARGEST:g})',
+            kind='sharing_scale',
         )
     dropped = (size > 0) & (size <= highs.SMALLEST)
     if dropped.any():
@@ -248,7 +249,8 @@ def _check(matrix):
         if share.max() > ROUNDOFF:
             raise SimulationError(
                 f'local sharing: a program with a term of {float(share.max()):g} of its row, which '
-                f'HiGHS drops (from {highs.SMALLEST:g} down)'
+                f'HiGHS drops (from {highs.SMALLEST:g} down)',
+                kind='sharing_scale',
             )
 
 
@@ -260,7 +262,7 @@ def _failed(result, what):
         reason = 'the hard rows have no answer'
     else:
         reason = getattr(result, 'message', 'no optimum')
-    raise SimulationError(f'local sharing: {what}: {reason}')
+    raise SimulationError(f'local sharing: {what}: {reason}', kind='sharing_failed')
 
 
 def _share(rows, limits, claims):
@@ -318,7 +320,9 @@ def _share(rows, limits, claims):
             else:
                 rows.equal_to(f, level)
         if len(still) == len(pending):
-            raise SimulationError('local sharing: fair sharing made no progress in a tier')
+            raise SimulationError(
+                'local sharing: fair sharing made no progress in a tier', kind='sharing_failed'
+            )
         pending = still
 
 
@@ -343,7 +347,9 @@ def _loosened(rows, scaled, units, lower, upper, target, start, size):
 
     found = _least_room(levels, attempt)
     if found is None:
-        raise SimulationError('local sharing: the rows of the nearest rates have no answer')
+        raise SimulationError(
+            'local sharing: the rows of the nearest rates have no answer', kind='sharing_failed'
+        )
     # Each moved row back to where the answer holds it, so that the rows that follow it (`_exact`,
     # `_kept`) agree with the hard rows.
     _, x = found
@@ -461,10 +467,14 @@ def _primal(rows, lower, upper, target, start):
         if blocking is not None:
             working.append(blocking)
     else:
-        raise SimulationError('local sharing: the rates nearest their requests did not settle')
+        raise SimulationError(
+            'local sharing: the rates nearest their requests did not settle', kind='sharing_failed'
+        )
     x = np.clip(x, lower, upper)
     if not _holds(rows, _plain(rows, lower, upper), x, target):
-        raise SimulationError('local sharing: the rates nearest their requests break a hard row')
+        raise SimulationError(
+            'local sharing: the rates nearest their requests break a hard row', kind='sharing_failed'
+        )
     return x
 
 
@@ -537,7 +547,9 @@ def _dual(rows, plain, lower, upper, target):
             gap = a @ x - b
             full = gap / room if room > 1e-20 * float(a @ a) else math.inf
             if math.isinf(full) and math.isinf(partial):
-                raise SimulationError('local sharing: the rows of the nearest rates have no answer')
+                raise SimulationError(
+                    'local sharing: the rows of the nearest rates have no answer', kind='sharing_failed'
+                )
             step = min(full, partial)
             if not math.isinf(full):
                 x = x + step * z
@@ -551,10 +563,14 @@ def _dual(rows, plain, lower, upper, target):
             for found in (normals, equal, multipliers):
                 found.pop(leaving)
     else:
-        raise SimulationError('local sharing: the rates nearest their requests did not settle')
+        raise SimulationError(
+            'local sharing: the rates nearest their requests did not settle', kind='sharing_failed'
+        )
     x = np.clip(x, lower, upper)
     if not _holds(rows, plain, x, target):
-        raise SimulationError('local sharing: the rates nearest their requests break a hard row')
+        raise SimulationError(
+            'local sharing: the rates nearest their requests break a hard row', kind='sharing_failed'
+        )
     return x
 
 
@@ -704,7 +720,9 @@ def select(rows, lower, upper, tiers, prefs, target, own_scales=1.0, measure=Non
     except SimulationError:
         final, found = _loosened(rows, scaled, units, lower, upper, target, start * units, size)
     if not np.isfinite(found).all():
-        raise SimulationError('local sharing: the rates of a part are no finite numbers')
+        raise SimulationError(
+            'local sharing: the rates of a part are no finite numbers', kind='sharing_failed'
+        )
     # The roundoff of the linear algebra is no rate: an unknown within it of zero or of a bound is
     # put there, so that a junction or a store at its bound is held exactly, and then on the rows
     # that it holds. Each is a candidate for the answer (`_kept`).

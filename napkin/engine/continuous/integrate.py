@@ -14,7 +14,7 @@ from ...core import expr as nodes
 from ...core.comparisons import against, band_from_floor_width
 from ...expressions import ExpressionError, compile_program, evaluate, names_in
 from ...program.config import Numerics
-from ..errors import SimulationError
+from ..failures import SimulationError
 from ..solvers import radau_rate, retry_shorter
 from . import affine, dense, rate_guard
 from .bounds import state_limits
@@ -856,7 +856,9 @@ def _increments(t, y, h, rates, steps):
     while solver.status == 'running':
         message = solver.step()
         if solver.status == 'failed':
-            raise SimulationError(f'cannot resolve the departing switch at {t:g} h: {message}')
+            raise SimulationError(
+                f'cannot resolve the departing switch at {t:g} h: {message}', kind='departure_unresolved'
+            )
         error += np.abs(solver._estimate_error(solver.K, solver.t - solver.t_old))
     return solver.y, error
 
@@ -1156,10 +1158,13 @@ def consistent_departure(pairs, initial, motion, reversal, at):
             and tried.get((0,)) in ((-1,), (1,))
         ):
             reversal(names)
-        raise SimulationError(f'cannot resolve the departing comparisons at {at:g} h: {names}')
+        raise SimulationError(
+            f'cannot resolve the departing comparisons at {at:g} h: {names}', kind='departure_unresolved'
+        )
     raise SimulationError(
         f'cannot resolve the departing comparisons at {at:g} h: {len(changed)} of them disagree, and the '
-        f'search tries every combination of 3 at most: {names}'
+        f'search tries every combination of 3 at most: {names}',
+        kind='departure_unresolved',
     )
 
 
@@ -1335,7 +1340,7 @@ def starting_sides(system, run, field):
     moving = s.evolving | {'t'}
 
     def reversal(name):
-        raise SimulationError(stopped(run.time, reversal_reason(name)))
+        raise SimulationError(stopped(run.time, reversal_reason(name)), kind='chattering')
 
     run.switches, run.clock, _, run.held_comparisons = far_sides(
         switching_surfaces(s),
@@ -1702,7 +1707,7 @@ def chattering(system, field, solution, diagnostics, failed=None):
         'surfaces': near,
         'quantities': sorted(read - {'t'}),
     }
-    return SimulationError(message, [*diagnostics, item])
+    return SimulationError(message, [*diagnostics, item], kind='chattering')
 
 
 def _outside_held_face(system, active, solution):
@@ -1787,7 +1792,9 @@ def numerical_segment(system, run, field, context, roots, end, repayment_surface
             solution = integrate(solution.t[-1])
     except ValueError as exc:
         raise SimulationError(
-            f'Numerical event location failed at {time:g} h: {exc}', context.diagnostics
+            f'Numerical event location failed at {time:g} h: {exc}',
+            context.diagnostics,
+            kind='integration_failed',
         ) from exc
     # A departing root that rounds to the exact start has already been consumed there.
     while solution.success and switches and solution.t[-1] == start:
@@ -1808,7 +1815,7 @@ def numerical_segment(system, run, field, context, roots, end, repayment_surface
             stopped = chattering(s, field, solution, context.diagnostics, solution.message)
             if stopped.diagnostics[-1]['surfaces']:
                 raise stopped
-        raise SimulationError(f'Integrator failed: {solution.message}')
+        raise SimulationError(f'Integrator failed: {solution.message}', kind='integration_failed')
     reached = float(solution.t[-1])
     context.settings['integration_segments'].append(
         {

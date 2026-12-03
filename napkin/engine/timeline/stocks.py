@@ -23,7 +23,7 @@ from ..continuous.transfers import (
     held_elapsed,
     polynomial_amount,
 )
-from ..errors import SimulationError
+from ..failures import SimulationError
 from .moment import quantity, span
 from .plan import DIRECT, FORMULA, INPUT, LEG, name_of
 from .reads import Reads
@@ -378,8 +378,8 @@ class Stocks:
             if problem is not None:
                 details['reason'] = str(problem)
                 for key in ('attempts', 'violations', 'refinement'):
-                    if hasattr(problem, key):
-                        details[key] = getattr(problem, key)
+                    if key in problem.details:
+                        details[key] = problem.details[key]
             refusals.append((tuple(entries), details, problem, outside))
         refusals.sort(key=lambda item: item[0])
         for _, details, _, _ in refusals:
@@ -391,15 +391,16 @@ class Stocks:
             names = ', '.join(sorted({name for name, _, _ in readings}))
             problem = SimulationError(
                 f'incompatible crossing levels of {names} at {t:g} h: {targets}'
-                + ('. ' + '. '.join(reasons) if reasons else '')
+                + ('. ' + '. '.join(reasons) if reasons else ''),
+                kind='placement_refused',
+                details={'placements': readings},
             )
-            problem.placements = readings
             attempts = [entry for _, details, _, _ in refusals for entry in details.get('attempts', ())]
             if attempts:
-                problem.attempts = tuple(
+                found = problem.details['attempts'] = tuple(
                     sorted(attempts, key=lambda v: (v[0], v[1] == 'inflow', run.plan.number(v[2])))
                 )
-                problem.violations = tuple(v[:3] for v in problem.attempts)
+                problem.details['violations'] = tuple(v[:3] for v in found)
             raise problem
         run.occurrences.transferred.update(gross)
         for connection, delta in accepted.items():
@@ -436,14 +437,14 @@ class Stocks:
                     for name, delta in effects.items()
                     if delta and store in (run.plan.connections[name].source, run.plan.connections[name].sink)
                 ]
-                problem = SimulationError(
+                return SimulationError(
                     f'the placement on {", ".join(affected)} at {t:g} h would change {store} '
                     f'by {quantity(run.plan, store, float(change))} to {quantity(run.plan, store, float(after))}, '
                     f'outside its range {span(run.plan, store, lower, upper)}; '
-                    f'{quantity(run.plan, store, float(available))} available'
+                    f'{quantity(run.plan, store, float(available))} available',
+                    kind='placement_refused',
+                    details={'placements': ((store, float(before), float(after)),)},
                 )
-                problem.placements = ((store, float(before), float(after)),)
-                return problem
         problem = self._flow_limits(effects, t, interval=interval)
         if problem is not None and interval is not None:
             # A correction that reproduces the incoming physical rates restores a
@@ -452,7 +453,7 @@ class Stocks:
                 if self._corrects_integral(effects, t):
                     return self._flow_limits(effects, t)
             except SimulationError as uncertainty:
-                problem.refinement = str(uncertainty)
+                problem.details['refinement'] = str(uncertainty)
         return problem
 
     def _corrects_integral(self, effects, t):
@@ -534,7 +535,10 @@ class Stocks:
                     rational(rates[way.leg_rows[name]]) if rates is not None else way.raw_transferred(name, t)
                 )
                 if before < -delta:
-                    return SimulationError(f'the placement on {name} at {t:g} h exceeds its accepted amount')
+                    return SimulationError(
+                        f'the placement on {name} at {t:g} h exceeds its accepted amount',
+                        kind='placement_refused',
+                    )
             for store, side in ((c.source, 'outflow'), (c.sink, 'inflow')):
                 endpoint = plan.ends.get((store, side))
                 if endpoint is not None and endpoint.capacity is not None:
@@ -546,12 +550,16 @@ class Stocks:
                 request = run.value(leg.request, t)
                 if not request:
                     if change:
-                        return SimulationError(f'the placement at {t:g} h would change closed leg {leg.name}')
+                        return SimulationError(
+                            f'the placement at {t:g} h would change closed leg {leg.name}',
+                            kind='placement_refused',
+                        )
                     continue
                 part = change / rational(request)
                 if fraction is not None and part != fraction:
                     return SimulationError(
-                        f'the placement at {t:g} h would split the served fraction of {flow}'
+                        f'the placement at {t:g} h would split the served fraction of {flow}',
+                        kind='placement_refused',
                     )
                 fraction = part
         for (way, capacity), changes in capped.items():
@@ -560,7 +568,10 @@ class Stocks:
             if first.role not in (DIRECT, LEG):
                 names = [leg.name for leg in plan.flows[first.name.rsplit('.', 1)[0]].connections]
             if self._over_capacity(way, names, capacity, sum(v for _, v in changes), t, rates, interval):
-                return SimulationError(f'the placement on {", ".join(names)} at {t:g} h exceeds {capacity}')
+                return SimulationError(
+                    f'the placement on {", ".join(names)} at {t:g} h exceeds {capacity}',
+                    kind='placement_refused',
+                )
         for (store, side), change in ends.items():
             capacity = plan.ends[store, side].capacity
             if self._over_capacity(
@@ -572,11 +583,15 @@ class Stocks:
                 rates,
                 interval,
             ):
-                return SimulationError(f'the placement at {t:g} h exceeds {capacity}')
+                return SimulationError(
+                    f'the placement at {t:g} h exceeds {capacity}', kind='placement_refused'
+                )
         for way, changes in solvers.items():
             conflict = way.placement_relation(changes, t, rates=rates is not None, interval=interval)
             if conflict is not None:
-                return SimulationError(f'the placement at {t:g} h would violate {conflict}')
+                return SimulationError(
+                    f'the placement at {t:g} h would violate {conflict}', kind='placement_refused'
+                )
         return None
 
     def _over_capacity(self, way, names, capacity, change, t, rates, interval):

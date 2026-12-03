@@ -103,8 +103,11 @@ The function runs a program under a configuration to the horizon of its request,
 which it stopped, with its failure. A run that one of `breakpoints` stops gives a `Checkpoint`
 (`napkin/program/checkpoint.py`); [`Session`](#session) is the simple way to use breakpoints.
 
-The engine refuses a part that it does not run with `napkin.engine.timeline.Outside`, and a
-configuration that the program cannot take with `napkin.program.config.ConfigurationError`.
+The engine refuses a part that it does not run with `napkin.engine.failures.Outside`, and a
+configuration that the program cannot take with `napkin.program.config.ConfigurationError`. The
+failure of a record gives its kind (`record.failure.detail('kind')`, one of
+`napkin.engine.failures.KINDS`) and its words (`detail('message')`): see "When a run stops" in
+[engine/README.md](engine/README.md#when-a-run-stops).
 
 A `Record` has its `manifest`, its `histories`, its `trace` and its `failure`. `record.entries(kind)`
 gives the entries of the trace, and `record.near_ties()` gives the decisions within the tolerance of
@@ -137,9 +140,9 @@ can choose one method for the run (`Configuration.method`, from `napkin.program.
 | None (the default) | No set: the engine chooses the method of each set |
 
 A set that the method does not run keeps the method that the engine chooses. If the method cannot
-hold a set that it runs, the run stops and its failure names the set. The run stops at its start, or at the moment that
-makes the set. No other method runs that set. A name that is not a method raises
-`ConfigurationError`.
+hold a set that it runs, the run stops with a failure of the kind `method_cannot_hold` that names the
+set. The run stops at its start, or at the moment that makes the set. No other method runs that set.
+A name that is not a method raises `ConfigurationError`.
 
 The manifest of the record keeps the method (`record.manifest.method`). A checkpoint keeps it in its
 configuration, so a resumed run uses the same method.
@@ -159,13 +162,15 @@ print(methods_for(model.program, model.configuration))
 record = napkin.run(model.program, replace(model.configuration, method='sparse'))
 print(record.manifest.method, record.failure)
 record = napkin.run(model.program, replace(model.configuration, method='lines'))
-print(record.failure.t, record.failure.detail('message'))
+print(record.failure.t, record.failure.detail('kind'))
+print(record.failure.detail('message'))
 ```
 
 ```text
 {'reservoir.storm': ('component', 'sparse')}
 sparse None
-0.0 reservoir.storm: the method lines, which the configuration chooses, cannot hold this connected set (docs/engine/methods.md)
+0.0 method_cannot_hold
+reservoir.storm: the method lines, which the configuration chooses, cannot hold this connected set (docs/engine/methods.md)
 ```
 
 ## read

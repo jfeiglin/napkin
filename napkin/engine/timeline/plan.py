@@ -163,7 +163,7 @@ from ...program.refs import (
     spelled,
 )
 from ..continuous.walk import walked
-from ..errors import SimulationError
+from ..failures import Outside, SimulationError
 from .collections import (
     Dynamic,
     Entries,
@@ -205,11 +205,6 @@ SOLVED = (DECLARED, MOVING_DECLARED)  # the methods of a set of a declared solve
 DIRECTED, ROUTE, LEGS = 'directed', 'route', 'legs'
 DIRECT, FORWARD, BACKWARD, LEG = 'direct', 'forward', 'backward', 'leg'
 LIMIT = 150  # the most stores of a set that the engine's own rule gives to Component (`choose`)
-
-
-class Outside(Exception):
-    """A part of a program that this engine does not run: the message names the part and the
-    reason, a rule of the spec or a type error that the program's check lets through."""
 
 
 def name_of(key):
@@ -384,7 +379,8 @@ def choose(group, forced=None):
         if not holds(forced, group):
             raise SimulationError(
                 f'{group.name}: the method {forced}, which the configuration chooses, cannot hold this '
-                'connected set (docs/engine/methods.md)'
+                'connected set (docs/engine/methods.md)',
+                kind='method_cannot_hold',
             )
         return forced
     if group.solver:
@@ -829,12 +825,13 @@ class Plan:
         node = self.node(check.test, scope, check.origin)
         self.asserts.append((check.origin, member, node))
 
-    def fail(self, message):
-        """An error of the setup that the plan finds: the run fails with it at its start, or now when
-        the run has started (a part of an occurrence is planned when the occurrence starts)."""
+    def fail(self, problem):
+        """An error of the setup that the plan finds (a `SimulationError`): the run fails with it at its
+        start, or now when the run has started (a part of an occurrence is planned when the occurrence
+        starts)."""
         if self.started:
-            raise SimulationError(message)
-        self.failures.append(message)
+            raise problem
+        self.failures.append(problem)
 
     def _classify_asserts(self):
         """An assertion that reads what is not fixed by the inputs is over state (`checks`)."""
@@ -1554,8 +1551,11 @@ class Plan:
                 if flow not in mine:
                     whole = self._parts[flow][0] in (ROUTE, LEGS)
                     self.fail(
-                        f'{origin}: priority(...) at {store}.{side} names {flow}, which is not a flow of '
-                        f'that endpoint{"; name its leg of that direction" if whole else ""}'
+                        SimulationError(
+                            f'{origin}: priority(...) at {store}.{side} names {flow}, which is not a flow of '
+                            f'that endpoint{"; name its leg of that direction" if whole else ""}',
+                            kind='priority_flow',
+                        )
                     )
         return tuple(items)
 
@@ -1700,7 +1700,12 @@ class Plan:
                     found = self.values.get(each[1]) if each[0] == 'value' else None
                     taken = self.results.get(each[1]) or self.solved_flows.get(each[1].rsplit('.', 1)[0])
                     if found is not None and taken is not None and taken != sid:
-                        self.fail(f'{solver.origin}: {each[1]} has two writers: {taken} and {sid}')
+                        self.fail(
+                            SimulationError(
+                                f'{solver.origin}: {each[1]} has two writers: {taken} and {sid}',
+                                kind='two_writers',
+                            )
+                        )
                     elif taken == sid:
                         continue  # named again, by an input: the solver is its one writer
                     elif found is not None and found.kind == RATE:
@@ -1956,7 +1961,7 @@ class Plan:
                     entering=entering,
                 )
             except ExpressionError as problem:
-                raise SimulationError(f'{origin}: {problem}') from problem
+                raise SimulationError(f'{origin}: {problem}', kind='evaluation') from problem
             if not timed or source[3] is not None:
                 references[value.name] = point[1]
             return point
@@ -2303,7 +2308,12 @@ class Plan:
             owner, row = self.program.member(point[1])
             template = owner.name
             if point[1] in found:
-                self.failures.append(f'{origin}: the literal {spelled(Path(literal))} names {point[1]} twice')
+                self.failures.append(
+                    SimulationError(
+                        f'{origin}: the literal {spelled(Path(literal))} names {point[1]} twice',
+                        kind='member_twice',
+                    )
+                )
             found[point[1]] = row
         ids = sorted(found, key=found.get)
         return Entries(
@@ -2649,7 +2659,12 @@ class Plan:
         point = self.resolve(path, scope, origin, item)
         found = self.values.get(point[1]) if point[0] == 'value' else None
         if found is None or found.kind not in STARTS:
-            self.fail(f'{origin}: {spelled(read)} reads a stored value, and {spelled(path)} is none')
+            self.fail(
+                SimulationError(
+                    f'{origin}: {spelled(read)} reads a stored value, and {spelled(path)} is none',
+                    kind='not_stored',
+                )
+            )
             return None
         return point[1]
 
@@ -3003,8 +3018,11 @@ class Plan:
                 sets.setdefault(key, ([], []))
                 if key in owner:
                     self.fail(
-                        f'two solvers meet in one calculation: {owner[key]} and {item[1]}; one solver '
-                        'must own the joint decision'
+                        SimulationError(
+                            f'two solvers meet in one calculation: {owner[key]} and {item[1]}; one solver '
+                            'must own the joint decision',
+                            kind='two_solvers',
+                        )
                     )
                 owner[key] = item[1]
         for sid, found in problems.items():
@@ -3051,9 +3069,12 @@ class Plan:
             mine = sorted(rates & own) + sorted(leaf for leaf in rates if self._rate_of_store(leaf, stores))
             if mine:
                 self.fail(
-                    f'{members[0] if members else sid}: a request or a capacity that reads {mine[0]}, an '
-                    'unknown of its own calculation: a relation between rates needs a declared solver, '
-                    'which states it as a constraint'
+                    SimulationError(
+                        f'{members[0] if members else sid}: a request or a capacity that reads {mine[0]}, an '
+                        'unknown of its own calculation: a relation between rates needs a declared solver, '
+                        'which states it as a constraint',
+                        kind='rate_relation',
+                    )
                 )
             if sid is not None:
                 # The problem of the solver reads its relations, objectives and the domains of its
@@ -3105,7 +3126,7 @@ class Plan:
             try:
                 method = choose(group, self.configuration.method)
             except SimulationError as refusal:
-                self.fail(str(refusal))
+                self.fail(refusal)
                 method = choose(group)  # the run stops at its start, with the refusal
             way = DECLARED if method == MOVING_DECLARED else method
             if sid is not None:

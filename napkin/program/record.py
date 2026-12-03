@@ -434,7 +434,7 @@ class Record:
             'failure',
             '',
             '',
-            (('message', message), ('budget', pieces)),
+            (('message', message), ('kind', 'record_budget'), ('budget', pieces)),
         )
         covered = tuple(row for row in self.manifest.unchecked_time_rates if row[1] < end)
         started = {entry.owner for entry in trace if entry.kind == 'start'}

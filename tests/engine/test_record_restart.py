@@ -5,7 +5,7 @@ from math import exp, nextafter
 import numpy as np
 import pytest
 
-from napkin.engine.errors import SimulationError
+from napkin.engine.failures import SimulationError
 from napkin.engine.timeline import Plan, Run, read
 from napkin.engine.timeline import record as recording
 from napkin.engine.timeline.record import Reader, Recorder, fitted

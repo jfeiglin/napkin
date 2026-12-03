@@ -27,7 +27,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .continuous import dense, highs
-from .errors import SimulationError
+from .failures import SimulationError
 
 
 @dataclass(frozen=True)
@@ -92,7 +92,9 @@ class StockFaces:
             floor = self.low_floor[row] if lower else self.high_floor[row]
             band = self.factor * max(floor, abs(value))
             if abs(value - target) > band:
-                raise SimulationError(f'{name}: the accepted transfers move it past its bound at {at:g} h')
+                raise SimulationError(
+                    f'{name}: the accepted transfers move it past its bound at {at:g} h', kind='past_bound'
+                )
             beyond = math.nextafter(target + (-band if lower else band), -math.inf if lower else math.inf)
             distance = (beyond - value) / slope
         return max(math.nextafter(at, math.inf), at + distance)
@@ -216,7 +218,7 @@ class Allocation:
         b = -signs * base[rows]
         if len(requested) == 0:
             if np.any(b < -1e-14):
-                raise SimulationError('Derivative points outside an active state bound')
+                raise SimulationError('Derivative points outside an active state bound', kind='past_bound')
             return requested, balanced_faces
         adjustable = ()
         excess = a @ requested - b
@@ -248,7 +250,10 @@ class Allocation:
             return
         # With no incoming resource, every competing delivery has the unique rate zero.
         if np.any(supply & (((a > 0) & active).sum(axis=1) > 1)):
-            raise SimulationError('Competing boundary flows require one explicit common allocation policy')
+            raise SimulationError(
+                'Competing boundary flows require one explicit common allocation policy',
+                kind='method_cannot_hold',
+            )
         self._checked.add(key)
 
     def closed_form(self, a, b, requested, adjustable):
@@ -410,7 +415,9 @@ class Allocation:
         objective_all = -(requested > 0).astype(float)
         solved = highs.solve(objective_all, a_u, b, None, None, limits)
         if not solved.success:
-            raise SimulationError(f'No feasible allocation at state boundary: {solved.message}')
+            raise SimulationError(
+                f'No feasible allocation at state boundary: {solved.message}', kind='sharing_failed'
+            )
         return np.clip(solved.x, 0.0, 1.0) * np.where(requested > 0, requested, 0.0)
 
     def balance(

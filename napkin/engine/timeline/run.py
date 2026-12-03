@@ -68,7 +68,7 @@ from ...program.config import ConfigurationError
 from ...program.record import Unavailable
 from ..continuous.system import run_settings, step_cap
 from ..continuous.walk import walked
-from ..errors import SimulationError
+from ..failures import SimulationError, kind_of
 from .chance import Chance
 from .checkpoints import Breaks, Stopped
 from .collections import dynamic_value, index_of, kept, looked_up, reduced
@@ -209,10 +209,13 @@ class Run:
         if value.kind == RATE or name in plan.shared:
             raise SimulationError(
                 f'{name} is read before its flows first settle: a starting value reads it, and the '
-                'rates settle after the setup; read it through a formula, or capture it in a stage'
+                'rates settle after the setup; read it through a formula, or capture it in a stage',
+                kind='read_too_early',
             )
         if value.kind == RESULT:
-            raise SimulationError(f'{name} is read before its first solve: a starting value reads it')
+            raise SimulationError(
+                f'{name} is read before its first solve: a starting value reads it', kind='read_too_early'
+            )
         if value.kind in (REDUCE, LOOKUP):
             derived = plan.reductions.get(name) or plan.keyed[name]
             tests = {read for test in derived.tests if test is not None for read in nodes.names(test)} - {'t'}
@@ -306,7 +309,7 @@ class Run:
                 if read in env:
                     continue
                 if read in waiting:
-                    raise SimulationError(f'{read}: a starting value that reads itself')
+                    raise SimulationError(f'{read}: a starting value that reads itself', kind='reads_itself')
                 yield self._starting(read, waiting)
         waiting.discard(name)
         return env[name]
@@ -402,7 +405,9 @@ class Run:
         def scale_of(name, node):
             if name not in self.scales:
                 if name in resolving:
-                    raise SimulationError(f'{name}: a comparison scale that reads itself')
+                    raise SimulationError(
+                        f'{name}: a comparison scale that reads itself', kind='reads_itself'
+                    )
                 resolving.add(name)
                 try:
                     self.scales[name] = abs(number(node))
@@ -453,11 +458,12 @@ class Run:
         the run at its start."""
         plan = self.plan
         if plan.failures:
-            raise SimulationError(plan.failures[0])
+            raise plan.failures[0]
         for origin, member, node in plan.asserts:
             if not lazily(node, self.value_of, plan.units, 0.0):
                 raise SimulationError(
-                    f'{origin}: the assertion does not hold{f" for {member}" if member else ""}'
+                    f'{origin}: the assertion does not hold{f" for {member}" if member else ""}',
+                    kind='assertion',
                 )
 
     def own_scale(self, name):
@@ -497,7 +503,7 @@ class Run:
         if low > high:
             point = collapsed_interval(self.plan.units.comparisons.factor, self.own_scale(name), low, high)
             if point is None:
-                raise SimulationError(f'{name}: the range [{low}, {high}] is reversed')
+                raise SimulationError(f'{name}: the range [{low}, {high}] is reversed', kind='reversed_range')
             low, band = point
             high = low
             if abs(value - low) <= band:
@@ -596,7 +602,9 @@ class Run:
                     if kind == RESULT or name.rsplit('.', 1)[0] in plan.solved_flows
                     else 'the flows first settle'
                 )
-                raise SimulationError(f'{name} is read before {first}: the setup reads it')
+                raise SimulationError(
+                    f'{name} is read before {first}: the setup reads it', kind='read_too_early'
+                )
             if name in self.published:
                 return self.ways.shared_value(name)
             if kind != RESULT:
@@ -619,7 +627,7 @@ class Run:
             return self.ways.rate(name, t)
         if kind == RESULT:
             if name not in self.ways.result_of:
-                raise SimulationError(f'{name} is read before its first solve')
+                raise SimulationError(f'{name} is read before its first solve', kind='read_too_early')
             return self.ways.result(name, t)
         if kind == CHANGED:
             return self.changed_at(name, tx)
@@ -702,7 +710,9 @@ class Run:
                     if each in known:
                         continue
                     if each in waiting:
-                        raise SimulationError(f'{each}: a value that reads itself at t = {t:g} h') from None
+                        raise SimulationError(
+                            f'{each}: a value that reads itself at t = {t:g} h', kind='reads_itself'
+                        ) from None
                     try:
                         known[each] = yield self._derived(each, t, tx, known, waiting, region, observations)
                     except Exception as problem:  # raised where the evaluation reads it, as a call raises
@@ -963,7 +973,7 @@ class Run:
             <= self.bounds[name][1] + self.amount_tolerance(name, values[name])
         ]
         if outside:
-            raise SimulationError(f'State bounds violated: {outside}')
+            raise SimulationError(f'State bounds violated: {outside}', kind='outside_range')
         for name in self.sizes:
             self.recorder.tolerance[name] = self.amount_tolerance(name)
         for flow in plan.flows.values():
@@ -1060,10 +1070,9 @@ class Run:
         except (SimulationError, ExpressionError, ArithmeticError) as problem:
             if self.arriving and self.moment.phase == 'stages':
                 self.finish_arrival()
+            found = getattr(problem, 'details', {})
             details = {
-                field: getattr(problem, field)
-                for field in ('violations', 'attempts', 'placements')
-                if hasattr(problem, field)
+                field: found[field] for field in ('violations', 'attempts', 'placements') if field in found
             }
             if 'attempts' in details or 'placements' in details:
                 # An inadmissible placement rejects the entire batch. Publish
@@ -1072,7 +1081,8 @@ class Run:
                 self.accepted = self.now
                 self.ways.cut(self.now)
             self.ways.record_accepted(self.now)
-            return self.recorder.record(self.now, self.recorder.failure(self.now, str(problem), **details))
+            failure = self.recorder.failure(self.now, str(problem), kind=kind_of(problem), **details)
+            return self.recorder.record(self.now, failure)
         return self.recorder.record(self.plan.horizon)
 
     def loop(self):

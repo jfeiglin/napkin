@@ -51,9 +51,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.integrate import Radau
 
-
-class SolverFailure(RuntimeError):
-    """A solver could not make its next step within its tolerances."""
+from .failures import SolverFailure
 
 
 @dataclass(frozen=True)

@@ -15,7 +15,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline import Outside
+from napkin.engine.failures import Outside
 from napkin.program.build import (
     SINK,
     SOURCE,

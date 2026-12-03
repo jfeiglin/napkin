@@ -128,7 +128,7 @@ from ...program.proofs import always
 from ...program.record import ChangeHistory, Curve, Entry, History, Key, Manifest, Piece, Record, Unavailable
 from ..continuous.integrate import crossing_time, switch_layers, switch_pairs
 from ..continuous.kernels import Affine, MatrixExponential
-from ..errors import SimulationError
+from ..failures import SimulationError
 from .collections import dynamic_value, exact_member, history_of, index_of, kept, known, looked_up, reduced
 from .plan import (
     BUILTINS,
@@ -267,7 +267,8 @@ def fitted(values, start, end, tolerance, names=None):
                 if len(over):
                     name = names[int(over[0])] if names is not None else 'a value'
                     raise SimulationError(
-                        f'the fit of {name} from {a:g} to {b:g} h needed more than {MOST} cuts'
+                        f'the fit of {name} from {a:g} to {b:g} h needed more than {MOST} cuts',
+                        kind='fit_limit',
                     )
                 middle = 0.5 * (a + b)
                 pending += [(middle, b, columns[missed]), (a, middle, columns[missed])]
@@ -399,7 +400,8 @@ def _fitted_one(sample, start, end, tolerance, name='a value'):
             ):
                 if cuts >= MOST:
                     raise SimulationError(
-                        f'the fit of {name} from {a:g} to {b:g} h needed more than {MOST} cuts'
+                        f'the fit of {name} from {a:g} to {b:g} h needed more than {MOST} cuts',
+                        kind='fit_limit',
                     )
                 middle = 0.5 * (a + b)
                 pending += [(middle, b), (a, middle)]
@@ -2297,7 +2299,7 @@ class Reader:
                 waiting.add(top)
                 for other in pending.names:
                     if other in waiting:
-                        raise SimulationError(f'{other} reads itself') from None
+                        raise SimulationError(f'{other} reads itself', kind='reads_itself') from None
                 stack.extend(pending.names)
                 continue
             except LookupError as problem:

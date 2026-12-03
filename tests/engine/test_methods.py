@@ -8,7 +8,7 @@ from dataclasses import replace
 import pytest
 
 from napkin.engine import methods_for, read, run
-from napkin.engine.errors import SimulationError
+from napkin.engine.failures import SimulationError
 from napkin.engine.timeline import Plan, Run, resume
 from napkin.engine.timeline.component import ComponentWay
 from napkin.engine.timeline.family import Family
@@ -85,10 +85,9 @@ def test_a_forced_method_runs_each_set_that_it_applies_to_or_names_the_set_it_ca
         elif holds(forced, group):
             assert choose(group, forced) == forced, group
         else:
-            with pytest.raises(
-                SimulationError, match=rf'a\.flow: the method {forced}, which the configuration'
-            ):
+            with pytest.raises(SimulationError, match=rf'^a\.flow: the method {forced}, ') as refused:
                 choose(group, forced)
+            assert refused.value.kind == 'method_cannot_hold'
 
 
 def test_a_configuration_takes_only_the_names_of_the_six_methods():
@@ -135,10 +134,8 @@ def test_a_method_that_cannot_hold_a_set_stops_the_run_at_its_start_and_names_th
     for method in ('family', 'lines'):
         record = run(model.program, replace(model.configuration, method=method))
         assert record.failure is not None and record.failure.t == 0
-        message = record.failure.detail('message')
-        assert message.startswith(f'tank.drain: the method {method}, which the configuration chooses'), (
-            message
-        )
+        assert record.failure.detail('kind') == 'method_cannot_hold'
+        assert record.failure.detail('message').startswith(f'tank.drain: the method {method}, ')
 
 
 @pytest.mark.parametrize(('limit', 'listed'), [('2 L/h', ('declared', 'moving_declared'))])
@@ -165,7 +162,8 @@ def test_a_moving_problem_cannot_run_on_declared():
     assert methods_for(model.program, model.configuration) == {'tank.drain': ('moving_declared',)}
     record = run(model.program, replace(model.configuration, method='declared'))
     assert record.failure is not None and record.failure.t == 0
-    assert 'the method declared, which the configuration chooses' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'method_cannot_hold'
+    assert record.failure.detail('message').startswith('tank.drain: the method declared, ')
 
 
 def test_a_checkpoint_keeps_the_method_and_a_resumed_run_uses_it():

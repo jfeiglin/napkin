@@ -16,7 +16,7 @@ from importlib import import_module as _import_module
 _EXPORTS = {
     'Cancelled': 'study',
     'SamplingSettings': 'sampling',
-    'SimulationError': 'errors',
+    'SimulationError': 'failures',
     'configurations': 'study',
     'edits_for': 'study',
     'methods_for': 'timeline',

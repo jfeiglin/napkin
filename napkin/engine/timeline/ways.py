@@ -56,7 +56,7 @@ from itertools import chain
 
 from ...core import expr as nodes
 from ..continuous.walk import walked
-from ..errors import SimulationError
+from ..failures import SimulationError
 from .component import ComponentWay
 from .declared import DeclaredWay, MovingDeclared
 from .family import Family
@@ -598,7 +598,8 @@ class Ways:
                     f'{(made[index].flows or (made[index].solver,))[0]}: requests or capacities of '
                     "connected sets that read one another's actual rates or results: a relation between "
                     'the rates of two calculations needs one declared solver that owns them both, '
-                    'which states it as a constraint'
+                    'which states it as a constraint',
+                    kind='rate_relation',
                 )
             path.add(index)
             found = 0
@@ -641,7 +642,8 @@ class Ways:
                 if owner is None:
                     if name in rate_sets and self.moving(rate_sets[name]):
                         raise SimulationError(
-                            f'{name}: a rate that moves, read by a set built again without its own set'
+                            f'{name}: a rate that moves, read by a set built again without its own set',
+                            kind='moving_read',
                         )
                     continue
                 if not moving[owner]:
@@ -654,7 +656,8 @@ class Ways:
                         f'problem that reads {name}, a rate or a result of another connected set that '
                         "moves between moments, where one of the two is a declared solver's: the engine "
                         'integrates the set of a moving solver alone, so it does not run one that follows '
-                        'it or that it follows'
+                        'it or that it follows',
+                        kind='moving_read',
                     )
                 together[root(index)] = root(owner)
         joined = {}
