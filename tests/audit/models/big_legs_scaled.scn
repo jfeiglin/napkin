@@ -1,0 +1,12 @@
+# Section 4.2 of the audit. big_legs.scn with a declared scale on the stock. The run completes.
+scenario "The same stock with a declared scale"
+    horizon 5 h
+
+tank:
+    water: L = 100000000 L in [0 L,] scale 100000000 L
+    hours: L = 0 L
+    flow drain:
+        flow c: this.water -> SINK
+            request = 30000000.7 L/h
+        flow d: SOURCE -> this.hours
+            request = 1 L/h

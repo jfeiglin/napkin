@@ -1,0 +1,20 @@
+# Section 4.4 of the audit. f1 and f2 share an outflow capacity of 1 L/h. f2 goes to a full tank.
+# The engine gives f1 = 5/6 L/h and f2 = 1/6 L/h.
+scenario "Two flows share an outflow capacity; one full tank"
+    horizon 1 h
+
+src:
+    s: L = 100 L in [0 L,]
+        outflow.capacity = 1 L/h
+    flow f1: this.s -> SINK
+        request = 1 L/h
+    flow f2: this.s -> tanks.y
+        request = 1 L/h
+
+tanks:
+    y: L = 10 L in [0 L, 10 L]
+    flow k: SOURCE -> this.y
+        request = 5 L/h
+    flow g: this.y -> SINK
+        request = 1 L/h
+        capacity = 1 L/h
