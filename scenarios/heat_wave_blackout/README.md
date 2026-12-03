@@ -12,6 +12,6 @@ Run a named response from the repository root with:
 
 The health estimates are conditional expectations for the populations and exposures in the model. The evidence and assumptions for each reading travel with its source or compiled artifact.
 
-[Current recovery readings](results/readings.md) accompany this version. The methods, tables and evidence reviews in [results/](results/) are historical publications for the legacy model at `8488047`.
+[Current recovery readings](results/readings.md) accompany this version. The methods, tables and evidence reviews of the legacy model are at revision `8488047`.
 
 The [current brief](results/brief.md) reports completed comparisons. The optional inspection exercise admits reports on a fixed schedule or schedules a follow-up once the previous work clears. An acknowledged stop order withdraws future reports at detection. Unconfirmed orders require containment. The [paired spread](results/paired-spreads.json) compares response choices at matched intervals and workloads. [Timing inputs, sampling and historical coverage](MIGRATION.md#inspection-schedules)

@@ -712,7 +712,6 @@ GUARDS = {
         'tests/test_selection.py',
     ],
     'tools/check.py': ['tests/test_check.py'],
-    'tools/compare.py': ['tests/test_compare.py'],
     'tools/evidence/*.py': ['tests/evidence/'],
     'tools/guards.py': ['tests/tools/test_guards.py', 'tests/test_check.py'],
     'tools/new.py': ['tests/test_tools_new.py', 'tests/test_tools_new_catalogue.py'],

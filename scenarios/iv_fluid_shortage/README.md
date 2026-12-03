@@ -19,7 +19,7 @@ The seven historical run IDs are retained. `subpar_persistent` and `subpar_persi
 
 The resuscitation reserve supplies complete urgent courses. A fraction of patients who miss a course qualify for outside rescue. The remaining patients contribute to the modeled excess deaths and serious surviving cases. The other reserve supplies essential care and contributes separately to postponed procedures and economic losses. The clinical estimates are expected counts. Lagged clinical reports become available once the record covers the six-hour delay.
 
-The legacy package, publication and its original assumptions are preserved at commit `8488047`. The historical methods and assumptions in `results/` describe that publication. The current run command above reads this package's checked program. The [current readings](results/readings.md) show instantaneous stock and outcome values at the start and the horizon. To apply the clinical reporting delay on the command line, add `--lag high_risk_patients.casualties=6h..6h` to a run selecting that outcome.
+The legacy package, publication and its original assumptions are preserved at commit `8488047`. The current run command above reads this package's checked program. The [current readings](results/readings.md) show instantaneous stock and outcome values at the start and the horizon. To apply the clinical reporting delay on the command line, add `--lag high_risk_patients.casualties=6h..6h` to a run selecting that outcome.
 
 
 ## Migration checks

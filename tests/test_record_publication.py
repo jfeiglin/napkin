@@ -126,25 +126,16 @@ def test_scoped_and_whole_catalogue_own_only_current_artifacts(tmp_path, monkeyp
         'assumptions': [],
     }
     (library / 'vocabulary.json').write_text(json.dumps(vocabulary))
-    historical = [scenarios / 'README.md']
+    # Files that no builder writes: the publisher leaves each of them as it is.
+    foreign = [scenarios / 'README.md']
     for sid in ('SC97', 'SC98'):
         folder = scenarios / sid
         results = folder / 'results'
         results.mkdir(parents=True)
         package(folder)
-        historical.extend(
-            results / filename
-            for filename in (
-                'methods.md',
-                'source-verification.json',
-                'assumption-review.json',
-                'runs.csv',
-                'runs.json',
-                'index.html',
-            )
-        )
-    for path in historical:
-        path.write_bytes(b'preserved historical publication\n')
+        foreign.extend(results / filename for filename in ('notes.md', 'table.csv', 'index.html'))
+    for path in foreign:
+        path.write_bytes(b'a file of the owner\n')
     first = scenarios / 'SC97' / 'results'
     second = scenarios / 'SC98' / 'results'
     manifest_file = tmp_path / manifest.PATH
@@ -168,22 +159,12 @@ def test_scoped_and_whole_catalogue_own_only_current_artifacts(tmp_path, monkeyp
     assert main(['--check', *scoped]) == 0
     assert main(['--check', '--jobs', '1']) == 1
     assert manifest.PATH in capsys.readouterr().err
-    assert all(path.read_bytes() == b'preserved historical publication\n' for path in historical)
+    assert all(path.read_bytes() == b'a file of the owner\n' for path in foreign)
 
 
-@pytest.mark.parametrize(
-    'request_args',
-    [
-        ['--only', 'html'],
-        ['--only', 'runs'],
-        ['--only', 'methods'],
-        ['--only', 'assumptions'],
-        ['--committed-spreads'],
-    ],
-)
-def test_historical_formats_explain_the_supported_current_publication(request_args, capsys):
+def test_the_historical_brief_option_explains_the_supported_current_publication(capsys):
     with pytest.raises(SystemExit) as exit_code:
-        main(['--check', *request_args])
+        main(['--check', '--committed-spreads'])
     assert exit_code.value.code == 2
     diagnostic = capsys.readouterr().err.lower()
     assert 'historical' in diagnostic and '8488047' in diagnostic

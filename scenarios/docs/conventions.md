@@ -249,12 +249,11 @@ show which option causes the change.
 
 ## Change a model of the catalogue
 
-`python -B -m tools.compare BASE OTHER` compares two runs by their names, their values and their
-traces. A side is a model, which the tool runs now, or a capture that `--write FILE` keeps. Do these
-steps:
+`python -B -m tools.verify` compares the runs of two builds
+([CONTRIBUTING.md](../../CONTRIBUTING.md#compare-two-builds)). Do these steps:
 
-1. Before the change, keep a capture: `python -B -m tools.compare scenarios/PACKAGE --write before.json --run NAME`.
+1. Before the change, keep a capture: `python -B -m tools.verify capture before --set all`.
 2. Make the change.
-3. Compare: `python -B -m tools.compare before.json scenarios/PACKAGE --run NAME`.
+3. Compare: `python -B -m tools.verify check before --set all`.
 4. Make sure that each difference is one that the change must make.
 5. Write the pages again, and run `python -B -m tools.check --scenario PACKAGE`.

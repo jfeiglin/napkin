@@ -55,7 +55,6 @@ two scales. Other numbers retain full precision during the calculation. Relative
 baseline, and every draw must have a positive baseline on a ratio scale. A refused, stopped or
 incomplete study causes the sampled command to fail before it writes any results.
 
-The historical methods, assumption inventories, source-verification dossiers, run
-tables, HTML and campaign results describe the earlier study. They retain their original
-paths and ownership. The active publication result covers the files in the table above.
-The earlier release and its publication tools are available at revision `8488047`.
+The active publication result covers the files in the table above. The earlier release, its
+publication tools and its results (methods, assumption inventories, source-verification dossiers,
+run tables, HTML and campaign results) are available at revision `8488047`.

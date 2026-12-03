@@ -95,7 +95,7 @@ Write what the research found, and how the model uses each value (scenarios/docs
 README = """\
 # {name}
 
-[Model](model.scn) · [Methods](results/methods.md)
+[Model](model.scn) · [Readings](results/readings.md)
 
 This folder owns the model, evidence, units, tests and generated results. Shared mathematics and vocabulary remain central.
 
