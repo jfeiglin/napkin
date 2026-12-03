@@ -345,13 +345,15 @@ rapid_response (6.0,)
 
 ```text
 napkin.monte_carlo(program, configuration, paths, times, settings=None, *, table=None,
-                   confidence=0.95, with_scales=False, jobs=1)
+                   confidence=0.95, with_scales=False, jobs=1, central=None)
 ```
 
 The function reads the values of `paths` at `times` in a central run and in each sample of a run.
 
 1. The central run is the configuration in `median` mode. It gives each value's unit, label and
-   central value. A central run that stops refuses the study before any sample runs.
+   central value. If you ran it already, give its record in `central`: the study then does not run
+   it again. That record can hold more values than `paths`. A central run that stops refuses the
+   study before any sample runs.
 2. Each sample is the configuration in `sampled` mode, with its own seed.
    `napkin.engine.sampling.SamplingSettings(samples=200, seed=0)` gives the number of samples and
    the seed of the study.

@@ -6,8 +6,11 @@
 1. **The central run** is the configuration in `median` mode: each numeric draw is its distribution's
    median, each categorical one its most likely eligible outcome. It runs first, alone, and its report
    (`report.report`, with no evidence trail) gives each value's unit and label and its central values.
-   A central run that stops before its horizon, at a failure or a pause, refuses the study before any
-   sample runs.
+   A caller that ran it already gives its record (`central`), of any request that holds the paths
+   (`napkin sample` runs every value to list them), and the study reads that record and does not run
+   it again: a request selects what a record keeps of a run, not what the run does
+   (`timeline/record.py`, "What a record holds"). A central run that stops before its horizon, at a
+   failure or a pause, refuses the study before any sample runs.
 2. **The samples** are the configuration in `sampled` mode, each with its own seed
    (`sampling.sampled`), recording only the values that the study reads. Each runs through the run
    store, in this process or in `jobs` processes (`study.run_all`), and gives its values in their
@@ -126,10 +129,12 @@ def monte_carlo(
     confidence=0.95,
     with_scales=False,
     jobs=1,
+    central=None,
 ):
     """The Monte Carlo study of a run (see the module): `paths` and `times` are the caller's, `table`
-    the side table of the compiler or of an artifact (`report.report`), and `jobs` that of
-    `study.run_all`. A path that the program does not have is a KeyError, and a time outside
+    the side table of the compiler or of an artifact (`report.report`), `jobs` that of
+    `study.run_all`, and `central` the record of the central run when the caller ran it (None: the
+    study runs it). A path that the program does not have is a KeyError, and a time outside
     [0, horizon] or a number of jobs that is no whole number from 1 a ValueError, before any run
     starts."""
     settings = settings or SamplingSettings()
@@ -146,15 +151,9 @@ def monte_carlo(
     request = replace(configuration.request, everything=False, keys=keys)
     configuration = replace(configuration, request=request)
     central_run = replace(configuration, mode=MEDIAN, seed=None)
-    central = report(
-        run_all(program, [central_run], jobs=jobs)[0],
-        program,
-        central_run,
-        paths,
-        times,
-        table=table,
-        trails=False,
-    )
+    if central is None:
+        central = run_all(program, [central_run], jobs=jobs)[0]
+    central = report(central, program, central_run, paths, times, table=table, trails=False)
     study = MonteCarlo(settings, paths, times, central)
     if central.stopped is not None:
         return replace(study, refused=f'the central run stops: {central.stopped}')
