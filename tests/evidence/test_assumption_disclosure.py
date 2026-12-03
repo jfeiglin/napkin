@@ -26,7 +26,7 @@ def test_assumption_disclosure_respects_canonical_review_status(tmp_path, status
     )
     model = load_scenario(write_package(tmp_path, {'model.scn': text}, library))
     record = run(model.program, model.configuration)
-    found = report(record, model.program, model.configuration, ['service.served'], [10], model=model.declared)
+    found = report(record, model.program, model.configuration, ['service.served'], [10], table=model.table)
     (traced,) = evidence(found, model.declared, library)
     assert traced.reached.assumptions == {'A-STOP': status}
     stop = [line for line in disclosures(traced) if 'A-STOP' in line]

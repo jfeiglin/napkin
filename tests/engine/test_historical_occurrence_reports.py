@@ -72,7 +72,7 @@ def test_an_older_occurrence_selected_at_a_tied_start_keeps_its_own_reads_after_
     # Return to the same instant after querying the future and reverse the requested path order.
     for artifact_only in (False, True):
         artifact = loads(source_model.artifact().data())
-        evidence = {'table': artifact.table} if artifact_only else {'model': source_model.declared}
+        evidence = {'table': artifact.table} if artifact_only else {'table': source_model.table}
         for at, old, current, selected, recent in [
             (2.5, 3, 1, 'calibration', 'slow_meter'),
             (0.5, 2, 2, 'fast_meter', 'fast_meter'),
@@ -100,7 +100,7 @@ def test_a_stage_assigned_request_credits_only_the_inputs_read_by_that_definitio
     assert result.failure is None
     for original in (False, True):
         artifact = loads(model.artifact().data())
-        evidence = {'model': model.declared} if original else {'table': artifact.table}
+        evidence = {'table': model.table} if original else {'table': artifact.table}
         for at, amount, citation in [(2, 3, 'calibration'), (0.5, 2, 'fast_meter'), (1, 1, 'slow_meter')]:
             (row,) = report(result, artifact.program, cfg, [path], [at], **evidence).values
             assert row.values == (amount,)
@@ -136,7 +136,7 @@ record second: source "Second reading."
     assert result.failure is None
     for original in (True, False):
         artifact = loads(model.artifact().data())
-        evidence = {'model': model.declared} if original else {'table': artifact.table}
+        evidence = {'table': model.table} if original else {'table': artifact.table}
         paths = ['plant.sample#0.saved', 'plant.chosen']
         rows = report(result, artifact.program, model.configuration, paths, [2], **evidence).values
         for row, amount, citation, stage in zip(rows, (2, 1), ('second', 'first'), (0, 1), strict=True):

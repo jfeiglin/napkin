@@ -2,18 +2,18 @@
 record of the run (D10), each with its unit, its label, its lag, its evidence trail, and the
 near-ties of the run.
 
-`report(record, program, configuration, paths, times, lags=None, model=None)` reads one record. The
-model has no report of its own: any named value can be reported, and the caller chooses which. A
-report claims nothing that the record does not show.
+`report(record, program, configuration, paths, times, lags=None, options=(), *, table=None)` reads
+one record. The model has no report of its own: any named value can be reported, and the caller
+chooses which. A report claims nothing that the record does not show.
 
 - **A value** is read as `napkin.engine.read` reads it, in its declared unit: a number, a yes/no, a
   text, or `Unavailable` with the reason (D7), from what the record holds and from nothing else
   (`Record.unavailable`). Each value is read at its own time, so the values follow the times in the
   caller's order, whatever that order is. Its label is the first text under its declaration in the
-  declared model (`model`; of the flow for a field of a flow, of the store for an endpoint's). Where
-  the report names a member (the owner of a value's path, of a part of a trail, of a near-tie; of an
-  occurrence, its receiver), it gives the member's title too (`DeclaredModel.title`: "DC Water"), a
-  label that no value depends on.
+  side table of the program (`table`; of the flow for a field of a flow, of the store for an
+  endpoint's). Where the report names a member (the owner of a value's path, of a part of a trail,
+  of a near-tie; of an occurrence, its receiver), it gives the member's title too
+  (`DeclaredModel.title`: "DC Water"), a label that no value depends on.
 - **A status display** (`member.status`) reads, at each time, the case that the record holds as
   applying (`Shown`): its rating, its text, and its origin, so that two cases with one rating keep
   their own explanations.
@@ -69,7 +69,6 @@ from itertools import pairwise
 import numpy as np
 
 from ..program import parts as p
-from ..program.artifact import SideTable
 from ..program.proofs import Change, Part, Proofs, kind_of
 from ..program.record import Key, Unavailable
 from .timeline.plan import FORMULA, name_of
@@ -187,18 +186,11 @@ def reading_scale(reader, program, path, at):
     return None if floor is None else in_unit(floor, unit)
 
 
-def report(record, program, configuration, paths, times, lags=None, model=None, options=(), *, table=None):
+def report(record, program, configuration, paths, times, lags=None, options=(), *, table=None):
     """The report of a run (see the module): `paths` and `times` are the caller's, `lags` maps a path
-    to its `Lag`. Pass the compiler or artifact side table in `table` for labels and evidence.
-    The legacy `model` argument also accepts a declared model. `options` names the options whose
-    settings a trail cites. A time outside [0, horizon] is a ValueError."""
-    if table is not None:
-        model = table
-    elif model is not None and not isinstance(model, SideTable):
-        # Older callers supply a declared model. Lower it to the same index a saved artifact uses.
-        from ..model.lowering import side_table
-
-        model = side_table(model, program)
+    to its `Lag`. Pass the side table of the compiler or of an artifact in `table` for labels and
+    evidence. `options` names the options whose settings a trail cites. A time outside [0, horizon]
+    is a ValueError."""
     lags = dict(lags or {})
     paths = tuple(paths)
     times = tuple(float(t) for t in times)
@@ -212,12 +204,12 @@ def report(record, program, configuration, paths, times, lags=None, model=None, 
     end, stopped = _end(record, horizon)
     reader = Reader(record, program)
     proofs = Proofs(program, configuration, _changes(record, program))
-    trail = _Trail(record, program, model, proofs, reader, tuple(options))
+    trail = _Trail(record, program, table, proofs, reader, tuple(options))
     reported = []
     for path in paths:
         key = key_of(program, path)
         unit, scale = reader.checked(key)
-        label = _text(model, _origin(program, key))
+        label = _text(table, _origin(program, key))
         lag, note = lags.get(path), None
         if lag is not None:
             kind = _kind(program, proofs, key)
@@ -232,14 +224,14 @@ def report(record, program, configuration, paths, times, lags=None, model=None, 
         # its lag. Its trail follows what it read then.
         read_at = []
         if _is_display(program, key):
-            values = tuple(_shown(reader, program, model, key, t) for t in times)
+            values = tuple(_shown(reader, program, table, key, t) for t in times)
             read_at = list(times)
         elif lag is not None:
             values = tuple(_lagged(record, reader, key, scale, t, lag, read_at) for t in times)
         else:
             values = tuple(in_unit(reader.value(key, t), scale) for t in times)
             read_at = list(times)
-        title = _title(model, key.owner)
+        title = _title(table, key.owner)
         reported.append(Reported(path, unit, label, values, lag, note, trail.of(key, read_at), title))
 
     def failure_details(key):
@@ -248,7 +240,7 @@ def report(record, program, configuration, paths, times, lags=None, model=None, 
     return Report(
         times,
         tuple(reported),
-        _near_ties(record, model),
+        _near_ties(record, table),
         end,
         stopped,
         trail.records(),

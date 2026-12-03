@@ -42,7 +42,7 @@ def served(root, text=SERVICE, library=None, name=None, **inputs):
     given = tuple(InputValue('service', key, Quantity(*value)) for key, value in inputs.items())
     configuration = replace(compiled.configuration, inputs=compiled.configuration.inputs + given)
     record = run(compiled.program, configuration)
-    found = report(record, compiled.program, configuration, ['service.served'], [10], model=compiled.declared)
+    found = report(record, compiled.program, configuration, ['service.served'], [10], table=compiled.table)
     options = compiled.declared.run(name).options if name else ()
     (traced,) = evidence(found, compiled.declared, library, options)
     return found, traced, compiled

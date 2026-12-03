@@ -93,7 +93,7 @@ def test_long_chains_go_through_every_path_with_no_recursion(tmp_path, capsys, m
         record = run(program, configuration)
         assert record.failure is None, record.failure
         assert [found.values for found in read(record, program, paths, [2])] == [(2.0,), (1000.0,)]
-        found = report(record, program, configuration, paths, [2], lags, model=compiled.declared)
+        found = report(record, program, configuration, paths, [2], lags, table=compiled.table)
         assert [value.lag for value in found.values] == [Lag(0.5, 1), Lag(0.5, 1)]
         assert [value.values for value in found.values] == [(pytest.approx(1.25),), (pytest.approx(1000),)]
         assert all(value.trail for value in found.values)
@@ -179,16 +179,16 @@ def test_a_values_trail_is_the_same_whatever_else_its_report_holds(seed):
     takes no part in it."""
     rng = random.Random(seed)
     compiled = compile_text(trails_model(rng), UNITS)
-    program, configuration, model = compiled.program, compiled.configuration, compiled.declared
+    program, configuration, table = compiled.program, compiled.configuration, compiled.table
     record = run(program, configuration)
     assert record.failure is None, record.failure
     times = sorted(rng.sample(TIMES, rng.randint(1, len(TIMES))))
     paths = rng.sample(PATHS, rng.randint(2, len(PATHS)))
     lags = {'plant.water': Lag(0.5, 1)} if 'plant.water' in paths else {}
-    together = report(record, program, configuration, paths, times, lags, model=model)
+    together = report(record, program, configuration, paths, times, lags, table=table)
     for path, value in zip(paths, together.values, strict=True):
         own = {path: lags[path]} if path in lags else {}
-        (alone,) = report(record, program, configuration, [path], times, own, model=model).values
+        (alone,) = report(record, program, configuration, [path], times, own, table=table).values
         assert value.values == alone.values, (seed, path)
         assert value.trail == alone.trail, (seed, path, paths, times)
 

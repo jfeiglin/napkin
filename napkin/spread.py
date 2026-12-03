@@ -60,7 +60,7 @@ def spread(
         paths,
         times,
         settings,
-        model=model.table,
+        table=model.table,
         with_scales=with_scales,
         jobs=jobs,
         progress=progress,

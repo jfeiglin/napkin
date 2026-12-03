@@ -187,7 +187,7 @@ def test_a_report_says_which_flow_with_legs_moved_from_the_rates_that_its_reader
     assert record.failure is None
     # The rate of a leg is the served fraction times its request: the record keeps no history of it.
     assert not any(history.key.steps[-1] == 'actual_rate' for history in record.histories)
-    (done,) = report(record, model.program, configuration, ['site.done'], [2], model=model.declared).values
+    (done,) = report(record, model.program, configuration, ['site.done'], [2], table=model.table).values
     assert done.values == pytest.approx((16,))
     flows = {used.origin: (used.exercised, used.why) for used in done.trail if used.kind == 'flow'}
     assert flows == {

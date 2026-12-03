@@ -116,7 +116,7 @@ def test_observed_fields_are_planned_retained_and_credited(seed):
         proof_names = {f'{part.owner}.{part.origin.rsplit(".", 1)[-1]}' for part in reading.edges}
         assert leaves <= proof_names, (seed, at, 'proof', leaves - proof_names)
         used = set()
-        (row,) = report(record, program, cfg, [ROOT], [at], model=compiled.declared).values
+        (row,) = report(record, program, cfg, [ROOT], [at], table=compiled.table).values
         for entry in row.trail:
             if entry.exercised:
                 used.update(entry.records)

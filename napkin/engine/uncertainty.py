@@ -121,15 +121,15 @@ def monte_carlo(
     times,
     settings=None,
     *,
-    model=None,
+    table=None,
     confidence=0.95,
     with_scales=False,
     jobs=1,
     progress=None,
     cancel=None,
 ):
-    """The Monte Carlo study of a run (see the module): `paths` and `times` are the caller's, `model` the
-    source or artifact evidence table (or a declared model), and `jobs`,
+    """The Monte Carlo study of a run (see the module): `paths` and `times` are the caller's, `table`
+    the side table of the compiler or of an artifact (`report.report`), and `jobs`,
     `progress` and `cancel` are those of `study.run_all`. A path that the program does not have is a
     KeyError, and a time outside [0, horizon] or a number of jobs that is no whole number from 1 a
     ValueError, before any run starts."""
@@ -148,7 +148,7 @@ def monte_carlo(
     configuration = replace(configuration, request=request)
     central_run = replace(configuration, mode=MEDIAN, seed=None)
     central = report(
-        run_all(program, [central_run], jobs=jobs)[0], program, central_run, paths, times, model=model
+        run_all(program, [central_run], jobs=jobs)[0], program, central_run, paths, times, table=table
     )
     study = MonteCarlo(settings, paths, times, central)
     if central.stopped is not None:

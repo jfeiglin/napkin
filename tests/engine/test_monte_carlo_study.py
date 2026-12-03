@@ -66,7 +66,7 @@ def study(model, paths=('tank.water',), times=(4,), samples=24, seed=7, **option
         paths,
         times,
         SamplingSettings(samples, seed),
-        model=model.declared,
+        table=model.table,
         **options,
     )
 

@@ -209,7 +209,7 @@ tuners.due tunings (5000.0, 3538.231256303709, 2076.462512607418)
 ## report and Lag
 
 ```text
-napkin.report(record, program, configuration, paths, times, lags=None, model=None, options=(), *, table=None)
+napkin.report(record, program, configuration, paths, times, lags=None, options=(), *, table=None)
 napkin.Lag(shortest, longest)
 ```
 
@@ -344,7 +344,7 @@ rapid_response (6.0,)
 ## monte_carlo
 
 ```text
-napkin.monte_carlo(program, configuration, paths, times, settings=None, *, model=None,
+napkin.monte_carlo(program, configuration, paths, times, settings=None, *, table=None,
                    confidence=0.95, with_scales=False, jobs=1, progress=None, cancel=None)
 ```
 
@@ -358,7 +358,7 @@ The function reads the values of `paths` at `times` in a central run and in each
 3. A sample that stops before its horizon refuses the study. `refused` names each such sample, and
    the study has no summary.
 
-Give the side table in `model` (`Compiled.table`) for the labels. A path that the program does not
+Give the side table in `table` (`Compiled.table`) for the labels. A path that the program does not
 have raises `KeyError`. A time outside the run raises `ValueError`. The result is a `MonteCarlo`:
 
 | Field or function | What it holds |
@@ -380,7 +380,7 @@ from napkin.engine.sampling import SamplingSettings
 model = napkin.load_scenario('examples/piano_tuners')
 study = napkin.monte_carlo(
     model.program, model.configuration, ['tunings_done'], [8760],
-    SamplingSettings(samples=50, seed=1), model=model.table,
+    SamplingSettings(samples=50, seed=1), table=model.table,
 )
 found = study.spread('tunings_done', 8760)
 print(found.unit, found.summary.central, round(found.summary.mean.value, 1))

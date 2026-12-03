@@ -132,7 +132,7 @@ def test_a_members_value_is_labelled_by_its_templates_text_whatever_the_member()
     model = compiled()
     record = run(model.program, model.configuration)
     found = report(
-        record, model.program, model.configuration, ['north.wear', 'south.wear'], [4], model=model.declared
+        record, model.program, model.configuration, ['north.wear', 'south.wear'], [4], table=model.table
     )
     assert [(value.path, value.label) for value in found.values] == [
         ('north.wear', 'Wear of the pump'),

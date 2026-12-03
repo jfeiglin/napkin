@@ -75,7 +75,7 @@ def test_a_spread_of_a_file_is_the_study_of_its_compiled_run(path):
         ['tank.water'],
         [0, 4],
         SamplingSettings(12, 3),
-        model=model.declared,
+        table=model.table,
     )
     assert [sample.values[0] for sample in found.samples] == pytest.approx(
         [(2, 2 + 4 * r) for r in rates(found)]

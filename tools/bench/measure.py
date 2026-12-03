@@ -281,7 +281,7 @@ def warm_task(task, save):
     times = (0, configuration.request.horizon)
 
     def reported(found):
-        return napkin.report(found, model.program, configuration, paths, times, model=model.declared)
+        return napkin.report(found, model.program, configuration, paths, times, table=model.table)
 
     def report():
         started = time.perf_counter()

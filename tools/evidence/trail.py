@@ -446,7 +446,7 @@ def main(argv=None):
         record = run(compiled.program, compiled.configuration)
         horizon = float(compiled.configuration.request.horizon)
         found = report(
-            record, compiled.program, compiled.configuration, args.paths, [horizon], model=compiled.declared
+            record, compiled.program, compiled.configuration, args.paths, [horizon], table=compiled.table
         )
     except (LanguageError, KeyError, LookupError, ValueError, OSError) as exc:
         print(str(exc), file=sys.stderr)

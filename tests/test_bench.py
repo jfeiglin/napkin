@@ -66,7 +66,7 @@ def written(made, family, n, template, part):
 def reads(made, family, n, path):
     """The origins of the parts that a value of a family's run can read (its evidence trail)."""
     model, record = made(family, n)
-    found = napkin.report(record, model.program, model.configuration, [path], [0], model=model.declared)
+    found = napkin.report(record, model.program, model.configuration, [path], [0], table=model.table)
     return {used.origin for used in found.values[0].trail}
 
 
