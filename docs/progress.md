@@ -40,6 +40,7 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 | Wave | Head | Everyday tests | `tools/verify.py --set all` |
 | --- | --- | --- | --- |
 | 0 | 30a2d3b | 13,896 passed, 4 skipped, 49 strict xfails | 258 of 258 cases agree with the start (c7c23b2). No case breaks a rule of a record. |
+| 1 | 0c0aaba | 13,768 passed, 4 skipped, 37 strict xfails | 258 of 258 cases agree with wave 0 (30a2d3b). No case breaks a rule of a record. |
 
 ## The defects and their packages
 
