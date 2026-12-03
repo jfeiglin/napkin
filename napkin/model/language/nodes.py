@@ -104,8 +104,7 @@ class Member(Node):
 
 @dataclass(frozen=True)
 class Method(Node):
-    """An operation after a dot: `.where(...)`, `.by(...)`, `.at(...)`, `.draw()`, `.start(...)`,
-    `.choose(...)`."""
+    """An operation after a dot: `.where(...)`, `.by(...)`, `.at(...)`, `.draw()`, `.start(...)`."""
 
     base: Node
     name: str
@@ -539,13 +538,6 @@ class Assert(Described):
     """`assert test`."""
 
     test: Node
-
-
-@dataclass(frozen=True)
-class Sees(Line):
-    """`sees path`: what a human player of this actor is shown."""
-
-    path: Node
 
 
 @dataclass(frozen=True)

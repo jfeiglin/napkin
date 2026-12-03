@@ -14,7 +14,7 @@ readings:
 - **Units (D12)**: a number with a name one space after it is a quantity, and its unit runs on
   through `*` and `/` while the next factor is a bare name (no dot, call or power after it). The run
   is kept as written (`Quantity.unit`); `48 h/2` stops before the 2 and `2 h * this.crews` before
-  `this`. A hyphen or a `^` in a unit is refused: `person * year`, `L/h/h`.
+  `this`.
 - **Capitals**: a name with a capital first letter is a template or a member of an enum; the name of
   a value starts with a small letter.
 - **The setup scope**: a top-level line that starts an event (`grinder.refill.start(50 g)`) is a
@@ -36,48 +36,27 @@ CHOICE, OR, AND, NOT, COMPARE, SUM = range(6)
 # The words that name nothing else. `scale` ends a declaration, so it is never read as a unit.
 RESERVED = frozenset(
     {
-        *('true', 'false', 'this', 't', 'SOURCE', 'SINK', 'none'),
-        *('and', 'or', 'not', 'if', 'else', 'in', 'is'),
+        *('true', 'false', 'this', 't', 'SOURCE', 'SINK'),
+        *('and', 'or', 'not', 'if', 'else', 'in'),
         *('from', 'to', 'when', 'after', 'until', 'reset', 'switch', 'move', 'assert', 'flow', 'record'),
         *('readonly', 'input', 'formula', 'event', 'solver', 'enum', 'bool', 'scale'),
     }
 )
-NONE = 'there is no none (D4): leave the declaration out, and say in the documentation or the evidence why'
-# Words of the old notation that start a line, each with what to write now.
-RETIRED = {
-    'output': 'any named value can be reported (D10): name the calculation with an ordinary binding',
-    'let': 'a value is `name = value`; a calculation that follows its inputs is `name = formula(...)`',
-    'var': 'a value that changes is `name: type = value`',
-    'versus': 'a scenario that compares runs runs the engine twice and compares the records (D9)',
-    'share': 'sharing belongs to the endpoint: `outflow.allocation = priority(a, b)` under the stock',
-    'report': 'a model has no report block (D10): the caller selects the paths and the times to report',
-}
 FUNCTIONS = frozenset(
     {
         *('min', 'max', 'clip', 'abs', 'exp', 'expm1', 'ln', 'log1p', 'sqrt', 'erf'),
         *('sum', 'count', 'any', 'all', 'since', 'elapsed', 'priority', 'proportional'),
     }
 )
-# `delayed(x, D)` left the language (docs/design/decisions.md, change 12): it is refused by name, with the
-# form that models a delayed observation.
-DELAYED = (
-    'the language has no delayed read: a delayed observation is an event that waits (`after D:`) and '
-    'then writes'
-)
 DISTRIBUTIONS = frozenset(
     {'uniform', 'triangular', 'pert', 'loguniform', 'normal', 'lognormal', 'categorical'}
 )
-METHODS = frozenset({'where', 'by', 'at', 'draw', 'start', 'choose', 'diff'})
+METHODS = frozenset({'where', 'by', 'at', 'draw', 'start'})
 TYPE_WORDS = frozenset({'bool', 'text', 'number'})
 RATINGS = ('ok', 'degraded', 'failed', 'inactive')
 RECORD_KINDS = ('source', 'source_transfer', 'assumption', 'identity', 'convention')
 SECTIONS = ('inputs', 'solve_for', 'constraints', 'objective')
 HEADER = ('summary', 'horizon', 'scope', 'library', 'resolution')
-# `timescales` left the scenario line (docs/design/decisions.md, change 19): it is refused by name.
-TIMESCALES = (
-    'timescales is no longer a line of the scenario: the engine chooses its own steps, and a run that '
-    'needs finer ones sets max_step in its configuration'
-)
 COMPARISONS = frozenset({'<', '<=', '>', '>=', '==', '!='})
 UP, DOWN = frozenset({'<', '<='}), frozenset({'>', '>='})
 MEMBERSHIP = 'to keep the result of a membership test, put the whole test in brackets: ok = (x in [lo, hi])'
@@ -90,42 +69,18 @@ TOP = (
     'property by its path (`a.b.request = value`), a start of an event (`tank.fill.start(5 L)`), an '
     'assert, a record, a change, options, runs or notes'
 )
-COPIES = (
-    'copies of a template are no form of the language: write each instance (name: Template), or give '
-    'the rows in a table (name: Template from "file.csv")'
-)
 MEMBER = (
-    'a line of an entity is its text, evidence, title, sees, a value (`name: type = value`), a flow, '
-    'an event (`name = event(...):`), a solver (`name = solver:`), an assert or a status case'
+    'a line of an entity is its text, evidence, title, a value (`name: type = value`), a flow, an event '
+    '(`name = event(...):`), a solver (`name = solver:`), an assert or a status case'
 )
 EVENT = (
     'a line of an event is its text, its evidence, a local value or a flow (before the steps), a trigger '
     '(`when C:`), or a step (`after D:`, `after D when C:`, `after D`, `until C`)'
 )
-# Who plays a part belongs to the scenario's wrapper, not to the model (docs/design/decisions.md, changes 19 and 23 after
-# G0): no part of a model has a role, and each is refused by name with where it goes, so that none is
-# lost. The pictures (`napkin draw`) take a thing's role from the stylesheet; `{role}` and `{name}`
-# are the refused line's, to show the line that the stylesheet takes.
-WRAPPER = "belongs to the scenario's wrapper (roles.toml), not to the model"
-PICTURES = 'the pictures take it from the [role] of style.toml, such as {role} = ["{name}"]'
-ROLES = {
-    'entity': f'an entity has no role: who plays it {WRAPPER}, and {PICTURES}',
-    'template': f'a template has no role: who plays its members {WRAPPER}, and {PICTURES}',
-    'member': f'a member has no role: who plays it {WRAPPER}, and {PICTURES}',
-    'event': f'an event has no role: who plays it {WRAPPER}',
-    'case': f'a case has no role: who plays it {WRAPPER}',
-    'change': f'a change sets no role: who plays a part in a variant {WRAPPER}',
-}
 ACTION = (
     'a line of a stage assigns (`x = v`, `x += v`, `x -= v`), starts an event (`e.start(...)`), moves '
     '(`move A from S to D`) or branches (`if C:`, `switch E:`)'
 )
-
-
-def is_role(line):
-    """Whether a line is `role word`."""
-    tokens = line.tokens
-    return len(tokens) == 2 and tokens[0].is_name('role') and tokens[1].kind == 'name'
 
 
 def is_title(line):
@@ -189,13 +144,7 @@ class Cursor:
         if token is None or token.kind != 'name':
             self.fail(message)
         if token.value in RESERVED:
-            self.fail(
-                NONE
-                if token.value == 'none'
-                else f'{token.value} is a word of the language and names nothing else',
-                token,
-                'none' if token.value == 'none' else 'reserved',
-            )
+            self.fail(f'{token.value} is a word of the language and names nothing else', token, 'reserved')
         self.i += 1
         return token.value
 
@@ -348,10 +297,6 @@ class Expressions:
                     )
                 operands.append(self.operation(SUM, bare_in))
                 continue
-            if token.is_name('is'):
-                self.c.fail(
-                    'equality is == and inequality is !=: `is` is no word of the language', code='retired'
-                )
             if token.is_op('->', '<->'):
                 self.c.fail(f'{token.value} joins the two ends of a flow (`flow name: a {token.value} b`)')
             if token.is_op('='):
@@ -496,8 +441,7 @@ class Expressions:
     def quantity(self, token, value):
         """A number and, one space after it, its unit run."""
         first = self.c.peek()
-        # `within` of the old notation is no unit, so the assertion that holds it can say what to write.
-        if not (first is not None and first.kind == 'name' and first.value not in RESERVED | {'within'}):
+        if not (first is not None and first.kind == 'name' and first.value not in RESERVED):
             return n.Number(value, written=token.source, **_place(token))
         if not first.space or first.line != token.line:
             if not first.space:
@@ -507,12 +451,6 @@ class Expressions:
                     'unit',
                 )
             return n.Number(value, written=token.source, **_place(token))
-        if first.value == 'size':
-            self.c.fail(
-                'size is now scale (D8), a numerical hint and no bound: due: tunings = need scale 20000 tunings',
-                first,
-                'retired',
-            )
         if not self.bare(0, first=True):
             self.c.fail(
                 f'{token.source} {first.source}: two values need an operator between them', first, 'syntax'
@@ -521,15 +459,6 @@ class Expressions:
         unit = [('', first.value)]
         while self.c.at_op('*', '/') and self.bare(1):
             unit.append((self.c.take().value, self.c.take().value))
-        following = self.c.peek()
-        if following is not None and following.is_op('-') and not following.space:
-            after = self.c.peek(1)
-            if after is not None and after.kind == 'name' and not after.space:
-                self.c.fail(
-                    'units multiply with *, as in person * year: a hyphen joins no unit (D12)',
-                    following,
-                    'unit',
-                )
         return n.Quantity(value, tuple(unit), written=token.source, **_place(token))
 
     def primary(self):
@@ -570,8 +499,6 @@ class Expressions:
         if name in ('true', 'false'):
             self.c.i += 1
             return n.Bool(name == 'true', **_place(token))
-        if name == 'none':
-            self.c.fail(NONE, code='none')
         if name in ('this', 't'):
             self.c.i += 1
             return n.Name(name, **_place(token))
@@ -592,14 +519,6 @@ class Expressions:
             self.c.fail(f'{name} is a word of the language, not a value', code='reserved')
         self.c.i += 1
         if called:
-            if name == 'chance':
-                self.c.fail(
-                    'a random outcome is a branch on a drawn value (D1): switch categorical(A: 0.7, B: 0.3).draw():',
-                    token,
-                    'retired',
-                )
-            if name == 'delayed':
-                self.c.fail(DELAYED, token, 'delayed')
             if name in FUNCTIONS or name in DISTRIBUTIONS:
                 if name == 'categorical':
                     return n.Call(name, (), self.arguments(named=True), **_place(token))
@@ -895,11 +814,6 @@ class Parser:
         while cursor.at_op('*', '/'):
             op = cursor.take().value
             left = n.UnitOp(op, left, self.unit_term(cursor))
-        following = cursor.peek()
-        if following is not None and following.is_op('-') and not following.space:
-            cursor.fail(
-                'units multiply with *, as in person * year: a hyphen joins no unit (D12)', following, 'unit'
-            )
         return left
 
     def unit_term(self, cursor):
@@ -952,12 +866,6 @@ class Parser:
             return self.assertion(line)
         if word in ('readonly', 'input'):
             return self.declaration(line, 'top')
-        if (
-            word in RETIRED
-            and second is not None
-            and (second.kind == 'name' or (word == 'report' and second.is_op(':')))
-        ):
-            cursor.fail(f'{word} is no longer a word of the language: {RETIRED[word]}', code='retired')
         if word == 'change' and second is not None and second.kind == 'name':
             return self.change(line)
         if word == 'options' and second is not None and second.kind == 'text':
@@ -971,10 +879,7 @@ class Parser:
         if word in ('after', 'until', 'when', 'reset', 'switch', 'move', 'if'):
             cursor.fail(f'{word} belongs to the body of an event')
         if word in RESERVED:
-            cursor.fail(
-                NONE if word == 'none' else f'{word} is a word of the language and names nothing else',
-                code='none' if word == 'none' else 'reserved',
-            )
+            cursor.fail(f'{word} is a word of the language and names nothing else', code='reserved')
         if second is None:
             cursor.fail(TOP)
         if second.is_op('.'):
@@ -989,17 +894,6 @@ class Parser:
         third = cursor.peek(2)
         if third is None or third.kind == 'at':
             return self.entity(line)
-        # `couriers: Courier * 3` of the old notation; a unit's type never multiplies by a number.
-        following, count = cursor.peek(3), cursor.peek(4)
-        if (
-            third.kind == 'name'
-            and not small(third.value)
-            and following is not None
-            and following.is_op('*')
-            and count is not None
-            and count.kind == 'number'
-        ):
-            cursor.fail(COPIES, third, 'retired')
         cursor.i = 2
         declared = self.type(cursor)
         if cursor.at_name('from'):
@@ -1029,8 +923,6 @@ class Parser:
         for child in line.under:
             sub = Cursor(child)
             key = sub.name(f'the lines under the {word} line are {", ".join(HEADER)}')
-            if key == 'timescales':
-                sub.fail(TIMESCALES, child.first, 'retired')
             if key not in HEADER:
                 sub.fail(f'the {word} line has no line {key}; its lines are {", ".join(HEADER)}', child.first)
             if key in found:
@@ -1097,11 +989,6 @@ class Parser:
                 if title is not None:
                     raise SyntaxProblem('an entity has one title', child.number, 0, 'layout')
                 title = self.title_line(child)
-            elif is_role(child):
-                found = ROLES['entity' if small(name) else 'template']
-                raise SyntaxProblem(
-                    found.format(role=child.tokens[1].value, name=name), child.number, first.column, 'role'
-                )
             else:
                 rest.append(child)
         members = self.members(rest)
@@ -1125,20 +1012,12 @@ class Parser:
                 out.append(self.assertion(line))
             elif word == 'status' and second is not None and second.kind == 'name':
                 out.append(self.status(line))
-            elif word == 'sees' and second is not None and second.kind == 'name':
-                cursor.i = 1
-                path = Expressions(cursor).postfix()
-                cursor.end('sees names one value to show: sees depot.spares')
-                self.no_body(line, 'sees')
-                out.append(n.Sees(path, **self.at(line)))
             elif word in ('after', 'until', 'when', 'reset', 'switch', 'move', 'if'):
                 cursor.fail(f'{word} belongs to the body of an event: name = event(...):')
             elif word == 'record':
                 cursor.fail('a record is declared at the top level, and a line cites it with @name')
             elif word == 'event':
                 cursor.fail('an event is a value: name = event(parameters): with its steps under it')
-            elif word in RETIRED and second is not None and second.kind == 'name':
-                cursor.fail(f'{word} is no longer a word of the language: {RETIRED[word]}', code='retired')
             elif word in ('readonly', 'input'):
                 out.append(self.declaration(line, 'entity'))
             elif word in RESERVED and word != 'this':
@@ -1219,9 +1098,6 @@ class Parser:
                     raise SyntaxProblem('a member has one title', child.number, 0, 'layout')
                 found['title'] = self.title_line(child)
                 return True
-            if member and is_role(child):
-                written = ROLES['member'].format(role=child.tokens[1].value, name=name)
-                raise SyntaxProblem(written, child.number, child.first.column, 'role')
             sub = Cursor(child)
             if sub.at_name('in'):
                 if found['range'] is not None:
@@ -1422,8 +1298,6 @@ class Parser:
             if first.kind != 'name':
                 sub.fail(EVENT)
             word = first.value
-            if is_role(child):
-                sub.fail(ROLES['event'], first, 'role')
             if word == 'when':
                 triggers.append(self.trigger(child, name))
             elif word == 'after':
@@ -1442,8 +1316,6 @@ class Parser:
                 sub.fail(f'{word} is an action: it belongs inside a stage (`after 0 h:`)')
             elif word == 'reset':
                 sub.fail('reset is the last line of a trigger (`when C:`)')
-            elif word == 'at' and second is not None and second.kind in ('name', 'number'):
-                sub.fail('there is no `at T:` step in this version: a trigger on t >= T says the same')
             elif word == 'this' or (second is not None and second.is_op('.', '+=', '-=')):
                 sub.fail('an action belongs inside a stage of the event: after 0 h:')
             elif word == 'readonly' or (second is not None and second.is_op(':', '=')):
@@ -1624,8 +1496,6 @@ class Parser:
         if first.kind != 'name':
             cursor.fail(ACTION)
         word = first.value
-        if is_role(line):
-            cursor.fail(ROLES['case'], first, 'role')
         if word == 'switch':
             return self.switch(line)
         if word == 'move':
@@ -1885,17 +1755,7 @@ class Parser:
     def assertion(self, line):
         cursor = Cursor(line)
         cursor.take()
-        if cursor.at_name('initially'):
-            following = cursor.peek(1)
-            if following is not None and following.kind != 'op':
-                cursor.fail(
-                    'there is no `assert initially` in this version: assert over the inputs that give the start'
-                )
         test = self.expression(cursor)
-        if cursor.at_name('within'):
-            cursor.fail(
-                'there is no `within`: a tolerance is a closed interval, assert x in [lo, hi]', code='retired'
-            )
         cites = cursor.cites()
         cursor.end()
         text, evidence = self.described(line)
@@ -1912,8 +1772,6 @@ class Parser:
 
         def label(child):
             # `title "Text"`, as under an entity; any other line is a value or a link.
-            if is_role(child):
-                raise SyntaxProblem(ROLES['change'], child.number, child.first.column, 'role')
             if is_title(child):
                 if 'title' in labels:
                     raise SyntaxProblem('a change has one title', child.number, 0, 'layout')

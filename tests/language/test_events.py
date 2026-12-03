@@ -696,28 +696,11 @@ def test_a_readonly_value_is_assigned_by_no_statement_and_a_move_still_changes_i
         ),
         ('m:\n    d = categorical(A: 1, B: -1)\n', 'distribution'),
         ('m:\n    x = 1\n    d = uniform(this.x, 2)\n', 'distribution'),
-        (
-            'a:\n    d = uniform(1, 2)\nm:\n    go = event():\n        after 0 h:\n            switch a.choose(a.d):\n                X:\n                    this.go.start()\n',
-            'choose',
-        ),
         ('m:\n    x = 1\nm.x += 1\n', 'syntax'),
     ],
 )
 def test_a_part_of_an_event_that_breaks_a_rule_is_refused_by_its_code(text, code):
     assert refused(text).codes == [code]
-
-
-def test_delayed_is_refused_by_name_with_the_event_that_models_a_delayed_observation():
-    """`delayed(x, D)` left the language (docs/design/decisions.md, change 12): the refusal names its line and
-    column, and says that an event waits and then writes in its place."""
-    found = refused("""
-        tank:
-            water: L = 5
-            before = formula(delayed(this.water, 2 h))
-        """)
-    (problem,) = found.problems
-    assert (problem.code, problem.line, problem.column) == ('delayed', 4, 22)
-    assert problem.message.startswith('the language has no delayed read') and '`after D:`' in problem.message
 
 
 # ---- an empty case (docs/design/decisions.md, change 19) ----------------------------------------------------------------

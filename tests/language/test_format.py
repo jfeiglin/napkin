@@ -28,7 +28,9 @@ def placed(path):
 
 
 def test_the_corpus_holds_every_block_of_the_spec():
-    assert len(BLOCKS) == 32
+    # But two, whose forms the language does not hold: block 27, the dispatcher that `sees` and chooses
+    # (docs/design/decisions.md, change 15), and block 31, `y.diff(z)`.
+    assert len(BLOCKS) == 30
     assert {path.name for path in CORPUS.glob('*.csv')} == {'places.csv', 'routes.csv', 'readings.csv'}
 
 
