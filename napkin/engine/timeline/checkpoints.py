@@ -28,11 +28,9 @@ The checkpoint's logical state (`State`) is what a caller inspects and edits.
 
 from __future__ import annotations
 
-import hashlib
 import math
 from decimal import Decimal
 from fractions import Fraction
-from pathlib import Path
 
 from ...core.units import rational
 from ...program import parts as p
@@ -48,36 +46,11 @@ from ...program.checkpoint import (
     encode,
 )
 from ...program.record import Entry, Key, Record
+from ..digest import engine_digest
 from .moment import quantity, span
 from .plan import BUILTINS, STARTS, STATE, _statements, name_of
 from .record import HistoryFull, declared
 from .saved import at_stop, save
-
-_SOURCES = ('engine', 'program', 'core')  # the folders of the package whose code a run runs
-_FILES = ('__init__.py', 'expressions.py', 'distributions.py')
-
-
-def _engine_version():
-    """The SHA-256 of the code that a run runs: the files of `engine/`, `program/` and `core/`, and
-    the modules of expressions and distributions, as they are when the engine is imported."""
-    root = Path(__file__).resolve().parents[2]
-    files = sorted(
-        [path for folder in _SOURCES for path in (root / folder).rglob('*.py')]
-        + [root / name for name in _FILES]
-    )
-    digest = hashlib.sha256()
-    for path in files:
-        digest.update(path.relative_to(root).as_posix().encode() + b'\0')
-        digest.update(hashlib.sha256(path.read_bytes()).digest())
-    return digest.hexdigest()
-
-
-_VERSION = _engine_version()
-
-
-def engine_version():
-    """The version of the engine that runs (`_engine_version`), which a checkpoint names."""
-    return _VERSION
 
 
 def program_digest(program):
@@ -341,7 +314,7 @@ class Breaks:
         self.stops.append(stop)
         return Checkpoint(
             program_digest(plan.program),
-            engine_version(),
+            engine_digest(),
             plan.configuration,
             self.breakpoints,
             stop,

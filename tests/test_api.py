@@ -3,8 +3,7 @@ members of a template and the dynamics, each the object of the module that defin
 first use (D-24).
 
 `import napkin` loads no other module of the package, nor numpy, scipy or jsonschema: a property of a
-fresh interpreter, not a timing. The file names each export's module as text and imports none, so the
-run store's digest of the engine (`store.closure`) reads the engine's files and no more.
+fresh interpreter, not a timing. The file names each export's module as text and imports none.
 """
 
 from __future__ import annotations
@@ -19,98 +18,8 @@ from pathlib import Path
 import pytest
 
 import napkin
-from napkin import store
 
 ROOT = Path(__file__).resolve().parents[1]
-
-# The files of the run store's closure, relative to the package: the files that the engine imports
-# from its timeline (`engine/timeline/`), the expressions and the distributions, with the packages
-# that hold them: the program that it runs, its record, its canonical bytes and its checkpoints
-# (`program/`), the solve library of the declared solvers and of fair sharing (`engine/solve/`), the
-# continuous engine and the typed core that the evaluator reads (`core/`). The engine names no module
-# of the compiler, of the report or of the studies. A new module of the engine changes this list.
-CLOSURE = (
-    '__init__.py',
-    'core/__init__.py',
-    'core/arrays.py',
-    'core/comparisons.py',
-    'core/derivatives.py',
-    'core/errors.py',
-    'core/evaluation.py',
-    'core/expr.py',
-    'core/faces.py',
-    'core/intervals.py',
-    'core/literals.py',
-    'core/ops.py',
-    'core/units.py',
-    'distributions.py',
-    'engine/__init__.py',
-    'engine/allocation.py',
-    'engine/continuous/__init__.py',
-    'engine/continuous/affine.py',
-    'engine/continuous/bounds.py',
-    'engine/continuous/dense.py',
-    'engine/continuous/fields.py',
-    'engine/continuous/highs.py',
-    'engine/continuous/integrate.py',
-    'engine/continuous/kernels.py',
-    'engine/continuous/rate_guard.py',
-    'engine/continuous/segment.py',
-    'engine/continuous/system.py',
-    'engine/continuous/transfers.py',
-    'engine/continuous/walk.py',
-    'engine/departure.py',
-    'engine/failures.py',
-    'engine/solve/__init__.py',
-    'engine/solve/distance.py',
-    'engine/solve/failures.py',
-    'engine/solve/fair.py',
-    'engine/solve/kept.py',
-    'engine/solve/problem.py',
-    'engine/solve/ranked.py',
-    'engine/solve/scaled.py',
-    'engine/solve/solver.py',
-    'engine/solvers.py',
-    'engine/timeline/__init__.py',
-    'engine/timeline/chance.py',
-    'engine/timeline/checkpoints.py',
-    'engine/timeline/collections.py',
-    'engine/timeline/component.py',
-    'engine/timeline/contacts.py',
-    'engine/timeline/declared.py',
-    'engine/timeline/family.py',
-    'engine/timeline/lines.py',
-    'engine/timeline/moment.py',
-    'engine/timeline/network.py',
-    'engine/timeline/occurrences.py',
-    'engine/timeline/plan.py',
-    'engine/timeline/pools.py',
-    'engine/timeline/rate_scope.py',
-    'engine/timeline/reads.py',
-    'engine/timeline/record.py',
-    'engine/timeline/region.py',
-    'engine/timeline/run.py',
-    'engine/timeline/saved.py',
-    'engine/timeline/selection.py',
-    'engine/timeline/sparse.py',
-    'engine/timeline/stocks.py',
-    'engine/timeline/trees.py',
-    'engine/timeline/triggers.py',
-    'engine/timeline/way.py',
-    'engine/timeline/ways.py',
-    'expressions.py',
-    'program/__init__.py',
-    'program/artifact.py',
-    'program/canonical.py',
-    'program/check.py',
-    'program/checkpoint.py',
-    'program/config.py',
-    'program/parts.py',
-    'program/proofs.py',
-    'program/reach.py',
-    'program/record.py',
-    'program/refs.py',
-)
 
 # The public API, each with the module that defines it. `spread` and `dynamics` are modules.
 API = {
@@ -153,13 +62,9 @@ def fresh(code):
 LOADED = 'import sys; print(*sorted(m for m in sys.modules if m.partition(".")[0] in ("napkin", *{heavy})))'
 
 
-def test_the_run_store_reads_the_same_engine_files_as_before_the_api():
-    assert [path.relative_to(store.PACKAGE).as_posix() for path in store.closure()] == list(CLOSURE)
-
-
 def test_the_package_file_imports_no_module_of_the_package():
-    """An import statement anywhere in the file, a function body included, would bring its module into
-    the store's closure (`store.closure` walks every node)."""
+    """The file names the module of each export as text and has no import statement of the package,
+    also in a function body: a module of the package loads only at the first use of its export."""
     tree = ast.parse((ROOT / 'napkin' / '__init__.py').read_bytes())
     named = [
         node
@@ -219,6 +124,7 @@ def test_the_version_and_the_schema_version_are_plain_attributes():
     assert napkin.SCHEMA_VERSION == '0.0.1' and isinstance(napkin.__version__, str)
 
 
+@pytest.mark.smoke
 def test_load_scenario_accepts_a_package_folder(tmp_path):
     from napkin.commands.new import files
 

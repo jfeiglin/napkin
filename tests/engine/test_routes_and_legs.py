@@ -263,6 +263,7 @@ def test_a_store_that_only_receives_elsewhere_can_be_an_end_of_a_route():
     agrees_with_the_oracle(program, 2, keys, [0, 1, 2])
 
 
+@pytest.mark.smoke
 def test_a_leg_request_that_moves_keeps_its_flow_at_its_fraction():
     """The labor leg asks a tenth of the crew's hours each hour, and nothing limits either leg: the
     fraction is 1, the hours fall as 100 exp(-t / 10) and the work leg moves 8 L/h."""

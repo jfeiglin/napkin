@@ -237,6 +237,7 @@ def test_the_dispatch_saved_at_its_stop_goes_on_in_a_fresh_process_as_the_run_st
     assert values_at(fresh, program, 'sent', [1]) == (1,)
 
 
+@pytest.mark.smoke
 def test_a_session_goes_on_from_a_saved_stop_in_this_process_and_its_log_starts_there(tmp_path):
     program = pump_dispatch()
     session = Session(program, ONE_HOUR, [BEFORE_SWITCH])
@@ -526,7 +527,7 @@ def test_a_saved_stop_goes_on_only_with_its_program_its_engine_and_its_run(tmp_p
     (tmp_path / 'other').write_bytes(b'napkin program 2\n')
     with pytest.raises(CheckpointError, match='not a napkin checkpoint'):
         Session.load(tmp_path / 'other', program)
-    monkeypatch.setattr(session_module, 'engine_version', lambda: '0' * 64)
+    monkeypatch.setattr(session_module, 'engine_digest', lambda: '0' * 64)
     with pytest.raises(CheckpointError, match='another version of the engine'):
         Session.load(path, program)
 

@@ -216,6 +216,7 @@ def test_a_flow_with_legs_that_runs_short_leaves_its_share_of_the_limit_to_the_o
     assert found == pytest.approx([10, 0, 90], abs=1e-9)
 
 
+@pytest.mark.smoke
 def test_the_running_total_of_a_drain_with_legs_is_exact_and_stops_when_the_stock_is_empty():
     """The stock falls 10 L/h from 100 L and is empty at 10 h; its running total is 100 t - 5 t^2 L h,
     375 at 5 h and 500 from 10 h on. The spares that go with it stop with it, at 900 L."""
@@ -262,6 +263,7 @@ def test_an_empty_store_passes_on_what_comes_in_and_feeds_an_exact_quadratic_tot
     assert at(record, program, 'line.exposure', 10) == pytest.approx([250], rel=1e-12)
 
 
+@pytest.mark.smoke
 def test_an_inflow_linear_in_a_decaying_stock_matches_its_closed_form():
     """pending = 100 e^(-0.2 t); value' = 3 pending gives 1500 (1 - e^(-0.2 t))."""
     b = Builder(UNITS)

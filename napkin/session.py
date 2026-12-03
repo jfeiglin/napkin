@@ -47,8 +47,9 @@ from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from typing import Any
 
+from .engine.digest import engine_digest
 from .engine.timeline import Plan, Run, read
-from .engine.timeline.checkpoints import engine_version, program_digest
+from .engine.timeline.checkpoints import program_digest
 from .engine.timeline.plan import name_of
 from .engine.timeline.record import declaration, key_of, unit_of
 from .program import parts as p
@@ -155,7 +156,7 @@ class Session:
         `configuration` (when it is given), with the fields that differ."""
         if program_digest(program) != checkpoint.program:
             raise CheckpointError('the checkpoint is of another program: the SHA-256 of its bytes differs')
-        if engine_version() != checkpoint.engine:
+        if engine_digest() != checkpoint.engine:
             raise CheckpointError(
                 'the checkpoint was made by another version of the engine: resume it with that version'
             )

@@ -304,6 +304,7 @@ def test_napkin_run_lists_no_occurrence_and_reads_one_by_its_id(tmp_path, capsys
     ]
 
 
+@pytest.mark.smoke
 def test_the_tank_of_the_spec_delivers_3_litres_an_hour_until_2_h_40_min(tmp_path, capsys):
     """8 L at 3 L/h: empty at 8/3 h = 2 h 40 min; the request stays 3 L/h and the capacity 5 L/h."""
     model = package(tmp_path / 'tank', TANK, UNITS)
