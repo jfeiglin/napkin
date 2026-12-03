@@ -891,6 +891,12 @@ def _windows(a, b, crossing):
     return windows
 
 
+def moved(s, t):
+    """Whether two times of one decision differ by more than `MOVED` plus 1e-9 of the time: they do not
+    agree."""
+    return abs(s - t) > MOVED + 1e-9 * abs(s)
+
+
 def _by(a, b):
     """The size of the difference of two numbers: absolute, and relative to the larger."""
     size = abs(a - b)
@@ -918,13 +924,13 @@ def numerical(base, other, crossing=1e-8, worked_out=frozenset()):
                 )
             )
             break
-        moved = abs(_number(x['t']) - _number(y['t']))
-        worst = max(worst, moved)
-        if moved > MOVED + 1e-9 * abs(_number(x['t'])):
+        s, t = _number(x['t']), _number(y['t'])
+        worst = max(worst, abs(s - t))
+        if moved(s, t):
             stops.append(
                 (
                     'decision',
-                    f'decision {k} moved by {moved:.3g} h: {x["kind"]} {x["part"]} {x["owner"]} from '
+                    f'decision {k} moved by {abs(s - t):.3g} h: {x["kind"]} {x["part"]} {x["owner"]} from '
                     f'{x["t"]} to {y["t"]} h',
                 )
             )

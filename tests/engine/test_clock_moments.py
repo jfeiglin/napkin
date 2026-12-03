@@ -12,7 +12,7 @@ and after an edit and a resume. The named cases give the rates and levels worked
 
 from __future__ import annotations
 
-import random
+from contextlib import suppress
 from fractions import Fraction
 
 import pytest
@@ -29,7 +29,6 @@ from napkin.program.build import (
     endpoint,
     event,
     flow,
-    fmin,
     formula,
     ifelse,
     input_,
@@ -47,159 +46,11 @@ from napkin.program.build import (
 from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
+from tests.engine.networks import FACTORS, HORIZON, LOOK, TIMES, UNITS, compared, network, rate
 from tests.engine.resume_parity import assert_resume_parity
 from tests.engine.test_checkpoints import in_a_fresh_process
 from tests.reference.errors import NotCovered
 from tests.reference.from_program import run_of, value_at, values_at
-
-UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
-HORIZON = 4
-TIMES = [Fraction(k, 4) for k in range(4 * HORIZON + 1)]
-STORES = {  # start, lower, upper
-    'empty': (0, 0, None),
-    'stocked': (6, 0, None),
-    'full': (8, 0, 8),
-    'small': (2, 0, 10),
-}
-LOOK = 'ops.look.step[0]'  # the reading stage, where the runs with an edit stop
-# A component refuses a store that rests on a bound between flows whose rates move where local
-# sharing could raise a flow above its request (`component.Held`): the engine has no answer there.
-NO_ANSWER = ('rests on a bound between a flow in and a flow out',)
-COMPARE = ('lt', 'le', 'gt', 'ge')
-FACTORS = (
-    {'hour': 0, 'factor': 1},
-    {'hour': 1, 'factor': 2},
-    {'hour': 2, 'factor': 1},
-    {'hour': 3, 'factor': 3},
-)
-
-
-def rate(number):
-    return q(number, 'L/h')
-
-
-def compared(op, left, right):
-    return {'lt': left < right, 'le': left <= right, 'gt': left > right, 'ge': left >= right}[op]
-
-
-def network(seed, *, empty_time=None):
-    """A random program (see the module): stores `s<k>.water`, flows `f<k>.pipe`, the table
-    `readings`, and the operator `ops`, whose events read the rates. Gives the program, the keys to
-    compare, and an edit of a store (its key and a level within its bounds)."""
-    rng = random.Random(seed)
-    b = Builder(UNITS)
-    readings = b.template('Reading', input_('hour', 'h', 0), input_('factor', '', 1))
-    b.table('readings', readings, FACTORS)
-    factor = readings.instances.by('hour').at(t).factor
-    count = rng.randint(1, 2)
-    kinds = [rng.choice(list(STORES)) for _ in range(count)]
-    ends = list(range(count))
-
-    def level(s):
-        return named(f's{s}').water
-
-    def request():
-        """A request whose condition changes at a time that a stage or a key time meets often."""
-        r1, r2 = rng.choice([0, Fraction(1, 2), 1, 2]), rng.choice([Fraction(1, 2), 1, 2, 3])
-        kind = rng.choice(['constant', 'time', 'time', 'store', 'store', 'keyed', 'least'])
-        if kind == 'constant':
-            return rate(r2)
-        if kind == 'time':
-            test = compared(rng.choice(COMPARE), t, q(rng.choice([1, 2, 3]), 'h'))
-            return formula(ifelse(test, rate(r1), rate(r2)))
-        if kind == 'store':
-            test = compared(rng.choice(COMPARE), level(rng.choice(ends)), q(rng.choice([1, 2, 4, 6, 8]), 'L'))
-            return formula(ifelse(test, rate(r1), rate(r2)))
-        if kind == 'keyed':
-            return formula(factor * rate(r2))
-        return formula(fmin(rate(r2), ifelse(t >= q(rng.choice([1, 2, 3]), 'h'), rate(r1), rate(3))))
-
-    flows = []
-    for _ in range(rng.randint(1, 3)):
-        source = rng.choice([None, None, *ends])
-        sink = rng.choice([s for s in [None, *ends] if s != source or s is None])
-        if source is None and sink is None:
-            sink = rng.choice(ends)
-        flows.append((source, sink, request()))
-    for s, kind in enumerate(kinds):
-        start_level, lower, upper = STORES[kind]
-        capacity = rng.choice([None, None, None, rate(3)])
-        b.entity(
-            f's{s}',
-            value('water', 'L', start_level, lower=lower, upper=upper, outflow=endpoint(capacity=capacity)),
-        )
-
-    def end(s, outside):
-        return outside if s is None else level(s)
-
-    for k, (source, sink, asked) in enumerate(flows):
-        b.entity(f'f{k}', flow('pipe', end(source, SOURCE), end(sink, SINK), request=asked))
-
-    # The pipe of an occurrence of `deliver` drains `delivered`: its outflow has a flow to read.
-    delivered = rng.choice(ends)
-    met = {(delivered, 'outflow')}
-    for source, sink, _ in flows:
-        met |= {(source, 'outflow'), (sink, 'inflow')}
-    reads = [named(f'f{k}').pipe.actual_rate for k in range(len(flows))]
-    reads += [
-        getattr(level(s), side).actual_rate
-        for s in ends
-        for side in ('outflow', 'inflow')
-        if (s, side) in met
-    ]
-    picked = rng.choice(reads)
-    # The reading stage, at a time that crossings and key times meet often, and the next round's.
-    looking = [after(q(rng.choice([1, 2, 2, 3]), 'h'), assign(this.seen, rng.choice([picked, this.twice])))]
-    if rng.random() < 0.5:
-        looking.append(after(q(0, 'h'), assign(this.again, picked)))
-    parts = [
-        value('seen', 'L/h', -1),
-        value('again', 'L/h', -1),
-        value('noted', 'L/h', -1),
-        value('twice', 'L/h', formula(picked * 2)),
-        event('look', *looking),
-    ]
-    # Two firings at one time: the first starts `deliver`, whose pipe joins a store; the second
-    # captures, passes or waits on a rate (read after the first, before the flows settle again).
-    if rng.random() < 0.6:
-        at = q(rng.choice([1, 2, 3]), 'h')
-        pipe = flow('pipe', level(delivered), SINK, request=rate(rng.choice([1, 2])))
-        parts.append(
-            event(
-                'deliver', pipe, after(q(1, 'h')), when(t >= at, start(this.deliver), reset=reset_when(False))
-            )
-        )
-        watched = rng.choice([picked, level(delivered).outflow.actual_rate])
-        how = rng.choice(['capture', 'argument', 'delay', 'none'])
-        if how == 'capture':
-            note = when(
-                t >= at,
-                start(this.note, local.got),
-                reset=reset_when(False),
-                captures=(value('got', 'L/h', watched),),
-            )
-        else:
-            note = when(
-                t >= at, start(this.note, watched if how == 'argument' else rate(1)), reset=reset_when(False)
-            )
-        delay = watched * q(1, 'h*h/L') if how == 'delay' else q(0, 'h')
-        if how != 'none':
-            parts.append(
-                event(
-                    'note', param('copy', 'L/h'), after(delay, assign(named('ops').noted, local.copy)), note
-                )
-            )
-    b.entity('ops', *parts)
-    b.setup(start(named('ops').look))
-    if empty_time is not None:
-        idle = b.entity('unrelated', event('wait', after(q(empty_time, 'h'))))
-        b.setup(start(idle.wait))
-    keys = [Key(f's{s}', ('water',)) for s in ends] + [
-        Key('ops', (name,)) for name in ('seen', 'again', 'noted')
-    ]
-    edited = rng.choice(ends)
-    _, lower, upper = STORES[kinds[edited]]
-    return b.finish(), keys, (Key(f's{edited}', ('water',)), rng.choice([lower, upper or 5]))
 
 
 def engine_records(program, configuration, edit):
@@ -216,19 +67,22 @@ def engine_records(program, configuration, edit):
     return [made.resume(), resume(program, loads(dumps(edited)))]
 
 
+class Refused(AssertionError):
+    """The engine stops with a failure of the kind `method_cannot_hold` where the reference interpreter
+    completes."""
+
+
 def compare(seed, edit=False, method=None):
     program, keys, change = network(seed)
     configuration = Configuration(Request(HORIZON), method=method)
     try:
         oracle, failed = run_of(program, configuration, [(LOOK, None, [change])] if edit else [])
-    except NotCovered:
-        return
+    except NotCovered as gap:
+        pytest.skip(f'the reference interpreter does not cover seed {seed}: {gap}')
     expected = None
     paths = ('edited in place', 'edited from a checkpoint') if edit else ('straight through',)
     for path, record in zip(paths, engine_records(program, configuration, change if edit else None)):
         message = None if record.failure is None else record.failure.detail('message')
-        if message is not None and any(reason in message for reason in NO_ANSWER):
-            continue
         if oracle is None:  # the setup fails
             assert message is not None and record.failure.t == 0, (seed, str(failed))
             continue
@@ -237,6 +91,8 @@ def compare(seed, edit=False, method=None):
             assert record.failure.t == pytest.approx(float(oracle.view.t)), (seed, str(failed), message)
             horizon = oracle.view.t - Fraction(1, 10**9)  # what happens at the failure is not compared
         else:
+            if message is not None and record.failure.detail('kind') == 'method_cannot_hold':
+                raise Refused(seed, path, float(record.failure.t))
             assert message is None, (seed, message)
             horizon = Fraction(HORIZON)
         times = [time for time in TIMES if time < horizon]
@@ -254,14 +110,57 @@ def compare(seed, edit=False, method=None):
                 )
 
 
-@pytest.mark.parametrize('seed', range(200))
+# Today's seeds on which the engine's own choice stops with the kind `method_cannot_hold` where the
+# reference interpreter completes: Component refuses a store on its bound between a flow in and a flow
+# out whose rates move (`component.Held`), straight through and after the edit.
+REFUSED = (
+    'audit 3.3: Component refuses a store on its bound between moving flows; the reference completes (L3)'
+)
+STRAIGHT_REFUSED = {38, 109, 129, 153, 189}
+EDITED_REFUSED = {38, 61, 80, 109, 129, 135, 151, 153, 189}
+MORE_STRAIGHT_REFUSED = {
+    *(226, 256, 307, 422, 434, 445, 482, 530, 610, 650, 684, 710, 827, 904, 935, 957, 1003, 1011, 1061),
+    *(1129, 1200, 1226, 1231, 1240, 1286, 1290, 1371, 1499, 1534, 1535, 1633, 1699, 1714, 1775, 1791),
+    *(1800, 1821, 2037, 2118),
+}
+MORE_EDITED_REFUSED = {
+    *(226, 256, 262, 302, 307, 422, 434, 482, 500, 530, 684, 710, 827, 875, 904, 935, 957, 1003, 1011),
+    *(1061, 1129, 1200, 1226, 1231, 1240, 1286, 1290, 1371, 1499, 1528, 1534, 1535, 1633, 1699, 1714),
+    *(1775, 1791, 1800, 1821, 2037, 2118),
+}
+# The reference interpreter covers 199 of the seeds 0-199, straight through and after the edit (not
+# seed 105: a ring of stores).
+COVERED = 199
+
+
+def seeds(numbers, refused):
+    return [
+        pytest.param(seed, marks=pytest.mark.xfail(strict=True, raises=Refused, reason=REFUSED))
+        if seed in refused
+        else seed
+        for seed in numbers
+    ]
+
+
+@pytest.mark.parametrize('seed', seeds(range(200), STRAIGHT_REFUSED))
 def test_a_moment_s_own_changes_and_every_reader_agree_with_the_oracle(seed):
     compare(seed)
 
 
-@pytest.mark.parametrize('seed', range(200))
+@pytest.mark.parametrize('seed', seeds(range(200), EDITED_REFUSED))
 def test_an_edit_at_a_stop_before_the_read_agrees_in_place_and_resumed(seed):
     compare(seed, edit=True)
+
+
+@pytest.mark.parametrize('edit', [False, True], ids=['straight', 'edited'])
+def test_the_reference_covers_at_least_the_seeds_that_it_covers_today(edit):
+    covered = 0
+    for seed in range(200):
+        program, _, change = network(seed)
+        with suppress(NotCovered):
+            run_of(program, Configuration(Request(HORIZON)), [(LOOK, None, [change])] if edit else [])
+            covered += 1
+    assert covered >= COVERED
 
 
 @pytest.mark.parametrize(('method', 'seed'), [('sparse', 1218), ('sparse', 424)])
@@ -292,9 +191,14 @@ def test_an_opening_checkpoint_keeps_the_incoming_rates_that_justify_its_balance
 
 
 @pytest.mark.deep
-@pytest.mark.parametrize('seed', range(200, 2200))
+@pytest.mark.parametrize('seed', seeds(range(200, 2200), MORE_STRAIGHT_REFUSED))
 def test_more_moments_and_readers_agree_with_the_oracle(seed):
     compare(seed)
+
+
+@pytest.mark.deep
+@pytest.mark.parametrize('seed', seeds(range(200, 2200), MORE_EDITED_REFUSED))
+def test_more_edits_at_a_stop_agree_in_place_and_resumed(seed):
     compare(seed, edit=True)
 
 

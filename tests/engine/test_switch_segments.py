@@ -43,7 +43,7 @@ from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
 from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
 from tests.comparison_bands import band_samples
-from tests.engine.test_clock_moments import LOOK, UNITS, network, rate
+from tests.engine.networks import LOOK, UNITS, network, rate
 from tests.engine.test_round_rate_reads import check
 from tests.reference.from_program import run_of, value_at
 
