@@ -9,11 +9,12 @@ module of `napkin/` and `tools/` has a pattern, that each pattern matches a modu
 exists.
 
 The seed of the map: the tests whose file names name a module, and the tests that import it. The
-durations of the everyday tier set the size of each list: the tests of one module take about 3 min
-with 2 workers. The modules that almost all tests import (`plan.py`, `run.py`, `moment.py`,
-`sparse.py`, the package's `__init__.py`, the program and the compiler) get a representative subset:
-`ENGINE`, which runs each method of the timeline, a checkpoint and its resume, the records and their
-readers and the reference engine, and then the tests of the rules that the module makes.
+durations of the everyday tier set the size of each list: the tests of one module take at most about
+250 s of that tier, which is less than 3 min with 2 workers. The modules that almost all tests import
+(`plan.py`, `run.py`, `moment.py`, `sparse.py`, the package's `__init__.py`, the program and the
+compiler) get a representative subset: `ENGINE`, which runs each method of the timeline, a checkpoint
+and its resume, the records and their readers and the reference engine, and then the tests of the
+rules that the module makes.
 
 When you add a module, give it a pattern. When you add a test that is the best guard of a module, add
 it to the list of the module.

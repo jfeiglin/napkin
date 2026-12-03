@@ -17,8 +17,8 @@ computes, which a datum, being a number, cannot be.
 --touched checks the changes since the merge base of HEAD with --base REV (default: the branch of
 the repair, `TOUCHED_BASE`). It runs ruff on the changed Python files, the tests marked `smoke`, and
 then the tests that guard the changed source files (`tools/guards.py`) with the tests of `ALWAYS`
-that exist, each with 2 workers. It does not run a changed test file for itself: give it with
---tests. --touched --plan shows the selection.
+that exist, each with 2 workers. It does not run a changed test file for itself: check it with
+--tests PATH. --touched --plan shows the selection.
 
 --all retains the complete tests and catalogue publication comparison.
 --all --deep also runs exhaustive admission tests and replays three stored simulations.
@@ -635,8 +635,8 @@ def touched_check(parser, base, jobs, plan):
     print(f'Scope: {len(changed)} changed files (the changes since the merge base of HEAD with {base})')
     for label, key in (
         ('Guarded modules', 'guarded'),
-        ('Not guarded (no pattern in tools/guards.py; choose their tests with --tests)', 'unguarded'),
-        ('Changed tests (not run for themselves; give them with --tests)', 'changed_tests'),
+        ('Not guarded (no pattern in tools/guards.py; check their tests with --tests PATH)', 'unguarded'),
+        ('Changed tests (not run for themselves; check them with --tests PATH)', 'changed_tests'),
         ('Lint', 'lint'),
         ('Smoke test files (pytest -m smoke)', 'smoke'),
         ('Guarding tests', 'tests'),
