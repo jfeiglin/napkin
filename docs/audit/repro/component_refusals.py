@@ -4,10 +4,11 @@ Usage, from the root of the repository:
 
     python docs/audit/repro/component_refusals.py [FIRST LAST [SECONDS]]
 
-The networks are those of `tests/engine/test_clock_moments.py`, which skips a seed when the engine
-stops with "rests on a bound between a flow in and a flow out" (`NO_ANSWER`). For each seed from
-FIRST to LAST - 1 that the engine stops in this way, the script runs the reference interpreter of
-the test, and the engine again with `plan.LIMIT` set to 0 in memory, which sends the set to Sparse.
+The networks are those of `tests/engine/test_clock_moments.py`, which skipped a seed when the engine
+stopped with "rests on a bound between a flow in and a flow out" (it now expects the kind
+`method_cannot_hold` there). For each seed from FIRST to LAST - 1 that the engine stops with that
+kind, the script runs the reference interpreter of the test, and the engine again with `plan.LIMIT`
+set to 0 in memory, which sends the set to Sparse.
 
 The default is the one seed 38 (about 10 s). `0 200 600` runs the 200 seeds of the test, where the
 audit found the seeds 38, 105, 109, 129, 153 and 189. SECONDS limits the time (default 50).
@@ -59,8 +60,7 @@ def main():
         program, keys, _ = tcm.network(seed)
         configuration = tcm.Configuration(tcm.Request(tcm.HORIZON))
         record = tcm.run(program, configuration)
-        message = None if record.failure is None else record.failure.detail('message')
-        if message is None or not any(reason in message for reason in tcm.NO_ANSWER):
+        if record.failure is None or record.failure.detail('kind') != 'method_cannot_hold':
             continue
         refused.append(seed)
         head = f'seed {seed}: Component stops at t = {float(record.failure.t):g} h'
