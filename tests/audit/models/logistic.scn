@@ -1,0 +1,9 @@
+# Section 3.1 of the audit. Logistic growth to 10 L. Component stops with a failure entry at 0 h.
+# Sparse (--limit 0) stops at 109.03 h.
+scenario "Logistic growth"
+    horizon 2000 h
+
+pop:
+    x: L = 0.1 L in [0 L,]
+    flow grow: SOURCE -> this.x
+        request = formula(this.x * (10 L - this.x) / (10 L) / (5 h))

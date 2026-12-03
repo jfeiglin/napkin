@@ -1,0 +1,11 @@
+# By design (D15, "A request is soft"). An empty stock with an inflow that asks 1 L/h and an outflow
+# that asks 3 L/h. Local sharing raises the inflow to 3 L/h, three times its request.
+scenario "A flow above its request at a bound"
+    horizon 4 h
+
+tank:
+    level: L = 0 L in [0 L,]
+    flow fill: SOURCE -> this.level
+        request = 1 L/h
+    flow drain: this.level -> SINK
+        request = 3 L/h

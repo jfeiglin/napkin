@@ -944,12 +944,13 @@ def _rises(comp, f, request):
     `t * 1 L/h/h` at 0 h or `since(e) * 1 L/h/h` when e starts: it follows its request (D3) unless
     an end of it is a store held at the bound that the flow would leave, which the flow cannot
     start to move by itself; such a flow, and one whose rate is zero below a positive request, is
-    held at zero, starved."""
+    held at zero, starved. A store that the solve releases at this moment holds no bound after it
+    (`_held`), so it does not starve the flow (audit 3.4)."""
     return (
         request(0) == 0
         and request.sign_after() > 0
-        and (f.src, 'lo') not in comp.faces
-        and (f.dst, 'hi') not in comp.faces
+        and not _held(f.src, 'lo', comp)
+        and not _held(f.dst, 'hi', comp)
     )
 
 

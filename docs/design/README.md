@@ -150,7 +150,7 @@ libraries.
 
 | Library | What napkin uses it for | Where |
 | --- | --- | --- |
-| SciPy `Radau` | The integrator of the continuous engine. The engine drives it one step at a time. | `napkin/engine/solvers.py` |
+| SciPy `Radau` | The integrator of the continuous engine. The engine drives it one step at a time. Each numerical method makes its own instance: Component, Sparse and MovingDeclared. `solvers.py` gives the interface of an adapter, which only the tests of the solvers use, and the helpers that the methods share. | `napkin/engine/continuous/integrate.py`, `napkin/engine/timeline/sparse.py`, `napkin/engine/timeline/declared.py`, `napkin/engine/solvers.py` |
 | HiGHS, as SciPy bundles it | The linear programs of the sharing at a bound, and the kept instance of each declared solver | `napkin/engine/continuous/highs.py`, `napkin/engine/solve/kept.py` |
 | `qdldl` | The LDL' factorization of the final distance step of a declared solver ([change 18](decisions.md#change-18)) | `napkin/engine/solve/distance.py` |
 | SciPy `quad` | The amount that a curved rate moves over an interval | `napkin/engine/continuous/transfers.py` |
@@ -171,8 +171,10 @@ no handler for an operation must say so, so no operation is half supported witho
 ## Archive
 
 The working notes of the rewrite are kept in git at commit `af5428b` under `scratch/`: the
-spec, the plan, the audits and the prototypes. The commits after it do not hold `scratch/`. To read
-one of these files, give its commit and its name to git:
+spec, the plan, the audits and the prototypes. The commits after it do not hold `scratch/`. The
+folder [spec/](spec/README.md) holds a copy of the two files that the code cites: the spec and the
+rulings of the prototypes. To read another of these files, give its commit and its name to git, in a
+clone that holds the commit:
 
 ```sh
 git show af5428b:scratch/rewrite/spec.md

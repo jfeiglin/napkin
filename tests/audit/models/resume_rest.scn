@@ -1,0 +1,25 @@
+# Section 3.5 of the audit, in a small model. `finished` rests on its bound of 0 L: its two inflows
+# give less than `deliver` asks. The set of the four stocks goes to Sparse. A breakpoint at
+# plant.look.step[0] stops the run at 3 h. The run restored from the saved state of that stop
+# settles `finished` again and takes other steps, so its record is not the record of the run that
+# goes on in place.
+scenario "A stock that rests on its bound at a stop"
+    horizon 6 h
+
+plant:
+    room_a: L = 70 L in [0 L,]
+    room_b: L = 30 L in [0 L,]
+    finished: L = 0 L in [0 L,]
+    used: L = 0 L
+    mark: L = 0 L
+    flow fill_a: this.room_a -> this.finished
+        request = formula(this.room_a / (30 h))
+    flow fill_b: this.room_b -> this.finished
+        request = formula(this.room_b / (70 h))
+    flow deliver: this.finished -> this.used
+        request = 4 L/h
+    look = event():
+        after 3 h:
+            this.mark = 1 L
+
+plant.look.start()

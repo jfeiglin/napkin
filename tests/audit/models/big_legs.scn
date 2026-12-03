@@ -1,0 +1,13 @@
+# Section 4.2 of the audit. A flow with two legs empties a stock of 100,000,000 L. The method is
+# Lines, with exact rates. The run stops at 3.33 h: "incompatible crossing levels".
+scenario "A large stock that a flow with two legs empties"
+    horizon 5 h
+
+tank:
+    water: L = 100000000 L in [0 L,]
+    hours: L = 0 L
+    flow drain:
+        flow c: this.water -> SINK
+            request = 30000000.7 L/h
+        flow d: SOURCE -> this.hours
+            request = 1 L/h

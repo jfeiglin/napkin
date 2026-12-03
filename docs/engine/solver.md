@@ -105,10 +105,16 @@ The solver reads its unknowns as symbols (`Affine`). The engine accepts these fo
 
 These forms stop the run with a diagnostic that names the solver and the form:
 
-- a strict relation, `!=`, `or`, `any`, `not` of a relation, or a relation under a condition;
+- a strict relation, `!=`, `or`, `any`, `not` of a relation, or a condition that reads an unknown;
 - `min` of an unknown, a product of two unknowns, a division by an unknown, or another function of an
   unknown;
 - a request or a capacity of the set that reads an unknown.
+
+The run accepts a relation under a condition that reads no unknown: it uses the branch that the
+condition selects (`Former._value`, `napkin/engine/timeline/declared.py`). The compiler refuses each
+relation under a condition in a model text, with the code `solver_form`
+([flows and solvers](../language/flows-and-solvers.md#the-language-of-a-solver)). So only a program
+that the builder makes reaches this rule of the run.
 
 ## The ranks
 
