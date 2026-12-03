@@ -1034,8 +1034,8 @@ class _Checker(Resolver):
                 self.fail(
                     'local_order',
                     part.origin,
-                    f'{part.name!r} reads {name!r}, declared below it: a plain initializer runs in '
-                    'written order (D14)',
+                    f'{part.name} reads {name}, a local declared below it: a plain initializer runs in '
+                    'written order (D14), and a formula(...) is read later',
                 )
 
     def trigger(self, trigger, template, event):
