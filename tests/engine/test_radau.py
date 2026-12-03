@@ -16,12 +16,12 @@ import pytest
 from scipy.integrate import DenseOutput, Radau, solve_ivp
 
 import napkin.engine.continuous.integrate as integrate
-from napkin.core.expr import read
 from napkin.engine.continuous.integrate import Root, Roots, release_root
 from napkin.engine.timeline import Plan, Run
 from napkin.expressions import ExpressionError
 from napkin.program import build as b
 from napkin.program.config import Configuration, InputValue, Request
+from tests.texts import read
 
 
 class Endpoints:

@@ -49,14 +49,7 @@ GROUPS = ('analysis', 'expressions', 'field', 'solver', 'linear_algebra', 'sched
 EXPRESSIONS = 'napkin/expressions.py'
 # The functions and the classes of `napkin/expressions.py` that are analysis and not evaluation, with
 # what is inside them (`analysis_spans`).
-ANALYSIS = (
-    'stock_face_dependencies',
-    'names_in',
-    '_formula',
-    'domain_prover',
-    'compile_expression',
-    'infer',
-)
+ANALYSIS = ('names_in',)
 # The file names that the engine gives the programs and expressions that it generates.
 GENERATED = ('<model>', '<string>', '<expression>')
 FILES = (
@@ -65,7 +58,7 @@ FILES = (
         (
             'napkin/model/',
             'napkin/program/',
-            *(f'napkin/core/{name}.py' for name in ('expr', 'ops', 'units', 'intervals', 'faces')),
+            *(f'napkin/core/{name}.py' for name in ('expr', 'ops', 'units', 'intervals')),
         ),
     ),
     (

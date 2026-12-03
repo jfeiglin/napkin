@@ -335,8 +335,6 @@ class Vector:
                     stack.extend(part.children)
                 else:
                     stack.extend((part.test, part.body if taken else part.orelse))
-            elif isinstance(part, nodes.Foreign):
-                found |= nodes.names(part)
             else:
                 stack.extend(part.children)
         return found

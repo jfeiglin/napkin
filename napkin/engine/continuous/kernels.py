@@ -18,7 +18,7 @@ import numpy as np
 
 from ...core import expr as nodes
 from ...core.errors import ExpressionError
-from ...expressions import evaluate, names_in, stock_face_dependencies
+from ...expressions import evaluate, names_in
 from . import affine as affine_forms
 from .walk import walked
 
@@ -203,10 +203,10 @@ class Classifier:
             }
 
     def proven_zero(self, expr, assumptions=frozenset()):
-        """Whether an expression (a number or a node) is proved zero in this segment.
+        """Whether an expression (a node) is proved zero in this segment.
         `assumptions` holds the nodes that a branch knows not to be zero. The formulas that it reads
         are followed with no recursion (`walk.walked`), so a chain of them is no limit."""
-        return walked(self._zero_of(nodes.read(expr), assumptions))
+        return walked(self._zero_of(expr, assumptions))
 
     def _zero_of(self, node, assumptions):
         """The computation of `proven_zero`, kept for each node and assumptions: an acyclic graph of
@@ -254,7 +254,7 @@ class Classifier:
                 if name in index:
                     return lower[index[name]] >= 0
                 if name in computed and name not in visiting:
-                    return (yield nonnegative(nodes.read(computed[name]['expr']), visiting | {name}))
+                    return (yield nonnegative(computed[name]['expr'], visiting | {name}))
             if isinstance(n, nodes.Binary):
                 if n.op in ('add', 'mul'):
                     return (yield nonnegative(n.left, visiting)) and (yield nonnegative(n.right, visiting))
@@ -283,7 +283,7 @@ class Classifier:
         def formula(name, facts):
             proving.add(name)
             try:
-                return (yield self._zero_of(nodes.read(computed[name]['expr']), facts))
+                return (yield self._zero_of(computed[name]['expr'], facts))
             finally:
                 proving.discard(name)
 
@@ -400,7 +400,7 @@ def repayment_shapes(system):
         return s.analysis['repayment']
     shapes = []
     for signal in s.computed.values():
-        for node in nodes.breadth_first(nodes.read(signal['expr'])):
+        for node in nodes.breadth_first(signal['expr']):
             if not (isinstance(node, nodes.Call) and node.function == 'min' and len(node.args) == 2):
                 continue
             left, right = node.args
@@ -450,10 +450,7 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
     repayment_surfaces = []
     proven_zero, dynamic_dependencies = classifier.proven_zero, classifier.dynamic_dependencies
     env = field.environment(start, state)
-    # A component proves no stock face, so `face_constant` asks of none.
-    face_stocks = set()
     aliases = {name: signal['expr'] for name, signal in s.computed.items()}
-    parameter_env = {name: env[name] for name in s.parameters}
     static_names = set(env) - dynamic_dependencies - set(aliases)
     repayment_certificates = {}
     coverage = {}
@@ -493,11 +490,9 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
         if certificate:
             repayment_certificates[node] = certificate
 
-    def face_constant(expr):
-        return (
-            stock_face_dependencies(expr, static_names, face_stocks, aliases, parameter_env, units)
-            is not None
-        )
+    def fixed(expr):
+        """Whether an expression reads only names that the segment does not move, through formulas."""
+        return s.expanded_frozen(expr) <= static_names
 
     def linear(expr):
         """Extract affine coefficients algebraically, preserving each live branch; the formulas that
@@ -521,7 +516,7 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
                     return 0.0, {index[name]: 1.0}
                 return None
             if isinstance(node, nodes.IfElse):
-                if not face_constant(node.test):
+                if not fixed(node.test):
                     return None
                 branch = node.body if evaluate(node.test, env, units) else node.orelse
                 return (yield walk(branch))
@@ -559,11 +554,11 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
                     ):
                         decreasing_caps[node] = variable_arm
                         return variable_arm
-            if face_constant(node):
+            if fixed(node):
                 return float(evaluate(node, env, units)), {}
             return None
 
-        value = yield walk(nodes.read(expr))
+        value = yield walk(expr)
         if value is None:
             return None
         return value[0], {k: v for k, v in value[1].items() if v != 0}

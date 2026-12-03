@@ -190,8 +190,6 @@ def always(node):
         return always(node.operands[0]) | always(node.operands[1])
     if isinstance(node, nodes.Call) and node.function in ('any', 'all') and len(node.args) > 1:
         return always(node.args[0])  # the `or` or the `and` of its members
-    if isinstance(node, nodes.Foreign):
-        return frozenset()
     return frozenset().union(*map(always, node.children))
 
 

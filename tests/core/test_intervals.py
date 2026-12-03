@@ -14,6 +14,7 @@ import pytest
 
 from napkin.core import expr, intervals, ops
 from napkin.core.errors import ExpressionError
+from tests import texts
 from tests.core.reference import ONE, UNITS, NotFinite, walked
 
 NAMES = ('a', 'b', 'c', 'd')
@@ -223,7 +224,7 @@ def test_a_prover_proves_nothing_again_that_reads_the_ranges_of_a_proof_before(m
         return original(self, node, context, seen)
 
     monkeypatch.setattr(intervals._Prover, 'interval', counted)
-    read = expr.read
+    read = texts.read
     formulas = {'f': read('a + b'), 'g': read('f * c'), 'h': read('d + 1')}
     ranges = {'a': (0.0, 1.0), 'b': (1.0, 2.0), 'c': (2.0, 3.0), 'd': (0.0, 4.0)}
     nodes = [read('g + h'), read('h * 2')]
@@ -275,7 +276,7 @@ def test_a_prover_proves_nothing_again_that_reads_the_ranges_of_a_proof_before(m
     ],
 )
 def test_a_guard_narrows_its_branch(source, ranges, interval):
-    assert intervals.prover(ranges, UNITS)(expr.read(source)) == interval
+    assert intervals.prover(ranges, UNITS)(texts.read(source)) == interval
 
 
 @pytest.mark.parametrize(
@@ -302,11 +303,11 @@ def test_a_guard_narrows_its_branch(source, ranges, interval):
 )
 def test_a_part_that_can_be_outside_its_domain_is_rejected(source, ranges, message):
     with pytest.raises(ExpressionError, match=message):
-        intervals.prover(ranges, UNITS)(expr.read(source))
+        intervals.prover(ranges, UNITS)(texts.read(source))
 
 
 def test_a_formula_has_the_interval_of_its_definition_and_a_circle_ends():
-    read = expr.read
+    read = texts.read
     formulas = {
         'rate': read('x / total'),
         'total': read('y + 1'),
@@ -330,7 +331,7 @@ def test_a_member_with_a_weight_is_that_many_values_in_a_sum():
     class of a table. A sum counts it n times. The definition is the list written out, with n names
     of that range in the place of the member: the two provers give one interval. A count of the
     members where a condition holds is from 0 to n. A least and a greatest need no count."""
-    read = expr.read
+    read = texts.read
     ranges = {'x': (1.0, 2.0), 'y': (-0.5, 0.25), 'z': (3.0, 3.0)}
     weights = {'x': 5, 'y': 3}
     prove = intervals.prover(ranges, UNITS, weights=weights)
@@ -361,7 +362,7 @@ def test_a_proof_over_a_list_depends_on_how_many_values_its_member_stands_for(co
     and with 6 it is from 6 to 12: the division has no proof. A proof made with one value for the
     member is no proof for more of them."""
     prove = intervals.prover({'x': (1.0, 2.0)}, UNITS, weights={'x': count})
-    node = expr.read('1 / (10 - sum(x))')
+    node = texts.read('1 / (10 - sum(x))')
     if proved:
         assert prove(node) == (1 / (10 - count), 1 / (10 - 2 * count))
     else:

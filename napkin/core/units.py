@@ -17,7 +17,6 @@ error when this module is read.
 
 from __future__ import annotations
 
-import ast
 import copyreg
 import math
 import re
@@ -384,12 +383,9 @@ def _condition(infer, node, registry):
 
 
 def _chain(infer, first, links):
-    """The unit of a chain of comparisons: `links` gives each next operation and node. An operation
-    that the language does not have (None) is an error where the reading meets it."""
+    """The unit of a chain of comparisons: `links` gives each next operation and node."""
     left = infer(first)
     for op, operand in links:
-        if op is None:
-            raise ExpressionError('Unsupported comparison')
         right = infer(operand)
         same(left, right)
         if left.kind not in ('number', 'zero') and op not in ('eq', 'ne'):
@@ -509,24 +505,6 @@ TABLE = ops.handlers(
 )
 
 
-def _foreign(infer, node):
-    """The error of a part that is outside the language."""
-    tree = node.tree
-    if isinstance(tree, ast.Compare):
-        links = (
-            (expr.COMPARE.get(type(op)), expr.of_tree(item)) for op, item in zip(tree.ops, tree.comparators)
-        )
-        return _chain(infer, expr.of_tree(tree.left), links)
-    if isinstance(tree, ast.BinOp):
-        _numbers(
-            [infer(expr.of_tree(tree.left)), infer(expr.of_tree(tree.right))], 'Arithmetic requires numbers'
-        )
-        raise ExpressionError('Unsupported arithmetic operator')
-    if isinstance(tree, ast.Call):
-        raise ExpressionError('Unsupported function or keyword arguments')
-    raise ExpressionError(f'Unsupported syntax {type(tree).__name__}')
-
-
 def unit_of(node, symbol_units, registry):
     """(the unit of an expression, the names that it reads). `symbol_units` gives the unit of each
     name. An expression that breaks a rule for units is an ExpressionError: the first one that a
@@ -548,8 +526,6 @@ def unit_of(node, symbol_units, registry):
             if isinstance(value, (int, float)) and math.isfinite(value):
                 return ZERO if value == 0 else NUMBER
             raise ExpressionError('Only finite numbers, booleans, and strings are allowed')
-        if isinstance(part, expr.Foreign):
-            return _foreign(infer, part)
         handler = TABLE.get(ops.operation_of(part))
         if handler is None:
             raise ExpressionError('Unsupported function or keyword arguments')

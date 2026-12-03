@@ -173,7 +173,6 @@ GUARDS = {
         'tests/engine/test_radau.py',
         'tests/engine/test_ledger_roundoff.py',
     ],
-    'napkin/core/faces.py': ['tests/engine/test_declared_stock_faces.py'],
     'napkin/core/units.py': [
         'tests/test_catalogue_units.py',
         'tests/engine/test_program_units.py',

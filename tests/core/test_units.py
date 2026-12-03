@@ -19,6 +19,7 @@ from hypothesis import strategies as st
 
 from napkin.core import expr, ops, units
 from napkin.core.errors import ExpressionError
+from tests import texts
 from tests.units import library
 
 REGISTRY = units.UnitSystem(library()['units'])
@@ -35,7 +36,7 @@ PLAIN, TIME, PEOPLE, RATE = {}, {'time': 1}, {'people': 1}, {'people': 1, 'time'
 
 
 def found(source, symbols=SYMBOLS):
-    return units.unit_of(expr.read(source), symbols, REGISTRY)
+    return units.unit_of(texts.read(source), symbols, REGISTRY)
 
 
 def powers(node):
@@ -155,10 +156,6 @@ def test_the_unit_of_each_rule(source, kind, dimensions):
         ('q(x, mode)', 'q requires a number and literal registered unit'),
         ("q(x, 'furlongs')", 'Unregistered unit'),
         ('nowhere + 1', "Unknown symbol 'nowhere'"),
-        ('t % t', 'Unsupported arithmetic operator'),
-        ('t is t', 'Unsupported comparison'),
-        ('sinh(x)', 'Unsupported function or keyword arguments'),
-        ('[t]', 'Unsupported syntax List'),
         ('1e309', 'Only finite numbers, booleans, and strings are allowed'),
     ],
 )
@@ -173,11 +170,6 @@ def test_the_first_error_of_a_reading_from_left_to_right_is_the_one_reported():
         found('exp(x, nowhere)')
     with pytest.raises(ExpressionError, match='exp requires exactly one argument'):
         found('exp(x, x) + nowhere')
-    # A chain is read link by link.
-    with pytest.raises(ExpressionError, match='Incompatible quantities'):
-        found('t < n is ok')
-    with pytest.raises(ExpressionError, match='Unsupported comparison'):
-        found('t is n < ok')
 
 
 def test_each_rule_of_the_contracts_has_its_function_and_each_operation_its_rule():
@@ -211,8 +203,8 @@ def test_a_function_whose_rule_is_plain_takes_a_plain_number_and_gives_one(name)
 
 
 def test_a_written_number_with_its_sign_is_a_literal():
-    assert [units.literal(expr.read(source)) for source in ('2', '-1', '+0.5', '--3')] == [2, -1, 0.5, 3]
-    assert [units.literal(expr.read(source)) for source in ('x', 'True', '2 * 1', "'2'")] == [None] * 4
+    assert [units.literal(texts.read(source)) for source in ('2', '-1', '+0.5', '--3')] == [2, -1, 0.5, 3]
+    assert [units.literal(texts.read(source)) for source in ('x', 'True', '2 * 1', "'2'")] == [None] * 4
 
 
 # ---- the exact scale of a unit as a units file holds it ---------------------------------------------

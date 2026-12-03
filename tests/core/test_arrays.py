@@ -21,6 +21,7 @@ import pytest
 
 from napkin.core import arrays, expr, ops
 from napkin.core.errors import ExpressionError
+from tests import texts
 from tests.core.reference import UNITS, outcome, walked
 from tests.core.test_evaluation import NAMES, NUMBERS
 
@@ -149,20 +150,20 @@ def test_the_values_for_many_instances_are_the_value_of_each_instance():
 
 def test_a_branch_that_would_fail_is_no_failure_for_an_instance_that_does_not_take_it():
     env = {'x': np.array([4.0, 0.0, 2.0]), 'y': np.array([8.0, 5.0, 3.0])}
-    guarded = expr.read('y / x if x > 0 else 0')
+    guarded = texts.read('y / x if x > 0 else 0')
     assert arrays.values(guarded, env, UNITS, 3).tolist() == [2.0, 0.0, 1.5]
-    assert arrays.values(expr.read('x > 0 and y / x > 1'), env, UNITS, 3).tolist() == [True, False, True]
-    assert arrays.values(expr.read('x == 0 or y / x > 1'), env, UNITS, 3).tolist() == [True, True, True]
-    assert arrays.values(expr.read('0 < x < y / x'), env, UNITS, 3).tolist() == [False, False, False]
+    assert arrays.values(texts.read('x > 0 and y / x > 1'), env, UNITS, 3).tolist() == [True, False, True]
+    assert arrays.values(texts.read('x == 0 or y / x > 1'), env, UNITS, 3).tolist() == [True, True, True]
+    assert arrays.values(texts.read('0 < x < y / x'), env, UNITS, 3).tolist() == [False, False, False]
     with pytest.raises(ExpressionError):
-        arrays.values(expr.read('y / x'), env, UNITS, 3)
+        arrays.values(texts.read('y / x'), env, UNITS, 3)
 
 
 def test_sums_products_and_quotients_of_arrays_are_those_of_each_instance_bit_for_bit():
     rng = random.Random('bits')
     x = np.array([rng.uniform(-1e3, 1e3) for _ in range(500)])
     y = np.array([rng.uniform(0.1, 9.0) for _ in range(500)])
-    node = expr.read('(x + y) * y / (x - 2 * y) - x')
+    node = texts.read('(x + y) * y / (x - 2 * y) - x')
     found = arrays.values(node, {'x': x, 'y': y}, UNITS, 500)
     for i in range(500):
         a, b = float(x[i]), float(y[i])
@@ -182,8 +183,8 @@ def test_a_sum_over_members_that_are_arrays_is_the_sum_from_the_left_for_each_in
 
 
 def test_a_node_that_reads_no_array_has_one_value():
-    assert arrays.values(expr.read('2 * x + 1'), {'x': 3}, UNITS, 5) == 7
-    assert arrays.values(expr.read('x > 1'), {'x': 3}, UNITS, 5) is True
+    assert arrays.values(texts.read('2 * x + 1'), {'x': 3}, UNITS, 5) == 7
+    assert arrays.values(texts.read('x > 1'), {'x': 3}, UNITS, 5) is True
 
 
 @pytest.mark.parametrize(
@@ -362,7 +363,7 @@ def test_scalar_and_array_rows_make_the_same_near_band_choices_in_mixed_units():
         limit = rng.choice([f"q({threshold}, 'h')", f"q({threshold / 24}, 'day')"])
         shifted = rng.choice(["level + q(0, 'day')", "max(level, q(-1, 'h'))", "min(level, q(3, 'day'))"])
         relation = rng.choice(['>', '<', '>=', '<=', '==', '!='])
-        expression = expr.read(f'(({shifted}) {relation} {limit}) if flag else (level == {limit})')
+        expression = texts.read(f'(({shifted}) {relation} {limit}) if flag else (level == {limit})')
         rows = arrays.values(expression, {'level': hours, 'flag': flags}, units, len(hours))
         expected = [
             checked_value(expression, {'level': float(h), 'flag': bool(f)}, units)
@@ -465,7 +466,7 @@ def test_exact_sum_rounding_tracks_a_change_between_formulas_and_captured_number
     units = UnitSystem({})
     definitions = {'a': expr.const(0.1), 'b': expr.const(0.2)}
     units.comparisons.named = lambda name: (1.0, definitions[name])
-    node = expr.read('a + b')
+    node = texts.read('a + b')
     for captured in (False, True, False):
         definitions['a'] = 1.0 if captured else expr.const(0.1)
         units.comparisons.floors.clear()
@@ -489,6 +490,6 @@ def test_general_array_bindings_may_use_template_names_inside_a_retained_definit
     }
     units.comparisons.named = lambda name: (1.0, definitions[name])
     bindings = {'outer': ('left.outer', 'right.outer'), 'inner': ('left.inner', 'right.inner')}
-    expression = expr.read('(outer + 10000000000000000) - 10000000000000000')
+    expression = texts.read('(outer + 10000000000000000) - 10000000000000000')
     env = {'outer': np.array([1.0, 3.0])}
     assert arrays.values(expression, env, units, 2, bindings).tolist() == [1.0, 3.0]

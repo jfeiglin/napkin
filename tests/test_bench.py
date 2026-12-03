@@ -290,20 +290,16 @@ def test_the_expression_file_is_split_between_analysis_and_evaluation():
     for name in measure.ANALYSIS:
         assert measure.group_of((file, 1, name)) == 'analysis'
     assert measure.group_of((file, 1, '_evaluate')) == 'expressions'
-    # The typed nodes, the contracts of the operations, the units, the intervals and the proof on the
-    # faces are analysis; the code of a value is not.
-    for name in ('expr', 'ops', 'units', 'intervals', 'faces'):
+    # The typed nodes, the contracts of the operations, the units and the intervals are analysis; the
+    # code of a value is not.
+    for name in ('expr', 'ops', 'units', 'intervals'):
         assert measure.group_of((f'/x/napkin/core/{name}.py', 1, 'read')) == 'analysis'
     assert measure.group_of(('/x/napkin/core/evaluation.py', 1, 'function')) == 'expressions'
     # A function inside an analysis function has another name: its place in the file says it. The file
-    # here is a small one with two analysis functions and an evaluation function.
+    # here is a small one with an analysis function and an evaluation function.
     inside = (
         'def names_in(source):\n'
         '    def walk(node):\n'
-        '        return node\n'
-        '\n'
-        'def domain_prover():\n'
-        '    def prove(node):\n'
         '        return node\n'
         '\n'
         'def evaluate():\n'
@@ -311,11 +307,10 @@ def test_the_expression_file_is_split_between_analysis_and_evaluation():
         '        return 0\n'
     )
     spans = measure.analysis_spans(inside)
-    assert spans == ((1, 3), (5, 7))
-    for line, name in ((3, 'walk'), (7, 'prove')):
-        assert measure.group_of((file, line, name), spans) == 'analysis'
-        assert measure.group_of((file, line, name)) == 'expressions'
-    assert measure.group_of((file, 11, 'value'), spans) == 'expressions'
+    assert spans == ((1, 3),)
+    assert measure.group_of((file, 3, 'walk'), spans) == 'analysis'
+    assert measure.group_of((file, 3, 'walk')) == 'expressions'
+    assert measure.group_of((file, 7, 'value'), spans) == 'expressions'
     # Each analysis function and class at the top of the real file has a span.
     source = Path(expressions.__file__).read_text(encoding='utf-8')
     spans = measure.analysis_spans(source)

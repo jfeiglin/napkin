@@ -8,7 +8,6 @@ import pytest
 from scipy.integrate import Radau
 from scipy.integrate._ivp.radau import C
 
-from napkin.core import expr
 from napkin.engine.continuous import rate_guard
 from napkin.engine.continuous.transfers import CollocationRates, radau_amount
 from napkin.engine.timeline import Plan, Run
@@ -16,6 +15,7 @@ from napkin.engine.timeline.declared import MovingDeclared
 from napkin.engine.timeline.rate_scope import rate_node
 from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
 from napkin.program.record import Key
+from tests import texts
 from tests.engine.test_public_engine import compiled
 from tests.engine.test_threshold_transfer_placement import use_method
 
@@ -42,7 +42,7 @@ class Entries:
 
 
 def test_a_retried_trial_keeps_accepted_collocation_transfers_and_all_solver_work():
-    g = guard(expr.read('t ** 3'))
+    g = guard(texts.read('t ** 3'))
     # Make a trial with a simple field so Radau accepts a long step itself.
     evaluations = []
 
@@ -98,7 +98,7 @@ def test_rejecting_a_trial_with_cached_newton_factors_matches_a_clean_half_step(
 
 def test_a_later_unavailable_bound_cannot_hide_an_earlier_material_interval():
     # Valid on the left half. The full estimate cannot prove a finite range to the right.
-    g = guard(expr.read('exp(800*t)'))
+    g = guard(texts.read('exp(800*t)'))
     solver = SimpleNamespace(t_old=0.0, t=1.0, rtol=1e-9, atol=[1e-10], y=[0.0], y_old=[0.0])
     assert g.check(solver) is None
     solver.t = 0.5
@@ -107,7 +107,7 @@ def test_a_later_unavailable_bound_cannot_hide_an_earlier_material_interval():
 
 def test_a_finite_but_undecidable_opening_subdivides_to_crossing():
     # The interval prover has no branch refinement for a general membership predicate.
-    g = guard(expr.read('1 if within(t, 0, 1) else 10'))
+    g = guard(texts.read('1 if within(t, 0, 1) else 10'))
     solver = SimpleNamespace(t_old=0.0, t=1.0, rtol=1e-9, atol=[1e-10], y=[0.0], y_old=[0.0])
     assert g.check(solver) is None
     solver.t = g.crossing
@@ -141,7 +141,7 @@ def test_an_unresolved_rate_at_the_minimum_solver_step_keeps_the_accepted_trial(
     solver = Radau(
         lambda t, y: [1.0], start, [0.0], end, first_step=end - start, rtol=1e-9, atol=np.array([1e-10])
     )
-    g = guard(expr.read('1e8 * exp(-((t-100000000.0000005)/1e-7)**2)'))
+    g = guard(texts.read('1e8 * exp(-((t-100000000.0000005)/1e-7)**2)'))
     assert rate_guard.step(solver, g) is None
     step = solver.dense_output()
     assert solver.status == 'running' and step.t == start + 10 * np.spacing(start)
@@ -181,7 +181,7 @@ def test_outward_bounds_enclose_small_log1p_and_expm1():
     import math
 
     for name in ('log1p', 'expm1'):
-        lower, upper = g.prove.over({'t': (1e-17, 2e-17)})(expr.read(f'{name}(t)'))
+        lower, upper = g.prove.over({'t': (1e-17, 2e-17)})(texts.read(f'{name}(t)'))
         fn = getattr(math, name)
         assert lower <= fn(1e-17) <= fn(2e-17) <= upper
 
@@ -189,7 +189,7 @@ def test_outward_bounds_enclose_small_log1p_and_expm1():
 def test_a_pulse_due_to_roundoff_marks_the_accepted_step():
     # In real arithmetic the inflow is constant. Its floating evaluation
     # gives 16,384 extra units/h on (8191, 8192), between the stage nodes.
-    g = guard(expr.read('1e15 + (((1e20 + (t + 1)) - 1e20) - ((1e20 + t) - 1e20))'))
+    g = guard(texts.read('1e15 + (((1e20 + (t + 1)) - 1e20) - ((1e20 + t) - 1e20))'))
 
     def net(t, _y):
         return [1e15 + (((1e20 + (t + 1)) - 1e20) - ((1e20 + t) - 1e20)) - 1e15]
@@ -270,7 +270,7 @@ def test_outward_sum_bounds_hold_through_cancellation():
     g = guard(None)
     # The left-to-right floating sum loses both small addends. Its exact
     # mathematical sum, used in the derivative remainder, is two.
-    lo, hi = g.prove(expr.read('sum(1e20, 1, 1, -1e20)'))
+    lo, hi = g.prove(texts.read('sum(1e20, 1, 1, -1e20)'))
     assert lo <= 0 < 2 <= hi
 
 
@@ -471,7 +471,7 @@ yard:
 def test_a_cell_bound_sees_the_halfway_error_that_a_whole_step_hides():
     # The quadratic through t**3 at the three Radau nodes integrates [0, 1] exactly, but [0, 0.5]
     # 0.003125 short. A cell has no nodes of its own: no bound may shrink the step's remainder to it.
-    g = guard(expr.read('t ** 3'))
+    g = guard(texts.read('t ** 3'))
     _, node, _ = g.rates[0]
     nodes = SimpleNamespace(t_old=0.0, h=1.0, leg_rates=tuple(float(c) ** 3 for c in C))
     assert radau_amount(nodes, 1.0, None) == pytest.approx(0.25, rel=1e-12)

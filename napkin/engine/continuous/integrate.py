@@ -22,7 +22,7 @@ from .transfers import CollocationRates
 from .walk import walked
 
 # The other side of the surface of `abs(x)`: the number zero.
-ZERO = nodes.read('0')
+ZERO = nodes.const(0)
 
 # The tolerances of solve_ivp's root location (`solve_event_equation` in scipy.integrate._ivp.ivp).
 ROOT_TOLERANCE = 4 * np.finfo(float).eps
@@ -734,7 +734,7 @@ def surfaces_of(sources, formulas, moving):
     (`moving(node)`: whether it reads the time or a quantity that moves, through formulas)."""
     found, seen, pending = [], set(), list(sources)
     while pending:
-        expr = nodes.read(pending.pop())
+        expr = pending.pop()
         if expr in seen:
             continue
         seen.add(expr)
@@ -782,7 +782,7 @@ def switch_layers(surfaces, formulas):
         if node not in depths:
             children = node.children
             if isinstance(node, nodes.Ref) and node.name in formulas:
-                children = (nodes.read(formulas[node.name]),)
+                children = (formulas[node.name],)
             value = 0
             for child in children:
                 value = max(value, (yield depth(child)))
@@ -1252,7 +1252,7 @@ def branch_expression(source, signs):
             return nodes.boolean(node.op, (changed[child] for child in node.values))
         return node
 
-    root = nodes.read(source)
+    root = source
     changed = {}
     stack = [(root, False)]
     while stack:

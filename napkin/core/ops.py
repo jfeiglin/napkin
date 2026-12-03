@@ -309,9 +309,9 @@ OPERATIONS = {
 
 
 def operation_of(node):
-    """The name of the operation of a node, or None for a constant, a reference and a part that is
-    outside the language. A chain of comparisons has one operation for each link: this gives the
-    first, and `node.ops` has them all."""
+    """The name of the operation of a node, or None for a constant, a reference and a node of a kind
+    that another module defines. A chain of comparisons has one operation for each link: this gives
+    the first, and `node.ops` has them all."""
     if isinstance(node, (expr.Unary, expr.Binary, expr.BoolOp)):
         return node.op
     if isinstance(node, expr.Compare):

@@ -34,6 +34,7 @@ from napkin.model.language import nodes as tree
 from napkin.model.language.parse import parse_expression
 from napkin.program.config import Limits
 from napkin.program.record import Unavailable
+from tests import texts
 from tests.core.reference import UNITS as CORE_UNITS
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
@@ -289,7 +290,7 @@ def test_each_message_that_quotes_an_expression_writes_it_as_the_model_does():
 
 
 def test_a_denominator_that_an_interval_does_not_keep_from_zero_is_quoted_as_the_model_writes_it():
-    node = expr.read("x / (y - q(2, 'h'))")
+    node = texts.read("x / (y - q(2, 'h'))")
     with pytest.raises(ExpressionError) as error:
         intervals.prover({'x': (0.0, 1.0), 'y': (0.0, 4.0)}, CORE_UNITS)(node)
     assert 'Cannot prove nonzero denominator in `x / (y - 2 h)`' in str(error.value), error.value
