@@ -34,6 +34,7 @@ from napkin.engine.solve import (
 from napkin.engine.solve.kept import Kept, Status
 
 from . import cases
+from .forms import at_least, at_most, claims, maximize, positive_part, row
 
 
 def failure(problem, **budget):
@@ -53,8 +54,8 @@ def test_crossed_bounds_are_infeasible_before_any_program():
 def test_contradictory_rows_are_infeasible():
     p = Problem()
     x, y = p.unknown('x', 0.0, 10.0), p.unknown('y', 0.0, 10.0)
-    p.at_least('at least five', {x: 1.0, y: 1.0}, 5.0)
-    p.at_most('at most four', {x: 1.0, y: 1.0}, 4.0)
+    at_least(p, 'at least five', {x: 1.0, y: 1.0}, 5.0)
+    at_most(p, 'at most four', {x: 1.0, y: 1.0}, 4.0)
     assert failure(p).name == INFEASIBLE
     # with a written objective the first program is the objective's, and the failure is the same
     p.minimize({x: 1.0})
@@ -65,7 +66,7 @@ def test_contradictory_rows_are_infeasible():
 def test_an_empty_row_that_cannot_hold_is_infeasible():
     p = Problem()
     p.unknown('x', 0.0, 1.0)
-    p.at_least('nothing at least one', {}, 1.0)
+    at_least(p, 'nothing at least one', {}, 1.0)
     stopped = failure(p)
     assert (stopped.name, stopped.reached) == (INFEASIBLE, {'row': 'nothing at least one'})
 
@@ -73,7 +74,7 @@ def test_an_empty_row_that_cannot_hold_is_infeasible():
 def test_an_unbounded_first_objective():
     p = Problem()
     x = p.unknown('x', 0.0, math.inf, OTHER)
-    p.maximize({x: 1.0})
+    maximize(p, {x: 1.0})
     stopped = failure(p)
     assert (stopped.name, stopped.step) == (UNBOUNDED, 'objective 1')
 
@@ -81,8 +82,8 @@ def test_an_unbounded_first_objective():
 def test_an_objective_unbounded_on_the_face_of_the_earlier_one():
     p = Problem()
     x, y = p.unknown('x', 0.0, 4.0, OTHER), p.unknown('y', -math.inf, math.inf, OTHER)
-    p.at_least('tie', {x: 1.0, y: -1.0}, 0.0)
-    p.maximize({x: 1.0})  # x = 4, and y <= 4 stays open below
+    at_least(p, 'tie', {x: 1.0, y: -1.0}, 0.0)
+    maximize(p, {x: 1.0})  # x = 4, and y <= 4 stays open below
     p.minimize({y: 1.0})
     stopped = failure(p)
     assert (stopped.name, stopped.step) == (UNBOUNDED, 'objective 2')
@@ -108,8 +109,8 @@ def test_parts_that_share_no_row_share_their_programs():
     p = Problem()
     for copy in ('north', 'south'):
         flows = {name: p.unknown((copy, name), 0.0, 6.0, FLOW, 6.0) for name in 'abc'}
-        p.at_most((copy, 'first limit'), {flows['a']: 1.0, flows['b']: 1.0}, 4.0)
-        p.at_most((copy, 'second limit'), {flows['b']: 1.0, flows['c']: 1.0}, 5.0)
+        at_most(p, (copy, 'first limit'), {flows['a']: 1.0, flows['b']: 1.0}, 4.0)
+        at_most(p, (copy, 'second limit'), {flows['b']: 1.0, flows['c']: 1.0}, 5.0)
         for column in flows.values():
             p.claim({column: 1.0}, 6.0)
     answer = Solver(Budget(fair_programs=2)).solve(p)
@@ -271,11 +272,11 @@ def test_unknown_failure_names_are_refused():
         lambda p: p.unknown('x', 0.0, 1.0, target=math.inf),
         lambda p: p.unknown('x', 0.0, 1.0, kind=7),
         lambda p: [p.unknown('x'), p.unknown('x')],
-        lambda p: p.row('r', {3: 1.0}),
-        lambda p: p.row('r', {p.unknown('x'): math.inf}),
+        lambda p: row(p, 'r', {3: 1.0}),
+        lambda p: row(p, 'r', {p.unknown('x'): math.inf}),
         lambda p: p.claim({p.unknown('x'): 1.0}, -1.0),
         lambda p: p.claim({p.unknown('x'): 1.0}, 1.0, tier=-1),
-        lambda p: p.maximize({p.positive_part('unmet', {p.unknown('x'): -1.0}, 2.0): 1.0}),
+        lambda p: maximize(p, {positive_part(p, 'unmet', {p.unknown('x'): -1.0}, 2.0): 1.0}),
     ],
 )
 def test_malformed_problems_are_refused(build):
@@ -287,7 +288,7 @@ def test_a_request_of_zero_makes_no_claim():
     p = Problem()
     x = p.unknown('x', 0.0, 1.0, FLOW, 0.0)
     assert p.claim({x: 1.0}, 0.0) is None
-    assert list(p.claims([x, x], [0.0, 2.0])) == [-1, 0]
+    assert list(claims(p, [x, x], [0.0, 2.0])) == [-1, 0]
     assert p.arrays().request.tolist() == [2.0]
     assert p.arrays().kind.tolist() == [FLOW]
     assert INTERNAL not in p.arrays().kind.tolist()

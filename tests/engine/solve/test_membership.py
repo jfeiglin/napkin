@@ -13,6 +13,7 @@ import pytest
 from napkin.engine.solve import FLOW, Problem, Solver
 
 from . import cases
+from .forms import at_most
 
 TOLERANCE = 1e-6  # two answers of one problem agree within this, times the size of the problem
 
@@ -60,7 +61,7 @@ def test_rows_that_join_and_leave():
         for k in range(3):
             p.claim({pipes[k]: 1.0}, 4.0)
         for name, members, value in limits:
-            p.at_most(name, {pipes[k]: 1.0 for k in members}, value)
+            at_most(p, name, {pipes[k]: 1.0 for k in members}, value)
         return p
 
     solver = Solver()
@@ -83,7 +84,7 @@ def test_an_unknown_with_a_new_scale_is_a_new_column():
         p = Problem()
         x = p.unknown('x', 0.0, 10.0, FLOW, 6.0, scale)
         y = p.unknown('y', 0.0, 10.0, FLOW, 6.0)
-        p.at_most('limit', {x: 1.0, y: 1.0}, 8.0)
+        at_most(p, 'limit', {x: 1.0, y: 1.0}, 8.0)
         p.claim({x: 1.0}, 6.0)
         p.claim({y: 1.0}, 6.0)
         return p
@@ -149,7 +150,7 @@ def test_two_claims_that_hold_one_column_hold_it_in_the_kept_instance():
     p = Problem()
     flow = p.unknown('flow', 0.0, 3.0, FLOW, 3.0)
     other = p.unknown('other', 0.0, np.inf, FLOW, 0.5)
-    p.at_most('outlet', {flow: 1.0, other: 1.0}, 3.0)
+    at_most(p, 'outlet', {flow: 1.0, other: 1.0}, 3.0)
     p.claim({flow: 1.0}, 3.0, 0)
     p.claim({flow: 1.0}, 2.0, 0)
     p.claim({other: 1.0}, 0.5, 1)
