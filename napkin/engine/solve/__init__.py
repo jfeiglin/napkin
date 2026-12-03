@@ -9,7 +9,8 @@ forms the problems from programs.
 - `Problem` (`problem`): unknowns, affine rows, ranked objectives and claims, in author units.
 - `Solver` (`solver`): the selection order on one HiGHS instance that a run keeps (`kept`), in
   working units (`scaled`), with its steps in `ranked`, `fair` and `distance`.
-- `Budget`: the budgets of fair sharing and of the distance steps, in deterministic work.
+- The budgets of fair sharing and of the distance steps, in deterministic work, are the
+  configuration's (`napkin.program.config.Budgets`), which a `Solver` takes as they are.
 - `SolveFailure` (`failures`): a solve that cannot answer stops by name and never answers otherwise.
 
 Sharing at an endpoint outside a declared solver is local and is not done here.
@@ -24,7 +25,7 @@ from .failures import (
     SolveFailure,
 )
 from .problem import FLOW, INTERNAL, OTHER, Problem
-from .solver import Answer, Budget, Solver, Work
+from .solver import Answer, Solver, Work
 
 __all__ = [
     'DISTANCE_BUDGET',
@@ -36,7 +37,6 @@ __all__ = [
     'OTHER',
     'UNBOUNDED',
     'Answer',
-    'Budget',
     'Problem',
     'SolveFailure',
     'Solver',

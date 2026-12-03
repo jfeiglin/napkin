@@ -60,7 +60,7 @@ from ..continuous import highs
 from ..continuous.transfers import ClockLeg
 from ..failures import SimulationError
 from ..solve.kept import Kept
-from ..solve.solver import Budget, Solver
+from ..solve.solver import Solver
 from .component import ComponentWay
 from .declared import DeclaredWay, MovingDeclared
 from .family import Family
@@ -866,11 +866,8 @@ def _restore_ways(run, found):
             run.cut_at_resume.append((k, keys, projected))
     ways.references = dict(found['references'])
     ways.last = {solver: (digest, np.array(x, dtype=float)) for solver, digest, x in found['last']}
-    budgets = run.plan.configuration.budgets
     for solver, saved in found['kept']:
-        made = ways.kept[solver] = Solver(
-            Budget(budgets.fair_programs, budgets.newton_steps, budgets.qp_iterations)
-        )
+        made = ways.kept[solver] = Solver(run.plan.configuration.budgets)
         data = dict(saved)
         made._columns, made._rows = list(data['columns']), list(data['rows'])
         made._scale, made._A = np.array(data['scale'], dtype=float), _csr(data['A'])

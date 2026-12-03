@@ -6,11 +6,12 @@ fair level to 1e-7 of each request (a held claim keeps its level as a lower boun
 `numerics.FAIR_LEVEL_KEPT`), so an answer is compared within 1e-6 of the size of its request.
 """
 
+import math
 from fractions import Fraction
 
 import pytest
 
-from napkin.engine.solve import FLOW, OTHER, Budget, Solver
+from napkin.engine.solve import FLOW, OTHER, Solver, distance
 
 from . import cases
 
@@ -21,8 +22,18 @@ def near(value, expected, size=1.0):
     return value == pytest.approx(float(expected), abs=TOLERANCE * size)
 
 
-def solve(problem, **budget):
-    return Solver(Budget(**budget) if budget else None).solve(problem)
+def solve(problem):
+    return Solver().solve(problem)
+
+
+def by_the_exact_fallback(monkeypatch):
+    """Make every run of the distance method stop unconverged before its first step, so that each
+    distance stage is the QP of HiGHS."""
+
+    def unconverged(*args, **kwargs):
+        raise distance.Unconverged(0, math.inf)
+
+    monkeypatch.setattr(distance, 'nearest', unconverged)
 
 
 def test_two_bottlenecks_share_fairly_with_no_objective():
@@ -143,10 +154,11 @@ def test_sum_of_one_in_the_distance_step(kind):
     assert (answer['x'], answer['y']) == pytest.approx((0.5, 0.5), abs=1e-9)
 
 
-def test_the_distance_cases_by_the_exact_fallback():
+def test_the_distance_cases_by_the_exact_fallback(monkeypatch):
     # no Newton step: the QP of HiGHS answers
+    by_the_exact_fallback(monkeypatch)
     for problem, expected in ((cases.band(0.0), 2.0), (cases.band(5.0), 3.0), (cases.sum_one(), 0.5)):
-        answer = solve(problem, newton_steps=0)
+        answer = solve(problem)
         assert answer.work.methods == ['qp']
         assert (answer['x'], answer['y']) == pytest.approx((expected, expected), abs=1e-7)
 
@@ -213,10 +225,12 @@ def test_priority_tiers(tiers, expected):
         cases.provider,
     ],
 )
-def test_the_exact_fallback_gives_the_same_answers(build):
+def test_the_exact_fallback_gives_the_same_answers(build, monkeypatch):
     # with no Newton step, every distance stage is the QP of HiGHS, on the faces that fair sharing
     # leaves. (On the worked network's face that QP cycles to its iteration limit, and the solve
     # stops by name instead: `distance` says so.)
-    method, fallback = solve(build()), solve(build(), newton_steps=0)
+    method = solve(build())
+    by_the_exact_fallback(monkeypatch)
+    fallback = solve(build())
     assert set(fallback.work.methods) == {'qp'}
     assert fallback.x == pytest.approx(method.x, abs=TOLERANCE * 10)

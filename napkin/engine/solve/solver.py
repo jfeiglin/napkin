@@ -45,27 +45,13 @@ from dataclasses import dataclass, field
 import numpy as np
 import scipy.sparse as sp
 
+from ...program.config import Budgets
 from ..numerics import ANSWER_CHECK, ANSWER_ROUNDOFF, RANKED_KEPT
 from . import distance, fair, ranked
 from .failures import INFEASIBLE, NUMERICAL, SolveFailure
 from .kept import Kept
 from .problem import FLOW, OTHER
 from .scaled import Scaled
-
-
-@dataclass(frozen=True)
-class Budget:
-    """The budgets of the two costly steps, in deterministic work (G0, D0), never in seconds, so
-    that a run that succeeds on one machine succeeds on another.
-
-    The defaults pass the cases of prototype A3 at 3,000 places with room to spare: there fair
-    sharing takes 50 to 170 programs, and the distance method converges on the face that fair sharing
-    leaves in 98 to 177 Newton steps (163 at 1,000 places with shortage), with no fallback
-    (`scratch/rewrite/b1/solve/bench.py` at af5428b). A3's QP took 20,561 iterations on that face."""
-
-    fair_programs: int = 1000  # the linear programs of the fair-sharing step, over all tiers of a solve
-    newton_steps: int = 500  # the Newton steps of each distance stage before the exact fallback
-    qp_iterations: int = 100_000  # the iterations of the QP of HiGHS in that fallback
 
 
 @dataclass
@@ -107,10 +93,11 @@ class Answer:
 
 
 class Solver:
-    """The selection order for one run, on one kept HiGHS instance (see the module text)."""
+    """The selection order for one run, on one kept HiGHS instance (see the module text), within
+    the budgets of the run's configuration (`Budgets`; the defaults when none is given)."""
 
-    def __init__(self, budget=None):
-        self.budget = budget or Budget()
+    def __init__(self, budgets=None):
+        self.budgets = budgets or Budgets()
         self._kept = None
         self.stale = False  # the next solve starts on a fresh instance with the kept one's basis
         self._columns, self._rows = [], []  # the keys of the instance's columns and rows, in its order
@@ -137,8 +124,8 @@ class Solver:
         face = ranked.Face(w)
         try:
             optima = ranked.optimize(kept, face, w, work)
-            levels = fair.share(kept, face, w, self.budget, work)
-            xi = distance.select(face, w, self.budget, work)
+            levels = fair.share(kept, face, w, self.budgets, work)
+            xi = distance.select(face, w, self.budgets, work)
         finally:
             self._restore(w)
             work.renewals = kept.renewals - renewed

@@ -92,10 +92,17 @@ class Limits:
 
 @dataclass(frozen=True)
 class Budgets:
-    """The work that one solve may spend on its two costly steps (D0), in the units of the solve
-    library (`napkin/engine/solve/solver.py`, `Budget`): the linear programs of the fair-sharing
-    step over all its tiers, the Newton steps of each distance stage, and the iterations of the QP
-    that is the exact fallback of a distance stage. The defaults are the library's."""
+    """The work that one solve of the selection order may spend on its two costly steps (D0), which
+    the solve library takes as it is (`napkin/engine/solve/solver.py`, `Solver`): the linear
+    programs of the fair-sharing step over all its tiers, the Newton steps of each distance stage,
+    and the iterations of the QP of HiGHS that is the exact fallback of a distance stage. Budgets
+    count deterministic work, never seconds, so that a run that succeeds on one machine succeeds on
+    another.
+
+    The defaults pass the cases of prototype A3 at 3,000 places with room to spare: there fair
+    sharing takes 50 to 170 programs, and the distance method converges on the face that fair
+    sharing leaves in 98 to 177 Newton steps (163 at 1,000 places with shortage), with no fallback
+    (`scratch/rewrite/b1/solve/bench.py` at af5428b). A3's QP took 20,561 iterations on that face."""
 
     fair_programs: int = 1_000
     newton_steps: int = 500

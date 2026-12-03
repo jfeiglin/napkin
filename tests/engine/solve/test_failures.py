@@ -25,21 +25,21 @@ from napkin.engine.solve import (
     NUMERICAL,
     OTHER,
     UNBOUNDED,
-    Budget,
     Problem,
     SolveFailure,
     Solver,
     distance,
 )
 from napkin.engine.solve.kept import Kept, Status
+from napkin.program.config import Budgets
 
 from . import cases
 from .forms import at_least, at_most, claims, maximize, positive_part, row
 
 
-def failure(problem, **budget):
+def failure(problem, **budgets):
     with pytest.raises(SolveFailure) as caught:
-        Solver(Budget(**budget)).solve(problem)
+        Solver(Budgets(**budgets)).solve(problem)
     return caught.value
 
 
@@ -95,7 +95,7 @@ def test_fair_sharing_stops_by_name_at_its_budget():
     assert (stopped.name, stopped.step) == (FAIR_BUDGET, 'fair sharing, tier 0')
     assert stopped.reached == {'levels': 1, 'programs': 1, 'held': 2, 'pending': 1}
     assert '1 levels in 1 programs, 1 claims pending' in str(stopped)
-    assert Solver(Budget(fair_programs=2)).solve(cases.bottlenecks(objective=False)).work.fair_programs == 2
+    assert Solver(Budgets(fair_programs=2)).solve(cases.bottlenecks(objective=False)).work.fair_programs == 2
 
 
 def test_the_fair_budget_counts_every_tier():
@@ -113,7 +113,7 @@ def test_parts_that_share_no_row_share_their_programs():
         at_most(p, (copy, 'second limit'), {flows['b']: 1.0, flows['c']: 1.0}, 5.0)
         for column in flows.values():
             p.claim({column: 1.0}, 6.0)
-    answer = Solver(Budget(fair_programs=2)).solve(p)
+    answer = Solver(Budgets(fair_programs=2)).solve(p)
     assert answer.work.fair_programs == 2
     assert answer.levels == pytest.approx([F(1, 3), F(1, 3), F(1, 2)] * 2, abs=1e-6)
     for copy in ('north', 'south'):
@@ -121,9 +121,11 @@ def test_parts_that_share_no_row_share_their_programs():
 
 
 def test_the_distance_step_stops_by_name_at_its_budget():
-    stopped = failure(cases.band(0.0), newton_steps=0, qp_iterations=0)
-    assert (stopped.name, stopped.step) == (DISTANCE_BUDGET, 'distance of the others')
-    assert stopped.reached['qp iterations'] == 0
+    # the smallest budgets that a configuration takes: the method does not converge on the face of
+    # the two bottlenecks in one Newton step, and the QP of HiGHS does not finish in one iteration
+    stopped = failure(cases.bottlenecks(objective=False), newton_steps=1, qp_iterations=1)
+    assert (stopped.name, stopped.step) == (DISTANCE_BUDGET, 'distance of the flows')
+    assert stopped.reached['newton steps'] == 1
 
 
 def test_a_stage_whose_ldl_solve_misses_its_accuracy_goes_on_by_superlu(monkeypatch):
@@ -161,7 +163,7 @@ def test_a_row_missed_by_a_step_is_a_numerical_failure(monkeypatch):
 
 
 def test_a_failure_leaves_the_kept_solver_usable():
-    solver = Solver(Budget(fair_programs=1))
+    solver = Solver(Budgets(fair_programs=1))
     with pytest.raises(SolveFailure):
         solver.solve(cases.bottlenecks(objective=False))
     answer = solver.solve(cases.shared_limit(('A',)))

@@ -75,7 +75,7 @@ from ..continuous.transfers import (
 )
 from ..failures import SimulationError
 from ..numerics import POLISH_ON_BOUND, RELEASE_FACTOR, SOLVE_PRECISION, SUM_ROUNDOFF
-from ..solve import Budget, SolveFailure, Solver
+from ..solve import SolveFailure, Solver
 from ..solve.scaled import served_rows
 from .contacts import continued_lines, put_bounds, put_lines
 from .family import due_through
@@ -174,10 +174,7 @@ class DeclaredWay(Way):
         run, declared = self.run, self.declared
         kept = run.ways.kept.get(declared.id)
         if kept is None:
-            budgets = self.plan.configuration.budgets
-            kept = run.ways.kept[declared.id] = Solver(
-                Budget(budgets.fair_programs, budgets.newton_steps, budgets.qp_iterations)
-            )
+            kept = run.ways.kept[declared.id] = Solver(self.plan.configuration.budgets)
         try:
             found = kept.solve(problem)
         except SolveFailure as failure:
@@ -551,11 +548,8 @@ class DeclaredWay(Way):
         signature = _signature(arrays)
         cached = getattr(self, '_departure_check', None)
         if cached is None or cached[0] != signature:
-            budget = self.plan.configuration.budgets
             try:
-                found = Solver(Budget(budget.fair_programs, budget.newton_steps, budget.qp_iterations)).solve(
-                    self.former.problem_
-                )
+                found = Solver(self.plan.configuration.budgets).solve(self.former.problem_)
             except SolveFailure:
                 rates = None
             else:
