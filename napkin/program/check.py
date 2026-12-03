@@ -57,6 +57,7 @@ The codes:
 from __future__ import annotations
 
 import dataclasses
+import math
 from collections import Counter
 from dataclasses import dataclass
 from fractions import Fraction
@@ -514,6 +515,81 @@ class Resolver:
         except KeyError:
             self.fail('unknown_unit', where, f'no unit {name!r} in the program')
             return None
+
+
+# ---- the rules of distributions ------------------------------------------------------------------
+
+# The parameters of each family of numbers in their order (spec, "Distributions"), for its rule
+# (`distribution_rule`).
+DISTRIBUTION_PARAMETERS = {
+    'uniform': ('min', 'max'),
+    'triangular': ('min', 'mode', 'max'),
+    'pert': ('min', 'mode', 'max'),
+    'loguniform': ('min', 'max'),
+    'normal': ('mean', 'sd', 'min', 'max'),
+    'lognormal': ('median', 'gsd', 'min', 'max'),
+}
+
+
+def distribution_rule(family, params):
+    """What the parameters of a distribution of numbers break of its family's rule, as the words that
+    follow `needs` in its refusal, or None when they hold it. The parameters are in one unit (a
+    lognormal's gsd is plain), so `uniform(1 day, 20 h)` compares 24 h with 20 h. The rules are those
+    by which the engine draws (`napkin.distributions`): a bounded normal or lognormal keeps some
+    probability between its bounds, or no draw has a meaning. Each parameter is read exactly
+    (`rational`), so `triangular(0.1 h, 6 min, 1 h)` has its mode at its minimum."""
+    a = dict(zip(DISTRIBUTION_PARAMETERS[family], map(units.rational, params)))
+    rule = _parameter_rule(family, a)
+    if rule is not None or family == 'uniform':
+        return rule
+    # These families divide by their spread, or take a logarithm, at execution precision.
+    # Two distinct authored values can round to the same float, or a positive value to zero.
+    rounded = {name: float(value) for name, value in a.items()}
+    rule = _parameter_rule(family, rounded)
+    if rule is not None:
+        return f'{rule} at execution precision'
+    if family not in ('normal', 'lognormal') or 'min' not in a:
+        return None
+    if family == 'normal':
+        low, high = ((rounded[end] - rounded['mean']) / rounded['sd'] for end in ('min', 'max'))
+    else:
+        spread, centre = math.log(rounded['gsd']), math.log(rounded['median'])
+        low = (math.log(rounded['min']) - centre) / spread if rounded['min'] > 0 else -math.inf
+        high = (math.log(rounded['max']) - centre) / spread
+    return None if _mass(low, high) > 0 else 'bounds that hold some probability'
+
+
+def _parameter_rule(family, a):
+    """The order and sign requirements of a distribution in one unit."""
+    if family == 'uniform':
+        return None if a['min'] < a['max'] else 'min below max'
+    if family in ('triangular', 'pert'):
+        held = a['min'] <= a['mode'] <= a['max'] and a['min'] < a['max']
+        return None if held else 'min <= mode <= max, with min below max'
+    if family == 'loguniform':
+        return None if 0 < a['min'] < a['max'] else '0 < min < max'
+    if family == 'normal':
+        if a['sd'] <= 0:
+            return 'sd above 0'
+        if 'min' in a and a['min'] >= a['max']:
+            return 'min below max'
+    else:
+        if a['median'] <= 0:
+            return 'median above 0'
+        if a['gsd'] <= 1:
+            return 'gsd above 1'
+        if 'min' in a and not 0 <= a['min'] < a['max']:
+            return '0 <= min < max'
+    return None
+
+
+def _mass(low, high):
+    """The probability of a standard normal between two bounds, from its smaller tail, as the engine
+    reckons it (`napkin.distributions`): 0 when it underflows."""
+    root = math.sqrt(2)
+    if low > 0:
+        return (math.erfc(low / root) - math.erfc(high / root)) / 2
+    return (math.erfc(-high / root) - math.erfc(-low / root)) / 2
 
 
 class _Checker(Resolver):
