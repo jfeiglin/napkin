@@ -47,12 +47,12 @@ A flow that leaves keeps its last shared rate until then. Setup precedes the fir
 A run that fails stops there: its record holds the failure, as the last entry of its trace, and the
 histories to the time at which it stopped, without the stage that failed. Each error that stops a
 run is such a failure, with its kind (`FAILURES`, `failures.kind_of`): also a part that the engine
-does not run (`Outside`), which the run meets when it first reads the part, and an integrator that
-cannot make its next step (`SolverFailure`). A plan that refuses a part gives a record with no
-history and only the failure, at 0 h (`refused`). A run whose record cannot make the histories to
-its failure gives a record with the failure alone (`alone`). A run that a breakpoint stops gives
-its checkpoint, whose record so far ends with a `pause` entry, and `resume` goes on in place
-(`checkpoints.py`). A record that stops early gives no value after its stop (`Record.after`).
+does not run (`Outside`), which the run meets when it first reads the part. A plan that refuses a
+part gives a record with no history and only the failure, at 0 h (`refused`). A run whose record
+cannot make the histories to its failure gives a record with the failure alone (`alone`). A run
+that a breakpoint stops gives its checkpoint, whose record so far ends with a `pause` entry, and
+`resume` goes on in place (`checkpoints.py`). A record that stops early gives no value after its
+stop (`Record.after`).
 """
 
 from __future__ import annotations
@@ -73,7 +73,7 @@ from ...program.config import ConfigurationError
 from ...program.record import Entry, Manifest, Record, Unavailable
 from ..continuous.system import run_settings, step_cap
 from ..continuous.walk import walked
-from ..failures import Outside, SimulationError, SolverFailure, kind_of
+from ..failures import Outside, SimulationError, kind_of
 from .chance import Chance
 from .checkpoints import Breaks, Stopped
 from .collections import dynamic_value, index_of, kept, looked_up, reduced
@@ -107,7 +107,7 @@ _MISSING = object()
 # Reads in these phases use the preceding sharing. The settling itself reads the committed inputs.
 UNSETTLED = ('stages', 'conditions')
 # The errors that stop a run: each is the failure of the run, with its kind (`failures.kind_of`).
-FAILURES = (SimulationError, ExpressionError, ArithmeticError, Outside, SolverFailure)
+FAILURES = (SimulationError, ExpressionError, ArithmeticError, Outside)
 
 
 def _literal(node, units):
