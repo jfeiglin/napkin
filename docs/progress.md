@@ -22,9 +22,9 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 | 0 | V1 | One engine digest. The tools for the repair: invariants, the list of changed cases, the tests of a change | R | Merged (e18f4c9) |
 | 0 | V2 | A supported choice of method. Named failures. Each refusal of a run is a failure | R, A | Merged (6fc7008) |
 | 0 | V3 | Correct references. The reproductions of the audit as tests. The rulings in the documents | Tests, docs | Merged (9a4d2ab) |
-| 0 | H1 | `highspy` in place of the private parts of SciPy | R | Started |
+| 0 | H1 | `highspy` in place of the private parts of SciPy | R | Merged (fe30184) |
 | 0 | V4 | A differential test across the methods | Tests | Started |
-| 1 | R1, E1, F1 | Sparse sees each change. The reference of rule E and its census. Removal of dead code | A, tests, R | F1 started. R1 waits for V4, E1 for H1 |
+| 1 | R1, E1, F1 | Sparse sees each change. The reference of rule E and its census. Removal of dead code | A, tests, R | F1 and E1 started. R1 waits for V4 |
 | 2 | N1, N2, P1, F2 | One module of tolerances. One band for a bound. Commands and store. One program checker | R, A | Waits |
 | 3 | L1, S1, F3 | One interface of a method. One builder of selections. One resolver of paths | R, A | Waits |
 | 4 | L2, S2, F4 | One integration loop. A new HiGHS instance for each solve. One fold of the core | A, R | Waits |
