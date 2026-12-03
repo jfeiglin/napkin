@@ -69,7 +69,10 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   fractions. It has the set `repro` and the commands `digest` and `changed`.
   `python -m tools.check --touched` runs the tests that guard each changed module (V1).
 - napkin depends on `highspy` 1.12, the HiGHS that SciPy 1.18 also holds. The engine no longer
-  imports the private HiGHS module of SciPy (V3 change 41; H1).
+  imports the private HiGHS module of SciPy ([change 41](docs/design/decisions.md#change-41)) (H1).
+- `tests/engine/test_differential.py` runs each small model on each method that can hold it, and
+  compares the results with each other and with the references. A known disagreement is a strict
+  `xfail` that names its package (V4).
 - [The decisions](docs/design/decisions.md#change-36) record the owner's rulings on the audit as
   changes 36 to 43. `docs/design/spec/` holds the specification and the rulings that the code cites.
   [docs/known-issues.md](docs/known-issues.md) gives each open defect and the package that fixes it
