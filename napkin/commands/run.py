@@ -39,7 +39,9 @@ values as the record holds them (`{"unavailable": reason}` for a value that has 
 "text", "case"}` for a status display), its lag and its note, and its evidence trail (with the
 settings of the options that the run takes); the records that the trails cite; the near-ties; why
 the run stopped; the diagnostics; and every warning of the model, with its place (`warnings`: the
-text gives the parts that rest on no record as one line that counts them, `common.warn`).
+text gives the parts that rest on no record as one line that counts them, `common.warn`). Only the
+JSON document prints the evidence trails, so only `--json` builds them: they cost more than the
+values (`napkin.engine.report`).
 
 The run goes through the run store (`napkin.store`): a run that the store holds is read, not run
 again; `NAPKIN_STORE=off` turns it off.
@@ -134,7 +136,8 @@ def main(args):
     lags = lags_of(model, args.lag, known)
     paths = chosen(named(model, record), known, args.value)
     paths += [path for path in lags if path not in paths]
-    found = reported(model, record, configuration, paths, times, lags, options_of(model, args.run))
+    options = options_of(model, args.run)
+    found = reported(model, record, configuration, paths, times, lags, options, trails=args.json)
     # The times after the run stopped hold nothing: the table ends there, and `stopped` says why.
     times = [(text, t) for text, t in times if t <= found.end]
     stopped = [] if found.stopped is None else [common.problem('run', found.stopped, entry)]
@@ -333,9 +336,10 @@ def options_of(model, run):
     return options_of(model.declared, run)
 
 
-def reported(model, record, configuration, paths, times, lags, options=()):
-    """The report of the paths at the times (`napkin.engine.report.report`), with the texts and the
-    evidence of the declared model, under the options that the run takes."""
+def reported(model, record, configuration, paths, times, lags, options=(), *, trails=False):
+    """The report of the paths at the times (`napkin.engine.report.report`), with the texts of the
+    declared model and, with `trails`, the evidence trails of its values under the options that the
+    run takes: only the JSON document prints them, and they cost more than the values."""
     from ..engine.report import report
 
     return report(
@@ -347,6 +351,7 @@ def reported(model, record, configuration, paths, times, lags, options=()):
         lags,
         table=model.table,
         options=options,
+        trails=trails,
     )
 
 

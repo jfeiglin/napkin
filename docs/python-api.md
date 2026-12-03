@@ -209,14 +209,17 @@ tuners.due tunings (5000.0, 3538.231256303709, 2076.462512607418)
 ## report and Lag
 
 ```text
-napkin.report(record, program, configuration, paths, times, lags=None, options=(), *, table=None)
+napkin.report(record, program, configuration, paths, times, lags=None, options=(), *, table=None,
+              trails=True)
 napkin.Lag(shortest, longest)
 ```
 
 `report` reads the values of `paths` at `times` from one record, as `napkin run` shows them
 ([cli.md](cli.md#napkin-run)). Give the side table in `table` (`Compiled.table`) for the labels, the
 titles and the evidence. `lags` maps a path to its `Lag`. `options` names the options of the run,
-whose settings the evidence trails cite. A time outside the run raises `ValueError`.
+whose settings the evidence trails cite. The trails cost more time than the values: with
+`trails=False`, the report builds no trail, and each `trail` and the `records` are None. A time
+outside the run raises `ValueError`.
 
 `Lag(shortest, longest)` is a uniform lag of a report, in hours. The value at a time t is the mean of
 its history from t − `longest` to t − `shortest`. Equal ends are a fixed delay. A lag is valid only

@@ -343,6 +343,11 @@ class Proofs:
         self._tables = {'form': {}, 'rise': {}}
         self._inputs = {}
         self._searching = 0
+        # The read graph (`reads`), found once for every key that the proofs are asked about: each part
+        # with the parts that it reads and those of them that it reads only on a branch, and the point
+        # of each part that a path named, which is one point for each part.
+        self._graph = {}
+        self._places = {}
 
     def _state(self, change):
         """The named state that a change gives a value (reach's key, its new value, the reason), or
@@ -1283,9 +1288,9 @@ class Proofs:
     def reads(self, key):
         """What the value of a key reads (`Reads`): a named value, a field of a flow or of a leg (the
         flow), a field of an endpoint (its store), or a member's status display (its cases, each of
-        which reads what its condition reads)."""
-        index = self.index()
-        start, places = self.start_of(key)
+        which reads what its condition reads). What each part reads is found once for every key
+        (`_read_edges`), so the reads of many values walk the graph of the program once."""
+        start = self.start_of(key)
         found, blocked, sometimes = {}, {}, {}
         pending = [start]
         while pending:
@@ -1296,36 +1301,48 @@ class Proofs:
                 why = self.blocked(part.origin)
                 if why is not None:
                     blocked[part] = why
-            edges, maybe = self._edges(part, index, places)
-            found[part] = tuple(dict.fromkeys(edges))
+            edges, maybe = self._read_edges(part)
+            found[part] = edges
             if maybe:
-                sometimes[part] = frozenset(maybe)
-            pending.extend(each for each in found[part] if each not in found)
+                sometimes[part] = maybe
+            pending.extend(each for each in edges if each not in found)
         return Reads(start, found, blocked, sometimes)
 
+    def _read_edges(self, part):
+        """The parts that one part reads, each once in order, and those of them that it reads only on a
+        branch (`_edges`), found the first time that a key reaches the part. What a part reads depends
+        on the part alone: the point of a part is one point, whichever path named it first."""
+        known = self._graph.get(part)
+        if known is None:
+            edges, maybe = self._edges(part, self.index(), self._places)
+            known = self._graph[part] = (tuple(dict.fromkeys(edges)), frozenset(maybe))
+        return known
+
     def start_of(self, key):
-        """The part of a record key where what it reads starts, and the places of the parts found."""
+        """The part of a record key where what it reads starts; the places of the parts that it names
+        join those of the read graph."""
         owner, steps = key.owner, key.steps
+        places = self._places
         if owner and '#' not in owner and len(steps) == 1:
             template, member = self.rows[owner]
             if steps == ('status',) and template.status is not None and template.part('status') is None:
                 part = Part('status', template.status.origin, owner)
-                return part, {part: (template.status, _At(template, member))}
+                places.setdefault(part, (template.status, _At(template, member)))
+                return part
         point = self.value_point(owner, steps[0])
         if point is not None:
             if len(steps) == 3 and steps[1] in ('inflow', 'outflow'):
-                places = {}
                 network = ('network field', *point[1:], steps[1:])
-                return self._point_parts(network, places)[0], places
+                return self._point_parts(network, places)[0]
             part = Part('value', point[2].origin, point[1])
-            return part, {part: point}
-        places = {}
+            places.setdefault(part, point)
+            return part
         if '#' in owner:
             receiver, event_name = owner.rsplit('#', 1)[0].rsplit('.', 1)
             template, member = self.rows[receiver]
             event = template.part(event_name)
             if len(steps) == 1 and steps[0] in p.OCCURRENCE_PROPERTIES:
-                return Part('event', event.origin, receiver), {}
+                return Part('event', event.origin, receiver)
             at = _At(template, member, event)
             flow = next((each for each in event.locals if each.name == steps[0]), None)
             points = [(('flow', at.owner, flow, at), True)] if isinstance(flow, p.Flow) else []
@@ -1338,7 +1355,7 @@ class Proofs:
         parts = [part for point, _ in points for part in self._point_parts(point, places)]
         if not parts:
             raise KeyError(f'{key}: no value of the program')
-        return parts[0], places
+        return parts[0]
 
     def _edges(self, part, index, places):
         """The parts that one part reads, and those of them that it reads only on a branch of each

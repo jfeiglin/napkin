@@ -290,6 +290,28 @@ def test_a_lag_that_is_not_one_is_a_usage_error(tmp_path, capsys, lag, message):
     assert message in found.err
 
 
+def test_the_text_of_a_run_builds_no_evidence_trail(tmp_path, capsys, monkeypatch):
+    """Repair 12 of the audit (section 3.10): only the JSON document prints the evidence trails, so only
+    `--json` builds them, because they cost more than the values. The trail builder is replaced by one
+    that fails: the text of the run prints its table, with a lag too, and the JSON document fails."""
+    from napkin.engine import report as reporting
+
+    class Refused:
+        def __init__(self, *args, **kwargs):
+            raise AssertionError('a report built an evidence trail')
+
+    model = package(tmp_path / 'decay', DECAY)
+    monkeypatch.setattr(reporting, '_Trail', Refused)
+    plain = napkin(capsys, 'run', model, '--at', '8h', '--value', 's.finished')
+    assert plain.code == 0 and plain.err == ''
+    assert plain.out.splitlines()[2].split() == ['s.finished', 'person', f'{100 * -math.expm1(-0.8):.6g}']
+    lagged = napkin(capsys, 'run', model, '--at', '8h', '--lag', 's.finished=2h..6h', '--value', 's.finished')
+    assert lagged.code == 0 and lagged.err == ''
+    assert lagged.out.splitlines()[2].split()[-1] == f'{mean_finished(8):.6g}'
+    with pytest.raises(AssertionError, match='a report built an evidence trail'):
+        napkin(capsys, 'run', model, '--json', '--at', '8h')
+
+
 CREW = """\
 scenario "Crews"
     horizon 6 h

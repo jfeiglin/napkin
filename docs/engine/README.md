@@ -324,9 +324,11 @@ of the kept values that it reads, at the corners of a `min` or a `max`, and at e
 yes/no value. A report reads these pieces for its lag windows and for the times that a value holds.
 `Reader.keys()` gives every value that the manifest names, in the order of the record.
 
-`napkin.report(record, program, configuration, paths, times, lags=None, table=None)` reads the same
-values and adds the unit, the label, the status display, the evidence trail and the near-ties of
-each path. A report claims nothing that the record does not show.
+`napkin.report(record, program, configuration, paths, times, lags=None, options=(), *, table=None,
+trails=True)` reads the same values and adds the unit, the label, the status display, the evidence
+trail and the near-ties of each path. A report claims nothing that the record does not show. With
+`trails=False` it builds no evidence trail: the text of `napkin run` and the central run of a study
+show none.
 
 **The evidence trail** of a value lists the parts that the value can read, with the records that
 each part cites. It tells whether this run exercised each part. A part is exercised when it acted:

@@ -5,8 +5,9 @@
 
 1. **The central run** is the configuration in `median` mode: each numeric draw is its distribution's
    median, each categorical one its most likely eligible outcome. It runs first, alone, and its report
-   (`report.report`) gives each value's unit and label and its central values. A central run that
-   stops before its horizon, at a failure or a pause, refuses the study before any sample runs.
+   (`report.report`, with no evidence trail) gives each value's unit and label and its central values.
+   A central run that stops before its horizon, at a failure or a pause, refuses the study before any
+   sample runs.
 2. **The samples** are the configuration in `sampled` mode, each with its own seed
    (`sampling.sampled`), recording only the values that the study reads. Each runs through the run
    store, in this process or in `jobs` processes (`study.run_all`), and gives its values in their
@@ -146,7 +147,13 @@ def monte_carlo(
     configuration = replace(configuration, request=request)
     central_run = replace(configuration, mode=MEDIAN, seed=None)
     central = report(
-        run_all(program, [central_run], jobs=jobs)[0], program, central_run, paths, times, table=table
+        run_all(program, [central_run], jobs=jobs)[0],
+        program,
+        central_run,
+        paths,
+        times,
+        table=table,
+        trails=False,
     )
     study = MonteCarlo(settings, paths, times, central)
     if central.stopped is not None:
