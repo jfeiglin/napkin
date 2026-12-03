@@ -526,7 +526,7 @@ def test_a_saved_stop_goes_on_only_with_its_program_its_engine_and_its_run(tmp_p
     (tmp_path / 'other').write_bytes(b'napkin program 2\n')
     with pytest.raises(CheckpointError, match='not a napkin checkpoint'):
         Session.load(tmp_path / 'other', program)
-    monkeypatch.setattr(session_module, 'engine_version', lambda: '0' * 64)
+    monkeypatch.setattr(session_module, 'engine_digest', lambda: '0' * 64)
     with pytest.raises(CheckpointError, match='another version of the engine'):
         Session.load(path, program)
 

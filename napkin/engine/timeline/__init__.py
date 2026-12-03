@@ -46,8 +46,9 @@ moving rates; `ways.py` holds them, and builds again the sets that a moment chan
 from __future__ import annotations
 
 from ...program.checkpoint import CheckpointError
+from ..digest import engine_digest
 from .chance import paused
-from .checkpoints import engine_version, program_digest
+from .checkpoints import program_digest
 from .plan import Outside, Plan
 from .record import Reading, read
 from .run import Run
@@ -73,7 +74,7 @@ def resume(program, checkpoint):
     (`CheckpointError`), and so is one whose saved state does not make its state again."""
     if program_digest(program) != checkpoint.program:
         raise CheckpointError('the checkpoint is of another program: the SHA-256 of its bytes differs')
-    if engine_version() != checkpoint.engine:
+    if engine_digest() != checkpoint.engine:
         raise CheckpointError(
             'the checkpoint was made by another version of the engine: resume it with that version'
         )

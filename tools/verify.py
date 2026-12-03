@@ -320,9 +320,19 @@ def _readings(model, record):
     }
 
 
+def _engine_digest():
+    """The digest of the engine that runs (`napkin/engine/digest.py`). The tree of a commit before the
+    one digest (a `baseline` of an older commit runs this file there) has only the hash of its
+    checkpoints."""
+    try:
+        from napkin.engine.digest import engine_digest
+    except ImportError:
+        from napkin.engine.timeline.checkpoints import _engine_version as engine_digest
+    return engine_digest()
+
+
 def capture_one(case):
     from napkin.engine import run
-    from napkin.engine.timeline.checkpoints import _engine_version
     from napkin.program.checkpoint import Breakpoint, dumps, encode, loads
     from napkin.session import Session
 
@@ -339,7 +349,7 @@ def capture_one(case):
         data['record'] = encode(record)
         data['readings'] = _readings(model, record)
         if case.breakpoints:
-            engine = _engine_version()
+            engine = _engine_digest()
             session = Session(model.program, configuration, [Breakpoint(at) for at in case.breakpoints])
             checkpoint = session.advance()
             while checkpoint is not None:
