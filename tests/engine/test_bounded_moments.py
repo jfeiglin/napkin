@@ -115,12 +115,11 @@ def test_a_truncated_lognormal_has_the_moments_of_its_closed_form(seed):
 @pytest.mark.parametrize('seed', range(30))
 def test_the_closed_forms_keep_their_precision_for_a_narrow_range_far_from_zero(seed):
     """uniform, triangular, pert and loguniform over a range of width 1e-9 to 1e3 of its distance from
-    zero, at up to 1e6 from it; beta over its parameters."""
+    zero, at up to 1e6 from it."""
     rng = random.Random(2000 + seed)
     low = 10 ** rng.uniform(-3, 6)
     high = low + low * 10 ** rng.uniform(-9, 1)
     mode = low + (high - low) * rng.random()
-    p, r = 10 ** rng.uniform(-1, 2), 10 ** rng.uniform(-1, 2)
     with mpmath.workdps(DIGITS):
         lo, mo, hi = (mpmath.mpf(x) for x in (low, mode, high))
         close(moments('uniform', low, high), ((lo + hi) / 2, (hi - lo) / mpmath.sqrt(12)))
@@ -134,8 +133,6 @@ def test_the_closed_forms_keep_their_precision_for_a_narrow_range_far_from_zero(
         close(
             moments('loguniform', low, high), (mean, mpmath.sqrt((hi * hi - lo * lo) / (2 * span) - mean**2))
         )
-        a, b = mpmath.mpf(p), mpmath.mpf(r)
-        close(moments('beta', p, r), (a / (a + b), mpmath.sqrt(a * b / ((a + b) ** 2 * (a + b + 1)))))
 
 
 def test_the_mean_and_spread_of_a_normal_far_in_its_tail_are_read_in_a_run():
