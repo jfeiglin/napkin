@@ -27,6 +27,12 @@ a closed form, the reference interpreter, the reference of high precision
 `models/` holds a copy of each model of `docs/audit/repro/`, and `resume_rest.scn`. `repro.py`
 compiles a model and runs it with the method that the plan chooses. No test patches the engine.
 
+Section 6.7 of the audit lists code that models can reach and that only synthetic tests ran.
+`test_reachable_code.py` runs the code of each row with a model, as text in the file. The answers come
+from closed forms and from the matrix exponential of mpmath. In row 5, the models of the file do not
+reach the bodies of the two retry loops of `numerical_segment`, `band_edges` and the body of
+`RateGuard._order`.
+
 A test that fails today is a strict `xfail`. Its reason names the section of the audit and the
 package of the repair, for example `audit 3.2; package R1`. When that package changes the answer,
 the test passes, and pytest reports the strict `xfail` as a failure. Then remove the mark.
