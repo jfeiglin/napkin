@@ -10,10 +10,16 @@ the entry says what replaced it.
 | D0 to D17 | The rulings of gate G0 (`scratch/rewrite/g0-decisions.md` at commit `af5428b`) | 2026-11-18 |
 | Changes 1 to 29 | "Changes after G0" in `scratch/rewrite/PLAN.md` at commit `af5428b` | 2026-11-18 to 2026-11-21 |
 | Changes 30 to 35 | The decisions of the last round of the owner | after 2026-11-21 |
+| Changes 36 to 43 | The rulings of the owner on the decisions that [the audit of December 2026](../audit/README.md#8-decisions-that-the-owner-must-take) asked for | 2026-12-03 |
 
-An identifier such as `R-A5-05` names a ruling of a prototype. These rulings are in
-`scratch/rewrite/rulings.md` and in the `FINDINGS.md` file of each prototype, at commit
-`af5428b` ([the archive](README.md#archive)). The words in **bold** type have the meanings
+Each change from 36 names the package of work that applies it, in
+[the repair of the engine](../progress.md). Until that package merges, the code follows the earlier
+rule.
+
+An identifier such as `R-A5-05` names a ruling of a prototype. [spec/rulings.md](spec/rulings.md)
+defines each identifier that the code and this page cite. It is a copy of
+`scratch/rewrite/rulings.md` at commit `af5428b`. The `FINDINGS.md` file of each prototype in
+[the archive](README.md#archive) gives more. The words in **bold** type have the meanings
 that [the terms](../language/README.md#terms) give. [docs/language/changes.md](../language/changes.md)
 gives what replaced each word of the old language.
 
@@ -106,6 +112,7 @@ accuracy. Its size never changes its equations, and never freezes a moving rate.
   of the model.
 
 **Later changes.** [Change 1](#change-1) replaced the prototype translations that used `none`.
+[Change 43](#change-43) amends the refusal of `none` by name.
 
 ### D5
 
@@ -351,6 +358,8 @@ at `[0, 0]` or full or empty stocks make several rates depend on one another
 (`napkin/engine/timeline/network.py`). [docs/language/flows-and-solvers.md](../language/flows-and-solvers.md)
 gives the rules of local allocation.
 
+Amended by [change 36](#change-36).
+
 ### Change 3
 
 **Moving rates at any size ([D3](#d3)).** A large connected set whose rates read moving values runs
@@ -418,6 +427,8 @@ between algorithms, tolerances and budgets follows this order.
     engine does not calculate more precisely. It finds the near-tie and reports it, for example
     "this trigger fired within tolerance of its threshold".
 
+Amended by [change 37](#change-37).
+
 ### Change 11
 
 **Reproducibility.** The owner, 2026-11-19. This states what "one run" of [D9](#d9) gives again.
@@ -439,6 +450,8 @@ exact sum at an endpoint stays as a way to be deterministic.
 **The language has no `delayed`.** The owner, 2026-11-19. `delayed(x, D)` is removed. The parser
 refuses it by name. A delayed observation is an event that waits (`after D:`) and then writes.
 `elapsed` and the reporting lag of the caller ([D10](#d10)) stay.
+
+Amended by [change 43](#change-43).
 
 ### Change 13
 
@@ -488,6 +501,8 @@ refused at the end of a route. This revises the G0 rule that also refused a tall
 - `napkin play` and `napkin.Session` (`napkin/session.py`) are clients of these checkpoints.
   [docs/language/events.md](../language/events.md) gives breakpoints, checkpoints and edits as a
   model author uses them.
+
+Amended by [change 39](#change-39).
 
 ### Change 16
 
@@ -544,6 +559,8 @@ What trades precision or robustness for speed is deferred, with its plan, to
   (`scratch/rewrite/a5/check.py` at commit `af5428b`) runs the old and the new model to the
   horizon. It fails on a difference that the `changed.md` file of the package does not list.
 
+Amended by [change 43](#change-43).
+
 ### Change 20
 
 **A trigger on a value that turns.** The owner, 2026-11-19. This extends the G0 rule that a trigger
@@ -585,6 +602,8 @@ in `roles.toml`, which the publisher and the interface read. For the pictures, `
 `[role]` table beside its `[icon]`, for example `operator = ["pump", "Utility"]`. `napkin draw` takes
 from it the icon of each card that `[icon]` does not name. It also takes from it the words "who
 acts" and the group of the card ([change 19](#change-19)).
+
+Amended by [change 43](#change-43).
 
 ### Change 24
 
@@ -740,6 +759,8 @@ crossing tolerance. It lists each contributing leg by the name of its stock, out
 then in the order of declaration. The text names the first five and counts the rest. JSON and Python
 keep the full ordered list, and the tests compare it with the independent interpreter.
 
+Amended by [change 37](#change-37) and [change 40](#change-40).
+
 ### Change 30
 
 **Entity and flow numbers start at 0.** The owner. The natural key of an instance is its creation
@@ -762,6 +783,8 @@ start of `receive` on `tank`.
   (`napkin/engine/timeline/moment.py`).
 
 This applies "a stock by its use" of [D13](#d13) and [change 14](#change-14).
+
+Amended by [change 37](#change-37).
 
 ### Change 32
 
@@ -876,3 +899,222 @@ is 10⁻¹³ L/h (`tests/engine/test_published_answers.py`, which promised that 
 an oversubscribed store) is not limited by the store: it is served in full where the exact fraction
 is less. The old programs did the same. The amount is below the roundoff of the store, so no reading
 shows it, and the guard allows it.
+
+### Change 36
+
+**Rule E: each endpoint shares by its own allocation, and a flow gets the least offer of its
+points.** The owner, 2026-12-03, on decision 1 of the audit. Package E2 applies it. Before that,
+package E1 writes an exact reference of the rule and counts the answers that change.
+
+- A point shares a limit among its own flows. A point is an endpoint with a capacity, a request
+  on an endpoint, or a stock exactly on a bound. An empty stock shares what arrives, a full stock
+  shares what leaves, and a junction at `[0, 0]` does both.
+- Each point shares by its own allocation: `proportional()`, or the ranks of `priority(...)` with
+  proportional shares inside a rank. After the tiers of its allocation, a point can give a flow more
+  than its request ([D15](#d15)), but never more than a capacity.
+- Each point offers a rate to each of its claims. A claim gets the least offer among its points. A
+  flow with legs is one claim at one served fraction. A route is one signed claim.
+- Points that depend on one another make a group, and the groups follow the order of dependence.
+  The answer of a group is a joint fixed point: each claim gets the least offer of its points.
+
+Examples from the audit:
+
+- `slide.scn`: an empty queue receives 1 L/h. Its outflow shares the inflow capacity of a sink,
+  2 L/h, with a rival. The queue offers its outflow 1 L/h, so the sink gives the rival the other
+  1 L/h.
+- `order_one_tank.scn` and `order_two_tanks.scn`: `f1` and `f2` share an outflow capacity of 1 L/h,
+  and `f2` fills a full tank. The tank offers `f2` 1/6 of the 1 L/h that leaves it, beside a claim
+  of 5 L/h. So `f2` gets 1/6 L/h and `f1` gets 5/6 L/h, with one full tank or with two.
+
+The engine and the reference interpreter held rule T: one order of the claims for the whole coupled
+part (`claim_order`, `napkin/engine/timeline/network.py`). Under rule T, `slide.scn` stops at 0 h,
+and `order_two_tanks.scn` gives 1 L/h and 0 L/h. The patch of the sliding bound
+(`docs/scoping/sliding-bound.patch`) holds rule T, so it does not merge.
+
+**What it amends.** [Change 2](#change-2) says that each endpoint shares locally. Under rule T, a
+stock two steps away changed the split at an endpoint. This change restores change 2, and adds the
+rule for a flow that meets several points: the least offer.
+
+**Why.** Rule E is the sentence "Each endpoint decides with the values that it reads" of
+[flows-and-solvers.md](../language/flows-and-solvers.md#sharing-is-local). A distant stock no longer
+changes a local split in a jump (sections 4.1, 4.4 and 7.6 of the audit). The flags of the bounds no
+longer order the claims, so the test of a release (`settle`) becomes a test of a sign. The answers
+change where a claim meets two points. Package E1 lists these cases in the catalogue and in the cases
+of `tools/verify.py`.
+
+### Change 37
+
+**One float level for each stock.** The owner, 2026-12-03, on decision 2 of the audit. Package D2
+applies it, and package D2c removes the exact ledger.
+
+- The level of a stock is the float of its method: the state of Radau, a straight line, or the
+  closed form of Component.
+- An assignment stores a float. A `move` subtracts one float from its source and adds the same float
+  to its destination.
+- At a contact, the engine puts the level exactly on the bound or the threshold. The difference is
+  the residue of the contact. The engine records it and checks it: a residue outside the comparison
+  band stops the run with a named failure (`contact_residue`).
+- The rate of change of a stock that is held on its bound is zero, so the stock reads its bound.
+- The engine checks the residue of each step: the change of the level against the amounts of the
+  legs. The record holds the total residue of each stock.
+- The amounts of the legs are for the record only. They never make a level.
+- The exact ledger goes. So do its reconciliation (`napkin/engine/timeline/stocks.py`), the decimal
+  amounts and the quadrature (`napkin/engine/continuous/transfers.py`), and its hooks in the rate
+  functions of four methods.
+
+**What it amends.**
+
+- [Change 10](#change-10): conservation holds to roundoff, and the engine checks it. The books of a
+  stock no longer balance exactly.
+- The ruling on physical balances in [change 29](#change-29). Rule 1 holds to roundoff: a contact
+  moves the level by its residue, and the record holds the residue. Rule 2 goes: no correction on
+  the legs puts a stock on a bound. Rules 3, 4 and 5 stay.
+- [Change 31](#change-31): `=`, `+=` and `-=` on a stock calculate on its level. A stock has no exact
+  balance.
+
+**Why.** A stock had two levels: the exact balance of what its legs posted, and the float level of
+its method. About 750 of the 1,025 lines of `stocks.py` only reconcile the two. Three defects of the
+audit come from the two levels:
+
+- A residue of 2 × 10⁻¹⁷ of the amount that moved stops a run (section 4.2).
+- A stock that is held on its bound moves through it (section 3.7).
+- A checkpoint of a catalogue model does not make its state again (section 3.5).
+
+The exact ledger gave books that balance as an identity, but it gave no accuracy: each exact amount
+was the exact image of a float. One level with a checked residue keeps the books defensible without
+the reconciliation.
+
+### Change 38
+
+**A switch with no side that holds: the state rests on the switch, at the average rate.** The owner,
+2026-12-03, on decision 3 of the audit. Package C2 applies it, with the one locator of crossings of
+package C1.
+
+A switch is a comparison in a rate, for example `3 L/h if this.stock <= 10 L else 0 L/h`. Let g be
+the left side of the comparison minus its right side. At the switch, σ− is the rate of change of g
+with the rates of the lower side, where g is below zero. σ+ is the same with the rates of the upper
+side.
+
+- Where σ− > 0 > σ+, each side moves the state onto the switch. The state rests on the switch.
+- At rest, each rate is α times its rate on the lower side plus 1 − α times its rate on the upper
+  side. Here α = σ+ / (σ+ − σ−), so g stays at zero. This is the solution of Filippov.
+- The trace records each rest, with α. The rest ends when one side no longer moves the state onto
+  the switch.
+- Where several switches rest at the same time, the engine calculates one α for each switch. If the
+  answer is not unique, the run stops with a named failure (`sliding_undetermined`).
+
+Example from the audit: `relay.scn` makes 3 L/h while its stock is at or below 10 L, and sells
+2 L/h. The stock falls from 20 L and reaches 10 L at 5 h. There σ− = 1 L/h and σ+ = −2 L/h, so
+α = 2/3. The stock rests at 10 L, and `make` runs at 2 L/h.
+
+**What it amends.** This replaces the rule of [numerics.md](../language/numerics.md) "If no side
+holds, the run stops: the rates chatter." Package C2 changes that page. No earlier ruling on this
+page gives that rule.
+
+**Why.** Some models have an answer at rest on a switch. Examples are a relay, a thermostat, and a
+stock that approaches its goal through `max(0 L, …)` (sections 4.5 and 3.1 of the audit). The engine
+could hold one side or the other, but no state between them, so these runs stopped. The solution of
+Filippov is the standard solution of a differential equation with a discontinuous rate. The entry in
+the trace tells the modeler that a rate is an average, and not one of the written branches.
+
+### Change 39
+
+**A run resumes from its saved state only.** The owner, 2026-12-03, on decision 4 of the audit.
+Package Z1 applies it, with packages L1, L2 and X1.
+
+- A checkpoint holds the whole state of the run. Each class of the engine declares its state. One
+  serializer saves and loads each declared state.
+- Nothing replays a run: not the plan, not a session, and not the reader of a record.
+- The live run and the resumed run start the integrator again at the same points. So a run that
+  resumes with no edit gives the record of the run that did not stop, bit for bit.
+- `napkin play --from` loads a checkpoint and continues from it.
+
+`tests/audit/test_repro_resume.py` checks the rule on a catalogue model and on a small model with a
+set on the Sparse method.
+
+**What it amends.** [Change 15](#change-15) asked a resumed run with no edit for the same decisions,
+and for values within the limits of [reproducibility](../language/numerics.md#reproducibility). Now
+the record is the same, bit for bit.
+
+**Why.** Saved state resumes at once, and a replay runs the whole run again to the stop. The audit
+found two faults of saved state, and this rule removes their causes:
+
+- `napkin/engine/timeline/saved.py` listed the state of each class field by field, and it missed
+  one field (section 3.5).
+- The live run of Sparse kept its solver across windows, and the checkpoint kept only the last step
+  (section 5.8).
+
+### Change 40
+
+**The compiler calculates the floor of each comparison band.** The owner, 2026-12-03, on decision 6
+of the audit. Package F6 applies it.
+
+- The compiler calculates the floor of each comparison once, from the declared scales and the sizes
+  of the units. The program holds the floor.
+- The engine and the reference interpreter read the floor from the program. Nothing carries a scale
+  through the formulas during the run.
+
+**What it amends.** [Change 29](#change-29) gives the floor by rules that follow the formula: sums,
+products, conditionals, keyed reads and frozen formulas. The compiler now applies these rules, once
+for each comparison. Three of these rules read the run. They take the selected side of a
+conditional, the selected member of a keyed read, and the finish of a frozen formula. Package F6
+gives their rule at compile time, in [numerics.md](../language/numerics.md).
+
+**Why.** The floors at run time take about 1,050 lines and 12 consumers (section 5.9 of the audit).
+Six places clear their cache by hand. A floor that the program shows is easier to defend than a
+floor that 12 consumers calculate again.
+
+### Change 41
+
+**napkin calls HiGHS through `highspy`.** The owner, 2026-12-03. Package H1 applies it.
+
+- `highspy`, the public Python interface of HiGHS, is a dependency of napkin. The lock file fixes its
+  version.
+- It replaces the three imports of `scipy.optimize._highspy._core`, a private module of SciPy, in
+  `napkin/engine/continuous/highs.py`, `napkin/engine/solve/kept.py` and
+  `napkin/engine/timeline/saved.py`.
+
+**Why.** A minor release of SciPy can change or remove a private module, and the project allows
+`scipy>=1.18,<2` (section 5.11 of the audit).
+
+### Change 42
+
+**What stays public, and what goes.** The owner, 2026-12-03, on decision 9 of the audit.
+
+- `napkin.dynamics` stays. Package DY1 moves it onto the public parts of the engine:
+  `Configuration.method` and the rate field of the integration loop. Its hooks in the engine go
+  (`Run.prepare(now=True)`, `Run._now` and the `refresh` methods).
+- The program file stays (`napkin/program/artifact.py`). It becomes the program section of the
+  checkpoint file. A checkpoint file then holds the program, the configuration and the declared state
+  of the run ([change 39](#change-39); package X1).
+- Package F1 removes the estimators that no production code uses: `replicate_interval`, `spent`,
+  `until_narrow`, `control_variate`, `TooManyPaths`, `every_path` and `weighted`
+  (`napkin/engine/estimators.py`). `mean_interval` and `quantile_interval` stay.
+- Package F1 removes the families `beta` and `bernoulli` of `napkin/distributions.py`. The program
+  checker already refuses them.
+
+This extends [change 15](#change-15): the program file of change 15 becomes a part of each
+checkpoint file.
+
+**Why.** The audit found that only tests used each of these (sections 6.2 and 6.7). For each, it
+asked for a user and a test, or for its removal.
+
+### Change 43
+
+**The hints for language 0.0.1 go.** The owner, 2026-12-03, on decision 8 of the audit. Package F1
+applies it.
+
+- The parser and the model recognize old forms only to refuse each with a hint that names what
+  replaced it. The hints take about 185 lines in five files, with about 30 tests (section 6.3 of the
+  audit). The hints and their tests go.
+- Text in an old form gets the error of any text that the language does not hold. No old form comes
+  back into the language.
+- [docs/language/changes.md](../language/changes.md) still gives what replaced each word of the old
+  language.
+
+**What it amends.** [D4](#d4), [change 12](#change-12), [change 19](#change-19) and
+[change 23](#change-23) refuse a removed word by name: `none`, `delayed`, `timescales` and `role`.
+Each word stays out of the language, but its refusal by name goes.
+
+**Why.** The changelog calls the engine unreleased, so no model outside this repository is in the
+old language (section 6.3 of the audit).
