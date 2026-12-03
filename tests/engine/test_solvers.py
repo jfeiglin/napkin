@@ -62,6 +62,7 @@ from napkin.program.build import (
     value,
     when,
 )
+from napkin.program.check import ProgramError
 from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
 from tests.reference.from_program import run_of, value_at
@@ -375,7 +376,7 @@ def test_a_moving_solver_past_its_budget_of_evaluations_stops_by_name():
 
 def test_two_solvers_whose_flows_share_a_store_fail_by_name():
     """Two providers would each choose a rate out of one tank: one calculation, which one solver
-    must own."""
+    must own. The program is refused before it runs."""
     b = Builder(UNITS)
     tank = b.entity(
         'tank',
@@ -385,24 +386,37 @@ def test_two_solvers_whose_flows_share_a_store_fail_by_name():
     )
     b.entity('first', solver('own', given('a', tank.a), solve_for(local.a.actual_rate)))
     b.entity('second', solver('own', given('b', tank.b), solve_for(local.b.actual_rate)))
-    record = run(b.finish(), Configuration(Request(1)))
-    message = record.failure.detail('message')
-    assert record.failure.t == 0
-    assert 'two solvers meet in one calculation' in message
-    assert 'first.own' in message and 'second.own' in message
+    with pytest.raises(ProgramError) as raised:
+        b.finish()
+    [found] = raised.value.diagnostics
+    assert found.code == 'two_solvers'
+    assert 'first.own and second.own would choose rates that compete' in found.message
 
 
 @pytest.mark.parametrize(
-    'relation, form',
+    'relation, code, form',
     [
-        (lambda x: x.actual_rate < q(2, 'L/h'), 'the relation <'),
-        (lambda x: fmin(x.actual_rate, q(2, 'L/h')) >= q(1, 'L/h'), 'min of an unknown'),
-        (lambda x: x.actual_rate * x.actual_rate <= q(4, 'L/h') * q(1, 'L/h'), 'a product of two unknowns'),
-        (lambda x: (x.actual_rate <= q(2, 'L/h')) | (x.actual_rate >= q(3, 'L/h')), 'a disjunction'),
+        (lambda x: x.actual_rate < q(2, 'L/h'), 'solver_form', 'a strict inequality'),
+        (
+            lambda x: fmin(x.actual_rate, q(2, 'L/h')) >= q(1, 'L/h'),
+            'nonlinear',
+            'min of a value that the solver determines',
+        ),
+        (
+            lambda x: x.actual_rate * x.actual_rate <= q(4, 'L/h') * q(1, 'L/h'),
+            'nonlinear',
+            'a product of two values that the solver determines',
+        ),
+        (
+            lambda x: (x.actual_rate <= q(2, 'L/h')) | (x.actual_rate >= q(3, 'L/h')),
+            'solver_form',
+            'a disjunction',
+        ),
     ],
     ids=['strict', 'min', 'product', 'or'],
 )
-def test_a_relation_outside_the_constraint_language_fails_and_names_its_form(relation, form):
+def test_a_relation_outside_the_constraint_language_fails_and_names_its_form(relation, code, form):
+    """The program is refused before it runs, at the constraint, by the form it is outside of."""
     b = Builder(UNITS)
     tank = b.entity(
         'tank', value('water', 'L', 10, lower=0), flow('out', this.water, SINK, request=q(3, 'L/h'))
@@ -411,10 +425,11 @@ def test_a_relation_outside_the_constraint_language_fails_and_names_its_form(rel
         'provider',
         solver('plan', given('x', tank.out), solve_for(local.x.actual_rate), constraint(relation(local.x))),
     )
-    record = run(b.finish(), Configuration(Request(1)))
-    message = record.failure.detail('message')
-    assert record.failure.t == 0
-    assert 'unsupported in the solver provider.plan' in message and form in message
+    with pytest.raises(ProgramError) as raised:
+        b.finish()
+    [found] = raised.value.diagnostics
+    assert (found.code, found.part) == (code, 'provider.plan.constraint[0]')
+    assert form in found.message
 
 
 def common_sink(order, limit=None):
@@ -510,7 +525,8 @@ def test_a_solver_of_the_feed_alone_leaves_the_junctions_their_local_sharing():
 
 def test_a_relation_on_a_flow_that_the_solver_does_not_name_is_refused():
     """A flow that a solver does not name keeps its endpoints' local sharing: a constraint of the
-    solver on it would decide who is served without naming it."""
+    solver on it would decide who is served without naming it. The program is refused before it
+    runs."""
     b = Builder(UNITS)
     tank = b.entity(
         'tank',
@@ -528,10 +544,11 @@ def test_a_relation_on_a_flow_that_the_solver_does_not_name_is_refused():
             constraint(local.out.actual_rate <= q(1, 'L/h')),
         ),
     )
-    record = run(b.finish(), Configuration(Request(1)))
-    assert record.failure.t == 0
-    message = record.failure.detail('message')
-    assert 'the solver provider.plan reads tank.out.actual_rate, which it does not determine' in message
+    with pytest.raises(ProgramError) as raised:
+        b.finish()
+    [found] = raised.value.diagnostics
+    assert (found.code, found.part) == ('participant', 'provider.plan.constraint[0]')
+    assert 'the decision of provider.plan, which does not determine tank.out' in found.message
 
 
 def released():

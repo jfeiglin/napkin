@@ -51,6 +51,7 @@ from napkin.program.build import (
     value,
     when,
 )
+from napkin.program.check import ProgramError
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
 from tests.reference.from_program import run_of, value_at
@@ -267,7 +268,8 @@ def test_an_enum_formula_of_a_moving_value_changes_where_its_condition_does():
 
 
 def test_a_lookup_keyed_by_an_unknown_of_a_solver_is_refused_by_name():
-    """Spec, "What the first version leaves out": a lookup keyed by a solver unknown."""
+    """Spec, "What the first version leaves out": a lookup keyed by a solver unknown. The program is
+    refused before it runs."""
     b = Builder(UNITS)
     tier = tiers(b)
     tank = b.entity(
@@ -285,9 +287,11 @@ def test_a_lookup_keyed_by_an_unknown_of_a_solver_is_refused_by_name():
             ),
         ),
     )
-    record = run(b.finish(), Configuration(Request(1)))
-    message = record.failure.detail('message')
-    assert 'a lookup keyed by an unknown of the solver' in message
+    with pytest.raises(ProgramError) as raised:
+        b.finish()
+    [found] = raised.value.diagnostics
+    assert (found.code, found.part) == ('solver_form', 'provider.plan.constraint[0]')
+    assert 'a lookup keyed by a value that the solver determines' in found.message
 
 
 # ---- the moving rates of another set ------------------------------------------------------------------

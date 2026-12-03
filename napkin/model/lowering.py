@@ -29,7 +29,7 @@ until `Builder.finish` gives each its place, as the builder's own `draw` does.
 A solver is a `build.solver` of its inputs, the fields that it determines, its new unknowns, its
 constraints and its objectives; a bare name of it is `refs.Local`, and a caller reads its unknowns by
 their paths (`this.staffing.care`). What its constraints and objectives may say is checked on the
-finished program (`solvers.problems`).
+finished program (`solvers.problems`, which `Builder.finish` runs after the program's checker).
 
 A status display is `build.status` of its cases in written order, each `build.rating` of its rating
 and its condition; the last has none. A refusal of the program's checker, or of `solvers.problems`,
@@ -77,7 +77,6 @@ from ..program.refs import (
     spelled,
 )
 from . import semantic as s
-from . import solvers
 from .language import nodes as n
 from .language.problems import LanguageError, Problem
 
@@ -116,13 +115,9 @@ def lower(model):
     builder.root(*(value_of(value) for value in model.root), *(_assertion(item) for item in model.asserts))
     builder.setup(*(_statement(start) for start in model.setup))
     try:
-        program = builder.finish()
+        return builder.finish()
     except ProgramError as error:
         raise LanguageError(_placed(model, error.diagnostics)) from None
-    found = solvers.problems(program)
-    if found:
-        raise LanguageError(_placed(model, found))
-    return program
 
 
 def reports(model, program):

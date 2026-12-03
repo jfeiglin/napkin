@@ -232,11 +232,14 @@ def network(seed):
     tap = flow('tap', named(f's{delivered}').water, SINK, request=rate(rng.choice([1, 2])))
     picked = rng.sample(reads, min(2, len(reads)))
     looked = [assign(getattr(this, f'seen{k}'), path) for k, path in enumerate(picked)]
+    # Each seen value has the unit of what it keeps: a rate in L/h, or a served fraction.
+    fractions = reads[len(flows) + len(links) :]
+    seen = [('' if any(path is each for each in fractions) else 'L/h') for path in picked] + ['', '']
     b.entity(
         'ops',
         value('mark', '', 0),
-        value('seen0', '', -1),
-        value('seen1', '', -1),
+        value('seen0', seen[0], -1),
+        value('seen1', seen[1], -1),
         event(
             'change',
             after(q(first, 'h'), *rng.sample(changes, rng.randint(1, 2))),

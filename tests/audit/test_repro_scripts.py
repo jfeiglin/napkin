@@ -285,7 +285,6 @@ clinic:
 """
 
 
-@xfail('audit 3.9; package F2')
 def test_the_builder_refuses_a_sum_of_litres_and_hours():
     """front_ends.py. A model text and a program that a test builds have one set of rules
     (compiler.md): `Builder.finish` refuses `8 L + 1 h` as the compiler does."""

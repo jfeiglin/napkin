@@ -45,7 +45,14 @@ The codes:
 - `solve_for`: an entry that a solver cannot determine.
 - `priority_item`: a `priority(...)` item that is not a flow or a leg at that endpoint.
 - `enum_member`, `distribution`: a member that is not in its enum; a distribution with an unknown
-  family or the wrong parameters.
+  family or the wrong parameters, or whose parameters break its family's rule
+  (`distribution_rule`: `uniform(min, max)` needs min below max).
+- `unit`, `type`: an expression that breaks a rule of units of its operations (`core.units`: `+`
+  of litres and hours, `exp` of litres), or whose place takes another unit or type (an initializer,
+  a bound, a request, a delay, an assignment, a test that is no yes/no); `unit` among numbers and
+  `type` otherwise. A bare zero has every unit of a number (`typed`).
+- `cycle`: starting values that read each other: a value needs what its initializer reads, and a
+  formula what it reads, member by member through the links of each row (`cycles`).
 - `collection`, `duplicate_literal`, `where_live`: one thing where a collection is needed or the
   reverse; a member twice in a literal; a `where` that tests a member's live state.
 - `status_fallback`: a status display whose last case is not its one unconditional case; and
@@ -58,6 +65,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import sys
 from collections import Counter
 from dataclasses import dataclass
 from fractions import Fraction
@@ -65,7 +73,7 @@ from functools import cached_property
 from typing import Any
 
 from ..core import expr as nodes
-from ..core import units
+from ..core import ops, units
 from ..core.comparisons import DEFAULT_FACTOR, outside_authored_range
 from ..core.literals import Literals, node_parts
 from . import parts as p
@@ -174,6 +182,23 @@ LEG_VIEW_PROPERTIES = ('actual_rate', 'request', 'source', 'sink')
 ENDPOINT_PROPERTIES = ('actual_rate', 'capacity', 'request', 'allocation')
 FIXED_PROPERTIES = ('source', 'sink')
 SETTABLE_PROPERTIES = ('request', 'capacity', 'allocation')
+TIME = units.Unit((('time', 1),))  # the domain of a time: a delay, `t`, `since(...)`
+
+# What each rule of units (`ops.UNIT_RULES`) takes, for the refusal of an operation that breaks it.
+RULE_WORDS = {
+    'number': 'takes a number',
+    'condition': 'takes yes/no values',
+    'compared': 'compares two values of one type and one dimension, and orders only numbers',
+    'choice': 'takes a yes/no test and two branches of one type and one dimension',
+    'same': 'takes numbers of one dimension',
+    'product': 'takes numbers',
+    'quotient': 'takes numbers',
+    'power': 'takes a plain exponent, written in place for a base with a dimension',
+    'root': 'takes a number',
+    'plain': 'takes a plain number',
+    'literal': 'takes a number and the name of a unit',
+    'membership': 'takes numbers of one dimension',
+}
 
 
 class Resolver:
@@ -485,6 +510,13 @@ class Resolver:
             self.fail(
                 'distribution', where, f'{item.family} takes {" or ".join(map(str, counts))} parameters'
             )
+        elif item.family in DISTRIBUTION_PARAMETERS and not all(_number(each) for each in item.params):
+            self.fail('distribution', where, f'the parameters of {item.family} are numbers written in place')
+        elif item.family in DISTRIBUTION_PARAMETERS:
+            broken = distribution_rule(item.family, item.params)
+            if broken is not None:
+                names = ', '.join(DISTRIBUTION_PARAMETERS[item.family][: len(item.params)])
+                self.fail('distribution', where, f'{item.family}({names}) needs {broken}')
         if item.family != 'categorical':
             self.unit(item.unit, where)
 
@@ -625,7 +657,10 @@ class _Checker(Resolver):
             self.statement(statement, root)
         for check in program.asserts:
             self.check_expr(check.test, root, check.origin, 'an assertion')
+            self.typed(check.test, root, check.origin, units.BOOLEAN, 'an assertion')
         self.writers()
+        if not self.diagnostics:
+            self.cycles()
         return tuple(self.diagnostics)
 
     def unique(self, names, where, what):
@@ -655,6 +690,7 @@ class _Checker(Resolver):
             self.status(template.status, scope)
         for check in template.asserts:
             self.check_expr(check.test, scope, check.origin, 'an assertion')
+            self.typed(check.test, scope, check.origin, units.BOOLEAN, 'an assertion')
         for member in template.members:
             self.member(member, template)
 
@@ -722,6 +758,8 @@ class _Checker(Resolver):
             self.init(value, value.init, scope, where)
         for bound in (value.lower, value.upper, value.scale):
             self.check_expr(bound, scope, where)
+            if number:
+                self.typed(bound, scope, where, self.expected(value.type), f'the range of {value.name}')
         if number and len(self.diagnostics) == prior:
             self.closed_range(value)
         for endpoint in (value.outflow, value.inflow):
@@ -772,6 +810,7 @@ class _Checker(Resolver):
             return
         if isinstance(init, Formula):
             self.check_expr(init.expr, scope, where, 'a formula')
+            self.typed(init, scope, where, self.expected(value.type), f'the formula of {value.name}')
         elif isinstance(init, Distribution):
             self.distribution(init, where, value.type)
         elif isinstance(init, Path):
@@ -781,6 +820,7 @@ class _Checker(Resolver):
                 self.resolve(init, scope, where)
         else:
             self.check_expr(init, scope, where)
+            self.typed(init, scope, where, self.expected(value.type), f'the initializer of {value.name}')
             if isinstance(value.type, p.Number) and (value.lower is not None or value.upper is not None):
                 self.initial_range(value, init, where)
 
@@ -835,8 +875,11 @@ class _Checker(Resolver):
 
     def endpoint(self, endpoint, value, scope):
         where = endpoint.origin or value.origin
-        for setting in (endpoint.capacity, endpoint.request):
-            self.setting(setting, scope, where)
+        rate = self.expected(value.type) if isinstance(value.type, p.Number) else None
+        if rate is not None:
+            rate = rate.multiply(TIME, divide=True)
+        for name, setting in (('capacity', endpoint.capacity), ('request', endpoint.request)):
+            self.setting(setting, scope, where, rate, f'the {name} of an endpoint of {value.name}')
         if isinstance(endpoint.allocation, p.Priority):
             side = 'source' if endpoint is value.outflow else 'sink'
             store = (owner_key(scope.event or scope.template), value.name)
@@ -845,12 +888,13 @@ class _Checker(Resolver):
         elif not isinstance(endpoint.allocation, p.Proportional):
             self.fail('kind', where, 'an allocation is priority(...) or proportional()')
 
-    def setting(self, setting, scope, where):
-        """A request or a capacity: captured once, or a live formula."""
+    def setting(self, setting, scope, where, rate=None, what=''):
+        """A request or a capacity: captured once, or a live formula; a rate of the domain `rate`."""
         if isinstance(setting, Formula):
             self.check_expr(setting.expr, scope, where, 'a formula')
         else:
             self.check_expr(setting, scope, where)
+        self.typed(setting, scope, where, rate, what)
 
     def priority_item(self, item, side, store, scope, where):
         """An item of a priority at an endpoint: a flow or a leg whose `side` is that store."""
@@ -930,8 +974,9 @@ class _Checker(Resolver):
             else:
                 self.fail('flow_end', where, f'{flow.name!r} has no {side}')
         self.rate_unit(flow, units, where)
-        for setting in (flow.request, flow.capacity):
-            self.setting(setting, scope, where)
+        rate = self.expected(p.Number(flow.unit)) if flow.unit else None
+        for name, setting in (('request', flow.request), ('capacity', flow.capacity)):
+            self.setting(setting, scope, where, rate, f'the {name} of {flow.name}')
 
     def store(self, end, scope, where, what, code):
         """The stored number that a path names, or None after a diagnostic."""
@@ -1015,11 +1060,14 @@ class _Checker(Resolver):
         for step in event.steps:
             if isinstance(step, p.After):
                 self.check_expr(step.delay, scope, step.origin)
+                self.typed(step.delay, scope, step.origin, TIME, 'the delay of a stage')
                 self.check_expr(step.guard, scope, step.origin)
+                self.typed(step.guard, scope, step.origin, units.BOOLEAN, 'the condition of a stage')
                 for statement in step.body:
                     self.statement(statement, scope)
             elif isinstance(step, p.Until):
                 self.check_expr(step.test, scope, step.origin, 'a gate')
+                self.typed(step.test, scope, step.origin, units.BOOLEAN, 'a gate')
             else:
                 self.fail('kind', event.origin, f'no step: {type(step).__name__}')
         for trigger in event.triggers:
@@ -1041,6 +1089,7 @@ class _Checker(Resolver):
     def trigger(self, trigger, template, event):
         scope = Scope(template, trigger=trigger)
         self.check_expr(trigger.test, scope, trigger.origin, 'a trigger')
+        self.typed(trigger.test, scope, trigger.origin, units.BOOLEAN, 'the condition of a trigger')
         self.unique([capture.name for capture in trigger.captures], trigger.origin, 'a capture')
         for capture in trigger.captures:
             self.value(capture, scope, None)
@@ -1056,9 +1105,9 @@ class _Checker(Resolver):
         if trigger.reset is not None:
             if trigger.reset.kind not in ('when', 'after'):
                 self.fail('kind', trigger.origin, 'a reset is `when` or `after`')
-            self.check_expr(
-                trigger.reset.expr, scope, trigger.origin, 'a reset' if trigger.reset.kind == 'when' else None
-            )
+            when = trigger.reset.kind == 'when'
+            self.check_expr(trigger.reset.expr, scope, trigger.origin, 'a reset' if when else None)
+            self.typed(trigger.reset.expr, scope, trigger.origin, units.BOOLEAN if when else TIME, 'a reset')
 
     # ---- statements ----------------------------------------------------------------------------------
 
@@ -1068,10 +1117,13 @@ class _Checker(Resolver):
             self.assign(statement, scope)
         elif isinstance(statement, p.Move):
             self.check_expr(statement.amount, scope, where)
+            amount = None
             for end in (statement.source, statement.destination):
                 found = self.store(end, scope, where, 'an end of a move', 'move_end')
                 if found is not None:
                     self.ends.setdefault((owner_key(found.owner), found.part.name), []).append(where)
+                    amount = amount or self.expected(found.part.type)
+            self.typed(statement.amount, scope, where, amount, 'the amount of a move')
         elif isinstance(statement, p.Start):
             found = self.resolve(statement.event, scope, where)
             if found is not None and found.kind != 'event':
@@ -1089,16 +1141,21 @@ class _Checker(Resolver):
                     self.argument(arg, found.part.params[index], scope, where)
         elif isinstance(statement, p.If):
             self.check_expr(statement.test, scope, where)
+            self.typed(statement.test, scope, where, units.BOOLEAN, 'the test of an if')
             for inner in (*statement.then, *statement.orelse):
                 self.statement(inner, scope)
         elif isinstance(statement, p.Switch):
             self.check_expr(statement.selector, scope, where)
+            selected = self.typed(statement.selector, scope, where)
+            if selected is not None and not selected.kind.startswith('enum '):
+                self.fail('type', where, f'a switch selects a member of an enum, not {self.shown(selected)}')
             enum = self.selector_enum(statement.selector, scope)
             self.unique([case.member for case in statement.cases], where, 'a case')
             for case in statement.cases:
                 if enum is not None:
                     self.enum_member(enum, case.member, case.origin)
                 self.check_expr(case.guard, scope, case.origin)
+                self.typed(case.guard, scope, case.origin, units.BOOLEAN, 'the guard of a case')
                 for inner in case.body:
                     self.statement(inner, scope)
             for inner in statement.orelse:
@@ -1113,7 +1170,8 @@ class _Checker(Resolver):
         )
 
     def domain(self, kind):
-        """A program type in the unit algebra used to check argument expressions."""
+        """A program type in the unit algebra of `core.units`, by which the checker types expressions: a
+        number has the dimension of its unit, and each other type is a kind of its own."""
         if isinstance(kind, p.Number):
             return units.Unit(self.program.unit(kind.unit).dimension)
         if kind == p.BOOL:
@@ -1123,6 +1181,14 @@ class _Checker(Resolver):
         if isinstance(kind, p.DistributionType):
             outcome = self.domain(kind.of)
             return units.Unit(outcome.dimensions, kind=f'distribution of {outcome.kind}')
+        if isinstance(kind, p.EnumType):
+            return units.Unit(kind=f'enum {kind.enum}')
+        if isinstance(kind, p.EntityType):
+            return units.Unit(kind=f'entity of {kind.template}')
+        if isinstance(kind, p.CollectionType):
+            return units.Unit(kind=f'collection of {kind.template}')
+        if isinstance(kind, p.OccurrenceType):
+            return units.Unit(kind=f'occurrence of {kind.template}.{kind.event}')
         return units.Unit(kind=str(kind))
 
     def result_domain(self, found):
@@ -1209,8 +1275,265 @@ class _Checker(Resolver):
         names = {name: self.read_domain(read, scope) for name, read in expr.reads}
         if any(kind is None for kind in names.values()):
             return None
-        actual, _ = units.unit_of(expr.node, names, self.argument_units)
-        return actual
+        return self.unit_of(expr.node, names)
+
+    def unit_of(self, node, names):
+        """The domain of a node by the rules of units (`core.units.unit_of`), with the domain of each
+        name in `names`. The rules read numbers that floats hold: a node with an exact number that
+        no float holds (a fraction, or a whole number beyond every float, as the front end writes
+        `1e-344` of a table: `1 / 10**344`) is read with each such number as a float of its sign
+        (`_floated`)."""
+        try:
+            return units.unit_of(node, names, self.argument_units)[0]
+        except (units.ExpressionError, OverflowError):
+            if not any(_unfloated(part) for part in nodes.walk(node)):
+                raise
+        return units.unit_of(_floated(node), names, self.argument_units)[0]
+
+    # ---- the units and the types of expressions ----------------------------------------------------
+
+    def typed(self, expression, scope, where, expected=None, what='the value'):
+        """The domain of an expression, or of a formula's (`domain`), with its rules checked: the rules
+        of units of each operation (`core.units.unit_of`, the one inference of units, over the domain
+        of each read, `read_domain`), and that its place takes it, `expected` (anything for None). A
+        bare zero has every unit of a number. A broken rule is refused at the operation that breaks
+        it (`broken_rule`); a value of another unit or type than its place takes is refused with
+        both, `unit` among numbers and `type` otherwise. Gives None when the domain is not known: a
+        read that resolves to nothing, a collection read whole and an unknown unit each have their
+        own refusal."""
+        if isinstance(expression, Formula):
+            expression = expression.expr
+        if not isinstance(expression, Expr) or nodes.names(expression.node) != {
+            name for name, _ in expression.reads
+        }:
+            return None  # a name without its read has its own refusal
+        names = self.read_domains(expression, scope)
+        if names is None:
+            return None
+        try:
+            actual = self.unit_of(expression.node, names)
+        except KeyError:
+            return None
+        except (units.ExpressionError, ArithmeticError):
+            broken = self.broken_rule(expression.node, names)
+            if broken is not None:
+                self.fail(broken[0], where, f'{what}, `{nodes.text(expression.node)}`: {broken[1]}')
+            return None
+        if expected is None or actual.compatible(expected):
+            return actual
+        if actual == units.ZERO and expected.kind == 'number':
+            return expected
+        code = 'unit' if actual.kind in ('number', 'zero') and expected.kind == 'number' else 'type'
+        self.fail(
+            code,
+            where,
+            f'{what} is {self.shown(expected)}, and `{nodes.text(expression.node)}` is {self.shown(actual)}',
+        )
+        return None
+
+    def read_domains(self, expression, scope):
+        """The domain of each read of an expression, or None when a read has none that an operation
+        can take: a path that names nothing, or a collection or a projection read whole."""
+        found = {}
+        for name, read in expression.reads:
+            try:
+                kind = self.read_domain(read, scope)
+            except (KeyError, units.ExpressionError, ArithmeticError):
+                return None
+            if kind is None or kind.kind.startswith(('projection', 'collection', 'untyped')):
+                return None
+            found[name] = kind
+        return found
+
+    def broken_rule(self, node, names):
+        """(code, words) of the first operation of an expression, from the inside out and from the
+        left, that breaks its rule of units (`ops.UNIT_RULES`): `arguments` for their number, `unit`
+        when its operands are numbers, `type` when one is not. None for a unit that the program does
+        not have, which has its own refusal."""
+        for part in _inside_out(node):
+            if isinstance(part, nodes.Ref):
+                continue
+            try:
+                self.unit_of(part, names)
+                continue
+            except KeyError:
+                return None
+            except (units.ExpressionError, ArithmeticError) as error:
+                failure = str(error)
+            if isinstance(part, nodes.Call) and part.function == 'q' and len(part.args) == 2:
+                unit = part.args[1]
+                if (
+                    isinstance(unit, nodes.Const)
+                    and isinstance(unit.value, str)
+                    and unit.value not in {each.name for each in self.program.units}
+                ):
+                    return None
+            name = ops.operation_of(part)
+            operation = ops.OPERATIONS.get(name)
+            if operation is None:
+                return 'type', failure
+            if 'argument' in failure or operation.arity not in (None, len(part.children)):
+                return 'arguments', f'{name} {failure.split(" ", 1)[-1]}'
+            operands = []
+            for child in part.children:
+                try:
+                    operands.append(self.unit_of(child, names))
+                except (KeyError, units.ExpressionError, ArithmeticError):
+                    return 'type', failure
+            plain = all(each.kind in ('number', 'zero') for each in operands)
+            shown = ', '.join(self.shown(each) for each in operands)
+            return ('unit' if plain else 'type'), f'{name} {RULE_WORDS[operation.units]}, not {shown}'
+        return None
+
+    def expected(self, value_type):
+        """The domain of a place of a type, which an expression gives; None for a type that no
+        expression gives (an entity, a collection, an occurrence, a distribution) or of an unknown
+        unit, which has its own refusal."""
+        if not isinstance(value_type, (p.Number, p.Bool, p.Text, p.EnumType)):
+            return None
+        try:
+            return self.domain(value_type)
+        except KeyError:
+            return None
+
+    def shown(self, kind):
+        """A domain in words, for a message: a number by a unit of the program of its dimension (one
+        of scale 1 first), a plain number, a yes/no, a text, or the kind of another type."""
+        if kind.kind == 'zero':
+            return 'a zero'
+        if kind.kind == 'boolean':
+            return 'a yes/no'
+        if kind.kind == 'string':
+            return 'a text'
+        if kind.kind.startswith('enum '):
+            return f'a member of {kind.kind[5:]}'
+        if kind.kind != 'number':
+            return f'an {kind.kind}' if kind.kind[0] in 'aeiou' else f'a {kind.kind}'
+        dimension = dict(kind.dimensions)
+        if not dimension:
+            return 'a plain number'
+        named = [unit for unit in self.program.units if dict(unit.dimension) == dimension]
+        if named:
+            return min(named, key=lambda unit: unit.scale != 1).name
+        if dimension == {'time': 1}:
+            return 'a time'
+        spelled = '*'.join(
+            base if power == 1 else f'{base}^{power}' for base, power in sorted(dimension.items())
+        )
+        return f'a number of the dimension {spelled}'
+
+    # ---- the order of starting values ----------------------------------------------------------------
+
+    def cycles(self):
+        """The starting values of the root and of each member follow what they read (spec,
+        "Model-level initializers follow their value dependencies"): a value needs what its
+        initializer reads, its member's own or its template's, and a formula what it reads. A read
+        reaches a value through `this`, the root, a member named by its id, and the links of each row,
+        which are fixed for the run, so mutual links are no cycle, and neither is a template that
+        reads itself through its other members. A cycle has no order, and is refused (`cycle`) at a
+        value on it, with its chain, once for each set of values on a cycle. A read of a collection,
+        of a flow, of an event or of a solver reaches no value here (the plan refuses a formula that
+        reads itself through one, `Plan.ordered`)."""
+        rows = {
+            member.id: (template.name, row)
+            for template in self.program.templates
+            for row, member in enumerate(template.members)
+        }
+        root = {value.name: value for value in self.program.root}
+        nodes_ = [('', -1, value.name) for value in self.program.root]
+        nodes_ += [
+            (template.name, row, value.name)
+            for template in self.program.templates
+            for row in range(len(template.members))
+            for value in template.values
+        ]
+        done, on_cycle = set(), set()
+        for first in nodes_:
+            if first in done:
+                continue
+            path, places, stack = [], {}, [(first, None)]
+            while stack:
+                node, pending = stack[-1]
+                if pending is None:
+                    if node in done:
+                        stack.pop()
+                        continue
+                    places[node] = len(path)
+                    path.append(node)
+                    pending = list(reversed(self.needs(node, rows, root)))
+                    stack[-1] = (node, pending)
+                if pending:
+                    after = pending.pop()
+                    if after in places:
+                        chain = path[places[after] :]
+                        if not on_cycle.intersection(chain):
+                            on_cycle.update(chain)
+                            self.cycle(chain, root)
+                    elif after not in done:
+                        stack.append((after, None))
+                    continue
+                stack.pop()
+                path.pop()
+                del places[node]
+                done.add(node)
+
+    def needs(self, node, rows, root):
+        """The values that the starting value of a node reads (`cycles`), in the order of its reads."""
+        owner, row, name = node
+        if owner == '':
+            init = root[name].init
+        else:
+            template = self.templates[owner]
+            init = template.members[row].value(name)
+            if init is None:
+                init = template.part(name).init
+        if isinstance(init, Formula):
+            init = init.expr
+        if not isinstance(init, Expr):
+            return []
+        found = []
+        for _, read in init.reads:
+            reached = self.reached(read, node, rows, root) if isinstance(read, Path) else None
+            if reached is not None and reached not in found:
+                found.append(reached)
+        return found
+
+    def reached(self, read, node, rows, root):
+        """The value that a path reads from a node, through the links of each row, or None."""
+        if isinstance(read.start, This) and node[0] != '':
+            at = node[:2]
+        elif isinstance(read.start, Root):
+            at = ('', -1)
+        elif isinstance(read.start, Named) and read.start.id in rows:
+            at = rows[read.start.id]
+        else:
+            return None
+        for index, step in enumerate(read.steps):
+            value = root.get(step) if at[0] == '' else self.templates[at[0]].part(step)
+            if not isinstance(value, p.Value):
+                return None
+            if index == len(read.steps) - 1:
+                return None if value.kind == p.LINK else (*at, step)
+            if value.kind != p.LINK or at[0] == '':
+                return None
+            target = self.templates.get(entity_template(value.type))
+            row = self.templates[at[0]].members[at[1]].link(step)
+            if target is None or row is None or not 0 <= row < len(target.members):
+                return None
+            at = (target.name, row)
+        return None
+
+    def cycle(self, chain, root):
+        """The refusal of a cycle of starting values, at its first value, with its chain."""
+
+        def named(node):
+            owner, row, name = node
+            return name if owner == '' else f'{self.templates[owner].members[row].id}.{name}'
+
+        owner, _, name = chain[0]
+        origin = root[name].origin if owner == '' else self.templates[owner].part(name).origin
+        words = ' reads '.join(named(node) for node in (*chain, chain[0]))
+        self.fail('cycle', origin, f'{words}: the values on a cycle have no order')
 
     @cached_property
     def member_orders(self):
@@ -1321,6 +1644,16 @@ class _Checker(Resolver):
                 self.resolve(item, scope, where)
         elif isinstance(value, Expr):
             self.check_expr(value, scope, where)
+        if found is not None and isinstance(value, (Expr, Formula)) and not found.many:
+            wanted = None
+            if found.kind == 'value':
+                wanted = self.expected(found.part.type)
+            elif found.kind == 'property' and found.name in ('request', 'capacity'):
+                try:
+                    wanted = self.result_domain(found)
+                except (KeyError, units.ExpressionError):
+                    wanted = None
+            self.typed(value, scope, where, wanted, f'the value assigned to `{spelled(target)}`')
         if found is None:
             return
         if statement.op not in ('=', '+=', '-='):
@@ -1453,6 +1786,9 @@ class _Checker(Resolver):
                 self.fail('kind', unknown.origin, f'the unknown {unknown.name!r} is a number')
             for part in (unknown.init, unknown.lower, unknown.upper, unknown.scale):
                 self.check_expr(part, scope, unknown.origin, 'a solver')
+                self.typed(
+                    part, scope, unknown.origin, self.expected(unknown.type), f'the unknown {unknown.name}'
+                )
             self.type(unknown.type, unknown.origin)
             if len(self.diagnostics) == prior:
                 self.closed_range(unknown)
@@ -1460,12 +1796,16 @@ class _Checker(Resolver):
             self.solve_for(entry, scope, solver)
         for constraint in solver.constraints:
             self.check_expr(constraint.test, scope, constraint.origin, 'a solver')
+            self.typed(constraint.test, scope, constraint.origin, units.BOOLEAN, 'a constraint')
         for objective in solver.objective:
             if objective.sense not in ('minimize', 'maximize'):
                 self.fail(
                     'kind', objective.origin, f'an objective minimizes or maximizes, not {objective.sense!r}'
                 )
             self.check_expr(objective.expr, scope, objective.origin, 'a solver')
+            found = self.typed(objective.expr, scope, objective.origin)
+            if found is not None and found.kind not in ('number', 'zero'):
+                self.fail('type', objective.origin, f'an objective is a number, not {self.shown(found)}')
 
     def solve_for(self, entry, scope, solver):
         """An entry of `solve_for`: a stored number, or a flow's actual rate or served fraction."""
@@ -1522,6 +1862,66 @@ class _Checker(Resolver):
                     'the last case of a status, and only it, has no condition',
                 )
             self.check_expr(case.test, scope, case.origin, 'a status')
+            self.typed(case.test, scope, case.origin, units.BOOLEAN, 'the condition of a status')
+
+
+def _number(value):
+    """Whether a value is a number written in place: an int, a float or a fraction."""
+    return isinstance(value, (int, float, Fraction)) and not isinstance(value, bool)
+
+
+def _unfloated(node):
+    """Whether a node is a number that the rules of units read only as a float: a fraction, or a
+    whole number beyond every float."""
+    value = node.value if isinstance(node, nodes.Const) else None
+    if isinstance(value, Fraction):
+        return True
+    return isinstance(value, int) and not isinstance(value, bool) and abs(value) > sys.float_info.max
+
+
+def _floated(node):
+    """A node with each exact number that no float holds (`_unfloated`) as a float of its sign: the float
+    nearest it, the smallest float of its sign for one nearer zero than every float, the largest for
+    one beyond every float."""
+    if isinstance(node, nodes.Const):
+        value = node.value
+        if not _unfloated(node) or value == 0:
+            return node
+        sign = -1.0 if value < 0 else 1.0
+        try:
+            number = float(value)
+        except OverflowError:
+            number = sign * sys.float_info.max
+        return nodes.const(number or sign * math.ulp(0.0))
+    if isinstance(node, nodes.Ref):
+        return node
+    parts = [_floated(part) for part in node.children]
+    if isinstance(node, nodes.Unary):
+        return nodes.unary(node.op, *parts)
+    if isinstance(node, nodes.Binary):
+        return nodes.binary(node.op, *parts)
+    if isinstance(node, nodes.Compare):
+        return nodes.compare(node.ops, parts)
+    if isinstance(node, nodes.BoolOp):
+        return nodes.boolean(node.op, parts)
+    if isinstance(node, nodes.IfElse):
+        return nodes.if_else(*parts)
+    if isinstance(node, nodes.Call):
+        return nodes.call(node.function, parts)
+    return node
+
+
+def _inside_out(node):
+    """The nodes of an expression, each after its parts, from the left."""
+    order, stack = [], [(node, False)]
+    while stack:
+        part, ready = stack.pop()
+        if ready:
+            order.append(part)
+            continue
+        stack.append((part, True))
+        stack.extend((child, False) for child in reversed(part.children))
+    return order
 
 
 def _locals_read(expression):

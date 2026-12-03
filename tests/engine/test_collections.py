@@ -44,6 +44,7 @@ from napkin.program.build import (
     value,
 )
 from napkin.program.canonical import program_bytes
+from napkin.program.check import ProgramError
 from napkin.program.config import Configuration, InputValue, Request
 from napkin.program.record import Key, Unavailable
 from tests.reference.from_program import run_of, value_at
@@ -368,7 +369,8 @@ def test_an_assertion_over_inputs_is_checked_once_at_the_start():
 
 def test_initializers_follow_their_dependencies_across_members_and_a_cycle_fails():
     """y is declared before x, and reads it. Each cell starts one above the cell before it, through
-    a chain of links over 3,000 rows (no recursion follows it)."""
+    a chain of links over 3,000 rows (no recursion follows it). Two values that read each other are
+    refused before a run."""
     b = Builder(UNITS)
     b.entity('first', value('y', 'L', named('second').x * 2))
     b.entity('second', value('x', 'L', 3))
@@ -383,8 +385,11 @@ def test_initializers_follow_their_dependencies_across_members_and_a_cycle_fails
     b = Builder(UNITS)
     b.entity('first', value('y', 'L', named('second').x * 2))
     b.entity('second', value('x', 'L', named('first').y + q(1, 'L')))
-    record = run(b.finish(), configured(0))
-    assert 'reads itself' in record.failure.detail('message')
+    with pytest.raises(ProgramError) as raised:
+        b.finish()
+    [found] = raised.value.diagnostics
+    assert (found.code, found.part) == ('cycle', 'first.y')
+    assert 'first.y reads second.x reads first.y' in found.message
 
 
 # ---- many rows on arrays ----------------------------------------------------------------------------

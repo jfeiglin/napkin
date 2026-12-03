@@ -335,6 +335,18 @@ CASES = [
     ('distribution', lambda b: tank(b, value('d', None, Distribution('uniform', (1, 2, 3), 'h'))), 'tank.d'),
     ('distribution', lambda b: tank(b, value('d', None, Distribution('poisson', (1,), 'h'))), 'tank.d'),
     ('distribution', lambda b: tank(b, value('later', 'L', this.water.draw())), 'tank.later'),
+    (
+        'distribution',
+        lambda b: tank(b, value('pause', 'h', draw(uniform(5, 1, 'h')))),
+        'tank.pause',
+    ),
+    ('unit', lambda b: tank(b, value('mixed', 'L', formula(this.water + q(2, 'h')))), 'tank.mixed'),
+    ('unit', lambda b: tank(b, value('pause', 'h', this.water)), 'tank.pause'),
+    ('unit', lambda b: tank(b, event('go', after(q(3, 'L')))), 'tank.go.step[0]'),
+    ('unit', lambda b: tank(b, flow('drain', this.water, SINK, request=2)), 'tank.drain'),
+    ('type', lambda b: tank(b, value('low', BOOL, formula(this.water < True))), 'tank.low'),
+    ('type', lambda b: tank(b, event('go', after(q(1, 'h'), switch(this.water, case('A'))))), GO),
+    ('cycle', lambda b: tank(b, value('a', 'L', formula(this.b)), value('b', 'L', this.a)), 'tank.a'),
     ('collection', lambda b: tank(b, value('total', 'L', formula(fsum(this.water)))), 'tank.total'),
     ('duplicate_literal', twice_in_literal, 'station.pumps'),
     ('where_live', live_where, 'total'),
@@ -378,7 +390,7 @@ def test_each_code_has_a_case():
     for line in checker.__doc__.splitlines():
         if line.startswith('- `'):
             documented.update(re.findall(r'`(\w+)`', line.split(':')[0]))
-    assert len(documented) == 31
+    assert len(documented) == 34
     assert documented - {'unbound_symbol', 'none_value'} == {case[0] for case in CASES}
 
 
