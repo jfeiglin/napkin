@@ -67,15 +67,6 @@ LARGEST, SMALLEST = OPTIONS.large_matrix_value, OPTIONS.small_matrix_value
 BOUNDLESS = OPTIONS.infinite_bound
 
 
-def bounded(values):
-    """Each infinite value as the solver's infinity, with its sign (linprog's `_replace_inf`). The
-    solver's infinity is the float infinity in highspy 1.12, so the values stay as they are there."""
-    if kHighsInf != math.inf:
-        infinite = np.isinf(values)
-        values[infinite] = np.sign(values[infinite]) * kHighsInf
-    return values
-
-
 def columns(matrix):
     """The arrays of `scipy.sparse.csc_array(matrix)` for a dense float matrix: for each column,
     the rows of its nonzero entries in increasing order, and their values."""
@@ -111,7 +102,9 @@ def solve(c, a_ub, b_ub, a_eq, b_eq, bounds):
     ):
         return fallback()
     start, index, value = columns(np.vstack((upper_rows, equal_rows)))
-    rhs = bounded(np.concatenate((upper_limits, equal_values)))
+    # The solver's infinity is the float infinity (the contract test checks it), so an infinite bound
+    # goes to it as it is, as linprog's `_replace_inf` leaves it.
+    rhs = np.concatenate((upper_limits, equal_values))
     lp = HighsLp()
     lp.num_col_ = count
     lp.num_row_ = len(rhs)
@@ -119,9 +112,9 @@ def solve(c, a_ub, b_ub, a_eq, b_eq, bounds):
     lp.a_matrix_.num_row_ = len(rhs)
     lp.a_matrix_.format_ = MatrixFormat.kColwise
     lp.col_cost_ = cost
-    lp.col_lower_ = bounded(limits[:, 0].copy())
-    lp.col_upper_ = bounded(limits[:, 1].copy())
-    lp.row_lower_ = bounded(np.concatenate((np.full(len(upper_limits), -math.inf), equal_values)))
+    lp.col_lower_ = limits[:, 0]
+    lp.col_upper_ = limits[:, 1]
+    lp.row_lower_ = np.concatenate((np.full(len(upper_limits), -math.inf), equal_values))
     lp.row_upper_ = rhs
     lp.a_matrix_.start_ = start
     lp.a_matrix_.index_ = index
