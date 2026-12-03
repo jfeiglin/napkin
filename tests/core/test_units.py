@@ -6,8 +6,12 @@ cases whose unit follows from the rule itself, and each rule is shown to reject 
 """
 
 import json
+import os
 import random
+import subprocess
+import sys
 from fractions import Fraction
+from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
@@ -262,3 +266,28 @@ def test_the_scales_of_the_catalogue_are_their_ratios_and_their_decimals():
     }
     for filed, scale in cases.items():
         assert units.scale_of(filed) == scale, filed
+
+
+def test_a_registry_pickles_in_a_process_that_loads_no_compiler():
+    """The table of a registry pickles by the rule that its own module registers: a fresh process
+    that loads only `napkin.core.units` pickles a registry and reads it back."""
+    root = Path(__file__).resolve().parents[2]
+    code = (
+        'import pickle, sys\n'
+        'from napkin.core.units import UnitRegistry\n'
+        "table = {'h': {'dimensions': {'time': 1}}, 'day': {'dimensions': {'time': 1}, 'scale': 24}}\n"
+        'registry = UnitRegistry(table)\n'
+        'back = pickle.loads(pickle.dumps(registry))\n'
+        "assert back.exact_scale('day') == 24 and back.parse_unit('h') == registry.parse_unit('h')\n"
+        "print(len([m for m in sys.modules if m.startswith('napkin.model')]))\n"
+    )
+    done = subprocess.run(
+        [sys.executable, '-B', '-c', code],
+        cwd=root,
+        env={**os.environ, 'PYTHONPATH': str(root)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split() == ['0']

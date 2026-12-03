@@ -18,6 +18,7 @@ error when this module is read.
 from __future__ import annotations
 
 import ast
+import copyreg
 import math
 import re
 from collections.abc import Mapping
@@ -178,6 +179,15 @@ NUMBER = Unit()
 BOOLEAN = Unit(kind='boolean')
 STRING = Unit(kind='string')
 ZERO = Unit(kind='zero')
+
+
+def _frozen_mapping(items):
+    return MappingProxyType(items)
+
+
+# The table of a registry is a `MappingProxyType`, which pickle cannot take alone: it pickles as its
+# plain items and is frozen again on loading, so that a registry crosses to another process.
+copyreg.pickle(MappingProxyType, lambda mapping: (_frozen_mapping, (dict(mapping),)))
 
 
 # A factor of a composed unit with its power, `m^2` or `s^-1`; and the `-` that joins two factors of a
