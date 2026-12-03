@@ -347,23 +347,6 @@ DEPOT = """
     """
 
 
-def problems(text):
-    with pytest.raises(LanguageError) as caught:
-        compiled(text)
-    return caught.value.problems
-
-
-def test_a_choice_and_a_sight_are_refused_by_name_with_what_to_write_instead():
-    """`choose(...)` and `sees` left the language: each is refused at its line, and the message
-    says to store the value in a field, branch on it, and pause before the branch."""
-    found = sorted(problems(DEPOT), key=lambda problem: problem.line)
-    assert [(problem.code, problem.line) for problem in found] == [('sees', 3), ('choose', 11)]
-    for problem in found:
-        assert 'store the value in a field and branch on it' in problem.message
-        assert 'pause before the branch' in problem.message
-    assert codes('a:\n    d = categorical(X: 1)\n    x = formula(a.choose(a.d) == X)\n') == ['choose']
-
-
 def test_the_spec_s_dispatcher_written_with_a_field_lowers_as_the_acceptance_example():
     """The dispatcher's choice becomes a draw of its forecast into `order`, which a caller edits."""
     written = DEPOT.replace('        sees depot.spares\n', '').replace(

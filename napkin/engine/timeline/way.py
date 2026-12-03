@@ -121,11 +121,6 @@ class MovingTransfers:
     def _pending_start(self):
         return self.pending.start
 
-    @property
-    def booked_through(self):
-        """The end of the transfers in the ledger (`Way.booked_through`)."""
-        return self.amounts.through
-
     def holds_incoming(self, end):
         return self.pending is not None and self._pending_start() < end
 
@@ -153,12 +148,12 @@ class MovingTransfers:
 class Way:
     """An engine supplies its answers on its installed trajectory and the contacts it located.
 
-    A way that moves between moments has two positions, which only its own methods move:
-    `booked_through`, the end of the transfers in its ledger (`commit_through`), and `recorded_through`,
-    the end of the history that the recorder holds (`record_through`). Each moves only forward, and the
-    recorded one never passes the booked one, so an observation can book transfers without a fit of the
-    history, and a fit reads only booked transfers. A way that holds its values between moments has
-    neither, and these methods do nothing."""
+    A way that moves between moments has two positions, which only its own methods move: the end of
+    the transfers in its ledger (`commit_through`), and `recorded_through`, the end of the history
+    that the recorder holds (`record_through`). Each moves only forward, and the recorded one never
+    passes the booked one, so an observation can book transfers without a fit of the history, and a
+    fit reads only booked transfers. A way that holds its values between moments has neither, and
+    these methods do nothing."""
 
     sample_on_read = False
     probe_until = inf  # a held value or outgoing line supports the full just-after probe
@@ -169,11 +164,6 @@ class Way:
     resting_rates = None
     resting = None
     recorded_through = None  # end of the history given to the recorder (None: none yet)
-
-    @property
-    def booked_through(self):
-        """The end of the transfers that this way has booked, or None for a way that books none."""
-        return None
 
     def breaks(self, start, end):
         """The times strictly between start and end at which the form of the next segment changes (the
@@ -195,11 +185,10 @@ class Way:
     def record_accepted(self, t):
         """At a failure, record what was booked whose history can be read (Sparse only)."""
 
-    def advance(self, t, *, record=True):
-        """Book through t, then, with `record`, record through t: the positions move together."""
+    def advance(self, t):
+        """Book through t, then record through t: the positions move together."""
         self.commit_through(t)
-        if record:
-            self.record_through(t)
+        self.record_through(t)
 
     def reached(self, t):
         """Whether the recorder holds this way's history through t."""

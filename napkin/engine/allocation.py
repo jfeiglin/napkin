@@ -12,8 +12,8 @@ run: `state_ids`, `index`, `flow_matrix`, `abs_flow_matrix`, `faces`, `zero_floo
 and `quantities` (each with `kind`). The system of a component (`timeline/component.Network`) is
 such a network. The field of a component holds its allocation (`continuous/fields.Field`), as
 `timeline/component.Held`. The other ways of the timeline engine use only `StockFaces` of this
-module (`sparse.py`, `declared.py`, `family.py`, `lines.py`). The active bounds and the zero faces
-of a state are arguments: a set of (row, 'min' or 'max') and a set of rows.
+module (`sparse.py`, `declared.py`, `family.py`, `lines.py`). The active bounds of a state are an
+argument: a set of (row, 'min' or 'max').
 
 The plans and the rows of a network are kept by the content of the bounds and by the flows that ask
 anything, so an `Allocation` serves every evaluation of the network.
@@ -147,37 +147,29 @@ class Allocation:
         self._quick = {}  # what `served_in_full` reads, for each set of units of the closed form
         self._low_rows, self._sides = {}, {}  # the faces in order and the active upper bounds (`balance`)
 
-    def allocated(self, state, base, requested, active_bounds, zero_faces, bound_key=None):
+    def allocated(self, state, requested, active_bounds, bound_key=None):
         """(the rate of each state, the rate that each flow delivers) at one state: from the rates
-        that the flows ask (`requested`), the rates of the states that are no flow (`base`), and the
-        active bounds and zero faces of the state. `bound_key` is (the active bounds, the zero faces)
-        as frozensets, when the caller has it."""
+        that the flows ask (`requested`) and the active bounds of the state. `bound_key` is the
+        active bounds as a frozenset, when the caller has it."""
         s = self.system
         if bound_key is None:
-            bound_key = (frozenset(active_bounds), frozenset(zero_faces))
+            bound_key = frozenset(active_bounds)
         # The bounds cut a copy of the requests. So what a flow delivers is never the caller's array,
         # which the caller can change in place (`Field.paired_requests`).
-        delivered, faces = self.bound_allocation(state, base, requested.copy(), bound_key)
-        derivative = base + s.flow_matrix @ delivered
-        self.balance(state, base, delivered, derivative, faces, active_bounds, zero_faces, bound_key[0])
+        delivered, faces = self.bound_allocation(state, requested.copy(), bound_key)
+        derivative = s.flow_matrix @ delivered
+        self.balance(state, delivered, derivative, faces, active_bounds, bound_key)
         return derivative, delivered
 
     def bound_arrays(self, key):
-        """The arrays of the active bounds of `key`, (the active bounds, the zero faces), each a
-        frozenset: their rows in order, whether each is a lower bound, whether its state is on a zero
-        face."""
+        """The arrays of the active bounds of `key`, a frozenset: their rows in order and whether
+        each is a lower bound."""
         found = self._bounds.get(key)
         if found is None:
-            active_bounds, zero_faces = key
-            ordered = sorted(active_bounds)
+            ordered = sorted(key)
             rows = np.array([i for i, _ in ordered], dtype=int)
             is_min = np.array([bound == 'min' for _, bound in ordered], dtype=bool)
-            on_zero_face = np.array([i in zero_faces for i, _ in ordered], dtype=bool)
-            found = self._bounds[key] = (
-                rows,
-                is_min,
-                on_zero_face,
-            )
+            found = self._bounds[key] = (rows, is_min)
         return found
 
     def boundary_rows(self, bounds, effective):
@@ -194,31 +186,29 @@ class Allocation:
             found = self._rows[key] = (rows, is_min, signs, a, adjustable, faces)
         return found
 
-    def bound_allocation(self, state, base, requested, bound_key):
+    def bound_allocation(self, state, requested, bound_key):
         """(the rates that active state bounds allow, the zero faces to balance): the requests, cut
         where a bound holds a stock."""
         s = self.system
-        if not bound_key[0]:
+        if not bound_key:
             return requested, frozenset()
         bounds = self.bound_arrays(bound_key)
-        bound_rows, bound_is_min, bound_on_zero_face = bounds
+        bound_rows, bound_is_min = bounds
         at_lower, at_upper = s.faces.flags(state[bound_rows], bound_rows)
-        effective = np.where(bound_is_min, bound_on_zero_face | at_lower, at_upper)
+        effective = np.where(bound_is_min, at_lower, at_upper)
         if not effective.any():
             return requested, frozenset()
         balanced_faces = set()
-        rows, _, signs, a, adjustable_rows, faces = self.boundary_rows(bounds, effective)
+        rows, _, _, a, adjustable_rows, faces = self.boundary_rows(bounds, effective)
         # A zero-stock availability constraint clips an outward requested
         # transaction to its incoming material supply. Its allocated zero
         # velocity can carry multiplication/cancellation roundoff.
-        resting = faces[base[faces] == 0]
-        if len(resting):
-            before_allocation = base + s.flow_matrix @ requested
-            balanced_faces.update(s.state_ids[i] for i in resting[before_allocation[resting] < 0])
-        b = -signs * base[rows]
+        if len(faces):
+            before_allocation = s.flow_matrix @ requested
+            balanced_faces.update(s.state_ids[i] for i in faces[before_allocation[faces] < 0])
+        # What each bound row allows besides its flows: a state has no rate but its flows.
+        b = np.zeros(len(rows))
         if len(requested) == 0:
-            if np.any(b < -1e-14):
-                raise SimulationError('Derivative points outside an active state bound', kind='past_bound')
             return requested, balanced_faces
         adjustable = ()
         excess = a @ requested - b
@@ -420,9 +410,7 @@ class Allocation:
             )
         return np.clip(solved.x, 0.0, 1.0) * np.where(requested > 0, requested, 0.0)
 
-    def balance(
-        self, state, base, requested, derivative, balanced_faces, active_bounds, zero_faces, key=None
-    ):
+    def balance(self, state, requested, derivative, balanced_faces, active_bounds, key=None):
         """Conservative zero-face allocations can leave a sub-ulp residual that would falsely
         release the active availability bound. Balance it against an actual material leg,
         preserving the total and the exact zero face.
@@ -462,14 +450,10 @@ class Allocation:
                 # Most faces balance exactly; the tests that follow read nothing that this one changes.
                 if residual == 0:
                     continue
-                on_low = (
-                    name in low
-                    and (i, 'min') in active_bounds
-                    and (s.faces.at_lower(i, state[i]) or i in zero_faces)
-                )
+                on_low = name in low and (i, 'min') in active_bounds and s.faces.at_lower(i, state[i])
                 if not on_low and name not in high:
                     continue
-                scale = abs(base[i]) + float(s.abs_flow_matrix[i] @ requested)
+                scale = float(s.abs_flow_matrix[i] @ requested)
                 if abs(residual) > limit * scale:
                     continue
                 outs, ins, external = legs[name]

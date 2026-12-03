@@ -450,8 +450,7 @@ badrole.toml: error: role.operator: operater is not a template or a thing [style
 
 ## Roles: `[role]` and `roles.toml`
 
-A model has no role. No entity, template, instance, event or case of a model says who plays it. The
-compiler refuses a role in a model by name, and says where the role goes
+A model has no role. No entity, template, instance, event or case of a model says who plays it
 ([design/decisions.md](design/decisions.md), change 23). Who plays a part belongs to two files of the
 package, outside the model:
 

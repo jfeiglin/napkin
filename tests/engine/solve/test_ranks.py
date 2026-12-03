@@ -31,6 +31,7 @@ from napkin.engine import run
 from napkin.engine.solve import FLOW, OTHER, Problem, SolveFailure, Solver
 from napkin.engine.timeline import declared
 from napkin.program.config import Configuration, Request
+from tests.engine.solve.forms import at_most, equal, maximize
 from tests.engine.solve.test_random import library, tiny
 from tests.engine.test_random_solvers import HORIZON, program
 
@@ -140,7 +141,7 @@ def two_pipes(scale=1.0):
     problem = Problem()
     a = problem.unknown('a', 0, 2 * scale, target=1.0 * scale, scale=scale)
     b = problem.unknown('b', 0, 2 * scale, target=0.0, scale=scale)
-    problem.equal('books', {a: 1.0, b: 1.0}, 1.0 * scale)
+    equal(problem, 'books', {a: 1.0, b: 1.0}, 1.0 * scale)
     return problem
 
 
@@ -166,8 +167,8 @@ def test_the_other_unknowns_are_a_rank_after_the_flows():
     problem = Problem()
     pipe = problem.unknown('pipe', 0, 2, target=1.0)
     level = problem.unknown('level', 0, 10, kind=OTHER, target=3.0, scale=1.0)
-    problem.at_most('room', {level: 1.0}, 10.0)
-    problem.equal('books', {pipe: 1.0}, 1.0)
+    at_most(problem, 'room', {level: 1.0}, 10.0)
+    equal(problem, 'books', {pipe: 1.0}, 1.0)
     answer = Solver().solve(problem)
     assert answer['pipe'] == pytest.approx(1) and answer['level'] == pytest.approx(3)
     assert not answer.admits(np.array([1.0, 7.0]))
@@ -280,7 +281,7 @@ def test_independent_feasible_targets_serve_every_tier_and_keep_their_end_checks
     assert not result.admits(np.array([4, 6, 1e-10, 0.7]))
 
     # A further rank must go through the solver even on the same already-installed columns.
-    p.maximize({idle: 1})
+    maximize(p, {idle: 1})
     ranked_result = solver.solve(p)
     assert ranked_result.work.programs > 0
     assert tuple(ranked_result.x) == pytest.approx((4, 6, 12, 0.7), abs=1e-6)

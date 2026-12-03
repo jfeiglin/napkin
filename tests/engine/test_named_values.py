@@ -235,9 +235,9 @@ def test_every_named_value_reads_in_its_declared_unit_on_every_path_of_the_engin
         )
         (found,) = read(run(program, alone), program, [path], TIMES)
         check('a record of the value alone', path, found.unit, found.values, made.expected)
-    plain = report(everything, program, configuration, paths, TIMES, model=c.declared)
+    plain = report(everything, program, configuration, paths, TIMES, table=c.table)
     lagged = report(
-        everything, program, configuration, paths, LAGGED, dict.fromkeys(paths, LAG), model=c.declared
+        everything, program, configuration, paths, LAGGED, dict.fromkeys(paths, LAG), table=c.table
     )
     for value in (*plain.values, *lagged.values):
         check('the report', value.path, value.unit, value.values, made.expected)

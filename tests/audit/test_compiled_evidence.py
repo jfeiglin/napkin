@@ -22,7 +22,7 @@ record meter_south: source "Southern meter reading."
     units = {'h': {'time': 1}, 'L': {'volume': 1}}
     model = compile_text(source, units)
     record = run(model.program, model.configuration)
-    row = report(record, model.program, model.configuration, ['total'], [1], model=model.declared)
+    row = report(record, model.program, model.configuration, ['total'], [1], table=model.table)
     assert row.values[0].values == (5,)
     assert {name for name, _, _ in row.records} == {'meter_north', 'meter_south'}
     revised = compile_text(source.replace('Northern meter reading.', 'A revised source.'), units)

@@ -14,7 +14,7 @@ These tools apply the rules of the catalogue:
 | `python -m tools.check` | Checks a change: the lint, the tests, the evidence rule and the published files. |
 | `python -m tools.publish` | Writes and checks the pages and the evidence files in `results/`, and the source manifest. |
 | `python -m tools.new` | Makes the folder of a new package ([conventions.md](conventions.md#start-a-package)). |
-| `python -m tools.compare` | Compares two runs by their names, their values and their traces. |
+| `python -m tools.verify` | Compares the runs of two builds: their records, their readings and their decisions. |
 | `tools/evidence/` | Gets, checks and writes the evidence ([evidence/README.md](evidence/README.md)). |
 
 The other pages of `scenarios/docs/`:
@@ -110,9 +110,6 @@ scenarios/<package>/
   model uses.
 - A package can have no `evidence/` folder, when all its `record` declarations are in its model and
   cite no source. `cyber_learning_loop` is such a package.
-- A `results/` folder can also hold files of the earlier catalogue: `methods.md`, `runs.csv`,
-  `runs.json`, `assumption-review.json` and `source-verification.json`. No current tool writes or
-  checks these files.
 
 ## The publisher
 

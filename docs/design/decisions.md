@@ -282,8 +282,8 @@ cases.
 - The old second pass over the rules and the pickles of whole runs are removed. The **record**
   holds the histories and the traces.
 - A model writes the old numeric checks of `Partition` as ordinary assertions.
-- The old comparison tool keeps only the checks of names, values and traces that a migration needs
-  (`tools/compare.py`).
+- The old comparison tool kept only the checks of names, values and traces that a migration needs.
+  The migration is complete, and the tool is removed: `tools/verify.py` compares two builds.
 - The compiler keeps a conservative account of what can happen under a configuration, including
   conclusions from the finite transitions of events and enum states. "This event cannot fire with
   the plant closed" and "this event could fire, and did not fire in this run" answer different

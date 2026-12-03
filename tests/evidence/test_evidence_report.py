@@ -153,7 +153,7 @@ def test_a_report_rests_on_the_case_of_a_display_that_applied_and_the_branch_tha
         model.configuration,
         ['plant.chosen', 'plant.status'],
         [2],
-        model=model.declared,
+        table=model.table,
     )
     chosen, shown = evidence(found, model.declared, {})
     uses = {

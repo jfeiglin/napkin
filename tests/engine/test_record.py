@@ -45,6 +45,7 @@ from napkin.program.config import (
     Request,
 )
 from napkin.program.record import Curve, History, Key, Piece, Unavailable
+from tests import texts
 from tests.comparison_bands import band_samples
 
 UNITS = {
@@ -329,7 +330,7 @@ def test_held_formula_only_reads_the_selected_unavailable_operand():
     from napkin.core.units import UnitSystem
     from napkin.engine.timeline.record import _held_formula
 
-    node = expr.read('chosen if ready else absent')
+    node = texts.read('chosen if ready else absent')
     units = UnitSystem({})
     missing = Unavailable('the occurrence has finished')
     fields = {'chosen': 7.0, 'absent': missing}

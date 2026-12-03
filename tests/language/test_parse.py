@@ -117,8 +117,6 @@ def test_a_chain_of_any_length_is_read_without_nesting():
         ('x = (1\n', 'bracket', 1),
         ('x = 1)\n', 'bracket', 1),
         ('x = 1 ; 2\n', 'character', 1),
-        ('rate: L/h^2 = 1\n', 'unit', 1),
-        ('state = OPEN | CLOSED\n', 'retired', 1),
     ],
 )
 def test_the_lexer_refuses_with_a_code_and_a_line(text, code, line):
@@ -163,21 +161,9 @@ def test_a_type_composes_units_with_brackets():
     assert only('water: L = 1\n').type == n.NamedType('L')
 
 
-@pytest.mark.parametrize(
-    ('text', 'code'),
-    [
-        ('3 person-years', 'unit'),
-        ('48h', 'unit'),
-        ('3 tank.water', 'syntax'),
-        ('8 size 20 L', 'retired'),
-    ],
-)
-def test_old_units_are_refused(text, code):
+@pytest.mark.parametrize(('text', 'code'), [('48h', 'unit'), ('3 tank.water', 'syntax')])
+def test_a_unit_is_a_bare_name_one_space_after_its_number(text, code):
     refused(text, code, alone=True)
-
-
-def test_a_hyphen_in_the_unit_of_a_type_is_refused():
-    refused('effort: person-year = 1\n', 'unit', 1)
 
 
 # ---- declarations -----------------------------------------------------------------------------------
@@ -242,59 +228,6 @@ def test_a_member_written_by_hand_has_its_title_which_formats_and_parses_back():
     refused('Utility:\n    x: L = 1 L\n        title "A value"\n', 'layout', 3)
 
 
-@pytest.mark.parametrize(
-    ('text', 'line'),
-    [
-        ('m:\n    go = event():\n        role operator\n        after 0 h\n', 3),
-        (
-            'm:\n    s: enum[A, B] = A\n    go = event():\n        after 0 h:\n            switch this.s:\n'
-            '                A:\n                    role operator\n',
-            7,
-        ),
-        ('dc: Utility\n    role operator\n', 2),
-        ('change dc:\n    role operator\n', 2),
-        ('tank:\n    "A tank."\n    role environment\n    water: L = 8 L\n', 3),
-        ('Utility:\n    role operator\n    demand: L/h = 2 L/h\n', 2),
-    ],
-    ids=['event', 'case', 'member', 'change', 'entity', 'template'],
-)
-def test_a_role_anywhere_in_a_model_is_refused_with_where_it_goes(text, line):
-    """No part of a model has a role (docs/design/decisions.md, changes 19 and 23): who plays an event, a case, a
-    member, an entity or a template, and a part of a variant, belongs to the scenario's wrapper
-    (roles.toml), and the model refuses each by name rather than lose it."""
-    found = refused(text, 'role', line)
-    assert "belongs to the scenario's wrapper (roles.toml), not to the model" in found.problem.message
-
-
-@pytest.mark.parametrize(
-    ('text', 'message'),
-    [
-        (
-            'tank:\n    role environment\n',
-            "an entity has no role: who plays it belongs to the scenario's wrapper (roles.toml), not to "
-            'the model, and the pictures take it from the [role] of style.toml, such as environment = '
-            '["tank"]',
-        ),
-        (
-            'Utility:\n    role operator\n',
-            "a template has no role: who plays its members belongs to the scenario's wrapper "
-            '(roles.toml), not to the model, and the pictures take it from the [role] of style.toml, '
-            'such as operator = ["Utility"]',
-        ),
-        (
-            'dc: Utility\n    role operator\n',
-            "a member has no role: who plays it belongs to the scenario's wrapper (roles.toml), not to "
-            'the model, and the pictures take it from the [role] of style.toml, such as operator = ["dc"]',
-        ),
-    ],
-    ids=['entity', 'template', 'member'],
-)
-def test_a_role_of_a_thing_says_the_line_of_the_stylesheet_that_takes_it(text, message):
-    """The refusal of a thing's role names the line of style.toml's [role] that takes it (change
-    23), from which the pictures take who plays a part."""
-    assert refused(text, 'role', 2).problem.message == message
-
-
 def test_a_flow_has_its_ends_properties_and_legs():
     entity = only(
         """
@@ -350,12 +283,6 @@ def test_a_switch_on_a_draw_has_guarded_cases():
     assert isinstance(switch.cases[1].body[0], n.Start) and switch.orelse is not None
 
 
-def test_an_actor_choice_is_a_selector():
-    (switch,) = stage('switch dispatcher.choose(dispatcher.forecast):\n    SEND:\n        this.sent += 1\n')
-    forecast = n.Member(n.Name('dispatcher'), 'forecast')
-    assert switch.selector == n.Method(n.Name('dispatcher'), 'choose', (forecast,))
-
-
 def test_a_write_to_a_live_occurrence_and_a_move():
     write, move = stage('this.repair.occurrences.at(t).crew_size = 3\nmove 3 L from this.supply to batch\n')
     occurrence = n.Method(n.Member(n.Member(n.Name('this'), 'repair'), 'occurrences'), 'at', (n.Name('t'),))
@@ -384,18 +311,9 @@ def test_a_stage_refuses_with_a_code(body, code):
 @pytest.mark.parametrize(
     ('text', 'code'),
     [
-        ('weekly_unserved: people = none\n', 'none'),
-        ('output tunings_done = 3\n', 'retired'),
-        ('report:\n    tunings_done\n', 'retired'),
         ('scale = 3\n', 'reserved'),
-        ('assert x is 2\n', 'retired'),
-        ('assert x == 2 within 0.1\n', 'retired'),
         ('x = a < b > c\n', 'chain'),
         ('Rate = 3\n', 'name'),
-        ('x = chance(A: 1)\n', 'retired'),
-        # Copies of a template, from tests/model/test_copies_and_start.py: write the instances or a table.
-        ('couriers: Courier * 3\n', 'retired'),
-        ('couriers: Courier * 3 from "couriers.csv"\n', 'retired'),
     ],
 )
 def test_the_parser_refuses_with_a_code(text, code):

@@ -17,7 +17,7 @@ import pytest
 import scipy.sparse as sp
 
 from napkin.engine import read, run
-from napkin.engine.failures import Outside, SolverFailure, kind_of
+from napkin.engine.failures import Outside, kind_of
 from napkin.engine.solve.failures import NUMERICAL, SolveFailure
 from napkin.engine.solve.kept import Kept
 from napkin.program.build import (
@@ -172,5 +172,4 @@ def test_a_program_that_highs_refuses_is_a_named_failure_of_the_solve(change, re
 
 def test_each_error_that_stops_a_run_has_its_kind():
     assert kind_of(Outside('a part')) == 'outside'
-    assert kind_of(SolverFailure('a step')) == 'integration_failed'
     assert kind_of(ZeroDivisionError()) == 'evaluation'

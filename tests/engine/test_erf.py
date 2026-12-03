@@ -14,19 +14,14 @@ import math
 import mpmath
 import pytest
 
-from napkin.core.expr import read
+from napkin.core import intervals
+from napkin.core.units import unit_of
 from napkin.engine import read as engine_read
 from napkin.engine import run as engine_run
-from napkin.expressions import (
-    ExpressionError,
-    UnitSystem,
-    compile_program,
-    domain_prover,
-    evaluate,
-    infer,
-)
+from napkin.expressions import ExpressionError, UnitSystem, compile_program, evaluate
 from napkin.program.build import SOURCE, Builder, call, flow, formula, input_, t, this, value
 from napkin.program.config import Configuration, Request
+from tests.texts import read
 from tests.units import UNITS
 
 REGISTRY = UnitSystem(UNITS)
@@ -64,15 +59,16 @@ def test_a_program_gives_the_evaluated_erf_bit_for_bit_and_folds_a_known_argumen
 
 def test_erf_takes_a_number_without_a_unit():
     # The typing of an expression: a dimensionless argument gives a dimensionless number.
-    assert not infer(read('erf(d / q(2, "h"))'), {'d': 'h'}, REGISTRY).dimensions
+    hours, fraction = REGISTRY.parse_unit('h'), REGISTRY.parse_unit('fraction')
+    assert not unit_of(read('erf(d / q(2, "h"))'), {'d': hours}, REGISTRY)[0].dimensions
     with pytest.raises(ExpressionError):
-        infer(read('erf(d)'), {'d': 'h'}, REGISTRY)
+        unit_of(read('erf(d)'), {'d': hours}, REGISTRY)
     with pytest.raises(ExpressionError):
-        infer(read('erf(x, x)'), {'x': 'fraction'}, REGISTRY)
+        unit_of(read('erf(x, x)'), {'x': fraction}, REGISTRY)
 
 
 def test_the_domain_prover_bounds_erf_between_minus_one_and_one():
-    prove = domain_prover({'x': (-1e300, 1e300), 'y': (0.0, 1.0)}, REGISTRY)
+    prove = intervals.prover({'x': (-1e300, 1e300), 'y': (0.0, 1.0)}, REGISTRY)
     low, high = prove(read('erf(x)'))
     assert (low, high) == (-1.0, 1.0)
     # 2 - erf(x) lies from 1 to 3 for every x, so its reciprocal is finite.

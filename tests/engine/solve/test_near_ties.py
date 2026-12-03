@@ -47,6 +47,7 @@ from napkin.program.build import (
     value,
 )
 from napkin.program.config import Configuration, Request
+from tests.engine.solve.forms import at_most
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 # Several gaps a decade from 1e-12 to 1e-6, and at the tight tolerance of HiGHS (1e-10). Gaps of 1.5
@@ -66,7 +67,7 @@ def tie(gap, swapped=False, scale=1.0):
     u = problem.unknown(('flow', 'pipe'), 0.0, np.inf, FLOW, 10.0 * scale, scale)
     rows = [('wanted', 2.0 * scale), ('left', (2.0 - gap) * scale)]
     for name, limit in reversed(rows) if swapped else rows:
-        problem.at_most(name, {u: 1.0}, limit)
+        at_most(problem, name, {u: 1.0}, limit)
     problem.minimize({u: -1.0})
     problem.claim({u: 1.0}, 10.0 * scale, 0)
     return problem

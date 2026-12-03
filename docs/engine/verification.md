@@ -105,7 +105,7 @@ that many units in the last place (`stocks.probed`). Each case must still give i
 | `tests/engine/solve/test_spec_answers.py` | Every solver answer that the language specification works out, against the selection order of the solve library. |
 | `tests/engine/solve/test_random.py` | Seeded random problems against exact references: a rational simplex, brute-force fair sharing and the enumeration of active sets. |
 | `tests/engine/test_random_solvers.py` | Small random programs with a declared solver, against the reference interpreter. |
-| `tests/engine/test_solver_adapters.py` | Each solver adapter (`napkin/engine/solvers.py`) against closed forms. |
+| `tests/engine/test_radau_helpers.py` | The helpers of SciPy's Radau that the methods share (`napkin/engine/solvers.py`) against closed forms. |
 | `tests/engine/test_roundoff_properties.py` | Roundoff at the bounds of stocks under local sharing, against exact fractions and conservation. |
 | `tests/engine/test_highs.py` | The fast path to HiGHS (`napkin/engine/continuous/highs.py`) against `linprog`, bit for bit. |
 

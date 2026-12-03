@@ -29,13 +29,6 @@ NUMBER = re.compile(r'[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?')
 # Longest first, so `<->` is one token and `<-` none (`a<-b` is `a < -b`).
 OPERATORS = ('<->', '**', '->', '<=', '>=', '==', '!=', '+=', '-=')
 OPERATORS += ('(', ')', '[', ']', ',', ':', '=', '+', '-', '*', '/', '<', '>', '.')
-# Characters of the old notation, each with its code and what to write now.
-GONE = {
-    '^': ('unit', 'a unit has no power: write L/h/h, or m * m; a value is raised with a ** b (D12)'),
-    '|': ('retired', 'named states are an enum: enum[OPEN, CLOSED]'),
-    '{': ('retired', 'a unit takes no text parameter: each field of a template has one dimension'),
-    '}': ('retired', 'a unit takes no text parameter: each field of a template has one dimension'),
-}
 # The operators and words that join two values: no line starts or ends with one outside brackets.
 JOINING = frozenset({'**', '<=', '>=', '==', '!=', '+', '-', '*', '/', '<', '>', '->', '<->'})
 JOINING_WORDS = frozenset({'and', 'or', 'if', 'else'})
@@ -237,11 +230,6 @@ class Lexer:
                 continue
             op = next((op for op in OPERATORS if row.startswith(op, position)), None)
             if op is None:
-                if char in GONE:
-                    code, message = GONE[char]
-                    raise SyntaxProblem(
-                        f'{char} is not a part of the language: {message}', number, column, code
-                    )
                 raise SyntaxProblem(
                     f'{char!r} is not a part of the language here', number, column, 'character'
                 )

@@ -105,11 +105,10 @@ def one_stock(kind='cumulative'):
 def balanced(residual, *, level=100.0, active=((0, 'max'),), rate=1e7, kind='cumulative'):
     """The rates of the two states after the balance, from a tank at `level` whose computed rate is
     `residual` while its flows move `rate`."""
-    base = np.zeros(2)
     requested = np.array([rate, rate])
     derivative = np.array([residual, rate])
     state = np.array([level, 5.0])
-    Allocation(one_stock(kind)).balance(state, base, requested, derivative, set(), set(active), set())
+    Allocation(one_stock(kind)).balance(state, requested, derivative, set(), set(active))
     return derivative.tolist()
 
 
@@ -142,11 +141,10 @@ def test_a_residual_below_zero_does_not_make_a_tally_fall():
     outflow moves nothing that could absorb it, the tally is no partner, and the inflow from
     outside is the leg, so the tank gets zero and no other rate changes."""
     residual = -2e7 * EPS
-    base = np.zeros(2)
     requested = np.array([1e7, 1e7])
     derivative = np.array([residual, 0.0])  # the tally has no rate to take from
     state = np.array([100.0, 5.0])
-    Allocation(one_stock()).balance(state, base, requested, derivative, set(), {(0, 'max')}, set())
+    Allocation(one_stock()).balance(state, requested, derivative, set(), {(0, 'max')})
     assert derivative.tolist() == [0.0, 0.0]
     # A partner that is no tally can fall: it takes the residual.
     assert balanced(residual, kind='stock') == [0.0, 1e7 + residual]

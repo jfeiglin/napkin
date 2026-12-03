@@ -21,7 +21,7 @@ and could rest on, and the disclosures (`lines_of`).
   never count as separate evidence. `summary` counts the kinds and lists the claims and the
   assumptions that the uses name.
 - **What a value rests on** (`rests_on`): the uses of every part that it can read in a run
-  (`napkin.program.proofs.reads`): a part's own records; a value's, also those of the own line of
+  (`napkin.program.proofs.Proofs.reads`): a part's own records; a value's, also those of the own line of
   the member that runs it and of every option that sets it; a stage's, also those of the cases of
   its switches; a trigger's, those of its captures; a solver's, those of its unknowns; a leg's,
   those of its flow. A status display reads its cases, each a part with its own records, so a case
@@ -446,7 +446,7 @@ def main(argv=None):
         record = run(compiled.program, compiled.configuration)
         horizon = float(compiled.configuration.request.horizon)
         found = report(
-            record, compiled.program, compiled.configuration, args.paths, [horizon], model=compiled.declared
+            record, compiled.program, compiled.configuration, args.paths, [horizon], table=compiled.table
         )
     except (LanguageError, KeyError, LookupError, ValueError, OSError) as exc:
         print(str(exc), file=sys.stderr)

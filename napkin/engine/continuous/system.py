@@ -5,11 +5,10 @@ A system (`timeline/component.Network`) is the fixed description of one connecte
 flows. The continuous engine also reads three things of the run that holds it, and this module has
 them:
 
-- the numerical settings: the step cap of a numerical segment (`step_cap`), the longest step of its
-  solver (`solver_step`) and the settings as the record of the run gives them (`run_settings`);
+- the step cap of a numerical segment (`step_cap`);
 - a `Context`: the formulas at a time and a state (`environment`, in their order), the projection
-  of a dense state onto the bounds that its accuracy admits, the diagnostics, and the settings. A
-  formula is evaluated by one generated program of them all; where that fails, each is evaluated
+  of a dense state onto the bounds that its accuracy admits, and the diagnostics. A formula is
+  evaluated by one generated program of them all; where that fails, each is evaluated
   where a rate reads it (`Formulas`), so a formula or a value of the run on a side that the rate does
   not take fails nothing (spec: a conditional evaluates only its selected side);
 - the `Run`: the time, the state, the store of the values that do not move, and the bounds and
@@ -40,36 +39,16 @@ def step_cap(numerics):
     return cap
 
 
-def solver_step(numerics):
-    """The longest step that the solver of a numerical segment takes, in hours. A program declares
-    no physical timescale, so the solver's own control of the error decides its steps."""
-    return math.inf
-
-
-def run_settings(numerics, cap):
-    """The numerical settings of a run as its record gives them, with the list of its numerical
-    segments, which the solver fills."""
-    return {
-        'rtol': numerics.rtol,
-        'atol_factor': numerics.atol_factor,
-        'max_evaluations': numerics.max_evaluations,
-        'max_step': cap,
-        'integration_segments': [],
-        'resolution_policy': 'structural_exact',
-        'actual_max_step_h': None,
-    }
-
-
 class Context:
     """What the continuous engine reads of a run beside its system: the formulas that the rates
     read, evaluated at a time and a state; the projection of a dense state onto its bounds; the
-    diagnostics of the run and its numerical settings.
+    diagnostics of the run.
 
     `formulas` are (name, node) in an order in which each formula comes after those that it reads.
     `values` are the inputs and the other values that do not move; `missing` are those that have no
     value, with the reason, which a rate that reads one fails with."""
 
-    def __init__(self, states, values, formulas, units, bounds, settings, missing=None):
+    def __init__(self, states, values, formulas, units, bounds, missing=None):
         self.states = tuple(states)
         self.values = dict(values)
         self.missing = dict(missing or {})
@@ -77,7 +56,6 @@ class Context:
         self._formulas = dict(self.order)
         self.units = units
         self.bounds = bounds  # (lower, upper, lower slack, upper slack)
-        self.settings = settings
         self.diagnostics = []
         self._program = None
 
@@ -149,14 +127,12 @@ class Formulas(Mapping):
 class Run:
     """What changes as a run proceeds: the time, the state and the discrete store, the bounds the
     state rests on, the stock faces of the current segment and the sides of the switches at which it
-    starts (`integrate.starting_sides`). No step puts a stock on its zero face, so `zero_faces`
-    stays empty; a checkpoint keeps it (`timeline/saved.py`)."""
+    starts (`integrate.starting_sides`)."""
 
     time: float
     y: np.ndarray
     store: dict
     active_bounds: set = field(default_factory=set)  # (quantity index, 'min' | 'max')
-    zero_faces: set = field(default_factory=set)  # stocks held on their zero face
     right_faces: set = field(default_factory=set)  # stocks evaluated just above zero
     # (quantity index, low, high, number): a quantity in [low, high] reads as the number, the first on
     # the far side of a switch that the segment's state crosses at its start; (low, high, time) the

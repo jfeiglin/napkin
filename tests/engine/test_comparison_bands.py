@@ -21,6 +21,7 @@ from napkin.program.build import (
 )
 from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
+from tests import texts
 from tests.comparison_bands import band_samples
 from tests.engine.test_solver_memberships import plant
 from tests.reference.from_program import run_of, value_at
@@ -265,13 +266,13 @@ def test_two_declared_solvers_keep_their_concrete_rows_comparison_scales():
 
 def test_an_inclusive_guard_does_not_prove_a_roundoff_value_nonnegative():
     """x = -1e-11 holds x >= 0 but has no real square root."""
-    from napkin.core import expr, intervals
+    from napkin.core import intervals
     from napkin.core.errors import ExpressionError
     from napkin.core.units import UnitRegistry
 
     prove = intervals.prover({'x': (-1, 1)}, UnitRegistry({}))
     with pytest.raises(ExpressionError, match='sqrt argument is nonnegative'):
-        prove(expr.read('sqrt(x) if x >= 0 else 0'))
+        prove(texts.read('sqrt(x) if x >= 0 else 0'))
 
 
 @pytest.mark.parametrize('reader', ['engine', 'reference'])
@@ -409,13 +410,13 @@ def test_sparse_expression_uses_the_selected_rows_scale():
     """The coarse rows' 1e-9 L band contains 5e-11 L; the fine rows' 1e-12 L band excludes it."""
     import numpy as np
 
-    from napkin.core import arrays, expr
+    from napkin.core import arrays
     from napkin.core.units import UnitRegistry
 
     units = UnitRegistry({})
     scales = {'a': 1.0, 'b': 0.001}
     units.comparisons.named = lambda n: (1, scales[n])
-    node = expr.read('(c + 0 if pick else d + 0) > 0')
+    node = texts.read('(c + 0 if pick else d + 0) > 0')
     env = {'c': np.full(4, 5e-11), 'd': np.full(4, 5e-11), 'pick': np.array([True, True, False, False])}
     bindings = {'c': ('a', 'b', 'a', 'b'), 'd': ('b', 'a', 'b', 'a'), 'pick': ('a',) * 4}
     assert list(arrays.values(node, env, units, 4, bindings)) == [False, True, True, False]
@@ -482,12 +483,12 @@ def test_a_named_choice_reads_only_its_selected_scale_at_the_requested_time(read
 @pytest.mark.parametrize('power', [0.5, 1, 2, 3])
 def test_a_power_transforms_the_floor_in_the_results_units(power):
     """x = 1e-12 is a billion bands above zero. Its power has the same relative margin."""
-    from napkin.core import arrays, evaluation, expr
+    from napkin.core import arrays, evaluation
     from napkin.core.units import UnitRegistry
 
     units = UnitRegistry({})
     units.comparisons.named = lambda name: (1, 1e-12)
-    n = expr.read(f'x ** {power} > 0')
+    n = texts.read(f'x ** {power} > 0')
     env = {'x': 1e-12}
     assert evaluation.value(n, env, units)
     assert evaluation.program([], [n], units=units, write=False)(env, units) == (True,)
@@ -586,12 +587,12 @@ def test_finite_comparisons_keep_the_scale_through_large_and_small_intermediates
     Exact cancellation leaves zero uncertainty from that quantity."""
     import numpy as np
 
-    from napkin.core import arrays, evaluation, expr
+    from napkin.core import arrays, evaluation
     from napkin.core.units import UnitSystem
 
     registry = UnitSystem({'huge': {'dimensions': {'volume': 1}, 'scale': 1e200}})
     registry.comparisons.named = lambda n: (1.0, scale if n == 'x' else 1e200)
-    node = expr.read(expression)
+    node = texts.read(expression)
     env = {'x': 1.0, 'y': 1.0}
     assert evaluation.value(node, env, registry) == wanted
     assert evaluation.program([], [node], units=registry, write=False)(env, registry) == (wanted,)
@@ -615,12 +616,12 @@ def test_a_large_floor_gives_a_finite_band_before_comparing():
     """A 1e310 floor has a 1e301 band. The squares 1e300 and 1e302 lie on opposite sides."""
     import numpy as np
 
-    from napkin.core import arrays, evaluation, expr
+    from napkin.core import arrays, evaluation
     from napkin.core.units import UnitRegistry
 
     units = UnitRegistry({})
     units.comparisons.named = lambda n: (1.0, 1e155)
-    n = expr.read('x ** 2 > 0')
+    n = texts.read('x ** 2 > 0')
     env = {'x': np.array([1e150, 1e151])}
     assert [evaluation.value(n, {'x': x.item()}, units) for x in env['x']] == [False, True]
     assert list(arrays.values(n, env, units, 2, {'x': ('x0', 'x1')})) == [False, True]
@@ -657,12 +658,12 @@ def test_a_gap_and_band_outside_float_range_compare_at_their_own_magnitudes(scal
     band and is inside the 4e308 band. Both modeled operands remain finite."""
     import numpy as np
 
-    from napkin.core import arrays, evaluation, expr
+    from napkin.core import arrays, evaluation
     from napkin.core.units import UnitRegistry
 
     units = UnitRegistry({})
     units.comparisons.named = lambda n: (1.0, scale if n == 'x' else 1e159)
-    n = expr.read('x*y + 1.7e308 > -1.7e308')
+    n = texts.read('x*y + 1.7e308 > -1.7e308')
     env = {'x': 0.0, 'y': 0.0}
     assert evaluation.value(n, env, units) == separate
     assert evaluation.program([], [n], units=units, write=False)(env, units) == (separate,)

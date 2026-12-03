@@ -33,7 +33,7 @@ import pytest
 from scipy.integrate import Radau
 
 from napkin.engine import run
-from napkin.engine.continuous import dense
+from napkin.engine.continuous import dense, segment
 from napkin.engine.continuous.kernels import MatrixExponential
 from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.component import ComponentWay
@@ -133,7 +133,16 @@ def fired(record, part):
 
 
 @pytest.mark.parametrize('way', ['solver', 'sparse', 'closed'])
-def test_a_reservoir_that_rises_and_falls_crosses_its_level_both_ways(way):
+def test_a_reservoir_that_rises_and_falls_crosses_its_level_both_ways(way, monkeypatch):
+    integrated = []
+    numerical = segment.numerical_segment
+
+    def spied(*arguments):
+        found = numerical(*arguments)
+        integrated.append(found)
+        return found
+
+    monkeypatch.setattr(segment, 'numerical_segment', spied)
     made = Run(Plan.of(*reservoir(way, *watches())))
     record = made.run()
     assert record.failure is None
@@ -141,7 +150,7 @@ def test_a_reservoir_that_rises_and_falls_crosses_its_level_both_ways(way):
         SPARSE if way == 'sparse' else COMPONENT
     }
     # The solver integrates the storm that reads the time; the cloud's closed form integrates nothing.
-    assert bool(made.settings['integration_segments']) == (way == 'solver')
+    assert bool(integrated) == (way == 'solver')
     assert fired(record, 'reservoir.high.when[0]') == pytest.approx([RISE], abs=1e-6)
     assert fired(record, 'reservoir.low.when[0]') == pytest.approx([0, FALL], abs=1e-6)
     assert record.near_ties() == ()

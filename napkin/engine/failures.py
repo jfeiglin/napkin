@@ -6,9 +6,9 @@ run. Its `kind` names the rule that stopped it: one of `KINDS`, one kind for eac
 of the engine finds it. Its `details` hold what the failure found, as data. The failure entry of the
 record keeps the message and the kind. A test reads the kind, not the words.
 
-`Outside` refuses a part of a program that the engine does not run. `SolverFailure` is an integrator
-that cannot make its next step. A run that meets one of them stops with a failure of its kind
-(`kind_of`), as it stops with a `SimulationError`: no exception of the engine leaves a run.
+`Outside` refuses a part of a program that the engine does not run. A run that meets one stops with a
+failure of its kind (`kind_of`), as it stops with a `SimulationError`: no exception of the engine
+leaves a run.
 """
 
 from __future__ import annotations
@@ -139,19 +139,12 @@ class Outside(Exception):
     reason, a rule of the spec or a type error that the program's check lets through."""
 
 
-class SolverFailure(RuntimeError):
-    """A solver could not make its next step within its tolerances."""
-
-
 def kind_of(problem):
     """The kind of an error that stops a run: the kind of a `SimulationError`, `outside` for a part
-    that the engine does not run (`Outside`), `integration_failed` for an integrator that cannot make
-    its next step (`SolverFailure`), and `evaluation` for an expression that cannot be evaluated
-    (`ExpressionError`, `ArithmeticError`)."""
+    that the engine does not run (`Outside`), and `evaluation` for an expression that cannot be
+    evaluated (`ExpressionError`, `ArithmeticError`)."""
     if isinstance(problem, SimulationError):
         return problem.kind
     if isinstance(problem, Outside):
         return 'outside'
-    if isinstance(problem, SolverFailure):
-        return 'integration_failed'
     return 'evaluation'

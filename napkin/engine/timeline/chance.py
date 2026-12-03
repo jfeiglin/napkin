@@ -190,9 +190,6 @@ def described(distribution, units, which):
         # - sinh h) for h = s/2, with no cancellation.
         half = 0.5 * span
         std = low * math.sqrt(math.expm1(span) / (span * span) * 2.0 * math.exp(half) * _excess(half))
-    elif name == 'beta':
-        p, q = a
-        mean, std = p / (p + q), math.sqrt(p * q / (p + q + 1)) / (p + q)
     elif name == 'normal':
         mu, sd = a[:2]
         mean, std = mu, sd

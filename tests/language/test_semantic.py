@@ -403,7 +403,6 @@ def test_a_status_display_keeps_its_cases_in_written_order_with_their_texts():
         ('x = 1\nx = 2\n', 'duplicate_name', 2),
         ('x: L\n', 'no_value', 1),
         ('x = this.y\n', 'unknown_name', 1),
-        ('x = y.diff(z)\n', 'not_in_v1', 1),
     ],
 )
 def test_the_declared_model_refuses_with_a_code_and_a_line(text, code, line):

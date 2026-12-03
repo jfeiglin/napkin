@@ -85,12 +85,12 @@ def test_a_moment_books_each_group_before_its_stages_and_never_records_past_that
 
     def state(way):
         pieces = {name: list(rows) for name, rows in machine.recorder.pieces.items()}
-        return way.booked_through, way.recorded_through, way.transferred('plant.delivery', 0.5), pieces
+        return way.amounts.through, way.recorded_through, way.transferred('plant.delivery', 0.5), pieces
 
     def observe():
         if machine.arriving and machine.now == 0.5:
             way = machine.ways.instance_of('plant.delivery')
-            assert isinstance(way, method) and way.booked_through == 0.5
+            assert isinstance(way, method) and way.amounts.through == 0.5
             way.advance(0.5)
             way.record_through(0.75)
             before = state(way)

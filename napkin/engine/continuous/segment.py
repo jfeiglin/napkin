@@ -18,22 +18,21 @@ from .kernels import Classifier, affine_segment, compartment_solution
 @dataclass
 class Advance:
     """What `advance` found from the present time and state of a run: `end` and `solution`, the
-    segment, as a function of the time that gives the state. `exact` says that a closed form gives
-    it; else `numerical` is the result of the solver, whose accepted steps the caller checks.
+    segment, as a function of the time that gives the state. `numerical` is the result of the
+    solver, whose accepted steps the caller checks, and None where a closed form gives the segment.
     `targets` are the bounds that the state reaches at the end ({quantity index: bound}).
     """
 
     end: float | None = None
     solution: Any = None
     targets: dict | None = None
-    exact: bool = False
     numerical: Any = None
 
 
 def advance(system, run, field, context, end):
     """The segment from `run.time` and `run.y` as far as `end`: a closed form where the structure of
     the segment proves one (`kernels`), else the solver (`integrate.numerical_segment`). The caller
-    has cleared the faces of the segment before (`run.right_faces`, `run.zero_faces`)."""
+    has cleared the faces of the segment before (`run.right_faces`)."""
     s, environment = system, field.environment
     roots, descriptors = segment_roots(s, run)
     derivative = field.rates(run.time, run.y)
@@ -52,6 +51,6 @@ def advance(system, run, field, context, end):
         exact, repayment_surfaces = None, []
     if exact is not None:
         reached, solution, targets = exact
-        return Advance(end=reached, solution=solution, targets=targets, exact=True)
+        return Advance(end=reached, solution=solution, targets=targets)
     solution, located = numerical_segment(s, run, field, context, roots, end, repayment_surfaces)
     return Advance(end=float(solution.t[-1]), solution=solution.sol, targets=located, numerical=solution)

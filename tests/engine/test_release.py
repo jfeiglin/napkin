@@ -34,11 +34,10 @@ def test_a_checkout_that_is_not_installed_reads_its_version_from_pyproject(monke
     assert napkin._version() == project['version']
 
 
-def test_scenarios_edits_and_reports_share_the_schema_version():
-    # The edits and the reports carry the schema version as a string.
-    for name in ('edits', 'report'):
-        schema = json.loads((SCHEMAS / f'{name}.schema.json').read_text())
-        assert schema['properties']['schema_version'] == {'const': SCHEMA_VERSION}, name
+def test_the_edits_have_the_schema_version():
+    # An edit document carries the schema version as a string.
+    schema = json.loads((SCHEMAS / 'edits.schema.json').read_text())
+    assert schema['properties']['schema_version'] == {'const': SCHEMA_VERSION}
 
 
 def test_the_library_document_has_the_version_of_its_schema():

@@ -47,12 +47,12 @@ A flow that leaves keeps its last shared rate until then. Setup precedes the fir
 A run that fails stops there: its record holds the failure, as the last entry of its trace, and the
 histories to the time at which it stopped, without the stage that failed. Each error that stops a
 run is such a failure, with its kind (`FAILURES`, `failures.kind_of`): also a part that the engine
-does not run (`Outside`), which the run meets when it first reads the part, and an integrator that
-cannot make its next step (`SolverFailure`). A plan that refuses a part gives a record with no
-history and only the failure, at 0 h (`refused`). A run whose record cannot make the histories to
-its failure gives a record with the failure alone (`alone`). A run that a breakpoint stops gives
-its checkpoint, whose record so far ends with a `pause` entry, and `resume` goes on in place
-(`checkpoints.py`). A record that stops early gives no value after its stop (`Record.after`).
+does not run (`Outside`), which the run meets when it first reads the part. A plan that refuses a
+part gives a record with no history and only the failure, at 0 h (`refused`). A run whose record
+cannot make the histories to its failure gives a record with the failure alone (`alone`). A run
+that a breakpoint stops gives its checkpoint, whose record so far ends with a `pause` entry, and
+`resume` goes on in place (`checkpoints.py`). A record that stops early gives no value after its
+stop (`Record.after`).
 """
 
 from __future__ import annotations
@@ -71,9 +71,9 @@ from ...expressions import evaluate
 from ...program.checkpoint import CheckpointError
 from ...program.config import ConfigurationError
 from ...program.record import Entry, Manifest, Record, Unavailable
-from ..continuous.system import run_settings, step_cap
+from ..continuous.system import step_cap
 from ..continuous.walk import walked
-from ..failures import Outside, SimulationError, SolverFailure, kind_of
+from ..failures import Outside, SimulationError, kind_of
 from .chance import Chance
 from .checkpoints import Breaks, Stopped
 from .collections import dynamic_value, index_of, kept, looked_up, reduced
@@ -107,7 +107,7 @@ _MISSING = object()
 # Reads in these phases use the preceding sharing. The settling itself reads the committed inputs.
 UNSETTLED = ('stages', 'conditions')
 # The errors that stop a run: each is the failure of the run, with its kind (`failures.kind_of`).
-FAILURES = (SimulationError, ExpressionError, ArithmeticError, Outside, SolverFailure)
+FAILURES = (SimulationError, ExpressionError, ArithmeticError, Outside)
 
 
 def _literal(node, units):
@@ -144,9 +144,9 @@ class Stepped:
             raise ExpressionError(f'{self.spelled}: no member has a key at or below {t:g}')
         return place
 
-    def name_at(self, t, incoming=False):
+    def name_at(self, t):
         """The engine name of the value that the read selects at time t."""
-        return self.names[self.place(t, incoming)]
+        return self.names[self.place(t)]
 
 
 class Run:
@@ -155,7 +155,6 @@ class Run:
     def __init__(self, plan, breakpoints=()):
         self.plan = plan
         self.cap = step_cap(plan.numerics)
-        self.settings = run_settings(plan.numerics, self.cap)
         self.recorder = Recorder(plan, {}, {})
         self.recorder.run = self
         self.now = 0.0  # also carries the time of a numerical trial for diagnostics
@@ -1137,9 +1136,8 @@ class Run:
 
     def next_moment(self):
         """Run the ways to the next moment; gives its time, the engine names that changed in the
-        ways at that time (an event of an instance that a condition or a set reads), the stores that
-        met a bound there, at an event of an instance at the time of the moment, and the switches of
-        rates that the ways' states reached there (`Ways.switched`)."""
+        ways at that time (an event of an instance that a condition or a set reads), and the switches
+        of rates that the ways' states reached there (`Ways.switched`)."""
         before = self.now
         limit = float(self.discrete())
         self.limit = self.clock.apart(limit)
@@ -1199,7 +1197,7 @@ class Run:
                 if readers or (jumped and self.triggers.reads_any(changed)):
                     # The instance settled its event itself: no stage is due at its time.
                     aligned = self.ways.observe(at)
-                    return at, changed | aligned, set(), self.ways.switched(at)
+                    return at, changed | aligned, self.ways.switched(at)
                 flows = [
                     name.rsplit('.', 1)[0] for name in rates if name.rsplit('.', 1)[0] in self.plan.flows
                 ]
@@ -1266,7 +1264,7 @@ class Run:
                 and not self.contacts
                 and not self._besides(before, moment, contact)
             )
-            return moment, changed, set(), set()
+            return moment, changed, set()
 
     def consumed_in(self, surfaces, t):
         """Located switches of this set still consumed at t, including on a rebuilt or restored set."""

@@ -22,7 +22,7 @@ from .transfers import CollocationRates
 from .walk import walked
 
 # The other side of the surface of `abs(x)`: the number zero.
-ZERO = nodes.read('0')
+ZERO = nodes.const(0)
 
 # The tolerances of solve_ivp's root location (`solve_event_equation` in scipy.integrate._ivp.ivp).
 ROOT_TOLERANCE = 4 * np.finfo(float).eps
@@ -719,7 +719,7 @@ def switching_surfaces(system):
     s = system
     if 'switching' not in s.analysis:
         sources = [f.rate for f in s.flows.values()]
-        formulas = {name: found['expr'] for name, found in s.computed.items()}
+        formulas = dict(s.computed)
         moving = s.evolving | {'t'}
         surfaces = surfaces_of(sources, formulas, lambda node: s.expanded_names(node) & moving)
         s.analysis['switching'] = surfaces
@@ -734,7 +734,7 @@ def surfaces_of(sources, formulas, moving):
     (`moving(node)`: whether it reads the time or a quantity that moves, through formulas)."""
     found, seen, pending = [], set(), list(sources)
     while pending:
-        expr = nodes.read(pending.pop())
+        expr = pending.pop()
         if expr in seen:
             continue
         seen.add(expr)
@@ -782,7 +782,7 @@ def switch_layers(surfaces, formulas):
         if node not in depths:
             children = node.children
             if isinstance(node, nodes.Ref) and node.name in formulas:
-                children = (nodes.read(formulas[node.name]),)
+                children = (formulas[node.name],)
             value = 0
             for child in children:
                 value = max(value, (yield depth(child)))
@@ -1252,7 +1252,7 @@ def branch_expression(source, signs):
             return nodes.boolean(node.op, (changed[child] for child in node.values))
         return node
 
-    root = nodes.read(source)
+    root = source
     changed = {}
     stack = [(root, False)]
     while stack:
@@ -1751,11 +1751,6 @@ def numerical_segment(system, run, field, context, roots, end, repayment_surface
         run.contact_clocks,
     )
     run.right_faces.update(departing_ledgers(s, run, field, at_switch, field.environment(time, y)))
-    # Every numerical field observes declared physical resolution. An evolving
-    # clock state can create the same forcing as literal time. The exact affine
-    # and compartment kernels supply structurally proved fast paths.
-    context.settings['resolution_policy'] = 'physical_resolution_cap'
-    context.settings['actual_max_step_h'] = s.max_step
 
     def integrate(until=end):
         # Physical resolution complements adaptive error control.
@@ -1780,7 +1775,6 @@ def numerical_segment(system, run, field, context, roots, end, repayment_surface
             rtol=s.cfg.rtol,
             atol=getattr(s, 'integration_atol', s.atol),
             jac_sparsity=field.jacobian_pattern(),
-            max_step=s.solver_step,
         )
 
     try:
@@ -1817,14 +1811,6 @@ def numerical_segment(system, run, field, context, roots, end, repayment_surface
                 raise stopped
         raise SimulationError(f'Integrator failed: {solution.message}', kind='integration_failed')
     reached = float(solution.t[-1])
-    context.settings['integration_segments'].append(
-        {
-            'start_h': start,
-            'end_h': reached,
-            'max_step_h': s.max_step,
-            'resolution_policy': 'physical_resolution_cap',
-        }
-    )
     armed = roots + switches
     solution.contacts = [(at, armed[k]) for at, k in solution.root_candidates]
     located = {}

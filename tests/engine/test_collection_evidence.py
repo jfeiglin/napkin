@@ -20,7 +20,7 @@ def readings(text, paths, times, everything):
         config = replace(config, request=replace(config.request, everything=False, keys=keys))
     record = run(model.program, config)
     assert record.failure is None
-    return report(record, model.program, config, paths, times, model=model.declared).values
+    return report(record, model.program, config, paths, times, table=model.table).values
 
 
 def credited(row):

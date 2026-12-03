@@ -23,6 +23,7 @@ from scipy.optimize import linprog
 from napkin.engine.solve import FLOW, INTERNAL, OTHER, Problem, Solver
 
 from . import exact
+from .forms import at_least, at_most, equal, positive_part, row
 
 F = Fraction
 
@@ -79,9 +80,9 @@ def library(spec):
     ]
     for i, (a, sense, b) in enumerate(spec['rows']):
         terms = {columns[j]: float(v) for j, v in enumerate(a) if v}
-        {'<=': p.at_most, '==': p.equal, '>=': p.at_least}[sense](('row', i), terms, float(b))
+        {'<=': at_most, '==': equal, '>=': at_least}[sense](p, ('row', i), terms, float(b))
     parts = [
-        p.positive_part(('unmet', j), {columns[j]: -1.0}, float(request)) for j, request in spec['parts']
+        positive_part(p, ('unmet', j), {columns[j]: -1.0}, float(request)) for j, request in spec['parts']
     ]
     for cost in spec['objectives']:
         p.minimize({columns[j]: float(v) for j, v in enumerate(cost) if v})
@@ -168,12 +169,12 @@ def test_the_distance_step_against_the_exact_nearest_point(seed):
     for i, (a, sense, low, high) in enumerate(rows):
         terms = {j: float(v) for j, v in enumerate(a) if v}
         if sense == '==':
-            p.equal(i, terms, float(low))
+            equal(p, i, terms, float(low))
             constraints.append((a, '==', low))
         else:
             lower = float(low) if sense in ('>=', 'both') else -np.inf
             upper = float(high) if sense in ('<=', 'both') else np.inf
-            p.row(i, terms, lower, upper)
+            row(p, i, terms, lower, upper)
             constraints += [(a, '>=', low)] if sense in ('>=', 'both') else []
             constraints += [(a, '<=', high)] if sense in ('<=', 'both') else []
     answer = Solver().solve(p)
@@ -305,7 +306,8 @@ def test_fair_sharing_on_networks_against_brute_force(seed):
     cost = np.zeros(n)
     cost[at['short']] = 1.0
     p.minimize(cost)
-    p.claims(at['use'], need)
+    for column, request in zip(at['use'], need):
+        p.claim({int(column): 1.0}, float(request))
     answer = Solver().solve(p)
     # the reference's face of the objective: its optimum as a row, independent of pinning
     best = linprog(cost, A_ub=sp.vstack([A[need.size + len(up) :]]).multiply(-1), b_ub=-row_lower[need.size + len(up) :],

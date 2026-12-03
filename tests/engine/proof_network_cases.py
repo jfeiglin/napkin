@@ -144,7 +144,7 @@ def check_proof_network(seed):
                         keys=() if full else tuple(keys.values()),
                     ),
                 )
-                evidence = {'model': model.declared} if full else {'table': artifact.table}
+                evidence = {'table': model.table} if full else {'table': artifact.table}
                 try:
                     record = run(artifact.program, cfg)
                     if record.failure:

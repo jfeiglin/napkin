@@ -88,7 +88,7 @@ class Breaks:
     """The breakpoints of one run and its hits (see the module). `passing` is the number of hits that
     pass."""
 
-    def __init__(self, run, breakpoints, passing=0):
+    def __init__(self, run, breakpoints):
         self.run = run
         self.breakpoints = tuple(breakpoints)
         self.stages, self.statements = {}, {}
@@ -111,7 +111,7 @@ class Breaks:
                 )
         self.stops = []  # actual pauses, including earlier stops of a restored run
         self.hits = 0  # the hits so far
-        self.passing = passing
+        self.passing = 0
         self.start = 0  # the hits before the stage that runs (or the setup)
         self.next = ''  # the stage that runs, by its origin, or `setup`
         # The edits of the run, in order, and the places of those made at a stop before a stage,
@@ -370,7 +370,7 @@ class Breaks:
                 f'({_difference(found, checkpoint.state)})'
             )
         stop = checkpoint.stop
-        self.stops = list(checkpoint.stops or (stop,))
+        self.stops = list(checkpoint.stops)
         self.edits = list(checkpoint.edits)
         for k, edit in enumerate(self.edits):
             if edit.hit == stop.hit and stop.at == stop.next and k not in self.done:

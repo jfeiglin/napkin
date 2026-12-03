@@ -2,7 +2,7 @@
 parts that a value reads. Each conclusion has its reason. A report reads both: a reporting lag is valid
 only when its value never falls, and its evidence trail lists what a value read.
 
-**Never falls** (`never_falls(program, configuration, key)`). A proof covers every way that the value
+**Never falls** (`Proofs.never_falls`). A proof covers every way that the value
 can change (spec, "What a proof establishes"). It is conservative: what it cannot settle counts as a
 fall, so "never falls" is proved, while "can fall" says only that nothing proved otherwise. The rules
 are the cumulative rules of the old `napkin/model/analysis/values.py` (`quantity_claims`), on the
@@ -53,7 +53,7 @@ keeps it (docs/design/decisions.md, change 15). A change of a named state (a yes
 value, so reachability is derived again (`reach`): an event that it lets start writes, and is no
 longer "cannot start", and a stage that it lets run can give a formula a new definition.
 
-**What a value reads** (`reads(program, configuration, key)`): the parts that the value can depend
+**What a value reads** (`Proofs.reads`): the parts that the value can depend
 on, each as one member runs it (`Part`), with the parts that each of them reads. It starts at a named
 value, at the flow of a field of a flow, or at a member's status display, which reads its cases, each
 a part (`case`) that reads what its condition reads, each after the first only when those before it
@@ -70,8 +70,7 @@ expressions reads it on every evaluation. An event that cannot start under the c
 exercised is the record's to say.
 
 `Proofs(program, configuration, changes)` finds the writers and the reachability of a program once,
-for each key that a caller asks about (`never_falls`, `reads`); the functions of the same names make
-one.
+for each key that a caller asks about (`never_falls`, `reads`).
 """
 
 from __future__ import annotations
@@ -168,13 +167,6 @@ class Reads:
     sometimes: dict = field(default_factory=dict)
 
 
-def never_falls(program, configuration, key, changes=()):
-    """Whether the value of a record key (`record.Key`) never falls over a run of the program under the
-    configuration (None for the program's own inputs), with the reason; with `changes`, over the run
-    that they changed (see the module)."""
-    return Proofs(program, configuration, changes).never_falls(key)
-
-
 def always(node):
     """The names that every evaluation of a node reads (that does not fail first): all of them but
     those on a side of a choice that the other side does not read too, in a term of `and` or `or`
@@ -190,14 +182,7 @@ def always(node):
         return always(node.operands[0]) | always(node.operands[1])
     if isinstance(node, nodes.Call) and node.function in ('any', 'all') and len(node.args) > 1:
         return always(node.args[0])  # the `or` or the `and` of its members
-    if isinstance(node, nodes.Foreign):
-        return frozenset()
     return frozenset().union(*map(always, node.children))
-
-
-def reads(program, configuration, key):
-    """What the value of a record key reads (`Reads`, see the module)."""
-    return Proofs(program, configuration).reads(key)
 
 
 class _Fall(Exception):

@@ -9,7 +9,7 @@ from napkin.engine import read, run
 from napkin.engine.report import Lag, report
 from napkin.engine.timeline.record import key_of
 from napkin.model.compile import compile_text
-from napkin.program.proofs import never_falls
+from napkin.program.proofs import Proofs
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 FAMILIES = ('minimum', 'cutoff', 'overlap')
@@ -124,7 +124,7 @@ def check_lag_monotonicity(seed, families=FAMILIES):
                     differences[row.path + '/record'] = (expected[row.path], row.values)
             for path, holds in claims.items():
                 try:
-                    proof = never_falls(program, cfg, key_of(program, path))
+                    proof = Proofs(program, cfg).never_falls(key_of(program, path))
                     if proof.holds != holds:
                         differences[path + '/never_falls'] = (holds, proof.holds, proof.reason)
                     shown = report(

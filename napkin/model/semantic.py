@@ -41,7 +41,7 @@ gives the part as its `origin` (`tank.water`, `Place.level`, `close` at the top 
   written by hand may have a `title` ("DC Water"), a label that reports and playback give the
   member (`DeclaredModel.title`) and no hash covers. No part of a model has a `role`: who plays a
   part belongs to the scenario's wrapper (`roles.toml`), and the pictures take it from the `[role]`
-  of `style.toml`; the parser refuses each by name (`role`), and says where it goes.
+  of `style.toml`.
 - **Cycles** are the members' (change 19). A value that its template reads through other members
   (`total = this.demand + sum(this.children.total)`) is read, while it is resolved, as its
   declaration types it (`provisional`); one with no declared type is refused, since its type is not
@@ -124,9 +124,6 @@ gives the part as its `origin` (`tank.water`, `Place.level`, `close` at the top 
   is read again (a gate, a trigger, a reset, an assertion) makes none (`formula_draws`). A
   distribution's parameters are numbers written in place, which hold its family's rule in one unit
   (`_broken`: `uniform(min, max)` needs min below max, and `uniform(5 h, 2 h)` is refused).
-- **No player machinery** (docs/design/decisions.md, change 15): `actor.choose(d)` and `sees`
-  are refused by name (`choose`, `sees`). A decision is a value stored in a field that a branch
-  reads, and a caller that wants another value pauses before the branch and edits the field.
 - **Expressions** become a small typed form (`Const`, `Read`, `Apply`, `Retain`, `Distribution`,
   `Drawn`, `History`, `Reduced`) that the lowering writes as a program. A `Read` knows
   whether what it reads is fixed for the run (inputs, links and the members of fixed collections),
@@ -621,17 +618,6 @@ def fixed(expression):
 INPUT, STATE, FORMULA, DISTRIBUTION = 'input', 'state', 'formula', 'distribution'
 LINK, COLLECTION = 'link', 'collection'
 UNKNOWN = 'unknown'  # a new unknown of a solver: a result that the solver publishes
-
-# The refusals of the player machinery, which left the language (docs/design/decisions.md, change 15):
-# each names what it refuses and says what to write instead.
-CHOOSE = (
-    'actor.choose(d) is not in the language: store the value in a field and branch on it '
-    '(order = forecast.draw(), then switch order:); a wrapper can pause before the branch and edit the field'
-)
-SEES = (
-    'sees is not in the language: store the value in a field and branch on it; a wrapper can pause '
-    'before the branch, show any value and edit the field'
-)
 
 
 @dataclass(frozen=True)
@@ -1588,13 +1574,10 @@ class Resolver:
                 )
             return found
         if isinstance(node, n.Method):
-            if node.name == 'diff':
-                self.fail('not_in_v1', 'formula differentiation (.diff) is not in the first version', node)
             if node.name == 'start':
                 self.fail('start', '.start(...) starts an occurrence and gives no value', node)
             if node.name == 'draw':
                 return self.drawn(node, scope, unit)
-            self.fail('choose', CHOOSE, node)
         if isinstance(node, n.Call):
             return self.call(node, scope)
         if isinstance(node, n.Formula):
@@ -4314,8 +4297,6 @@ class Resolver:
                 return self.assertion(path, Scope(owner), node)
             if isinstance(node, n.Event):
                 return self.event(path, owner, node)
-            if isinstance(node, n.Sees):
-                self.fail('sees', SEES, node)
             if isinstance(node, n.Start):
                 return self.start(path, TOP, node)
             if isinstance(node, n.Solver):

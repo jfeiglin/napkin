@@ -110,8 +110,6 @@ class _Pass:
             if isinstance(found, np.ndarray):
                 found = found if chosen is None else found[chosen]
             return _checked(found)
-        if isinstance(node, expr.Foreign):
-            raise ExpressionError('Unsupported expression')
         if chosen is None:
             kept = self.kept.get(id(node))
             if kept is not None:

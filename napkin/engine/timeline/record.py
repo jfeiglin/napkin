@@ -371,7 +371,7 @@ def _maximum(a, b):
     return b if b > a else a
 
 
-def _fitted_one(sample, start, end, tolerance, name='a value'):
+def _fitted_one(sample, start, end, tolerance):
     """`fitted` of one value (a formula, or the gap of two operands of a min or a max) in floats: the
     same samples, the same sums in the same order and the same checks, without numpy's work on
     arrays of nine numbers, which costs more than the arithmetic. `sample(times)` gives the value at
@@ -400,7 +400,7 @@ def _fitted_one(sample, start, end, tolerance, name='a value'):
             ):
                 if cuts >= MOST:
                     raise SimulationError(
-                        f'the fit of {name} from {a:g} to {b:g} h needed more than {MOST} cuts',
+                        f'the fit of a value from {a:g} to {b:g} h needed more than {MOST} cuts',
                         kind='fit_limit',
                     )
                 middle = 0.5 * (a + b)
@@ -1909,15 +1909,15 @@ def absent(key, found):
     return None
 
 
-def named(program, key, plan=None):
+def named(program, key):
     """The declared unit and the scale of the value at a key (`declared`), once the key is checked as
-    a reader checks it (`Reader.checked`) against a plan of the program (`plan`, else a new one):
-    it names a value that a run of the program holds, or a property that the program leaves out,
-    whose read gives the reason (`absent`). Any other key is a KeyError that says why. A key of an
-    occurrence is checked against its event, since only a run makes its occurrences."""
+    a reader checks it (`Reader.checked`) against a new plan of the program: it names a value that a
+    run of the program holds, or a property that the program leaves out, whose read gives the reason
+    (`absent`). Any other key is a KeyError that says why. A key of an occurrence is checked against
+    its event, since only a run makes its occurrences."""
     found = declaration(program, key)
     if '#' not in key.owner or found.what == 'ledger':
-        _checked(Plan.of(program, Configuration(Request(0))) if plan is None else plan, key, found)
+        _checked(Plan.of(program, Configuration(Request(0))), key, found)
     return found.unit, found.scale
 
 
@@ -2220,7 +2220,7 @@ class Reader:
         sampler, value = self._sampler, self.plan.values[name]
         owner = self.plan.occurrence_of(name)
         start, end = (self.starts[owner] if owner is not None else 0.0), float(self.record.end)
-        cuts = {start, end, *(float(t) for t in self.record.manifest.check_times or () if start < t < end)}
+        cuts = {start, end, *(float(t) for t in self.record.manifest.check_times if start < t < end)}
         for other in needed(self.plan, [name], self.definitions):
             if other == name or other not in self.plan.values or self.evaluates(other):
                 continue

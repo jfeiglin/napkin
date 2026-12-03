@@ -16,14 +16,14 @@ import pytest
 from napkin import expressions
 from napkin.core import expr
 from napkin.core.derivatives import derivative
-from napkin.core.errors import ExpressionError
+from tests import texts
 from tests.units import library
 
 UNITS = expressions.UnitSystem(library()['units'])
 
 
 def value(node, env):
-    return expressions.evaluate(expr.read(expr.text(node)), env, UNITS)
+    return expressions.evaluate(texts.read(expr.text(node)), env, UNITS)
 
 
 def slope(node, env, by):
@@ -52,7 +52,7 @@ CLOSED = [
 
 @pytest.mark.parametrize(('text', 'exact'), CLOSED)
 def test_the_derivative_of_a_whole_expression_is_the_closed_form_of_calculus(text, exact):
-    node = derivative(expr.read(text), 'x')
+    node = derivative(texts.read(text), 'x')
     choose = random.Random(text)
     for _ in range(25):
         x, y = choose.uniform(0.2, 2.0), choose.uniform(0.3, 1.8)
@@ -92,7 +92,7 @@ def composed(choose, depth):
 def test_the_derivative_of_a_composed_expression_is_the_slope_of_its_value(seed):
     choose = random.Random(seed)
     text = composed(choose, 4)
-    node = expr.read(text)
+    node = texts.read(text)
     for by in ('x', 'y', 'z'):
         found = derivative(node, by)
         for _ in range(4):
@@ -126,38 +126,33 @@ def pieces_of(node, env):
 
 
 def test_a_name_that_the_expression_does_not_read_has_the_derivative_zero():
-    node = expr.read('x * exp(y) + 3')
+    node = texts.read('x * exp(y) + 3')
     assert derivative(node, 'w') is expr.const(0)
-    assert derivative(expr.read('4.5'), 'x') is expr.const(0)
-    assert derivative(expr.read('x'), 'x') is expr.const(1)
+    assert derivative(texts.read('4.5'), 'x') is expr.const(0)
+    assert derivative(texts.read('x'), 'x') is expr.const(1)
 
 
 def test_a_condition_is_flat_and_a_choice_has_the_derivative_of_its_branch():
-    assert derivative(expr.read('x > y and not (x == 2)'), 'x') is expr.const(0)
-    node = derivative(expr.read('x * x if x > y else 3 * x'), 'x')
+    assert derivative(texts.read('x > y and not (x == 2)'), 'x') is expr.const(0)
+    node = derivative(texts.read('x * x if x > y else 3 * x'), 'x')
     assert value(node, {'x': 2.0, 'y': 1.0}) == 4.0
     assert value(node, {'x': 0.5, 'y': 1.0}) == 3.0
     # The test is read, never differentiated: a test that reads the name gives no term of its own.
-    assert value(derivative(expr.read('y if x > 1 else 2 * y'), 'x'), {'x': 3.0, 'y': 1.0}) == 0
+    assert value(derivative(texts.read('y if x > 1 else 2 * y'), 'x'), {'x': 3.0, 'y': 1.0}) == 0
 
 
 def test_a_quantity_has_the_scale_of_its_unit_as_its_slope():
-    node = derivative(expr.read("q(3 * x, 'days')"), 'x')
+    node = derivative(texts.read("q(3 * x, 'days')"), 'x')
     assert value(node, {'x': 1.0}) == pytest.approx(3 * UNITS.parse_unit('days').scale)
 
 
 def test_the_sum_over_a_list_keeps_its_form():
-    node = derivative(expr.read('sum(x * y, y, x)'), 'x')
+    node = derivative(texts.read('sum(x * y, y, x)'), 'x')
     assert isinstance(node, expr.Call) and node.function == 'sum' and len(node.args) == 3
-    assert derivative(expr.read('sum(y, 2 * y)'), 'x') is expr.const(0)
+    assert derivative(texts.read('sum(y, 2 * y)'), 'x') is expr.const(0)
 
 
 def test_the_same_node_and_name_give_the_same_node_again():
-    node = expr.read('exp(x * y) / (1 + x)')
+    node = texts.read('exp(x * y) / (1 + x)')
     assert derivative(node, 'x') is derivative(node, 'x')
     assert derivative(node, 'x') is not derivative(node, 'y')
-
-
-def test_an_expression_outside_the_language_has_no_derivative():
-    with pytest.raises(ExpressionError):
-        derivative(expr.read('x[0] + 1'), 'x')

@@ -32,7 +32,7 @@ def compiled(text, units=UNITS):
 def reported(model, paths, times, configuration=None, **settings):
     configuration = configuration or model.configuration
     record = run(model.program, configuration)
-    return report(record, model.program, configuration, paths, times, model=model.declared, **settings)
+    return report(record, model.program, configuration, paths, times, table=model.table, **settings)
 
 
 TANK = """

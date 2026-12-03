@@ -1,7 +1,7 @@
 """Render the source-verification dossier of each scenario of the catalogue from the library.
 
 This is a pure renderer of each folder's owned sources, claims and verification records: one dossier in
-the results folder of each scenario (`results/source-verification.json`). No dossier covers the
+the results folder of each scenario (`results/source-dossier.json`). No dossier covers the
 catalogue as a whole.
 """
 

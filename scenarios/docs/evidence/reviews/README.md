@@ -17,6 +17,5 @@ The tools apply these rules:
 - The source trail (`tools/evidence/trail.py`) shows each assumption that a value reaches, with its
   review status.
 
-The files `results/assumption-review.json` are historical publications of the earlier publisher.
-The current publisher keeps them, but it does not write them. For the evidence of a package, read
-`results/source-dossier.json` ([the evidence tools](../README.md)).
+For the evidence of a package, read `results/source-dossier.json`
+([the evidence tools](../README.md)).

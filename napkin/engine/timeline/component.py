@@ -60,7 +60,7 @@ from ..continuous.fields import Field
 from ..continuous.integrate import flow_switches, starting_sides, switching_surfaces
 from ..continuous.kernels import Affine, MatrixExponential
 from ..continuous.segment import advance
-from ..continuous.system import Context, solver_step
+from ..continuous.system import Context
 from ..continuous.system import Run as State
 from ..continuous.transfers import (
     MovingAmounts,
@@ -102,7 +102,6 @@ class Network:
         self.monotone = np.array([kinds[name] == 'cumulative' for name in names], dtype=bool)
         self.flows = dict(flows)
         self.flow_ids = tuple(self.flows)
-        self.flow_index = {key: j for j, key in enumerate(self.flow_ids)}
         self.computed = dict(computed)
         self.evolving = set(evolving)
         self.flow_matrix = np.zeros((len(names), len(self.flows)))
@@ -134,13 +133,13 @@ class Network:
         # The names that each expression reads are found once.
         self._expanded, self._reads = {}, {}
 
-    def of(self, numerics, units, horizon, cap, solver_step, atol, slack, values):
-        """The system of one run: its numerical settings, its step cap and the longest step of its
-        solver, the absolute tolerance and the lower slack of each store, and the values of the
-        inputs that it reads, which its generated programs hold as literals."""
+    def of(self, numerics, units, cap, atol, slack, values):
+        """The system of one run: its numerical settings, its step cap, the absolute tolerance and
+        the lower slack of each store, and the values of the inputs that it reads, which its
+        generated programs hold as literals."""
         own = copy.copy(self)
-        own.cfg, own.units, own.horizon = numerics, units, horizon
-        own.max_step, own.solver_step = cap, solver_step
+        own.cfg, own.units = numerics, units
+        own.max_step = cap
         own.atol, own.ledger_slack = np.array(atol, dtype=float), np.array(slack, dtype=float)
         own.values = {name: values[name] for name in self.parameters}
         hidden = set(self.state_ids) | self.store_names | set(self.computed) | {'t'}
@@ -199,7 +198,7 @@ class Network:
             if kept is None:
                 path.add(name)
                 try:
-                    kept, hit = yield self._expand(self.computed[name]['expr'], path)
+                    kept, hit = yield self._expand(self.computed[name], path)
                 finally:
                     path.discard(name)
                 cyclic |= hit
@@ -234,8 +233,8 @@ class Held(Allocation):
         super().__init__(system)
         self.rigid = frozenset(rigid)
 
-    def bound_allocation(self, state, base, requested, bound_key):
-        found, faces = super().bound_allocation(state, base, requested, bound_key)
+    def bound_allocation(self, state, requested, bound_key):
+        found, faces = super().bound_allocation(state, requested, bound_key)
         if found is requested:
             return found, faces
         s = self.system
@@ -309,7 +308,6 @@ class Component:
         state.switches, state.clock = (), None
         refresh_bounds(s, state, field)
         state.right_faces.clear()
-        state.zero_faces.clear()
         starting_sides(s, state, field)
         if field.branches and any(mask.any() for mask in s.faces.flags(state.y)):
             refresh_bounds(s, state, field)  # decide release on the outgoing field
@@ -318,7 +316,7 @@ class Component:
         """{a switching surface: the flows whose rates read it, through formulas}."""
         s = self.system
         if 'deciding' not in s.analysis:
-            formulas = {name: found['expr'] for name, found in s.computed.items()}
+            formulas = dict(s.computed)
             moving = s.evolving | {'t'}
             s.analysis['deciding'] = flow_switches(
                 ((name, [flow.rate]) for name, flow in s.flows.items()),
@@ -397,7 +395,7 @@ class ComponentWay(MovingTransfers, Way):
                     raise SimulationError(str(problem), kind='evaluation') from None
             else:
                 node = plan.values[name].node
-            computed[name] = {'expr': node}
+            computed[name] = node
         leaves = set()
         for flow in flows.values():
             leaves |= plan.field_inputs(plan.expansion(flow.rate)).leaves
@@ -431,18 +429,15 @@ class ComponentWay(MovingTransfers, Way):
             a + (numerics.rtol * run.own_scale(name) if kinds[name] == 'cumulative' else 0.0)
             for a, name in zip(atol, stores)
         ]
-        system = network.of(
-            numerics, plan.units, plan.horizon, run.cap, solver_step(numerics), atol, slack, known
-        )
+        system = network.of(numerics, plan.units, run.cap, atol, slack, known)
         system.faces = StockFaces.of(run, stores, system.lower, system.upper)
         system.integration_atol = np.array([numerics.atol_factor * run.sizes[name] for name in stores])
         context = Context(
             stores,
             {name: known[name] for name in parameters},
-            [(name, computed[name]['expr']) for name in connected.formulas],
+            [(name, computed[name]) for name in connected.formulas],
             plan.units,
             system.bounds,
-            run.settings,
             missing,
         )
         if captured is None:

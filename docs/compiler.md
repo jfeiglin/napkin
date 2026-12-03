@@ -236,8 +236,8 @@ form of each line and resolves no name. It stops at the first line that it canno
   while the next factor is a bare name. So `48 h/2` stops before the `2`.
 - A name with a capital first letter is a template or a member of an enum. The name of a value
   starts with a small letter.
-- The parser refuses by name a word that the language no longer has, with the code `retired` and
-  the form to write now ([docs/language/changes.md](language/changes.md)).
+- The parser does not know the forms of the old language. Text in an old form gets the error of any
+  text that the language does not hold ([docs/language/changes.md](language/changes.md)).
 
 **The tree** (`model/language/nodes.py`) has one frozen dataclass for each kind of expression, type
 and line. The place in the file and the layout (comments, empty rows) take no part in equality. So
@@ -416,14 +416,13 @@ norec/model.scn:10: warning: service.rate: an input rests on no record: cite one
 ```
 
 The codes come from these steps. The lists name the common codes. The module of each step has the
-full list. A word or a form that the language no longer has gives `retired` or a code of its own,
-with the form to write now. [docs/language/changes.md](language/changes.md) lists each one.
+full list.
 
 | Step | Module | Codes |
 | --- | --- | --- |
 | Files | `model/language/modules.py` | `use`, `module`, `scenario` |
 | Lex | `model/language/lex.py` | `tab`, `indent`, `bracket`, `text`, `number` |
-| Parse | `model/language/parse.py` | `syntax`, `reserved`, `retired`, `layout`, `route_end` |
+| Parse | `model/language/parse.py` | `syntax`, `reserved`, `layout`, `route_end` |
 | Tables | `model/language/tables.py` | `table` |
 | Declare | `model/semantic.py` | `unknown_name`, `type`, `unit`, `range`, `cycle`, `link`, `property`, `flow_end`, `move_end`, `fixed_write`, `readonly_write`, `result_write`, `formula_draws`, `local_order`, `lifetime`, `draw`, `distribution`, `arguments`, `status` |
 | Check | `program/check.py` | See [The builder](#the-builder-the-second-authoring-path) |
@@ -506,9 +505,9 @@ run uses them to change its work.
 - `program/reach.py`, `reach(program, configuration)`, finds which events can start and which values
   each named state can take. It is conservative: "cannot start" is proved, "can start" says only that
   nothing rules it out. `napkin draw --run` uses it to leave out the events that cannot start.
-- `program/proofs.py`, `never_falls(program, configuration, key)`, proves that a value never falls
-  over a run. A lag of a report needs this proof. `reads(program, configuration, key)` gives the parts
-  that a value can read, for the evidence trail of a report.
+- `program/proofs.py`, `Proofs(program, configuration).never_falls(key)`, proves that a value never
+  falls over a run. A lag of a report needs this proof. `Proofs(program, configuration).reads(key)`
+  gives the parts that a value can read, for the evidence trail of a report.
 
 For the named run `standard` of `examples/incident_response_tempo`, `reach` gives these conclusions
 for two of its events:

@@ -154,7 +154,7 @@ class Stocks:
             return value.node
         return None
 
-    def _bounds(self, store, read, *, historical=False):
+    def _bounds(self, store, read):
         run = self.run
         value = run.plan.values[store]
         snapshot = run.bounds.get(store, (-math.inf, math.inf))
@@ -162,8 +162,6 @@ class Stocks:
         for source, rounded in zip((value.lower, value.upper), snapshot, strict=True):
             if source is None or not math.isfinite(rounded):
                 limits.append(rounded)
-            elif historical and nodes.names(source):
-                limits.append(rational(rounded))
             else:
                 limits.append(rational(self.amount(source, run.plan.units, read, self._opening_operand)))
         if limits[0] > limits[1]:
@@ -199,28 +197,6 @@ class Stocks:
         self.balances[store] = balance, 0, run.now
         # Numerical trajectories and ordinary reads start from the once-rounded opening.
         run.env[store] = float(balance)
-
-    def restore_missing(self):
-        """Older checkpoints posted some stocks lazily. Preserve each saved cursor and its prefix."""
-        run = self.run
-        for store in sorted(run.plan.stocks):
-            if store not in run.env:
-                continue
-            if store not in self.ranges:
-                limits = self._bounds(store, run.value_of, historical=True)
-                if limits != self.bounds(store):
-                    self.ranges[store] = limits
-            if store in self.balances:
-                continue
-            opening = run.env[store]
-            node = run.plan.values[store].node
-            # Recover a known written opening when the old checkpoint still contains it.
-            # Other snapshots carry their saved value, including changes made before this version.
-            if node is not None and not nodes.names(node) and not run.changes.get(store):
-                exact = run.plan.units.comparisons.literal_value(node)
-                if isinstance(exact, Fraction) and float(exact) == opening:
-                    opening = exact
-            self.balances[store] = rational(opening), 0, run.changed_start(store)
 
     def incident(self, store, side):
         """The concrete legs of the incoming installation until its last stock is released."""

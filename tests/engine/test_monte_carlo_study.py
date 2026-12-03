@@ -12,13 +12,11 @@ from __future__ import annotations
 
 import math
 import textwrap
-import threading
 from dataclasses import replace
 
 import pytest
 
 from napkin.engine.sampling import SamplingSettings, sample_seed
-from napkin.engine.study import Cancelled
 from napkin.engine.timeline import read, run
 from napkin.engine.uncertainty import monte_carlo
 from napkin.model.compile import compile_text
@@ -66,7 +64,7 @@ def study(model, paths=('tank.water',), times=(4,), samples=24, seed=7, **option
         paths,
         times,
         SamplingSettings(samples, seed),
-        model=model.declared,
+        table=model.table,
         **options,
     )
 
@@ -240,22 +238,6 @@ def test_samples_in_two_processes_agree_with_one_process_and_the_same_study_is_t
         here.spread('tank.water', 4).summary.mean.value, rel=1e-9
     )
     assert study(model, samples=16, times=(1, 4)) == here
-
-
-@pytest.mark.parametrize('jobs', [1, 2])
-def test_a_caller_can_stop_a_study_between_samples(jobs):
-    cancel, seen = threading.Event(), []
-
-    def progress(done, total):
-        seen.append((done, total))
-        if done >= 3:
-            cancel.set()
-
-    with pytest.raises(Cancelled):
-        study(compiled(), samples=200, jobs=jobs, progress=progress, cancel=cancel)
-    assert seen and seen[-1][1] == 200 and seen[-1][0] < 200
-    if jobs == 1:
-        assert seen == [(1, 200), (2, 200), (3, 200)]
 
 
 def test_a_value_that_a_run_cannot_give_has_no_summary_and_says_why():

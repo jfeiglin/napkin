@@ -8,7 +8,7 @@ import time
 from napkin import store
 
 from ..catalogue import ROOT
-from . import HISTORICAL, Context, build, builders, drift, prune, sample_spreads, selected, write
+from . import Context, build, builders, drift, prune, sample_spreads, selected, write
 
 # Diff lines shown for each committed summary that differs from a fresh render.
 SHOWN = 12
@@ -45,7 +45,7 @@ def main(argv=None):
     parser.add_argument(
         '--only',
         action='append',
-        choices=sorted((*builders(), *HISTORICAL)),
+        choices=sorted(builders()),
         help='Select a publication format',
     )
     selection = parser.add_mutually_exclusive_group()

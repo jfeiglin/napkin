@@ -454,8 +454,6 @@ def line_rows(node, depth):
         return _rows(
             node, depth, f'assert {expression(node.test)}{_cites(node.cites)}', _described(node, depth)
         )
-    if isinstance(node, n.Sees):
-        return _rows(node, depth, f'sees {expression(node.path, ATOM)}')
     if isinstance(node, n.Change):
         under = [] if node.text is None else text_rows(inner, node.text, depth + 1)
         if node.title is not None:

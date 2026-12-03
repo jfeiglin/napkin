@@ -631,7 +631,6 @@ def _instance_fields(instance):
                 # and does not find them again (`_settle`).
                 ('bounded', instance.bounded),
                 ('bounds', tuple(sorted(state.active_bounds))),
-                ('zero_faces', tuple(sorted(state.zero_faces))),
                 ('right_faces', tuple(sorted(state.right_faces))),
                 ('switches', tuple(state.switches)),
                 ('clock', state.clock),
@@ -775,7 +774,6 @@ def restore(run, data):
         held = ([run.occurrences.live[name] for name in held[0]], held[1])
     moment.held = held
     _restore_ways(run, dict(parts['ways']))
-    run.stock_state.restore_missing()
 
 
 def _run(run, found):
@@ -827,7 +825,7 @@ def _occurrences(run, found, made):
     occurrences.live = {}
     for name, number, started, step, due, version, waiting, active, met in found['live']:
         occurrences.live[name] = Live(
-            made[name], number, started, step, due, version, waiting, active, set(met) & run.plan.stocks
+            made[name], number, started, step, due, version, waiting, active, set(met)
         )
     occurrences.schedule = [tuple(entry) for entry in found['schedule']]
     heapq.heapify(occurrences.schedule)
@@ -896,24 +894,24 @@ def _restore_ways(run, found):
 def _made(run, kind, keys, data, *, observe):
     instance = _made_fields(run, kind, keys, data)
     instance.prepare_clock_rates(observe=observe)
-    instance.donor = data.get('donor')
-    if data.get('arrival_rates') is not None:
+    instance.donor = data['donor']
+    if data['arrival_rates'] is not None:
         t, rates = data['arrival_rates']
         instance.arrival_rates = t, dict(rates)
-    if data.get('resting'):
+    if data['resting']:
         rests = instance.resting = RestingAmounts()
         rests.rows = dict(data['resting'])
         for store, (_, _, row) in rests.rows.items():
             for name, _ in row:
                 rests.incident.setdefault(name, set()).add(store)
-    if data.get('resting_rates') is not None:
+    if data['resting_rates'] is not None:
         sides, offsets = data['resting_rates']
         instance.resting_rates = RestingRates()
         instance.resting_rates.sides = {instance.place[n]: side for n, side in sides if n in instance.place}
         instance.resting_rates.offsets = {n: value for n, value in offsets if n in instance.leg_rows}
-    if data.get('adjustments'):
+    if data['adjustments']:
         instance.adjustments = dict(data['adjustments'])
-    if data.get('certified'):
+    if data['certified']:
         instance.certified = dict(data['certified'])
     if 'closed_amounts' in data:
         rows = instance.row if kind == 'family' else instance.leg_rows
@@ -931,7 +929,7 @@ def _made(run, kind, keys, data, *, observe):
             leg = amounts.clocks[row] = ClockLeg(tuple(polynomial), start, *ends)
             leg.mode, leg.start, leg.closed, leg.origin = mode, start, closed, origin
         amounts.all_clock = bool(amounts.clocks) and len(amounts.clocks) == len(instance.leg_rows)
-        amounts.start = data.get('amount_origin', amounts.start)
+        amounts.start = data['amount_origin']
         amounts.through, total, remainder = data['accepted_amounts']
         if amounts.single is not None:
             amounts.total, amounts.remainder = total, remainder
@@ -1013,7 +1011,6 @@ def _made_fields(run, kind, keys, data):
         instance.bounded = data['bounded']
         for held, found in (
             (state.active_bounds, data['bounds']),
-            (state.zero_faces, data['zero_faces']),
             (state.right_faces, data['right_faces']),
         ):
             held.clear()

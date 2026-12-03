@@ -26,7 +26,6 @@ when the module is read.
 
 from __future__ import annotations
 
-import ast
 import copy
 import itertools
 import math
@@ -97,14 +96,9 @@ class _Kept:
 
 
 def _single(condition):
-    """(left, operation, right) of a comparison of two values, else None. The operation is None for a
-    comparison that the language does not have: it narrows nothing."""
+    """(left, operation, right) of a comparison of two values, else None."""
     if isinstance(condition, expr.Compare) and len(condition.ops) == 1:
         return condition.operands[0], condition.ops[0], condition.operands[1]
-    if isinstance(condition, expr.Foreign):
-        tree = condition.tree
-        if isinstance(tree, ast.Compare) and len(tree.ops) == 1:
-            return expr.of_tree(tree.left), None, expr.of_tree(tree.comparators[0])
     return None
 
 
@@ -445,8 +439,6 @@ class _Prover:
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 return (float(value), float(value))
             return WHOLE
-        if isinstance(node, expr.Foreign):
-            return _foreign(self, node, context, seen)
         handler = TABLE.get(ops.operation_of(node))
         if handler is None:
             return _unknown_call(self, node.args, context, seen)
@@ -682,28 +674,6 @@ def _unknown_call(prover, args, context, seen):
     return WHOLE
 
 
-def _foreign(prover, node, context, seen):
-    """A part that is outside the language: the parts inside it are read, and its value can be any
-    number. A model with such a part is rejected before any proof, by the rules for units."""
-    tree = node.tree
-    if isinstance(tree, ast.Compare):
-        for item in (tree.left, *tree.comparators):
-            prover.bounded(expr.of_tree(item), context, seen)
-        return (0, 1)
-    if isinstance(tree, ast.UnaryOp):
-        return prover.bounded(expr.of_tree(tree.operand), context, seen)
-    if isinstance(tree, ast.BinOp):
-        prover.bounded(expr.of_tree(tree.left), context, seen)
-        prover.bounded(expr.of_tree(tree.right), context, seen)
-        return WHOLE
-    if isinstance(tree, ast.Call):
-        name, args = tree.func.id, [expr.of_tree(arg) for arg in tree.args]
-        if name in expr.FUNCTIONS:  # a function of the language with keywords, which are not read
-            return TABLE[name](prover, expr.call(name, args), context, seen)
-        return _unknown_call(prover, args, context, seen)
-    return WHOLE
-
-
 TABLE = ops.handlers(
     'the interval of an expression',
     {
@@ -772,10 +742,7 @@ class _Prove:
         if isinstance(node, (bool, int, float)):
             node = expr.written(node)
         elif not isinstance(node, expr.Node):
-            raise TypeError(
-                f'an expression to prove is a node or a number, not {type(node).__name__}: read a '
-                'text with napkin.core.expr.read'
-            )
+            raise TypeError(f'an expression to prove is a node or a number, not {type(node).__name__}')
         return self.made.asked_of(node)
 
     def over(self, ranges):

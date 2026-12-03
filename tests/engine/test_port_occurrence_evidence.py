@@ -47,7 +47,7 @@ record fast: source "Second shift meter."
     # Query away from the handoff, return to the same instant and change path order. A later
     # finish does not change the first shift's frozen reading or the fields credited at hour one.
     for at, expected in [(2, (0, 1, 2)), (1, (2, 1, 2)), (1.5, (2, 1, 2)), (1, (2, 1, 2))]:
-        for asked, evidence in [(paths, {'model': model.declared}), (paths[::-1], {'table': artifact.table})]:
+        for asked, evidence in [(paths, {'table': model.table}), (paths[::-1], {'table': artifact.table})]:
             rows = report(physical, artifact.program, config, asked, [at], **evidence).values
             for row in rows:
                 value = expected[paths.index(row.path)]

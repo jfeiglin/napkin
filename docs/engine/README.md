@@ -380,10 +380,11 @@ Its text form starts with the line `napkin checkpoint 2`. To edit a run and resu
 import napkin
 from napkin.engine.timeline import resume, run
 from napkin.program.checkpoint import Breakpoint, dumps, loads
+from napkin.program.record import Key
 
 model = napkin.load_scenario('examples/reservoir')
 stopped = run(model.program, model.configuration, [Breakpoint('operator.decide.step[0]')])
-edited = stopped.edit('reservoir.gate', 'OPEN', key=True)
+edited = stopped.edit(Key('reservoir', ('gate',)), 'OPEN')
 record = resume(model.program, loads(dumps(edited)))
 ```
 
@@ -449,12 +450,10 @@ A study runs one program under several configurations (`napkin/engine/study.py`)
 `napkin/engine/estimators.py` holds the estimators:
 
 - the mean, with Student's interval;
-- an interval of a quantile from two order statistics;
-- a stopping rule that keeps its confidence over several looks;
-- the expectation over every path of the outcomes of chance events.
+- an interval of a quantile from two order statistics.
 
-The [Python API](../python-api.md) and the [command line](../cli.md) (`napkin sample`) tell how to
-use them.
+`napkin/engine/expectations.py` applies them to the samples of each value. The
+[command line](../cli.md) (`napkin sample`) prints what they give.
 
 ## Tolerances and reproducibility
 

@@ -6,8 +6,7 @@ Both are Python code that this module writes from the nodes of `expr`, with one 
   comparison and an `and` / `or` give a yes/no, which is not checked.
 - A choice computes only the branch that its test takes, and `and` / `or` stop at the term that
   decides. A name with no value fails when the code reaches it, and not before.
-- `+x` is `x`. A call with a wrong number of arguments, and a part that is outside the language, fail
-  when the code reaches them.
+- `+x` is `x`. A call with a wrong number of arguments fails when the code reaches it.
 
 `function(node)` is the code of one node: it reads each name from an environment. `program` is the code
 of many expressions in turn. It can know some values before it runs: a part that reads only known
@@ -22,7 +21,6 @@ handler here is an error at import, and not a wrong value in a run.
 
 from __future__ import annotations
 
-import ast
 import math
 import operator
 from collections import OrderedDict
@@ -293,8 +291,6 @@ class _Writer:
             if self.fold and passes(node.value):
                 return _literal(node.value)
             return self.checked(repr(node.value)), UNKNOWN
-        if isinstance(node, expr.Foreign):
-            return _foreign(self, node)
         if isinstance(node, expr.Call):
             handler = TABLE.get(node.function)
             if handler is None:
@@ -540,33 +536,6 @@ def _terms(op):
 def _converted(writer, values):
     # A quantity is converted when the program is made only if the program has the registry.
     return UNKNOWN if writer.units is None else _known(writer.units.normalize, *values)
-
-
-def _foreign(writer, node):
-    """A part that is outside the language. It fails when the code reaches it; the parts inside it that
-    come first are computed first, so a failure of theirs comes first."""
-    tree = node.tree
-    if isinstance(tree, ast.UnaryOp):  # an operator on one value that the language does not have reads as `+`
-        return TABLE['pos'](writer, expr.unary('pos', expr.of_tree(tree.operand)))
-    if isinstance(tree, ast.Compare):
-        # A comparison that the language does not have is an error when the code is written.
-        operands = [expr.of_tree(item) for item in (tree.left, *tree.comparators)]
-        unsupported = [type(op) for op in tree.ops if type(op) not in expr.COMPARE]
-        if writer.fold:
-            for operand in operands:
-                writer.code(operand)
-            raise KeyError(unsupported[0])
-        writer.code(operands[0])
-        for op, operand in zip(tree.ops, operands[1:]):
-            if type(op) not in expr.COMPARE:
-                raise KeyError(type(op))
-            writer.code(operand)
-    if isinstance(tree, ast.BinOp):
-        left, right = writer.code(expr.of_tree(tree.left))[0], writer.code(expr.of_tree(tree.right))[0]
-        return f"({left}, {right}, _raise('Unsupported operator'))[2]", UNKNOWN
-    if isinstance(tree, ast.Call):
-        return "_raise('Unsupported function or keyword arguments')", UNKNOWN
-    return "_raise('Unsupported expression')", UNKNOWN
 
 
 TABLE = ops.handlers(

@@ -30,7 +30,6 @@ from ..catalogue import ROOT
 
 # These builders describe the complete catalogue or library, not a selection of scenarios.
 AGGREGATE = ('manifest',)
-HISTORICAL = ('assumptions', 'html', 'methods', 'runs')
 # A committed location in the results folder of each owner of the catalogue: `{results}/brief.md` is
 # `scenarios/water_wipe/results/brief.md` for the scenario water_wipe (`catalogue.result`).
 RESULTS = '{results}'
@@ -249,11 +248,6 @@ def selected(only=None, scenario_ids=None):
     """The builders to run: ``only`` names them; otherwise every builder. A selection of scenarios
     runs no aggregate builder."""
     for name in only or ():
-        if name in HISTORICAL:
-            raise ValueError(
-                f'{name} is a historical publication format at revision 8488047. '
-                'Current formats are briefs, readings, dossier and manifest.'
-            )
         if name not in builders():
             raise ValueError(f'Unknown publication format {name!r}')
     selection = _selection(scenario_ids)

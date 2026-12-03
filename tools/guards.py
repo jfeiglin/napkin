@@ -69,7 +69,6 @@ EVIDENCE = [
 SOLVERS = [
     'tests/engine/test_solvers.py',
     'tests/engine/test_random_solvers.py',
-    'tests/engine/test_solver_adapters.py',
     'tests/engine/test_solver_guard.py',
     'tests/reference/test_solvers.py',
     'tests/language/test_solvers.py',
@@ -174,7 +173,6 @@ GUARDS = {
         'tests/engine/test_radau.py',
         'tests/engine/test_ledger_roundoff.py',
     ],
-    'napkin/core/faces.py': ['tests/engine/test_declared_stock_faces.py'],
     'napkin/core/units.py': [
         'tests/test_catalogue_units.py',
         'tests/engine/test_program_units.py',
@@ -197,8 +195,6 @@ GUARDS = {
     'napkin/model/load.py': ['tests/evidence/test_evidence_tools.py'],
     'napkin/model/solvers.py': SOLVERS,
     'napkin/model/support.py': EVIDENCE,
-    'napkin/model/types.py': ['tests/draw/test_typeset.py'],
-    'napkin/model/uncertain.py': ['tests/engine/test_distributions.py', 'tests/engine/test_random_draws.py'],
     'napkin/model/views.py': [
         'tests/test_api.py',
         'tests/draw/test_model_map.py',
@@ -319,7 +315,12 @@ GUARDS = {
         'tests/engine/test_study_recording_request.py',
         'scenarios/water_controls_wipe/tests/test_dc_spread.py',
     ],
-    'napkin/engine/solvers.py': SOLVERS,
+    'napkin/engine/solvers.py': [
+        'tests/engine/test_radau_helpers.py',
+        'tests/engine/test_radau.py',
+        'tests/engine/test_rate_guard.py',
+        'tests/engine/test_solver_guard.py',
+    ],
     'napkin/engine/study.py': [
         'tests/test_spread.py',
         'tests/publish/test_identity.py',
@@ -713,7 +714,6 @@ GUARDS = {
         'tests/test_selection.py',
     ],
     'tools/check.py': ['tests/test_check.py'],
-    'tools/compare.py': ['tests/test_compare.py'],
     'tools/evidence/*.py': ['tests/evidence/'],
     'tools/guards.py': ['tests/tools/test_guards.py', 'tests/test_check.py'],
     'tools/new.py': ['tests/test_tools_new.py', 'tests/test_tools_new_catalogue.py'],

@@ -58,7 +58,7 @@ tunings_done   tunings   0     2923.54
 | `napkin/distributions.py`, `napkin/schema/`, `napkin/std/units.json` | The families of distributions, the schemas, and the units of the prelude |
 | `examples/` | Three small packages that a reader runs as written: `piano_tuners`, `reservoir` and `incident_response_tempo` |
 | `scenarios/` | The catalogue: one folder for each package, and the folders `docs/`, `library/` and `tests/` of the catalogue. The publisher writes its index, `scenarios/README.md` |
-| `tools/` | The tools of the maintainers: the check (`check.py`), the publisher (`publish/`), the comparison of two runs (`compare.py`), the start of a package (`new.py`), the locator of the catalogue (`catalogue.py`), the evidence tools (`evidence/`) and the benchmarks (`bench/`) |
+| `tools/` | The tools of the maintainers: the check (`check.py`), the publisher (`publish/`), the comparison of two builds (`verify.py`), the start of a package (`new.py`), the locator of the catalogue (`catalogue.py`), the evidence tools (`evidence/`) and the benchmarks (`bench/`) |
 | `tests/` | The tests by part: `language/`, `model/`, `core/`, `program/`, `engine/`, `reference/`, `acceptance/`, `audit/`, `commands/`, `draw/`, `dynamics/`, `evidence/`, `publish/` and `release/`, and the tests of the tools |
 | `docs/` | The documentation of the engine and the language ([docs/README.md](docs/README.md)) |
 
@@ -398,13 +398,16 @@ assertions of one variant go in its own folder. The locator of the catalogue (`t
 gives the scenarios that read each folder. After a move, compare the collected test IDs with those
 before the move.
 
-### Compare two runs
+### Compare two builds
 
-`python -B -m tools.compare BASE OTHER` compares two runs by their names, their values and their
-traces. A side is a model, a capture that `--write FILE` keeps, or the old published results of a
-scenario. Two numbers agree within `--absolute` (1e-9) plus `--relative` (1e-6) times the larger
-magnitude. Agreement shows that a change kept the results. It does not show that either side is
-correct: the independent tests show that.
+`python -B -m tools.verify` compares the runs of two builds of napkin. `capture OUT --set SET` keeps
+a capture of each case of a set in the folder OUT: `quick` (the examples, the fixtures, and each
+model of the catalogue to 24 h) or `all` (each model of the catalogue and each of its runs to its
+horizon). `baseline COMMIT OUT --set SET` keeps the capture of a clean worktree of a commit.
+`check BASE --set SET` captures this checkout and lists each case that changed, with its first
+difference. Two values agree within the tolerances of the run; `--exact` wants the same bytes.
+Agreement shows that a change kept the results. It does not show that either side is correct: the
+independent tests show that.
 
 ## Speed
 
