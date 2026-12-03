@@ -118,6 +118,11 @@ class Numerics:
     def __post_init__(self):
         _positive(self)
 
+    @property
+    def comparison_factor(self):
+        """The factor of the comparison band (docs/language/numerics.md): the larger of rtol and atol_factor."""
+        return max(self.rtol, self.atol_factor)
+
 
 @dataclass(frozen=True)
 class Request:

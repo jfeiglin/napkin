@@ -601,7 +601,7 @@ class Plan:
         )
         self.comparison_scales = {}
         self.frozen_scales = {}
-        self.units.comparisons.factor = max(self.numerics.rtol, self.numerics.atol_factor)
+        self.units.comparisons.factor = self.numerics.comparison_factor
         self.units.comparisons.named = lambda name: self.comparison_quantity(name, self.comparison_scales)
         self.units.comparisons.concrete_definitions = True
         self.pools = pools_of(program)

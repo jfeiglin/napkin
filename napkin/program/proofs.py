@@ -329,9 +329,7 @@ class Proofs:
             {unit.name: {'dimensions': dict(unit.dimension), 'scale': unit.scale} for unit in program.units}
         )
         if configuration is not None:
-            self.units.comparisons.factor = max(
-                configuration.numerics.rtol, configuration.numerics.atol_factor
-            )
+            self.units.comparisons.factor = configuration.numerics.comparison_factor
         # The changes from outside of the run (see the module): every proof follows from them.
         self.changes = tuple(changes)
         self.declared = reach(program, configuration).events  # what the configuration alone reaches
