@@ -132,7 +132,7 @@ process and in two, with one thread.
 [Change 18](../design/decisions.md#change-18) takes the speedups that give the same answers up to the
 tolerances of the steps. All three keep the rules of the selection order, and none adds a tolerance.
 
-1. **A stock held at both bounds is one equality** (`napkin/engine/timeline/declared.py`,
+1. **A stock held at both bounds is one equality** (`napkin/engine/timeline/former.py`,
    `Former.problem`). The engine wrote such a stock, for example one held at 0 Wh, as two rows of
    opposite sign. The step of the objective makes one of them an equality, and the other keeps a
    slack in the distance step. At 30,000 places, this gave a Newton system of 316,000 unknowns

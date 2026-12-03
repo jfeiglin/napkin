@@ -504,6 +504,23 @@ GUARDS = {
         'tests/engine/test_contact_transfers.py',
         'tests/engine/test_chance.py',
     ],
+    # The problem of a declared solver, which every run of declared.py forms.
+    'napkin/engine/timeline/former.py': [
+        *SOLVERS,
+        'tests/engine/solve/test_ranks.py',
+        'tests/engine/test_moving_solver_bounds.py',
+        'tests/engine/test_frozen_numerical_prefix.py',
+        'tests/engine/test_rate_guard.py',
+        'tests/engine/test_published_answers.py',
+        'tests/engine/test_held_branches.py',
+        'tests/engine/test_stock_departure_rule.py',
+        'tests/engine/test_declared_stock_faces.py',
+        'tests/engine/test_allocated_leg_amounts.py',
+        'tests/engine/test_moving_method_cutoffs.py',
+        'tests/engine/test_valve_allocation.py',
+        'tests/engine/test_contact_transfers.py',
+        'tests/engine/test_claim_order.py',
+    ],
     'napkin/engine/timeline/lines.py': [
         'tests/engine/test_local_sharing.py',
         'tests/engine/test_frozen_numerical_prefix.py',

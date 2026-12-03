@@ -5,7 +5,7 @@ The oracle reads a constraint as every evaluation reads an expression (`Ev._with
 `network.assemble`): the value and the ends once, ends that the instant knows checked first, so
 that a reversed interval stops the run by the one name of the failure (`REVERSED`, the words of
 `napkin.core.ops`), and ends in order are the chain's two relations. The engine has the same rule
-(`timeline/declared.Former._membership`): the two agree on the plant of
+(`timeline/former.Former._membership`): the two agree on the plant of
 `tests/engine/test_solver_memberships.py`, with the ends in order and equal, reversed by a stage,
 and reversed by an edit at a stop. By hand: the provider maximizes the clinic's rate within
 [lo, hi]: 3 L/h in [1, 3], so the tank of 100 L holds 97 L at 1 h; 2 L/h in [2, 2]; [4, 2] at 1 h

@@ -9,7 +9,8 @@ The code:
 
 | File | What it does |
 | --- | --- |
-| `napkin/engine/timeline/declared.py` | Forms the problem of the set at an instant (`Former.problem`), runs the set between moments (`DeclaredWay`, `MovingDeclared`) and publishes the answer. |
+| `napkin/engine/timeline/former.py` | Forms the problem of the set at an instant (`Former.problem`). |
+| `napkin/engine/timeline/declared.py` | Runs the set between moments (`DeclaredWay`, `MovingDeclared`) and publishes the answer. |
 | `napkin/engine/solve/problem.py` | The problem: unknowns, affine rows, ranked objectives and claims, in the author's units. |
 | `napkin/engine/solve/solver.py` | The selection order on one kept HiGHS instance, and the end checks of the answer. |
 | `napkin/engine/solve/scaled.py` | The working units of the problem. |
@@ -80,7 +81,8 @@ feed leaves the other flows to local sharing.
 
 ## The problem
 
-`Former.problem` forms the problem of the set at an instant from the program:
+`Former.problem` (`napkin/engine/timeline/former.py`) forms the problem of the set at an instant from
+the program:
 
 - **Unknowns.** Each flow of the set. For a directed flow, the unknown is its rate within 0 and its
   capacity. For a route, it is its signed rate within its capacity. For a flow with legs, it is its
@@ -111,7 +113,7 @@ These forms stop the run with a diagnostic that names the solver and the form:
 - a request or a capacity of the set that reads an unknown.
 
 The run accepts a relation under a condition that reads no unknown: it uses the branch that the
-condition selects (`Former._value`, `napkin/engine/timeline/declared.py`). The compiler refuses each
+condition selects (`Former._value`, `napkin/engine/timeline/former.py`). The compiler refuses each
 relation under a condition in a model text, with the code `solver_form`
 ([flows and solvers](../language/flows-and-solvers.md#the-language-of-a-solver)). So only a program
 that the builder makes reaches this rule of the run.
