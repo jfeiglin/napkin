@@ -306,6 +306,7 @@ GUARDS = {
         'tests/engine/test_historical_occurrence_reports.py',
         'tests/engine/test_argument_citations.py',
         'tests/engine/test_near_tie_kinds.py',
+        'tests/audit/test_report_cost.py',
     ],
     'napkin/engine/sampling.py': [
         'tests/test_spread.py',
