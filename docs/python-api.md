@@ -352,8 +352,9 @@ The function reads the values of `paths` at `times` in a central run and in each
 
 1. The central run is the configuration in `median` mode. It gives each value's unit, label and
    central value. If you ran it already, give its record in `central`: the study then does not run
-   it again. That record can hold more values than `paths`. A central run that stops refuses the
-   study before any sample runs.
+   it again. That record can hold more values than `paths`. If that record stops before its horizon,
+   the study runs the central run itself, because a record of more values can stop at its budget of
+   pieces. A central run that stops refuses the study before any sample runs.
 2. Each sample is the configuration in `sampled` mode, with its own seed.
    `napkin.engine.sampling.SamplingSettings(samples=200, seed=0)` gives the number of samples and
    the seed of the study.

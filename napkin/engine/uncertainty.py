@@ -9,8 +9,10 @@
    A caller that ran it already gives its record (`central`), of any request that holds the paths
    (`napkin sample` runs every value to list them), and the study reads that record and does not run
    it again: a request selects what a record keeps of a run, not what the run does
-   (`timeline/record.py`, "What a record holds"). A central run that stops before its horizon, at a
-   failure or a pause, refuses the study before any sample runs.
+   (`timeline/record.py`, "What a record holds"). Only the budget of pieces depends on the request: a
+   record of more values can stop at its budget where the study's record does not, so the study runs
+   its own central run when the caller's record stops. A central run that stops before its horizon,
+   at a failure or a pause, refuses the study before any sample runs.
 2. **The samples** are the configuration in `sampled` mode, each with its own seed
    (`sampling.sampled`), recording only the values that the study reads. Each runs through the run
    store, in this process or in `jobs` processes (`study.run_all`), and gives its values in their
@@ -133,10 +135,10 @@ def monte_carlo(
 ):
     """The Monte Carlo study of a run (see the module): `paths` and `times` are the caller's, `table`
     the side table of the compiler or of an artifact (`report.report`), `jobs` that of
-    `study.run_all`, and `central` the record of the central run when the caller ran it (None: the
-    study runs it). A path that the program does not have is a KeyError, and a time outside
-    [0, horizon] or a number of jobs that is no whole number from 1 a ValueError, before any run
-    starts."""
+    `study.run_all`, and `central` the record of the central run when the caller ran it (None, or a
+    record that stops: the study runs it). A path that the program does not have is a KeyError, and a
+    time outside [0, horizon] or a number of jobs that is no whole number from 1 a ValueError, before
+    any run starts."""
     settings = settings or SamplingSettings()
     paths, times = tuple(paths), tuple(float(t) for t in times)
     horizon = float(configuration.request.horizon)
@@ -151,7 +153,7 @@ def monte_carlo(
     request = replace(configuration.request, everything=False, keys=keys)
     configuration = replace(configuration, request=request)
     central_run = replace(configuration, mode=MEDIAN, seed=None)
-    if central is None:
+    if central is None or stopped(central) is not None:
         central = run_all(program, [central_run], jobs=jobs)[0]
     central = report(central, program, central_run, paths, times, table=table, trails=False)
     study = MonteCarlo(settings, paths, times, central)
