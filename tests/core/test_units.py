@@ -260,6 +260,19 @@ def test_the_scales_of_the_catalogue_are_their_ratios_and_their_decimals():
         assert units.scale_of(filed) == scale, filed
 
 
+def test_a_composed_unit_joins_declared_units_with_star_and_slash_from_the_left():
+    """A unit that no entry declares joins declared ones with `*` and `/` from the left, as the language
+    writes it (D12). An entry wins as its first names (`USD2025/h`). A hyphen and a power join none."""
+    assert REGISTRY.factors('episodes/days/h') == [('episodes', 1), ('days', -1), ('h', -1)]
+    assert REGISTRY.factors('episodes/h*days') == [('episodes', 1), ('h', -1), ('days', 1)]
+    assert REGISTRY.factors('USD2025/h/people') == [('USD2025/h', 1), ('people', -1)]
+    assert UNIT('episodes/h*days').dimensions == (('episodes', 1),)
+    assert REGISTRY.exact_scale('episodes/h*days') == 24
+    for name in ('people-h', 'h^2', 'people*', 'people//h'):
+        with pytest.raises(ExpressionError, match='Unregistered unit'):
+            UNIT(name)
+
+
 def test_a_registry_pickles_in_a_process_that_loads_no_compiler():
     """The table of a registry pickles by the rule that its own module registers: a fresh process
     that loads only `napkin.core.units` pickles a registry and reads it back."""

@@ -189,21 +189,13 @@ def _frozen_mapping(items):
 copyreg.pickle(MappingProxyType, lambda mapping: (_frozen_mapping, (dict(mapping),)))
 
 
-# A factor of a composed unit with its power, `m^2` or `s^-1`; and the `-` that joins two factors of a
-# product, which is never the sign of a power.
-_POWER = re.compile(r'(.+)\^(-?[0-9]+)')
-_PRODUCT = re.compile(r'(?<!\^)-')
-# A part of a composed unit, between its `/` and `-` (`tunings`, `/`, `tuner`, `-`, `year`).
-_PARTS = re.compile(r'(/|(?<!\^)-)')
-
-
 class UnitRegistry:
     """Explicit units prevent accidental conflation of episodes, people or money years.
 
-    A unit that no entry declares is composed of declared units (docs/language/values-and-types.md, "Units and quantities"): `a/b`
-    divides, `a-b` is a product, which binds tighter than `/`, and `a^n` is a power with a whole
-    exponent, so `tunings/tuner-year` is tunings per tuner per year. An entry always wins over a
-    composition: of the whole name, of a product of its parts and of the first parts of a quotient."""
+    A unit that no entry declares is composed of declared units, as the language writes it
+    (docs/language/values-and-types.md, "Units and quantities"; D12): names joined by `*` and `/` from
+    the left, so `tunings/tuner/year` is tunings per tuner per year. An entry always wins over a
+    composition: of the whole name, and of its first names (`L/h` in `L/h/people`)."""
 
     def __init__(self, definitions: Mapping):
         self.comparisons = Comparisons(self)
@@ -231,32 +223,19 @@ class UnitRegistry:
 
     def factors(self, name):
         """[(declared name, power)] of a unit: a declared name is itself; a composed name is each declared
-        unit that it multiplies, with its power (a divisor's is negative). The longest declared run of
-        factors wins (`person-hours` in `USD2025/person-hours`), and so does the longest declared run
-        of the first parts of a quotient (`L/h` in `L/h/people`). Raises ExpressionError for any other
-        name."""
+        unit that it joins, from the left, with its power: 1, or -1 after a `/`. The longest run of its
+        first names that an entry declares is one factor (`L/h` in `L/h/people`). Raises ExpressionError
+        for any other name."""
         if not isinstance(name, str):
             raise ExpressionError(f'Unregistered unit {name!r}')
         if name in self._units:
             return [(name, 1)]
-        pieces = name.split('/')
-        start = next((k for k in range(len(pieces) - 1, 0, -1) if '/'.join(pieces[:k]) in self._units), 0)
-        out = [('/'.join(pieces[:start]), 1)] if start else []
-        for index, piece in enumerate(pieces[start:], start):
-            sign = 1 if index == 0 else -1
-            terms, i = _PRODUCT.split(piece), 0
-            while i < len(terms):
-                for j in range(len(terms), i, -1):
-                    if '-'.join(terms[i:j]) in self._units:
-                        out.append(('-'.join(terms[i:j]), sign))
-                        i = j
-                        break
-                else:
-                    found = _POWER.fullmatch(terms[i])
-                    if found is None or found.group(1) not in self._units:
-                        raise ExpressionError(f'Unregistered unit {name!r}')
-                    out.append((found.group(1), sign * int(found.group(2))))
-                    i += 1
+        pieces = re.split(r'([*/])', name)
+        first = next((k for k in range(len(pieces) - 2, 0, -2) if ''.join(pieces[:k]) in self._units), 1)
+        out = [(''.join(pieces[:first]), 1)]
+        out += [(part, 1 if op == '*' else -1) for op, part in zip(pieces[first::2], pieces[first + 1 :: 2])]
+        if any(part not in self._units for part, _ in out):
+            raise ExpressionError(f'Unregistered unit {name!r}')
         return out
 
     def parse_unit(self, name: str) -> Unit:
@@ -268,11 +247,10 @@ class UnitRegistry:
         # composition is made each time that it is read: the registry keeps only its entries.
         above, below = NUMBER, NUMBER
         for part, power in self.factors(name):
-            term = self._units[part].power(abs(power))
             if power > 0:
-                above = above.multiply(term)
+                above = above.multiply(self._units[part])
             else:
-                below = below.multiply(term)
+                below = below.multiply(self._units[part])
         return above.multiply(below, divide=True)
 
     def exact_scale(self, name):
