@@ -74,6 +74,7 @@ from ...core.units import rational
 from ..continuous import highs
 from ..failures import SimulationError
 from ..numerics import (
+    HIGHS_FEASIBILITY,
     SHARING_BREAK,
     SHARING_HALVINGS,
     SHARING_LEVEL_KEPT,
@@ -129,13 +130,13 @@ class Rows:
 def _least_room(levels, attempt):
     """The answer of `attempt` (None where it has none) with the rows `levels`, each `a.x <= b` in the
     units of the programs, moved out by the least multiple, the same for every row, of HiGHS's
-    tolerance on it (`highs.FEASIBILITY` on the row and on each unknown that it reads): doubled up to
+    tolerance on it (HIGHS_FEASIBILITY on the row and on each unknown that it reads): doubled up to
     `SHARING_ROOM` times, then halved down to it. None where `SHARING_ROOM` times gives no answer:
     that is no error of HiGHS. A level is the optimum of a program of HiGHS, which holds each row and
     bound only to its tolerance: a claim that the hard rows serve to 1 - 1e-7 can come back served in
     full, and the errors of several levels add up. No more room than the least: rank 4 would use it
     (an inflow pulled toward a smaller request of its own), and a later level would rise into it."""
-    allowance = [highs.FEASIBILITY * (1.0 + float(np.abs(a).sum())) for a, _ in levels]
+    allowance = [HIGHS_FEASIBILITY * (1.0 + float(np.abs(a).sum())) for a, _ in levels]
 
     def moved(share):
         return attempt([(a, b + share * room) for (a, b), room in zip(levels, allowance)])

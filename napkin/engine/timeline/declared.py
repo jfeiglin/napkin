@@ -74,7 +74,7 @@ from ..continuous.transfers import (
     polynomial_amount,
 )
 from ..failures import SimulationError
-from ..numerics import POLISH_ON_BOUND, RELEASE_FACTOR, SOLVE_PRECISION, SUM_ROUNDOFF
+from ..numerics import HIGHS_FEASIBILITY, POLISH_ON_BOUND, RELEASE_FACTOR, SUM_ROUNDOFF
 from ..solve import SolveFailure, Solver
 from ..solve.scaled import served_rows
 from .contacts import continued_lines, put_bounds, put_lines
@@ -318,7 +318,7 @@ class DeclaredWay(Way):
         # Only a small difference of opposing measured legs needs a second solve.
         # A value taken directly from an authored request or hard bound is known.
         candidates = (
-            held & (self.lower != self.upper) & (traffic > 0) & (np.abs(delta) <= SOLVE_PRECISION * traffic)
+            held & (self.lower != self.upper) & (traffic > 0) & (np.abs(delta) <= HIGHS_FEASIBILITY * traffic)
         )
         compared = None
         for i in np.flatnonzero(candidates).tolist():
@@ -555,7 +555,7 @@ class DeclaredWay(Way):
             else:
                 x = published(arrays, found)
                 value = arrays.A @ x
-                error = SOLVE_PRECISION * (abs(arrays.A) @ np.abs(x))
+                error = HIGHS_FEASIBILITY * (abs(arrays.A) @ np.abs(x))
                 equal = arrays.row_lower == arrays.row_upper
                 authored = np.array([key[0] == 'relation' for key in arrays.row_keys], dtype=bool)
                 low = authored & (np.abs(value - arrays.row_lower) <= error)
@@ -1160,7 +1160,11 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                 )
                 direction = 1 if self.low[row] else -1
                 gap = direction * raw[row] - RELEASE_FACTOR * traffic
-                if gap < -SUM_ROUNDOFF * traffic or abs(raw[row]) > SOLVE_PRECISION * traffic or traffic == 0:
+                if (
+                    gap < -SUM_ROUNDOFF * traffic
+                    or abs(raw[row]) > HIGHS_FEASIBILITY * traffic
+                    or traffic == 0
+                ):
                     return gap > 0
                 mask = np.zeros(len(self.stores), dtype=bool)
                 mask[row] = True
@@ -1230,7 +1234,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             [
                 max(
                     self.recorder.tolerance.get(name, 0.0),
-                    SOLVE_PRECISION * max(self.run.own_scale(name), abs(v)),
+                    HIGHS_FEASIBILITY * max(self.run.own_scale(name), abs(v)),
                 )
                 for name, v in zip(names, first)
             ]
@@ -1512,8 +1516,8 @@ def polished(arrays, x, levels):
 
     The library meets its rows to 1e-9 of their size, keeps an optimum to 1e-7 of its size, which
     the later ranks may take, and holds a claim that it cannot serve in full at its level less 1e-7
-    (`solve/fair.py`, FAIR_LEVEL_KEPT), and one served in full at its request less as much, which the distance
-    step may take. In exact arithmetic the claims that one program of fair sharing holds rest on one
+    (`solve/fair.py`, HIGHS_FEASIBILITY), and one served in full at its request less as much, which
+    the distance step may take. In exact arithmetic the claims that one program of fair sharing holds rest on one
     level, which the rows that bind them give, and a claim served in full that is served no more
     rests on its request. So at a vertex the polished answer has the numbers of the vertex, and an
     event time that follows from its rates is what exact arithmetic gives. The polished answer is a

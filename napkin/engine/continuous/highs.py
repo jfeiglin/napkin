@@ -57,9 +57,6 @@ OPTIONS.highs_debug_level = 0  # kHighsDebugLevelNone, which highspy does not na
 OPTIONS.log_to_console = False
 OPTIONS.output_flag = False
 OPTIONS.simplex_strategy = highspy.simplex_constants.SimplexStrategy.kSimplexStrategyDual
-# The solver's tolerance for a satisfied bound: a solution may lie this far past it, in the units of
-# the variables (served fractions from 0 to 1 at a boundary allocation).
-FEASIBILITY = OPTIONS.primal_feasibility_tolerance
 # The solver refuses a program with a coefficient of LARGEST (1e15) or more (its "Model error", which
 # linprog reports with the status of a program that has no answer, 2), drops each coefficient of
 # SMALLEST (1e-9) or less without a word, and reads a bound of BOUNDLESS (1e20) or more as none.

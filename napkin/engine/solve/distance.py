@@ -38,7 +38,7 @@ Two changes to A3's method make it converge on the face that fair sharing leaves
 
 The rows are met to DISTANCE_MET of their size where the method gets there. The earlier ranks met
 them only to HiGHS's tolerance, so where the method stalls (DISTANCE_STALL_STEPS steps that do not
-halve the largest residual) with every row met to DISTANCE_STALLED_MET, they count as met to that
+halve the largest residual) with every row met to HIGHS_FEASIBILITY, they count as met to that
 precision, and so does the stop rule of the proximal method. (At 1,000 places with shortage, the
 first proximal problem cycled at a residual of 1.9e-7 for 900 steps before it reached 4e-12.)
 
@@ -87,7 +87,7 @@ from ..numerics import (
     DISTANCE_REGULARIZATION,
     DISTANCE_SETTLED_STEPS,
     DISTANCE_STALL_STEPS,
-    DISTANCE_STALLED_MET,
+    HIGHS_FEASIBILITY,
 )
 from .failures import DISTANCE_BUDGET, NUMERICAL, SolveFailure
 from .kept import OPTIMAL, Status, quadratic
@@ -280,7 +280,7 @@ class _Dual:
 
     def solve(self, c, y, tolerance, steps):
         """Newton steps on the dual from y until every row is met; gives (z, y, the largest residual,
-        the steps taken, the precision to which the rows are met: DISTANCE_MET, DISTANCE_STALLED_MET
+        the steps taken, the precision to which the rows are met: DISTANCE_MET, HIGHS_FEASIBILITY
         after a stall, or None)."""
         z, r = self.point(c, y)
         if not self.m:
@@ -292,9 +292,9 @@ class _Dual:
             size = float(np.abs(r).max())
             best, since = (size, 0) if size <= 0.5 * best else (best, since + 1)
             if since >= DISTANCE_STALL_STEPS and np.all(
-                np.abs(r) <= tolerance * (DISTANCE_STALLED_MET / DISTANCE_MET)
+                np.abs(r) <= tolerance * (HIGHS_FEASIBILITY / DISTANCE_MET)
             ):
-                return z, y, size, used, DISTANCE_STALLED_MET
+                return z, y, size, used, HIGHS_FEASIBILITY
             u = c - (self.ET @ y) / self.w
             free = (u > self.zl) & (u < self.zu)
             # Levenberg-Marquardt: delta follows the residual, a power of ten, so that one

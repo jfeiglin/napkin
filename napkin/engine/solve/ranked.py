@@ -26,7 +26,7 @@ from __future__ import annotations
 import numpy as np
 import scipy.sparse as sp
 
-from ..numerics import HIGHS_TIGHT, RANKED_DUAL, RANKED_KEPT, RANKED_ON_BOUND
+from ..numerics import HIGHS_FEASIBILITY, HIGHS_TIGHT, RANKED_DUAL, RANKED_ON_BOUND
 from .failures import INFEASIBLE, NUMERICAL, UNBOUNDED, SolveFailure
 from .kept import OPTIMAL, Status
 
@@ -200,12 +200,12 @@ def optimize(kept, face, w):
 
 def lost(w, optima, xi):
     """The objectives whose optimum the answer `xi` (working units) does not keep, each with its
-    value and its optimum. Each term is held to RANKED_KEPT of its size: a sum of 300 shortfalls that the
-    QP of HiGHS holds each to its tolerance loses 6.7e-6 of an optimum of 0.38, which a tolerance of
-    the whole sum (A3's 1e-7 * max(1, |c|.|x|)) refuses."""
+    value and its optimum. Each term is held to HIGHS_FEASIBILITY of its size: a sum of 300
+    shortfalls that the QP of HiGHS holds each to its tolerance loses 6.7e-6 of an optimum of 0.38,
+    which a tolerance of the whole sum (A3's 1e-7 * max(1, |c|.|x|)) refuses."""
     out = []
     for k, (cost, best) in enumerate(zip(w.costs, optima)):
         value = float(cost @ xi)
-        if value > best + RANKED_KEPT * float(np.abs(cost) @ (1.0 + np.abs(xi))):
+        if value > best + HIGHS_FEASIBILITY * float(np.abs(cost) @ (1.0 + np.abs(xi))):
             out.append((k + 1, value, best))
     return out

@@ -6,6 +6,7 @@ import pytest
 
 from napkin.engine import read, run
 from napkin.engine.continuous import highs
+from napkin.engine.numerics import HIGHS_FEASIBILITY
 from napkin.engine.timeline import selection
 from napkin.engine.timeline.selection import Rows, select
 from napkin.program.build import SOURCE, Builder, flow, formula, legs, q, t, this, value
@@ -71,7 +72,7 @@ def test_a_level_that_highs_gives_within_its_tolerance_takes_what_the_hard_rows_
     and asks less, and its outflows ask 0.002 L/h each: HiGHS can then give the outflow 100% where the
     inflow allows 99.99999% (or both outflows a level above what they can share). The outflows take
     all that the inflow can carry, and the run does not stop."""
-    solve, tolerance = highs.solve, highs.FEASIBILITY
+    solve, tolerance = highs.solve, HIGHS_FEASIBILITY
 
     def loose(c, a_ub, b_ub, a_eq, b_eq, bounds):
         a_ub = np.asarray(a_ub, dtype=float).reshape(-1, len(c))
@@ -227,7 +228,7 @@ def test_a_leg_capacity_just_below_its_request_serves_what_it_allows(asked, drai
         found = select(rows, np.zeros(n), np.ones(n), tiers, [], np.ones(n))
         expected = [1 - gap] + [min(1.0, made / used * (1 - gap)) for made, used in drains]
         assert holds(rows, found), gap
-        assert found == pytest.approx(expected, rel=highs.FEASIBILITY), gap
+        assert found == pytest.approx(expected, rel=HIGHS_FEASIBILITY), gap
 
 
 def chain(seed):

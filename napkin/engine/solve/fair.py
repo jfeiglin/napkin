@@ -17,14 +17,14 @@ holds at least one claim, and t* rises or stays. When t* reaches one, every pend
 in full. A claim whose columns the face has fixed reads one value in every answer, so it is held at
 that value without a program (a closed flow that keeps its request).
 
-A held claim gets a lower bound below t* by at most FAIR_LEVEL_KEPT, never an equality: t* is known
-only to the feasibility tolerance of HiGHS, and an equality at the computed level made a later
+A held claim gets a lower bound below t* by at most HIGHS_FEASIBILITY, never an equality: t* is
+known only to the feasibility tolerance of HiGHS, and an equality at the computed level made a later
 program infeasible at 30,000 places (A3). A held claim cannot rise above its level in the later
 programs without lowering a claim at that level, so the lower bound holds it. A claim of one column
 is held by a bound of that column, and any other claim by a row. The programs run at HiGHS's
-tightest primal tolerance, so that t* - FAIR_LEVEL_KEPT can be reached: at the default 1e-7, t* came
-out high by more than FAIR_LEVEL_KEPT on a random network of 8 places, the face that the distance
-step reads was empty at 1e-9, and its method could not converge. At 30,000 places with need x1.45,
+tightest primal tolerance, so that t* - HIGHS_FEASIBILITY can be reached: at the default 1e-7, t*
+came out high by more than HIGHS_FEASIBILITY on a random network of 8 places, the face that the
+distance step reads was empty at 1e-9, and its method could not converge. At 30,000 places with need x1.45,
 one of 1,287 programs at that tolerance ended on the kept instance with HiGHS's status kUnknown,
 which says nothing of the program; a fresh instance holding the same program answered it, as
 `kept.Kept.run` does, with the same t*.
@@ -62,7 +62,14 @@ import numpy as np
 import scipy.sparse as sp
 from scipy.sparse.csgraph import connected_components
 
-from ..numerics import FAIR_BASIS_UPDATES, FAIR_DUAL, FAIR_FULL, FAIR_LEVEL_KEPT, FAIR_SMALL_GAIN, HIGHS_TIGHT
+from ..numerics import (
+    FAIR_BASIS_UPDATES,
+    FAIR_DUAL,
+    FAIR_FULL,
+    FAIR_SMALL_GAIN,
+    HIGHS_FEASIBILITY,
+    HIGHS_TIGHT,
+)
 from . import ranked
 from .failures import FAIR_BUDGET, NUMERICAL, UNBOUNDED, SolveFailure
 from .kept import INF, PRIMAL_SIMPLEX
@@ -159,7 +166,7 @@ def _tier(kept, face, F, tier, spent):
                 # part shares the rest (`_unserved`); where each can be served but not all together,
                 # the part is held as below, on the signed fractions.
                 low = pending.copy()
-                low[pending] = found[part[pending]] <= FAIR_LEVEL_KEPT
+                low[pending] = found[part[pending]] <= HIGHS_FEASIBILITY
                 if low.any():
 
                     def check():
@@ -221,9 +228,9 @@ def _hold(kept, face, F, scale, first, index, single, level, width):
     """The lower bound at the claims' levels with the working tolerance: a bound for a claim of one
     column, else a row."""
     kept.set_row_bounds(first[index], np.full(len(index), -INF), np.full(len(index), INF))
-    # FAIR_LEVEL_KEPT is an allowance in the working row. In a row scaled up to measure the physical rate,
-    # a full FAIR_LEVEL_KEPT of the fraction would allow the distance step to undo part of the sharing.
-    floor = np.nextafter(np.minimum(level, 1.0) - FAIR_LEVEL_KEPT / np.maximum(1.0, scale[index]), -np.inf)
+    # HIGHS_FEASIBILITY is an allowance in the working row. In a row scaled up to measure the physical rate,
+    # a full HIGHS_FEASIBILITY of the fraction would allow the distance step to undo part of the sharing.
+    floor = np.nextafter(np.minimum(level, 1.0) - HIGHS_FEASIBILITY / np.maximum(1.0, scale[index]), -np.inf)
     one = single[index]
     if one.any():
         claims = index[one]
@@ -297,7 +304,7 @@ def _hold_zero(kept, face, F, scale, first, index, single, width):
 def _distinct(reached):
     """The number of distinct levels among the t* of a part's programs (t* rises or stays)."""
     return int(
-        sum(1 for k, level in enumerate(reached) if k == 0 or level > reached[k - 1] + FAIR_LEVEL_KEPT)
+        sum(1 for k, level in enumerate(reached) if k == 0 or level > reached[k - 1] + HIGHS_FEASIBILITY)
     )
 
 

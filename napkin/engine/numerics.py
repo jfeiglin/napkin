@@ -95,10 +95,8 @@ CLAIM_FLOOR = float(np.finfo(float).tiny)
 
 # A declared solver (`timeline.declared`).
 
-SOLVE_PRECISION = 1e-7
-"""The precision of an answer of the solve library, relative to its size."""
-# The library keeps each optimum and each fair level to about 1e-7 (RANKED_KEPT, FAIR_LEVEL_KEPT),
-# which the distance step may take, and checks its answer to this (ANSWER_CHECK).
+# The library keeps each optimum and each fair level to about 1e-7 (HIGHS_FEASIBILITY), which the
+# distance step may take, and checks its answer to this (ANSWER_CHECK).
 POLISH_ON_BOUND = 1e-6
 """An answer this near a bound or a row's side, relative to their size, holds it exactly (`polished`)."""
 
@@ -108,16 +106,17 @@ HIGHS_MISS = 10.0
 """An optimum that misses its program by more than this many primal tolerances is no answer (`Kept.run`)."""
 HIGHS_TIGHT = 1e-10
 """The tightest tolerances that HiGHS takes, for a second run whose duals must be exact (`Kept.tight`)."""
+# The precision of an answer of the solve library: an optimum is kept to it (`solve.ranked`), a held
+# claim keeps its level to it (`solve.fair`), a distance step that stalls meets the rows to it
+# (`solve.distance`), and a declared solver reads its answers to it (`timeline.declared`).
+HIGHS_FEASIBILITY = 1e-7
+"""HiGHS's primal feasibility tolerance (its default), relative to the size of the terms."""
 RANKED_DUAL = 1e-9
 """A reduced cost or a dual above this is not zero (`solve.ranked`)."""
-RANKED_KEPT = 1e-7
-"""An optimum is kept to this, relative to the size of its terms (HiGHS's feasibility, `solve.ranked`)."""
 RANKED_ON_BOUND = 1e-9
 """A value this near its bound, relative to the bound's size, rests on it (`solve.ranked`)."""
 FAIR_DUAL = 1e-9
 """A dual above this holds its claim (`solve.fair`)."""
-FAIR_LEVEL_KEPT = 1e-7
-"""A held claim keeps its level to this, the feasibility tolerance of HiGHS (`solve.fair`)."""
 FAIR_FULL = 1e-9
 """A t* within this of one serves every pending claim in full (`solve.fair`)."""
 FAIR_BASIS_UPDATES = 100
@@ -132,8 +131,6 @@ DISTANCE_SETTLED_STEPS = 3
 """A proximal problem solved in this many Newton steps lowers the weight tenfold (`solve.distance`)."""
 DISTANCE_MET = 1e-9
 """A row is met when its residual is below this times (1 + the size of its terms) (`solve.distance`)."""
-DISTANCE_STALLED_MET = 1e-7
-"""Or below this, HiGHS's tolerance, to which the ranks met the rows, once the distance step stalls."""
 DISTANCE_STALL_STEPS = 10
 """Newton steps that do not halve the largest residual make a stall (`solve.distance`)."""
 DISTANCE_FIXED_MET = 1e-6

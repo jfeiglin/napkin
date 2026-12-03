@@ -44,7 +44,7 @@ import numpy as np
 import scipy.sparse as sp
 
 from ...program.config import Budgets
-from ..numerics import ANSWER_CHECK, ANSWER_ROUNDOFF, RANKED_KEPT
+from ..numerics import ANSWER_CHECK, ANSWER_ROUNDOFF, HIGHS_FEASIBILITY
 from . import distance, fair, ranked
 from .failures import INFEASIBLE, NUMERICAL, SolveFailure
 from .kept import Kept
@@ -67,14 +67,15 @@ class Answer:
     def admits(self, x):
         """Whether `x` (author units, in the order of the problem) may take this answer's place: it
         passes the end checks that this answer passed, each to its tolerance (each kept optimum,
-        `RANKED_KEPT`; each claim's served fraction against its fair level, and every row and bound,
-        `ANSWER_CHECK`), preserves every exactly idle flow and changes each other flow within its own
-        coordinate's precision, and is no worse than this answer on any rank: no objective higher by more than
-        RANKED_KEPT of the size of its terms at the two answers, no claim served a smaller fraction by more
-        than ANSWER_CHECK, and no stage of the distance farther from its targets than what its roundings
-        may add (`farther`). The optimum is kept to RANKED_KEPT of a reference scale, so the second check
-        is what keeps a value far below one: a delivery of 5e-8 L/h that meets a request is no
-        rounding of zero, whatever a change of it does to the optimum's tolerance."""
+        `HIGHS_FEASIBILITY`; each claim's served fraction against its fair level, and every row and
+        bound, `ANSWER_CHECK`), preserves every exactly idle flow and changes each other flow within its
+        own coordinate's precision, and is no worse than this answer on any rank: no objective higher
+        by more than HIGHS_FEASIBILITY of the size of its terms at the two answers, no claim served a
+        smaller fraction by more than ANSWER_CHECK, and no stage of the distance farther from its
+        targets than what its roundings may add (`farther`). The optimum is kept to HIGHS_FEASIBILITY
+        of a reference scale, so the second check is what keeps a value far below one: a delivery of
+        5e-8 L/h that meets a request is no rounding of zero, whatever a change of it does to the
+        optimum's tolerance."""
         return self._checks(np.asarray(x, dtype=float), self.x) is None
 
 
@@ -251,7 +252,7 @@ def _end_checks(arrays, w, optima, levels):
         if before is not None:
             for k, cost in enumerate(w.costs):
                 size = np.abs(cost) @ (np.abs(before) + np.abs(xi))
-                if cost @ xi > cost @ before + RANKED_KEPT * size + ANSWER_ROUNDOFF * (
+                if cost @ xi > cost @ before + HIGHS_FEASIBILITY * size + ANSWER_ROUNDOFF * (
                     np.abs(cost).sum() + size
                 ):
                     return SolveFailure(

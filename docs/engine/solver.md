@@ -162,7 +162,7 @@ tolerance (`HIGHS_TIGHT`, 1e-10) in two cases:
 - the answer misses a row or a bound by more than `HIGHS_TIGHT`, in the working units of the program
   (`missed_by`).
 
-A held fair claim gets a lower bound `FAIR_LEVEL_KEPT` below its level, never an equality, because
+A held fair claim gets a lower bound `HIGHS_FEASIBILITY` below its level, never an equality, because
 HiGHS knows the level only to its feasibility tolerance.
 
 The tolerances of the library are in `napkin/engine/numerics.py`, with the other tolerances of the
@@ -170,17 +170,15 @@ engine.
 
 | Constant | Value | Used in | What it decides |
 | --- | --- | --- | --- |
+| `HIGHS_FEASIBILITY` | 1e-7 | `solve/ranked.py`, `solve/fair.py`, `solve/distance.py`, `solve/solver.py`, `timeline/declared.py` | The primal feasibility tolerance of HiGHS (its default), relative to the magnitude of the terms: the precision of an answer. An optimum is kept to this, a held claim keeps its level to this, and a stalled distance method counts a row as met to this. |
 | `RANKED_DUAL` | 1e-9 | `solve/ranked.py` | A reduced cost or a dual above this is not zero. |
-| `RANKED_KEPT` | 1e-7 | `solve/ranked.py` | An optimum is kept to this, relative to the magnitude of its terms. |
 | `RANKED_ON_BOUND` | 1e-9 | `solve/ranked.py` | A value this near its bound, relative to the bound, rests on it. |
 | `HIGHS_TIGHT` | 1e-10 | `solve/kept.py` | The tight primal tolerance of HiGHS. |
 | `HIGHS_MISS` | 10 | `solve/kept.py` | A run that misses its program by more than this times the primal tolerance, relative to the magnitude of its terms, runs again on a fresh instance. |
 | `FAIR_DUAL` | 1e-9 | `solve/fair.py` | A claim whose dual is above this is held at its level. |
-| `FAIR_LEVEL_KEPT` | 1e-7 | `solve/fair.py` | A held claim keeps its level to this. |
 | `FAIR_FULL` | 1e-9 | `solve/fair.py` | A level within this of one serves every pending claim in full. |
 | `FAIR_BASIS_UPDATES` | 100 | `solve/fair.py` | HiGHS factorizes its basis again after this many updates. |
 | `DISTANCE_MET` | 1e-9 | `solve/distance.py` | A row is met when its residual is below this times one plus the magnitude of its terms. |
-| `DISTANCE_STALLED_MET` | 1e-7 | `solve/distance.py` | A stalled method counts a row as met to this. |
 | `DISTANCE_LDL_ERROR` | 1e-10 | `solve/distance.py` | An LDL' solve with a backward error above this goes to SuperLU. |
 | `ANSWER_CHECK` | 1e-6 | `solve/solver.py` | The end checks of a row, a bound and a fair level, relative to the magnitude of the terms. |
 

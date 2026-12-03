@@ -27,6 +27,7 @@ from packaging.requirements import Requirement
 from scipy.optimize import linprog
 
 from napkin.engine.continuous import highs
+from napkin.engine.numerics import HIGHS_FEASIBILITY
 from napkin.engine.solve.kept import OPTIMAL, Kept, Status, quadratic
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -187,6 +188,8 @@ def test_each_part_of_highs_that_the_engine_uses_exists():
         assert solver.getOptionValue(name)[0] == highs.HighsStatus.kOk, name
     # the solver's infinity is the float infinity, as linprog and the engine's bounds write it
     assert highs.kHighsInf == np.inf
+    # the engine's one name for the feasibility tolerance of HiGHS is the solver's default
+    assert solver.getOptionValue('primal_feasibility_tolerance')[1] == HIGHS_FEASIBILITY
     # a saved basis holds each status as its number (`saved.py`), and the number gives the status back
     for status in MEMBERS['HighsBasisStatus']:
         member = getattr(highs.HighsBasisStatus, status)
