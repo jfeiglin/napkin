@@ -227,6 +227,22 @@ def test_a_central_run_that_stops_refuses_the_study_before_any_sample_runs():
     assert found.refused.startswith('the central run stops: the run failed at 0 h')
 
 
+def test_the_study_reads_the_central_record_of_its_caller_and_runs_its_own_after_one_that_stops():
+    """A caller that ran the central run gives its record, which can hold every value: the study reads
+    its central values from it. Only the budget of pieces depends on what a record holds: at a budget
+    of 4 pieces the record of every value stops, and the study's record of the water alone does not.
+    The study then runs its own central run: 2 L/h for 4 h, 8 L, in both cases."""
+    model = compiled()
+    held = run(model.program, model.configuration)
+    found = study(model, samples=4, central=held)
+    assert found.refused is None and found.central.values[0].values == pytest.approx((8,))
+    small = replace(model.configuration, request=replace(model.configuration.request, pieces=4))
+    stopped = run(model.program, small)
+    assert stopped.failure.detail('budget') == 4
+    found = monte_carlo(model.program, small, ['tank.water'], [4], SamplingSettings(4, 7), central=stopped)
+    assert found.refused is None and found.central.values[0].values == pytest.approx((8,))
+
+
 def test_samples_in_two_processes_agree_with_one_process_and_the_same_study_is_the_same_again():
     model = compiled()
     here = study(model, samples=16, times=(1, 4))

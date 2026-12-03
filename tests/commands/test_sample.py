@@ -58,6 +58,17 @@ def test_each_sample_fills_ten_hours_of_its_draw_and_the_central_run_the_median(
     assert filled['tails'] == {}
 
 
+def test_the_central_run_runs_once_and_the_study_reads_its_record(tmp_path, capsys, monkeypatch):
+    """The command runs the central run to find the values that the run names, and the study reads
+    the central values from that record: through a store of its own, the command keeps one run more
+    than its samples, and the central value is the median fill, 2 L/h for 10 h."""
+    monkeypatch.setenv('NAPKIN_STORE', str(tmp_path / 'runs'))
+    model = package(tmp_path / 'fill', FILL, UNITS)
+    doc = sampled(capsys, model, '--value', 'tank.filled', '--samples', '5')
+    assert doc['values']['tank.filled']['central'] == pytest.approx(20)
+    assert len(doc['draws']) == 5 and len(list((tmp_path / 'runs').glob('??/*.run'))) == 5 + 1
+
+
 def test_the_text_gives_the_central_value_the_mean_and_the_middle_of_the_samples(tmp_path, capsys):
     model = package(tmp_path / 'fill', FILL, UNITS)
     doc = sampled(capsys, model, '--value', 'tank.filled', '--samples', '40', '--seed', '3')

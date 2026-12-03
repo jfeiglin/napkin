@@ -37,8 +37,8 @@ A test that fails today is a strict `xfail`. Its reason names the section of the
 package of the repair, for example `audit 3.2; package R1`. When that package changes the answer,
 the test passes, and pytest reports the strict `xfail` as a failure. Then remove the mark.
 
-`report_cost.py` (section 3.10) measures time. It has no test here, because a limit of time depends
-on the machine.
+`report_cost.py` (section 3.10) measures time. A limit of time depends on the machine, so
+`test_report_cost.py` runs the script and counts the work of the reports, not their time.
 
 ## The audit at 5d9409b
 

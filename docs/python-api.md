@@ -210,14 +210,17 @@ tuners.due tunings (5000.0, 3538.231256303709, 2076.462512607418)
 ## report and Lag
 
 ```text
-napkin.report(record, program, configuration, paths, times, lags=None, options=(), *, table=None)
+napkin.report(record, program, configuration, paths, times, lags=None, options=(), *, table=None,
+              trails=True)
 napkin.Lag(shortest, longest)
 ```
 
 `report` reads the values of `paths` at `times` from one record, as `napkin run` shows them
 ([cli.md](cli.md#napkin-run)). Give the side table in `table` (`Compiled.table`) for the labels, the
 titles and the evidence. `lags` maps a path to its `Lag`. `options` names the options of the run,
-whose settings the evidence trails cite. A time outside the run raises `ValueError`.
+whose settings the evidence trails cite. The trails cost more time than the values: with
+`trails=False`, the report builds no trail, and each `trail` and the `records` are None. A time
+outside the run raises `ValueError`.
 
 `Lag(shortest, longest)` is a uniform lag of a report, in hours. The value at a time t is the mean of
 its history from t − `longest` to t − `shortest`. Equal ends are a fixed delay. A lag is valid only
@@ -343,13 +346,16 @@ rapid_response (6.0,)
 
 ```text
 napkin.monte_carlo(program, configuration, paths, times, settings=None, *, table=None,
-                   confidence=0.95, with_scales=False, jobs=1)
+                   confidence=0.95, with_scales=False, jobs=1, central=None)
 ```
 
 The function reads the values of `paths` at `times` in a central run and in each sample of a run.
 
 1. The central run is the configuration in `median` mode. It gives each value's unit, label and
-   central value. A central run that stops refuses the study before any sample runs.
+   central value. If you ran it already, give its record in `central`: the study then does not run
+   it again. That record can hold more values than `paths`. If that record stops before its horizon,
+   the study runs the central run itself, because a record of more values can stop at its budget of
+   pieces. A central run that stops refuses the study before any sample runs.
 2. Each sample is the configuration in `sampled` mode, with its own seed.
    `napkin.engine.sampling.SamplingSettings(samples=200, seed=0)` gives the number of samples and
    the seed of the study.

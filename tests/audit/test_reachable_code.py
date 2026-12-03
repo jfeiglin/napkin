@@ -25,6 +25,7 @@ from napkin.program.config import Configuration, Request
 from napkin.program.record import Key, Unavailable
 from napkin.session import Session
 from tests.audit.repro import CLOSE, UNITS, message, values
+from tests.store_entries import on_disk
 
 # Rates that local sharing or a solver gives as constants, and sums of them: right to roundoff.
 EXACT = {'rel': 1e-12, 'abs': 1e-12}
@@ -751,10 +752,9 @@ def test_an_edited_run_through_the_store(tmp_path):
     session.edit('tank.rate', 3)
     assert session.advance() is None
     with store.use(tmp_path):
-        hits, misses = store.counts['hits'], store.counts['misses']
-        first = store.run(model.program, model.configuration, session.log)
-        second = store.run(model.program, model.configuration, session.log)
-        assert (store.counts['hits'] - hits, store.counts['misses'] - misses) == (1, 1)
+        first, wrote = on_disk(tmp_path, lambda: store.run(model.program, model.configuration, session.log))
+        second, read = on_disk(tmp_path, lambda: store.run(model.program, model.configuration, session.log))
+    assert wrote == {'read': 0, 'written': 1} and read == {'read': 1, 'written': 0}
     assert first == second == session.record
     check(model, second, 'tank.level', [2, 4, 6, 8], [2, 4, 10, 16], EXACT)
 

@@ -65,7 +65,7 @@ napkin run docs/audit/repro/pulse.scn --value tank.seen --at 19h
 | `resume.py` | 3.5 | washington_dc stops at 155.4375 h. `Run.restored` refuses the checkpoint: 1 of 753 values differs (`fairfax_water.finished`, on Sparse). It takes 10 to 30 s. |
 | `uncaught_refusals.py` | 3.6 | Three programs that the check of a program accepts. `run()` raises `napkin.engine.timeline.plan.Outside` for each one. |
 | `front_ends.py` | 3.9 | `Builder` accepts `8 L + 1 h`: the stock starts at 9.0 L, and the run completes. The compiler of model text refuses: "+ needs one dimension on both sides: L and h". |
-| `report_cost.py` | 3.10 | iv_fluid_shortage, 180 values: the run takes 0.14 s, the read 0.017 s and the report 0.36 s. The times change with the machine. |
+| `report_cost.py` | 3.10 | iv_fluid_shortage, 180 values: the run takes 0.14 s, the read 0.017 s and the report 0.36 s. The times change with the machine. After repair 12, the script times two reports: the report of the text of `napkin run` takes 0.011 s (it builds no evidence trail), and the report with the trails 0.17 s. |
 
 ## What is not here
 

@@ -2,9 +2,9 @@
 record of the run (D10), each with its unit, its label, its lag, its evidence trail, and the
 near-ties of the run.
 
-`report(record, program, configuration, paths, times, lags=None, options=(), *, table=None)` reads
-one record. The model has no report of its own: any named value can be reported, and the caller
-chooses which. A report claims nothing that the record does not show.
+`report(record, program, configuration, paths, times, lags=None, options=(), *, table=None,
+trails=True)` reads one record. The model has no report of its own: any named value can be reported,
+and the caller chooses which. A report claims nothing that the record does not show.
 
 - **A value** is read as `napkin.engine.read` reads it, in its declared unit: a number, a yes/no, a
   text, or `Unavailable` with the reason (D7), from what the record holds and from nothing else
@@ -46,7 +46,10 @@ chooses which. A report claims nothing that the record does not show.
   solved, a value that was read, a case that applied. An event that cannot start under the
   configuration is never exercised, and says so; "could have and did not" is what the trace says
   (D16). A flow whose rate the record does not hold is `not recorded`: the record cannot say whether
-  it moved, and the trail says neither (`exercised` is None).
+  it moved, and the trail says neither (`exercised` is None). The trails cost more than the values,
+  so a caller that shows no trail asks for none (`trails=False`: the text of `napkin run`, the central
+  run of a study), and the trails and the records of its report are None. The proofs of a report find
+  the read graph of the program once, for all its values (`Proofs.reads`).
 - **Near-ties** (change 10): each decision that the engine made within tolerance of its boundary
   (`Record.near_ties`), with a message by the kind of its entry: a trigger that fired (`fire`), or
   that came within tolerance of its threshold and did not fire (`miss`); a test of a stage that
@@ -125,8 +128,8 @@ class Used:
 class Reported:
     """One selected value: its path, its unit, its label, its values at the times of the report, its
     lag (None for a plain read), its note (why the lag holds, or the diagnostic of a lag that does
-    not, whose values are then the plain read), its evidence trail, and the title of the member of
-    its path."""
+    not, whose values are then the plain read), its evidence trail (None for a report that builds
+    none), and the title of the member of its path."""
 
     path: str
     unit: str
@@ -134,7 +137,7 @@ class Reported:
     values: tuple
     lag: Lag | None = None
     note: str | None = None
-    trail: tuple[Used, ...] = ()
+    trail: tuple[Used, ...] | None = None
     title: str | None = None
 
 
@@ -160,15 +163,16 @@ class NearTie:
 class Report:
     """The report of one run: its times, its values in the order of the paths, its near-ties, the
     time to which the record reaches, why it stopped there (None for a run to its horizon), and each
-    record that a trail cites, (name, kind, text). A frozen-stock failure also supplies every
-    contributing (stock, direction, leg) at the first violation, in diagnostic order."""
+    record that a trail cites, (name, kind, text) (None for a report that builds no trail). A
+    frozen-stock failure also supplies every contributing (stock, direction, leg) at the first
+    violation, in diagnostic order."""
 
     times: tuple[float, ...]
     values: tuple[Reported, ...]
     near_ties: tuple[NearTie, ...]
     end: float
     stopped: str | None = None
-    records: tuple[tuple[str, str, str], ...] = ()
+    records: tuple[tuple[str, str, str], ...] | None = None
     violations: tuple[tuple[str, str, str], ...] = ()
     attempts: tuple[tuple[str, str, str, float, float], ...] = ()
     placements: tuple[tuple[str, float, float], ...] = ()
@@ -186,11 +190,12 @@ def reading_scale(reader, program, path, at):
     return None if floor is None else in_unit(floor, unit)
 
 
-def report(record, program, configuration, paths, times, lags=None, options=(), *, table=None):
+def report(record, program, configuration, paths, times, lags=None, options=(), *, table=None, trails=True):
     """The report of a run (see the module): `paths` and `times` are the caller's, `lags` maps a path
     to its `Lag`. Pass the side table of the compiler or of an artifact in `table` for labels and
-    evidence. `options` names the options whose settings a trail cites. A time outside [0, horizon]
-    is a ValueError."""
+    evidence. `options` names the options whose settings a trail cites. With `trails` False the report
+    builds no evidence trail, for a caller that shows none: each value's trail and the records are None.
+    A time outside [0, horizon] is a ValueError."""
     lags = dict(lags or {})
     paths = tuple(paths)
     times = tuple(float(t) for t in times)
@@ -203,8 +208,9 @@ def report(record, program, configuration, paths, times, lags=None, options=(), 
         raise ValueError(f'a lag of {unknown[0]}, which the report does not select')
     end, stopped = _end(record, horizon)
     reader = Reader(record, program)
-    proofs = Proofs(program, configuration, _changes(record, program))
-    trail = _Trail(record, program, table, proofs, reader, tuple(options))
+    # The proofs serve the lags (that a value never falls) and the trails (what a value reads).
+    proofs = Proofs(program, configuration, _changes(record, program)) if lags or trails else None
+    trail = _Trail(record, program, table, proofs, reader, tuple(options)) if trails else None
     reported = []
     for path in paths:
         key = key_of(program, path)
@@ -232,7 +238,8 @@ def report(record, program, configuration, paths, times, lags=None, options=(), 
             values = tuple(in_unit(reader.value(key, t), scale) for t in times)
             read_at = list(times)
         title = _title(table, key.owner)
-        reported.append(Reported(path, unit, label, values, lag, note, trail.of(key, read_at), title))
+        evidence = None if trail is None else trail.of(key, read_at)
+        reported.append(Reported(path, unit, label, values, lag, note, evidence, title))
 
     def failure_details(key):
         return (record.failure.detail(key) or ()) if record.failure is not None else ()
@@ -243,7 +250,7 @@ def report(record, program, configuration, paths, times, lags=None, options=(), 
         _near_ties(record, table),
         end,
         stopped,
-        trail.records(),
+        None if trail is None else trail.records(),
         failure_details('violations'),
         failure_details('attempts'),
         failure_details('placements'),

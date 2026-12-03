@@ -1,10 +1,11 @@
 """`napkin sample`: run one run many times with drawn inputs, and print the spread of named values
 (docs/cli.md).
 
-The work is the engine's Monte Carlo study (`napkin.spread.spread`, `napkin.engine.uncertainty`). The
-run is the model's default run, or `--run NAME`, under the edit document of `--edits FILE`, which can
-give a distribution-valued input a law ("pert(48 h, 96 h, 200 h)"); the document is checked whole first. A
-central run in `median` mode gives each value's central value, its unit and its label; then
+The work is the engine's Monte Carlo study (`napkin.engine.uncertainty.monte_carlo`, the study of
+`napkin.spread.spread`). The run is the model's default run, or `--run NAME`, under the edit document
+of `--edits FILE`, which can give a distribution-valued input a law ("pert(48 h, 96 h, 200 h)"); the
+document is checked whole first. A central run in `median` mode, run once, gives the values that the
+run names and each value's central value, its unit and its label; then
 `--samples` samples (200 by default) run in `sampled` mode, each with its own seed from `--seed` (0),
 on `--jobs` processes (the processors, and no more than the samples). One sample gives the same values
 alone, in a batch or in another process, within the stated tolerances (change 11).
@@ -139,8 +140,8 @@ def tail_key(p):
 def main(args):
     """Sample the run that the arguments name, and print the spread of its values; give the exit
     code."""
-    from ..model.language.problems import LanguageError
-    from ..spread import spread
+    from ..engine.sampling import SamplingSettings
+    from ..engine.uncertainty import monte_carlo
     from .run import Offered, chosen, named, recorded
 
     entry = common.entry_of(args.model)
@@ -153,7 +154,8 @@ def main(args):
         when = common.hours(model, args.at, '--at')
         if not 0 <= when[1] <= horizon:
             raise common.UsageError(f'--at {args.at}: the run goes from 0 h to {common.number(horizon)} h')
-    # The central run gives the paths that the run names: what its record holds.
+    # The central run gives the paths that the run names, what its record holds; the study reads its
+    # central values from the same record, so the central run runs once.
     record = recorded(model.program, configuration, entry)
     listed = not args.value
     known = Offered(record, model.program)
@@ -161,20 +163,16 @@ def main(args):
     exceed = exceedances(args.exceed, known)
     paths += [path for path, _ in exceed if path not in paths]
     jobs = min(args.jobs if args.jobs is not None else os.cpu_count() or 1, args.samples)
-    common.stored()
-    try:
-        found = spread(
-            model,
-            paths,
-            [when[1]],
-            run=args.run,
-            edits=edits,
-            samples=args.samples,
-            seed=args.seed,
-            jobs=jobs,
-        )
-    except LanguageError as error:
-        raise common.Failed(error.problems) from None
+    found = monte_carlo(
+        model.program,
+        configuration,
+        paths,
+        [when[1]],
+        SamplingSettings(args.samples, args.seed),
+        table=model.table,
+        jobs=jobs,
+        central=record,
+    )
     if found.refused is not None:
         raise common.Failed([common.problem('sample', found.refused, entry)])
     rows = [item for item in found.spreads if not (listed and isinstance(item.summary.central, str))]

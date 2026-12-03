@@ -18,6 +18,7 @@ from napkin.engine.timeline.record import key_of
 from napkin.model.compile import compile_text
 from napkin.program.artifact import load, value_of
 from napkin.program.canonical import value_bytes
+from tests.store_entries import on_disk
 
 UNITS = {
     'h': {'time': 1},
@@ -100,10 +101,9 @@ def _fresh_results(directory):
                 if source == 'saved':
                     record = value_of((directory / f'{label}.record').read_bytes())
                 else:
-                    previous = store.counts['hits']
                     with store.use(directory / 'cache'):
-                        record = store.run(artifact.program, cfg)
-                    results[label, 'cache_hits'] = store.counts['hits'] - previous
+                        record, done = on_disk(directory / 'cache', lambda: store.run(artifact.program, cfg))
+                    results[label, 'cache_hits'] = done['read']
                 results[label, source] = _observations(record, artifact.program, cfg, times, artifact.table)
             except Exception as error:
                 results[label, source] = f'{type(error).__name__}: {error}'
