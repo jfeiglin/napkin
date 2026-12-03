@@ -127,14 +127,12 @@ class Formulas(Mapping):
 class Run:
     """What changes as a run proceeds: the time, the state and the discrete store, the bounds the
     state rests on, the stock faces of the current segment and the sides of the switches at which it
-    starts (`integrate.starting_sides`). No step puts a stock on its zero face, so `zero_faces`
-    stays empty; a checkpoint keeps it (`timeline/saved.py`)."""
+    starts (`integrate.starting_sides`)."""
 
     time: float
     y: np.ndarray
     store: dict
     active_bounds: set = field(default_factory=set)  # (quantity index, 'min' | 'max')
-    zero_faces: set = field(default_factory=set)  # stocks held on their zero face
     right_faces: set = field(default_factory=set)  # stocks evaluated just above zero
     # (quantity index, low, high, number): a quantity in [low, high] reads as the number, the first on
     # the far side of a switch that the segment's state crosses at its start; (low, high, time) the

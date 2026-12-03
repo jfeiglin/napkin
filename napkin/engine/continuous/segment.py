@@ -32,7 +32,7 @@ class Advance:
 def advance(system, run, field, context, end):
     """The segment from `run.time` and `run.y` as far as `end`: a closed form where the structure of
     the segment proves one (`kernels`), else the solver (`integrate.numerical_segment`). The caller
-    has cleared the faces of the segment before (`run.right_faces`, `run.zero_faces`)."""
+    has cleared the faces of the segment before (`run.right_faces`)."""
     s, environment = system, field.environment
     roots, descriptors = segment_roots(s, run)
     derivative = field.rates(run.time, run.y)

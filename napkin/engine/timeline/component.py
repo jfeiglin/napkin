@@ -233,8 +233,8 @@ class Held(Allocation):
         super().__init__(system)
         self.rigid = frozenset(rigid)
 
-    def bound_allocation(self, state, base, requested, bound_key):
-        found, faces = super().bound_allocation(state, base, requested, bound_key)
+    def bound_allocation(self, state, requested, bound_key):
+        found, faces = super().bound_allocation(state, requested, bound_key)
         if found is requested:
             return found, faces
         s = self.system
@@ -307,7 +307,6 @@ class Component:
         state.switches, state.clock = (), None
         refresh_bounds(s, state, field)
         state.right_faces.clear()
-        state.zero_faces.clear()
         starting_sides(s, state, field)
         if field.branches and any(mask.any() for mask in s.faces.flags(state.y)):
             refresh_bounds(s, state, field)  # decide release on the outgoing field

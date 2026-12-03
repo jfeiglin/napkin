@@ -631,7 +631,6 @@ def _instance_fields(instance):
                 # and does not find them again (`_settle`).
                 ('bounded', instance.bounded),
                 ('bounds', tuple(sorted(state.active_bounds))),
-                ('zero_faces', tuple(sorted(state.zero_faces))),
                 ('right_faces', tuple(sorted(state.right_faces))),
                 ('switches', tuple(state.switches)),
                 ('clock', state.clock),
@@ -1012,7 +1011,6 @@ def _made_fields(run, kind, keys, data):
         instance.bounded = data['bounded']
         for held, found in (
             (state.active_bounds, data['bounds']),
-            (state.zero_faces, data['zero_faces']),
             (state.right_faces, data['right_faces']),
         ):
             held.clear()

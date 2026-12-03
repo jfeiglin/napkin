@@ -408,7 +408,6 @@ def bounds_of(made):
                 (
                     way.bounded,
                     frozenset(state.active_bounds),
-                    frozenset(state.zero_faces),
                     frozenset(state.right_faces),
                 )
             )
@@ -439,7 +438,7 @@ def test_a_component_that_rests_on_its_bound_at_a_stop_is_restored_on_it(tmp_pat
     remaining = made.stock_balance('tank.water', stop.stop.t)
     assert 0 <= remaining <= made.comparison_band('tank.water', float(remaining), 0)
     held = bounds_of(made)
-    assert held == [(True, frozenset({(0, 'min')}), frozenset(), frozenset())], held
+    assert held == [(True, frozenset({(0, 'min')}), frozenset())], held
     again = Run.restored(Plan.of(case.program, configuration), loads(dumps(stop)))
     assert bounds_of(again) == held
     straight = run(case.program, configuration)

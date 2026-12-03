@@ -159,9 +159,8 @@ class Field:
         run = self.run
         found = self._faces.get(key)
         if found is None:
-            zero = np.array(sorted(run.zero_faces), dtype=int)
             right = np.array(sorted(run.right_faces), dtype=int)
-            found = self._faces[key] = (zero, right, np.nextafter(self.system.lower[right], np.inf))
+            found = self._faces[key] = (right, np.nextafter(self.system.lower[right], np.inf))
         return found
 
     def rates(self, at, state, *, trial=False, allocation=False, watched=None):
@@ -169,7 +168,7 @@ class Field:
         bounds, or to `watched` where given (`departure.settle` also compares the states that it just
         released)."""
         s, run = self.system, self.run
-        lower, flows = s.lower, s.flows
+        flows = s.flows
         diagnostics = self.context.diagnostics
         run.evaluations += 1
         if run.evaluations > s.cfg.max_evaluations:
@@ -181,10 +180,8 @@ class Field:
         # stages only; stored/accepted states are never clipped and are checked.
         trial_state = s.faces.trial(state)
         # The faces and bounds hold through the evaluation; their keys are read once.
-        zero_key = frozenset(run.zero_faces)
-        zero_faces, right_faces, right_floor = self._face_arrays((zero_key, frozenset(run.right_faces)))
-        bound_key = (frozenset(run.active_bounds), zero_key)
-        trial_state[zero_faces] = lower[zero_faces]
+        right_faces, right_floor = self._face_arrays(frozenset(run.right_faces))
+        bound_key = frozenset(run.active_bounds)
         trial_state[right_faces] = np.maximum(trial_state[right_faces], right_floor)
         # A switch that the state crosses at the start of the segment is read on its far side while
         # the state is within its tolerance (`integrate.starting_sides`).
@@ -193,8 +190,6 @@ class Field:
                 trial_state[i] = number
         if not self.branches and run.clock is not None and run.clock[0] <= at <= run.clock[1]:
             at = run.clock[2]
-        # The rates of the states that are no flow: a component has none.
-        base = np.zeros(len(run.y))
         requested = self.compiled(at, trial_state)
         if requested is None:
             # The one-expression path names the failing expression. A failure here is a numerical
@@ -231,9 +226,7 @@ class Field:
         # The rates of the states, and the rates that the flows deliver, after the bounds.
         if self.paired_requests is not None and run.active_bounds:
             self.paired_requests(at, trial_state, requested, run.active_bounds)
-        derivative, self.delivered = self.allocation.allocated(
-            state, base, requested, run.active_bounds, run.zero_faces, bound_key
-        )
+        derivative, self.delivered = self.allocation.allocated(state, requested, run.active_bounds, bound_key)
         if run.active_bounds or watched is not None:
             held = np.zeros(len(state), dtype=bool)
             for row, _ in run.active_bounds:
@@ -242,14 +235,12 @@ class Field:
         else:
             held = compared = None
         if compared is not None and compared.any():
-            traffic = s.abs_flow_matrix @ np.abs(self.delivered) + np.abs(base)
+            traffic = s.abs_flow_matrix @ np.abs(self.delivered)
 
             def terms(i):
                 incoming, outgoing = [], []
                 for sign, side in ((1, incoming), (-1, outgoing)):
                     side.extend(self.delivered[s.flow_matrix[i] == sign])
-                    if sign * base[i] > 0:
-                        side.append(sign * base[i])
                 return incoming, outgoing
 
             derivative = departure.rates(derivative, traffic, compared, terms)
