@@ -246,9 +246,9 @@ engine does not trace these trial solves.
 - A failure of an evaluation is placed at its time. The steps become shorter, by halves, until the
   failure lies within the crossing tolerance of the last step that answered.
 
-Each evaluation of the rates is a whole solve. So a set of more than 20 stocks (`declared.MOVING`)
-stops the run when the engine builds it. The message names the solver and tells the author to read
-values that hold between moments, or to split the set.
+Each evaluation of the rates is a whole solve. The set has no limit of size: each evaluation counts
+against `Numerics.max_evaluations`, as on Component and Sparse, and a run that passes it stops with the
+failure kind `evaluation_budget`.
 
 ## Integration tolerances
 

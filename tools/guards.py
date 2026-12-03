@@ -375,6 +375,7 @@ GUARDS = {
         'tests/engine/test_program_units.py',
         'tests/engine/test_full_local_claims.py',
     ],
+    'napkin/engine/continuous/fields.py': ['tests/engine/test_pulse_methods.py'],
     'napkin/engine/continuous/integrate.py': ['tests/engine/test_resolution.py'],
     'napkin/engine/continuous/kernels.py': [
         'tests/engine/test_timeline_long_steps.py',
@@ -642,6 +643,7 @@ GUARDS = {
         'tests/engine/test_audit_inventory.py',
     ],
     'napkin/engine/timeline/sparse.py': [
+        'tests/engine/test_pulse_methods.py',
         'tests/engine/test_frozen_numerical_prefix.py',
         'tests/engine/test_frozen_mixed_integrals.py',
         'tests/engine/test_frozen_gross_prefix.py',

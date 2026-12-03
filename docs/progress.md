@@ -24,7 +24,7 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 | 0 | V3 | Correct references. The reproductions of the audit as tests. The rulings in the documents | Tests, docs | Merged (9a4d2ab) |
 | 0 | H1 | `highspy` in place of the private parts of SciPy | R | Merged (fe30184) |
 | 0 | V4 | A differential test across the methods | Tests | Merged (0cac95e) |
-| 1 | R1, E1, F1 | Sparse sees each change. The reference of rule E and its census. Removal of dead code | A, tests, R | Started |
+| 1 | R1, E1, F1 | Sparse sees each change. The reference of rule E and its census. Removal of dead code | A, tests, R | R1 merged (b3ca6a0). E1 and F1 started |
 | 2 | N1, N2, P1, F2 | One module of tolerances. One band for a bound. Commands and store. One program checker | R, A | Waits |
 | 3 | L1, S1, F3 | One interface of a method. One builder of selections. One resolver of paths | R, A | Waits |
 | 4 | L2, S2, F4 | One integration loop. A new HiGHS instance for each solve. One fold of the core | A, R | Waits |
@@ -45,14 +45,14 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 
 | Defect of the audit | Package |
 | --- | --- |
-| 3.1 A stock that approaches its goal stops the run | R1, C2 |
-| 3.2 Sparse gives a wrong answer and reports no failure | R1 |
+| 3.1 A stock that approaches its goal stops the run | R1 (fixed: the plain goal and the logistic complete), C2 |
+| 3.2 Sparse gives a wrong answer and reports no failure | R1 (fixed) |
 | 3.3 The method decides whether a model has an answer | L3 |
-| 3.4 The reference interpreter gives a wrong answer | V3 |
+| 3.4 The reference interpreter gives a wrong answer | V3 (fixed) |
 | 3.5 A checkpoint does not resume from its saved state | D2, Z1 |
-| 3.6 Refusals leave `run()` as exceptions | V2 |
+| 3.6 Refusals leave `run()` as exceptions | V2 (fixed) |
 | 3.7 A stock held on its bound moves through it | D2 |
-| 3.8 MovingDeclared stops a run for its size | R1 |
+| 3.8 MovingDeclared stops a run for its size | R1 (fixed) |
 | 3.9 The two front ends accept different programs | F2 |
 | 3.10 Smaller defects | P1, L1, X1 |
 | 4.1 A store cannot slide on its bound | E2 |

@@ -73,6 +73,16 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - `tests/engine/test_differential.py` runs each small model on each method that can hold it, and
   compares the results with each other and with the references. A known disagreement is a strict
   `xfail` that names its package (V4).
+- Fixed: the Sparse method missed a change of a condition inside one step, and gave a wrong answer
+  with no failure. It now reads each condition at each step cap (`resolution`) and finds the first
+  change, or stops with the failure kind `contact_uncertified` (audit 3.2) (R1).
+- Fixed: a stock that approaches its goal, such as `(2 L - level) / (10 h)` or a logistic growth,
+  stopped the run with "Negative flow rates". The sign of a request is now tested at the accepted
+  states of the integrator only, and a value inside the comparison band of zero counts as zero
+  (audit 3.1). A goal through `max(0 L, …)` still stops; package C2 fixes it (R1).
+- A declared solver whose set has more than 20 moving stocks no longer stops for its size. Each
+  evaluation counts against `Numerics.max_evaluations`, and a run that passes it stops with the
+  failure kind `evaluation_budget` (audit 3.8) (R1).
 - [The decisions](docs/design/decisions.md#change-36) record the owner's rulings on the audit as
   changes 36 to 43. `docs/design/spec/` holds the specification and the rulings that the code cites.
   [docs/known-issues.md](docs/known-issues.md) gives each open defect and the package that fixes it
