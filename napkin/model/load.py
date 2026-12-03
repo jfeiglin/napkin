@@ -123,7 +123,7 @@ def _parse_json(text, path, read_number):
     )
 
 
-SCHEMAS = ('library', 'scenario-units', 'edits', 'report')
+SCHEMAS = ('library', 'scenario-units', 'edits')
 SCHEMA_BYTES = {name: schemas.path(name).read_bytes() for name in SCHEMAS}
 _SCHEMA_DOCUMENTS = {name: json.loads(content) for name, content in SCHEMA_BYTES.items()}
 _VALIDATORS = {}
