@@ -11,6 +11,7 @@ from ...expressions import ExpressionError, compile_program, evaluate, names_in
 from .. import departure
 from ..allocation import Allocation
 from ..failures import SimulationError
+from ..requests import requests, within_band
 from .integrate import branch_expression
 from .system import Formulas
 
@@ -35,6 +36,9 @@ class Field:
         self.paired_requests = None
         self.physical_face_net = None
         self.branches = {}
+        # Whether a trial state asked a rate below zero since the last test of the states that the
+        # solver accepted (`accepted`).
+        self.below = False
         self._expressions = {}
         self._program = None
         self._pattern = None
@@ -211,23 +215,13 @@ class Field:
                 raise SimulationError(
                     f'Rate evaluation failed at {at:g} h: {exc}', diagnostics, kind='evaluation'
                 ) from exc
-        # A solver stage beyond a max(0, x) switch can see a negative smooth continuation.
-        # Check the authored request at that state. Outside its selected branch the continuation
-        # is only an ODE trial; at a located endpoint publish the nonnegative limit.
-        extended = False
-        if np.any(requested < 0):
-            env = self.environment(at, trial_state) if self.branches else None
-            bad = []
-            for j in np.flatnonzero(requested < 0):
-                name = s.flow_ids[j]
-                if env is None or evaluate(flows[name].rate, env, s.units) < 0:
-                    bad.append(name)
-                elif trial:
-                    extended = True
-                else:
-                    requested[j] = 0.0
-            if bad:
-                raise SimulationError(f'Negative flow rates: {bad}', diagnostics, kind='bad_setting')
+        # The sign of a request (`engine.requests`): a trial state integrates the request as it is, a
+        # smooth continuation below zero included; an accepted state follows the rule (`accepted`).
+        extended = trial and bool(np.any(requested < 0))
+        if extended:
+            self.below = True
+        elif not trial and np.any(requested < 0):
+            requested = self._requests(at, trial_state, requested)
         # The rates of the states, and the rates that the flows deliver, after the bounds.
         if self.paired_requests is not None and run.active_bounds:
             self.paired_requests(at, trial_state, requested, run.active_bounds)
@@ -262,6 +256,41 @@ class Field:
             name = next(name for i, name in enumerate(s.state_ids) if s.monotone[i] and derivative[i] < 0)
             raise SimulationError(f'Nondecreasing state {name} has a negative rate', kind='internal')
         return derivative
+
+    def accepted(self, times, states):
+        """Test the requests at the states that the solver accepted in a segment (`times[k]`,
+        `states[:, k]`, k from 1) by the rule of their sign (`engine.requests`): the first state at
+        which a request is below zero by more than its band stops the run. Only a segment in which a
+        trial state asked a rate below zero is read (`below`). These evaluations test the segment:
+        they count for no budget of the run."""
+        if not self.below:
+            return
+        self.below = False
+        run = self.run
+        evaluations = run.evaluations
+        try:
+            for k in range(1, len(times)):
+                run.evaluations = evaluations
+                self.rates(float(times[k]), states[:, k])
+        finally:
+            run.evaluations = evaluations
+
+    def _requests(self, at, state, requested):
+        """What the flows ask at an accepted state, by the rule of the sign of a request
+        (`engine.requests`). A held branch can continue below zero past its switch: there the
+        request that the program writes, read with no branch held, decides."""
+        s = self.system
+        flows = [s.flows[name].rate for name in s.flow_ids]
+        read = self.operands(at, state)
+        authored = None
+        if self.branches:
+            env = self.environment(at, state)
+
+            def authored(j):
+                return evaluate(flows[j], env, s.units)
+
+        within = within_band(s.units.comparisons, flows, read)
+        return requests(requested, at, s.flow_ids, accepted=True, within=within, authored=authored)
 
     def jacobian_pattern(self):
         """Structural Jacobian sparsity, widened across the flows that share a stock."""

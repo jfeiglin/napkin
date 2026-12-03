@@ -42,6 +42,7 @@ from ..allocation import StockFaces
 from ..continuous.transfers import HeldAmounts
 from ..continuous.walk import walked
 from ..failures import SimulationError
+from ..requests import requests, within_band
 from .collections import combined, looked_up
 from .contacts import continued_lines, put_bounds
 from .plan import FORMULA, LOOKUP, REDUCE, Pending
@@ -62,6 +63,10 @@ class Columns:
     def at(self, names, t):
         """The values of engine names at time t, as an array in their order."""
         return walked(self._at(list(names), float(t), _Known(), set()))
+
+    def reader(self, t):
+        """A function: the value of a node at time t."""
+        return lambda node: lazily(node, lambda name: self.one(name, t), self.plan.units, t)
 
     def _derived(self, name):
         """Whether a value is computed from others where it is read: a formula, a reduction or a
@@ -267,7 +272,8 @@ class Family(Way):
     # ---- the rates ------------------------------------------------------------------------------
 
     def _asked(self, t):
-        """What each flow asks at time t: its request, within its capacity."""
+        """What each flow asks at time t, a moment, which the family accepts: its request, within its
+        capacity, by the rule of the sign of a request (`engine.requests`)."""
         asked = np.array(self.columns.at(self.requests, t), dtype=float)
         self.wanted = asked.copy()
         if self.capped:
@@ -277,8 +283,10 @@ class Family(Way):
             bad = [self.flows[k] for k in np.flatnonzero(~np.isfinite(asked))]
             raise SimulationError(f'Nonfinite flow rates at {t:g} h: {bad}', kind='bad_setting')
         if np.any(asked < 0):
-            bad = [self.flows[k] for k in np.flatnonzero(asked < 0)]
-            raise SimulationError(f'Negative flow rates: {bad}', kind='bad_setting')
+            plan = self.plan
+            of = [plan.flows[name].rate for name in self.flows]
+            within = within_band(plan.units.comparisons, of, self.columns.reader(t))
+            asked = requests(asked, t, self.flows, accepted=True, within=within)
         if self.recorded:
             names = [name for _, name in self.recorded]
             for name, number in zip(names, self.columns.at(names, t).tolist()):

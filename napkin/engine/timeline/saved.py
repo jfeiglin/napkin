@@ -688,6 +688,7 @@ def _instance_fields(instance):
             kind = 'moving'
             found += [
                 ('time', instance.time),
+                ('evaluations', instance.evaluations),
                 ('low', _array(instance.low)),
                 ('high', _array(instance.high)),
                 (
@@ -1074,7 +1075,7 @@ def _made_fields(run, kind, keys, data):
         if kind == 'declared':
             instance.carried = instance.physical_rates(instance.value)
         if kind == 'moving':
-            instance.time = data['time']
+            instance.time, instance.evaluations = data['time'], data['evaluations']
             signs = {(a, b): sign for a, b, sign in data['signs']}
             region = instance.region
             region.set(
