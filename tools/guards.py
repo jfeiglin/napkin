@@ -371,6 +371,7 @@ GUARDS = {
         'tests/engine/test_moving_placement_capacity.py',
     ],
     'napkin/engine/continuous/highs.py': [
+        'tests/engine/solve/test_highs_contract.py',
         'tests/engine/test_program_units.py',
         'tests/engine/test_full_local_claims.py',
     ],
