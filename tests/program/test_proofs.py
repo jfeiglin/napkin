@@ -45,7 +45,7 @@ from napkin.program.build import (
     when,
 )
 from napkin.program.config import Configuration, InputValue, Quantity, Request
-from napkin.program.proofs import Part, never_falls, reads
+from napkin.program.proofs import Part, Proofs
 from napkin.program.record import Key
 from tests.program.examples import EXAMPLES, UNITS
 
@@ -53,17 +53,17 @@ RUN = Configuration(Request(10))
 
 
 def proved(program, owner, *steps, configuration=RUN):
-    return never_falls(program, configuration, Key(owner, steps))
+    return Proofs(program, configuration).never_falls(Key(owner, steps))
 
 
 def test_the_spec_volume_never_falls_and_the_rate_can():
     """Spec: `unserved_volume` qualifies, because only flows into tallies change it; `unserved_now`
     does not, because it falls when service returns."""
     example = EXAMPLES['water_service_returns']()
-    volume = never_falls(example.program, example.configuration, Key('', ('unserved_volume',)))
+    volume = Proofs(example.program, example.configuration).never_falls(Key('', ('unserved_volume',)))
     assert volume.holds, volume.reason
     assert 'Utility.count_unserved of north' in volume.reason
-    now = never_falls(example.program, example.configuration, Key('', ('unserved_now',)))
+    now = Proofs(example.program, example.configuration).never_falls(Key('', ('unserved_now',)))
     assert not now.holds
     assert 'actual_rate' in now.reason and 'rate of a flow' in now.reason
 
@@ -92,7 +92,7 @@ def test_an_input_is_fixed_and_a_rate_or_a_yes_no_is_no_tally():
     b.entity('pump', input_('rate', 'L/h', q(2, 'L/h')), value('on', BOOL, True))
     b.entity('line', flow('feed', SOURCE, SINK, request=q(1, 'L/h')))
     program = b.finish()
-    assert proved(program, 'pump', 'rate') == never_falls(program, RUN, Key('pump', ('rate',)))
+    assert proved(program, 'pump', 'rate') == Proofs(program, RUN).never_falls(Key('pump', ('rate',)))
     assert proved(program, 'pump', 'rate').holds
     assert not proved(program, 'pump', 'on').holds
     rate = proved(program, 'line', 'feed', 'actual_rate')
@@ -350,7 +350,7 @@ def test_what_a_value_reads_reaches_its_writers_their_events_and_triggers():
     """The tally reads the flow that fills it, the flow its request, the request a store that a
     stage writes, the stage its event, and the event the trigger that starts it."""
     example = EXAMPLES['water_service_returns']()
-    found = reads(example.program, example.configuration, Key('north', ('unserved',)))
+    found = Proofs(example.program, example.configuration).reads(Key('north', ('unserved',)))
     assert found.start == Part('value', 'Utility.unserved', 'north')
     chain = [
         Part('value', 'Utility.unserved', 'north'),
@@ -379,7 +379,7 @@ def test_a_stage_that_sets_a_flow_s_request_is_part_of_what_its_store_reads():
         event('stop', after(q(2, 'h'), assign(this.drain.request, q(0, 'L/h')))),
     )
     b.setup(start(tank.stop))
-    found = reads(b.finish(), Configuration(Request(4)), Key('tank', ('water',)))
+    found = Proofs(b.finish(), Configuration(Request(4))).reads(Key('tank', ('water',)))
     chain = [
         Part('value', 'tank.water', 'tank'),
         Part('flow', 'tank.drain', 'tank'),
@@ -392,7 +392,7 @@ def test_a_stage_that_sets_a_flow_s_request_is_part_of_what_its_store_reads():
 
 def test_an_event_that_cannot_start_is_blocked_with_its_reason():
     off = Configuration(Request(10), inputs=(InputValue('depot', 'recalls', False),))
-    found = reads(_depot(), off, Key('depot', ('delivered',)))
+    found = Proofs(_depot(), off).reads(Key('depot', ('delivered',)))
     recall = Part('event', 'depot.recall', 'depot')
     assert recall in found.edges
     assert 'nothing that can happen starts it' in found.blocked[recall]
@@ -406,7 +406,7 @@ def test_endpoint_settings_are_read_by_the_flows_that_meet_them():
         value('water', 'L', 20, lower=0, outflow=endpoint(capacity=this.limit)),
     )
     b.entity('garden', flow('delivery', named('reservoir').water, SINK, request=q(12, 'L/h')))
-    found = reads(b.finish(), RUN, Key('reservoir', ('water',)))
+    found = Proofs(b.finish(), RUN).reads(Key('reservoir', ('water',)))
     assert (
         Part('value', 'reservoir.limit', 'reservoir')
         in found.edges[Part('flow', 'garden.delivery', 'garden')]
@@ -453,7 +453,7 @@ def test_a_proof_reads_each_quantity_at_its_exact_scale(given):
     floats, 0.1 * 24 is 2.4000000000000004 h, and 6 times the float of 1/60 is 0.09999999999999999 h):
     `picked` is the tally, which never falls."""
     program, configuration = spans(given)
-    proof = never_falls(program, configuration, Key('m', ('picked',)))
+    proof = Proofs(program, configuration).never_falls(Key('m', ('picked',)))
     assert proof.holds, proof.reason
 
 
@@ -489,11 +489,11 @@ def test_a_read_through_a_reference_to_an_occurrence_reads_that_occurrence():
     from tests.language.test_events import LIVES, program_of
 
     program = program_of(LIVES.format(stage='                this.held = job.amount'))
-    found = reads(program, RUN, Key('crew', ('held',)))
+    found = Proofs(program, RUN).reads(Key('crew', ('held',)))
     assert Part('stage', 'crew.check.step[0]', 'crew') in found.edges
     assert (
         Part('value', 'crew.repair.amount', 'crew.repair#')
         in found.edges[Part('stage', 'crew.check.step[0]', 'crew')]
     )
-    proof = never_falls(program, RUN, Key('crew.check#', ('job',)))
+    proof = Proofs(program, RUN).never_falls(Key('crew.check#', ('job',)))
     assert not proof.holds and 'a reference to an occurrence of crew.repair' in proof.reason

@@ -27,10 +27,10 @@ occurrence. The engine stops before the stage or the statement and gives a `Chec
 **Edits** (`Checkpoint.edit`) are the actions of a caller at a stop: an edit gives a live stored
 value of a member or of an occurrence (not a parameter or a built-in field of an occurrence, an
 input, a link or a formula) a new value. It names the value as the model does, by its record key
-(`record.Key`, or its path as text with `key=True`: `depot.request_pump#0.order`), with the value in
-its declared unit (a number in that unit, an enum member by its name, a yes/no, a text), as `read`
-gives values; or by its engine name, with the value in the canonical unit of its dimension, as
-`State` holds it. Its type and its bounds hold, and a value of a finished occurrence is frozen;
+(`record.Key`), with the value in its declared unit (a number in that unit, an enum member by its
+name, a yes/no, a text), as `read` gives values; or by its engine name, with the value in the
+canonical unit of its dimension, as `State` holds it. Its type and its bounds hold, and a value of
+a finished occurrence is frozen;
 derived values and rates follow by the usual rules. An edit at a stop before a statement joins the
 writes of its stage: the stage sees it, and the rest of the run once the stage commits; an edit at a
 stop before a stage commits at once. Each edit is an entry `edit` of the trace (the time, the
@@ -182,14 +182,12 @@ class Checkpoint:
     saved: tuple = ()
     stops: tuple[Stop, ...] = ()  # older checkpoints identify only their current stop
 
-    def edit(self, target, value, key=False):
-        """This checkpoint with one more edit at its stop: `target` a record key, or its path as text
-        with `key`, and `value` in its declared unit; or `target` an engine name, and `value` in
-        canonical units (see the module). The value that it changes must be in its state, of the same
-        type, and not of a finished occurrence; the engine checks the rest when the run goes on (a
-        stored value, its bounds, the members of its enum)."""
-        if key and isinstance(target, str):
-            target = _key(target)
+    def edit(self, target, value):
+        """This checkpoint with one more edit at its stop: `target` a record key, and `value` in its
+        declared unit; or `target` an engine name, and `value` in canonical units (see the module).
+        The value that it changes must be in its state, of the same type, and not of a finished
+        occurrence; the engine checks the rest when the run goes on (a stored value, its bounds, the
+        members of its enum)."""
         name = _name(target)
         try:
             old = self.state.value(name)
@@ -212,17 +210,6 @@ def _name(target):
     if isinstance(target, record.Key):
         return '.'.join((target.owner, *target.steps) if target.owner else target.steps)
     return target
-
-
-def _key(path):
-    """The record key of a path as text: an occurrence's id and its steps, or a member's id and the
-    last step (a member's id may hold dots: `sites.clinic.level`, of a table's row)."""
-    head, mark, rest = path.partition('#')
-    if mark:
-        number, _, steps = rest.partition('.')
-        return record.Key(f'{head}#{number}', tuple(steps.split('.')) if steps else ())
-    owner, _, field = path.rpartition('.')
-    return record.Key(owner, (field,))
 
 
 def _kind(value):

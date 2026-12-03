@@ -506,9 +506,9 @@ run uses them to change its work.
 - `program/reach.py`, `reach(program, configuration)`, finds which events can start and which values
   each named state can take. It is conservative: "cannot start" is proved, "can start" says only that
   nothing rules it out. `napkin draw --run` uses it to leave out the events that cannot start.
-- `program/proofs.py`, `never_falls(program, configuration, key)`, proves that a value never falls
-  over a run. A lag of a report needs this proof. `reads(program, configuration, key)` gives the parts
-  that a value can read, for the evidence trail of a report.
+- `program/proofs.py`, `Proofs(program, configuration).never_falls(key)`, proves that a value never
+  falls over a run. A lag of a report needs this proof. `Proofs(program, configuration).reads(key)`
+  gives the parts that a value can read, for the evidence trail of a report.
 
 For the named run `standard` of `examples/incident_response_tempo`, `reach` gives these conclusions
 for two of its events:

@@ -25,7 +25,7 @@ report claims nothing that the record does not show.
   calculates), five Gauss-Legendre points in each, which is exact for a store's lines and curves
   (`DEGREE` 8 of `timeline/record.py`). A lag is valid only for a number (a yes/no, a text, an enum member, a status
   display is refused by name) that a proof says never falls over the run
-  (`napkin.program.proofs.never_falls`); then its note is the proof's reason, else the note is the
+  (`napkin.program.proofs.Proofs.never_falls`); then its note is the proof's reason, else the note is the
   diagnostic and the values are the plain read.
 - **An edited run.** The proofs of a run with edits at its stops (entries `edit` of the trace,
   `napkin/program/checkpoint.py`) are derived for that run, with each edit one more writer of it

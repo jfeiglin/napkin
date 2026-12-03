@@ -10,7 +10,7 @@ from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.record import Reader, key_of
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
-from napkin.program.proofs import reads
+from napkin.program.proofs import Proofs
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 ROOT = 'plant.live'
@@ -92,7 +92,7 @@ def test_observed_fields_are_planned_retained_and_credited(seed):
     (planned,) = [connected.reads for connected, _ in machine.ways.sets.values() if pipe in connected.flows]
     record = machine.resume()
     assert record.failure is None, record.failure
-    reading = reads(program, cfg, key_of(program, ROOT))
+    reading = Proofs(program, cfg).reads(key_of(program, ROOT))
     # The published live sum also reads membership and the generated reduction. Its
     # dependencies include the connected pipe's rate inputs while that pipe exists.
     (collection,) = machine.plan.reads(ROOT)

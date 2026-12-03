@@ -380,10 +380,11 @@ Its text form starts with the line `napkin checkpoint 2`. To edit a run and resu
 import napkin
 from napkin.engine.timeline import resume, run
 from napkin.program.checkpoint import Breakpoint, dumps, loads
+from napkin.program.record import Key
 
 model = napkin.load_scenario('examples/reservoir')
 stopped = run(model.program, model.configuration, [Breakpoint('operator.decide.step[0]')])
-edited = stopped.edit('reservoir.gate', 'OPEN', key=True)
+edited = stopped.edit(Key('reservoir', ('gate',)), 'OPEN')
 record = resume(model.program, loads(dumps(edited)))
 ```
 
