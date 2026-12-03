@@ -28,7 +28,7 @@ from napkin.program.build import (
 )
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
-from tests.engine.test_clock_moments import HORIZON, TIMES, UNITS, network
+from tests.engine.networks import HORIZON, TIMES, UNITS, network
 from tests.reference.from_program import run_of, value_at
 
 

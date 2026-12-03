@@ -44,7 +44,7 @@ def test_only_identical_scipy_inputs_share_an_optimum_and_each_caller_gets_its_o
 
 def test_cached_and_uncached_oracles_agree_across_an_edited_stage(monkeypatch):
     from napkin.program.config import Configuration, Request
-    from tests.engine.test_clock_moments import HORIZON, LOOK, TIMES, network
+    from tests.engine.networks import HORIZON, LOOK, TIMES, network
     from tests.reference.from_program import run_of, values_at
 
     program, keys, change = network(1)
