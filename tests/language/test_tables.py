@@ -480,7 +480,7 @@ def test_equal_keys_under_at_are_reported_at_the_row_that_wins():
     table = 'id,hour: h,factor,valid\nmorning,10,2,true\nnoon,0,3,true\nlate,10,4,false\n'
     places, (report,) = reported(READ_AT, **{'readings.csv': table})
     assert places == [('equal_keys', 'readings.csv', 2)]
-    assert 'readings.late, readings.morning have the key 10 h' in report.message
+    assert 'readings.late on line 4 of readings.csv, readings.morning have the key 10 h' in report.message
     assert 'created later, readings.morning' in report.message
 
 

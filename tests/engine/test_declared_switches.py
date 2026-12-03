@@ -240,7 +240,9 @@ def test_a_source_to_sink_pipe_follows_the_moving_rate_of_a_declared_solver():
 
 @pytest.mark.parametrize('declared', [False, True], ids=['local', 'declared'])
 def test_two_storeless_rates_feed_the_field_of_the_stock_they_read(declared):
-    """A 4 L stock drains at its level times 1/h. Its level and rate are both 4 exp(-t)."""
+    """A 4 L stock drains at its level times 1/h. Its level and rate are both 4 exp(-t). A solver
+    determines each rate that its constraints read, so the declared one bounds the drain by the request
+    of the copy, which is its rate (nothing caps a flow from a source to a sink)."""
     b = Builder({'h': {'time': 1}, 'L': {'volume': 1}})
     tank, tap = named('tank'), named('tap')
     b.entity(
@@ -257,7 +259,7 @@ def test_two_storeless_rates_feed_the_field_of_the_stock_they_read(declared):
                     'share',
                     given('drain', tank.drain),
                     solve_for(local.drain.actual_rate),
-                    constraint(local.drain.actual_rate <= tap.copy.actual_rate),
+                    constraint(local.drain.actual_rate <= tap.copy.request),
                     maximize(local.drain.actual_rate),
                 ),
             ]

@@ -789,7 +789,9 @@ def test_two_solvers_that_would_compete_for_one_store_are_refused_with_both_name
     error = refused(text)
     assert error.codes == ['two_solvers'], error
     (problem,) = error.problems
-    assert 'east_provider.plan and west_provider.plan' in problem.message
+    # The message names the other solver with its line.
+    east = textwrap.dedent(text).splitlines().index('    plan = solver:') + 1
+    assert f'east_provider.plan on line {east} and west_provider.plan' in problem.message
     assert 'one coordinating solver' in problem.message
     assert problem.line == line_of(text, 'plan = solver:')
     # The draws from two stores that nothing joins compete for nothing.

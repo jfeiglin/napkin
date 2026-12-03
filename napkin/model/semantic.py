@@ -86,13 +86,13 @@ gives the part as its `origin` (`tank.water`, `Place.level`, `close` at the top 
   parameter or a local of the occurrence (`Scope.event`; they stand in `syntax` under the event's
   path, `grinder.refill.amount`): a parameter is a value copy or an entity (D13), and a parameter
   holds no stock (`parameter_end`). A plain initializer of a local, and a plain property of a local
-  flow, reads only what is above it (D14, `local_order`); a formula may read below. Stages (`after D:`,
-  `after D when C:`, the wait `after D`) and gates (`until C`) are steps in order; a stage's
-  statements assign, move, start and branch (`if`/`else`, `switch` over an enum with guarded
-  cases, a case of which may do nothing but carry its text, its card). A trigger (`when C:`) has
-  no occurrence: its condition reads the receiver, its captures what is above them, its starts and
-  its reset the captures. The paths of an event's parts are the origins that the program gives them
-  (`grinder.refill.step[0].do[1]`, `.when[0]`).
+  flow, reads only what is above it (D14, `local_order`, which the program's checker holds); a
+  formula may read below. Stages (`after D:`, `after D when C:`, the wait `after D`) and gates
+  (`until C`) are steps in order; a stage's statements assign, move, start and branch (`if`/`else`,
+  `switch` over an enum with guarded cases, a case of which may do nothing but carry its text, its
+  card). A trigger (`when C:`) has no occurrence: its condition reads the receiver, its captures
+  what is above them, its starts and its reset the captures. The paths of an event's parts are the
+  origins that the program gives them (`grinder.refill.step[0].do[1]`, `.when[0]`).
 - **Writes.** A statement assigns a stored value, a local or a parameter's copy, a formula (with a
   formula) or a distribution (with another), of this, through a link or an entity parameter, of a
   live occurrence, or a setting of a flow or an endpoint. An input, a link, an event and the ends of
@@ -123,7 +123,8 @@ gives the part as its `origin` (`tank.water`, `Place.level`, `close` at the top 
   is captured once (an initializer, a stage, a capture, an argument); a formula and a condition that
   is read again (a gate, a trigger, a reset, an assertion) makes none (`formula_draws`). A
   distribution's parameters are numbers written in place, which hold its family's rule in one unit
-  (`_broken`: `uniform(min, max)` needs min below max, and `uniform(5 h, 2 h)` is refused).
+  (`check.distribution_rule`: `uniform(min, max)` needs min below max, and `uniform(5 h, 2 h)` is
+  refused).
 - **Expressions** become a small typed form (`Const`, `Read`, `Apply`, `Retain`, `Distribution`,
   `Drawn`, `History`, `Reduced`) that the lowering writes as a program. A `Read` knows
   whether what it reads is fixed for the run (inputs, links and the members of fixed collections),
@@ -180,6 +181,7 @@ from ..core.comparisons import DEFAULT_FACTOR, outside_authored_range
 from ..core.expr import DEEPEST
 from ..core.literals import Literals
 from ..core.units import authored_decimal, dimension_power, rational, scale_of, support_fits
+from ..program.check import DISTRIBUTION_PARAMETERS, distribution_rule
 from ..program.refs import MemberOrder, numeric_support
 from .language import nodes as n
 from .language import tables
@@ -1288,15 +1290,6 @@ SETTINGS = ('capacity', 'request', 'allocation')
 ALLOCATIONS = ('priority', 'proportional')
 KEYED = ('where', 'by', 'at')
 SHAPES = {'lognormal': {1}}  # the positions of the plain (shape) arguments of a family: the gsd
-# The parameters of each family in their order (spec, "Distributions"), for its rule (`_broken`).
-PARAMETERS = {
-    'uniform': ('min', 'max'),
-    'triangular': ('min', 'mode', 'max'),
-    'pert': ('min', 'mode', 'max'),
-    'loguniform': ('min', 'max'),
-    'normal': ('mean', 'sd', 'min', 'max'),
-    'lognormal': ('median', 'gsd', 'min', 'max'),
-}
 ARITY = {
     'uniform': (2,),
     'triangular': (3,),
@@ -2949,9 +2942,9 @@ class Resolver:
                 self.fail(
                     'number', f'argument {k + 1} of {node.function} overflows in {target}', node.args[k]
                 )
-        broken = _broken(node.function, params)
+        broken = distribution_rule(node.function, params)
         if broken is not None:
-            names = ', '.join(PARAMETERS[node.function][: len(params)])
+            names = ', '.join(DISTRIBUTION_PARAMETERS[node.function][: len(params)])
             self.fail('distribution', f'{written_as(node)}: {node.function}({names}) needs {broken}', node)
         return Distribution(node.function, tuple(params), Dist(target))
 
@@ -3369,14 +3362,13 @@ class Resolver:
             seen[item.name] = item.line
         params = tuple(self.value(f'{path}.{item.name}') for item in node.params)
         locals_ = []
-        for index, item in enumerate(node.locals):
+        for item in node.locals:
             own = f'{path}.{item.name}'
             found = (
                 self.flow(own, path, item)
                 if isinstance(item, n.Flow)
                 else self.declared_value(own, path, item)
             )
-            self.local_order(node, index, found, item)
             locals_.append(found)
         scope = self.scopes[path]
         steps = tuple(self.timing(f'{path}.step[{k}]', scope, item) for k, item in enumerate(node.steps))
@@ -3394,28 +3386,6 @@ class Resolver:
             self.evidence(node),
             node.line,
         )
-
-    def local_order(self, event, index, found, node):
-        """D14: a plain initializer of a local, and a plain property of a local flow, reads the
-        parameters and the locals above it; only a `formula(...)` may read a local below it."""
-        below = {item.name for item in event.locals[index:]}
-        if isinstance(found, DeclaredValue):
-            plain = [] if isinstance(found.init, Retain) else [found.init]
-            plain += [found.lower, found.upper]
-        else:
-            flows = found.legs if isinstance(found, DeclaredLegs) else (found,)
-            plain = [setting for flow in flows for setting in (flow.request, flow.capacity)]
-        for expression in plain:
-            if expression is None or isinstance(expression, Retain):
-                continue
-            for read in reads_of(expression):
-                if read.start[0] == 'local' and read.start[1] in below:
-                    self.fail(
-                        'local_order',
-                        f'{node.name} reads {read.start[1]}, a local declared below it: a plain initializer '
-                        'runs in written order (D14), and a formula(...) is read later',
-                        node,
-                    )
 
     def timing(self, path, scope, node):
         """A timing step: a stage (`after D:`, `after D when C:`), a wait (`after D`) or a gate."""
@@ -5297,67 +5267,6 @@ def _spelled(node):
     if isinstance(node, (n.Member, n.Method)):
         return f'{_spelled(node.base)}.{node.name}' + ('(...)' if isinstance(node, n.Method) else '')
     return 'this expression'
-
-
-def _broken(family, params):
-    """What the parameters of a distribution of numbers break of its family's rule, as the words that
-    follow `needs` in its refusal, or None when they hold it. The parameters are in one unit (a
-    lognormal's gsd is plain), so `uniform(1 day, 20 h)` compares 24 h with 20 h. The rules are those
-    by which the engine draws (`napkin.distributions`): a bounded normal or lognormal keeps some
-    probability between its bounds, or no draw has a meaning. Each parameter is read exactly
-    (`rational`), so `triangular(0.1 h, 6 min, 1 h)` has its mode at its minimum."""
-    a = dict(zip(PARAMETERS[family], map(rational, params)))
-    rule = _parameter_rule(family, a)
-    if rule is not None or family == 'uniform':
-        return rule
-    # These families divide by their spread, or take a logarithm, at execution precision.
-    # Two distinct authored values can round to the same float, or a positive value to zero.
-    rounded = {name: float(value) for name, value in a.items()}
-    rule = _parameter_rule(family, rounded)
-    if rule is not None:
-        return f'{rule} at execution precision'
-    if family not in ('normal', 'lognormal') or 'min' not in a:
-        return None
-    if family == 'normal':
-        low, high = ((rounded[end] - rounded['mean']) / rounded['sd'] for end in ('min', 'max'))
-    else:
-        spread, centre = math.log(rounded['gsd']), math.log(rounded['median'])
-        low = (math.log(rounded['min']) - centre) / spread if rounded['min'] > 0 else -math.inf
-        high = (math.log(rounded['max']) - centre) / spread
-    return None if _mass(low, high) > 0 else 'bounds that hold some probability'
-
-
-def _parameter_rule(family, a):
-    """The order and sign requirements of a distribution in one unit."""
-    if family == 'uniform':
-        return None if a['min'] < a['max'] else 'min below max'
-    if family in ('triangular', 'pert'):
-        held = a['min'] <= a['mode'] <= a['max'] and a['min'] < a['max']
-        return None if held else 'min <= mode <= max, with min below max'
-    if family == 'loguniform':
-        return None if 0 < a['min'] < a['max'] else '0 < min < max'
-    if family == 'normal':
-        if a['sd'] <= 0:
-            return 'sd above 0'
-        if 'min' in a and a['min'] >= a['max']:
-            return 'min below max'
-    else:
-        if a['median'] <= 0:
-            return 'median above 0'
-        if a['gsd'] <= 1:
-            return 'gsd above 1'
-        if 'min' in a and not 0 <= a['min'] < a['max']:
-            return '0 <= min < max'
-    return None
-
-
-def _mass(low, high):
-    """The probability of a standard normal between two bounds, from its smaller tail, as the engine
-    reckons it (`napkin.distributions`): 0 when it underflows."""
-    root = math.sqrt(2)
-    if low > 0:
-        return (math.erfc(low / root) - math.erfc(high / root)) / 2
-    return (math.erfc(-high / root) - math.erfc(-low / root)) / 2
 
 
 def _written(value):

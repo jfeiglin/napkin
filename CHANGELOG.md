@@ -108,6 +108,11 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - The manifest of a record holds the numerical settings of its run (`numerics`), and a reader of the
   record uses them. Before, a reader used the default settings for a run with other settings
   (audit 3.10) (N1).
+- Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
+  program checker now holds the rules of units, types, cycles of starting values and the parameters
+  of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
+  of the checker in a model text comes at the line and column of its part
+  ([docs/compiler.md](docs/compiler.md)) (audit 3.9) (F2).
 - `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
   `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
   heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).

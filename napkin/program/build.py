@@ -23,16 +23,18 @@ operator makes, such as a chain of comparisons or an `and` of three values, is m
 constructors (`value`, `flow`, `event`, `after`, `solver`, ...) make the records of `parts.py`, and
 `Builder` puts them into templates, members, the root and the setup.
 
-`finish()` makes the program and checks it (`check.check`), raising `ProgramError` with each
-refusal. On the way it gives each part its origin from its place (`grinder.refill.step[0].do[1]`),
-each draw its site (`<origin>.draw[0]`, in place of the temporary site that `draw` gives), each
-name of a node the spelling of its read, each flow without a unit the unit of
-its ends per hour (`1/h` for ends that are plain numbers, as the front end writes it), and the
-program the table of the units that it spells. A unit is spelled with `*` and `/` over the units
-that the builder is given (`L/h`, `person*year`, `1/h`, D12). A bare number where a declared unit is
-expected (an initializer, a bound, a table cell) takes that unit, as in the language. The rows of a
-table with ids are kept in the order of their ids (R-A4a-02); the other members in the order of
-their declarations.
+`finish()` makes the program and checks it as the front end checks a model's (`check.check`, then
+the declared solvers, `napkin.model.solvers`), raising `ProgramError` with each refusal. On the way
+it gives each part its origin from its place (`grinder.refill.step[0].do[1]`), each draw its site
+(`<origin>.draw[0]`, in place of the temporary site that `draw` gives), each name of a node the
+spelling of its read, each flow without a unit the unit of its ends per hour (`1/h` for ends that
+are plain numbers, as the front end writes it), and the program the table of the units that it
+spells. A unit is spelled with `*` and `/` over the units that the builder is given (`L/h`,
+`person*year`, `1/h`, D12). A bare number where a declared unit is expected (an initializer, a
+bound, a table cell) takes that unit, as in the language; anywhere else, as in a request or a
+comparison, it is a plain number, which the check refuses where a unit is wanted (only a zero has
+every unit). The rows of a table with ids are kept in the order of their ids (R-A4a-02); the other
+members in the order of their declarations.
 """
 
 from __future__ import annotations
@@ -1030,7 +1032,10 @@ class Builder:
         return program
 
     def finish(self):
-        """The program, checked: `ProgramError` with each refusal of `check.check`."""
+        """The program, checked as the front end checks the program of a model text after its
+        construction: `ProgramError` with each refusal of `check.check`, else with each refusal of
+        the declared solvers (`napkin.model.solvers.problems`), which read a program that the check
+        passed, with each member that a fixed key selects named in place."""
         program = self.program()
         selected = {}
         found = checking.check(program, selected=selected)
@@ -1039,6 +1044,11 @@ class Builder:
         if selected:
             program = _placed_program(program, selected)
             program = replace(program, units=self._units(program))
+        from ..model import solvers  # the forms of declared decisions, which read a checked program
+
+        found = solvers.problems(program)
+        if found:
+            raise checking.ProgramError(found)
         return program
 
     def _template(self, name, parts):

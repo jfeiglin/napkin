@@ -263,7 +263,7 @@ list of its rules. The main rules are these:
 | Members and links | A template is the schema of its members. An entity is the template of its one member. A link names one member, fixed for the run |
 | Cycles | The members' own connections give the order of the values. A cycle is the problem `cycle`, with its chain: `a reads b reads a` |
 | Flows and routes | A flow ends at `SOURCE`, `SINK` or a stored number. A route (`<->`) joins two stocks. Its legs are `forward` and `backward` |
-| Events | Stages, gates and triggers are steps in order. A plain initializer of an event local reads only what is above it |
+| Events | Stages, gates and triggers are steps in order. A plain initializer of an event local reads only what is above it (the checker's rule, `local_order`) |
 | Writes | An input, a link, an event and the ends of a flow are fixed for the run. `readonly` refuses `=`, `+=` and `-=`. No statement assigns what the run computes |
 | Lifetimes | A formula that a stage installs reads only what lives at least as long as its place |
 | Draws | A draw stands where a value is captured once. A formula and a condition that is read again make no draw |
@@ -289,14 +289,16 @@ of `program/build.py`, the same builder that tests use
    `Builder.setup`.
 4. `Builder.finish` gives each part its origin and each draw its site. It then runs the checker,
    `program/check.py`, `check(program)`.
-5. `model/solvers.py`, `problems(program)`, checks what each solver says about what it determines.
+5. If the checker refuses nothing, `Builder.finish` runs `model/solvers.py`, `problems(program)`,
+   which checks what each solver says about what it determines.
 
-A refusal of step 4 or 5 becomes a `Problem` at the line of the declared part that it names.
+A refusal of step 4 or 5 becomes a `Problem` at the line and the column of the declared part that
+it names. Another part that its message names by its origin is given with its line
+(`plan.push.step[0].do[1] on line 12`).
 
-A program that a test builds passes step 4 only. The checker of step 4 does not infer the units and
-the types of expressions, and it does not detect cycles. Only the analysis of the model text does
-these checks. So the builder accepts programs that the compiler refuses, for example
-`q(8, 'L') + q(1, 'h')`, and a run of such a program can complete ([known issues](known-issues.md)).
+A program that a test builds passes the same steps 4 and 5, so a model text and a program that a
+test builds have one set of rules ([One set of rules](#one-set-of-rules)): the builder refuses
+`q(8, 'L') + q(1, 'h')` with `unit`, as the compiler does.
 
 ## The program
 
@@ -366,8 +368,9 @@ constructors (`value`, `input_`, `link`, `flow`, `route`, `legs`, `event`, `afte
 
 `Builder.finish()` gives each part its origin from its place (`grinder.refill.step[0].do[1]`), and
 each draw its site (`<origin>.draw[0]`). It gives each flow with no unit the unit of its ends per
-hour. Then it runs `check.check`. A program that breaks a rule raises `ProgramError`. Each of its
-`diagnostics` has a `code`, a `part` (the origin) and a `message`:
+hour. Then it runs `check.check`, and the checks of the declared solvers (`model/solvers.py`). A
+program that breaks a rule raises `ProgramError`. Each of its `diagnostics` has a `code`, a `part`
+(the origin) and a `message`:
 
 ```python
 from napkin.program.build import SINK, Builder, flow, q, value
@@ -386,13 +389,35 @@ except ProgramError as error:
 
 `check.py` is the only place that states what an engine can rely on. The front end refuses most
 problems earlier, with its own message at the line. The checker refuses these problems in a program
-that the builder makes, except the units and the types of expressions and the cycles: only the front
-end checks these. The codes of the checker are in the module docstring of `program/check.py`. They
-include `unknown_name`, `unknown_unit`, `duplicate_name`, `range`, `kind`, `link_unset`, `no_value`,
+that the builder makes, also the units and the types of expressions and the cycles of starting
+values. The codes of the checker are in the module docstring of `program/check.py`. They include
+`unknown_name`, `unknown_unit`, `duplicate_name`, `range`, `kind`, `link_unset`, `no_value`,
 `two_writers`, `readonly_write`, `fixed_write`, `result_write`, `assign_value`, `flow_end` and
 `parameter_end`. They also include `route_end`, `flow_units`, `move_end`, `formula_draws`,
 `trigger_start`, `local_order`, `solve_for`, `priority_item`, `enum_member`, `distribution`,
-`collection`, `duplicate_literal`, `where_live`, `status_fallback` and `arguments`.
+`collection`, `duplicate_literal`, `where_live`, `status_fallback`, `arguments`, `unit`, `type` and
+`cycle`.
+
+### One set of rules
+
+Both authoring paths end in `Builder.finish`, which runs the checker and the checks of the declared
+solvers. So each rule that a program can express is checked on every program, wherever it was
+written. The analysis of a model text checks some of them again, earlier, because it needs their
+answer to build the program, or to give the message at the column of the operation:
+
+| Rule | Model text (`model/semantic.py`) | Every program (`Builder.finish`) |
+| --- | --- | --- |
+| Units and types of expressions | Infers them before construction: a value with no declared type takes its initializer's (`y = formula(a + b)`), a bare number takes the declared unit, an enum member is found from its place. Refuses at the operation | `check.typed`: the rules of `core/units.py` (`unit_of`) over the type of each read, and the type that each place takes (`unit`, `type`) |
+| Cycles of starting values | `semantic.Order`, member by member, also through collections, `where` and fixed keys | `check.cycles`, member by member through `this`, the root, ids and links. The plan refuses a formula that reads itself through a collection |
+| Rules of distribution parameters | Calls `check.distribution_rule` | `check.distribution` |
+| Order of an event's plain locals (D14) | None | `check.local_order` |
+| Forms of declared solvers | A yes/no or a member of an enum as an unknown or a determined value (`nonlinear`), where it is declared | `model/solvers.py`, `problems`. The checker refuses an unknown that is not a number (`kind`) |
+| Names, writes, lifetimes, ends of flows, links | Its own copy, at the line and the column | The checker's copy |
+
+The rules of the last row are written twice
+([audit 3.9](audit/README.md#39-the-two-front-ends-accept-different-programs)). Each moves to the
+checker alone, one code at a time, when the refusal of the checker keeps its line, its column and its
+message.
 
 ## Diagnostics
 
@@ -424,9 +449,9 @@ full list.
 | Lex | `model/language/lex.py` | `tab`, `indent`, `bracket`, `text`, `number` |
 | Parse | `model/language/parse.py` | `syntax`, `reserved`, `layout`, `route_end` |
 | Tables | `model/language/tables.py` | `table` |
-| Declare | `model/semantic.py` | `unknown_name`, `type`, `unit`, `range`, `cycle`, `link`, `property`, `flow_end`, `move_end`, `fixed_write`, `readonly_write`, `result_write`, `formula_draws`, `local_order`, `lifetime`, `draw`, `distribution`, `arguments`, `status` |
-| Check | `program/check.py` | See [The builder](#the-builder-the-second-authoring-path) |
-| Solvers | `model/solvers.py` | `solver_form`, `nonlinear`, `participant`, `two_solvers` |
+| Declare | `model/semantic.py` | `unknown_name`, `type`, `unit`, `range`, `cycle`, `link`, `property`, `flow_end`, `move_end`, `fixed_write`, `readonly_write`, `result_write`, `formula_draws`, `lifetime`, `draw`, `distribution`, `arguments`, `status` |
+| Check | `program/check.py`, from `Builder.finish` | See [The builder](#the-builder-the-second-authoring-path) |
+| Solvers | `model/solvers.py`, from `Builder.finish` | `solver_form`, `nonlinear`, `participant`, `two_solvers` |
 | Runs and edits | `model/runs.py` | `run`, `schema`, `model_hash`, `reference`, `input`, `value`, `bool`, `unit`, `meeting` |
 | Warnings | `model/support.py`, `program/check.py` | `no_record`, `datum`, `equal_keys`, `below_first_key` |
 

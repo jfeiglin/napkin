@@ -85,7 +85,7 @@ def test_a_flow_between_plain_numbers_has_its_rate_in_1_per_hour():
     """A count of 10 that drains 2 an hour: the builder gives the flow `1/h` from its ends (it gave
     `/h` before, which no table composed), and at 4 h the count is 10 - 8 = 2."""
     b = Builder(UNITS)
-    b.entity('pool', value('count', '', 10, lower=0), flow('drain', this.count, SINK, request=2))
+    b.entity('pool', value('count', '', 10, lower=0), flow('drain', this.count, SINK, request=q(2, '1/h')))
     program = b.finish()
     assert program.templates[0].flows[0].unit == '1/h'
     record = run(program, Configuration(Request(4)))
