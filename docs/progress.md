@@ -21,7 +21,7 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 | --- | --- | --- | --- | --- |
 | 0 | V1 | One engine digest. The tools for the repair: invariants, the list of changed cases, the tests of a change | R | Started |
 | 0 | V2 | A supported choice of method. Named failures. Each refusal of a run is a failure | R, A | Merged (6fc7008) |
-| 0 | V3 | Correct references. The reproductions of the audit as tests. The rulings in the documents | Tests, docs | Started |
+| 0 | V3 | Correct references. The reproductions of the audit as tests. The rulings in the documents | Tests, docs | Merged (9a4d2ab) |
 | 0 | H1 | `highspy` in place of the private parts of SciPy | R | Waits for V1 |
 | 0 | V4 | A differential test across the methods | Tests | Waits for V2, V3 |
 | 1 | R1, E1, F1 | Sparse sees each change. The reference of rule E and its census. Removal of dead code | A, tests, R | Waits |

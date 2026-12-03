@@ -259,7 +259,6 @@ def stage_assigns_a_collection():
     return b.finish()
 
 
-@xfail('audit 3.6; package V2')
 @pytest.mark.parametrize(
     'make', [formula_reads_a_capacity_left_out, stage_reads_a_capacity_left_out, stage_assigns_a_collection]
 )

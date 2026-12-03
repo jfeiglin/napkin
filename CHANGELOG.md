@@ -63,6 +63,14 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   `napkin.engine.errors` ([docs/engine/README.md](docs/engine/README.md)) (V2).
 - `run()` no longer raises an exception for a part that the engine does not run. The record holds a
   failure of kind `outside`, at 0 h with no history if the plan refuses the part (audit 3.6) (V2).
+- [The decisions](docs/design/decisions.md#change-36) record the owner's rulings on the audit as
+  changes 36 to 43. `docs/design/spec/` holds the specification and the rulings that the code cites.
+  [docs/known-issues.md](docs/known-issues.md) gives each open defect and the package that fixes it
+  (V3).
+- The reference interpreter of the tests no longer starves a rising outflow of a store that its
+  solve releases (audit 3.4). `tests/reference/precise.py` gives answers to 30 digits for small
+  models with feedback. `tests/audit/` asserts the right answer of each reproduction of the audit
+  (V3).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

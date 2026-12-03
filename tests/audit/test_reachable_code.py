@@ -467,12 +467,10 @@ a:
 }
 
 
-@xfail('audit 3.6; package V2')
 @pytest.mark.parametrize('body', list(LEFT_OUT.values()), ids=list(LEFT_OUT))
 def test_a_model_that_reads_a_capacity_left_out(body):
-    """A formula or a stage reads a capacity that the model leaves out. The compiler accepts the model,
-    and the plan refuses it with an exception (`Outside`) that leaves `run()`. The right outcome is a
-    refusal by the compiler, or a recorded failure that names its kind."""
+    """A formula or a stage reads a capacity that the model leaves out (audit 3.6). The compiler refuses
+    the model, or the run ends with a recorded failure that names its kind: no exception leaves `run()`."""
     text = 'scenario "A capacity left out"\n    horizon 4 h\n\ntank:\n    water: L = 10 L in [0 L,]\n'
     try:
         model = compiled(text + '        outflow.request = 2 L/h\n\n' + body)
