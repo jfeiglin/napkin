@@ -628,7 +628,7 @@ provider:
 """
 
 
-@xfail('audit 6.7, found by package V3; no package of the repair yet')
+@xfail('audit 6.7, found by package V3; package L2')
 def test_a_solver_whose_flow_asks_the_rate_of_a_set_that_moves():
     """A request can read the rate of another set (docs/language/flows-and-solvers.md). Today the run
     stops at 0 h: the engine runs no declared solver that follows a set that moves. With

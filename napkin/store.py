@@ -447,9 +447,9 @@ def run(program, configuration, log=None):
     """The record of a run of a program under a configuration (`napkin.engine.run`), or of the run of
     a log of its edits at the stops of its breakpoints (`log`, `napkin.session.Log`), through the
     store of this process when one is on (see the module): the stored record of this request
-    or a new run, which is stored. An exception of the engine (a part that it does not
-    run, a configuration that the program cannot take, a log that does not play again) stores
-    nothing and propagates."""
+    or a new run, which is stored. A part that the engine does not run gives a record with a failure
+    of kind `outside`, which is stored as any failure is. An exception (a configuration that the
+    program cannot take, a log that does not play again) stores nothing and propagates."""
     directory = _active['directory']
     if directory is None:
         return _fresh(program, configuration, log)
