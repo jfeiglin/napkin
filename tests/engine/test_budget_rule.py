@@ -93,11 +93,9 @@ def test_exclusive_budget_failure_has_round_zero_with_or_without_a_later_pause()
 def test_unrelated_tick_checks_the_budget_without_publishing_the_open_step(monkeypatch, path):
     """The report is a source-to-sink rate whose request is a formula of the water: the record keeps
     its fitted pieces, which a budget counts (a formula's own pieces it keeps nowhere)."""
-    from napkin.engine.timeline import plan
     from napkin.engine.timeline.record import Recorder
     from napkin.model.compile import compile_text
 
-    monkeypatch.setattr(plan, 'LIMIT', 0)  # Exercise the same two directed meters on Sparse.
     program = compile_text(
         """scenario "An unrelated clock reads a pending budget"
     horizon 2 h
@@ -117,7 +115,8 @@ tank.tick.start()
         UNITS,
     ).program
     key = Key('tank', tuple(path.split('.')))
-    config = Configuration(Request(2, everything=False, keys=(key,)))
+    # Exercise the same two directed meters on Sparse.
+    config = Configuration(Request(2, everything=False, keys=(key,)), method='sparse')
     live = Run(Plan.of(program, config))
     checks = []
     check = Recorder.check_budget

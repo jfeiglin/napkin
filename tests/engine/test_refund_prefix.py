@@ -1,10 +1,12 @@
 """A refund can spend both halves of a transfer into a large physical stock."""
 
+from dataclasses import replace
+
 import pytest
 
 from napkin.engine import read
 from napkin.engine.report import report
-from napkin.engine.timeline import Plan, Run, plan
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.component import ComponentWay
 from napkin.engine.timeline.sparse import Sparse
 from napkin.model.compile import compile_text
@@ -16,7 +18,6 @@ UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
 @pytest.mark.parametrize('method', [ComponentWay, Sparse])
 @pytest.mark.parametrize('pause', ['none', 'empty', 'serialized'])
 def test_refund_from_large_stock_uses_the_accepted_transfer(method, pause, monkeypatch):
-    monkeypatch.setattr(plan, 'LIMIT', 0 if method is Sparse else 150)
     source = """scenario "Refund"
     horizon 1 h
 plant:
@@ -37,8 +38,9 @@ plant:
     if pause != 'none':
         source += '    idle = event():\n        after 0.5 h\nplant.idle.start()\n'
     model = compile_text(source + 'plant.pay.start()\n', UNITS)
+    config = replace(model.configuration, method='sparse' if method is Sparse else 'component')
     stops = (Breakpoint('plant.idle.step[0]'),) if pause == 'serialized' else ()
-    machine = Run(Plan.of(model.program, model.configuration), stops)
+    machine = Run(Plan.of(model.program, config), stops)
     # A rate assignment at the horizon can replace the method that integrated the ramp. Patch the class:
     # a checkpoint's preview copies the run, and a patch of the instance would finish the live run's
     # arrival in place of the copy's.
@@ -60,15 +62,13 @@ plant:
         prefix = way.transferred('plant.delivery', 0.5)
         assert float(prefix) == pytest.approx(0.0125, abs=1e-10, rel=0)
         for paths in (['plant.pool', 'plant.donor'], ['plant.donor', 'plant.pool']):
-            inspected = report(
-                record.record, model.program, model.configuration, paths, [0.5], table=model.table
-            )
+            inspected = report(record.record, model.program, config, paths, [0.5], table=model.table)
             assert dict((row.path, row.values) for row in inspected.values)['plant.donor'] == pytest.approx(
                 (0.9875,), abs=1e-10, rel=0
             )
             assert dumps(record) == checkpoint
             assert way.transferred('plant.delivery', 0.5) == prefix
-        machine = Run.restored(Plan.of(model.program, model.configuration), loads(checkpoint))
+        machine = Run.restored(Plan.of(model.program, config), loads(checkpoint))
         record = machine.resume()
     assert method in ramp_methods
     assert record.failure is None, record.failure

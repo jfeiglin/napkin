@@ -6,7 +6,7 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, plan
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.component import ComponentWay
 from napkin.engine.timeline.declared import DeclaredWay, MovingDeclared
 from napkin.engine.timeline.lines import Lines
@@ -18,6 +18,11 @@ from tests.reference.from_program import run_of
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 ALLOWANCE = Fraction(1, 10)
+METHOD = {
+    ComponentWay: 'component',
+    Sparse: 'sparse',
+    MovingDeclared: 'moving_declared',
+}  # what each test runs on
 
 
 def reciprocal(method, held, mean, pause=False):
@@ -61,7 +66,8 @@ plant:
     source += 'plant.retire.start()\nplant.watch.start()\n'
     if pause:
         source += 'plant.cut.start()\n'
-    return compile_text(source, UNITS)
+    model = compile_text(source, UNITS)
+    return replace(model, configuration=replace(model.configuration, method=METHOD[method]))
 
 
 def run(model, stops=()):
@@ -109,8 +115,7 @@ def assert_amount(record, mean, held):
         ]
     ],
 )
-def test_numerical_leg_respects_the_exact_residual_allowance(method, held, edge, monkeypatch):
-    monkeypatch.setattr(plan, 'LIMIT', 0 if method is Sparse else 150)
+def test_numerical_leg_respects_the_exact_residual_allowance(method, held, edge):
     limit = 0.025 if held else 0.1
     mean = repr(math.nextafter(limit, 0 if edge < 0 else math.inf) if edge else limit)
     model = reciprocal(method, held, mean)
@@ -120,8 +125,7 @@ def test_numerical_leg_respects_the_exact_residual_allowance(method, held, edge,
 
 
 @pytest.mark.parametrize('mean', ['0.1', repr(math.nextafter(0.1, 1))])
-def test_an_interior_checkpoint_preserves_the_numerical_residual_decision(mean, monkeypatch):
-    monkeypatch.setattr(plan, 'LIMIT', 0)
+def test_an_interior_checkpoint_preserves_the_numerical_residual_decision(mean):
     uninterrupted = reciprocal(Sparse, False, mean)
     _, whole = run(uninterrupted)
     assert_amount(whole, mean, False)

@@ -11,7 +11,7 @@ from napkin.model.compile import compile_text
 
 @pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('top', ['', '2 L'], ids=['unbounded-above', 'bounded-above'])
-def test_an_empty_donor_and_its_two_full_receivers_keep_the_same_legs(method, top, monkeypatch):
+def test_an_empty_donor_and_its_two_full_receivers_keep_the_same_legs(method, top):
     # With rates 7 and 14, all three stocks reach their faces at 2/35 h.
     # Emptying the donor must not turn that same contact into its upper bound.
     text = f"""scenario "Three stock bounds"
@@ -35,15 +35,8 @@ yard:
         solve_for:
             small.actual_rate
 """
-    else:
-        connect = Plan.connect
-
-        def force(plan, *args, **kwargs):
-            return [replace(group, way=method) for group in connect(plan, *args, **kwargs)]
-
-        monkeypatch.setattr(Plan, 'connect', force)
     model = compile_text(text, {'h': {'time': 1}, 'L': {'volume': 1}})
-    engine = Run(Plan.of(model.program, model.configuration))
+    engine = Run(Plan.of(model.program, replace(model.configuration, method=method)))
     record = engine.run()
     assert record.failure is None, record.failure
     way = engine.ways.instance_of('yard.small')

@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, plan, resume, saved
+from napkin.engine.timeline import Plan, Run, resume, saved
 from napkin.engine.timeline.moment import Tx, _Savepoint
 from napkin.engine.timeline.record import requested
 from napkin.model.compile import compile_text
@@ -36,10 +36,15 @@ tank.tick.start()
 """
 
 
+def on_sparse(source):
+    """The compiled model of a source, whose run uses the sparse integrator (`Configuration.method`)."""
+    model = compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
+    return replace(model, configuration=replace(model.configuration, method='sparse'))
+
+
 @pytest.fixture
-def model(monkeypatch):
-    monkeypatch.setattr(plan, 'LIMIT', 0)
-    return compile_text(SOURCE, {'L': {'volume': 1}, 'h': {'time': 1}})
+def model():
+    return on_sparse(SOURCE)
 
 
 def test_a_projection_shares_the_raw_lists_that_it_does_not_change(model):
@@ -94,12 +99,10 @@ def test_projected_first_step_has_its_own_raw_and_assembled_history(model):
     assert raw[0] == 0 and raw[2].length == end
 
 
-def test_exact_opening_survives_a_later_physical_post_before_the_first_projection(monkeypatch):
+def test_exact_opening_survives_a_later_physical_post_before_the_first_projection():
     from fractions import Fraction
 
-    monkeypatch.setattr(plan, 'LIMIT', 0)
-    source = SOURCE.replace('water: L = 10 L', 'water: L = 10.000000000000000001 L')
-    model = compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
+    model = on_sparse(SOURCE.replace('water: L = 10 L', 'water: L = 10.000000000000000001 L'))
     run = Run(Plan.of(model.program, model.configuration))
     run.prepare()
     way = run.ways.instance_of('tank.water')
@@ -167,10 +170,9 @@ def test_latest_eligible_check_on_either_side_of_each_charged_start(model):
             assert bounded == whole
 
 
-def test_live_and_offline_cuts_inside_the_same_stock_step_are_identical(monkeypatch):
+def test_live_and_offline_cuts_inside_the_same_stock_step_are_identical():
     from napkin.program.checkpoint import decode, encode
 
-    monkeypatch.setattr(plan, 'LIMIT', 0)
     source = (
         SOURCE.split('    tick = event():')[0]
         + """    tick = event():
@@ -181,7 +183,7 @@ def test_live_and_offline_cuts_inside_the_same_stock_step_are_identical(monkeypa
 tank.tick.start()
 """
     )
-    model = compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
+    model = on_sparse(source)
     request = Request(2, everything=False, keys=(WATER, PULSE))
 
     def run(request):
@@ -204,10 +206,8 @@ tank.tick.start()
     assert live.value(WATER, at) == pytest.approx(10 + at / 2 + 0.375 * at**2, rel=1e-12)
 
 
-def test_real_posting_ends_the_moving_step_and_the_new_balance_holds(monkeypatch):
-    monkeypatch.setattr(plan, 'LIMIT', 0)
-    source = SOURCE.replace('this.pulse = 1', 'this.water = 20 L\n            this.on = 0')
-    model = compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
+def test_real_posting_ends_the_moving_step_and_the_new_balance_holds():
+    model = on_sparse(SOURCE.replace('this.pulse = 1', 'this.water = 20 L\n            this.on = 0'))
     record = Run(Plan.of(model.program, model.configuration)).run()
     assert record.failure is None
     stock = record.history(WATER)

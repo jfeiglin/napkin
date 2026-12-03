@@ -14,7 +14,9 @@ from tests.reference.from_program import run_of, value_at
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 
 
-def use_method(text, name, monkeypatch, solved_flow):
+def use_method(text, name, solved_flow):
+    """The compiled model of `text` whose run uses the method `name` (`Configuration.method`). For a
+    declared method, a solver of its own solves for the rate of the flow `yard.<solved_flow>`."""
     if name in ('declared', 'moving_declared'):
         text += f"""owner:
     share = solver:
@@ -23,25 +25,14 @@ def use_method(text, name, monkeypatch, solved_flow):
         solve_for:
             pipe.actual_rate
 """
-    connect = Plan.connect
-
-    def force(plan, *args, **kwargs):
-        groups = connect(plan, *args, **kwargs)
-        if name in ('declared', 'moving_declared'):
-            return [
-                replace(group, moves=name == 'moving_declared') if group.way == 'declared' else group
-                for group in groups
-            ]
-        return [replace(group, way=name) for group in groups]
-
-    monkeypatch.setattr(Plan, 'connect', force)
-    return compile_text(text, UNITS)
+    model = compile_text(text, UNITS)
+    return replace(model, configuration=replace(model.configuration, method=name))
 
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
 @pytest.mark.parametrize('rising', [True, False], ids=['rising', 'falling'])
 @pytest.mark.parametrize('gap', [-1, 1], ids=['early', 'late'])
-def test_a_grouped_threshold_posts_only_to_the_legs_approaching_it(method, rising, gap, monkeypatch):
+def test_a_grouped_threshold_posts_only_to_the_legs_approaching_it(method, rising, gap):
     at = Fraction(1) + Fraction(gap, 10_000_000_000)
     time = '0.9999999999' if gap < 0 else '1.0000000001'
     direction = 'first -> this.tank', 'second -> this.tank', 'tank -> this.other'
@@ -65,7 +56,7 @@ yard:
         after {time} h
 yard.clock.start()
 """
-    model = use_method(text, method, monkeypatch, 'large')
+    model = use_method(text, method, 'large')
     sign = 1 if rising else -1
     correction = 1 - at
     small = at / 2 + correction / 4
@@ -102,7 +93,7 @@ yard.clock.start()
 
 @pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('resting', [False, True], ids=['located-threshold', 'resting-bound'])
-def test_a_correction_preserves_a_second_stock_already_exactly_on_its_threshold(method, resting, monkeypatch):
+def test_a_correction_preserves_a_second_stock_already_exactly_on_its_threshold(method, resting):
     declarations = (
         """a: L = 0 L in [0 L,]
     flow refill: SOURCE -> this.a
@@ -131,7 +122,7 @@ yard:
         after 1 h
 yard.clock.start()
 """
-    model = use_method(text, method, monkeypatch, 'ab')
+    model = use_method(text, method, 'ab')
     oracle, error = run_of(model.program, model.configuration)
     assert error is None, error
     assert oracle.conservation()['balanced']
@@ -170,7 +161,7 @@ yard.clock.start()
 
 @pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('threshold', ['0.9999999999', '1', '1.0000000001', '1.000000005'])
-def test_placement_uses_the_same_gross_allowance_as_the_frozen_donor(method, threshold, monkeypatch):
+def test_placement_uses_the_same_gross_allowance_as_the_frozen_donor(method, threshold):
     text = f"""scenario "A grouped threshold draws from a finished lot"
     horizon 1 h
 yard:
@@ -205,7 +196,7 @@ yard.launch.start()
             '    old = event():',
             '    flow idle: SOURCE -> this.basin\n        request = 0 L/h\n    old = event():',
         )
-    model = use_method(text, method, monkeypatch, 'idle')
+    model = use_method(text, method, 'idle')
     oracle, error = run_of(model.program, model.configuration)
     run = Run(Plan.of(model.program, model.configuration))
     record = run.run()
@@ -259,9 +250,7 @@ yard.launch.start()
 @pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('within', [True, False], ids=['within-band', 'outside-band'])
 @pytest.mark.parametrize('same', [False, True], ids=['two-ends', 'same-end'])
-def test_incompatible_placements_keep_the_trajectory_and_report_both_targets(
-    method, within, same, monkeypatch
-):
+def test_incompatible_placements_keep_the_trajectory_and_report_both_targets(method, within, same):
     late = Fraction(1, 10**10) if within else Fraction(5, 10**9)
     second = 3 + late if same else 1 - late
     comparison = f'this.a <= {float(second)}' if same else f'this.b >= {float(second)}'
@@ -291,7 +280,7 @@ yard:
         after 1 h
 yard.clock.start()
 """
-    model = use_method(text, method, monkeypatch, 'ab')
+    model = use_method(text, method, 'ab')
     oracle, problem = run_of(model.program, model.configuration)
     run = Run(Plan.of(model.program, model.configuration))
     record = run.run()
@@ -330,9 +319,7 @@ yard.clock.start()
 @pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('limit', ['zero-floor', 'positive-floor', 'capacity'])
 @pytest.mark.parametrize('within', [True, False], ids=['within-band', 'outside-band'])
-def test_a_grouped_placement_checks_the_other_endpoint_before_posting_any_leg(
-    method, limit, within, monkeypatch
-):
+def test_a_grouped_placement_checks_the_other_endpoint_before_posting_any_leg(method, limit, within):
     upper = limit == 'capacity'
     floor = Fraction(1, 2) if limit == 'positive-floor' else 0
     room = Fraction(1, 10**10 if within else 10**9)
@@ -367,7 +354,7 @@ yard:
         after 1 h
 yard.clock.start()
 """
-    model = use_method(text, method, monkeypatch, 'through')
+    model = use_method(text, method, 'through')
     oracle, error = run_of(model.program, model.configuration)
     run = Run(Plan.of(model.program, model.configuration), (Breakpoint('yard.clock.step[0]'),))
     stop = run.run()
@@ -396,7 +383,7 @@ yard.clock.start()
 
 
 @pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
-def test_a_resting_neighbor_keeps_room_smaller_than_a_float_at_its_ceiling(method, monkeypatch):
+def test_a_resting_neighbor_keeps_room_smaller_than_a_float_at_its_ceiling(method):
     text = """scenario "A pass-through stock with a carried remainder"
     horizon 1.25 h
 yard:
@@ -415,7 +402,7 @@ yard:
         after 0.9999999999 h
 yard.collect.start()
 """
-    model = use_method(text, method, monkeypatch, 'ab')
+    model = use_method(text, method, 'ab')
     at, gap = Fraction('0.9999999999'), Fraction('0.0000000001')
     pool = 4_000_000 - gap
     assert float(pool) == 4_000_000

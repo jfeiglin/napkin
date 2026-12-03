@@ -19,13 +19,13 @@ yard:
 
 
 @pytest.mark.parametrize('taken', [False, True], ids=['untaken', 'taken'])
-def test_a_failure_fails_the_run_only_where_a_taken_side_reads_it(taken, monkeypatch):
+def test_a_failure_fails_the_run_only_where_a_taken_side_reads_it(taken):
     request = (
         'this.broken if this.stock >= 0 L else 0.5 L/h'
         if taken
         else '0.5 L/h if this.stock >= 0 L else this.broken'
     )
-    model = use_method(SOURCE.format(request=request), 'sparse', monkeypatch, 'drain')
+    model = use_method(SOURCE.format(request=request), 'sparse', 'drain')
     record = run(model.program, model.configuration)
     if taken:
         assert record.failure is not None

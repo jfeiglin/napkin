@@ -1,6 +1,6 @@
 """A continuously changing filter can select a new row while the lookup key stays fixed."""
 
-from unittest.mock import patch
+from dataclasses import replace
 
 import pytest
 
@@ -44,8 +44,8 @@ def test_filtered_lookup_switches_at_the_membership_boundary(key, way):
             maximize(out.actual_rate)
 """
     model = compile_text(source, UNITS)
-    with patch('napkin.engine.timeline.plan.LIMIT', 0 if way == 'sparse' else 150):
-        record = run(model.program, model.configuration)
+    # The method of the run: the sparse integrator, or the engine's own choice.
+    record = run(model.program, replace(model.configuration, method='sparse' if way == 'sparse' else None))
     assert record.failure is None, record.failure
     # At 1 h the higher-ranked row leaves. Both keys are always above both ranks.
     times = [0.5, 1.5, 2]
@@ -63,8 +63,7 @@ def test_a_fixed_lookup_key_exposes_both_ends_of_short_eligibility():
     )
     source = source.replace('limit > this.clock', 'opening <= this.clock and limit > this.clock')
     model = compile_text(source, UNITS)
-    with patch('napkin.engine.timeline.plan.LIMIT', 0):
-        record = run(model.program, model.configuration)
+    record = run(model.program, replace(model.configuration, method='sparse'))
     assert record.failure is None, record.failure
     rate, stock = read(record, model.program, ['yard.fill.actual_rate', 'yard.stock'], [0.5, 1, 1.5, 2])
     assert rate.values == pytest.approx([3, 2, 3, 3])

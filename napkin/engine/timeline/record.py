@@ -1178,6 +1178,7 @@ class Recorder:
             tuple(sorted(plan.comparison_scales.items())),
             tuple(sorted(self.run.unchecked_time_rates.items())) if self.run is not None else (),
             (*self.fits.ends, end) if end > self.fits.ends[-1] else tuple(self.fits.ends),
+            plan.configuration.method,
         )
         made = Record(manifest, tuple(held), trace, failure)
         if not ongoing:

@@ -212,7 +212,8 @@ def oracle_view(case, program):
 
 def engine_view(case, program, checkpoint, sparse):
     stops = (Breakpoint('plant.work.step[1]'),) if checkpoint else ()
-    machine = Run(Plan.of(program, CONFIG), stops)
+    # The sparse integrator, or the engine's own choice (`Configuration.method`).
+    machine = Run(Plan.of(program, replace(CONFIG, method='sparse' if sparse else None)), stops)
     ways = {flow: group.way for group in machine.plan.sets for flow in group.flows}
     assert ways == dict.fromkeys(('plant.tap', 'plant.ramp'), 'sparse' if sparse else 'component'), ways
     rec = machine.run()
@@ -406,10 +407,7 @@ def check_transform(seed, name, record_property):
         candidate = text_program(case, spelling).program
     for probe in (-2, 2) if name == 'roundoff' else (0,):
         label = f'{name} {probe:+d}' if probe else name
-        with (
-            patch('napkin.engine.timeline.plan.LIMIT', 0 if name == 'sparse' else 150),
-            patch.object(stocks, 'LEDGER_PROBE', probe),
-        ):
+        with patch.object(stocks, 'LEDGER_PROBE', probe):
             changed = engine_view(case, candidate, checkpoint=name == 'checkpoint', sparse=name == 'sparse')
         oracle_tie = compare(changed, expected, seed, label + ' vs reference')
         pair_tie = compare(changed, original_view, seed, label + ' vs original')

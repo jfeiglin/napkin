@@ -207,7 +207,7 @@ def test_a_pulse_due_to_roundoff_marks_the_accepted_step():
 
 
 @pytest.mark.parametrize('method', ('sparse', 'component', 'moving_declared'))
-def test_a_large_affine_through_flow_marks_roundoff_at_an_empty_store(method, monkeypatch):
+def test_a_large_affine_through_flow_marks_roundoff_at_an_empty_store(method):
     model = use_method(
         """scenario "An affine rate through an empty store"
     horizon 4 h
@@ -221,7 +221,6 @@ yard:
         request = 20000000 L/h
 """,
         method,
-        monkeypatch,
         'fill',
     )
     record = Run(Plan.of(model.program, model.configuration)).run()
@@ -304,7 +303,7 @@ yard:
     ('method', 'reinstall'),
     [('sparse', True), ('component', True), ('moving_declared', True), ('sparse', False)],
 )
-def test_a_pulse_on_the_selected_clock_arm_inside_its_band(method, reinstall, monkeypatch):
+def test_a_pulse_on_the_selected_clock_arm_inside_its_band(method, reinstall):
     import math
 
     # A narrower band also puts the start outside it. The clock contact then
@@ -330,7 +329,6 @@ yard:
         request = {rate}
 {change}""",
         method,
-        monkeypatch,
         'fill',
     )
     key = Key('yard', ('water',))
@@ -344,7 +342,7 @@ yard:
 
 @pytest.mark.parametrize('method', ('sparse', 'component', 'moving_declared'))
 @pytest.mark.parametrize('curved', (False, True))
-def test_two_close_clock_edges_or_a_curved_time_test_can_enclose_a_pulse(method, curved, monkeypatch):
+def test_two_close_clock_edges_or_a_curved_time_test_can_enclose_a_pulse(method, curved):
     window = '((t - 1.25006 h) / (1 h)) ** 2 < 0.0000000025' if curved else 't > 1.25001 h and t < 1.25011 h'
     model = use_method(
         f"""scenario "A short window"
@@ -355,7 +353,6 @@ yard:
         request = formula(10 L/h if {window} else 0 L/h)
 """,
         method,
-        monkeypatch,
         'fill',
     )
     key = Key('yard', ('water',))
@@ -375,7 +372,6 @@ yard:
         request = formula(10 L/h if t > 1.25001 h and t < 1.250010005 h else 0 L/h)
 """,
         'moving_declared',
-        monkeypatch,
         'fill',
     )
     batches = []
@@ -518,7 +514,6 @@ yard:
         request = formula(10 L/h if {test} else 0 L/h)
 """,
             method,
-            monkeypatch,
             'fill',
         )
         checks.clear()

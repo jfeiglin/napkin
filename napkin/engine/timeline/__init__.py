@@ -13,6 +13,8 @@ It reads a program (`napkin/program`) under a run configuration and gives the re
   the refusal of a part that the engine does not run, with its reason.
 - `read(record, program, paths, times)`: the values of named paths at chosen times, each in its
   declared unit (`record.py`).
+- `methods_for(program, configuration)`: the methods that can hold each connected set of a run at its
+  start, which `Configuration.method` chooses (`plan.choose`).
 
 What it runs: inputs (set by the configuration or by their defaults, which a draw can give), stored
 numbers, yes/no values, enum members and texts with their bounds, formulas, and directed flows
@@ -45,14 +47,18 @@ moving rates; `ways.py` holds them, and builds again the sets that a moment chan
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from ...program.checkpoint import CheckpointError
+from ...program.config import METHODS
+from ..errors import SimulationError
 from .chance import paused
 from .checkpoints import engine_version, program_digest
-from .plan import Outside, Plan
+from .plan import SOLVED, Outside, Plan, holds
 from .record import Reading, read
 from .run import Run
 
-__all__ = ['Outside', 'Plan', 'Reading', 'Run', 'paused', 'read', 'resume', 'run']
+__all__ = ['Outside', 'Plan', 'Reading', 'Run', 'methods_for', 'paused', 'read', 'resume', 'run']
 
 
 def run(program, configuration, breakpoints=()):
@@ -62,6 +68,32 @@ def run(program, configuration, breakpoints=()):
     (`Outside`), and so is a configuration that the program cannot take
     (`napkin.program.config.ConfigurationError`)."""
     return Run(Plan.of(program, configuration), breakpoints).run()
+
+
+def methods_for(program, configuration):
+    """The methods that can hold each connected set of a run of a program at its start: {the name of
+    the set, its first flow or its solver: the methods, in the order of `config.METHODS`}. A method
+    holds a set when it applies to the set (`plan.choose`) and a run that forces it
+    (`Configuration.method`) runs the set on it at its start: the method can hold what the set is
+    (`plan.holds`), and the set integrates with no other set there or the method is Sparse
+    (`Ways.integration`). A part that this engine does not run is refused (`Outside`)."""
+    found = {}
+    for method in METHODS:
+        plan = Plan.of(program, replace(configuration, method=method))
+        try:
+            made, _, _, integrates = Run(plan).ways.integration(list(plan.sets))
+        except SimulationError:  # a run on this method stops at its start
+            made, integrates = plan.sets, None
+        for index, connected in enumerate(made):
+            group = connected.group
+            held = found.setdefault(group.name, [])
+            if (
+                integrates is not None
+                and (method in SOLVED) == group.solver
+                and holds(method, replace(group, integrates=integrates[index]))
+            ):
+                held.append(method)
+    return {name: tuple(methods) for name, methods in found.items()}
 
 
 def resume(program, checkpoint):

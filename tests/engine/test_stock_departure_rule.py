@@ -42,7 +42,7 @@ yard:
         request = {outflow} L/h
         capacity = {outflow} L/h
 """
-    model = use_method(text, method, monkeypatch, 'feed')
+    model = use_method(text, method, 'feed')
     oracle, error = run_of(model.program, model.configuration)
     assert error is None and oracle.conservation()['balanced']
     (component,) = oracle.components
@@ -85,7 +85,7 @@ yard:
 
 @pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('upper', [False, True], ids=['floor', 'ceiling'])
-def test_one_way_traffic_can_leave_a_bound_even_at_a_tiny_rate(method, upper, monkeypatch):
+def test_one_way_traffic_can_leave_a_bound_even_at_a_tiny_rate(method, upper):
     opening = '0.0000000001' if upper else '0'
     ends = 'this.stock -> SINK' if upper else 'SOURCE -> this.stock'
     text = f"""scenario "One-way flow leaving a bound"
@@ -96,7 +96,7 @@ yard:
         request = 0.000000000000001 L/h
         capacity = 0.000000000000001 L/h
 """
-    model = use_method(text, method, monkeypatch, 'tap')
+    model = use_method(text, method, 'tap')
     oracle, error = run_of(model.program, model.configuration)
     assert error is None and oracle.conservation()['balanced']
     machine = Run(Plan.of(model.program, model.configuration))
@@ -111,7 +111,7 @@ yard:
 
 
 @pytest.mark.parametrize('moving', [False, True], ids=['declared', 'moving-declared'])
-def test_a_held_allocation_face_keeps_both_hard_transfers_on_its_books(moving, monkeypatch):
+def test_a_held_allocation_face_keeps_both_hard_transfers_on_its_books(moving):
     text = """scenario "Fixed hard rates at an empty stock"
     horizon 2 h
 yard:
@@ -135,15 +135,8 @@ yard:
 yard.inspect.start()
 """
     model = compile_text(text, {'L': {'volume': 1}, 'h': {'time': 1}})
-    connect = Plan.connect
-
-    def force(plan, *args, **kwargs):
-        return [
-            replace(g, moves=moving) if g.way == 'declared' else g for g in connect(plan, *args, **kwargs)
-        ]
-
-    monkeypatch.setattr(Plan, 'connect', force)
-    program, config = model.program, model.configuration
+    program = model.program
+    config = replace(model.configuration, method='moving_declared' if moving else 'declared')
     oracle, error = run_of(program, config)
     assert error is None and oracle.conservation()['balanced']
     input_rate, output_rate, unit = Fraction(1), Fraction('0.999999999999'), Fraction('0.000000000001')
@@ -173,7 +166,7 @@ yard.inspect.start()
 
 
 @pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
-def test_a_held_faces_intermediate_history_tracks_its_posted_legs(method, monkeypatch):
+def test_a_held_faces_intermediate_history_tracks_its_posted_legs(method):
     text = """scenario "A capped inlet at a full tank"
     horizon 40 h
 yard:
@@ -186,7 +179,7 @@ yard:
     flow second: this.tank -> SINK
         request = 0.7 L/h
 """
-    model = use_method(text, method, monkeypatch, 'fill')
+    model = use_method(text, method, 'fill')
     machine = Run(Plan.of(model.program, model.configuration))
     record = machine.run()
     assert record.failure is None
@@ -218,7 +211,7 @@ yard:
     flow tap: this.stock -> SINK
         request = 1 L/h
 """
-    model = use_method(text, 'moving_declared', monkeypatch, 'tap')
+    model = use_method(text, 'moving_declared', 'tap')
     solve, at = MovingDeclared.answer, MovingDeclared._at
     flags, made, stale, hits = [], {}, [], []
 

@@ -85,7 +85,7 @@ def test_whole_balance_must_fit_both_ends_and_rollback_the_entire_stage(floor, u
         ('moving_declared', 'MovingDeclared'),
     ],
 )
-def test_a_stage_can_move_the_residual_held_back_from_a_pipe(method, way_type, monkeypatch):
+def test_a_stage_can_move_the_residual_held_back_from_a_pipe(method, way_type):
     text = """scenario "An allocated floor with a spendable residual"
     horizon 1 h
 yard:
@@ -99,7 +99,7 @@ yard:
             move this.stock from this.stock to this.receipt
 yard.collect.start()
 """
-    model = use_method(text, method, monkeypatch, 'pipe')
+    model = use_method(text, method, 'pipe')
     oracle, error = run_of(model.program, model.configuration)
     machine = Run(Plan.of(model.program, model.configuration))
     record = machine.run()

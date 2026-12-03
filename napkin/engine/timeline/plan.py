@@ -72,7 +72,9 @@ continuous engine and the record read these names; nothing reads the spelling of
 - **Connected sets.** A flow joins the ends of its connections, and a request or a capacity, of a
   connection or of an endpoint at its ends, that reads a store, through formulas, reductions or
   directly, joins that store to the flow's set: what a rate reads that moves is in its own set.
-  Each set has its way (`Connected.way`): a set of one directed flow with no endpoint settings whose
+  Each set has its way (`Connected.way`), which `choose` gives it: the method that the configuration
+  forces (`Configuration.method`), where it applies to the set, else the engine's own rule. By that
+  rule a set of one directed flow with no endpoint settings whose
   rates read nothing that moves runs on arrays with every other such set (`family.py`); any other
   set whose rates read nothing that moves runs on lines (`lines.py`), at any size; a set whose rates
   move runs as one component of the continuous engine (`component.py`) when its flows are directed,
@@ -122,6 +124,7 @@ lets through.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import math
 from bisect import bisect_right
@@ -134,7 +137,7 @@ from ...core.units import rational
 from ...expressions import UnitSystem, evaluate
 from ...program import parts as p
 from ...program.check import Resolver, Scope
-from ...program.config import ConfigurationError, Quantity
+from ...program.config import METHODS, ConfigurationError, Quantity
 from ...program.record import Key, occurrence_owner
 from ...program.refs import (
     By,
@@ -194,12 +197,14 @@ STARTS = (INPUT, STATE, CAPTURE, LINK)  # the kinds that the start of a run eval
 FIXED = (INPUT, LINK)  # what an assertion over inputs may read
 BUILTINS = p.OCCURRENCE_PROPERTIES
 SIDES = ('outflow', 'inflow')  # the endpoints of a stored number
-# The ways of a connected set (`Connected.way`).
-FAMILY, LINES, COMPONENT, SPARSE, DECLARED = 'family', 'lines', 'component', 'sparse', 'declared'
+# The methods of a connected set (`choose`): `Connected.way` is one of the first five, and a set of a
+# declared solver on MovingDeclared is `DECLARED` with `Connected.moves` (`method_of`).
+FAMILY, LINES, COMPONENT, SPARSE, DECLARED, MOVING_DECLARED = METHODS
+SOLVED = (DECLARED, MOVING_DECLARED)  # the methods of a set of a declared solver; the others are plain
 # The kinds of a flow (`Flow.kind`), and the roles of a connection (`Connection.role`).
 DIRECTED, ROUTE, LEGS = 'directed', 'route', 'legs'
 DIRECT, FORWARD, BACKWARD, LEG = 'direct', 'forward', 'backward', 'leg'
-LIMIT = 150  # the most stores of a component of the continuous engine (R-A4a-04)
+LIMIT = 150  # the most stores of a set that the engine's own rule gives to Component (`choose`)
 
 
 class Outside(Exception):
@@ -327,6 +332,75 @@ class End:
 
 
 @dataclass(frozen=True)
+class Group:
+    """What the choice of the method of a connected set reads of the set (`choose`): its name (its
+    first flow, or its solver); whether a declared solver owns it; whether it moves (its settings, or
+    its solver's problem, read the time or a stock that moves); its number of stocks; whether it is
+    one directed flow, and whether all its flows are directed; whether an endpoint of its stocks has
+    a setting (`Plan.settled`); whether a keyed read that it reads moves; whether each of its stocks
+    meets at most one flow on each side; and whether it integrates with another set
+    (`Ways.integration`): it reads a rate of another set that moves between moments, or another set
+    reads its rates so."""
+
+    name: str
+    solver: bool
+    moves: bool
+    stores: int
+    single: bool
+    directed: bool
+    settled: bool
+    looked: bool
+    once: bool
+    integrates: bool = False
+
+
+def holds(method, group):
+    """Whether a method can hold a connected set (docs/engine/methods.md). Declared holds a declared
+    solver's set whose problem does not move, and MovingDeclared every declared solver's set. Of the
+    other sets: Sparse holds each; Lines each that does not move; Family each that does not move and
+    is one directed flow with no endpoint settings; Component each with stocks whose flows are
+    directed, with no endpoint settings and no keyed read that moves. A set that integrates with
+    another runs with it on Sparse."""
+    if method in SOLVED:
+        return group.solver and (method == MOVING_DECLARED or not group.moves)
+    if group.solver:
+        return False
+    if method == SPARSE:
+        return True
+    if group.integrates:
+        return False
+    if method == COMPONENT:
+        return group.stores > 0 and group.directed and not group.settled and not group.looked
+    return not group.moves and (method == LINES or (group.single and not group.settled))
+
+
+def choose(group, forced=None):
+    """The method of a connected set (docs/engine/methods.md, "How the plan chooses a method"): the
+    method `forced` (`Configuration.method`) where it applies to the set, a plain method to a set of
+    no declared solver and Declared or MovingDeclared to a declared solver's, else the engine's own
+    rule. A forced method that cannot hold a set that it applies to (`holds`) stops the run, and
+    names the set: no other method runs it."""
+    if forced is not None and (forced in SOLVED) == group.solver:
+        if not holds(forced, group):
+            raise SimulationError(
+                f'{group.name}: the method {forced}, which the configuration chooses, cannot hold this '
+                'connected set (docs/engine/methods.md)'
+            )
+        return forced
+    if group.solver:
+        return MOVING_DECLARED if group.moves else DECLARED
+    if group.integrates:
+        return SPARSE
+    if not group.stores:  # a pipe with no stock at either end
+        return SPARSE if group.moves else LINES
+    if not group.moves:
+        return FAMILY if group.single and not group.settled else LINES
+    if holds(COMPONENT, group) and group.once and group.stores <= LIMIT:
+        return COMPONENT
+    return SPARSE
+
+
+@dataclass(frozen=True)
 class Connected:
     """A connected set of stores and flows, the formulas and reductions that its rates read, each
     after those that it reads, the keyed reads by the time that they read, and its way: `FAMILY`,
@@ -335,7 +409,9 @@ class Connected:
     settings read, so it settles after them; `reads` is every engine name that its settings read,
     through formulas, reductions and dynamic reads, so that a moment knows which writes touch it. A
     set of a declared solver has its id (`solver`), its results other than rates (`results`), and
-    whether what its problem reads moves between moments (`moves`)."""
+    whether what its problem reads moves between moments (`moves`), or whether it runs on
+    MovingDeclared. `group` is what the choice of its way read of it (`choose`), when the plan made
+    it; a set that a checkpoint restores has none, and keeps its way."""
 
     stores: tuple[str, ...]
     flows: tuple[str, ...]
@@ -347,6 +423,12 @@ class Connected:
     solver: str | None = None
     results: tuple[str, ...] = ()
     moves: bool = False
+    group: Group | None = dataclasses.field(default=None, compare=False, repr=False)
+
+
+def method_of(connected):
+    """The method of a connected set: its way, or MovingDeclared for `DECLARED` with `moves`."""
+    return MOVING_DECLARED if connected.way == DECLARED and connected.moves else connected.way
 
 
 @dataclass(frozen=True)
@@ -3005,25 +3087,29 @@ class Plan:
                 leaf in self.keyed and self.lookup_moves(leaf, moving)
                 for leaf in found.leaves | found.stepped
             )
-            if sid is not None:
-                way = DECLARED
-            elif not stores and members and members[0] in storeless:
+            if sid is None and not stores and members and members[0] in storeless:
                 # A pipe with no stock of its own follows the changing stores on their installed
                 # segments. Their levels are dependencies in the same order as moving rate reads.
                 rates.update(leaf for leaf in found.leaves if leaf in moving)
-                way = SPARSE if moves else LINES
-            elif not moves:
-                way = FAMILY if len(members) == 1 and not settled and directed else LINES
-            elif (
-                directed
-                and not settled
-                and not looked
-                and len(stores) <= LIMIT
-                and all(meets.get((store, side), 0) <= 1 for store in stores for side in SIDES)
-            ):
-                way = COMPONENT
-            else:
-                way = SPARSE
+            group = Group(
+                (members or (sid,))[0],
+                sid is not None,
+                moves,
+                len(stores),
+                len(members) == 1 and directed,
+                directed,
+                settled,
+                looked,
+                all(meets.get((store, side), 0) <= 1 for store in stores for side in SIDES),
+            )
+            try:
+                method = choose(group, self.configuration.method)
+            except SimulationError as refusal:
+                self.fail(str(refusal))
+                method = choose(group)  # the run stops at its start, with the refusal
+            way = DECLARED if method == MOVING_DECLARED else method
+            if sid is not None:
+                moves = method == MOVING_DECLARED
             made.append(
                 Connected(
                     tuple(stores),
@@ -3036,6 +3122,7 @@ class Plan:
                     sid,
                     results,
                     moves,
+                    group,
                 )
             )
         return made

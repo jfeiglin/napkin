@@ -26,7 +26,7 @@ GROWTH = 0.5 / YEAR_H  # per hour: half a year's growth rate
 
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
-def test_an_explicit_time_pulse_supplies_its_integral(method, monkeypatch):
+def test_an_explicit_time_pulse_supplies_its_integral(method):
     source = """scenario "A short delivery"
     horizon 4 h
 yard:
@@ -34,7 +34,7 @@ yard:
     flow fill: SOURCE -> this.water
         request = formula(10 L/h * exp(-((t - 2 h) / 0.01 h) ** 2))
 """
-    model = use_method(source, method, monkeypatch, 'fill')
+    model = use_method(source, method, 'fill')
     record = run(model.program, model.configuration)
     assert record.failure is None
     water = read(record, model.program, ['yard.water'], [4])[0].values[0]

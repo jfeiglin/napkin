@@ -32,9 +32,7 @@ UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
 )
 @pytest.mark.parametrize('rises', [True, False], ids=['exhausted', 'headroom'])
 @pytest.mark.parametrize('cut', [False, True], ids=['continuous', 'resumed'])
-def test_a_grouped_placement_uses_the_moving_capacity_over_its_accepted_prefix(
-    kind, method, rises, cut, monkeypatch
-):
+def test_a_grouped_placement_uses_the_moving_capacity_over_its_accepted_prefix(kind, method, rises, cut):
     cap = 't / (1 h) * (1 L/h)' if rises else '(3 - t / (1 h)) * (1 L/h)'
     target = '0.5000000001' if rises else '1.0000000001'
     stock_cap = f'\n        inflow.capacity = formula({cap})' if kind == 'inflow' else ''
@@ -71,15 +69,7 @@ yard.cut.start()
         if kind == 'equation':
             text += f'        constraints:\n            pipe.actual_rate <= {cap}\n'
     model = compile_text(text, UNITS)
-    connect = Plan.connect
-
-    def force(plan, *args, **kwargs):
-        return [
-            replace(group, moves=True) if method == 'moving_declared' else replace(group, way=method)
-            for group in connect(plan, *args, **kwargs)
-        ]
-
-    monkeypatch.setattr(Plan, 'connect', force)
+    model = replace(model, configuration=replace(model.configuration, method=method))
     stops = [Breakpoint('yard.clock.step[0]')]
     if cut:
         stops.insert(0, Breakpoint('yard.cut.step[0]'))
@@ -113,7 +103,7 @@ yard.cut.start()
 
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
-def test_a_capacity_that_opens_at_the_cut_does_not_cover_earlier_transfers(method, monkeypatch):
+def test_a_capacity_that_opens_at_the_cut_does_not_cover_earlier_transfers(method):
     from tests.engine.test_threshold_transfer_placement import use_method
 
     source = """scenario "A hard capacity opens at the cutoff"
@@ -131,7 +121,7 @@ yard:
         after 1 h
 yard.clock.start()
 """
-    model = use_method(source, method, monkeypatch, 'fill')
+    model = use_method(source, method, 'fill')
     run = Run(Plan.of(model.program, model.configuration))
     record = run.run()
     assert record.failure is None and record.end == 1

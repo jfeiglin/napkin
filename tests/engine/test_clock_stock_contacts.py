@@ -23,7 +23,7 @@ from tests.reference.from_program import run_of, value_at
     ],
 )
 @pytest.mark.parametrize('time', ['0.9999999999', '1.0000000001'])
-def test_a_clock_switch_and_a_watch_place_the_tank_using_the_incoming_rates(method, route, time, monkeypatch):
+def test_a_clock_switch_and_a_watch_place_the_tank_using_the_incoming_rates(method, route, time):
     ends = '<->' if route else '->'
     later = '-0.3' if route else '0.2'
     source = f"""scenario "A clock switch and a tank watch"
@@ -44,7 +44,7 @@ yard:
         after {time} h
 yard.clock.start()
 """
-    model = use_method(source, method, monkeypatch, 'steady')
+    model = use_method(source, method, 'steady')
     oracle, error = run_of(model.program, model.configuration)
     assert error is None, error
     run = Run(Plan.of(model.program, model.configuration), (Breakpoint('yard.clock.step[0]'),))

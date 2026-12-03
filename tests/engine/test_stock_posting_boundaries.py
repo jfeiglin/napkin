@@ -75,12 +75,10 @@ plant:
 
 
 @pytest.mark.parametrize('sparse', [False, True])
-def test_recorded_stock_at_horizon_is_the_same_rounded_balance_a_stage_can_spend(sparse, monkeypatch):
-    from napkin.engine.timeline import plan
-
-    monkeypatch.setattr(plan, 'LIMIT', 0 if sparse else 150)
+def test_recorded_stock_at_horizon_is_the_same_rounded_balance_a_stage_can_spend(sparse):
     model = compile_text(TRANSFERRING_STOCK, UNITS)
-    machine = Run(Plan.of(model.program, model.configuration))
+    # The sparse integrator, or the engine's own choice (`Configuration.method`).
+    machine = Run(Plan.of(model.program, replace(model.configuration, method='sparse' if sparse else None)))
     record = machine.run()
     assert record.failure is None, record.failure
     delivered = Fraction(1, 20)
@@ -93,10 +91,7 @@ def test_recorded_stock_at_horizon_is_the_same_rounded_balance_a_stage_can_spend
 
 
 @pytest.mark.parametrize('cutoff', ['horizon', 'checkpoint', 'failure'])
-def test_selected_stock_alias_shows_the_exact_balance_at_an_inclusive_cutoff(cutoff, monkeypatch):
-    from napkin.engine.timeline import plan
-
-    monkeypatch.setattr(plan, 'LIMIT', 0)
+def test_selected_stock_alias_shows_the_exact_balance_at_an_inclusive_cutoff(cutoff):
     source = TRANSFERRING_STOCK
     if cutoff != 'horizon':
         source += """    zero = 0
@@ -106,6 +101,7 @@ def test_selected_stock_alias_shows_the_exact_balance_at_an_inclusive_cutoff(cut
 plant.inspect.start()
 """
     model = compile_text(source, UNITS)
+    model = replace(model, configuration=replace(model.configuration, method='sparse'))
     key, pool = Key('plant', ('reported_pool',)), Key('plant', ('pool',))
     request = replace(
         model.configuration.request,
@@ -138,10 +134,7 @@ plant.inspect.start()
     assert observe(replace(request, pieces=charged)) == record
 
 
-def test_rebound_stock_alias_chain_keeps_its_prefix_across_a_checkpoint(monkeypatch):
-    from napkin.engine.timeline import plan
-
-    monkeypatch.setattr(plan, 'LIMIT', 0)
+def test_rebound_stock_alias_chain_keeps_its_prefix_across_a_checkpoint():
     model = compile_text(
         TRANSFERRING_STOCK
         + """    watched: formula(L) = formula(this.donor)
@@ -154,7 +147,8 @@ plant.inspect.start()
 """,
         UNITS,
     )
-    live = Run(Plan.of(model.program, model.configuration), (Breakpoint('plant.inspect.step[1]'),))
+    config = replace(model.configuration, method='sparse')
+    live = Run(Plan.of(model.program, config), (Breakpoint('plant.inspect.step[1]'),))
     checkpoint = loads(dumps(live.run()))
     assert checkpoint.stop.t == 0.5
     early = [0, 0.1, 0.2]

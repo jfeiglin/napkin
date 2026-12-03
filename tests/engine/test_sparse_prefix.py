@@ -9,7 +9,7 @@ from scipy.integrate._ivp.radau import C
 
 from napkin.engine.continuous.transfers import radau_amount
 from napkin.engine.errors import SimulationError
-from napkin.engine.timeline import Plan, Run, plan
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.record import collocated
 from napkin.engine.timeline.sparse import Sparse
 from napkin.model.compile import compile_text
@@ -17,11 +17,16 @@ from napkin.program.checkpoint import Breakpoint, dumps, loads
 from tests.engine.resume_parity import assert_resume_parity
 
 
+def on_sparse(model):
+    """A compiled model whose run uses the sparse integrator (`Configuration.method`)."""
+    return replace(model, configuration=replace(model.configuration, method='sparse'))
+
+
 @pytest.fixture
-def model(monkeypatch):
-    monkeypatch.setattr(plan, 'LIMIT', 0)
-    return compile_text(
-        """scenario "Two metered pipes"
+def model():
+    return on_sparse(
+        compile_text(
+            """scenario "Two metered pipes"
     horizon 2 h
 tank:
     water: L = 10 L
@@ -36,7 +41,8 @@ tank:
         after 0 h
 tank.tick.start()
 """,
-        {'L': {'volume': 1}, 'h': {'time': 1}},
+            {'L': {'volume': 1}, 'h': {'time': 1}},
+        )
     )
 
 
@@ -230,10 +236,7 @@ def test_a_speculative_step_is_charged_once_when_its_first_prefix_is_used(model,
 
 
 @pytest.mark.parametrize('small_limit', (False, True))
-def test_expensive_future_step_at_the_evaluation_limit_retries_only_the_required_prefix(
-    monkeypatch, small_limit
-):
-    monkeypatch.setattr(plan, 'LIMIT', 0)
+def test_expensive_future_step_at_the_evaluation_limit_retries_only_the_required_prefix(small_limit):
     model = compile_text(
         """scenario "A pulse beyond the required interval"
     horizon 2 h
@@ -246,6 +249,7 @@ tank:
 """,
         {'L': {'volume': 1}, 'h': {'time': 1}},
     )
+    model = on_sparse(model)
     control = _prepared_way(model)
     spent = control.evaluations
     assert control.peek(control.run.limit) == control.run.limit

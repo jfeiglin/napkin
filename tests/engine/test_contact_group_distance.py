@@ -27,6 +27,11 @@ METHODS = {
 }
 
 
+def configured(case, method):
+    """A compiled model whose run uses a method (`Configuration.method`)."""
+    return replace(case, configuration=replace(case.configuration, method=method))
+
+
 def gauge(method, target, horizon, *, mixed=False, empty=False, empty_at='0.5', ceiling='pipe', close=False):
     pipe_cap = f'\n        capacity = formula({CEILING})' if ceiling == 'pipe' else ''
     end_cap = f'\n        inflow.capacity = formula({CEILING})' if ceiling == 'endpoint' else ''
@@ -78,22 +83,7 @@ yard.extra.start()
 """
         if ceiling == 'solver':
             source += f'        constraints:\n            pipe.actual_rate <= {CEILING}\n'
-    return compile_text(source, UNITS)
-
-
-def force(method, monkeypatch):
-    connect = Plan.connect
-
-    def groups(plan, *args, **kwargs):
-        found = connect(plan, *args, **kwargs)
-        if method in ('declared', 'moving_declared'):
-            return [
-                replace(group, moves=method == 'moving_declared') if group.way == 'declared' else group
-                for group in found
-            ]
-        return [replace(group, way=method) if group.stores else group for group in found]
-
-    monkeypatch.setattr(Plan, 'connect', groups)
+    return configured(compile_text(source, UNITS), method)
 
 
 def results(case, restore, *, breakpoint='yard.clock.step[0]', stop_at=1, method=None):
@@ -124,10 +114,7 @@ def times(record, watch):
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
 @pytest.mark.parametrize('target', ['0.999999995', '1.000000005'])
-def test_a_time_near_stock_contact_keeps_its_true_time_on_either_side_of_the_stage(
-    method, target, monkeypatch
-):
-    force(method, monkeypatch)
+def test_a_time_near_stock_contact_keeps_its_true_time_on_either_side_of_the_stage(method, target):
     at = float(target)
     for empty, restore in ((False, False), (True, False), (True, True)):
         case = gauge(method, target, '1.1', empty=empty)
@@ -145,8 +132,7 @@ def test_a_time_near_stock_contact_keeps_its_true_time_on_either_side_of_the_sta
 
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
-def test_a_late_checkpoint_preserves_the_stock_crossing_beyond_the_hour(method, monkeypatch):
-    force(method, monkeypatch)
+def test_a_late_checkpoint_preserves_the_stock_crossing_beyond_the_hour(method):
     target = '1.000000005'
     for cut, restore in ((False, False), (True, False), (True, True)):
         case = gauge(method, target, '1.1', empty=cut, empty_at='0.99999')
@@ -158,8 +144,7 @@ def test_a_late_checkpoint_preserves_the_stock_crossing_beyond_the_hour(method, 
 
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
-def test_a_stage_at_the_horizon_does_not_consume_a_later_out_of_band_contact(method, monkeypatch):
-    force(method, monkeypatch)
+def test_a_stage_at_the_horizon_does_not_consume_a_later_out_of_band_contact(method):
     case = gauge(method, '1.000000005', '1')
     for restore in (False, True):
         record = results(case, restore)
@@ -170,10 +155,9 @@ def test_a_stage_at_the_horizon_does_not_consume_a_later_out_of_band_contact(met
 
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
-def test_one_stock_can_join_a_stage_without_consuming_another_stock_on_the_same_clock(method, monkeypatch):
+def test_one_stock_can_join_a_stage_without_consuming_another_stock_on_the_same_clock(method):
     # The same 5e-9 L gap fits the 10-L scale and lies outside the 1-L stock's band.
     threshold = '1.000000005'
-    force(method, monkeypatch)
     case = gauge(method, threshold, '1.1', mixed=True, empty=True)
     for restore in (False, True):
         record = results(case, restore)
@@ -187,8 +171,7 @@ def test_one_stock_can_join_a_stage_without_consuming_another_stock_on_the_same_
 @pytest.mark.parametrize(
     'method,ceiling', [('sparse', 'endpoint'), ('moving_declared', 'endpoint'), ('moving_declared', 'solver')]
 )
-def test_an_endpoint_or_declared_rate_ceiling_preserves_the_later_contact(method, ceiling, monkeypatch):
-    force(method, monkeypatch)
+def test_an_endpoint_or_declared_rate_ceiling_preserves_the_later_contact(method, ceiling):
     case = gauge(method, '1.000000005', '1.1', ceiling=ceiling)
     record = results(case, True)
     assert times(record, 'watch') == pytest.approx([1.000000005], abs=KINK_ERROR, rel=0)
@@ -197,8 +180,7 @@ def test_an_endpoint_or_declared_rate_ceiling_preserves_the_later_contact(method
 
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
-def test_half_a_litre_on_a_small_remaining_stock_cannot_be_moved_to_a_nearby_stage(method, monkeypatch):
-    force(method, monkeypatch)
+def test_half_a_litre_on_a_small_remaining_stock_cannot_be_moved_to_a_nearby_stage(method):
     source = """scenario "Half a litre near a clock crossing"
     horizon 1.000000008 h
 yard:
@@ -227,7 +209,7 @@ yard.cut.start()
         solve_for:
             pipe.actual_rate
 """
-    case = compile_text(source, UNITS)
+    case = configured(compile_text(source, UNITS), method)
     for restore in (False, True):
         record = results(case, restore)
         (seen,) = read(record, case.program, ['yard.seen'], [record.end])
@@ -264,8 +246,7 @@ def test_the_reference_keeps_each_stocks_exact_contact_time(target, horizon, mix
 
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
-def test_a_stage_that_closes_the_pipe_cancels_only_its_later_contact(method, monkeypatch):
-    force(method, monkeypatch)
+def test_a_stage_that_closes_the_pipe_cancels_only_its_later_contact(method):
     for target in ('0.999999995', '1.000000005'):
         case = gauge(method, target, '1.1', close=True)
         request = case.configuration.request
@@ -288,7 +269,7 @@ def mixed_model(source, method):
         solve_for:
             pipe.actual_rate
 """
-    return compile_text(source, UNITS)
+    return configured(compile_text(source, UNITS), method)
 
 
 @pytest.mark.parametrize('method', METHODS)
@@ -304,9 +285,7 @@ def mixed_model(source, method):
     ],
     ids=['clock-early', 'clock-late', 'clock-in-band', 'stock-early', 'stock-banded-visit', 'stock-once'],
 )
-def test_each_moving_stock_qualifies_at_a_nearby_stage(
-    method, threshold, second_stock, reset, expected, monkeypatch
-):
+def test_each_moving_stock_qualifies_at_a_nearby_stage(method, threshold, second_stock, reset, expected):
     from tests.reference.from_program import run_of
 
     # In the two-stock case the gap changes at only 1 L/h, yet each stock
@@ -339,7 +318,6 @@ yard:
         capacity = 999 L/h
 """
     source += 'yard.clock.start()\n'
-    force(method, monkeypatch)
     case = mixed_model(source, method)
     empty = mixed_model(
         source.replace(
@@ -365,14 +343,12 @@ yard.clock.start()""",
     assert [e.t for e in oracle.trace if e.kind == 'fire'] == [Fraction(expected)]
 
 
-@pytest.mark.parametrize('method', METHODS)
+# Family, Lines and Component cannot hold the meter, a pipe with no stock whose rate moves.
+@pytest.mark.parametrize('method', ['sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('read_stock', [True, False], ids=['stock-and-rate', 'rate-only'])
-def test_a_measured_rate_is_a_threshold_operand_but_cannot_place_its_input_stock(
-    method, read_stock, monkeypatch
-):
+def test_a_measured_rate_is_a_threshold_operand_but_cannot_place_its_input_stock(method, read_stock):
     from tests.reference.from_program import run_of, value_at
 
-    force(method, monkeypatch)
     # A SOURCE -> SINK meter exposes an exact rate expression to the locator.
     # The first guard reads the inventory and a clock-driven meter. The second
     # sees only the meter output, even though locating it uses the inventory.

@@ -14,9 +14,18 @@ from napkin.engine.timeline.sparse import Sparse
 from napkin.model.compile import compile_text
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
+# The method that each test runs on (`Configuration.method`).
+METHOD = {
+    Family: 'family',
+    Lines: 'lines',
+    ComponentWay: 'component',
+    Sparse: 'sparse',
+    DeclaredWay: 'declared',
+    MovingDeclared: 'moving_declared',
+}
 
 
-def touching(method, direction, monkeypatch, horizon=0.5):
+def touching(method, direction, horizon=0.5):
     single = method is Family
     if direction == 'outflow':
         stock, other = '1 L in [0 L,]', '0 L'
@@ -45,18 +54,7 @@ plant:
             pipe.actual_rate
 """
     model = compile_text(text, UNITS)
-    connect = Plan.connect
-    kinds = {ComponentWay: 'component', Sparse: 'sparse'}
-    if method in kinds or method is MovingDeclared:
-
-        def force(plan, *args):
-            sets = connect(plan, *args)
-            if method is MovingDeclared:
-                return [replace(group, moves=True) for group in sets]
-            return [replace(group, way=kinds[method]) for group in sets]
-
-        monkeypatch.setattr(Plan, 'connect', force)
-    machine = Run(Plan.of(model.program, model.configuration))
+    machine = Run(Plan.of(model.program, replace(model.configuration, method=METHOD[method])))
     result = machine.run()
     assert result.failure is None, result.failure
     assert type(machine.ways.instance_of('plant.first')) is method
@@ -65,8 +63,8 @@ plant:
 
 @pytest.mark.parametrize('method', [Family, Lines, ComponentWay, Sparse, DeclaredWay, MovingDeclared])
 @pytest.mark.parametrize('direction', ['outflow', 'inflow'])
-def test_contact_preserves_the_unequal_incoming_shares_and_both_ends(method, direction, monkeypatch):
-    machine = touching(method, direction, monkeypatch)
+def test_contact_preserves_the_unequal_incoming_shares_and_both_ends(method, direction):
+    machine = touching(method, direction)
     end = 0.5
     parts = [Fraction(1)] if method is Family else [Fraction(1, 3), Fraction(2, 3)]
     assert machine.stock_balance('plant.stock', end) == (direction == 'inflow')
@@ -80,8 +78,8 @@ def test_contact_preserves_the_unequal_incoming_shares_and_both_ends(method, dir
 
 
 @pytest.mark.parametrize('method', [Lines, ComponentWay, Sparse, DeclaredWay, MovingDeclared])
-def test_the_entire_contact_residual_follows_the_incoming_rates(method, monkeypatch):
-    machine = touching(method, 'outflow', monkeypatch, horizon=0.2)
+def test_the_entire_contact_residual_follows_the_incoming_rates(method):
+    machine = touching(method, 'outflow', horizon=0.2)
     state, t = machine.stock_state, machine.now
     way = machine.ways.instance_of('plant.first')
     names = ('plant.first', 'plant.second')
@@ -98,8 +96,8 @@ def test_the_entire_contact_residual_follows_the_incoming_rates(method, monkeypa
 
 
 @pytest.mark.parametrize('method', [Lines, ComponentWay, Sparse, DeclaredWay, MovingDeclared])
-def test_a_residual_stays_on_its_stock_when_both_approaching_legs_are_idle(method, monkeypatch):
-    machine = touching(method, 'outflow', monkeypatch)
+def test_a_residual_stays_on_its_stock_when_both_approaching_legs_are_idle(method):
+    machine = touching(method, 'outflow')
     # Both pipes are idle after the empty contact. Model a newly located residual on that
     # same physical face and compare each end before and after the correction.
     state = machine.stock_state

@@ -14,16 +14,12 @@ from napkin.program.config import Configuration, Request
 from tests.engine.test_random_solvers import program
 from tests.reference.from_program import run_of, value_at
 
+METHOD = {False: 'declared', True: 'moving_declared'}  # the method of the solver's set, by `moving`
+
 
 @pytest.fixture(params=[False, True], ids=['held', 'moving'])
-def moving(request, monkeypatch):
-    connect = Plan.connect
-
-    def use_declared(plan, *args, **kwargs):
-        groups = connect(plan, *args, **kwargs)
-        return [replace(group, moves=request.param) if group.way == 'declared' else group for group in groups]
-
-    monkeypatch.setattr(Plan, 'connect', use_declared)
+def moving(request):
+    """Whether the solver's set runs on MovingDeclared, else on Declared (`Configuration.method`)."""
     return request.param
 
 
@@ -31,7 +27,7 @@ def test_a_declared_face_with_balanced_through_flow_keeps_its_stock(moving):
     # Immediately after 3 h, 31/24 + 1 L/h enters t0 and 55/24 leaves it. Summing
     # the rounded rates gives a positive drift. Only t1 leaves its trajectory to hit zero.
     model, keys = program(875)
-    config = Configuration(Request(6))
+    config = Configuration(Request(6), method=METHOD[moving])
     oracle, failed = run_of(model, config)
     assert failed is None
     machine = Run(Plan.of(model, config), (Breakpoint('t2.change1.step[0]'),))
@@ -104,7 +100,7 @@ yard.change.start()
         return solved(self, t, *args)
 
     monkeypatch.setattr(DeclaredWay, '_solved', count)
-    run = Run(Plan.of(model.program, model.configuration))
+    run = Run(Plan.of(model.program, replace(model.configuration, method=METHOD[moving])))
     record = run.run()
     assert record.failure is None
     assert read(record, model.program, ['yard.water'], [0.5, 1, 1.5, 2])[0].values == pytest.approx(
@@ -145,7 +141,7 @@ yard:
 
     monkeypatch.setattr(DeclaredWay, '_refined_answer', measured)
     model = compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
-    machine = Run(Plan.of(model.program, model.configuration))
+    machine = Run(Plan.of(model.program, replace(model.configuration, method=METHOD[moving])))
     record = machine.run()
     assert record.failure is None, record.failure
     assert checked
