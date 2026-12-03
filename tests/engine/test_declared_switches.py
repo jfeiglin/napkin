@@ -139,6 +139,7 @@ def test_a_moving_solver_drains_at_the_incoming_rate_until_the_tank_reaches_two_
             assert water.values[0] == retained
 
 
+@pytest.mark.smoke
 def test_rebuilding_a_moving_solver_keeps_a_clock_switch_that_the_previous_moment_grouped():
     """A clock limit falls from 4 to 1 L/h. Two later moments still precede its raw 2 h root."""
     b = Builder({'h': {'time': 1}, 'L': {'volume': 1}})
@@ -210,6 +211,7 @@ def test_a_declared_limit_falls_to_zero_on_its_incoming_segment(source):
     assert rate.values == pytest.approx((1 / 2, 0, 0))
 
 
+@pytest.mark.smoke
 def test_a_source_to_sink_pipe_follows_the_moving_rate_of_a_declared_solver():
     """The solver supplies 4 − t L/h and the independent pipe asks for that answer."""
     b = Builder({'h': {'time': 1}, 'L': {'volume': 1}})

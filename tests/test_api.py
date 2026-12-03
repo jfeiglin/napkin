@@ -124,6 +124,7 @@ def test_the_version_and_the_schema_version_are_plain_attributes():
     assert napkin.SCHEMA_VERSION == '0.0.1' and isinstance(napkin.__version__, str)
 
 
+@pytest.mark.smoke
 def test_load_scenario_accepts_a_package_folder(tmp_path):
     from napkin.commands.new import files
 

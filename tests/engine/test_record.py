@@ -199,6 +199,7 @@ def test_a_store_that_no_flow_touches_holds_its_start_and_the_record_keeps_what_
 # ---- the reader ---------------------------------------------------------------------------------------
 
 
+@pytest.mark.smoke
 def test_the_reader_names_each_path_by_its_member_and_gives_its_declared_unit():
     b = Builder(UNITS)
     b.entity('panel', value('stored', 'Wh', 2000), flow('feed', SOURCE, this.stored, request=q(1, 'kW')))

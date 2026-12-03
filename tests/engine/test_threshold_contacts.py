@@ -110,6 +110,7 @@ def test_fast_reservoir_stays_exactly_on_the_crossed_threshold(factor, switched,
     )
 
 
+@pytest.mark.smoke
 def test_a_checkpoint_keeps_the_exact_threshold_of_an_invertible_formula():
     program = fast_tank(10_000)
     configuration = Configuration(Request(120))

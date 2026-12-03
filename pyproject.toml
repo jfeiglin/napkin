@@ -45,6 +45,7 @@ addopts = "--import-mode=importlib --strict-markers -m 'not deep'"
 markers = [
     "deep: a detailed or slow check run by hand (check --deep), never by the automatic check",
     "scenario_contract: a central integration check restricted to the selected scenario inputs",
+    "smoke: a fast test that the touched tier always runs (check --touched): each method, a resume, a read, a compile",
 ]
 
 [tool.ruff]

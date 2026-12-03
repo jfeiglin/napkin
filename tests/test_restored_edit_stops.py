@@ -55,6 +55,7 @@ def test_replay_rejects_a_shifted_edit_stop_even_when_the_saved_stop_repeats(wai
         play(model.program, moved, session.log)
 
 
+@pytest.mark.smoke
 @pytest.mark.parametrize('kind', ('memory', 'saved'))
 def test_replaying_a_restored_edit_uses_the_original_stops(waiting, tmp_path, kind):
     model, original = waiting
