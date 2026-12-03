@@ -78,11 +78,12 @@ continuous engine and the record read these names; nothing reads the spelling of
   rates read nothing that moves runs on arrays with every other such set (`family.py`); any other
   set whose rates read nothing that moves runs on lines (`lines.py`), at any size; a set whose rates
   move runs as one component of the continuous engine (`component.py`) when its flows are directed,
-  each store meets at most one flow on each side, it has no endpoint settings and at most `LIMIT`
-  stores, and on the sparse integrator otherwise (`sparse.py`). A stored value that no flow meets
-  holds its value between moments. A directed flow with no store at either end moves nothing, and
-  its set gives `min(request, capacity)` on lines or follows its moving inputs, settles as every rate
-  does and stops at zero with its occurrence. A request or a capacity may read an
+  each store meets at most one flow on each side, it has no endpoint settings and at most
+  `COMPONENT_MOST_STORES` stores (`engine/numerics.py`), and on the sparse integrator otherwise
+  (`sparse.py`). A stored value that no flow meets holds its value between moments. A directed flow
+  with no store at either end moves nothing, and its set gives `min(request, capacity)` on lines or
+  follows its moving inputs, settles as every rate does and stops at zero with its occurrence. A
+  request or a capacity may read an
   actual rate or a served fraction of another set (`Connected.rates`), which settles first; of its
   own set it has no answer of local sharing, and is refused. `connect` finds the sets of any flows,
   at the start and at each moment that changes them.
@@ -164,6 +165,7 @@ from ...program.refs import (
 )
 from ..continuous.walk import walked
 from ..failures import Outside, SimulationError
+from ..numerics import COMPONENT_MOST_STORES
 from .collections import (
     Dynamic,
     Entries,
@@ -204,7 +206,6 @@ SOLVED = (DECLARED, MOVING_DECLARED)  # the methods of a set of a declared solve
 # The kinds of a flow (`Flow.kind`), and the roles of a connection (`Connection.role`).
 DIRECTED, ROUTE, LEGS = 'directed', 'route', 'legs'
 DIRECT, FORWARD, BACKWARD, LEG = 'direct', 'forward', 'backward', 'leg'
-LIMIT = 150  # the most stores of a set that the engine's own rule gives to Component (`choose`)
 
 
 def name_of(key):
@@ -391,7 +392,7 @@ def choose(group, forced=None):
         return SPARSE if group.moves else LINES
     if not group.moves:
         return FAMILY if group.single and not group.settled else LINES
-    if holds(COMPONENT, group) and group.once and group.stores <= LIMIT:
+    if holds(COMPONENT, group) and group.once and group.stores <= COMPONENT_MOST_STORES:
         return COMPONENT
     return SPARSE
 
@@ -601,7 +602,7 @@ class Plan:
         )
         self.comparison_scales = {}
         self.frozen_scales = {}
-        self.units.comparisons.factor = max(self.numerics.rtol, self.numerics.atol_factor)
+        self.units.comparisons.factor = self.numerics.comparison_factor
         self.units.comparisons.named = lambda name: self.comparison_quantity(name, self.comparison_scales)
         self.units.comparisons.concrete_definitions = True
         self.pools = pools_of(program)

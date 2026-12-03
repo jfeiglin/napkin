@@ -23,7 +23,7 @@ chooses which. A report claims nothing that the record does not show.
   record has no history before the run. The mean is read over the pieces of the value's history
   (`Reader.history`: the record's own, or a curve that the reader fits of a value that it
   calculates), five Gauss-Legendre points in each, which is exact for a store's lines and curves
-  (`DEGREE` 8 of `timeline/record.py`). A lag is valid only for a number (a yes/no, a text, an enum member, a status
+  (`FIT_DEGREE` 8 of `engine/numerics.py`). A lag is valid only for a number (a yes/no, a text, an enum member, a status
   display is refused by name) that a proof says never falls over the run
   (`napkin.program.proofs.Proofs.never_falls`); then its note is the proof's reason, else the note is the
   diagnostic and the values are the plain read.

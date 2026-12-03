@@ -240,6 +240,7 @@ GUARDS = {
         'tests/model/test_structure_checks.py',
     ],
     'napkin/program/checkpoint.py': ['tests/test_restored_edit_stops.py', 'tests/engine/test_edits.py'],
+    'napkin/program/config.py': ['tests/architecture/test_numerics.py', 'tests/test_api.py'],
     'napkin/program/record.py': [
         'tests/engine/test_record_claims.py',
         'tests/engine/test_reader_history.py',
@@ -284,6 +285,19 @@ GUARDS = {
     ],
     'napkin/engine/estimators.py': ['tests/engine/test_estimators.py'],
     'napkin/engine/expectations.py': ['tests/engine/test_expectations.py'],
+    # The tolerances of the engine: the guard of their home and the tests that read them by name.
+    'napkin/engine/numerics.py': [
+        'tests/architecture/test_numerics.py',
+        'tests/engine/solve/',
+        'tests/engine/test_radau.py',
+        'tests/engine/test_chattering.py',
+        'tests/engine/test_methods.py',
+        'tests/engine/test_sampling.py',
+        'tests/engine/test_published_answers.py',
+        'tests/engine/test_program_units.py',
+        'tests/reference/test_switch_band.py',
+        'tests/commands/test_contract.py',
+    ],
     'napkin/engine/report.py': [
         'tests/commands/test_run_report.py',
         'tests/acceptance/test_rules_across_paths.py',
@@ -489,6 +503,23 @@ GUARDS = {
         'tests/engine/test_lazy_stock_posting.py',
         'tests/engine/test_contact_transfers.py',
         'tests/engine/test_chance.py',
+    ],
+    # The problem of a declared solver, which every run of declared.py forms.
+    'napkin/engine/timeline/former.py': [
+        *SOLVERS,
+        'tests/engine/solve/test_ranks.py',
+        'tests/engine/test_moving_solver_bounds.py',
+        'tests/engine/test_frozen_numerical_prefix.py',
+        'tests/engine/test_rate_guard.py',
+        'tests/engine/test_published_answers.py',
+        'tests/engine/test_held_branches.py',
+        'tests/engine/test_stock_departure_rule.py',
+        'tests/engine/test_declared_stock_faces.py',
+        'tests/engine/test_allocated_leg_amounts.py',
+        'tests/engine/test_moving_method_cutoffs.py',
+        'tests/engine/test_valve_allocation.py',
+        'tests/engine/test_contact_transfers.py',
+        'tests/engine/test_claim_order.py',
     ],
     'napkin/engine/timeline/lines.py': [
         'tests/engine/test_local_sharing.py',

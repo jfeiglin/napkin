@@ -10,7 +10,7 @@ row would be dense in the distance step). The end of the solve checks each optim
 Pinning is exact only with an optimal dual. HiGHS stops when every dual has the right sign to within
 its tolerance (1e-7), so a dual that it gives can have the wrong sign by less than that. A pin read
 from such a dual could cut optimal answers away and change the later ranks silently. So `exact` runs
-HiGHS once more, with its tightest tolerances, when a dual has the wrong sign by more than TAU; a
+HiGHS once more, with its tightest tolerances, when a dual has the wrong sign by more than RANKED_DUAL; a
 column or row is pinned only where its dual has the sign of the bound it rests on. (A3 pinned by the
 sign of the dual alone, which sends a column with a dual of the wrong sign to its other bound.) It
 does so too where the answer misses a row by more than the tightest tolerance: two rows of one
@@ -26,12 +26,9 @@ from __future__ import annotations
 import numpy as np
 import scipy.sparse as sp
 
+from ..numerics import HIGHS_TIGHT, RANKED_DUAL, RANKED_KEPT, RANKED_ON_BOUND
 from .failures import INFEASIBLE, NUMERICAL, UNBOUNDED, SolveFailure
-from .kept import OPTIMAL, TIGHT, Status
-
-TAU = 1e-9  # a reduced cost or a dual above this is not zero
-KEPT = 1e-7  # an optimum is kept to this, relative to the size of its terms (HiGHS's feasibility)
-NEAR = 1e-9  # a value this near its bound, relative to the bound's size, rests on it
+from .kept import OPTIMAL, Status
 
 
 class Face:
@@ -106,7 +103,7 @@ def _feasible(kept):
 
 def exact(kept, run, step):
     """`run`, or a second run with tight tolerances when a dual of `run` has the wrong sign by more
-    than TAU, or when its answer misses a row or a bound of the program by more than the tight
+    than RANKED_DUAL, or when its answer misses a row or a bound of the program by more than the tight
     tolerance (`Kept._missed`): HiGHS holds a row to its own tolerance, so where two rows nearly tie
     it can answer on one and miss the other, and a pin of that answer would make an equality that
     the other row cuts away, a face that the ranks after it, which hold their rows to the tight
@@ -114,7 +111,7 @@ def exact(kept, run, step):
     units (`missed_by`). Measured relative to the size of the terms, a miss of 2.1e-10 on a row of
     size 3 read 7e-11, passed, and left the next rank an empty face (a moving solver whose two
     bounds meet, on one platform's arithmetic)."""
-    if _wrong_sign(kept, run) > TAU or (run.missed_by is not None and run.missed_by > TIGHT):
+    if _wrong_sign(kept, run) > RANKED_DUAL or (run.missed_by is not None and run.missed_by > HIGHS_TIGHT):
         run = kept.tight()
         if run.status != OPTIMAL or not run.answered:
             reached = {'status': str(run.status).split('.')[-1]}
@@ -127,8 +124,8 @@ def exact(kept, run, step):
 def _sides(value, lower, upper):
     """Whether each value rests on its lower and on its upper bound. HiGHS gives a column that is
     not basic exactly its bound; a row's value is its activity, so it is near its bound."""
-    low = np.isfinite(lower) & (np.abs(value - lower) <= NEAR * (1.0 + np.abs(lower)))
-    high = np.isfinite(upper) & (np.abs(value - upper) <= NEAR * (1.0 + np.abs(upper)))
+    low = np.isfinite(lower) & (np.abs(value - lower) <= RANKED_ON_BOUND * (1.0 + np.abs(lower)))
+    high = np.isfinite(upper) & (np.abs(value - upper) <= RANKED_ON_BOUND * (1.0 + np.abs(upper)))
     # Tolerance neighborhoods can overlap even when the physical bounds are distinct.
     # A dual on the nearer bound must still pin it for the following ranks.
     overlap = low & high & (lower != upper)
@@ -162,8 +159,8 @@ def pin(kept, face, run):
     width = len(lower)
     low, high = _sides(run.x[:width], lower, upper)
     d = run.d[:width]
-    up = low & ~high & (d > TAU)
-    down = high & ~low & (d < -TAU)
+    up = low & ~high & (d > RANKED_DUAL)
+    down = high & ~low & (d < -RANKED_DUAL)
     upper[up] = lower[up]
     lower[down] = upper[down]
     changed = np.flatnonzero(up | down)
@@ -172,8 +169,8 @@ def pin(kept, face, run):
     row_lower, row_upper = face.row_lower, face.row_upper
     low, high = _sides(run.row_value[:m], row_lower, row_upper)
     y = run.y[:m]
-    rising = low & ~high & (y > TAU)
-    falling = high & ~low & (y < -TAU)
+    rising = low & ~high & (y > RANKED_DUAL)
+    falling = high & ~low & (y < -RANKED_DUAL)
     row_upper[rising] = row_lower[rising]
     row_lower[falling] = row_upper[falling]
     pinned = np.flatnonzero(rising | falling)
@@ -205,12 +202,12 @@ def optimize(kept, face, w, work):
 
 def lost(w, optima, xi):
     """The objectives whose optimum the answer `xi` (working units) does not keep, each with its
-    value and its optimum. Each term is held to KEPT of its size: a sum of 300 shortfalls that the
+    value and its optimum. Each term is held to RANKED_KEPT of its size: a sum of 300 shortfalls that the
     QP of HiGHS holds each to its tolerance loses 6.7e-6 of an optimum of 0.38, which a tolerance of
     the whole sum (A3's 1e-7 * max(1, |c|.|x|)) refuses."""
     out = []
     for k, (cost, best) in enumerate(zip(w.costs, optima)):
         value = float(cost @ xi)
-        if value > best + KEPT * float(np.abs(cost) @ (1.0 + np.abs(xi))):
+        if value > best + RANKED_KEPT * float(np.abs(cost) @ (1.0 + np.abs(xi))):
             out.append((k + 1, value, best))
     return out

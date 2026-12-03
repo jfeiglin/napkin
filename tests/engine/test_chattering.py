@@ -12,7 +12,8 @@ import pytest
 
 from napkin.engine import read, run
 from napkin.engine.continuous import integrate
-from napkin.engine.continuous.integrate import STALLED_STEPS, Limit
+from napkin.engine.continuous.integrate import Limit
+from napkin.engine.numerics import STALLED_STEPS
 from napkin.engine.timeline import sparse
 from napkin.program.build import SOURCE, Builder, endpoint, flow, formula, ifelse, input_, q, this, value
 from napkin.program.config import Configuration, Numerics, Request
@@ -97,7 +98,8 @@ def test_a_run_of_steps_too_short_to_tell_apart_stops_the_run_as_stalled(monkeyp
     """Three accepted steps shorter than the crossing tolerance still name a stalled solver.
     The emptying tank has a located physical switch, so it no longer takes short steps to find it.
     Give Radau a known short first and maximum step to exercise the independent stall diagnostic."""
-    monkeypatch.setattr(integrate, 'STALLED_STEPS', 3)
+    for user in (integrate, sparse):  # the modules that read the limit
+        monkeypatch.setattr(user, 'STALLED_STEPS', 3)
     short = Numerics().crossing / 2
     radau = sparse.Radau
 

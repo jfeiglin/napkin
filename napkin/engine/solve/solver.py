@@ -24,7 +24,7 @@ is no worse than the answer on any rank of the selection order, the last include
 objective, each claim's served fraction, and each stage of the distance to the targets (the flows,
 then the other unknowns). The answer of the distance step is unique (spec: "this selects a unique
 published answer"), so a change may move a coordinate within the precision to which the end checks
-hold it, CHECK times one plus its size over its scale, and no more where that takes the stage farther
+hold it, ANSWER_CHECK times one plus its size over its scale, and no more where that takes the stage farther
 from its targets: the solver's answer (1, 0) of two pipes that carry 1, the first asking 1 and the
 second idle, never gives way to (0, 1).
 
@@ -32,8 +32,8 @@ Reproducibility (the owner's rule): the same run, with the same code, configurat
 thread settings on one machine, gives the same answers bit for bit, which one `Solver` for each run
 and no state outside it ensure. Anything else agrees within the tolerances of the steps, not bit
 for bit: a sample alone and in a batch, a solver formed fresh against a kept one, another platform.
-A threshold at a tolerance boundary can fire differently there: a dual against TAU (`ranked`,
-`fair`), t* against FULL (`fair`), a miss against MISS (`kept`), a residual against the stall rule
+A threshold at a tolerance boundary can fire differently there: a dual against RANKED_DUAL or
+FAIR_DUAL, t* against FAIR_FULL, a miss against HIGHS_MISS, a residual against the stall rule
 (`distance`); the work then differs, the answers agree within the tolerances, and a solve near a
 budget can pass in one setting and stop by name in another.
 """
@@ -45,14 +45,12 @@ from dataclasses import dataclass, field
 import numpy as np
 import scipy.sparse as sp
 
+from ..numerics import ANSWER_CHECK, ANSWER_ROUNDOFF, RANKED_KEPT
 from . import distance, fair, ranked
 from .failures import INFEASIBLE, NUMERICAL, SolveFailure
 from .kept import Kept
 from .problem import FLOW, OTHER
 from .scaled import Scaled
-
-CHECK = 1e-6  # the end checks of a row, a bound and a fair level, relative to the size of the terms
-ROUNDOFF = 64 * np.finfo(float).eps  # a change of an answer this small, of its reference scales, is roundoff
 
 
 @dataclass(frozen=True)
@@ -97,12 +95,12 @@ class Answer:
     def admits(self, x):
         """Whether `x` (author units, in the order of the problem) may take this answer's place: it
         passes the end checks that this answer passed, each to its tolerance (each kept optimum,
-        `ranked.KEPT`; each claim's served fraction against its fair level, and every row and bound,
-        `CHECK`), preserves every exactly idle flow and changes each other flow within its own
+        `RANKED_KEPT`; each claim's served fraction against its fair level, and every row and bound,
+        `ANSWER_CHECK`), preserves every exactly idle flow and changes each other flow within its own
         coordinate's precision, and is no worse than this answer on any rank: no objective higher by more than
-        KEPT of the size of its terms at the two answers, no claim served a smaller fraction by more
-        than CHECK, and no stage of the distance farther from its targets than what its roundings
-        may add (`farther`). The optimum is kept to KEPT of a reference scale, so the second check
+        RANKED_KEPT of the size of its terms at the two answers, no claim served a smaller fraction by more
+        than ANSWER_CHECK, and no stage of the distance farther from its targets than what its roundings
+        may add (`farther`). The optimum is kept to RANKED_KEPT of a reference scale, so the second check
         is what keeps a value far below one: a delivery of 5e-8 L/h that meets a request is no
         rounding of zero, whatever a change of it does to the optimum's tolerance."""
         return self._checks(np.asarray(x, dtype=float), self.x) is None
@@ -283,7 +281,9 @@ def _end_checks(arrays, w, optima, levels):
         if before is not None:
             for k, cost in enumerate(w.costs):
                 size = np.abs(cost) @ (np.abs(before) + np.abs(xi))
-                if cost @ xi > cost @ before + ranked.KEPT * size + ROUNDOFF * (np.abs(cost).sum() + size):
+                if cost @ xi > cost @ before + RANKED_KEPT * size + ANSWER_ROUNDOFF * (
+                    np.abs(cost).sum() + size
+                ):
                     return SolveFailure(
                         NUMERICAL,
                         f'objective {k + 1}',
@@ -296,7 +296,7 @@ def _end_checks(arrays, w, optima, levels):
             floor = np.minimum(levels, 1.0)
             if before is not None:
                 floor = np.maximum(floor, np.clip(w.F @ before, 0.0, 1.0))
-            short = np.flatnonzero(served < floor - CHECK * (1.0 + abs(w.F) @ np.abs(xi)))
+            short = np.flatnonzero(served < floor - ANSWER_CHECK * (1.0 + abs(w.F) @ np.abs(xi)))
             if len(short):
                 i = int(short[0])
                 return SolveFailure(
@@ -315,7 +315,7 @@ def _end_checks(arrays, w, optima, levels):
                     metric = w.metric_scale[stage] / w.scale[stage]
                     current, previous, target = current / metric, previous / metric, target / metric
                 # A rounding moves a coordinate within the precision to which the end checks hold it.
-                precision = CHECK * (1.0 + np.abs(previous))
+                precision = ANSWER_CHECK * (1.0 + np.abs(previous))
                 if kind == FLOW and not rate_rounding(current, previous, precision):
                     return SolveFailure(NUMERICAL, 'flow publication', 'a rounding changed a selected flow')
                 worse = farther(current, previous, target, precision)
@@ -329,8 +329,8 @@ def _end_checks(arrays, w, optima, levels):
                     )
         size = 1.0 + abs(w.A) @ np.abs(xi)
         value = w.A @ xi
-        missed = np.maximum(w.row_lower - value, value - w.row_upper) - CHECK * size
-        outside = np.maximum(w.lower - xi, xi - w.upper) - CHECK * (1.0 + np.abs(xi))
+        missed = np.maximum(w.row_lower - value, value - w.row_upper) - ANSWER_CHECK * size
+        outside = np.maximum(w.lower - xi, xi - w.upper) - ANSWER_CHECK * (1.0 + np.abs(xi))
         if (missed > 0).any() or (outside > 0).any() or not np.isfinite(xi).all():
             where = (
                 f'row {arrays.row_keys[w.rows[int(np.argmax(missed))]]!r}'
@@ -359,7 +359,7 @@ def farther(x, before, target, precision):
     difference = x - before
     change = difference * ((x - target) + (before - target))
     rounding = np.abs(difference) <= precision
-    allowed = float(np.maximum(change[rounding], 0.0).sum()) + ROUNDOFF * float(np.abs(change).sum())
+    allowed = float(np.maximum(change[rounding], 0.0).sum()) + ANSWER_ROUNDOFF * float(np.abs(change).sum())
     return float(change.sum()) - allowed
 
 

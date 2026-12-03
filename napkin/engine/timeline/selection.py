@@ -30,17 +30,17 @@ its unknowns at their targets, or of its own row) is none of ranks 2 and 3: HiGH
 served fraction to its own precision (it answers such programs "unknown"), and its unknowns keep
 their targets in rank 4, so it gets what the others leave, within 1e-9 of what it meets
 (docs/design/decisions.md, change 35). Each other claim is known to the roundoff of what it meets
-over its request (`ROUNDOFF`, TIGHT at least): it rises above a level, or is served at all, only by
-more (`_share`). So no coefficient of a claim reaches 1 / highs.SMALLEST, and a program that HiGHS
-would still not read as it is written stops the run by name (`_check`). A level is the optimum value of its program, which no
-point of it lies past. That optimum is only as exact as the tolerance: a claim that the hard rows
-serve to 1 - 1e-7 can come back served in full, and the row of its level then lies past the hard
-rows. So each reader of the
-levels holds them exactly first, and where that gives no answer, the levels move out by the least
-part of HiGHS's tolerance on them that gives one, and the hard rows still hold exactly
-(`_least_room`). The readers are each later program of ranks 2 and 3 (`_program`; HiGHS can find no
-answer where a level lies past the hard rows by less than its tolerance, though it found an answer
-there before) and rank 4 (`_loosened`). The levels are the rows after `Rows.hard`.
+over its request (`SUM_ROUNDOFF`, SHARING_LEVEL_KEPT at least): it rises above a level, or is served
+at all, only by more (`_share`). So no coefficient of a claim reaches 1 / highs.SMALLEST, and a
+program that HiGHS would still not read as it is written stops the run by name (`_check`). A level is
+the optimum value of its program, which no point of it lies past. That optimum is only as exact as
+the tolerance: a claim that the hard rows serve to 1 - 1e-7 can come back served in full, and the
+row of its level then lies past the hard rows. So each reader of the levels holds them exactly
+first, and where that gives no answer, the levels move out by the least part of HiGHS's tolerance on
+them that gives one, and the hard rows still hold exactly (`_least_room`). The readers are each later
+program of ranks 2 and 3 (`_program`; HiGHS can find no answer where a level lies past the hard rows
+by less than its tolerance, though it found an answer there before) and rank 4 (`_loosened`). The
+levels are the rows after `Rows.hard`.
 
 Rank 4 is the projection of the targets onto the rows that the earlier ranks leave. From the point of
 the last program, where that point holds every row, by the primal active-set method: where the point
@@ -72,18 +72,18 @@ import numpy as np
 
 from ...core.units import rational
 from ..continuous import highs
-from ..departure import SUM_ERROR
 from ..failures import SimulationError
+from ..numerics import (
+    SHARING_BREAK,
+    SHARING_HALVINGS,
+    SHARING_LEVEL_KEPT,
+    SHARING_NOISE,
+    SHARING_ROOM,
+    SHARING_ROW,
+    SHARING_STEPS,
+    SUM_ROUNDOFF,
+)
 from ..solve.solver import farther, rate_rounding
-
-ROUNDOFF = SUM_ERROR  # the roundoff of a row, as a part of its largest term (of a sum: `departure`)
-TIGHT = 1e-9  # a claim can rise above its level only by more than this part of it (the oracle's)
-FEASIBLE = 1e-9  # a row holds to this part of the size of its terms
-BREAKS = 1e-12  # rank 4 takes a row that the point breaks by more than this part of its terms
-NOISE = 1e-2  # the roundoff of a term, as a part of BREAKS times the largest unknown of the part
-STEPS = 50  # the most steps of rank 4, for each unknown and row of the part
-ROOM = 1024  # a level moves out by at most this many times HiGHS's tolerance on it (`_least_room`)
-HALVINGS = 40  # the halvings of the room that a level takes, down to the least
 
 
 class Rows:
@@ -130,11 +130,11 @@ def _least_room(levels, attempt):
     """The answer of `attempt` (None where it has none) with the rows `levels`, each `a.x <= b` in the
     units of the programs, moved out by the least multiple, the same for every row, of HiGHS's
     tolerance on it (`highs.FEASIBILITY` on the row and on each unknown that it reads): doubled up to
-    `ROOM` times, then halved down to it. None where `ROOM` times gives no answer: that is no error of
-    HiGHS. A level is the optimum of a program of HiGHS, which holds each row and bound only to its
-    tolerance: a claim that the hard rows serve to 1 - 1e-7 can come back served in full, and the
-    errors of several levels add up. No more room than the least: rank 4 would use it (an inflow
-    pulled toward a smaller request of its own), and a later level would rise into it."""
+    `SHARING_ROOM` times, then halved down to it. None where `SHARING_ROOM` times gives no answer:
+    that is no error of HiGHS. A level is the optimum of a program of HiGHS, which holds each row and
+    bound only to its tolerance: a claim that the hard rows serve to 1 - 1e-7 can come back served in
+    full, and the errors of several levels add up. No more room than the least: rank 4 would use it
+    (an inflow pulled toward a smaller request of its own), and a later level would rise into it."""
     allowance = [highs.FEASIBILITY * (1.0 + float(np.abs(a).sum())) for a, _ in levels]
 
     def moved(share):
@@ -142,12 +142,12 @@ def _least_room(levels, attempt):
 
     low, high = 0.0, 1.0
     found = moved(high)
-    while found is None and high < ROOM:
+    while found is None and high < SHARING_ROOM:
         low, high = high, 2 * high
         found = moved(high)
     if found is None:
         return None
-    for _ in range(HALVINGS):
+    for _ in range(SHARING_HALVINGS):
         middle = (low + high) / 2
         tried = moved(middle)
         if tried is None:
@@ -231,7 +231,7 @@ def _check(matrix):
     """Stop the run where HiGHS would not solve the program as it is written: a coefficient that it
     refuses (`highs.LARGEST` or more: it would report the program as one with no answer), or one
     that it drops (`highs.SMALLEST` or less) whose term is more than the roundoff of its row
-    (`ROUNDOFF` of the row's largest term): the answer would leave that term out without a word. The
+    (`SUM_ROUNDOFF` of the row's largest term): the answer would leave that term out without a word. The
     units of the programs keep every unknown at about one, so a coefficient is the size of its term
     (`select`)."""
     size = np.abs(matrix)
@@ -246,7 +246,7 @@ def _check(matrix):
     if dropped.any():
         size, dropped = size[dropped.any(axis=1)], dropped[dropped.any(axis=1)]
         share = size.max(axis=1, where=dropped, initial=0.0) / size.max(axis=1)
-        if share.max() > ROUNDOFF:
+        if share.max() > SUM_ROUNDOFF:
             raise SimulationError(
                 f'local sharing: a program with a term of {float(share.max()):g} of its row, which '
                 f'HiGHS drops (from {highs.SMALLEST:g} down)',
@@ -293,7 +293,7 @@ def _share(rows, limits, claims):
             for f in pending:
                 rows.at_least(f, 1.0)
             return
-        if level <= TIGHT:
+        if level <= SHARING_LEVEL_KEPT:
             # The smallest fraction is zero: the claims that no point serves are held there.
             unserved = []
             for f in pending:
@@ -329,9 +329,9 @@ def _share(rows, limits, claims):
 def _loosened(rows, scaled, units, lower, upper, target, start, size):
     """Rank 4 where the levels of ranks 2 and 3 (`scaled.levels()`) and the hard rows have no exact
     answer together: as (its rows, its answer). The levels move out by the least part of HiGHS's
-    tolerance (`_least_room`) with which rank 4 has an answer that holds the hard rows to `BREAKS`
-    (as exactly as rank 4 adds a row, not only to `FEASIBLE`), so it starts from the point of the
-    programs only where that point holds every row to `BREAKS` too (`nearest`)."""
+    tolerance (`_least_room`) with which rank 4 has an answer that holds the hard rows to `SHARING_BREAK`
+    (as exactly as rank 4 adds a row, not only to `SHARING_ROW`), so it starts from the point of the
+    programs only where that point holds every row to `SHARING_BREAK` too (`nearest`)."""
     levels = scaled.levels()
     hard = _plain(rows, lower, upper)
 
@@ -340,10 +340,10 @@ def _loosened(rows, scaled, units, lower, upper, target, start, size):
         final.upper = rows.upper + [(f / units, b) for f, b in moved]
         final.equal, final.convex = rows.equal, rows.convex
         try:
-            found = nearest(final, lower, upper, target, start, size, BREAKS)
+            found = nearest(final, lower, upper, target, start, size, SHARING_BREAK)
         except SimulationError:
             return None
-        return (final, found) if _holds(rows, hard, found, target, BREAKS) else None
+        return (final, found) if _holds(rows, hard, found, target, SHARING_BREAK) else None
 
     found = _least_room(levels, attempt)
     if found is None:
@@ -387,11 +387,11 @@ def _size(a, b, x, target):
     """The size of the terms of a row at x, and of the roundoff that the largest unknown leaves in
     each of its terms: a row of small unknowns is held to its own size, down to that."""
     scale = max(float(np.abs(x).max(initial=0.0)), float(np.abs(target).max(initial=0.0)))
-    return abs(b) + np.abs(a) @ (np.abs(x) + np.abs(target)) + NOISE * float(np.abs(a).sum()) * scale
+    return abs(b) + np.abs(a) @ (np.abs(x) + np.abs(target)) + SHARING_NOISE * float(np.abs(a).sum()) * scale
 
 
-def _holds(rows, plain, x, target, within=FEASIBLE):
-    """Whether x holds every row of a part, each to `within` (`FEASIBLE`) of its size."""
+def _holds(rows, plain, x, target, within=SHARING_ROW):
+    """Whether x holds every row of a part, each to `within` (`SHARING_ROW`) of its size."""
     for a, b, is_equal in plain:
         gap = a @ x - b
         if (abs(gap) if is_equal else gap) > within * _size(a, b, x, target):
@@ -403,7 +403,7 @@ def _holds(rows, plain, x, target, within=FEASIBLE):
     return True
 
 
-def nearest(rows, lower, upper, target, start, size, within=FEASIBLE):
+def nearest(rows, lower, upper, target, start, size, within=SHARING_ROW):
     """Rank 4: the point of the rows and bounds nearest `target`. From the point `start` of the
     linear programs, when it holds every row to `within` of its size (as exactly as the caller needs
     the answer: the primal method can keep the point) and no row has positive parts, by the primal
@@ -438,12 +438,12 @@ def _primal(rows, lower, upper, target, start):
     x = start
     size = 1.0 + np.abs(g) + np.abs(G) @ (np.abs(x) + np.abs(target))
     working = []
-    for i in np.flatnonzero(g - G @ x <= FEASIBLE * size).tolist():
+    for i in np.flatnonzero(g - G @ x <= SHARING_ROW * size).tolist():
         trial = np.vstack([E, G[[*working, i]]])
         if np.linalg.matrix_rank(trial, tol=1e-12 * max(1.0, np.abs(trial).max())) == len(trial):
             working.append(i)
     scale = 1.0 + float(np.abs(target).max(initial=0.0)) + float(np.abs(x).max(initial=0.0))
-    for _ in range(STEPS * (n + len(g) + 1)):
+    for _ in range(SHARING_STEPS * (n + len(g) + 1)):
         A = np.vstack([E, G[working]])
         d = target - x
         if len(A):
@@ -506,7 +506,7 @@ def _dual(rows, plain, lower, upper, target):
             # An equality that x breaks below is the row `-a.x <= -b`.
             sign = -1.0 if is_equal and a @ x < b else 1.0
             gap = sign * (a @ x - b)
-            if gap > BREAKS * size(a, b):
+            if gap > SHARING_BREAK * size(a, b):
                 distance = gap / max(float(np.linalg.norm(a)), 1e-300)
                 if distance > worst:
                     worst, found = distance, (sign * a, sign * b, is_equal)
@@ -517,13 +517,13 @@ def _dual(rows, plain, lower, upper, target):
                 if sign * x[j] > 0:
                     piece[j] += sign
             gap = piece @ x - b
-            if gap > BREAKS * size(piece, b):
+            if gap > SHARING_BREAK * size(piece, b):
                 distance = gap / max(float(np.linalg.norm(piece)), 1e-300)
                 if distance > worst:
                     worst, found = distance, (piece, b, False)
         return found
 
-    for _ in range(STEPS * (n + len(plain) + len(rows.convex) + 1)):
+    for _ in range(SHARING_STEPS * (n + len(plain) + len(rows.convex) + 1)):
         chosen = broken()
         if chosen is None:
             break
@@ -577,7 +577,7 @@ def _dual(rows, plain, lower, upper, target):
 def size_of(rows, upper, tiers, prefs, target):
     """The size of a part: its largest request or preferred amount, else its largest finite capacity
     or row, else one. It is the unit of an unknown that has no scale of its own (`_units`); a number at
-    or below the smallest normal float sizes nothing (`network.TINY`)."""
+    or below the smallest normal float sizes nothing (`numerics.CLAIM_FLOOR`)."""
     tiny = float(np.finfo(float).tiny)
     asked = [abs(float(r)) for claims in tiers for _, r in claims]
     asked += [abs(float(amount)) for _, amount in prefs]
@@ -619,7 +619,7 @@ def _units(rows, lower, upper, target, fallback):
     of each hard row over the unknowns, the scale of each hard row). A positive part is a term of its
     unknown, and a bound is no term. A row's scale is its largest term with each unknown at its
     target. An unknown's scale is its target (a target at or below the smallest normal float sizes
-    nothing, as it is no claim: `network.TINY`), raised to the least scale of the rows that it meets,
+    nothing, as it is no claim: `numerics.CLAIM_FLOOR`), raised to the least scale of the rows that it meets,
     which can ask it to carry that much (a full store asks its outflow to make the room that its
     inflows claim), and within its bounds: a served fraction's is one. With none of these, its bound,
     else `fallback()`, the size of the part."""
@@ -698,11 +698,15 @@ def select(rows, lower, upper, tiers, prefs, target, own_scales=1.0, measure=Non
     # other claim is known to the roundoff of what it meets over its request.
     known = [[(np.asarray(a, dtype=float), r, resolution(a, r)) for a, r in claims] for claims in tiers]
     known = [[(a, r, q) for a, r, q in claims if q > highs.SMALLEST] for claims in known]
-    prefs = [(np.asarray(a, dtype=float), amount) for a, amount in prefs if resolution(a, amount) > highs.SMALLEST]
+    prefs = [
+        (np.asarray(a, dtype=float), amount) for a, amount in prefs if resolution(a, amount) > highs.SMALLEST
+    ]
     # The rows that ranks 2 and 3 add from here on hold their levels (`Rows.levels`).
     scaled.hard = made = len(scaled.upper), len(scaled.equal)
     for claims in known:
-        _share(scaled, limits, [(a * units / r, max(TIGHT, ROUNDOFF / q)) for a, r, q in claims])
+        _share(
+            scaled, limits, [(a * units / r, max(SHARING_LEVEL_KEPT, SUM_ROUNDOFF / q)) for a, r, q in claims]
+        )
     for a, amount in prefs:
         start = _prefer(scaled, limits, a * units / amount)
     if tiers and not prefs:
@@ -744,9 +748,9 @@ def _kept(rows, lower, upper, target, claims, answer, candidates, own_scales=1.0
     """The first of `candidates` (changes of `answer` after the selection order) that is no worse
     than the answer on any rank, the last included: it holds every row and bound of the part as the
     answer does (`_holds`, the end check of rank 4), serves each claim and each preferred route's
-    share (`claims`, as (a, request)) no less than the answer serves it, to `FEASIBLE`, and is no
+    share (`claims`, as (a, request)) no less than the answer serves it, to `SHARING_ROW`, and is no
     farther from the targets (`solve.solver.farther`, the rule of every change of a published answer):
-    a correction fits FEASIBLE of the coordinate's own unit, value or target, and a flow selected
+    a correction fits SHARING_ROW of the coordinate's own unit, value or target, and a flow selected
     at zero stays zero. Else the answer. A change
     that would take a small delivery for the roundoff of a large part, break a row, or move a
     delivery onto a flow that does not ask for it, is dropped."""
@@ -755,8 +759,8 @@ def _kept(rows, lower, upper, target, claims, answer, candidates, own_scales=1.0
     def served(x):  # from zero (a route against its request) up to one
         return np.array([min(1.0, max(0.0, float(np.asarray(a, dtype=float) @ x) / r)) for a, r in claims])
 
-    floor = served(answer) - FEASIBLE * (1.0 + np.abs(served(answer)))
-    precision = FEASIBLE * np.maximum(own_scales, np.maximum(np.abs(answer), np.abs(target)))
+    floor = served(answer) - SHARING_ROW * (1.0 + np.abs(served(answer)))
+    precision = SHARING_ROW * np.maximum(own_scales, np.maximum(np.abs(answer), np.abs(target)))
     for candidate in candidates:
         if (
             rate_rounding(candidate, answer, precision)
@@ -785,7 +789,7 @@ def _exact(rows, lower, upper, x, target):
     held = [
         (a, b)
         for a, b, is_equal in _plain(rows, lower, upper)
-        if np.abs(a).sum() > 0 and (is_equal or abs(a @ x - b) <= FEASIBLE * _size(a, b, x, target))
+        if np.abs(a).sum() > 0 and (is_equal or abs(a @ x - b) <= SHARING_ROW * _size(a, b, x, target))
     ]
     if not len(free) or not held:
         return x

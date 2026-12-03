@@ -11,7 +11,7 @@ general solver instead (`selection.select`), whose answers the rule must hold to
 moving clock (the sparse integrator) or nothing that moves (lines). Held at its lower bound, the tank
 gives its outflow what comes in: 1 L/h of the 2 L/h that it asks.
 
-The general solver holds each claim only to `selection.FEASIBLE` of its size. A wrapper of `select`
+The general solver holds each claim only to `numerics.SHARING_ROW` of its size. A wrapper of `select`
 gives the outflow's served fraction short by a part `slack` of itself, as the solver may, after the
 solver has measured its own answer, so that the slack is in no measured error:
 

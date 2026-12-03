@@ -55,7 +55,7 @@ UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 TIMES = (0, 0.5, 1, 2, 3)
 STORES = {'stocked': (10, 0, 100), 'empty': (0, 0, 100), 'full': (10, 0, 10), 'junction': (0, 0, 0)}
 TOLERANCE = (
-    1e-6  # the solve library's precision (`solve/solver.py` CHECK) against local sharing's exact rates
+    1e-6  # the solve library's precision (`numerics.ANSWER_CHECK`) against local sharing's exact rates
 )
 
 

@@ -27,7 +27,7 @@ segment, and a store held on a bound is read at its bound. A segment ends where 
 bound, or where a store held on a bound leaves it; the step is cut at that time, found in the step's
 dense output to within the crossing tolerance of the run, the store is put on its bound, and a new
 segment starts from there with its flags. A failure in an evaluation is timed at the step where it
-happens. A failure of the solver, or `integrate.STALLED_STEPS` steps in a row each shorter than the
+happens. A failure of the solver, or `numerics.STALLED_STEPS` steps in a row each shorter than the
 crossing tolerance, stops the run; where a setting reads a store through a condition, the failure
 says that the rates chatter there and names the stores and the flows.
 
@@ -76,6 +76,7 @@ from ..continuous.transfers import (
     radau_amount,
 )
 from ..failures import SimulationError
+from ..numerics import STALLED_STEPS
 from ..requests import within_band
 from .collections import combined, dynamic_value, looked_up, selected
 from .contacts import put_bounds
@@ -1688,7 +1689,7 @@ class Sparse(MovingTransfers, Way):
         self._undecide()
 
     def _count(self, start, end):
-        """A step of the solver from start to end: after `integrate.STALLED_STEPS` steps in a row
+        """A step of the solver from start to end: after `numerics.STALLED_STEPS` steps in a row
         that are each shorter than the shortest time between two moments that the run tells apart
         (`Numerics.crossing`), across the segments, the run stops: it has stalled."""
         if end - start >= self.plan.numerics.crossing:
@@ -1697,12 +1698,12 @@ class Sparse(MovingTransfers, Way):
         if not self.brief:
             self.brief_from = float(start)
         self.brief += 1
-        if self.brief >= integrate.STALLED_STEPS:
+        if self.brief >= STALLED_STEPS:
             raise SimulationError(
                 self._failed(
                     end,
                     f'the steps of the solver stayed shorter than {self.plan.numerics.crossing:g} h for '
-                    f'{integrate.STALLED_STEPS} steps in a row, from t = {self.brief_from:g} h',
+                    f'{STALLED_STEPS} steps in a row, from t = {self.brief_from:g} h',
                 ),
                 kind='chattering',
             )
@@ -2168,7 +2169,7 @@ class Sparse(MovingTransfers, Way):
 
     def drift(self):
         """The rate of each store at the present state: what a condition read an instant after a moment
-        (`triggers.AFTER`) follows before the next step is made, as a line follows its rate. The
+        (`numerics.JUST_AFTER`) follows before the next step is made, as a line follows its rate. The
         evaluation counts for no budget of the run."""
         if self._drift is None:
             with self._reading_rates():

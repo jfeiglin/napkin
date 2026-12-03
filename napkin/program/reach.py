@@ -73,8 +73,7 @@ class _Reach:
         )
         self.comparisons = units.comparisons
         if configuration is not None:
-            numerics = configuration.numerics
-            self.comparisons.factor = max(numerics.rtol, numerics.atol_factor)
+            self.comparisons.factor = configuration.numerics.comparison_factor
         self.domains, self.found, self.started = {}, {}, {}
         self.distributions = set()
         self.changed = False

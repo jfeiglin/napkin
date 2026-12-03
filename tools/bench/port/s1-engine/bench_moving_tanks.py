@@ -43,7 +43,7 @@ def main():
     times = [options.hours * f for f in (0.25, 0.5, 1)]
     paths = [f'tank{i}.water' for i in range(options.tanks)]
     elapsed = 0
-    with patch('napkin.engine.timeline.plan.LIMIT', 0 if options.method == 'sparse' else 150):
+    with patch('napkin.engine.timeline.plan.COMPONENT_MOST_STORES', 0 if options.method == 'sparse' else 150):
         for _ in range(options.repeat):
             plan = Plan.of(model, config)
             assert [group.way for group in plan.sets] == [options.method] * options.tanks

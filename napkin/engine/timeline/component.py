@@ -837,7 +837,7 @@ class ComponentWay(MovingTransfers, Way):
 
     def drift(self):
         """The rate of each store at the present state: what a condition read an instant after a moment
-        (`triggers.AFTER`) follows before the next segment is made, as a line follows its rate. The
+        (`numerics.JUST_AFTER`) follows before the next segment is made, as a line follows its rate. The
         evaluation counts for no budget of the run."""
         if self._drift is None:
             state = self.component.state

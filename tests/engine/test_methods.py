@@ -9,11 +9,12 @@ import pytest
 
 from napkin.engine import methods_for, read, run
 from napkin.engine.failures import SimulationError
+from napkin.engine.numerics import COMPONENT_MOST_STORES
 from napkin.engine.timeline import Plan, Run, resume
 from napkin.engine.timeline.component import ComponentWay
 from napkin.engine.timeline.family import Family
 from napkin.engine.timeline.lines import Lines
-from napkin.engine.timeline.plan import LIMIT, SOLVED, Group, choose, holds
+from napkin.engine.timeline.plan import SOLVED, Group, choose, holds
 from napkin.engine.timeline.sparse import Sparse
 from napkin.model.compile import compile_text
 from napkin.program.canonical import configuration_bytes
@@ -49,7 +50,10 @@ tank:
 def groups():
     """A group of each combination of the facts that the choice reads."""
     for solver, moves, stores, single, directed, settled, looked, once, integrates in itertools.product(
-        (False, True), (False, True), (0, 1, LIMIT, LIMIT + 1), *[(False, True)] * 6
+        (False, True),
+        (False, True),
+        (0, 1, COMPONENT_MOST_STORES, COMPONENT_MOST_STORES + 1),
+        *[(False, True)] * 6,
     ):
         yield Group('a.flow', solver, moves, stores, single, directed, settled, looked, once, integrates)
 
@@ -65,7 +69,13 @@ def documented(group):
         return 'sparse' if group.moves else 'lines'
     if not group.moves:
         return 'family' if group.single and not group.settled else 'lines'
-    if group.directed and not group.settled and not group.looked and group.stores <= LIMIT and group.once:
+    if (
+        group.directed
+        and not group.settled
+        and not group.looked
+        and group.stores <= COMPONENT_MOST_STORES
+        and group.once
+    ):
         return 'component'
     return 'sparse'
 

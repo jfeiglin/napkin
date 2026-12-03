@@ -129,7 +129,7 @@ def test_two_values_that_separate_slowly_from_equality_bypass_the_equal_shortcut
 
     # The refined trial of this contact takes one step; with no rate evaluation allowed first, the
     # probe takes the cheap estimates, as a contact whose refined trial needs many steps does.
-    monkeypatch.setattr(integrate, 'REFINED_EVALUATIONS', 0)
+    monkeypatch.setattr(integrate, 'CURVED_REFINED_EVALUATIONS', 0)
     # 2a and 2b start equal; a curves up from rest, so the refined trial finds a change of about 2e-16.
     model = compile_text(
         """scenario "Two values that start equal and separate slowly"
@@ -196,6 +196,6 @@ def test_a_refined_trial_within_its_limit_is_the_whole_refined_trial(monkeypatch
     from napkin.engine.timeline import Plan, Run
 
     first = Run(Plan.of(model.program, model.configuration)).run()
-    monkeypatch.setattr(integrate, 'REFINED_EVALUATIONS', None)  # no limit: the whole refined trial
+    monkeypatch.setattr(integrate, 'CURVED_REFINED_EVALUATIONS', None)  # no limit: the whole refined trial
     whole = Run(Plan.of(model.program, model.configuration)).run()
     assert first == whole

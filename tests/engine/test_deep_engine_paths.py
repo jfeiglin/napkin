@@ -15,7 +15,7 @@ run goes and its record is read (the programs are made by the program's builder)
 - keyed reads on every link (`v = Node.instances.at(k - 1).v + 1`, a constant key over the natural
   keys), with a keyed read by a key that moves, read by stages, and a trigger on the last link;
 - a declared solver's input read through a chain of formulas of known values, and a solver's
-  constraint that reads the rate that it determines through a chain (`declared.py`); a rate read
+  constraint that reads the rate that it determines through a chain (`former.py`); a rate read
   through a chain of known formulas, on arrays and on lines (`family.py`, `core/arrays.py`);
 - a chain of connected sets, each of whose requests reads the actual rate of the set written after
   it, so that each settles after that one (`ways.Ways.build`, the levels of the sets);

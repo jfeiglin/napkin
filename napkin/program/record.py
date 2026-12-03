@@ -71,12 +71,13 @@ manifest of what it holds (R-A4a-07, R-A4a-08).
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import cached_property
 from typing import Any
 
 from ..core.units import rational
+from .config import Numerics
 from .refs import Number
 
 KINDS = (
@@ -252,9 +253,10 @@ class Entry:
 
 @dataclass(frozen=True)
 class Manifest:
-    """What a record holds: the horizon, and every value (`everything`) or only those of `keys`; and
-    the method that the configuration of the run chose (`config.Configuration.method`), None where
-    the engine chose the method of each set."""
+    """What a record holds: the horizon, and every value (`everything`) or only those of `keys`; the
+    method that the configuration of the run chose (`config.Configuration.method`), None where the
+    engine chose the method of each set; and the numerical settings of the run (`config.Numerics`),
+    under which a reader works out the values that the record does not keep, as the run did."""
 
     horizon: Number
     everything: bool = True
@@ -267,6 +269,7 @@ class Manifest:
     # Distinct quota check times, in increasing order.
     check_times: tuple[float, ...] = ()
     method: str | None = None
+    numerics: Numerics = field(default_factory=Numerics)
 
     def names(self, key):
         """Whether a record with this manifest holds the value of a key: every value, or a key of its

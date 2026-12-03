@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from napkin.engine.failures import SimulationError
+from napkin.engine.numerics import FIT_SAMPLED
 from napkin.engine.timeline import Plan, Run, read
 from napkin.engine.timeline import record as recording
 from napkin.engine.timeline.record import Reader, Recorder, fitted
@@ -105,7 +106,7 @@ def test_the_fit_of_one_value_gives_the_bytes_of_the_fit_of_columns(seed):
 def test_a_value_past_the_cut_limit_is_a_failure_by_its_name(monkeypatch):
     """The cut limit counts the cuts of each value. A value whose fit still misses after them is a
     failure by its name; a smooth value beside it is cut as it would be alone."""
-    monkeypatch.setattr(recording, 'MOST', 8)
+    monkeypatch.setattr(recording, 'FIT_MOST_CUTS', 8)
 
     def smooth(times):
         return np.exp(times)
@@ -135,7 +136,7 @@ def test_a_fast_value_at_a_late_time_is_held_to_the_spacing_of_its_times():
     ((at, opening, shape),) = pieces
     for time in (0.99999, 0.999992, 0.9999925, 0.999999):
         made = opening + shape.increase(time - at)
-        assert abs(made - line(np.array([time]))[0, 0]) <= recording.SAMPLED * 1e8 * np.spacing(1.0)
+        assert abs(made - line(np.array([time]))[0, 0]) <= FIT_SAMPLED * 1e8 * np.spacing(1.0)
 
 
 def test_a_steep_part_elsewhere_does_not_widen_a_quiet_part():

@@ -135,8 +135,9 @@ def instrument(stack, row):
 
     from napkin.engine.allocation import Allocation
     from napkin.engine.timeline import Run
-    from napkin.engine.timeline.declared import DeclaredWay, Former
+    from napkin.engine.timeline.declared import DeclaredWay
     from napkin.engine.timeline.family import Family
+    from napkin.engine.timeline.former import Former
     from napkin.engine.timeline.lines import Lines
     from napkin.engine.timeline.network import Instant
 

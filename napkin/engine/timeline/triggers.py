@@ -79,7 +79,7 @@ tolerance. The run stops with a diagnostic that names what it cannot certify: a 
 sum (a product of moving values, a branch on one), a rate of a set that moves, a store of a set
 whose way gives no form (a declared solver whose problem moves: unless it alone is read and only
 rises or only falls, when the ends of the window decide), and a value that stays within roundoff of
-an edge for more than `_HALVINGS` halvings of one step. `any` and `all` of yes/no values are read
+an edge for more than `PREDICTION_HALVINGS` halvings of one step. `any` and `all` of yes/no values are read
 through their members' comparisons; a sum is affine where its members are, and a count, a least or
 a greatest value of what moves is not. A keyed read whose key or members move changes by steps that
 the engine does not locate: a watched condition that reads one stops the run with a diagnostic.
@@ -92,7 +92,7 @@ diagnostic when such a condition is watched, never polling.
 **Near-ties** (change 10). A tiny difference can flip a discrete outcome; the engine does not
 compute it more precisely, it marks it. A condition whose answer was decided by a numeric comparison
 with sides that differ by no more than their comparison band, now
-and an instant later (`AFTER`), was decided within tolerance of its threshold: its trace entry has the
+and an instant later (`JUST_AFTER`), was decided within tolerance of its threshold: its trace entry has the
 detail `near`, one (origin, comparison, difference, tolerance) for each such comparison that decides
 its answer (`moment.near_ties`), the difference and the tolerance in canonical units. A firing
 also records `band_entry` for a deciding comparison whose answer would change with zero band.
@@ -119,7 +119,6 @@ from __future__ import annotations
 
 import heapq
 import math
-import sys
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import pairwise
@@ -133,6 +132,7 @@ from ..continuous.dense import Motion
 from ..continuous.integrate import crossing_time, switch_time
 from ..continuous.walk import walked
 from ..failures import SimulationError
+from ..numerics import DIFFERENCE_ROUNDOFF, JUST_AFTER, PREDICTION_HALVINGS
 from .family import Family
 from .lines import Lines
 from .moment import Tx, in_unit, near_ties
@@ -152,9 +152,6 @@ _EDGES = {
     'eq': ('low', 'high'),
     'ne': ('low', 'high'),
 }
-_ROUNDOFF = 64 * sys.float_info.epsilon  # the roundoff of a difference, relative to its terms
-_HALVINGS = 4096  # the most halvings of one step that the prediction of a comparison reads
-AFTER = 1e-6  # hours after now at which a condition is read "just after"
 
 
 @dataclass(eq=False)
@@ -253,9 +250,9 @@ class Triggers:
 
     def _just_after(self, t, *parts):
         """Sample all operands at one time inside their prepared trajectories.
-        During settlement a continuing step can end before t + AFTER. Preparing
+        During settlement a continuing step can end before t + JUST_AFTER. Preparing
         a new step here would use an unsettled field."""
-        later = t + AFTER
+        later = t + JUST_AFTER
         for name in self.moving_reads(*parts) - {'t'}:
             way = self._giver(name)
             if way is not None:
@@ -997,8 +994,8 @@ class Triggers:
             # within twice the margin of what the run reads, and the roundoff of each.
             at = piece.value + offset
             band = width(s)
-            roundoff = _ROUNDOFF * (piece.size + abs(at) + abs(offset) + band)
-            reach = piece.change * (1 + _ROUNDOFF) + 2 * piece.margin + roundoff
+            roundoff = DIFFERENCE_ROUNDOFF * (piece.size + abs(at) + abs(offset) + band)
+            reach = piece.change * (1 + DIFFERENCE_ROUNDOFF) + 2 * piece.margin + roundoff
             reach += abs(width(e) - band)
             near = [edge for edge in edges if abs(at - _EDGE[edge] * band) <= reach]
             if not near:
@@ -1017,10 +1014,10 @@ class Triggers:
                 speed = abs(piece.rate) + piece.spread if abs(piece.rate) > piece.spread else None
                 return min(root(edge, s, e, speed) for edge in changed)
             halvings[0] += 1
-            if halvings[0] > _HALVINGS:
+            if halvings[0] > PREDICTION_HALVINGS:
                 raise SimulationError(
                     f'the first contact of {spelled} cannot be certified: its difference stays within '
-                    f'the roundoff of its threshold through {_HALVINGS} halvings of a step from '
+                    f'the roundoff of its threshold through {PREDICTION_HALVINGS} halvings of a step from '
                     f't = {s:g} h; compare a value that moves away from its threshold, or use an '
                     'inspection schedule',
                     kind='contact_uncertified',

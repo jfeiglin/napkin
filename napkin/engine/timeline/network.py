@@ -22,7 +22,7 @@ capacity], a fraction within [0, 1] and each leg within its own capacity; each e
 and the row of each store that rests on a bound: what leaves a store at its lower bound must also
 arrive, what arrives at a store at its upper bound must also leave), then fair sharing of the claims
 tier by tier, then the preferred routes of a priority endpoint that has a request, then the values
-nearest their targets. A claim is a positive request (above `TINY`, the smallest normal float, which
+nearest their targets. A claim is a positive request (above `CLAIM_FLOOR`, the smallest normal float, which
 alone can be its served fraction's divisor): of a directed flow on its rate, of a route on
 its rate in the direction of its request, of a flow with legs on its fraction (as a request of one,
 when a leg asks anything; when none does, the fraction is zero), and of an endpoint on its total.
@@ -96,24 +96,21 @@ import numpy as np
 
 from .. import departure
 from ..failures import SimulationError
+from ..numerics import CLAIM_FLOOR, SHARING_ROW
 from . import plan as plans
 from .pools import Csr
-from .selection import FEASIBLE, Rows, select
+from .selection import Rows, select
 
 OUT, IN = 0, 1  # the two sides of a store: its outflow and its inflow
 SIDES = ('outflow', 'inflow')
 DIRECTED, ROUTE, LEGS = 0, 1, 2  # the kinds of a flow
 DIRECT, FORWARD, BACKWARD, LEG = 0, 1, 2, 3  # the roles of a connection
-# A request at or below the smallest normal float is no claim of the selection order: no float holds
-# its served fraction (one over it overflows), and only underflow makes one, such as the request of
-# a rate that decays toward zero over a long run (9 e^-t L/h at 708 h). Nor does it size a part.
-TINY = float(np.finfo(float).tiny)
 
 
 def is_claim(request):
     """Whether a request (a number, or each of an array's) is a claim of the selection order: above
-    `TINY`. The one test of it, for local sharing and for a declared solver."""
-    return request > TINY
+    `CLAIM_FLOOR`. The one test of it, for local sharing and for a declared solver."""
+    return request > CLAIM_FLOOR
 
 
 @dataclass(frozen=True)
@@ -1263,7 +1260,7 @@ class Instant:
             tiers.setdefault(place, []).append((a, wanted))
 
         def measure(raw, refined):
-            # The general solver holds each row and claim only to FEASIBLE of its size, so a rate
+            # The general solver holds each row and claim only to SHARING_ROW of its size, so a rate
             # that it gives is known to that part of itself at best, whatever its refinement moved:
             # a net rate at a store within the sum of these is no departure (`face_rate`).
             for k, flow in enumerate(part):
@@ -1274,7 +1271,7 @@ class Instant:
                     uncertainty = max(
                         abs(refined[k] - raw[k]),
                         math.ulp(float(refined[k])),
-                        FEASIBLE * max(abs(float(refined[k])), abs(float(target[k]))),
+                        SHARING_ROW * max(abs(float(refined[k])), abs(float(target[k]))),
                     )
                     self.rate_errors[c] = uncertainty * (request[c] if net.roles[c] == LEG else 1.0)
 

@@ -17,6 +17,7 @@ from scipy.integrate import DenseOutput, Radau, solve_ivp
 
 import napkin.engine.continuous.integrate as integrate
 from napkin.engine.continuous.integrate import Root, Roots, release_root
+from napkin.engine.numerics import STEP_AIM, STEP_LONGEST_WAIT
 from napkin.engine.timeline import Plan, Run
 from napkin.expressions import ExpressionError
 from napkin.program import build as b
@@ -165,7 +166,7 @@ def test_the_next_step_brings_the_difference_to_its_aim_by_the_fourth_power_of_t
     with a difference at the aim it is as long, with the margin. A longest step of less than two
     check intervals is not worth its checks: the limit is the check interval. The limit of the
     solver itself is the most."""
-    aim = integrate.AIM
+    aim = STEP_AIM
     assert integrate.next_limit(100.0, 16 * aim, 1.0, math.inf) == pytest.approx(0.9 * 50.0)
     assert integrate.next_limit(100.0, aim, 1.0, math.inf) == pytest.approx(0.9 * 100.0)
     assert integrate.next_limit(100.0, aim, 1.0, 30.0) == 30.0
@@ -199,14 +200,14 @@ def test_the_wait_for_a_longer_step_doubles_with_each_fall_to_the_check_interval
         assert limit.allowed == 1.0
         waits.append(short_steps_until_longer(limit))
         assert limit.allowed == 2.0
-    assert waits == [min(2**k, integrate.LONGEST_WAIT) for k in range(9)]
+    assert waits == [min(2**k, STEP_LONGEST_WAIT) for k in range(9)]
     # A long run of such a part of a solution: one step in the longest wait and one is lost.
     steps = lost = 0
     for _ in range(200):
         limit.unused(1.9, 1.7)
         lost += 1
         steps += 1 + short_steps_until_longer(limit)
-    assert lost / steps == pytest.approx(1 / (integrate.LONGEST_WAIT + 1))
+    assert lost / steps == pytest.approx(1 / (STEP_LONGEST_WAIT + 1))
 
 
 def test_a_longer_step_that_is_used_but_allows_no_longer_step_waits_as_one_that_is_not_used():
@@ -237,7 +238,7 @@ def test_a_longer_step_that_allows_a_longer_step_ends_the_wait():
     for _ in range(7):
         limit.short()
     assert limit.allowed == 1.0  # still in its wait
-    limit.used(40.0, integrate.AIM)
+    limit.used(40.0, STEP_AIM)
     assert limit.allowed == pytest.approx(36.0)
     limit.unused(1.9, 1.7)
     assert short_steps_until_longer(limit) == 1
@@ -248,9 +249,9 @@ def test_a_limit_is_never_over_the_longest_step_of_the_solver():
     step of the check interval itself it stays there."""
     limit = integrate.Limit(1.0, 30.0)
     assert limit.allowed == 30.0
-    limit.used(100.0, integrate.AIM / 16)
+    limit.used(100.0, STEP_AIM / 16)
     assert limit.allowed == 30.0
-    limit.unused(25.0, 16 * integrate.AIM)
+    limit.unused(25.0, 16 * STEP_AIM)
     assert limit.allowed == pytest.approx(0.9 * 12.5)
     for _ in range(10):
         limit.short()

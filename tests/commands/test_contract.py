@@ -19,7 +19,8 @@ import pytest
 
 from napkin.core import expr as nodes
 from napkin.engine import read, run
-from napkin.engine.continuous.integrate import STALLED_STEPS, Limit
+from napkin.engine.continuous.integrate import Limit
+from napkin.engine.numerics import STALLED_STEPS
 from napkin.engine.timeline.record import Reader
 from napkin.model.compile import compile_text, library_units
 from napkin.model.library import empty_library
