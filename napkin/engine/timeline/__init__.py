@@ -52,9 +52,10 @@ from dataclasses import replace
 
 from ...program.checkpoint import CheckpointError
 from ...program.config import METHODS
+from ..digest import engine_digest
 from ..failures import Outside, SimulationError
 from .chance import paused
-from .checkpoints import engine_version, program_digest
+from .checkpoints import program_digest
 from .plan import SOLVED, Plan, holds
 from .record import Reading, read
 from .run import Run, refused
@@ -111,7 +112,7 @@ def resume(program, checkpoint):
     (`CheckpointError`), and so is one whose saved state does not make its state again."""
     if program_digest(program) != checkpoint.program:
         raise CheckpointError('the checkpoint is of another program: the SHA-256 of its bytes differs')
-    if engine_version() != checkpoint.engine:
+    if engine_digest() != checkpoint.engine:
         raise CheckpointError(
             'the checkpoint was made by another version of the engine: resume it with that version'
         )

@@ -80,6 +80,7 @@ def test_each_stage_refuses_its_fault_with_its_code_file_and_line(name):
     assert str(raised.value).startswith(f'tank.scn:{line}:')
 
 
+@pytest.mark.smoke
 def test_the_fixture_itself_is_accepted_and_a_text_with_no_horizon_has_no_run():
     assert compile_text(TANK, UNITS).configuration is not None
     bare = compile_text(TANK.split('\n', 2)[2], UNITS)

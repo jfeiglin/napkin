@@ -345,6 +345,129 @@ def test_a_release_samples_the_spreads(monkeypatch):
     assert ('summaries', None, 4, True) in calls
 
 
+# --- The touched tier -----------------------------------------------------------------------------
+
+SMOKE_TEST = 'import pytest\n\n\n@pytest.mark.smoke\ndef test_fast():\n    pass\n'
+
+
+def fake_tree(root, files):
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+
+
+def test_the_smoke_files_are_those_that_mark_a_test_smoke(tmp_path):
+    fake_tree(
+        tmp_path,
+        {
+            'tests/engine/test_a.py': SMOKE_TEST,
+            'tests/test_b.py': 'import pytest\n\nTEXT = "@pytest.mark.smoke"\n',
+            'scenarios/sc/tests/test_c.py': SMOKE_TEST.replace('@pytest', '    @pytest'),
+            'tests/helpers.py': SMOKE_TEST,
+        },
+    )
+    assert check.smoke_files(tmp_path) == ['scenarios/sc/tests/test_c.py', 'tests/engine/test_a.py']
+
+
+def test_the_touched_tier_selects_the_guards_of_the_changed_sources(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        check.guards,
+        'GUARDS',
+        {'napkin/engine/*.py': ['tests/engine/test_a.py'], 'tools/check.py': ['tests/test_check.py']},
+    )
+    fake_tree(
+        tmp_path,
+        {
+            'napkin/engine/run.py': '',
+            'conftest.py': '',
+            'tests/engine/test_a.py': SMOKE_TEST,
+            'tests/audit/test_d.py': '',
+        },
+    )
+    changed = [
+        'conftest.py',
+        'docs/engine.md',
+        'napkin/engine/gone.py',
+        'napkin/engine/run.py',
+        'napkin/x.py',
+    ]
+    selected = check.touched([*changed, 'tests/engine/test_a.py'], tmp_path)
+    assert selected == {
+        # A file that is gone has no lint, but its guards still run.
+        'lint': ['conftest.py', 'napkin/engine/run.py', 'tests/engine/test_a.py'],
+        'smoke': ['tests/engine/test_a.py'],
+        # Of `ALWAYS`, only the audit's tests exist here.
+        'tests': ['tests/engine/test_a.py', 'tests/audit/'],
+        'guarded': ['napkin/engine/gone.py', 'napkin/engine/run.py'],
+        'unguarded': ['conftest.py', 'napkin/x.py'],
+        'changed_tests': ['tests/engine/test_a.py'],
+    }
+
+
+# The keys of a selection of the touched tier (`check.touched`).
+SELECTED = ('lint', 'smoke', 'tests', 'guarded', 'unguarded', 'changed_tests')
+
+
+def stub_touched(monkeypatch, selected, changed=('napkin/engine/run.py',)):
+    calls = []
+    monkeypatch.setattr(check, 'stored_runs', lambda: 0)
+    monkeypatch.setattr(
+        check, 'changed_files', lambda base='main': calls.append(('changed', base)) or list(changed)
+    )
+    monkeypatch.setattr(
+        check, 'touched', lambda found, root=None: {key: selected.get(key, []) for key in SELECTED}
+    )
+    monkeypatch.setattr(check, 'lint', lambda paths=check.LINTED: calls.append(('lint', paths)) or 0)
+    monkeypatch.setattr(
+        check, 'tests', lambda marker, scope=None, **kwargs: calls.append(('tests', marker, kwargs)) or 0
+    )
+    return calls
+
+
+def test_the_touched_tier_lints_then_runs_the_smoke_tests_then_the_guards_with_two_workers(
+    monkeypatch, capsys
+):
+    selected = {'lint': ['napkin/engine/run.py'], 'smoke': ['tests/test_s.py'], 'tests': ['tests/engine/']}
+    calls = stub_touched(monkeypatch, selected)
+    assert check.main(['--touched']) == 0
+    assert calls == [
+        ('changed', check.TOUCHED_BASE),
+        ('lint', ['napkin/engine/run.py']),
+        ('tests', 'smoke', {'paths': ['tests/test_s.py'], 'jobs': 2}),
+        # The smoke stage already ran the smoke tests.
+        ('tests', 'not deep and not smoke', {'paths': ['tests/engine/'], 'jobs': 2}),
+    ]
+    out = capsys.readouterr().out
+    assert 'Stages: Lint of the changed files, Smoke tests, Guarding tests' in out
+    assert 'Guarding tests: 1\n  tests/engine/\n' in out
+
+
+def test_the_plan_of_the_touched_tier_runs_nothing_and_an_empty_list_runs_no_stage(monkeypatch, capsys):
+    calls = stub_touched(monkeypatch, {'smoke': ['tests/test_s.py']}, changed=())
+    assert check.main(['--touched', '--plan', '--base', 'main']) == 0
+    assert calls == [('changed', 'main')]
+    assert 'Stages: Smoke tests\n' in capsys.readouterr().out
+    # Without paths pytest would collect every test: a stage with no tests does not run.
+    assert check.main(['--touched', '--test-jobs', '1']) == 0
+    assert calls[2:] == [('tests', 'smoke', {'paths': ['tests/test_s.py'], 'jobs': 1})]
+
+
+@pytest.mark.parametrize(
+    'arguments',
+    [
+        ['--touched', '--all'],
+        ['--touched', '--tests', 'tests/test_check.py'],
+        ['--touched', '--deep'],
+        ['--base', 'main'],
+    ],
+)
+def test_the_touched_tier_selects_its_own_tests(monkeypatch, arguments):
+    calls = stub_touched(monkeypatch, {})
+    with pytest.raises(SystemExit) as error:
+        check.main(arguments)
+    assert error.value.code == 2 and calls == []
+
+
 # --- The wheel ------------------------------------------------------------------------------------
 
 

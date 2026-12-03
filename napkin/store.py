@@ -8,15 +8,15 @@ R-A4a-08) is a digest of exactly these:
   evidence, so editing a label keeps the key;
 - the canonical bytes of the configuration and its request, including the horizon, the requested
   keys sorted by owner and steps, the choice of every value, and the budget of pieces;
-- a digest of the engine code: each package file that `engine/timeline/__init__.py`, the entry of a
-  run, imports, directly or through other package files (its static import closure, with every
-  parent package's `__init__.py`), and `expressions.py` and `distributions.py`;
+- the digest of the engine (`napkin/engine/digest.py`), the one digest of the code that a run can
+  run, which a checkpoint names too: the files of `engine/`, `program/` and `core/`, and
+  `__init__.py`, `expressions.py`, `distributions.py` and `session.py`;
 - the Python, numpy and scipy versions, the machine, the processor and the numpy CPU features;
 - for a run with edits, its log (`napkin.session.Log`): the breakpoints and each edit, with the stop
   of its hit, that a caller made at a checkpoint (docs/design/decisions.md, change 15). Such a run is the program
   stopped at each hit of the breakpoints, edited there and resumed, to the end
-  (`napkin.session.play`), so the code that plays it, `session.py` and its closure, takes the place
-  of the engine code in the key. For a log with no edit, the store uses the key and the record of
+  (`napkin.session.play`), by the code of `session.py`, which the digest of the engine covers. For a
+  log with no edit, the store uses the key and the record of
   the uninterrupted run. That record can differ from a live play of the log within the resume
   guarantee (`docs/language/numerics.md`, "Reproducibility"). The stops of a log are what a session saw, which the run gives again: they are
   checked as the log plays, and they are no part of the key.
@@ -47,9 +47,7 @@ in a source checkout, and `~/.cache/napkin/runs` (or under `XDG_CACHE_HOME`) for
 
 from __future__ import annotations
 
-import ast
 import contextlib
-import functools
 import hashlib
 import os
 import pickle
@@ -72,15 +70,13 @@ except ImportError:  # no file locks: each process runs what it does not find
 
 import numpy as np
 
-# The folder of the package, whose files the key of a run digests (`closure`).
+from .engine.digest import engine_digest
+
+# The folder of the package.
 PACKAGE = Path(__file__).resolve().parent
 
 FORMAT = 5
 MAGIC = b'napkin run store 2\n'
-# The modules whose code a run runs, as files of the package; and the module that plays a run with
-# edits, which imports the engine.
-ENGINE_STARTS = ('engine/timeline/__init__.py', 'expressions.py', 'distributions.py')
-SESSION_STARTS = ('session.py',)
 DEFAULT_LIMIT_GB = 4.0
 
 # The store that this process uses: its directory, or None.
@@ -199,104 +195,6 @@ def fingerprint(value):
     return hashlib.sha256(b''.join(out)).hexdigest()
 
 
-@functools.cache
-def _module_names(directory):
-    """The actual spellings of a directory's modules, including on case-insensitive file systems."""
-    return frozenset(os.listdir(directory))
-
-
-def _module_file(parts):
-    """The file of the package module `parts` (relative to the package), or None."""
-    base = PACKAGE
-    for i, part in enumerate(parts):
-        names = _module_names(base)
-        if i == len(parts) - 1 and f'{part}.py' in names:
-            return base / f'{part}.py'
-        if part not in names or not (base / part).is_dir():
-            return None
-        base = base / part
-    if '__init__.py' in _module_names(base):
-        return base / '__init__.py'
-    return None
-
-
-def _parts(path):
-    relative = path.relative_to(PACKAGE).with_suffix('')
-    parts = relative.parts
-    return parts[:-1] if parts and parts[-1] == '__init__' else parts
-
-
-# The files that each file imports, as `_imports` found them in this process.
-_IMPORTS = {}
-
-
-def _imports(path, package):
-    """The package files that the module at `path`, of the package `package`, imports (see
-    `closure`), read once for each file: the closure of the session holds the engine's."""
-    found = _IMPORTS.get(path)
-    if found is not None:
-        return found
-    found = []
-    for node in ast.walk(ast.parse(path.read_bytes(), filename=str(path))):
-        names = []
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                head, *rest = alias.name.split('.')
-                if head == PACKAGE.name:
-                    names.append((tuple(rest), None))
-        elif isinstance(node, ast.ImportFrom):
-            if node.level:
-                if node.level - 1 > len(package):
-                    continue
-                base = package[: len(package) - (node.level - 1)]
-                base += tuple(node.module.split('.')) if node.module else ()
-            else:
-                head, *rest = (node.module or '').split('.')
-                if head != PACKAGE.name:
-                    continue
-                base = tuple(rest)
-            names.extend((base, alias.name) for alias in node.names)
-        for base, name in names:
-            submodule = _module_file((*base, name)) if name not in (None, '*') else None
-            target = submodule or _module_file(base)
-            if target is not None:
-                found.append(target)
-    _IMPORTS[path] = found
-    return found
-
-
-def closure(starts=ENGINE_STARTS):
-    """The package files that the modules `starts` import, directly or through each other: each
-    module that an import names, and each module whose names an import takes (so a package that
-    passes on a name brings the module that defines it). A module's parent packages run on import, so
-    their `__init__.py` files count too; only the names that the code imports are followed."""
-    followed, files = set(), set()
-    stack = [PACKAGE / start for start in starts]
-    while stack:
-        path = stack.pop()
-        if path in followed:
-            continue
-        followed.add(path)
-        files.add(path)
-        parts = _parts(path)
-        package = parts if path.name == '__init__.py' else parts[:-1]
-        for depth in range(len(package) + 1):
-            parent = _module_file(package[:depth])
-            if parent is not None:
-                files.add(parent)
-        stack.extend(_imports(path, package))
-    return sorted(files)
-
-
-def _code_digest(starts):
-    """The SHA-256 of the files of the closure of `starts`, each by its path and its bytes."""
-    digest = hashlib.sha256()
-    for path in closure(starts):
-        digest.update(path.relative_to(PACKAGE).as_posix().encode() + b'\0')
-        digest.update(hashlib.sha256(path.read_bytes()).digest())
-    return digest.hexdigest()
-
-
 def _processor():
     try:
         with open('/proc/cpuinfo', encoding='utf-8', errors='replace') as info:
@@ -336,10 +234,6 @@ def _environment():
     }
 
 
-# The code is digested once, at import: this names what the process loaded even if source files
-# change while a long-lived process runs. The session's code holds the engine's.
-ENGINE_DIGEST = _code_digest(ENGINE_STARTS)
-SESSION_DIGEST = _code_digest(SESSION_STARTS)
 ENVIRONMENT = _environment()
 _ENVIRONMENT_BYTES = repr(sorted(ENVIRONMENT.items())).encode()
 
@@ -369,21 +263,16 @@ def _edited(log):
     return log is not None and bool(log.edits)
 
 
-def _code(log):
-    """The digest of the code of a run with this log (see the module)."""
-    return SESSION_DIGEST if _edited(log) else ENGINE_DIGEST
-
-
 def key(program, configuration, log=None):
     """The key of a stored run of a program under a run configuration (see the module): the program's
-    digest, the canonical bytes of the configuration and its request, the code and the
+    digest, the canonical bytes of the configuration and its request, the digest of the engine and the
     environment, and for a run with edits its log (`napkin.session.Log`), including each expected stop and its edits. Raises TypeError when a part has no canonical bytes."""
     from .program.canonical import configuration_bytes, value_bytes
 
     request = configuration.request
     keys = tuple(sorted(request.keys, key=lambda key: (key.owner, key.steps)))
     parts = [
-        _code(log).encode(),
+        engine_digest().encode(),
         _ENVIRONMENT_BYTES,
         program_digest(program).encode(),
         configuration_bytes(configuration),
@@ -457,7 +346,7 @@ def _save(directory, run_key, program, configuration, record, log=None):
     entry = {
         'format': FORMAT,
         'key': run_key,
-        'engine': _code(log),
+        'engine': engine_digest(),
         'environment': ENVIRONMENT,
         'program': digest,
         'configuration': configuration,
@@ -558,9 +447,9 @@ def run(program, configuration, log=None):
     """The record of a run of a program under a configuration (`napkin.engine.run`), or of the run of
     a log of its edits at the stops of its breakpoints (`log`, `napkin.session.Log`), through the
     store of this process when one is on (see the module): the stored record of this request
-    or a new run, which is stored. An exception of the engine (a part that it does not
-    run, a configuration that the program cannot take, a log that does not play again) stores
-    nothing and propagates."""
+    or a new run, which is stored. A part that the engine does not run gives a record with a failure
+    of kind `outside`, which is stored as any failure is. An exception (a configuration that the
+    program cannot take, a log that does not play again) stores nothing and propagates."""
     directory = _active['directory']
     if directory is None:
         return _fresh(program, configuration, log)
@@ -595,7 +484,7 @@ def verify(directory, number, rng=None):
         entry = _stored(directory, path.stem)
         if (
             entry is not None
-            and entry['engine'] == _code(entry['log'])
+            and entry['engine'] == engine_digest()
             and entry['environment'] == ENVIRONMENT
             and _program_file(directory, entry['program']).is_file()
         ):

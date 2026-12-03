@@ -27,10 +27,8 @@ The public Python API is the names of `_EXPORTS`:
 - read the model: `instances` (the members of a template); `dynamics` (its rest states).
 
 Each one loads its module on first use, so `import napkin` loads no other module of the package, nor
-numpy or scipy. This file names the module of each export as text and never imports it: the run
-store's digest of the engine follows the import statements of the engine's files and of their
-packages, this file included (`store.closure`). Everything else is internal and may change in a minor
-version.
+numpy or scipy. This file names the module of each export as text and never imports it. Everything
+else is internal and may change in a minor version.
 """
 
 from importlib import import_module as _import_module

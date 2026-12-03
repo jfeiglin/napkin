@@ -107,6 +107,7 @@ def test_a_membership_that_a_stage_reverses_stops_the_run_by_name_at_the_solve(m
     assert 'the solver provider.share' in found[1]
 
 
+@pytest.mark.smoke
 def test_an_edit_that_reverses_a_membership_stops_the_run_by_name_resumed_in_place_and_fresh(tmp_path):
     program = plant()
     made = Run(Plan.of(program, Configuration(Request(2))), (Breakpoint('provider.tick.step[0]'),))

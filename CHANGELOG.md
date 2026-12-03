@@ -63,6 +63,11 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   `napkin.engine.errors` ([docs/engine/README.md](docs/engine/README.md)) (V2).
 - `run()` no longer raises an exception for a part that the engine does not run. The record holds a
   failure of kind `outside`, at 0 h with no history if the plan refuses the part (audit 3.6) (V2).
+- The engine has one digest (`napkin/engine/digest.py`). The checkpoints and the run store use it, and
+  it covers each file of `napkin/engine/`, `napkin/program/` and `napkin/core/` (V1).
+- `python -m tools.verify` checks the rules of each record: bounds, conservation, capacities and served
+  fractions. It has the set `repro` and the commands `digest` and `changed`.
+  `python -m tools.check --touched` runs the tests that guard each changed module (V1).
 - [The decisions](docs/design/decisions.md#change-36) record the owner's rulings on the audit as
   changes 36 to 43. `docs/design/spec/` holds the specification and the rulings that the code cites.
   [docs/known-issues.md](docs/known-issues.md) gives each open defect and the package that fixes it

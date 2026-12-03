@@ -87,6 +87,7 @@ def test_the_flows_out_of_an_empty_tank_share_what_comes_in_as_its_outflow_says(
     assert at(record, program, 'tank.held', 10) == pytest.approx([0], abs=1e-9)
 
 
+@pytest.mark.smoke
 def test_an_empty_tank_limits_the_tank_after_it():
     """The first tank (2 L, 0.3 L/h in and 1 L/h out) is empty at 2 / 0.7 h and then passes on 0.3
     L/h. The second (2 L, 1.5 L/h out) loses 0.5 L/h until then and 1.2 L/h after, and is empty in

@@ -1,11 +1,21 @@
 """Check that an engine change keeps the results of the runs: python -m tools.verify COMMAND.
 
-- `capture OUT [--set quick|all|timing] [--jobs N]`: run each case of the set with this checkout and
-  write one file for each case to the folder OUT.
+- `capture OUT [--set quick|all|timing|repro] [--jobs N]`: run each case of the set with this checkout
+  and write one file for each case to the folder OUT.
 - `baseline COMMIT OUT [--set ...] [--jobs N]`: the same, with a clean worktree of COMMIT.
 - `compare BASE OTHER [--exact]`: compare two captures, case by case.
-- `check BASE [--set ...] [--jobs N] [--exact]`: capture this checkout to a temporary folder and compare
-  it with BASE.
+- `changed BASE OTHER [--exact]`: list the cases whose result differs, one line for each with the first
+  difference and its size, and count them by kind (`KINDS`). A commit that changes answers gives this
+  list.
+- `check BASE [--set ...] [--jobs N] [--exact]`: capture this checkout to a temporary folder, compare it
+  with BASE, and then list the cases that changed, as `changed` does.
+- `digest`: write one line of JSON with the digests that tell if a tier of tests must run again
+  (`digests`).
+
+The sets: `quick` (the examples, the fixtures, and each model of the catalogue to 24 h), `all` (each
+model of the catalogue and each of its runs to its horizon, a selected record of each, and the
+prototype), `timing` (the slow models), and `repro` (each model of `docs/audit/repro` with its default
+run and horizon: a case that fails is a result too).
 
 Compare captures of the same machine only: two platforms can differ in the last bits of their maths.
 
@@ -35,6 +45,48 @@ differs.
   the jump went. A history that only the new record holds is a difference; one that only the base
   holds is a note, and the readings decide;
 - readings: the same values read at the same times, each number within the same rule.
+
+**The invariants.** A capture also holds the violations of the rules that each record must obey,
+whatever the change (`invariants`): a list of texts, empty when each rule holds, None for a case that
+fails and in a capture from before the rules. `compare`, `changed` and `check` give each violation of
+the new capture as a difference, in both modes. The rules read the record with the public readers only
+(`Record`, `Reader`, `declaration`). In the tolerances, `factor` is the comparison factor of the run
+(`Manifest.comparison_factor`, the larger of `rtol` and `atol_factor`), `atol` is the run's
+`Numerics.atol_factor`, and the scale of a value is its declared scale (the record keeps it), else one
+of its declared unit.
+
+- **bounds**: a stored number stays in its constant range at the start and the end of each piece of its
+  history and at each extreme of a curved piece, within the comparison band of the run,
+  `factor * max(scale, |level|, |bound|)`. The rule does not read a bound that reads other values: the
+  run sets it from their values when its value starts, and the record does not keep these apart.
+- **conservation**: over each piece [a, b] of the history of a stock, the change of its level is the
+  amount of its inflow minus the amount of its outflow (the integrals of the actual rates of its two
+  endpoints), within
+  `factor * max(scale, |level(a)|, |level(b)|, |in| + |out|) + atol * (scale_in + scale_out) * (b - a)`:
+  the band of the run for the levels and the amounts, plus the tolerance to which a record fits a rate
+  (`atol` times the scale of the rate) over the piece. The amounts are first the Gauss-Legendre sums
+  of the rates that the reader gives (`_quadrature`). These sums are exact for a rate that is a sum of
+  rates of the record when no piece of these starts in [a, b]. If the change is more than half the
+  tolerance from them, the rule integrates the fit of each rate (`Reader.history`), exactly over each
+  piece of the fit. The fit cuts at each piece of what the rate reads. Only this second check gives a
+  violation. The rule does not read a stock when the record does not list each endpoint that the
+  stock has (a selected record).
+- **capacities**: the actual rate of a flow, of a leg or of an endpoint (the size of the signed rate of
+  a route) is not more than its capacity, at the middle of each piece of the rate and of a held
+  capacity, within `factor * max(|rate|, |capacity|, floor_rate, floor_capacity)`. A floor is the
+  comparison scale of a value at that time (`Reader.comparison_floor`, change 29): its declared scale
+  or one unit, or for a formula the largest contribution of the values that it reads. The rule does
+  not read a piece that is shorter than twice the crossing tolerance of the run (`Numerics.crossing`):
+  it reads no time near a moment at which the rate or a held capacity changes (`_times`).
+- **requests**: the served fraction of a flow with legs is in [0, 1] within `factor * max(1, |f|)`, at
+  the same times. The actual rate of a leg is its served fraction times its request (a formula), so no
+  rule reads it against its request. The request of a directed flow, of a route and of an endpoint is
+  soft: the actual rate can be more (the objective of a solver, an endpoint that pulls), so no rule
+  reads it.
+
+A violation is `RULE PATH at T h: what`, the first one of each value, for at most `KEPT` values of a
+rule; one of a resumed record starts with `resumed`; `unreadable: ...` says that the rules cannot read
+the record.
 """
 
 from __future__ import annotations
@@ -42,7 +94,10 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import gzip
+import hashlib
 import json
+import math
+import numbers
 import os
 import subprocess
 import sys
@@ -53,8 +108,15 @@ from dataclasses import dataclass, replace
 from itertools import pairwise
 from pathlib import Path
 
+import numpy as np
+from numpy.polynomial import chebyshev
+
 ROOT = Path(__file__).resolve().parents[1]
 DECISIONS = ('start', 'finish', 'commit', 'fire', 'move', 'failure', 'draw')
+# The kinds of a difference (`compare_one`), in the order that `changed` counts them: a case that fails
+# on one side only or with another error, a rule that the new record breaks, a decision of the trace
+# (its order or its time, the failure, the stops), and a value (a history, a reading, another field).
+KINDS = ('error', 'invariant', 'decision', 'value', 'missing')
 MOVED = 1e-6  # h, plus 1e-9 of the time: two decision times that agree
 RELATIVE = 1e-4
 # The engine's absolute tolerance factor (`Numerics.atol_factor`, as a record does not hold it): two
@@ -213,9 +275,19 @@ def _catalogue():
     return found
 
 
+def _repro():
+    """One case for each model of the audit's reproductions, with its default run and horizon."""
+    return [
+        Case(f'repro:{p.stem}', str(p.relative_to(ROOT)))
+        for p in sorted((ROOT / 'docs' / 'audit' / 'repro').glob('*.scn'))
+    ]
+
+
 def cases(chosen):
     if chosen == 'timing':
         return list(TIMING)
+    if chosen == 'repro':
+        return _repro()
     found = _examples() + list(FIXTURE_CASES)
     for owner, entry, runs in _catalogue():
         if chosen == 'quick':
@@ -320,9 +392,19 @@ def _readings(model, record):
     }
 
 
+def _engine_digest():
+    """The digest of the engine that runs (`napkin/engine/digest.py`). The tree of a commit before the
+    one digest (a `baseline` of an older commit runs this file there) has only the hash of its
+    checkpoints."""
+    try:
+        from napkin.engine.digest import engine_digest
+    except ImportError:
+        from napkin.engine.timeline.checkpoints import _engine_version as engine_digest
+    return engine_digest()
+
+
 def capture_one(case):
     from napkin.engine import run
-    from napkin.engine.timeline.checkpoints import _engine_version
     from napkin.program.checkpoint import Breakpoint, dumps, encode, loads
     from napkin.session import Session
 
@@ -338,8 +420,11 @@ def capture_one(case):
         data['seconds'] = time.perf_counter() - began
         data['record'] = encode(record)
         data['readings'] = _readings(model, record)
+        began = time.perf_counter()
+        data['invariants'] = _invariants(model, record, configuration.numerics)
+        spent = time.perf_counter() - began
         if case.breakpoints:
-            engine = _engine_version()
+            engine = _engine_digest()
             session = Session(model.program, configuration, [Breakpoint(at) for at in case.breakpoints])
             checkpoint = session.advance()
             while checkpoint is not None:
@@ -349,8 +434,14 @@ def capture_one(case):
                 checkpoint = session.advance()
             data['resumed'] = encode(session.record)
             data['resumed_readings'] = _readings(model, session.record)
+            began = time.perf_counter()
+            resumed = _invariants(model, session.record, configuration.numerics)
+            data['invariants'] += [f'resumed {line}' for line in resumed]
+            spent += time.perf_counter() - began
+        data['invariant_seconds'] = spent
     except Exception as problem:  # a case that fails is a result too
         data['error'] = f'{type(problem).__name__}: {problem}'
+        data['invariants'] = None
     data.setdefault('seconds', time.perf_counter() - start)
     return data
 
@@ -366,7 +457,9 @@ def capture(out, chosen, jobs, numerics=()):
     with concurrent.futures.ProcessPoolExecutor(max_workers=jobs) as pool:
         for data in pool.map(capture_one, found):
             _file(out, data['case']).write_bytes(gzip.compress(json.dumps(data).encode()))
-            print(f'{data["seconds"]:8.2f}s  {data["case"]}  {data["error"] or ""}', flush=True)
+            broken = data.get('invariants')
+            said = f'{len(broken)} invariants broken: {broken[0][:120]}' if broken else ''
+            print(f'{data["seconds"]:8.2f}s  {data["case"]}  {data["error"] or said}', flush=True)
     return out
 
 
@@ -393,6 +486,328 @@ def baseline(commit, out, chosen, jobs):
             subprocess.run(command, cwd=tree, check=True)
         finally:
             subprocess.run(['git', '-C', str(ROOT), 'worktree', 'remove', '--force', str(tree)], check=True)
+
+
+# ---- the invariants --------------------------------------------------------------------------------
+
+RULES = ('bounds', 'conservation', 'capacities', 'requests')
+KEPT = 8  # the values of one rule whose first violation a capture keeps
+SIDES = ('outflow', 'inflow')
+# Gauss-Legendre points and weights on [-1, 1] (`_quadrature`): five points integrate a polynomial of
+# degree 9 exactly, and a piece of a record has degree 8 or less.
+GAUSS = tuple(zip(*(column.tolist() for column in np.polynomial.legendre.leggauss(5))))
+
+
+def _invariants(model, record, numerics):
+    """The violations of the rules (`invariants`), or one text that says why the rules cannot read the
+    record: the tree of an older commit can lack a reader that they use (`baseline`)."""
+    try:
+        return invariants(model, record, numerics)
+    except Exception as problem:
+        return [f'unreadable: {type(problem).__name__}: {problem}']
+
+
+def invariants(model, record, numerics):
+    """The violations of the rules that each record must obey (see the module), as texts: none when
+    each rule holds."""
+    from napkin.engine.timeline.record import Reader
+
+    reader = Reader(record, model.program)
+    factor = float(record.manifest.comparison_factor)
+    scales = dict(record.manifest.comparison_scales)
+    end = float(record.end)
+    stocks = list(_stocks(record, model.program))
+    found = {
+        'bounds': _bounds(stocks, reader, factor, scales, end),
+        'conservation': _conservation(stocks, reader, factor, float(numerics.atol_factor), scales, end),
+        **_limits(model.program, reader, factor, float(numerics.crossing), end),
+    }
+    return [line for rule in RULES for line in _kept(rule, found[rule])]
+
+
+def _kept(rule, found):
+    """The violations of one rule as a capture keeps them, from (key, time, what): the first of each
+    value, for at most `KEPT` values, and then how many other values break the rule."""
+    first = {}
+    for key, t, what in found:
+        first.setdefault(str(key), (t, what))
+    kept = [f'{rule} {path} at {t:.12g} h: {what}' for path, (t, what) in list(first.items())[:KEPT]]
+    if len(first) > KEPT:
+        kept.append(f'{rule} of {len(first) - KEPT} other values')
+    return kept
+
+
+def _real(value):
+    """A number of a record or of a reader as a float; None for any other value (a yes/no, a text, an
+    unavailable value) and for an infinite one (a capacity that a flow does not declare)."""
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) else None
+
+
+def _spans(history, end):
+    """(piece, a, b) for each piece of a history up to `end`: from its time to the time of the next
+    piece, and the last piece to `end`."""
+    pieces = history.pieces
+    for k, piece in enumerate(pieces):
+        a = float(piece.t)
+        if a > end:
+            return
+        b = float(pieces[k + 1].t) if k + 1 < len(pieces) else end
+        yield piece, a, max(a, min(b, end))
+
+
+def _scale(reader, key, scales):
+    """The scale of a value in canonical units: its declared scale, which the record keeps, else one
+    of its declared unit."""
+    found = scales.get(str(key))
+    return abs(float(found if found is not None else reader.checked(key)[1]))
+
+
+def _stocks(record, program):
+    """(history, declaration) of each stored number that the record holds."""
+    from napkin.engine.timeline.record import declaration
+    from napkin.program import parts
+
+    for history in record.histories:
+        try:
+            found = declaration(program, history.key)
+        except KeyError:
+            continue
+        stored = found.what == 'value' and found.part.kind == parts.STATE
+        if stored and isinstance(found.part.type, parts.Number):
+            yield history, found
+
+
+def _constant(side, reader):
+    """The value of one side of a range in canonical units; None for an open side and for a side that
+    reads other values."""
+    from napkin.expressions import evaluate
+
+    if side is None or side.reads:
+        return None
+    return _real(evaluate(side.node, {}, reader.units))
+
+
+def _extremes(piece, a, b, lower, upper):
+    """The times in [a, b] at which a piece of a history can be farthest out of a range: its two ends,
+    and the extremes of a curve between them when the curve can reach a bound. The increase of a
+    series `S(x) - S(-1)` on [-1, 1] is at most twice the sum of the sizes of its coefficients after the
+    first."""
+    if b <= a:
+        return [a]
+    times = [a, b]
+    if piece.curve is None:
+        return times
+    t0, length = float(piece.t), float(piece.curve.length)
+    series = np.asarray(piece.curve.coefficients, dtype=float)
+    lo, hi = (2.0 * (t - t0) / length - 1.0 for t in (a, b))
+    value, reach = _real(piece.value), 2.0 * float(np.abs(series[1:]).sum())
+    if value is not None and hi <= 1.0 and lower <= value - reach and value + reach <= upper:
+        return times
+    if len(series) > 2:
+        for root in chebyshev.chebroots(chebyshev.chebder(series)):
+            if abs(root.imag) <= 1e-12 and lo < root.real < hi:
+                times.append(t0 + (root.real + 1.0) * length / 2.0)
+    return times
+
+
+def _bounds(stocks, reader, factor, scales, end):
+    """(key, time, what) where a stored number is out of its constant range by more than the band."""
+    found = []
+    for history, declared in stocks:
+        ends = [_constant(side, reader) for side in (declared.part.lower, declared.part.upper)]
+        if ends == [None, None]:
+            continue
+        lower = -math.inf if ends[0] is None else ends[0]
+        upper = math.inf if ends[1] is None else ends[1]
+        scale = _scale(reader, history.key, scales)
+        for piece, a, b in _spans(history, end):
+            for t in _extremes(piece, a, b, lower, upper):
+                level = _real(piece.at(t))
+                if level is None or lower <= level <= upper:
+                    continue
+                bound = lower if level < lower else upper
+                if abs(level - bound) > factor * max(scale, abs(level), abs(bound)):
+                    found.append((history.key, t, f'{level!r} is out of its range [{ends[0]}, {ends[1]}]'))
+    return found
+
+
+def _integral(pieces, starts, a, b):
+    """The integral from a to b of a history of numbers (its pieces and their times), exact over each
+    piece: a line, or a value plus the increase of a Chebyshev series, `S(x) - S(-1)` with
+    `x = 2 (t - t0) / length - 1`, whose integral is `length / 2 * (I(x(v)) - I(x(u)))` for an
+    antiderivative I of S. A time before the first piece adds nothing. None for a piece that holds no
+    number."""
+    total = 0.0
+    k = max(bisect_right(starts, a) - 1, 0)
+    while k < len(pieces) and starts[k] < b:
+        piece, t0 = pieces[k], starts[k]
+        u, v = max(t0, a), min(starts[k + 1] if k + 1 < len(pieces) else b, b)
+        k += 1
+        if v <= u:
+            continue
+        value = _real(piece.value)
+        if value is None:
+            return None
+        if piece.curve is None:
+            rate = float(piece.rate or 0.0)
+            total += value * (v - u) + 0.5 * rate * ((v - t0) ** 2 - (u - t0) ** 2)
+            continue
+        length = float(piece.curve.length)
+        series = np.asarray(piece.curve.coefficients, dtype=float)
+        lo, hi = chebyshev.chebval([2.0 * (t - t0) / length - 1.0 for t in (u, v)], chebyshev.chebint(series))
+        total += (value - float(chebyshev.chebval(-1.0, series))) * (v - u) + 0.5 * length * float(hi - lo)
+    return total
+
+
+def _quadrature(reader, rate, a, b):
+    """The integral of a rate from a to b from the values that the reader gives at the points of
+    `GAUSS`: exact when the rate is a polynomial of degree 9 or less on [a, b], as a sum of rates of
+    the record is when no piece of these starts between a and b. None when one of the values is no
+    number."""
+    half, total = 0.5 * (b - a), 0.0
+    for point, weight in GAUSS:
+        value = _real(reader.value(rate, a + (point + 1.0) * half))
+        if value is None:
+            return None
+        total += weight * value
+    return half * total
+
+
+def _endpoints(key, reader, listed, scales):
+    """{side: (key, scale)} of the actual rate of each endpoint of a stock that a flow meets (`SIDES`);
+    None when the record does not list one of them (`listed`, `Reader.keys`)."""
+    from napkin.program.record import Key
+
+    found = {}
+    for side in SIDES:
+        rate = Key(key.owner, (*key.steps, side, 'actual_rate'))
+        try:
+            reader.checked(rate)
+        except KeyError:
+            continue  # no flow meets the stock on this side
+        if rate not in listed:
+            return None
+        found[side] = (rate, _scale(reader, rate, scales))
+    return found
+
+
+def _balance(start, stop, amounts, factor, scale, fitted):
+    """What the flows of a stock bring over a piece (its net amount from the amounts of its sides),
+    how far that is from the change of its level, and the tolerance (see the module)."""
+    net = amounts.get('inflow', 0.0) - amounts.get('outflow', 0.0)
+    gross = sum(abs(amount) for amount in amounts.values())
+    return net, abs(stop - start - net), factor * max(scale, abs(start), abs(stop), gross) + fitted
+
+
+def _conservation(stocks, reader, factor, atol, scales, end):
+    """(key, time, what) where the change of a stock over a piece of its history is not what its flows
+    bring, beyond the tolerance (see the module): first with the amounts of `_quadrature`, and for a
+    piece that they leave more than half the tolerance from its change, with the integrals of the rates
+    that the reader fits (`Reader.history`), exact over each piece of the fit."""
+    listed = set(reader.keys())
+    found = []
+    for history, _ in stocks:
+        sides = _endpoints(history.key, reader, listed, scales)
+        if not sides:
+            continue
+        scale = _scale(reader, history.key, scales)
+        fitted = atol * sum(size for _, size in sides.values())
+        exact = {}  # side -> the pieces of the fit of its rate and their times, made when a piece needs them
+        for piece, a, b in _spans(history, end):
+            if b <= a:
+                continue
+            start, stop = _real(piece.at(a)), _real(piece.at(b))
+            if start is None or stop is None:
+                continue
+            amounts = {side: _quadrature(reader, rate, a, b) for side, (rate, _) in sides.items()}
+            if None not in amounts.values():
+                _, gap, tolerance = _balance(start, stop, amounts, factor, scale, fitted * (b - a))
+                if gap <= 0.5 * tolerance:
+                    continue
+            for side, (rate, _) in sides.items():
+                if side not in exact:
+                    pieces = reader.history(rate).pieces
+                    exact[side] = (pieces, [float(each.t) for each in pieces])
+            amounts = {side: _integral(pieces, starts, a, b) for side, (pieces, starts) in exact.items()}
+            if None in amounts.values():
+                continue
+            net, gap, tolerance = _balance(start, stop, amounts, factor, scale, fitted * (b - a))
+            if gap > tolerance:
+                found.append(
+                    (
+                        history.key,
+                        a,
+                        f'to {b:.12g} h its level changes by {stop - start!r} and its flows bring {net!r}, '
+                        f'more than {tolerance:.3g} apart',
+                    )
+                )
+    return found
+
+
+def _times(reader, keys, end, crossing):
+    """The times at which a rule reads a value: the middle of each piece of the histories of the keys
+    (as the reader gives them; none of a value that the record keeps no history of) that is longer
+    than twice the crossing tolerance. A piece starts at a moment. Near a moment, a formula can have a
+    value that the run gives it neither before nor after the moment: the run decides a comparison of
+    a stock at a bound by where the stock goes, and the reader by its level (water_controls_wipe,
+    washington_dc, at 36.09 h)."""
+    times = set()
+    for key in keys:
+        try:
+            history = reader.history(key)
+        except KeyError:
+            continue
+        times.update(0.5 * (a + b) for _, a, b in _spans(history, end) if b - a > 2.0 * crossing)
+    return sorted(times)
+
+
+def _limits(program, reader, factor, crossing, end):
+    """{'capacities': ..., 'requests': ...}: (key, time, what) where an actual rate is more than its
+    capacity by more than the band, or a served fraction is out of [0, 1]."""
+    from napkin.engine.timeline.record import declaration
+    from napkin.program import parts
+    from napkin.program.record import Key
+
+    found = {'capacities': [], 'requests': []}
+    listed = reader.keys()
+    names = set(listed)
+    for key in listed:
+        last = key.steps[-1] if key.steps and key.store is None else None
+        if last == 'served_fraction':
+            for t in _times(reader, [key], end, crossing):
+                fraction = _real(reader.value(key, t))
+                band = factor * max(1.0, abs(fraction or 0.0))
+                if fraction is not None and not -band <= fraction <= 1.0 + band:
+                    found['requests'].append((key, t, f'{fraction!r} is out of [0, 1]'))
+            continue
+        if last != 'capacity':
+            continue
+        declared = declaration(program, key)
+        leg = declared.what == 'leg' and declared.part.kind != parts.REVERSIBLE  # of a flow with legs
+        if not (leg or declared.what in ('flow', 'endpoint')):
+            continue
+        rate = Key(key.owner, (*key.steps[:-1], 'actual_rate'))
+        if rate not in names:
+            continue
+        signed = declared.what == 'flow' and declared.part.kind == parts.REVERSIBLE
+        held = [] if reader.evaluates(str(key)) else [key]
+        for t in _times(reader, [rate, *held], end, crossing):
+            actual, limit = _real(reader.value(rate, t)), _real(reader.value(key, t))
+            if actual is None or limit is None:
+                continue
+            excess = (abs(actual) if signed else actual) - limit
+            if excess <= factor * max(abs(actual), abs(limit)):
+                continue
+            floors = [reader.comparison_floor(each, t) for each in (rate, key)]
+            band = factor * max(abs(actual), abs(limit), *(floor for floor in floors if floor is not None))
+            if excess > band:
+                found['capacities'].append(
+                    (rate, t, f'{actual!r} is more than its capacity {limit!r} by {excess:.3g}')
+                )
+    return found
 
 
 # ---- comparing -------------------------------------------------------------------------------------
@@ -476,9 +891,17 @@ def _windows(a, b, crossing):
     return windows
 
 
+def _by(a, b):
+    """The size of the difference of two numbers: absolute, and relative to the larger."""
+    size = abs(a - b)
+    largest = max(abs(a), abs(b))
+    return f'by {size:.3g}' + (f', relative {size / largest:.3g}' if largest and math.isfinite(size) else '')
+
+
 def numerical(base, other, crossing=1e-8, worked_out=frozenset()):
-    """The differences of two records (JSON) that a change within tolerance must not make, and notes.
-    The histories of the values in `worked_out` (engine names) are left to the readings."""
+    """The differences of two records (JSON) that a change within tolerance must not make, each (kind,
+    text) (`KINDS`), and notes. The histories of the values in `worked_out` (engine names) are left to
+    the readings."""
     stops, notes = [], []
     decisions = [[e for e in r['trace'] if e['kind'] in DECISIONS] for r in (base, other)]
     worst = 0.0
@@ -488,25 +911,32 @@ def numerical(base, other, crossing=1e-8, worked_out=frozenset()):
             same = False  # a draw is decided by its value
         if not same:
             stops.append(
-                f'decision {k} differs: {x["kind"]} {x["part"]} {x["owner"]} at {x["t"]} h, now '
-                f'{y["kind"]} {y["part"]} {y["owner"]} at {y["t"]} h'
+                (
+                    'decision',
+                    f'decision {k} differs: {x["kind"]} {x["part"]} {x["owner"]} at {x["t"]} h, now '
+                    f'{y["kind"]} {y["part"]} {y["owner"]} at {y["t"]} h',
+                )
             )
             break
         moved = abs(_number(x['t']) - _number(y['t']))
         worst = max(worst, moved)
         if moved > MOVED + 1e-9 * abs(_number(x['t'])):
             stops.append(
-                f'decision {k} moved: {x["kind"]} {x["part"]} {x["owner"]} from {x["t"]} to {y["t"]} h'
+                (
+                    'decision',
+                    f'decision {k} moved by {moved:.3g} h: {x["kind"]} {x["part"]} {x["owner"]} from '
+                    f'{x["t"]} to {y["t"]} h',
+                )
             )
     if len(decisions[0]) != len(decisions[1]) and not stops:
-        stops.append(f'{len(decisions[0])} decisions, now {len(decisions[1])}')
+        stops.append(('decision', f'{len(decisions[0])} decisions, now {len(decisions[1])}'))
     if worst:
         notes.append(f'decision times moved by up to {worst:.3g} h')
     failures = [
         None if r['failure'] is None else (r['failure']['kind'], r['failure']['part']) for r in (base, other)
     ]
     if failures[0] != failures[1]:
-        stops.append(f'failure {failures[0]}, now {failures[1]}')
+        stops.append(('decision', f'failure {failures[0]}, now {failures[1]}'))
     ties = [
         [(e['kind'], e['part'], e['owner']) for e in r['trace'] if any(n == 'near' for n, _ in e['details'])]
         for r in (base, other)
@@ -518,10 +948,10 @@ def numerical(base, other, crossing=1e-8, worked_out=frozenset()):
         for r in (base, other)
     ]
     scales = dict(map(tuple, base['manifest'].get('comparison_scales', ())))
-    new = sorted(histories[1].keys() - histories[0].keys())
+    new = [_path(name) for name in sorted(histories[1].keys() - histories[0].keys())]
     if new:
-        stops.append(f'histories that only the new record holds: {new[:3]}')
-    gone = sorted(histories[0].keys() - histories[1].keys())
+        stops.append(('value', f'histories that only the new record holds: {new[:3]}'))
+    gone = [_path(name) for name in sorted(histories[0].keys() - histories[1].keys())]
     if gone:
         notes.append(
             f'{len(gone)} histories that the new record does not hold (its readings decide): {gone[:3]}'
@@ -537,8 +967,8 @@ def numerical(base, other, crossing=1e-8, worked_out=frozenset()):
         grid = times + [0.5 * (s + t) for s, t in pairwise(times)]
         values = [v for v in (_at(p, ps, t) for t in grid) if isinstance(v, float)]
         scale = max(map(abs, values), default=0.0)
-        key = json.loads(name)
-        floor = ATOL_FACTOR * scales.get('.'.join((key['owner'], *key['steps'])), 1.0)
+        path = _path(name)
+        floor = ATOL_FACTOR * scales.get(path, 1.0)
         for t in grid:
             if any(lo <= t <= hi for lo, hi in windows):
                 skipped += 1
@@ -546,10 +976,10 @@ def numerical(base, other, crossing=1e-8, worked_out=frozenset()):
             a, b = _at(p, ps, t), _at(q, qs, t)
             if isinstance(a, float) and isinstance(b, float):
                 if abs(a - b) > max(RELATIVE * max(scale, abs(a), abs(b)), floor):
-                    stops.append(f'{name} at {t} h: {a!r}, now {b!r}')
+                    stops.append(('value', f'{path} at {t} h: {a!r}, now {b!r} ({_by(a, b)})'))
                     break
             elif a != b:
-                stops.append(f'{name} at {t} h: {a}, now {b}')
+                stops.append(('value', f'{path} at {t} h: {a}, now {b}'))
                 break
     if skipped:
         notes.append(f'{skipped} times in the windows of moved jumps')
@@ -577,50 +1007,89 @@ def readings(base, other, scales, exact=False):
                 if difference > worst[0]:
                     worst = (difference, f'{path} at {t} h')
                 if difference > max(RELATIVE * max(scale, abs(a), abs(b)), floor):
-                    stops.append(f'{path} at {t} h: {a!r}, now {b!r}')
+                    stops.append(f'{path} at {t} h: {a!r}, now {b!r} ({_by(a, b)})')
                     break
             elif a != b and not (isinstance(a, float) and isinstance(b, float) and a != a and b != b):
-                stops.append(f'{path} at {t} h: {a!r}, now {b!r}')
+                size = f' ({_by(a, b)})' if isinstance(a, float) and isinstance(b, float) else ''
+                stops.append(f'{path} at {t} h: {a!r}, now {b!r}{size}')
                 break
     if worst[0]:
         notes.append(f'readings differ by up to {worst[0]:.3g} ({worst[1]})')
     return stops, notes
 
 
+def _size(a, b):
+    """The size of the difference of two pieces of a history or two trace entries (JSON): of their
+    times, else of their values, of their rates or of the coefficients of their curves."""
+    if a is None or b is None:
+        return 'one side has none'
+    for field in ('t', 'value', 'rate'):
+        x, y = _number(a.get(field)), _number(b.get(field))
+        if x is not None and y is not None and x != y:
+            return f'its {"time" if field == "t" else field} {_by(x, y)}'
+    curves = [(piece.get('curve') or {}).get('coefficients') for piece in (a, b)]
+    if all(curves) and len(curves[0]) == len(curves[1]) and curves[0] != curves[1]:
+        size = max(abs(_number(x) - _number(y)) for x, y in zip(*curves, strict=True))
+        return f'its curve by {size:.3g}'
+    return 'not in a number'
+
+
 def _first_difference(x, y):
-    """The first history or trace entry of two records (JSON) that differs, or of the records of two
-    checkpoints, or else the first field."""
+    """The first history or trace entry of two records (JSON) that differs, with its size, or of the
+    records of two checkpoints, or else the first field: (kind, text)."""
     if 'histories' not in x:
         if x.get('record') != y.get('record'):
-            return f'its record: {_first_difference(x["record"], y["record"])}'
-        return next((f'field {field} differs' for field in x if x[field] != y.get(field)), 'the bytes differ')
+            kind, text = _first_difference(x['record'], y['record'])
+            return kind, f'its record: {text}'
+        field = next((field for field in x if x[field] != y.get(field)), None)
+        return 'value', 'the bytes differ' if field is None else f'field {field} differs'
     for name, pieces in _histories(x).items():
         other = _histories(y).get(name)
         if other != pieces:
             if other is None:
-                return f'history {name} is gone'
+                return 'value', f'history {_path(name)} is gone'
             k = next(
                 (i for i, (a, b) in enumerate(zip(pieces, other)) if a != b), min(len(pieces), len(other))
             )
-            return f'history {name}, piece {k}: {pieces[k] if k < len(pieces) else None} -> {other[k] if k < len(other) else None}'
+            a, b = (each[k] if k < len(each) else None for each in (pieces, other))
+            return 'value', f'history {_path(name)}, piece {k} ({_size(a, b)}): {a} -> {b}'
     for k, (a, b) in enumerate(zip(x['trace'], y['trace'])):
         if a != b:
-            return f'trace entry {k}: {a} -> {b}'
+            return 'decision', f'trace entry {k} ({_size(a, b)}): {a} -> {b}'
+    if len(x['trace']) != len(y['trace']):
+        return 'decision', f'{len(x["trace"])} trace entries, now {len(y["trace"])}'
     for field in x:
         if x[field] != y.get(field):
-            return f'field {field} differs'
-    return 'the bytes differ'
+            return ('decision' if field == 'failure' else 'value'), f'field {field} differs'
+    return 'value', 'the bytes differ'
 
 
-def compare_one(base, other, exact):
-    """(the case's differences, its notes)."""
+def _identity(violation):
+    """What a violation of an invariant names: its record, its rule and its value."""
+    return violation.partition(' at ')[0]
+
+
+def _broken(base, other):
+    """The invariants that the new capture breaks, each a difference (the base can break it too); the
+    ones that only the base breaks, as notes."""
+    new, old = other.get('invariants') or [], base.get('invariants') or []
+    before = {_identity(line) for line in old}
+    now = {_identity(line) for line in new}
+    too = ' (the base breaks it too)'
+    stops = [('invariant', f'invariant {line}{too if _identity(line) in before else ""}') for line in new]
+    notes = [f'an invariant that only the base breaks: {line}' for line in old if _identity(line) not in now]
+    return stops, notes
+
+
+def _results(base, other, exact):
+    """The differences of the results of a case (`compare_one`) and its notes."""
     if base['error'] or other['error']:
         if base['error'] == other['error']:
             return [], [f'both fail: {base["error"]}']
-        return [f'error {base["error"]!r}, now {other["error"]!r}'], []
+        return [('error', f'error {base["error"]!r}, now {other["error"]!r}')], []
     pairs = [('record', base['record'], other['record']), ('resumed', base['resumed'], other['resumed'])]
     if len(base['checkpoints']) != len(other['checkpoints']):
-        return [f'{len(base["checkpoints"])} checkpoints, now {len(other["checkpoints"])}'], []
+        return [('decision', f'{len(base["checkpoints"])} checkpoints, now {len(other["checkpoints"])}')], []
     pairs += [
         (f'checkpoint {k}', a, b) for k, (a, b) in enumerate(zip(base['checkpoints'], other['checkpoints']))
     ]
@@ -629,18 +1098,19 @@ def compare_one(base, other, exact):
         if a == b:
             continue
         if a is None or b is None:
-            stops.append(f'{label}: one side has none')
+            stops.append(('value', f'{label}: one side has none'))
             continue
         x = json.loads(a.partition('\n')[2] if label.startswith('checkpoint') else a)
         y = json.loads(b.partition('\n')[2] if label.startswith('checkpoint') else b)
         if exact:
-            stops.append(f'{label}: {_first_difference(x, y)}')
+            kind, text = _first_difference(x, y)
+            stops.append((kind, f'{label}: {text}'))
             continue
         if label.startswith('checkpoint'):
             x, y = x['record'], y['record']
         worked_out = frozenset((other.get('readings') or {}).get('worked_out', ()))
         found, said = numerical(x, y, worked_out=worked_out)
-        stops += [f'{label}: {s}' for s in found]
+        stops += [(kind, f'{label}: {text}') for kind, text in found]
         notes += [f'{label}: {s}' for s in said]
     for label in ('readings', 'resumed_readings'):
         a, b = base.get(label), other.get(label)
@@ -652,40 +1122,119 @@ def compare_one(base, other, exact):
         record = json.loads(base['record' if label == 'readings' else 'resumed'])
         scales = dict(map(tuple, record['manifest'].get('comparison_scales', ())))
         found, said = readings(a, b, scales, exact)
-        stops += [f'{label}: {s}' for s in found]
+        stops += [('value', f'{label}: {s}') for s in found]
         notes += [f'{label}: {s}' for s in said]
     return stops, notes
 
 
-def compare(base, other, exact):
+def compare_one(base, other, exact):
+    """(the case's differences, each (kind, text) (`KINDS`), its notes): those of its results, then the
+    invariants that the new capture breaks, in either mode."""
+    stops, notes = _results(base, other, exact)
+    broken, said = _broken(base, other)
+    return stops + broken, notes + said
+
+
+def differences(base, other, exact):
+    """Each case of the capture BASE with its differences in OTHER (`compare_one`): (case, stops,
+    notes, seconds in BASE, seconds in OTHER), a case that OTHER does not hold with one stop of the
+    kind `missing`; and the cases that only OTHER holds."""
     base, other = Path(base), Path(other)
-    names = sorted(p.name for p in base.glob('*.json.gz'))
+    found = []
+    for path in sorted(base.glob('*.json.gz')):
+        x = _load(path)
+        if not (other / path.name).exists():
+            stops = [('missing', 'the new capture does not hold it')]
+            found.append((x['case'], stops, [], x.get('seconds', 0.0), 0.0))
+            continue
+        y = _load(other / path.name)
+        found.append((x['case'], *compare_one(x, y, exact), x.get('seconds', 0.0), y.get('seconds', 0.0)))
+    new = [_load(path)['case'] for path in sorted(other.glob('*.json.gz')) if not (base / path.name).exists()]
+    return found, new
+
+
+def compare(found, exact):
+    """Print the differences of each case (`differences`), its notes, and the slowest cases; the number
+    of cases that differ."""
     failed = 0
     timings = []
-    for name in names:
-        if not (other / name).exists():
-            print(f'MISSING  {name}')
+    for case, stops, notes, a, b in found:
+        if any(kind == 'missing' for kind, _ in stops):
+            print(f'MISSING  {case}')
             failed += 1
             continue
-        x, y = _load(base / name), _load(other / name)
-        stops, notes = compare_one(x, y, exact)
-        timings.append((x['case'], x.get('seconds', 0.0), y.get('seconds', 0.0)))
+        timings.append((case, a, b))
         if stops:
             failed += 1
-            print(f'DIFFERS  {x["case"]}')
-            for line in stops[:5]:
+            print(f'DIFFERS  {case}')
+            for _, line in stops[:5]:
                 print(f'    {line[:300]}')
         for line in notes[:3]:
-            print(f'   note  {x["case"]}: {line[:300]}')
+            print(f'   note  {case}: {line[:300]}')
     total = [sum(t[1] for t in timings), sum(t[2] for t in timings)]
     print(
-        f'{len(names) - failed} of {len(names)} cases agree ({"exact" if exact else "numerical"}); '
+        f'{len(found) - failed} of {len(found)} cases agree ({"exact" if exact else "numerical"}); '
         f'run time {total[0]:.1f} s -> {total[1]:.1f} s'
     )
     slow = sorted(timings, key=lambda t: -t[1])[:8]
     for case, a, b in slow:
         print(f'   time  {case}: {a:.2f} s -> {b:.2f} s')
     return failed
+
+
+def changed(found, new, exact):
+    """Print each case whose result differs (`differences`), one line with its first difference and
+    the size of it, and their count by kind (`KINDS`); the number of these cases."""
+    counts = dict.fromkeys(KINDS, 0)
+    for case, stops, *_ in found:
+        if stops:
+            kind, text = stops[0]
+            counts[kind] += 1
+            print(f'{case}: {text[:300]}')
+    total = sum(counts.values())
+    kinds = ', '.join(f'{count} {kind}' for kind, count in counts.items() if count)
+    more = f' and {len(new) - 5} more' if len(new) > 5 else ''
+    print(
+        f'{total} of {len(found)} cases changed ({"exact" if exact else "numerical"})'
+        + (f': {kinds}' if total else '')
+        + (f'; only in the new capture: {", ".join(new[:5])}{more}' if new else '')
+    )
+    return total
+
+
+# ---- the digests -----------------------------------------------------------------------------------
+
+
+def _part(name):
+    """The part of the digests (`digests`) that a file of the checkout belongs to, by its path."""
+    head = name.partition('/')[0]
+    if head == 'napkin':
+        return 'package'
+    if head == 'tests' or name == 'conftest.py' or (head == 'scenarios' and '/tests/' in f'/{name}'):
+        return 'tests'
+    return 'tools' if head == 'tools' else 'other'
+
+
+def digests():
+    """The digests that tell if a tier of tests must run again: of the engine (`engine_digest`, which
+    checkpoints and the run store give), and of the files that git sees in the checkout (tracked, or
+    new and not ignored) in four parts: the package (`napkin/`), the tests (`tests/`, the `tests`
+    folders of `scenarios/` and `conftest.py`), the tools (`tools/`), and the other files (the models,
+    the documents and the settings, which the tests read too). `combined` covers them all: a tier
+    whose combined digest is the one of its last pass has nothing new to test."""
+    from napkin.engine.digest import PACKAGE, digest_of, engine_digest
+
+    if PACKAGE != ROOT / 'napkin':
+        raise SystemExit(f'the engine of {PACKAGE} is not the one of this checkout: set PYTHONPATH to {ROOT}')
+    command = ['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z']
+    listed = subprocess.run(command, cwd=ROOT, capture_output=True, check=True).stdout.decode().split('\0')
+    parts = {'package': [], 'tests': [], 'tools': [], 'other': []}
+    for name in sorted(set(listed)):
+        if name and (ROOT / name).is_file():
+            parts[_part(name)].append(ROOT / name)
+    found = {'engine': engine_digest(), **{part: digest_of(paths, ROOT) for part, paths in parts.items()}}
+    found['combined'] = hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()
+    return found
 
 
 def main(argv=None):
@@ -696,16 +1245,18 @@ def main(argv=None):
         if name == 'baseline':
             command.add_argument('commit')
         command.add_argument('folder')
-        command.add_argument('--set', default='quick', choices=('quick', 'all', 'timing'))
+        command.add_argument('--set', default='quick', choices=('quick', 'all', 'timing', 'repro'))
         command.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) - 1))
         command.add_argument('--rtol', type=float, help='another relative tolerance for every case')
         command.add_argument('--atol-factor', type=float, help='another absolute tolerance factor')
         if name == 'check':
             command.add_argument('--exact', action='store_true')
-    command = commands.add_parser('compare')
-    command.add_argument('base')
-    command.add_argument('other')
-    command.add_argument('--exact', action='store_true')
+    for name in ('compare', 'changed'):
+        command = commands.add_parser(name)
+        command.add_argument('base')
+        command.add_argument('other')
+        command.add_argument('--exact', action='store_true')
+    commands.add_parser('digest')
     options = parser.parse_args(argv)
     numerics = tuple(
         (name, value)
@@ -721,11 +1272,22 @@ def main(argv=None):
     if options.command == 'baseline':
         baseline(options.commit, options.folder, options.set, options.jobs)
         return 0
+    if options.command == 'digest':
+        print(json.dumps(digests(), sort_keys=True))
+        return 0
     if options.command == 'compare':
-        return 1 if compare(options.base, options.other, options.exact) else 0
+        found, _ = differences(options.base, options.other, options.exact)
+        return 1 if compare(found, options.exact) else 0
+    if options.command == 'changed':
+        found, new = differences(options.base, options.other, options.exact)
+        return 1 if changed(found, new, options.exact) else 0
     with tempfile.TemporaryDirectory() as folder:
         capture(folder, options.set, options.jobs, numerics)
-        return 1 if compare(options.folder, folder, options.exact) else 0
+        found, new = differences(options.folder, folder, options.exact)
+        failed = compare(found, options.exact)
+        print()
+        changed(found, new, options.exact)
+        return 1 if failed else 0
 
 
 if __name__ == '__main__':
