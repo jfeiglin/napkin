@@ -35,6 +35,12 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 | 9 | C2, M1 | Surfaces and the rest on a switch. Moments touch only what changed | A, R | Waits |
 | 10 | Z1, Z2, F8 | An immutable plan and resume without replay. Kinds, guards and documents | R | Waits |
 
+## The checks of each wave
+
+| Wave | Head | Everyday tests | `tools/verify.py --set all` |
+| --- | --- | --- | --- |
+| 0 | 30a2d3b | 13,896 passed, 4 skipped, 49 strict xfails | 258 of 258 cases agree with the start (c7c23b2). No case breaks a rule of a record. |
+
 ## The defects and their packages
 
 | Defect of the audit | Package |
