@@ -56,12 +56,23 @@ from itertools import chain
 
 from ...core import expr as nodes
 from ..continuous.walk import walked
-from ..errors import SimulationError
+from ..failures import SimulationError
 from .component import ComponentWay
 from .declared import DeclaredWay, MovingDeclared
 from .family import Family
 from .lines import Lines
-from .plan import COMPONENT, DECLARED, FAMILY, FORMULA, LINES, ROUTE, SPARSE
+from .plan import (
+    COMPONENT,
+    DECLARED,
+    FAMILY,
+    FORMULA,
+    LINES,
+    MOVING_DECLARED,
+    ROUTE,
+    SPARSE,
+    choose,
+    method_of,
+)
 from .sparse import Sparse
 
 
@@ -495,9 +506,75 @@ class Ways:
     def build(self, sets, values, t):
         """New instances for connected sets at time t, from `values`, the value of each of their
         stores there: level by level, the family's sets and the lines' sets of one level in one
-        instance each, every component and sparse set alone."""
+        instance each, every component and sparse set alone, and the sets that integrate together
+        in one instance of the sparse integrator. The method of a set that integrates with another
+        is `plan.choose`'s, from what the set alone could not tell it (`integration`)."""
         if not sets:
             return []
+        made, level, joined, integrates = self.integration(sets)
+        forced = self.plan.configuration.method
+        for index in (index for index, flag in enumerate(integrates) if flag):
+            way = choose(replace(made[index].group, integrates=True), forced)
+            if not made[index].stores and made[index].solver is None:
+                # A pipe with no stock runs alone; the sets that integrate in one instance keep
+                # their own ways in it.
+                made[index] = replace(made[index], way=way, moves=True)
+        created = []
+        for members in joined:
+            if len(members) < 2:
+                continue
+            members.sort(key=lambda index: level[index])
+            keys = [self._register(made[index], level[index]) for index in members]
+            self.grouped.update(keys)
+            low = level[members[0]]
+            instance = Sparse(
+                self.run,
+                [made[index] for index in members],
+                values,
+                t,
+                keys[0],
+                [level[index] - low for index in members],
+            )
+            self._hold(instance, keys)
+            created.append(instance)
+        alone = {members[0] for members in joined if len(members) == 1}
+        for depth in sorted(set(level)):
+            here = [index for index in range(len(made)) if level[index] == depth and index in alone]
+            groups = {}
+            for index in here:
+                groups.setdefault(made[index].way, []).append(index)
+            for way in (FAMILY, LINES, COMPONENT, SPARSE, DECLARED):
+                members = groups.get(way, [])
+                if not members:
+                    continue
+                if way in (FAMILY, LINES):
+                    keys = [self._register(made[index], depth) for index in members]
+                    kind = Family if way == FAMILY else Lines
+                    instance = kind(self.run, [made[index] for index in members], values, t, keys)
+                    self._hold(instance, keys)
+                    created.append(instance)
+                    continue
+                for index in members:
+                    key = self._register(made[index], depth)
+                    if way == COMPONENT:
+                        instance = ComponentWay(self.run, made[index], values, t, key)
+                    elif way == DECLARED:
+                        kind = MovingDeclared if method_of(made[index]) == MOVING_DECLARED else DeclaredWay
+                        instance = kind(self.run, made[index], values, t, key)
+                    else:
+                        instance = Sparse(self.run, [made[index]], values, t, key)
+                    self._hold(instance, [key])
+                    created.append(instance)
+        return created
+
+    def integration(self, sets):
+        """What `build` reads of new connected sets beyond each set alone: (the sets, their levels,
+        the groups of the indexes of the sets that integrate in one instance, in the order of their
+        first sets, and whether each set integrates with another). A set of stores, or of a declared
+        solver, whose settings read a rate of another new set that moves between moments integrates
+        with it, in one instance; a pipe with no stock that reads such a rate, of a new set or of a
+        set that stays, integrates alone. A set that reads a moving rate of a set that stays, and a
+        declared solver's set that would integrate with another, stop the run."""
         rate_sets = {}  # the rates and results of the sets that stay, by the set that gives each
         if any(connected.rates for connected in sets):
             for key, (connected, _) in self.sets.items():
@@ -521,7 +598,8 @@ class Ways:
                     f'{(made[index].flows or (made[index].solver,))[0]}: requests or capacities of '
                     "connected sets that read one another's actual rates or results: a relation between "
                     'the rates of two calculations needs one declared solver that owns them both, '
-                    'which states it as a constraint'
+                    'which states it as a constraint',
+                    kind='rate_relation',
                 )
             path.add(index)
             found = 0
@@ -547,6 +625,7 @@ class Ways:
             return index
 
         moving = [False] * len(made)  # whether the rates of each new set move between moments
+        integrates = [False] * len(made)
         for index in sorted(range(len(made)), key=lambda index: level[index]):
             connected = made[index]
             moving[index] = _moves(connected)
@@ -558,13 +637,13 @@ class Ways:
                         moving[owner] if owner is not None else producer is not None and self.moving(producer)
                     )
                     if moves:
-                        made[index] = replace(connected, way=SPARSE, moves=True)
-                        moving[index] = True
+                        integrates[index] = moving[index] = True
                     continue
                 if owner is None:
                     if name in rate_sets and self.moving(rate_sets[name]):
                         raise SimulationError(
-                            f'{name}: a rate that moves, read by a set built again without its own set'
+                            f'{name}: a rate that moves, read by a set built again without its own set',
+                            kind='moving_read',
                         )
                     continue
                 if not moving[owner]:
@@ -577,59 +656,18 @@ class Ways:
                         f'problem that reads {name}, a rate or a result of another connected set that '
                         "moves between moments, where one of the two is a declared solver's: the engine "
                         'integrates the set of a moving solver alone, so it does not run one that follows '
-                        'it or that it follows'
+                        'it or that it follows',
+                        kind='moving_read',
                     )
                 together[root(index)] = root(owner)
         joined = {}
         for index in range(len(made)):
             joined.setdefault(root(index), []).append(index)
-        created = []
         for members in joined.values():
-            if len(members) < 2:
-                continue
-            members.sort(key=lambda index: level[index])
-            keys = [self._register(made[index], level[index]) for index in members]
-            self.grouped.update(keys)
-            low = level[members[0]]
-            instance = Sparse(
-                self.run,
-                [made[index] for index in members],
-                values,
-                t,
-                keys[0],
-                [level[index] - low for index in members],
-            )
-            self._hold(instance, keys)
-            created.append(instance)
-        alone = {members[0] for members in joined.values() if len(members) == 1}
-        for depth in sorted(set(level)):
-            here = [index for index in range(len(made)) if level[index] == depth and index in alone]
-            groups = {}
-            for index in here:
-                groups.setdefault(made[index].way, []).append(index)
-            for way in (FAMILY, LINES, COMPONENT, SPARSE, DECLARED):
-                members = groups.get(way, [])
-                if not members:
-                    continue
-                if way in (FAMILY, LINES):
-                    keys = [self._register(made[index], depth) for index in members]
-                    kind = Family if way == FAMILY else Lines
-                    instance = kind(self.run, [made[index] for index in members], values, t, keys)
-                    self._hold(instance, keys)
-                    created.append(instance)
-                    continue
+            if len(members) > 1:
                 for index in members:
-                    key = self._register(made[index], depth)
-                    if way == COMPONENT:
-                        instance = ComponentWay(self.run, made[index], values, t, key)
-                    elif way == DECLARED:
-                        kind = MovingDeclared if made[index].moves else DeclaredWay
-                        instance = kind(self.run, made[index], values, t, key)
-                    else:
-                        instance = Sparse(self.run, [made[index]], values, t, key)
-                    self._hold(instance, [key])
-                    created.append(instance)
-        return created
+                    integrates[index] = True
+        return made, level, list(joined.values()), integrates
 
     def _register(self, connected, depth, key=None):
         """A new set: its id, its level and what it reads; a restored set keeps its own id

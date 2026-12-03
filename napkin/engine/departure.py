@@ -6,7 +6,7 @@ from fractions import Fraction
 import numpy as np
 
 from ..core.units import rational
-from .errors import SimulationError
+from .failures import SimulationError
 
 FACTOR = 1e-12
 EXACT_FACTOR = Fraction(1, 10**12)
@@ -69,7 +69,7 @@ def settle(low, high, nets, name, who='local sharing has no rates that hold', mo
         back = (free & from_low & (net < 0)) | (free & from_high & (net > 0))
         if back.any():
             i = int(np.flatnonzero(back)[0])
-            raise SimulationError(no_rates(name(i), bool(from_low[i]), who, moves))
+            raise SimulationError(no_rates(name(i), bool(from_low[i]), who, moves), kind='chattering')
     return low, high
 
 

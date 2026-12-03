@@ -24,7 +24,7 @@ yard.take.start()
 
 
 def _run(method, monkeypatch, *, again):
-    model = use_method(SOURCE, method, monkeypatch, 'drain')
+    model = use_method(SOURCE, method, 'drain')
     calls, ways = [], []
     far_sides = integrate.far_sides
 

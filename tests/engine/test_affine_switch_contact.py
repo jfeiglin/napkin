@@ -10,7 +10,7 @@ from napkin.core import expr as nodes
 from napkin.engine import read, run
 from napkin.engine.continuous import integrate
 from napkin.engine.continuous.integrate import consistent_departure
-from napkin.engine.errors import SimulationError
+from napkin.engine.failures import SimulationError
 from napkin.model.compile import compile_text
 from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
@@ -76,7 +76,7 @@ plant:
     assert actual == pytest.approx(float(separation), abs=1e-10, rel=0)
 
 
-def feedback_record(target, request, method, monkeypatch, rtol):
+def feedback_record(target, request, method, rtol):
     text = f"""scenario "Moving feedback"
     horizon 1 h
 yard:
@@ -85,7 +85,7 @@ yard:
     flow fill: SOURCE -> this.level
         request = formula({request})
 """
-    model = use_method(text, method, monkeypatch, 'fill')
+    model = use_method(text, method, 'fill')
     config = replace(
         model.configuration, numerics=Numerics(rtol=rtol, atol_factor=rtol / 10, max_evaluations=512)
     )
@@ -96,9 +96,9 @@ yard:
 @pytest.mark.parametrize('rtol', [1e-9, 1e-7])
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
 @pytest.mark.parametrize('yes,no,end', [(0, 2, None), (2, 3, 3), (1, 3, 2)])
-def test_feedback_must_support_its_own_outgoing_branch(yes, no, end, method, monkeypatch, rtol):
+def test_feedback_must_support_its_own_outgoing_branch(yes, no, end, method, rtol):
     request = f'{yes} L/h if this.level >= this.target else {no} L/h'
-    record, level = feedback_record('1 L + t * 1 L/h', request, method, monkeypatch, rtol)
+    record, level = feedback_record('1 L + t * 1 L/h', request, method, rtol)
     if end is not None:
         assert record.failure is None
         assert level() == pytest.approx(end, abs=1e-8)
@@ -111,7 +111,7 @@ def test_feedback_must_support_its_own_outgoing_branch(yes, no, end, method, mon
 
 @pytest.mark.parametrize('rtol', [1e-9, 1e-7])
 @pytest.mark.parametrize('enabled', [False, True])
-def test_curved_departure_checks_the_complete_condition_on_its_own_field(enabled, monkeypatch, rtol):
+def test_curved_departure_checks_the_complete_condition_on_its_own_field(enabled, rtol):
     # The target has initial slope 1 L/h. The nested max follows the target;
     # the clock term can mask the feedback for the whole run.
     condition = 'this.level >= max(this.target, 0 L) and t < ' + ('2 h' if enabled else '0 h')
@@ -119,7 +119,6 @@ def test_curved_departure_checks_the_complete_condition_on_its_own_field(enabled
         '1 L * exp(t / 1 h)',
         f'0 L/h if {condition} else 2 L/h',
         'sparse',
-        monkeypatch,
         rtol,
     )
     if enabled:
@@ -131,12 +130,11 @@ def test_curved_departure_checks_the_complete_condition_on_its_own_field(enabled
 
 
 @pytest.mark.parametrize('rtol', [1e-9, 1e-7])
-def test_initially_tangent_feedback_rechecks_equality_after_the_band_exit(monkeypatch, rtol):
+def test_initially_tangent_feedback_rechecks_equality_after_the_band_exit(rtol):
     record, _ = feedback_record(
         '1 L + (t / 1 h) ** 2 * 1 L',
         '(0 L/h if this.level >= this.target else 4 L/h) * (t / 1 h)',
         'sparse',
-        monkeypatch,
         rtol,
     )
     # While equality holds the stock stays at 1. The target first leaves the

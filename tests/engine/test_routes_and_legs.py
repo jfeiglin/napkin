@@ -15,7 +15,6 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline import Outside
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -226,8 +225,9 @@ def test_the_end_of_a_flow_at_the_outside_holds_no_value():
         value('from', 'L', formula(this.fill.source)),
     )
     program = b.finish()
-    with pytest.raises(Outside, match=r'm\.fill\.source is SOURCE, which holds no value'):
-        run(program, Configuration(Request(1)))
+    record = run(program, Configuration(Request(1)))
+    assert (record.failure.t, record.failure.detail('kind')) == (0, 'outside')
+    assert 'm.fill.source is SOURCE, which holds no value' in record.failure.detail('message')
 
 
 def test_a_request_at_an_endpoint_that_a_route_meets_has_no_answer_and_names_the_endpoint():

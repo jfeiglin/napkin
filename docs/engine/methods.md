@@ -35,6 +35,9 @@ reads. The plan gives each set its method by these rules, in this order:
 An endpoint setting is a capacity or a request of an `outflow` or an `inflow`, or a stage statement
 that sets one (`Plan.settled`).
 
+`plan.choose` holds these rules. A configuration can choose one method for a run instead
+(`Configuration.method`, [python-api.md](../python-api.md#the-method-of-a-run)).
+
 A moment builds a set again when one of these changes it (`ways.py`):
 
 - a flow that joins or leaves;

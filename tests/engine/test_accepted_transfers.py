@@ -4,7 +4,7 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, plan
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.component import ComponentWay
 from napkin.engine.timeline.sparse import Sparse
 from napkin.model.compile import compile_text
@@ -12,6 +12,7 @@ from napkin.program.config import Configuration, Request
 from tests.engine.resume_parity import assert_resume_parity
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
+METHOD = {ComponentWay: 'component', Sparse: 'sparse'}  # the method that each test runs on
 PAUSE = """    pause = event():
         after 0.5 h
 plant.pause.start()
@@ -20,8 +21,7 @@ plant.pause.start()
 
 @pytest.mark.parametrize('method', [ComponentWay, Sparse])
 @pytest.mark.parametrize('cycle', [False, True], ids=['named-ramp', 'balanced-cycle'])
-def test_event_cut_preserves_each_accepted_leg(method, cycle, monkeypatch):
-    monkeypatch.setattr(plan, 'LIMIT', 0 if method is Sparse else 150)
+def test_event_cut_preserves_each_accepted_leg(method, cycle):
     source = """plant:
     donor: L = 10 L
     pool: L = 4000000 L
@@ -37,7 +37,7 @@ def test_event_cut_preserves_each_accepted_leg(method, cycle, monkeypatch):
 """
         names.append('plant.returning')
     program = compile_text(source + PAUSE, UNITS).program
-    machine = Run(Plan.of(program, Configuration(Request(1))))
+    machine = Run(Plan.of(program, Configuration(Request(1), method=METHOD[method])))
     finish = machine.finish_arrival
     observed = {}
 
@@ -67,18 +67,19 @@ def test_event_cut_preserves_each_accepted_leg(method, cycle, monkeypatch):
 
 
 @pytest.mark.parametrize('method', [ComponentWay, Sparse])
-def test_a_moment_books_each_group_before_its_stages_and_never_records_past_that(method, monkeypatch):
+def test_a_moment_books_each_group_before_its_stages_and_never_records_past_that(method):
     """Before the stages of a moment, each group's transfers are booked through it, and its history is
     never recorded past them. A second booking or recording there, or at an earlier time, changes
     nothing."""
-    monkeypatch.setattr(plan, 'LIMIT', 0 if method is Sparse else 150)
     source = """plant:
     donor: L = 10 L
     pool: L = 4000000 L
     flow delivery: this.donor -> this.pool
         request = formula(0.1 L/h * t / (1 h))
 """
-    machine = Run(Plan.of(compile_text(source + PAUSE, UNITS).program, Configuration(Request(1))))
+    machine = Run(
+        Plan.of(compile_text(source + PAUSE, UNITS).program, Configuration(Request(1), method=METHOD[method]))
+    )
     finish = machine.finish_arrival
     seen = []
 
@@ -106,12 +107,11 @@ def test_a_moment_books_each_group_before_its_stages_and_never_records_past_that
 
 @pytest.mark.parametrize('method', [ComponentWay, Sparse])
 @pytest.mark.parametrize('power', [True, False], ids=['polynomial', 'reciprocal'])
-def test_hidden_circulation_survives_a_serialized_mid_stage_stop(method, power, monkeypatch):
+def test_hidden_circulation_survives_a_serialized_mid_stage_stop(method, power):
     import math
 
     from napkin.program.checkpoint import Breakpoint, dumps, loads
 
-    monkeypatch.setattr(plan, 'LIMIT', 0 if method is Sparse else 150)
     rate = '(t / (1 h)) ** 6' if power else '1 / (1 + t / (1 h))'
     source = f"""plant:
     a: L = 100 L
@@ -128,7 +128,7 @@ def test_hidden_circulation_survives_a_serialized_mid_stage_stop(method, power, 
 plant.pause.start()
 """
     program = compile_text(source, UNITS).program
-    config = Configuration(Request(1))
+    config = Configuration(Request(1), method=METHOD[method])
     straight = Run(Plan.of(program, config))
     assert straight.run().failure is None
     machine = Run(Plan.of(program, config), (Breakpoint('plant.pause.step[0]'),))
@@ -296,7 +296,6 @@ def test_individual_clock_legs_preserve_exact_prefixes_in_mixed_groups(
 ):
     from napkin.program.checkpoint import Breakpoint, dumps, loads
 
-    monkeypatch.setattr(plan, 'LIMIT', 0 if method is Sparse else 150)
     neighbor = '0.3 L/h * t / (1 h)' if polynomial_neighbor else '1 L/h / (1 + t / (1 h))'
     source = (
         f"""plant:
@@ -310,7 +309,7 @@ def test_individual_clock_legs_preserve_exact_prefixes_in_mixed_groups(
         + PAUSE
     )
     program = compile_text(source, UNITS).program
-    config = Configuration(Request(1))
+    config = Configuration(Request(1), method=METHOD[method])
     names = ['plant.delivery'] + (['plant.supply'] if polynomial_neighbor else [])
     expected = {0.5: (Fraction('0.025'), Fraction('0.0375')), 1: (Fraction('0.1'), Fraction('0.15'))}
     finish = Run.finish_arrival
@@ -347,10 +346,9 @@ def test_individual_clock_legs_preserve_exact_prefixes_in_mixed_groups(
 
 @pytest.mark.parametrize('method', [ComponentWay, Sparse])
 @pytest.mark.parametrize('limit', ['source', 'sink', 'pipe'])
-def test_clock_request_yields_to_its_actual_allocation(method, limit, monkeypatch):
+def test_clock_request_yields_to_its_actual_allocation(method, limit):
     from napkin.program.checkpoint import Breakpoint, dumps, loads
 
-    monkeypatch.setattr(plan, 'LIMIT', 0 if method is Sparse else 150)
     # A source that empties at 1/4 h thereafter passes through the supply's cap.
     # A full destination with no discharge holds its pipe at zero. The capped
     # pipe carries its own cap throughout.
@@ -373,7 +371,7 @@ def test_clock_request_yields_to_its_actual_allocation(method, limit, monkeypatc
         + PAUSE
     )
     program = compile_text(model, UNITS).program
-    config = Configuration(Request(1))
+    config = Configuration(Request(1), method=METHOD[method])
     stopped = Run(Plan.of(program, config), (Breakpoint('plant.pause.step[0]'),))
     checkpoint = stopped.run()
     restored = Run.restored(Plan.of(program, config), loads(dumps(checkpoint)))

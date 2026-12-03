@@ -5,7 +5,7 @@ from fractions import Fraction as F
 import pytest
 
 from napkin.engine import read
-from napkin.engine.timeline import Plan, Run, plan
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.component import ComponentWay
 from napkin.engine.timeline.declared import MovingDeclared
 from napkin.engine.timeline.sparse import Sparse
@@ -16,6 +16,11 @@ from tests.reference.from_program import run_of, value_at
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
 TIMES = (F(49, 100), F(51, 100), F(1), F(2))
+METHOD = {
+    ComponentWay: 'component',
+    Sparse: 'sparse',
+    MovingDeclared: 'moving_declared',
+}  # what each test runs on
 SOLVER = """provider:
     share = solver:
         inputs:
@@ -25,11 +30,10 @@ SOLVER = """provider:
 """
 
 
-def check(model, method, monkeypatch, rates, volumes, *, solver=SOLVER):
+def check(model, method, rates, volumes, *, solver=SOLVER):
     # Force the same local Program through both eligible steppers. Declared expressly owns its tap.
-    monkeypatch.setattr(plan, 'LIMIT', 0 if method is Sparse else 150)
     program = compile_text(model + (solver if method is MovingDeclared else ''), UNITS).program
-    config = Configuration(Request(2))
+    config = Configuration(Request(2), method=METHOD[method])
     # The reference handles smooth polynomial requests on local flows. For the two-flow
     # moving solver control, compare its unconstrained motions to that exact local solution.
     reference = (
@@ -51,7 +55,7 @@ def check(model, method, monkeypatch, rates, volumes, *, solver=SOLVER):
 
 @pytest.mark.parametrize('method', [ComponentWay, Sparse, MovingDeclared])
 @pytest.mark.parametrize('cap', ['pipe', 'min'])
-def test_a_valve_opening_across_its_capacity(method, cap, monkeypatch):
+def test_a_valve_opening_across_its_capacity(method, cap):
     opening = '2 L/h if t > 0.5 h else 0 L/h'
     model = 'plant:\n    water: L = 0 L\n    flow tap: SOURCE -> this.water\n'
     if cap == 'pipe':
@@ -59,11 +63,11 @@ def test_a_valve_opening_across_its_capacity(method, cap, monkeypatch):
     else:
         opening = f'min({opening}, 1 L/h)'
     model += f'        request = formula({opening})\n'
-    check(model, method, monkeypatch, [0, 1, 1, 1], [0, F(1, 100), F(1, 2), F(3, 2)])
+    check(model, method, [0, 1, 1, 1], [0, F(1, 100), F(1, 2), F(3, 2)])
 
 
 @pytest.mark.parametrize('method', [ComponentWay, Sparse, MovingDeclared])
-def test_a_switch_can_read_the_selected_scale_of_a_held_formula(method, monkeypatch):
+def test_a_switch_can_read_the_selected_scale_of_a_held_formula(method):
     model = """plant:
     water: L = 0 L
     input capacity = 1 L/h
@@ -71,11 +75,11 @@ def test_a_switch_can_read_the_selected_scale_of_a_held_formula(method, monkeypa
     flow tap: SOURCE -> this.water
         request = formula(this.available if t / (1 h) * 2 L/h > this.available else 0 L/h)
 """
-    check(model, method, monkeypatch, [0, 1, 1, 1], [0, F(1, 100), F(1, 2), F(3, 2)])
+    check(model, method, [0, 1, 1, 1], [0, F(1, 100), F(1, 2), F(3, 2)])
 
 
 @pytest.mark.parametrize('method', [ComponentWay, Sparse, MovingDeclared])
-def test_a_stock_switch_reselects_each_enclosing_operand_and_keeps_the_outgoing_slope(method, monkeypatch):
+def test_a_stock_switch_reselects_each_enclosing_operand_and_keeps_the_outgoing_slope(method):
     # driver = t². At the switch, max jumps from 1/4 to 2, min from 1/4 to 1,
     # and the outer if selects the moving rate t + 1/2. Neither outer limit was crossed on approach.
     model = """plant:
@@ -100,7 +104,6 @@ def test_a_stock_switch_reselects_each_enclosing_operand_and_keeps_the_outgoing_
     check(
         model,
         method,
-        monkeypatch,
         [0, F(101, 100), F(3, 2), F(5, 2)],
         [0, F(201, 20000), F(5, 8), F(21, 8)],
         solver=solver,
@@ -108,7 +111,7 @@ def test_a_stock_switch_reselects_each_enclosing_operand_and_keeps_the_outgoing_
 
 
 @pytest.mark.parametrize('method', [ComponentWay, Sparse, MovingDeclared])
-def test_a_closing_valve_can_remain_on_its_outer_floor(method, monkeypatch):
+def test_a_closing_valve_can_remain_on_its_outer_floor(method):
     # The outer max jumps to a tie and stays there. The other arm of the conditional
     # would divide by zero at closing time and must never be evaluated.
     model = """plant:
@@ -117,4 +120,4 @@ def test_a_closing_valve_can_remain_on_its_outer_floor(method, monkeypatch):
         capacity = 4 L/h
         request = formula(max(0 L/h, 0 L/h if t > 0.625 h else (7 L/h if t <= 0.625 h else 1 L/h / ((t - 0.625 h) / (1 h)))))
 """
-    check(model, method, monkeypatch, [4, 4, 0, 0], [4 * TIMES[0], 4 * TIMES[1], F(5, 2), F(5, 2)])
+    check(model, method, [4, 4, 0, 0], [4 * TIMES[0], 4 * TIMES[1], F(5, 2), F(5, 2)])

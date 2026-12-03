@@ -1,6 +1,5 @@
 """Compare the three local implementations of simultaneous flow through a stock at a bound."""
 
-from dataclasses import replace
 from fractions import Fraction
 
 import pytest
@@ -17,7 +16,7 @@ UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
 
 @pytest.mark.parametrize('initial, upper', [(0, 10), (10, 10), (0, 0)], ids=['empty', 'full', 'zero-width'])
 @pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared'])
-def test_a_store_at_its_bound_allows_equal_gross_flows(initial, upper, method, monkeypatch):
+def test_a_store_at_its_bound_allows_equal_gross_flows(initial, upper, method):
     source = f"""tank:
     water: L = {initial} L in [0 L, {upper} L]
     received: L = 0 L
@@ -35,18 +34,11 @@ def test_a_store_at_its_bound_allows_equal_gross_flows(initial, upper, method, m
             pipe.actual_rate
 """
     program = compile_text(source, UNITS).program
-    config = Configuration(Request(2))
+    # The requests are held. Each of the three local implementations can integrate this
+    # network of directed one-to-one connections. Exercise the same Program on each.
+    config = Configuration(Request(2), method=method)
     oracle, error = run_of(program, config)
     assert error is None
-    if method != 'declared':
-        # The requests are held. Each of the three local implementations can integrate this
-        # network of directed one-to-one connections. Exercise the same Program on each.
-        connect = Plan.connect
-
-        def choose(plan, *args, **kwargs):
-            return [replace(group, way=method) for group in connect(plan, *args, **kwargs)]
-
-        monkeypatch.setattr(Plan, 'connect', choose)
     runner = Run(Plan.of(program, config))
     assert [s.way for s in runner.plan.sets] == [method]
     record = runner.run()

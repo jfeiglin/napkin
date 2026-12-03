@@ -35,7 +35,7 @@ import numpy as np
 
 from ...distributions import FAMILIES, PERT_WEIGHT, quantile
 from ...program.config import MEDIAN
-from ..errors import SimulationError
+from ..failures import SimulationError
 
 
 def uniform(seed, key):
@@ -213,7 +213,9 @@ def described(distribution, units, which):
             mean = math.exp(mu + 0.5 * sigma * sigma)
             std = mean * math.sqrt(math.expm1(sigma * sigma))
     else:
-        raise SimulationError(f'a {name} distribution has no mean or standard deviation to read')
+        raise SimulationError(
+            f'a {name} distribution has no mean or standard deviation to read', kind='no_moment'
+        )
     return mean if which == 'mean' else std
 
 
@@ -229,7 +231,9 @@ def outcome(distribution, eligible, u, site=''):
     total = sum(weight for _, weight in weights)
     if not total > 0:
         names = ', '.join(member for member, _ in weights) or 'none'
-        raise SimulationError(f'{site}: no eligible outcome has a weight to draw (eligible: {names})')
+        raise SimulationError(
+            f'{site}: no eligible outcome has a weight to draw (eligible: {names})', kind='no_outcome'
+        )
     if u is None:
         return max(weights, key=lambda pair: pair[1])[0]  # `max` keeps the first of equal weights
     if math.isinf(total):
@@ -290,7 +294,9 @@ class Chance:
         found = self.plan.draws[name]
         distribution = self.distribution(found.source, tx)
         if distribution.family != 'categorical':
-            raise SimulationError(f'{found.site}: a switch draws from a categorical distribution')
+            raise SimulationError(
+                f'{found.site}: a switch draws from a categorical distribution', kind='switch_draw'
+            )
         return distribution.outcomes
 
     def value(self, distribution, key, eligible=None, site=''):
@@ -299,7 +305,9 @@ class Chance:
         if distribution.family == 'categorical':
             return outcome(distribution, eligible, u, site)
         if eligible is not None:
-            raise SimulationError(f'{site}: a switch draws from a categorical distribution')
+            raise SimulationError(
+                f'{site}: a switch draws from a categorical distribution', kind='switch_draw'
+            )
         return numeric(distribution, self.plan.units, 0.5 if u is None else u)
 
     def draw(self, name, eligible=None, tx=None):

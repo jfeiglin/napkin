@@ -303,9 +303,9 @@ def engine_records(program, configuration, edit):
     return [made.resume(), resume(program, loads(dumps(edited)))]
 
 
-def compare(seed, edit=False):
+def compare(seed, edit=False, method=None):
     program, keys, change = network(seed)
-    configuration = Configuration(Request(HORIZON))
+    configuration = Configuration(Request(HORIZON), method=method)
     oracle, failed, uncovered = oracle_of(program, configuration, [(LOOK, [change])] if edit else [])
     if uncovered is None and isinstance(failed, NotCovered):
         return

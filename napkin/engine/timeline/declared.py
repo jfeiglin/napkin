@@ -121,7 +121,7 @@ from ..continuous.transfers import (
     polynomial_amount,
 )
 from ..continuous.walk import walked
-from ..errors import SimulationError
+from ..failures import SimulationError
 from ..solve import FLOW, OTHER, Budget, Problem, SolveFailure, Solver
 from ..solve.scaled import served_rows
 from .collections import selected
@@ -160,10 +160,6 @@ ANSWER = 1e-7  # the precision of an answer of the solve library, relative to it
 NEAR = 1e-6
 
 
-class Unsupported(SimulationError):
-    """A form that the constraint language of a solver does not have."""
-
-
 class _ChangingRow(Exception):
     """A bound on a proposed change cannot be isolated on the accepted interval."""
 
@@ -198,7 +194,7 @@ class Affine:
 
 def _number(value):
     if isinstance(value, bool) or not isinstance(value, int | float):
-        raise Unsupported(f'a solver reads {value!r} where a number is expected')
+        raise SimulationError(f'a solver reads {value!r} where a number is expected', kind='solver_language')
     return float(value)
 
 
@@ -275,7 +271,8 @@ class Former:
         if bad.any():
             k = int(np.flatnonzero(bad)[0])
             raise SimulationError(
-                f'{self.connections[k].name}: a capacity that is {capacity[k]:g} at {t:g} h'
+                f'{self.connections[k].name}: a capacity that is {capacity[k]:g} at {t:g} h',
+                kind='bad_setting',
             )
         self.requests = requests
         ends = self._ends(t)
@@ -324,7 +321,9 @@ class Former:
             if kind == ROUTE:
                 signed = float(self._settings([plan.flows[flow].request], t)[0])
                 if not math.isfinite(signed):
-                    raise SimulationError(f'{flow}: a request that is {signed:g} at {t:g} h')
+                    raise SimulationError(
+                        f'{flow}: a request that is {signed:g} at {t:g} h', kind='bad_setting'
+                    )
                 cap = capacity[mine[0]]
                 column = problem.unknown(('flow', flow), -cap, cap, FLOW, signed)
                 if is_claim(abs(signed)):
@@ -349,9 +348,10 @@ class Former:
                 self._relation(total.plus(cap, -1.0), '<=', ('end', store, SIDES[side]))
             if is_claim(wanted):
                 if any(int(net.roles[c]) in (FORWARD, BACKWARD) for c in here):
-                    raise Unsupported(
+                    raise SimulationError(
                         f'{store}.{SIDES[side]}.request with a route at that endpoint, in the solver '
-                        f'{declared.id}: a request on the positive parts of a route is not convex'
+                        f'{declared.id}: a request on the positive parts of a route is not convex',
+                        kind='solver_language',
                     )
                 # An endpoint's claim is in the first layer; it is the solver's when the solver
                 # determines every connection of the endpoint that can carry flow.
@@ -397,9 +397,10 @@ class Former:
                 continue
             terms = found.terms if sense == 'minimize' else {j: -v for j, v in found.terms.items()}
             if any(terms.get(j, 0.0) < 0 for j in self.convex):
-                raise Unsupported(
+                raise SimulationError(
                     f'{origin}: an objective that maximizes a positive part, in the solver {declared.id} '
-                    '(not convex)'
+                    '(not convex)',
+                    kind='solver_language',
                 )
             objectives.append(terms)
         made = self._parts()
@@ -431,7 +432,9 @@ class Former:
         except SimulationError as ring:
             raise SimulationError(
                 f'{ring}; the solver {self.declared.id} does not name every flow there, and a flow that '
-                'it does not name keeps local sharing: name them in its solve_for to decide them'
+                'it does not name keeps local sharing: name them in its solve_for to decide them',
+                kind=ring.kind,
+                details=ring.details,
             ) from None
 
     def _first_touch(self, s):
@@ -486,7 +489,7 @@ class Former:
                 return None
             found = run.range_endpoint(node, current) if endpoint else current(node)
             if isinstance(found, bool) or not isinstance(found, int | float | Fraction) or math.isnan(found):
-                raise SimulationError(f'{name}: {what} is {found!r}, not a number')
+                raise SimulationError(f'{name}: {what} is {found!r}, not a number', kind='not_finite')
             return float(found)
 
         low = number(value.lower, 'its lower bound', endpoint=True)
@@ -533,7 +536,8 @@ class Former:
             cap = next(caps) if end.capacity is not None else None
             if not math.isfinite(wanted) or wanted < 0 or (cap is not None and (math.isnan(cap) or cap < 0)):
                 raise SimulationError(
-                    f'{end.store}.{end.side}: a request or a capacity that is {wanted:g}, {cap} at {t:g} h'
+                    f'{end.store}.{end.side}: a request or a capacity that is {wanted:g}, {cap} at {t:g} h',
+                    kind='bad_setting',
                 )
             found[where] = (wanted, cap)
         return found
@@ -590,9 +594,10 @@ class Former:
         if any(affine.terms.get(j, 0.0) < 0 for j in self.convex) or (
             op == '==' and any(j in self.convex for j in affine.terms)
         ):
-            raise Unsupported(
+            raise SimulationError(
                 f'{key[1] if len(key) > 1 else key}: a positive part on the large side of a relation, in the '
-                f'solver {self.declared.id} (not convex)'
+                f'solver {self.declared.id} (not convex)',
+                kind='solver_language',
             )
         self.rows.append((key, affine.terms, -affine.constant if op == '==' else -math.inf, -affine.constant))
 
@@ -668,7 +673,9 @@ class Former:
                 if isinstance(right, Affine):
                     raise self._refused('a division by an unknown')
                 if _number(right) == 0:
-                    raise SimulationError(f'a division by zero in the solver {self.declared.id}')
+                    raise SimulationError(
+                        f'a division by zero in the solver {self.declared.id}', kind='evaluation'
+                    )
                 return left.times(1.0 / right)
             raise self._refused(f'the operation {node.op} of an unknown')
         if isinstance(node, nodes.Compare):
@@ -739,7 +746,9 @@ class Former:
         return self._chain(chain, [low, x, high], label)
 
     def _refused(self, what):
-        return Unsupported(f'unsupported in the solver {self.declared.id}: {what}')
+        return SimulationError(
+            f'unsupported in the solver {self.declared.id}: {what}', kind='solver_language'
+        )
 
     def _name(self, name):
         """A name that reads an unknown: the unknown, or what a formula, a reduction or a dynamic
@@ -753,10 +762,11 @@ class Former:
 
     def _named(self, name):
         if name in self.undecided:
-            raise Unsupported(
+            raise SimulationError(
                 f'the solver {self.declared.id} reads {name}, which it does not determine: a flow that '
                 'a solver does not name keeps the local sharing of its endpoints; name it in solve_for '
-                'to decide it'
+                'to decide it',
+                kind='solver_language',
             )
         if name in self.cols:
             return Affine({self.cols[name]: 1.0})
@@ -797,7 +807,9 @@ class Former:
             entry = selected(keyed, self._reader(), self.plan.units, self.t)
             if entry is None:
                 x = float(lazily(keyed.key, self._reader(), self.plan.units, self.t))
-                raise SimulationError(f'{keyed.spelled}: no member has a key at or below {x:g}')
+                raise SimulationError(
+                    f'{keyed.spelled}: no member has a key at or below {x:g}', kind='no_member'
+                )
             return (yield self._value(nodes.ref(keyed.names[entry]), ()))
         raise self._refused(f'{name}, which the problem reads as an unknown')
 
@@ -826,7 +838,7 @@ class Former:
             for name in names:
                 values.append((yield self._value(nodes.ref(name), ())))
             if not values:
-                raise SimulationError(f'{spelled} reads an empty collection')
+                raise SimulationError(f'{spelled} reads an empty collection', kind='no_member')
             best = values[0]
             for name, value in zip(names[1:], values[1:]):
                 gap = _affine(value).plus(best, -1.0)
@@ -860,7 +872,7 @@ def _relations(found, origin):
     if isinstance(found, list):
         return found
     if isinstance(found, Affine):
-        raise Unsupported(f'{origin}: a constraint is a relation, not a number')
+        raise SimulationError(f'{origin}: a constraint is a relation, not a number', kind='solver_language')
     return [] if found else [(Affine({}, 1.0), '<=', ())]
 
 
@@ -922,9 +934,13 @@ class DeclaredWay(Way):
         try:
             problem = self.former.problem(t, lower, upper)
         except ExpressionError as problem:
-            raise SimulationError(f'{problem} [the solver {declared.id}, t = {t:g} h]') from None
+            raise SimulationError(
+                f'{problem} [the solver {declared.id}, t = {t:g} h]', kind='evaluation'
+            ) from None
         except ValueError as problem:
-            raise SimulationError(f'the solver {declared.id} at t = {t:g} h: {problem}') from None
+            raise SimulationError(
+                f'the solver {declared.id} at t = {t:g} h: {problem}', kind='solve_refused'
+            ) from None
         arrays = problem.arrays()
         return problem, arrays, _signature(arrays)  # a digest: a checkpoint holds it as data (`saved.py`)
 
@@ -941,7 +957,7 @@ class DeclaredWay(Way):
             found = kept.solve(problem)
         except SolveFailure as failure:
             raise SimulationError(
-                f'the solver {declared.id} cannot answer at t = {t:g} h: {failure}'
+                f'the solver {declared.id} cannot answer at t = {t:g} h: {failure}', kind='solve_failed'
             ) from None
         return published(arrays, found)
 
@@ -1379,7 +1395,8 @@ class DeclaredWay(Way):
                     selected[s] = True
                     if self._face_rates(self.value, selected, publish=True)[s]:
                         raise SimulationError(
-                            f'{store}: the solver {self.declared.id} moves it past its bound at {t:g} h'
+                            f'{store}: the solver {self.declared.id} moves it past its bound at {t:g} h',
+                            kind='past_bound',
                         )
                 if inflow and outflow:
                     slope = self._physical_face_net(s, rate)
@@ -1539,7 +1556,8 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                 f'the solver {self.declared.id}: its problem reads what moves between moments, so its '
                 f'{len(self.stores)} stores follow a solve at each trial state of the integrator; a '
                 f'set of more than {MOVING} stores would take a whole solve for each store at each '
-                'step, and stops here: read values that hold between moments, or split the set'
+                'step, and stops here: read values that hold between moments, or split the set',
+                kind='method_cannot_hold',
             )
         self.time = self.t0
         self.held_comparisons = None
@@ -1644,7 +1662,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             self._cache.clear()
 
         def reversal(name):
-            raise SimulationError(integrate.stopped(t, integrate.reversal_reason(name)))
+            raise SimulationError(integrate.stopped(t, integrate.reversal_reason(name)), kind='chattering')
 
         _, _, _, self.held_comparisons = integrate.far_sides(
             region.surfaces,
@@ -1842,7 +1860,9 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                     )
                 message = rate_guard.step(solver, self.guard_for(self.region.signs))
                 if solver.status == 'failed':
-                    raise SimulationError(f'the solver {self.declared.id}: {message} at {now:g} h')
+                    raise SimulationError(
+                        f'the solver {self.declared.id}: {message} at {now:g} h', kind='integration_failed'
+                    )
                 start, end = float(solver.t_old), float(solver.t)
                 output = solver.dense_output()
                 found = self._events(output, start, end, armed)

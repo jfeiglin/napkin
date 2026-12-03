@@ -38,7 +38,7 @@ yard:
             this.count += 1
 yard.enable.start()
 """
-    model = use_method(text, method, monkeypatch, 'fill')
+    model = use_method(text, method, 'fill')
     machine = Run(Plan.of(model.program, model.configuration))
     moments = []
     next_moment = machine.next_moment

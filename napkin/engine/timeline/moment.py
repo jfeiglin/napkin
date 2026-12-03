@@ -106,7 +106,7 @@ from ...expressions import UnitSystem
 from ...program import parts as p
 from ...program.refs import Distribution, Formula, Lookup, spelled
 from ..continuous.walk import walked
-from ..errors import SimulationError
+from ..failures import Outside, SimulationError, kind_of
 from .collections import kept, member_at
 from .plan import BACKWARD, FORMULA, FORWARD
 from .reads import lazily
@@ -446,7 +446,7 @@ class Moment:
                             near=((name, comparison, at - t, run.clock.crossing),),
                         )
                 if self.round > limit:
-                    raise SimulationError(self._round_limit(t, limit))
+                    raise SimulationError(self._round_limit(t, limit), kind='round_limit')
                 self.again = False
                 # What is due is fixed when the moment begins: its first round opens it (`Clock`).
                 queue = run.occurrences.due(t, self.round == 1)
@@ -498,9 +498,11 @@ class Moment:
         if ran:
             try:
                 self.execute(step.body, tx, made.scope)
-            except (SimulationError, ExpressionError, ArithmeticError) as problem:
+            except (SimulationError, ExpressionError, ArithmeticError, Outside) as problem:
                 raise SimulationError(
-                    f'{problem} [stage {live.step + 1} of {made.id}, t = {run.now:g} h]'
+                    f'{problem} [stage {live.step + 1} of {made.id}, t = {run.now:g} h]',
+                    kind=kind_of(problem),
+                    details=getattr(problem, 'details', None),
                 ) from None
             run.recorder.entry(run.now, 'commit', step.origin, made.id, **tx.details())
         elif tx.near:
@@ -573,7 +575,7 @@ class Moment:
             elif isinstance(statement, p.Switch):
                 self.execute(self.select(statement, tx, scope), tx, scope)
             else:
-                raise SimulationError(f'{statement!r} is no statement')
+                raise SimulationError(f'{statement!r} is no statement', kind='internal')
         tx.mark = len(self.run.recorder.trace)
 
     def resolved(self, path, scope, origin):
@@ -611,7 +613,7 @@ class Moment:
                         *source[3:],
                     )
                 except ExpressionError as problem:
-                    raise SimulationError(f'{origin}: {problem}') from problem
+                    raise SimulationError(f'{origin}: {problem}', kind='evaluation') from problem
                 for step in path.steps:
                     point = self.plan._step(point, step, origin)
                 return point
@@ -620,7 +622,7 @@ class Moment:
     def target(self, path, scope, origin, tx):
         point = self.statement_point(path, scope, origin, tx)
         if point[0] != 'value':
-            raise SimulationError(f'{origin}: the target of an assignment is no value')
+            raise SimulationError(f'{origin}: the target of an assignment is no value', kind='type_error')
         return point[1]
 
     def checked(self, name, value, origin):
@@ -631,7 +633,7 @@ class Moment:
         if bounds is None or isinstance(value, bool) or not isinstance(value, int | float | Fraction):
             return value
         if not finite_number(value):
-            raise SimulationError(f'{origin}: {name} would take the value {value!r}')
+            raise SimulationError(f'{origin}: {name} would take the value {value!r}', kind='not_finite')
         if not exact:
             value = float(value)
         lower, upper = bounds
@@ -644,7 +646,8 @@ class Moment:
         plan = self.plan
         raise SimulationError(
             f'{name} = {quantity(plan, name, value)} is outside its range '
-            f'{span(plan, name, lower, upper)} at t = {self.run.now:g} h'
+            f'{span(plan, name, lower, upper)} at t = {self.run.now:g} h',
+            kind='outside_range',
         )
 
     def assign(self, statement, tx, scope):
@@ -653,7 +656,9 @@ class Moment:
         if isinstance(statement.value, p.Priority | p.Proportional):
             point = self.statement_point(statement.target, scope, statement.origin, tx)
             if point[0] != 'allocation':
-                raise SimulationError(f'{statement.origin}: an allocation is the allocation of an endpoint')
+                raise SimulationError(
+                    f'{statement.origin}: an allocation is the allocation of an endpoint', kind='type_error'
+                )
             run.occurrences.writable(point[1], statement.origin)
             ranking = None
             if isinstance(statement.value, p.Priority):
@@ -685,7 +690,9 @@ class Moment:
             node = run.occurrences.node(statement.value, scope, statement.origin)
             amount = self.amount(node, tx, exact_stocks=True)
             if not finite_number(amount):
-                raise SimulationError(f'{statement.origin}: {name} would take the value {amount!r}')
+                raise SimulationError(
+                    f'{statement.origin}: {name} would take the value {amount!r}', kind='not_finite'
+                )
             value = rational(amount)
             if statement.op != '=':
                 current = self.stage_balance(name, tx)
@@ -723,7 +730,8 @@ class Moment:
         )
         if not finite_number(amount) or amount < 0:
             raise SimulationError(
-                f'{origin}: a move takes a finite amount from 0, not {quantity(plan, source, amount)}'
+                f'{origin}: a move takes a finite amount from 0, not {quantity(plan, source, amount)}',
+                kind='bad_amount',
             )
         requested = rational(amount)
         amount = float(amount)
@@ -742,7 +750,8 @@ class Moment:
                 raise SimulationError(
                     f'{origin}: the move of {quantity(plan, source, requested)} from {source} to {destination} '
                     f'fails: {name} would hold {quantity(plan, name, after)}, outside its range '
-                    f'{span(plan, name, low, high)}; nothing is moved'
+                    f'{span(plan, name, low, high)}; nothing is moved',
+                    kind='outside_range',
                 )
         for name, after in endpoints:
             tx.balances[name] = after
@@ -837,7 +846,7 @@ class Moment:
             tx.starts.append((point[1], point[2], args, evidence))
             return
         if point[0] != 'many' or any(each[0] != 'event' for each in point[1].points):
-            raise SimulationError(f'{statement.origin}: a start of what is no event')
+            raise SimulationError(f'{statement.origin}: a start of what is no event', kind='type_error')
         entries = point[1]
 
         def read(name):

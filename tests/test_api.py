@@ -60,7 +60,7 @@ CLOSURE = (
     'engine/continuous/transfers.py',
     'engine/continuous/walk.py',
     'engine/departure.py',
-    'engine/errors.py',
+    'engine/failures.py',
     'engine/solve/__init__.py',
     'engine/solve/distance.py',
     'engine/solve/failures.py',

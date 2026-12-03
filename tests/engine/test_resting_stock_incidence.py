@@ -11,7 +11,7 @@ from napkin.model.compile import compile_text
 
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
-def test_a_stock_leaves_its_face_when_a_stationary_start_has_a_curved_future(method, monkeypatch):
+def test_a_stock_leaves_its_face_when_a_stationary_start_has_a_curved_future(method):
     # All stocks downstream of a start empty. The last tank has zero initial
     # derivative and positive curvature, so its actual inflow cannot be cancelled.
     source = """scenario "Three equal tanks in series"
@@ -35,15 +35,8 @@ p:
         solve_for:
             pipe.actual_rate
 """
-    else:
-        connect = Plan.connect
-        monkeypatch.setattr(
-            Plan,
-            'connect',
-            lambda plan, *args, **kw: [replace(group, way=method) for group in connect(plan, *args, **kw)],
-        )
     model = compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
-    run = Run(Plan.of(model.program, model.configuration))
+    run = Run(Plan.of(model.program, replace(model.configuration, method=method)))
     record = run.run()
     assert record.failure is None, record.failure
     way = run.ways.instance_of('p.ab')
@@ -57,7 +50,7 @@ p:
 
 
 @pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
-def test_two_outlets_share_supply_without_leaving_a_remainder_at_an_empty_store(method, monkeypatch):
+def test_two_outlets_share_supply_without_leaving_a_remainder_at_an_empty_store(method):
     source = """scenario "Thirds through an empty store"
     horizon 1 h
 p:
@@ -82,15 +75,8 @@ p:
         solve_for:
             pipe.actual_rate
 """
-    else:
-        connect = Plan.connect
-
-        def force(plan, *args, **kwargs):
-            return [replace(group, way=method) for group in connect(plan, *args, **kwargs)]
-
-        monkeypatch.setattr(Plan, 'connect', force)
     model = compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
-    run = Run(Plan.of(model.program, model.configuration))
+    run = Run(Plan.of(model.program, replace(model.configuration, method=method)))
     record = run.run()
     assert record.failure is None, record.failure
     way = run.ways.instance_of('p.incoming')
@@ -143,12 +129,6 @@ def test_an_unrelated_stage_leaves_other_resting_prefixes_lazy(method, monkeypat
         )
     b.entity('clock', value('tick', '', 0), event('wait', after(q(0.5, 'h'), assign(this.tick, 1))))
     b.setup(start(named('clock').wait))
-    connect = Plan.connect
-    monkeypatch.setattr(
-        Plan,
-        'connect',
-        lambda plan, *args, **kw: [replace(group, way=method) for group in connect(plan, *args, **kw)],
-    )
     queries = []
     held_update, moving_read = RestingRates.update, RestingAmounts.amount
 
@@ -165,7 +145,10 @@ def test_an_unrelated_stage_leaves_other_resting_prefixes_lazy(method, monkeypat
     monkeypatch.setattr(RestingRates, 'update', update)
     monkeypatch.setattr(RestingAmounts, 'amount', amount)
     machine = Run(
-        Plan.of(b.finish(), Configuration(Request(1, everything=False, keys=(Key('clock', ('tick',)),))))
+        Plan.of(
+            b.finish(),
+            Configuration(Request(1, everything=False, keys=(Key('clock', ('tick',)),)), method=method),
+        )
     )
     result = machine.run()
     assert result.failure is None

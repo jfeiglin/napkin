@@ -9,12 +9,10 @@ corpus applies the same probe (`test_port_invariance.py`, transformation `roundo
 holds for the trajectory that a gate reads at the end of a solver step.
 """
 
-from dataclasses import replace
-
 import pytest
 
 from napkin.core import expr as nodes
-from napkin.engine.timeline import Plan, Run, plan, stocks, triggers
+from napkin.engine.timeline import Plan, Run, stocks, triggers
 from napkin.model.compile import compile_text
 from napkin.program.config import Configuration, Request
 from tests.engine import (
@@ -25,35 +23,27 @@ from tests.engine import (
     test_turning_values,
 )
 
-
-def declared_faces(monkeypatch, moving):
-    connect = Plan.connect
-
-    def use_declared(plan, *args, **kwargs):
-        groups = connect(plan, *args, **kwargs)
-        return [replace(group, moves=moving) if group.way == 'declared' else group for group in groups]
-
-    monkeypatch.setattr(Plan, 'connect', use_declared)
-    test_declared_stock_faces.test_a_declared_face_with_balanced_through_flow_keeps_its_stock(moving)
-
-
 CASES = {
-    'a turning sum fires once at each crossing': lambda _: (
-        test_turning_values.test_a_weighted_sum_of_two_stores_that_turns_crosses_its_level()
+    'a turning sum fires once at each crossing': (
+        test_turning_values.test_a_weighted_sum_of_two_stores_that_turns_crosses_its_level
     ),
-    'an edit at a stop agrees with the reference': lambda _: (
+    'an edit at a stop agrees with the reference': lambda: (
         test_clock_moments.test_an_edit_at_a_stop_before_the_read_agrees_in_place_and_resumed(37)
     ),
-    'a keyed rate switches at the exact crossing': lambda _: (
+    'a keyed rate switches at the exact crossing': lambda: (
         test_moving_reads.test_a_rate_keyed_by_a_moving_store_steps_where_the_store_crosses_a_key(False)
     ),
-    'a stepping capacity is integrated': lambda _: (
+    'a stepping capacity is integrated': lambda: (
         test_declared_switches.test_a_moving_solver_drains_at_the_incoming_rate_until_the_tank_reaches_two_litres(
             'capacity', False, -0.5
         )
     ),
-    'a residue at a capped face stays in its band': lambda patch: declared_faces(patch, True),
-    'a capped held flow retains its physical balance': lambda patch: declared_faces(patch, False),
+    'a residue at a capped face stays in its band': lambda: (
+        test_declared_stock_faces.test_a_declared_face_with_balanced_through_flow_keeps_its_stock(True)
+    ),
+    'a capped held flow retains its physical balance': lambda: (
+        test_declared_stock_faces.test_a_declared_face_with_balanced_through_flow_keeps_its_stock(False)
+    ),
 }
 
 
@@ -61,7 +51,7 @@ CASES = {
 @pytest.mark.parametrize('case', sorted(CASES))
 def test_a_decision_does_not_turn_on_the_last_places_of_a_ledger_read(case, units, monkeypatch):
     monkeypatch.setattr(stocks, 'LEDGER_PROBE', units)
-    CASES[case](monkeypatch)
+    CASES[case]()
 
 
 BACKLOG = """scenario "A backlog that empties at a whole hour"
@@ -88,7 +78,6 @@ def test_a_gate_on_a_stock_that_empties_opens_where_it_empties_whatever_the_sign
     differed here, in the water model's support batches). Read with either sign, it reaches 0 where the
     solver finds it empty (8 h within roundoff): the gate opens there, not at the edge of its band
     5e-8 h before."""
-    monkeypatch.setattr(plan, 'LIMIT', 0)  # the sparse integrator, not a component
     side = triggers.Triggers.side
 
     def read(self, node, t):
@@ -99,7 +88,8 @@ def test_a_gate_on_a_stock_that_empties_opens_where_it_empties_whatever_the_sign
 
     monkeypatch.setattr(triggers.Triggers, 'side', read)
     model = compile_text(BACKLOG, {'L': {'volume': 1}, 'h': {'time': 1}})
-    record = Run(Plan.of(model.program, Configuration(Request(20)))).run()
+    # The sparse integrator, not a component.
+    record = Run(Plan.of(model.program, Configuration(Request(20), method='sparse'))).run()
     assert record.failure is None
     (release,) = [entry.t for entry in record.trace if entry.kind == 'release']
     (empty,) = [

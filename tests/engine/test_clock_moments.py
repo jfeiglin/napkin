@@ -13,7 +13,6 @@ and after an edit and a resume. The named cases give the rates and levels worked
 from __future__ import annotations
 
 import random
-from dataclasses import replace
 from fractions import Fraction
 
 import pytest
@@ -217,9 +216,9 @@ def engine_records(program, configuration, edit):
     return [made.resume(), resume(program, loads(dumps(edited)))]
 
 
-def compare(seed, edit=False):
+def compare(seed, edit=False, method=None):
     program, keys, change = network(seed)
-    configuration = Configuration(Request(HORIZON))
+    configuration = Configuration(Request(HORIZON), method=method)
     try:
         oracle, failed = run_of(program, configuration, [(LOOK, None, [change])] if edit else [])
     except NotCovered:
@@ -265,21 +264,13 @@ def test_an_edit_at_a_stop_before_the_read_agrees_in_place_and_resumed(seed):
     compare(seed, edit=True)
 
 
-@pytest.mark.parametrize(('method', 'seed'), [('component', 1218), ('sparse', 1218), ('sparse', 424)])
-def test_a_retiring_group_closes_its_own_legs_before_an_occurrence_joins(method, seed, monkeypatch):
+@pytest.mark.parametrize(('method', 'seed'), [('sparse', 1218), ('sparse', 424)])
+def test_a_retiring_group_closes_its_own_legs_before_an_occurrence_joins(method, seed):
     # These stops add ops.deliver#0.pipe at a capped endpoint. A correction on the
-    # incoming group can use only the legs it carried before the join.
-    connect = Plan.connect
-
-    def force(plan, *args, **kwargs):
-        return [
-            replace(group, way=method) if group.way == 'sparse' else group
-            for group in connect(plan, *args, **kwargs)
-        ]
-
-    monkeypatch.setattr(Plan, 'connect', force)
-    compare(seed)
-    compare(seed, edit=True)
+    # incoming group can use only the legs it carried before the join. Component cannot hold
+    # the group: a stock of it has an endpoint setting.
+    compare(seed, method=method)
+    compare(seed, edit=True, method=method)
 
 
 def test_an_opening_checkpoint_keeps_the_incoming_rates_that_justify_its_balance():

@@ -41,7 +41,7 @@ from ...core.errors import ExpressionError
 from ..allocation import StockFaces
 from ..continuous.transfers import HeldAmounts
 from ..continuous.walk import walked
-from ..errors import SimulationError
+from ..failures import SimulationError
 from .collections import combined, looked_up
 from .contacts import continued_lines, put_bounds
 from .plan import FORMULA, LOOKUP, REDUCE, Pending
@@ -135,7 +135,9 @@ class Columns:
             if each in known:
                 continue
             if each in waiting:
-                raise SimulationError(f'{each}: a value that reads itself at t = {t:g} h')
+                raise SimulationError(
+                    f'{each}: a value that reads itself at t = {t:g} h', kind='reads_itself'
+                )
             try:
                 if isinstance(each, tuple):  # a column of a formula that rows share (`_at`)
                     known[each] = yield self._at(list(each[1]), t, known, waiting)
@@ -273,10 +275,10 @@ class Family(Way):
             asked[self.capped] = np.minimum(asked[self.capped], capacities)
         if not np.all(np.isfinite(asked)):
             bad = [self.flows[k] for k in np.flatnonzero(~np.isfinite(asked))]
-            raise SimulationError(f'Nonfinite flow rates at {t:g} h: {bad}')
+            raise SimulationError(f'Nonfinite flow rates at {t:g} h: {bad}', kind='bad_setting')
         if np.any(asked < 0):
             bad = [self.flows[k] for k in np.flatnonzero(asked < 0)]
-            raise SimulationError(f'Negative flow rates: {bad}')
+            raise SimulationError(f'Negative flow rates: {bad}', kind='bad_setting')
         if self.recorded:
             names = [name for _, name in self.recorded]
             for name, number in zip(names, self.columns.at(names, t).tolist()):

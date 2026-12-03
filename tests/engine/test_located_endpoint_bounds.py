@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from napkin.engine.continuous.bounds import check_bounds
-from napkin.engine.errors import SimulationError
+from napkin.engine.failures import SimulationError
 
 
 @pytest.mark.parametrize(

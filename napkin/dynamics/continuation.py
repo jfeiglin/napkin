@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..core.errors import ExpressionError
-from ..engine.errors import SimulationError
+from ..engine.failures import SimulationError
 from ..program.config import ConfigurationError
 from .equilibria import NEUTRAL, classify, newton, solve
 from .field import OutsideDomain, vector_field

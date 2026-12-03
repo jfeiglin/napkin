@@ -23,6 +23,12 @@ the run at a breakpoint and edits it (`checkpoint.py`).
   at the last time at which they fit, with a failure that names the budget (`record.Record.within`).
   The store keys the requested record by its horizon, selection and budget together with the
   rest of the configuration (`store.key`).
+- **The method** (docs/engine/methods.md) is None, and the engine chooses the method of each
+  connected set, or one of `METHODS`, which then runs each set that it applies to: a plain method
+  (`family`, `lines`, `component`, `sparse`) each set of no declared solver, `declared` or
+  `moving_declared` each set of a declared solver. A run whose method cannot hold a set that it
+  applies to stops, and names the set (`napkin.engine.timeline.plan.choose`). A checkpoint keeps the
+  method, so a resumed run keeps it.
 """
 
 from __future__ import annotations
@@ -35,6 +41,8 @@ from .record import Key
 from .refs import Distribution, EnumValue, Number
 
 SAMPLED, MEDIAN = 'sampled', 'median'
+# The methods that run a connected set (docs/engine/methods.md), which a configuration can choose.
+METHODS = ('family', 'lines', 'component', 'sparse', 'declared', 'moving_declared')
 
 
 class ConfigurationError(ValueError):
@@ -139,7 +147,7 @@ class Request:
 
 @dataclass(frozen=True)
 class Configuration:
-    """One run's inputs, mode, seed, limits, budgets, numerics and request."""
+    """One run's inputs, mode, seed, limits, budgets, numerics, request and method (see the module)."""
 
     request: Request
     inputs: tuple[InputValue, ...] = ()
@@ -148,10 +156,13 @@ class Configuration:
     limits: Limits = Limits()
     budgets: Budgets = Budgets()
     numerics: Numerics = Numerics()
+    method: str | None = None
 
     def __post_init__(self):
         if self.mode not in (SAMPLED, MEDIAN):
             raise ConfigurationError(f'the mode is sampled or median, not {self.mode!r}')
+        if self.method is not None and self.method not in METHODS:
+            raise ConfigurationError(f'the method is one of {", ".join(METHODS)}, not {self.method!r}')
         if self.mode == SAMPLED and (isinstance(self.seed, bool) or not isinstance(self.seed, int)):
             raise ConfigurationError('a sampled run needs a whole-number seed')
         if self.mode == MEDIAN and self.seed is not None:

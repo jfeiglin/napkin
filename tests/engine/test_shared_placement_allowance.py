@@ -13,7 +13,7 @@ from tests.reference.from_program import run_of, value_at
 
 
 @pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
-def test_two_in_band_targets_cannot_each_spend_the_same_frozen_allowance(method, monkeypatch):
+def test_two_in_band_targets_cannot_each_spend_the_same_frozen_allowance(method):
     text = """scenario "Two cuts on one frozen book"
     horizon 1 h
 yard:
@@ -48,7 +48,7 @@ yard.launch.start()
             '    old = event():',
             '    flow quiet: SOURCE -> this.a\n        request = 0 L/h\n    old = event():',
         )
-    model = use_method(text, method, monkeypatch, 'quiet')
+    model = use_method(text, method, 'quiet')
     oracle, error = run_of(model.program, model.configuration)
     assert error is None and oracle.conservation()['balanced']
     machine = Run(Plan.of(model.program, model.configuration))
@@ -82,7 +82,7 @@ yard.launch.start()
 
 @pytest.mark.parametrize('moving', [False, True], ids=['declared', 'moving-declared'])
 @pytest.mark.parametrize('matching', [False, True], ids=['conflicting', 'compatible'])
-def test_grouped_placements_respect_a_hard_equation_between_disjoint_pipes(moving, matching, monkeypatch):
+def test_grouped_placements_respect_a_hard_equation_between_disjoint_pipes(moving, matching):
     second = '1.0000000001' if matching else '1.0000000002'
     text = f"""scenario "Physically separate pipes in one hard equation"
     horizon 1 h
@@ -112,14 +112,8 @@ yard:
         after 0 h
 """
     model = compile_text(text, {'L': {'volume': 1}, 'h': {'time': 1}})
-    connect = Plan.connect
-
-    def force(plan, *args, **kwargs):
-        return [
-            replace(g, moves=moving) if g.way == 'declared' else g for g in connect(plan, *args, **kwargs)
-        ]
-
-    monkeypatch.setattr(Plan, 'connect', force)
+    method = 'moving_declared' if moving else 'declared'
+    model = replace(model, configuration=replace(model.configuration, method=method))
     oracle, error = run_of(model.program, model.configuration)
     assert error is None and oracle.conservation()['balanced']
     run = Run(Plan.of(model.program, model.configuration))

@@ -132,7 +132,7 @@ from ..continuous import dense
 from ..continuous.dense import Motion
 from ..continuous.integrate import crossing_time, switch_time
 from ..continuous.walk import walked
-from ..errors import SimulationError
+from ..failures import SimulationError
 from .family import Family
 from .lines import Lines
 from .moment import Tx, in_unit, near_ties
@@ -425,7 +425,9 @@ class Triggers:
                 shown = in_unit(
                     run.plan.units, float(duration) if isinstance(duration, Fraction) else duration, 'h'
                 )
-                raise SimulationError(f'{trigger.origin}: reset after {shown}, which is no duration')
+                raise SimulationError(
+                    f'{trigger.origin}: reset after {shown}, which is no duration', kind='bad_duration'
+                )
             state.rearm_at = run.clock.later(run.now, duration)
         del run.chance.firing[trigger.key]
         details = tx.details()
@@ -442,7 +444,9 @@ class Triggers:
         for origin, member, node in self.plan.checks:
             if not self.holds(node):
                 owner = f' for {member}' if member else ''
-                raise SimulationError(f'{origin}: the assertion does not hold{owner} at t = {t:g} h')
+                raise SimulationError(
+                    f'{origin}: the assertion does not hold{owner} at t = {t:g} h', kind='assertion'
+                )
 
     def next_timer(self):
         """The earliest time after now at which a disarmed trigger rearms, or None."""
@@ -600,7 +604,8 @@ class Triggers:
                 f'the first contact of {nodes.notation(node)} cannot be certified: it reads {stepping[0]}, a '
                 'keyed read whose key or members move between moments, which changes by steps that the '
                 'engine does not locate; compare what it is keyed by with the keys, or use an inspection '
-                'schedule'
+                'schedule',
+                kind='contact_uncertified',
             )
         for left, op, right, positive in moving_atoms:
             moving = self.moving_reads(left, right)
@@ -636,7 +641,8 @@ class Triggers:
                 raise SimulationError(
                     f'a strict threshold on a value that changes continuously: '
                     f'{nodes.notation(left)} {_SPELLING[op]} {nodes.notation(right)} has no first instant; use an '
-                    'inclusive threshold'
+                    'inclusive threshold',
+                    kind='strict_threshold',
                 )
             if linear:
                 # A comparison on its boundary now changes its answer just after now, which this
@@ -694,7 +700,8 @@ class Triggers:
                 raise SimulationError(
                     f'the first contact of {nodes.notation(left)} {_SPELLING[op]} {nodes.notation(right)} '
                     f'cannot be certified: its comparison floor reads {nodes.notation(node)}, which moves '
-                    'between moments'
+                    'between moments',
+                    kind='contact_uncertified',
                 )
             return self.side(node, now)
 
@@ -883,7 +890,8 @@ class Triggers:
         if against('ne', gap, band):
             raise SimulationError(
                 f'the crossing of {nodes.notation(left)} and {nodes.notation(right)} at {t:g} h '
-                f'cannot be certified: residual {gap:g} exceeds the comparison band {band:g}'
+                f'cannot be certified: residual {gap:g} exceeds the comparison band {band:g}',
+                kind='contact_uncertified',
             )
 
     def switching_time(self, left, right, moving, outgoing, affine):
@@ -1014,7 +1022,8 @@ class Triggers:
                     f'the first contact of {spelled} cannot be certified: its difference stays within '
                     f'the roundoff of its threshold through {_HALVINGS} halvings of a step from '
                     f't = {s:g} h; compare a value that moves away from its threshold, or use an '
-                    'inspection schedule'
+                    'inspection schedule',
+                    kind='contact_uncertified',
                 )
             middle = 0.5 * (s + e)
             found = first(s, middle)
@@ -1053,7 +1062,8 @@ class Triggers:
                 f'the first contact of {spelled} cannot be certified: a side is no sum of what moves '
                 'between moments with weights that hold between them (it multiplies, divides by or '
                 'branches on such a value), so the engine has no bound on how far it moves in a step; '
-                'compare such a sum, or use an inspection schedule'
+                'compare such a sum, or use an inspection schedule',
+                kind='contact_uncertified',
             )
         weights = self._weights(left, moving, now)
         for name, weight in self._weights(right, moving, now).items():
@@ -1086,7 +1096,8 @@ class Triggers:
                 f'the first contact of {spelled} cannot be certified: it reads {name}, which moves on a '
                 'curve that the engine does not bound between moments (a rate of a set whose rates move, '
                 'or a result of a solver whose problem moves); compare the stores that it moves, or use '
-                'an inspection schedule'
+                'an inspection schedule',
+                kind='contact_uncertified',
             )
         if formless:
             if live == formless[:1] and ways.monotone(formless[0]):
@@ -1095,7 +1106,8 @@ class Triggers:
                 f'the first contact of {spelled} cannot be certified: it reads {formless[0]}, a store of a '
                 'set whose way gives the engine no form of its steps (a declared solver whose problem '
                 'moves), and is not one store that only rises or only falls; compare such a store, or use '
-                'an inspection schedule'
+                'an inspection schedule',
+                kind='contact_uncertified',
             )
         breaks = sorted({at for instance in curved for at in instance.breaks(now, until)})
 

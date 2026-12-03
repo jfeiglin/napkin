@@ -1,6 +1,5 @@
 """A stock's physical balance and its eligibility for bound allocation are distinct."""
 
-from dataclasses import replace
 from fractions import Fraction
 
 import pytest
@@ -24,7 +23,7 @@ SINGLE = ('family', *CONNECTED)
     ids=['subhour', 'eight-thirds'],
 )
 def test_a_drain_through_a_full_store_moves_past_contact_and_keeps_its_crumb(
-    method, opening, contact, horizon, monkeypatch
+    method, opening, contact, horizon
 ):
     source = f"""scenario "Pass through a full stock"
     horizon {horizon} h
@@ -42,7 +41,7 @@ yard:
         after 0.1 h
 yard.wake.start()
 """
-    model = use_method(source, method, monkeypatch, 'ab')
+    model = use_method(source, method, 'ab')
     run = Run(Plan.of(model.program, model.configuration), (Breakpoint('yard.wake.step[0]'),))
     stopped = run.run()
     assert isinstance(stopped, Checkpoint), stopped
@@ -70,7 +69,7 @@ yard.wake.start()
 @pytest.mark.parametrize('method', SINGLE)
 @pytest.mark.parametrize('upper', [False, True], ids=['lower', 'upper'])
 @pytest.mark.parametrize('inside', [False, True], ids=['outside-band', 'inside-band'])
-def test_only_the_named_stocks_own_band_can_close_a_single_pipe(method, upper, inside, monkeypatch):
+def test_only_the_named_stocks_own_band_can_close_a_single_pipe(method, upper, inside):
     opening = '0.999' if upper else '0.001'
     ends = 'SOURCE -> this.a' if upper else 'this.a -> SINK'
     source = f"""scenario "Scale and allocation"
@@ -81,7 +80,7 @@ yard:
         request = 0.00025 L/h
         capacity = 0.00025 L/h
 """
-    model = use_method(source, method, monkeypatch, 'pipe')
+    model = use_method(source, method, 'pipe')
     run = Run(Plan.of(model.program, model.configuration))
     record = run.run()
     assert record.failure is None, record.failure
@@ -102,7 +101,7 @@ yard:
 
 @pytest.mark.parametrize('method', CONNECTED)
 @pytest.mark.parametrize('cap', [False, True], ids=['soft-request', 'hard-capacity'])
-def test_a_lower_bound_can_raise_a_soft_supply_only_as_far_as_its_capacity(method, cap, monkeypatch):
+def test_a_lower_bound_can_raise_a_soft_supply_only_as_far_as_its_capacity(method, cap):
     capacity = '        capacity = 0.1 L/h\n' if cap else ''
     source = f"""scenario "Pass two nearly equal requests"
     horizon 1 h
@@ -113,7 +112,7 @@ yard:
 {capacity}    flow use: this.a -> SINK
         request = 0.100000000001 L/h
 """
-    model = use_method(source, method, monkeypatch, 'use')
+    model = use_method(source, method, 'use')
     run = Run(Plan.of(model.program, model.configuration))
     record = run.run()
     assert record.failure is None, record.failure
@@ -128,7 +127,7 @@ yard:
 
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
-def test_a_rate_switch_rechecks_the_new_balance_against_its_bound(method, monkeypatch):
+def test_a_rate_switch_rechecks_the_new_balance_against_its_bound(method):
     source = """scenario "A time switch reallocates a nearby floor"
     horizon 1.5 h
 yard:
@@ -137,7 +136,7 @@ yard:
         request = formula(0.5 L/h if t > 1 h else 0.2 L/h)
         capacity = 0.5 L/h
 """
-    model = use_method(source, method, monkeypatch, 'drain')
+    model = use_method(source, method, 'drain')
     run = Run(Plan.of(model.program, model.configuration))
     record = run.run()
     assert record.failure is None, record.failure
@@ -155,9 +154,7 @@ yard:
     ],
     ids=['step', 'ramp'],
 )
-def test_soft_pass_through_obeys_the_actual_capacity_on_each_branch(
-    method, capacity, rates, meters, monkeypatch
-):
+def test_soft_pass_through_obeys_the_actual_capacity_on_each_branch(method, capacity, rates, meters):
     source = f"""scenario "Increasing pass-through capacity"
     horizon 1 h
 yard:
@@ -169,7 +166,7 @@ yard:
     flow use: this.a -> this.meter
         request = 0.15 L/h
 """
-    model = use_method(source, method, monkeypatch, 'use')
+    model = use_method(source, method, 'use')
     run = Run(Plan.of(model.program, model.configuration))
     record = run.run()
     assert record.failure is None, record.failure
@@ -188,7 +185,7 @@ yard:
 
 @pytest.mark.parametrize('method', SINGLE)
 @pytest.mark.parametrize('upper', [False, True], ids=['lower', 'upper'])
-def test_a_small_one_way_rate_still_obeys_a_stocks_physical_face(method, upper, monkeypatch):
+def test_a_small_one_way_rate_still_obeys_a_stocks_physical_face(method, upper):
     stock = '0.999' if upper else '0.001'
     ends = 'SOURCE -> this.a' if upper else 'this.a -> SINK'
     source = f"""scenario "Tiny withdrawal or deposit"
@@ -199,7 +196,7 @@ yard:
         request = 1e-13 L/h
         capacity = 1e-13 L/h
 """
-    model = use_method(source, method, monkeypatch, 'pipe')
+    model = use_method(source, method, 'pipe')
     run = Run(Plan.of(model.program, model.configuration))
     record = run.run()
     assert record.failure is None, record.failure
@@ -212,14 +209,8 @@ yard:
 
 
 @pytest.mark.parametrize('method', ['lines', 'sparse'])
-def test_a_full_stock_with_proportional_legs_moves_past_a_rounding_residual(method, monkeypatch):
+def test_a_full_stock_with_proportional_legs_moves_past_a_rounding_residual(method):
     # Seed 1150 has a junction, two reversible routes and a two-leg flow. The
     # last-bit excess at the full 8 L store once scheduled 1.5 h indefinitely.
-    connect = Plan.connect
-
-    def force(plan, *args, **kwargs):
-        return [replace(group, way=method) for group in connect(plan, *args, **kwargs)]
-
-    monkeypatch.setattr(Plan, 'connect', force)
-    compare(1150)
-    compare(1150, edit=True)
+    compare(1150, method=method)
+    compare(1150, edit=True, method=method)

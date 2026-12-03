@@ -37,23 +37,18 @@ yard.restrict.start()
 """
 
 
-def _model(monkeypatch, *, horizon=3, limit=3, request='2 L/h', tightened=0.5, threshold=2.5, source=SOURCE):
+def _model(*, horizon=3, limit=3, request='2 L/h', tightened=0.5, threshold=2.5, source=SOURCE):
     # Exercise Sparse on both groups even if the planner can solve this small first group by lines.
-    connect = Plan.connect
-
-    def sparse_groups(plan, *args, **kwargs):
-        return [replace(group, way='sparse') for group in connect(plan, *args, **kwargs)]
-
-    monkeypatch.setattr(Plan, 'connect', sparse_groups)
     source = source.format(
         horizon=horizon, limit=limit, request=request, tightened=tightened, threshold=threshold
     )
-    return compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
+    model = compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
+    return replace(model, configuration=replace(model.configuration, method='sparse'))
 
 
 @pytest.fixture
-def model(monkeypatch):
-    return _model(monkeypatch)
+def model():
+    return _model()
 
 
 def test_new_capacity_restarts_its_group_and_revises_the_crossing(model, monkeypatch):
@@ -93,7 +88,7 @@ def test_a_changed_capacity_discards_its_future_step_and_preserves_the_other_gro
     flow clock_tick: SOURCE -> this.clock
         request = 1 L/h""",
     )
-    model = _model(monkeypatch, request='formula(1 L/h + t * 1 L/h/h)', threshold=2, source=source)
+    model = _model(request='formula(1 L/h + t * 1 L/h/h)', threshold=2, source=source)
     retired, continued = [], []
     retire = Sparse.retire
 
@@ -119,7 +114,7 @@ def test_a_changed_capacity_discards_its_future_step_and_preserves_the_other_gro
     assert [e.t for e in record.entries('fire')] == pytest.approx([1, 2])
 
 
-def test_scheduled_parent_bounds_only_the_group_its_child_changes(monkeypatch):
+def test_scheduled_parent_bounds_only_the_group_its_child_changes():
     source = SOURCE.replace(
         '    restrict = event():\n        after 1 h:', '    restrict = event():\n        after 0 h:'
     ).replace(
@@ -130,7 +125,7 @@ def test_scheduled_parent_bounds_only_the_group_its_child_changes(monkeypatch):
             yard.restrict.start()
 dispatcher.review.start()""",
     )
-    model = _model(monkeypatch, request='formula(1 L/h + t * 1 L/h/h)', threshold=2, source=source)
+    model = _model(request='formula(1 L/h + t * 1 L/h/h)', threshold=2, source=source)
     run = Run(Plan.of(model.program, model.configuration))
     run.prepare(now=False)
     run.moment.setup()
@@ -169,9 +164,8 @@ def test_guard_detects_a_deliberately_missing_capacity_dependency(model, monkeyp
         guard.close()
 
 
-def test_a_limit_that_still_does_not_bind_replaces_the_group_immediately(monkeypatch):
+def test_a_limit_that_still_does_not_bind_replaces_the_group_immediately():
     model = _model(
-        monkeypatch,
         horizon=5,
         limit=6,
         request='formula(1 L/h * (1 + t / (1 h)))',
@@ -321,7 +315,7 @@ tank.clock.start()
     assert ledger == [0.104, 0.104, 0.104]
 
 
-def test_a_newly_scheduled_deadline_keeps_the_prepared_step_to_its_moment(monkeypatch):
+def test_a_newly_scheduled_deadline_keeps_the_prepared_step_to_its_moment():
     """The stage at 1 h schedules a change of the group at 1.01 h, inside the step that the group
     prepared. The step stays: it is valid to 1.01 h, where settlement retires the group, and its trial
     is charged once. The independent group goes on."""
@@ -333,7 +327,7 @@ def test_a_newly_scheduled_deadline_keeps_the_prepared_step_to_its_moment(monkey
             yard.restrict.start()
 dispatcher.review.start()""",
     )
-    model = _model(monkeypatch, request='formula(1 L/h + t * 1 L/h/h)', threshold=2, source=source)
+    model = _model(request='formula(1 L/h + t * 1 L/h/h)', threshold=2, source=source)
     run = Run(Plan.of(model.program, model.configuration))
     run.prepare(now=False)
     run.moment.setup()

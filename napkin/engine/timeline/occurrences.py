@@ -61,9 +61,9 @@ from ...core.units import rational
 from ...program import parts as p
 from ...program.record import Unavailable
 from ...program.refs import Named, Root, This
-from ..errors import SimulationError
+from ..failures import Outside, SimulationError
 from .moment import in_unit, quantity, span
-from .plan import DESCRIBED, FORMULA, RATE, RESULT, SIDES, Outside, _statements
+from .plan import DESCRIBED, FORMULA, RATE, RESULT, SIDES, _statements
 from .reads import lazily
 
 
@@ -237,7 +237,8 @@ class Occurrences:
             if not low <= number <= high and not (parameter and run.admitted(name, low, high, number)):
                 raise SimulationError(
                     f'{name} = {quantity(plan, name, number)} is outside its range '
-                    f'{span(plan, name, low, high)} at t = {run.now:g} h'
+                    f'{span(plan, name, low, high)} at t = {run.now:g} h',
+                    kind='outside_range',
                 )
         if name in made.stores:
             unit = plan.units.scale(value.unit) if value.unit else 1.0
@@ -254,7 +255,8 @@ class Occurrences:
         if len(found) >= limits.max_occurrences:
             raise SimulationError(
                 f'{name} would start {len(found) + 1} times by t = {t:g} h: the limit max_occurrences '
-                f'is {limits.max_occurrences} starts of one event'
+                f'is {limits.max_occurrences} starts of one event',
+                kind='occurrence_limit',
             )
         active = [live for live in found if live.active]
         if len(active) >= limits.max_active:
@@ -262,7 +264,8 @@ class Occurrences:
             raise SimulationError(
                 f'{len(active)} occurrences of {name} are active at once (max_active = '
                 f'{limits.max_active}) and one more starts at t = {t:g} h. The oldest, {oldest.id}, '
-                f'started at {oldest.started:g} h and waits at {self._where(oldest)}.'
+                f'started at {oldest.started:g} h and waits at {self._where(oldest)}.',
+                kind='occurrence_limit',
             )
 
     def _where(self, live):
@@ -314,7 +317,8 @@ class Occurrences:
             shown = in_unit(self.plan.units, float(delay) if isinstance(delay, Fraction) else delay, 'h')
             raise SimulationError(
                 f'the delay {nodes.notation(step.delay.node)} of {live.id} must be a duration that is not '
-                f'negative, and is {shown} at t = {run.now:g} h'
+                f'negative, and is {shown} at t = {run.now:g} h',
+                kind='bad_duration',
             )
         live.due = run.clock.later(run.now, delay)
         heapq.heappush(self.schedule, (live.due, live.number, live.id, live.version))
@@ -518,7 +522,9 @@ class Occurrences:
             return
         if amount == 0:
             return
-        raise SimulationError(f'{writer}: {name} belongs to the finished occurrence {owner}, which is frozen')
+        raise SimulationError(
+            f'{writer}: {name} belongs to the finished occurrence {owner}, which is frozen', kind='frozen'
+        )
 
     def watched(self):
         """The stores of finished occurrences that a present connection may meet: kept as stores
@@ -666,11 +672,8 @@ class Occurrences:
             )
         if len(violations) > 5:
             messages.append(f'{len(violations) - 5} more violations')
-        problem = SimulationError('; '.join(messages))
-        problem.violations = violations
-        if attempts:
-            problem.attempts = attempts
-        return problem
+        details = {'violations': violations, **({'attempts': attempts} if attempts else {})}
+        return SimulationError('; '.join(messages), kind='frozen', details=details)
 
     def _violation(self, cutoff, violations):
         problem = self._failure(cutoff, violations)
@@ -696,7 +699,8 @@ class Occurrences:
                 raise SimulationError(
                     f'{made.id} cannot finish at t = {t:g} h: its store {store} still holds '
                     f'{quantity(plan, store, left)}. Wait for it to drain, move the rest to a named stock, '
-                    'or send it to SINK.'
+                    'or send it to SINK.',
+                    kind='retirement',
                 )
         # What is a formula at the finish freezes: a stage may have given a request or a capacity a
         # formula, or a number in place of one.

@@ -18,7 +18,6 @@ import textwrap
 import pytest
 
 from napkin.engine.timeline import read, run
-from napkin.engine.timeline.plan import Outside
 from napkin.model.compile import compile_text
 from napkin.program.build import Builder, formula, literal, named, this, value
 from napkin.program.config import Configuration, Request
@@ -103,11 +102,11 @@ def test_a_constant_key_over_a_literal_reads_the_entry_that_it_selects(seed):
         else:
             b.member(node, f'm{k}', demand=demands[k])
     program = b.finish()
-    if selected == reader:
-        with pytest.raises(Outside, match='reads itself'):
-            run(program, Configuration(Request(1)))
-        return
     record = run(program, Configuration(Request(1)))
+    if selected == reader:
+        assert (record.failure.t, record.failure.detail('kind')) == (0, 'outside')
+        assert 'reads itself' in record.failure.detail('message')
+        return
     assert record.failure is None, record.failure.detail('message')
     (total,) = read(record, program, [f'm{reader}.total'], [1])
     assert total.values == (demands[reader] + demands[selected],)

@@ -19,7 +19,7 @@ METHODS = {'component': ComponentWay, 'sparse': Sparse, 'moving_declared': Movin
 
 
 @pytest.mark.parametrize('method', METHODS)
-def test_accepted_amount_and_saved_arrival_exclude_the_unaccepted_tail(method, monkeypatch):
+def test_accepted_amount_and_saved_arrival_exclude_the_unaccepted_tail(method):
     source = """scenario "Reading an accepted prefix"
     horizon 1 h
 yard:
@@ -34,7 +34,7 @@ yard:
         after 0 h
 yard.pause.start()
 """
-    model = use_method(source, method, monkeypatch, 'fill')
+    model = use_method(source, method, 'fill')
     plan = Plan.of(model.program, model.configuration)
     live = Run(plan, (Breakpoint('yard.pause.step[0]'),))
     checkpoint = live.run()
@@ -75,7 +75,7 @@ yard.pause.start()
 
 
 @pytest.mark.parametrize('method', METHODS)
-def test_detected_switch_uses_both_the_closed_clock_window_and_the_accepted_cutoff(method, monkeypatch):
+def test_detected_switch_uses_both_the_closed_clock_window_and_the_accepted_cutoff(method):
     source = """scenario "A switch beside a stage"
     horizon 1.1 h
 yard:
@@ -91,7 +91,7 @@ yard:
             this.after_rate = this.fill.actual_rate
 yard.pause.start()
 """
-    model = use_method(source, method, monkeypatch, 'fill')
+    model = use_method(source, method, 'fill')
     # A binary-exact window lets the test put a located root exactly at its upper time edge.
     window = 2**-20
     config = replace(model.configuration, numerics=replace(model.configuration.numerics, crossing=window))

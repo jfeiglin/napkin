@@ -34,7 +34,7 @@ import pytest
 
 from napkin.engine import read
 from napkin.engine.continuous import highs
-from napkin.engine.errors import SimulationError
+from napkin.engine.failures import SimulationError
 from napkin.engine.timeline import Plan, Run, network, selection
 from napkin.program.build import SINK, SOURCE, Builder, call, flow, formula, legs, q, t, this, value
 from napkin.program.config import Configuration, Request

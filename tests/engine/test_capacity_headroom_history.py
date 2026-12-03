@@ -31,19 +31,10 @@ CASES = [
 ]
 
 
-def force_method(monkeypatch, method):
-    connect = Plan.connect
-
-    def groups(plan, *args, **kwargs):
-        found = connect(plan, *args, **kwargs)
-        if method in ('declared', 'moving_declared'):
-            return [
-                replace(group, moves=method == 'moving_declared') if group.way == 'declared' else group
-                for group in found
-            ]
-        return [replace(group, way=method) for group in found]
-
-    monkeypatch.setattr(Plan, 'connect', groups)
+def on_method(source, method):
+    """The compiled model of a source, whose run uses a method (`Configuration.method`)."""
+    found = compile_text(source, UNITS)
+    return replace(found, configuration=replace(found.configuration, method=method))
 
 
 def model(method, kind, mode, cap, cut, *, written, literal):
@@ -81,7 +72,7 @@ yard:
 """
         if kind == 'equation':
             source += f'        constraints:\n            pipe.actual_rate <= {cap}\n'
-    return compile_text(source, UNITS)
+    return on_method(source, method)
 
 
 def observe(method, kind, mode, *, written=False, cap=CAP, cut=CUT, literal=False):
@@ -151,10 +142,7 @@ def observe(method, kind, mode, *, written=False, cap=CAP, cut=CUT, literal=Fals
         for method, kind in CASES
     ],
 )
-def test_a_grouped_transfer_respects_the_cap_at_contact_and_the_accepted_prefix(
-    method, kind, room, monkeypatch
-):
-    force_method(monkeypatch, method)
+def test_a_grouped_transfer_respects_the_cap_at_contact_and_the_accepted_prefix(method, kind, room):
     constraint = {
         'pipe': 'yard.fill.capacity',
         'inflow': 'yard.tank.inflow.capacity',
@@ -194,10 +182,7 @@ def test_a_grouped_transfer_respects_the_cap_at_contact_and_the_accepted_prefix(
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
 @pytest.mark.parametrize('mode', ['empty', 'restored'])
-def test_a_new_moving_pipe_capacity_cannot_retroactively_increase_its_earlier_ceiling(
-    method, mode, monkeypatch
-):
-    force_method(monkeypatch, method)
+def test_a_new_moving_pipe_capacity_cannot_retroactively_increase_its_earlier_ceiling(method, mode):
     tank, reasons, _, case, record = observe(method, 'pipe', mode, written=True)
     # The old 1 L/h applies through the cut. The area between the new cap and 1 L/h is
     # (1 - CUT)^2/2 = 5e-11 L; using the new definition back to zero would give 0.5 L.
@@ -209,8 +194,7 @@ def test_a_new_moving_pipe_capacity_cannot_retroactively_increase_its_earlier_ce
 
 
 @pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
-def test_a_real_second_inflow_shares_the_same_moving_endpoint_ceiling(method, monkeypatch):
-    force_method(monkeypatch, method)
+def test_a_real_second_inflow_shares_the_same_moving_endpoint_ceiling(method):
     source = f"""scenario "A second pipe joins a full endpoint"
     horizon 1 h
 yard:
@@ -244,7 +228,7 @@ yard.clock.start()
         solve_for:
             pipe.actual_rate
 """
-    case = compile_text(source, UNITS)
+    case = on_method(source, method)
     run = Run(Plan.of(case.program, case.configuration), (Breakpoint('yard.clock.step[0]'),))
     stop = run.run()
     assert isinstance(stop, Checkpoint), stop
@@ -274,10 +258,7 @@ yard.clock.start()
     ],
 )
 @pytest.mark.parametrize('rate', ['1.001', '2'], ids=['insufficient-room', 'enough-room'])
-def test_equal_constant_caps_have_one_physical_outcome_across_forms_and_methods(
-    method, kind, rate, monkeypatch
-):
-    force_method(monkeypatch, method)
+def test_equal_constant_caps_have_one_physical_outcome_across_forms_and_methods(method, kind, rate):
     cut = 0.99999995
     # The static declared row takes an expression directly. The other authored
     # capacities accept both a literal and an explicitly wrapped formula.
@@ -337,12 +318,11 @@ def test_the_reference_keeps_constant_capacity_room_independent_of_its_spelling_
 
 @pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('rate', ['1.02', '2'], ids=['limited', 'open'])
-def test_a_separate_horizon_preserves_the_last_reading_and_its_remaining_cap(rate, method, monkeypatch):
+def test_a_separate_horizon_preserves_the_last_reading_and_its_remaining_cap(rate, method):
     # The earlier authored stage brings the later clock into the same round.
     # The stock remains outside its guard band there, and the inclusive horizon
     # still has a separate physical reading. A 1.02 L/h ceiling can supply at
     # most 2.04e-9 L between those readings; placement would require 2.1e-9 L.
-    force_method(monkeypatch, method)
     cut = 0.999999998
     kind = 'equation' if method in ('declared', 'moving_declared') else 'pipe'
     for mode in ('direct', 'empty', 'restored'):

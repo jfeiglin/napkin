@@ -23,7 +23,7 @@ from tests.reference.from_program import run_of, value_at
 @pytest.mark.parametrize(
     'gap', [Fraction('0.0000000001'), Fraction('0.000000005')], ids=['within', 'outside']
 )
-def test_a_placement_respects_the_integrated_pipe_or_endpoint_capacity(setting, method, gap, monkeypatch):
+def test_a_placement_respects_the_integrated_pipe_or_endpoint_capacity(setting, method, gap):
     rising = setting != 'outflow'
     ends = (
         ('this.first -> this.tank', 'this.second -> this.tank')
@@ -56,7 +56,7 @@ yard:
         after 1 h
 yard.clock.start()
 """
-    model = use_method(text, method, monkeypatch, 'large')
+    model = use_method(text, method, 'large')
     oracle, error = run_of(model.program, model.configuration)
     run = Run(Plan.of(model.program, model.configuration), (Breakpoint('yard.clock.step[0]'),))
     stop = run.run()
@@ -91,7 +91,7 @@ yard.clock.start()
 @pytest.mark.parametrize(
     'target', [Fraction('1.0000000001'), Fraction('1.000000005')], ids=['within', 'outside']
 )
-def test_simultaneous_capped_targets_are_reported_only_within_their_own_band(method, target, monkeypatch):
+def test_simultaneous_capped_targets_are_reported_only_within_their_own_band(method, target):
     text = f"""scenario "Two independent hard caps and one cutoff"
     horizon 1 h
 yard:
@@ -115,7 +115,7 @@ yard:
         after 1 h
 yard.clock.start()
 """
-    model = use_method(text, method, monkeypatch, 'z_pipe')
+    model = use_method(text, method, 'z_pipe')
     oracle, error = run_of(model.program, model.configuration)
     run = Run(Plan.of(model.program, model.configuration))
     record = run.run()

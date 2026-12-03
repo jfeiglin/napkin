@@ -103,8 +103,12 @@ The function runs a program under a configuration to the horizon of its request,
 which it stopped, with its failure. A run that one of `breakpoints` stops gives a `Checkpoint`
 (`napkin/program/checkpoint.py`); [`Session`](#session) is the simple way to use breakpoints.
 
-The engine refuses a part that it does not run with `napkin.engine.timeline.Outside`, and a
-configuration that the program cannot take with `napkin.program.config.ConfigurationError`.
+A part that the engine does not run stops the run with a failure of the kind `outside`. If the plan
+refuses the part, the record holds no history and only the failure, at 0 h. The engine refuses a
+configuration that the program cannot take with `napkin.program.config.ConfigurationError`. The
+failure of a record gives its kind (`record.failure.detail('kind')`, one of
+`napkin.engine.failures.KINDS`) and its words (`detail('message')`): see "When a run stops" in
+[engine/README.md](engine/README.md#when-a-run-stops).
 
 A `Record` has its `manifest`, its `histories`, its `trace` and its `failure`. `record.entries(kind)`
 gives the entries of the trace, and `record.near_ties()` gives the decisions within the tolerance of
@@ -122,6 +126,52 @@ print([(entry.t, entry.kind, entry.part) for entry in record.entries('commit')])
 ```text
 120.0 None
 [(40.0, 'commit', 'operator.decide.step[0]')]
+```
+
+### The method of a run
+
+Between two moments, each connected set of a run runs on one of six methods
+([engine/methods.md](engine/methods.md)). The engine chooses the method of each set. A configuration
+can choose one method for the run (`Configuration.method`, from `napkin.program.config.METHODS`):
+
+| Method | The sets that it runs |
+| --- | --- |
+| `family`, `lines`, `component`, `sparse` | Each set that no declared solver owns |
+| `declared`, `moving_declared` | Each set of a declared solver |
+| None (the default) | No set: the engine chooses the method of each set |
+
+A set that the method does not run keeps the method that the engine chooses. If the method cannot
+hold a set that it runs, the run stops with a failure of the kind `method_cannot_hold` that names the
+set. The run stops at its start, or at the moment that makes the set. No other method runs that set.
+A name that is not a method raises `ConfigurationError`.
+
+The manifest of the record keeps the method (`record.manifest.method`). A checkpoint keeps it in its
+configuration, so a resumed run uses the same method.
+
+`napkin.engine.methods_for(program, configuration)` gives the methods that can hold each connected
+set at the start of a run: `{the name of the set: the methods}`. The name of a set is the name of its
+first flow, or of its solver.
+
+```python
+from dataclasses import replace
+
+import napkin
+from napkin.engine import methods_for
+
+model = napkin.load_scenario('examples/reservoir')
+print(methods_for(model.program, model.configuration))
+record = napkin.run(model.program, replace(model.configuration, method='sparse'))
+print(record.manifest.method, record.failure)
+record = napkin.run(model.program, replace(model.configuration, method='lines'))
+print(record.failure.t, record.failure.detail('kind'))
+print(record.failure.detail('message'))
+```
+
+```text
+{'reservoir.storm': ('component', 'sparse')}
+sparse None
+0.0 method_cannot_hold
+reservoir.storm: the method lines, which the configuration chooses, cannot hold this connected set (docs/engine/methods.md)
 ```
 
 ## read

@@ -95,7 +95,7 @@ from functools import cached_property
 import numpy as np
 
 from .. import departure
-from ..errors import SimulationError
+from ..failures import SimulationError
 from . import plan as plans
 from .pools import Csr
 from .selection import FEASIBLE, Rows, select
@@ -495,7 +495,9 @@ def _depths(net, active, onward, ring):
                     continue
                 if t in best:
                     cycle = [*on[on.index(t) :], t]
-                    raise SimulationError(ring.format(' -> '.join(net.stores[r] for r in cycle)))
+                    raise SimulationError(
+                        ring.format(' -> '.join(net.stores[r] for r in cycle)), kind='sharing_undefined'
+                    )
                 best[t] = 0
                 on.append(t)
                 stack.append((t, iter(onward(t))))
@@ -811,7 +813,8 @@ class Instant:
     def _no_request(self, side, s, f):
         raise SimulationError(
             f'{self._name(s)}.{SIDES[side]}: a request at an endpoint that the route {self.net.flows[f]} '
-            'meets; local sharing has no answer for the positive part of a signed rate in a claim'
+            'meets; local sharing has no answer for the positive part of a signed rate in a claim',
+            kind='sharing_undefined',
         )
 
     def values(self, after=False):
@@ -1293,5 +1296,7 @@ class Instant:
         except SimulationError as problem:
             raise SimulationError(
                 f'{problem}; the part: the stores {", ".join(self._name(s) for s in stores)} and the '
-                f'flows {", ".join(net.flows[f] for f in part)}'
+                f'flows {", ".join(net.flows[f] for f in part)}',
+                kind=problem.kind,
+                details=problem.details,
             ) from None

@@ -40,7 +40,8 @@ contact, near-tie, endpoint, leg and member ([terms](../language/README.md#terms
 The engine does these steps in each run (`napkin/engine/timeline/run.py`):
 
 1. It makes the plan (`Plan.of(program, configuration)`). A part that the engine does not run stops
-   the plan with `Outside` and its reason.
+   the plan with `Outside` and its reason, and the run stops at its start with a failure of the
+   kind `outside` (see "When a run stops").
 2. It evaluates the start values once: each input, draw, link, stored value and captured request or
    capacity, in the order of what each value reads. An input outside its admitted range stops the
    run. Each assertion over inputs is checked once.
@@ -510,16 +511,67 @@ A run that cannot continue stops with a named failure. Its record holds the hist
 the stop and the failure as the last trace entry. The engine never gives a different answer in place
 of one that it cannot calculate.
 
-| Failure | Cause |
+The failure entry gives the words of the failure (`detail('message')`) and its kind
+(`detail('kind')`): the name of the rule that stopped the run. A failure of a placement or of a
+frozen occurrence also gives what it found (`violations`, `attempts`, `placements`). In the engine,
+the failure is a `SimulationError` (`napkin/engine/failures.py`) with the same kind (`kind`) and
+with what it found (`details`). A test reads the kind, not the words. The message of a failure of
+the kind `solve_failed` gives the name of the failure of the solve
+([solver.md](solver.md#failure-names)).
+
+A part that the engine does not run is a failure too, of the kind `outside`, with the part and the
+reason. Where the plan refuses the part, the run stops at 0 h, and its record holds no history and
+only the failure (`run.refused`). Where the run first reads the part as it goes (a stage), the run
+stops there, with the record so far. A configuration that the program cannot take is not a failure
+of a run: `run()` refuses it (`ConfigurationError`).
+
+The kinds (`failures.KINDS`):
+
+| Kind | Cause |
 | --- | --- |
-| A limit | `max_occurrences`, `max_active` or `max_rounds`. The message names the limit and the event, and for `max_active` the oldest occurrence and the step where it waits. |
-| A budget of a solve | `fair-sharing budget exceeded` or `distance budget exceeded` ([solver.md](solver.md#failure-names)). |
-| `Numerical evaluation budget exceeded` | A Component or Sparse instance evaluated its rates more than `max_evaluations` times. |
-| The budget of pieces | The completed history needs more pieces than `request.pieces`. The failure gives the latest check boundary whose exclusive prefix fits. |
-| Chattering | The rates switch back and forth at a condition, or a segment takes 1,000 accepted steps in a row, each shorter than the crossing tolerance. |
-| Retirement | An occurrence finishes with material in its stock, above its conservation allowance. |
-| A write to a frozen occurrence | An assignment, a nonzero `move`, or a flow that carries more than the allowance into or out of a stock of a finished occurrence. |
-| A bound | A write or a method puts a stock past a bound by more than its tolerance, or a `move` does not fit. |
-| A solver failure | A declared solver cannot give the answer of its selection order ([solver.md](solver.md#failure-names)). |
-| An assertion | An assertion over state does not hold. |
-| A value | A value is not finite, an expression cannot be evaluated, or a rate is negative. |
+| `outside` | The engine does not run a part of the program, or the part has a type error that the check of the program does not find. The plan refuses it at the start, or when the run first reads it. |
+| `method_cannot_hold` | A method cannot hold a connected set: the configuration chooses it for the set, or the set meets a limit of the method as the run goes. |
+| `priority_flow` | A priority at an endpoint names a flow that is not a flow of that endpoint. |
+| `two_writers` | Two solvers name one value in their solve_for. |
+| `two_solvers` | Two solvers meet in one calculation: one solver must own the joint decision. |
+| `member_twice` | A literal of a collection names one member two times. |
+| `not_stored` | A read of a stored value (`elapsed`) names a path that is no stored value. |
+| `rate_relation` | A request or a capacity reads a rate or a result that depends on it: a relation between rates needs a declared solver. |
+| `moving_read` | A connected set reads a rate or a result of another set that moves, and the engine cannot integrate the two sets together. |
+| `reversed_range` | The lower end of a range is above its upper end. |
+| `assertion` | An assertion of the program does not hold. |
+| `reads_itself` | A value reads itself: a starting value, a formula or a comparison scale. |
+| `read_too_early` | A value is read before it has a value: a rate before its flows settle, or a result before its first solve. |
+| `outside_range` | A value is outside its range: at the start, after a write or after a move. |
+| `past_bound` | The flows move a store past one of its bounds by more than its tolerance. |
+| `not_finite` | A value, a state or the amount of a write is not a finite number. |
+| `bad_setting` | A request or a capacity is below zero or is not a number, or a request is not finite. |
+| `bad_amount` | A move takes an amount that is below zero or is not finite. |
+| `bad_duration` | A delay or the time of a reset is not a duration of zero or more. |
+| `type_error` | A statement meets a part of the wrong type as the run goes: an assignment to what is no value, or a start of what is no event. |
+| `evaluation` | An expression cannot be evaluated, for example because of a division by zero. |
+| `no_member` | A read of a collection finds no member: the collection is empty, or no member has a key at or below the key that the read gives. |
+| `no_moment` | A read asks for the mean or the standard deviation of a distribution that has none. |
+| `no_outcome` | No eligible outcome of a categorical draw has a weight. |
+| `switch_draw` | A switch draws from a distribution that is not categorical. |
+| `frozen` | A write, a move or a flow changes a store of a finished occurrence, which is frozen. |
+| `retirement` | An occurrence finishes while a store of its own holds more than its allowance. |
+| `occurrence_limit` | An event starts more occurrences than `max_occurrences` allows, or more active occurrences than `max_active` allows. |
+| `round_limit` | At one time, the run makes more rounds, or more segments of no length, than `max_rounds` allows. |
+| `evaluation_budget` | A method evaluates its rates more times than `max_evaluations` allows. |
+| `fit_limit` | The fit of a value over a step needs more cuts than the record allows. |
+| `record_budget` | The history needs more pieces than the budget of pieces: the record stops at the last check that fits. |
+| `chattering` | The rates switch back and forth at a condition or a bound and neither side holds, or the steps of the solver stay shorter than the crossing tolerance. |
+| `departure_unresolved` | The engine cannot find the side of the conditions that the rates take just after an instant. |
+| `integration_failed` | The integrator cannot make its next step, or makes no progress. |
+| `transfer_uncertified` | The engine cannot certify the amount that a curved rate moves over an interval. |
+| `contact_uncertified` | The engine cannot certify the first instant at which a comparison holds. |
+| `strict_threshold` | A strict threshold on a value that changes continuously has no first instant. |
+| `placement_refused` | The engine cannot put a store on the level that it reaches within the capacities, the fractions and the ranges of its flows. |
+| `sharing_failed` | Local sharing finds no rates: its rows have no answer, or its calculation does not settle. |
+| `sharing_scale` | A program of local sharing has a coefficient that HiGHS refuses, or a term that HiGHS drops. |
+| `sharing_undefined` | Local sharing has no answer that the spec defines: a ring of stores at a bound, or a request at an endpoint that a route meets. |
+| `solver_language` | The problem of a declared solver has a form that its constraint language does not have. |
+| `solve_refused` | The solve library refuses the problem of a declared solver as the run makes it. |
+| `solve_failed` | A declared solver cannot give the answer of its selection order. |
+| `internal` | A check of the engine on its own work fails: a defect of the engine, not of the program. |

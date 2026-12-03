@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from .. import departure
-from ..errors import SimulationError
+from ..failures import SimulationError
 
 
 def state_limits(system):
@@ -22,7 +22,7 @@ def check_bounds(system, state, *, at=None, targets=None, solution=None):
     bracket a face between adjacent representable times even beyond its level tolerance."""
     s = system
     if np.any(~np.isfinite(state)):
-        raise SimulationError('Nonfinite continuous state')
+        raise SimulationError('Nonfinite continuous state', kind='not_finite')
     low, high = state_limits(s)
     outside = (state < low) | (state > high)
     for i, target in (targets or {}).items():
@@ -34,12 +34,14 @@ def check_bounds(system, state, *, at=None, targets=None, solution=None):
             if before <= state[i] <= after and before <= target <= after:
                 outside[i] = False
                 continue
-        raise SimulationError(f'Material state-bound violation for {s.state_ids[i]}')
+        raise SimulationError(f'Material state-bound violation for {s.state_ids[i]}', kind='past_bound')
     if outside.any():
         violations = [s.state_ids[i] for i in np.flatnonzero(outside)]
         if at is not None:
-            raise SimulationError(f'Material state-bound violation for {", ".join(violations)}')
-        raise SimulationError(f'State bounds violated: {violations}')
+            raise SimulationError(
+                f'Material state-bound violation for {", ".join(violations)}', kind='past_bound'
+            )
+        raise SimulationError(f'State bounds violated: {violations}', kind='past_bound')
 
 
 def refresh_bounds(system, run, field):

@@ -45,9 +45,14 @@ Every stage and firing reads the rates and results of the last sharing at its ti
 A flow that leaves keeps its last shared rate until then. Setup precedes the first sharing.
 
 A run that fails stops there: its record holds the failure, as the last entry of its trace, and the
-histories to the time at which it stopped, without the stage that failed. A run that a breakpoint
-stops gives its checkpoint, whose record so far ends with a `pause` entry, and `resume` goes on in
-place (`checkpoints.py`). A record that stops early gives no value after its stop (`Record.after`).
+histories to the time at which it stopped, without the stage that failed. Each error that stops a
+run is such a failure, with its kind (`FAILURES`, `failures.kind_of`): also a part that the engine
+does not run (`Outside`), which the run meets when it first reads the part, and an integrator that
+cannot make its next step (`SolverFailure`). A plan that refuses a part gives a record with no
+history and only the failure, at 0 h (`refused`). A run whose record cannot make the histories to
+its failure gives a record with the failure alone (`alone`). A run that a breakpoint stops gives
+its checkpoint, whose record so far ends with a `pause` entry, and `resume` goes on in place
+(`checkpoints.py`). A record that stops early gives no value after its stop (`Record.after`).
 """
 
 from __future__ import annotations
@@ -65,10 +70,10 @@ from ...core.errors import ExpressionError
 from ...expressions import evaluate
 from ...program.checkpoint import CheckpointError
 from ...program.config import ConfigurationError
-from ...program.record import Unavailable
+from ...program.record import Entry, Manifest, Record, Unavailable
 from ..continuous.system import run_settings, step_cap
 from ..continuous.walk import walked
-from ..errors import SimulationError
+from ..failures import Outside, SimulationError, SolverFailure, kind_of
 from .chance import Chance
 from .checkpoints import Breaks, Stopped
 from .collections import dynamic_value, index_of, kept, looked_up, reduced
@@ -101,6 +106,8 @@ _MISSING = object()
 
 # Reads in these phases use the preceding sharing. The settling itself reads the committed inputs.
 UNSETTLED = ('stages', 'conditions')
+# The errors that stop a run: each is the failure of the run, with its kind (`failures.kind_of`).
+FAILURES = (SimulationError, ExpressionError, ArithmeticError, Outside, SolverFailure)
 
 
 def _literal(node, units):
@@ -209,10 +216,13 @@ class Run:
         if value.kind == RATE or name in plan.shared:
             raise SimulationError(
                 f'{name} is read before its flows first settle: a starting value reads it, and the '
-                'rates settle after the setup; read it through a formula, or capture it in a stage'
+                'rates settle after the setup; read it through a formula, or capture it in a stage',
+                kind='read_too_early',
             )
         if value.kind == RESULT:
-            raise SimulationError(f'{name} is read before its first solve: a starting value reads it')
+            raise SimulationError(
+                f'{name} is read before its first solve: a starting value reads it', kind='read_too_early'
+            )
         if value.kind in (REDUCE, LOOKUP):
             derived = plan.reductions.get(name) or plan.keyed[name]
             tests = {read for test in derived.tests if test is not None for read in nodes.names(test)} - {'t'}
@@ -306,7 +316,7 @@ class Run:
                 if read in env:
                     continue
                 if read in waiting:
-                    raise SimulationError(f'{read}: a starting value that reads itself')
+                    raise SimulationError(f'{read}: a starting value that reads itself', kind='reads_itself')
                 yield self._starting(read, waiting)
         waiting.discard(name)
         return env[name]
@@ -402,7 +412,9 @@ class Run:
         def scale_of(name, node):
             if name not in self.scales:
                 if name in resolving:
-                    raise SimulationError(f'{name}: a comparison scale that reads itself')
+                    raise SimulationError(
+                        f'{name}: a comparison scale that reads itself', kind='reads_itself'
+                    )
                 resolving.add(name)
                 try:
                     self.scales[name] = abs(number(node))
@@ -453,11 +465,12 @@ class Run:
         the run at its start."""
         plan = self.plan
         if plan.failures:
-            raise SimulationError(plan.failures[0])
+            raise plan.failures[0]
         for origin, member, node in plan.asserts:
             if not lazily(node, self.value_of, plan.units, 0.0):
                 raise SimulationError(
-                    f'{origin}: the assertion does not hold{f" for {member}" if member else ""}'
+                    f'{origin}: the assertion does not hold{f" for {member}" if member else ""}',
+                    kind='assertion',
                 )
 
     def own_scale(self, name):
@@ -497,7 +510,7 @@ class Run:
         if low > high:
             point = collapsed_interval(self.plan.units.comparisons.factor, self.own_scale(name), low, high)
             if point is None:
-                raise SimulationError(f'{name}: the range [{low}, {high}] is reversed')
+                raise SimulationError(f'{name}: the range [{low}, {high}] is reversed', kind='reversed_range')
             low, band = point
             high = low
             if abs(value - low) <= band:
@@ -596,7 +609,9 @@ class Run:
                     if kind == RESULT or name.rsplit('.', 1)[0] in plan.solved_flows
                     else 'the flows first settle'
                 )
-                raise SimulationError(f'{name} is read before {first}: the setup reads it')
+                raise SimulationError(
+                    f'{name} is read before {first}: the setup reads it', kind='read_too_early'
+                )
             if name in self.published:
                 return self.ways.shared_value(name)
             if kind != RESULT:
@@ -619,7 +634,7 @@ class Run:
             return self.ways.rate(name, t)
         if kind == RESULT:
             if name not in self.ways.result_of:
-                raise SimulationError(f'{name} is read before its first solve')
+                raise SimulationError(f'{name} is read before its first solve', kind='read_too_early')
             return self.ways.result(name, t)
         if kind == CHANGED:
             return self.changed_at(name, tx)
@@ -702,7 +717,9 @@ class Run:
                     if each in known:
                         continue
                     if each in waiting:
-                        raise SimulationError(f'{each}: a value that reads itself at t = {t:g} h') from None
+                        raise SimulationError(
+                            f'{each}: a value that reads itself at t = {t:g} h', kind='reads_itself'
+                        ) from None
                     try:
                         known[each] = yield self._derived(each, t, tx, known, waiting, region, observations)
                     except Exception as problem:  # raised where the evaluation reads it, as a call raises
@@ -963,7 +980,7 @@ class Run:
             <= self.bounds[name][1] + self.amount_tolerance(name, values[name])
         ]
         if outside:
-            raise SimulationError(f'State bounds violated: {outside}')
+            raise SimulationError(f'State bounds violated: {outside}', kind='outside_range')
         for name in self.sizes:
             self.recorder.tolerance[name] = self.amount_tolerance(name)
         for flow in plan.flows.values():
@@ -1057,13 +1074,12 @@ class Run:
             self.chance.kept = {(site, owner) for site, owner, _ in self.chance.made}
             self.checkpoint = self.breaks.checkpoint(stopped.stop)
             return self.checkpoint
-        except (SimulationError, ExpressionError, ArithmeticError) as problem:
+        except FAILURES as problem:
             if self.arriving and self.moment.phase == 'stages':
                 self.finish_arrival()
+            found = getattr(problem, 'details', {})
             details = {
-                field: getattr(problem, field)
-                for field in ('violations', 'attempts', 'placements')
-                if hasattr(problem, field)
+                field: found[field] for field in ('violations', 'attempts', 'placements') if field in found
             }
             if 'attempts' in details or 'placements' in details:
                 # An inadmissible placement rejects the entire batch. Publish
@@ -1071,8 +1087,14 @@ class Run:
                 self.bound_at.clear()
                 self.accepted = self.now
                 self.ways.cut(self.now)
-            self.ways.record_accepted(self.now)
-            return self.recorder.record(self.now, self.recorder.failure(self.now, str(problem), **details))
+            failure = self.recorder.failure(self.now, str(problem), kind=kind_of(problem), **details)
+            try:
+                self.ways.record_accepted(self.now)
+                return self.recorder.record(self.now, failure)
+            except FAILURES:
+                # The record cannot make the histories to the failure: it orders its values and finds
+                # the failure again (a formula that reads itself through a key, `Plan.ordered`).
+                return alone(self.plan.configuration, failure)
         return self.recorder.record(self.plan.horizon)
 
     def loop(self):
@@ -1287,6 +1309,24 @@ class Run:
         found = [self.occurrences.next_due(), self.triggers.next_timer(), contact]
         found += [at for at in self.key_times() if at > before]
         return any(at is not None and self.clock.due(at, t) for at in found)
+
+
+def refused(configuration, refusal):
+    """The record of a run whose plan refuses a part of the program (`Outside`): it holds no history,
+    and its trace holds only the failure, at 0 h, of the kind `outside`."""
+    return alone(
+        configuration, Entry(0.0, 0, 'failure', '', '', (('message', str(refusal)), ('kind', 'outside')))
+    )
+
+
+def alone(configuration, failure):
+    """The record of a run under a configuration that holds no history: its trace holds only the
+    entry of its failure."""
+    request = configuration.request
+    manifest = Manifest(
+        request.horizon, request.everything, request.keys, check_times=(0.0,), method=configuration.method
+    )
+    return Record(manifest, (), (failure,), failure)
 
 
 class _Failed:

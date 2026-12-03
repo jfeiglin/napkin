@@ -73,7 +73,7 @@ from ..continuous.transfers import (
     checked_amount,
     radau_amount,
 )
-from ..errors import SimulationError
+from ..failures import SimulationError
 from .collections import combined, dynamic_value, looked_up, selected
 from .contacts import put_bounds
 from .lines import asked_of
@@ -481,7 +481,9 @@ class _Evaluation:
                     )
                     found = float(combined(reduction.op, values, reduction.spelled))
                 elif kind == _CYCLE:
-                    raise SimulationError(f'{name}: a value that reads itself at t = {t:g} h')
+                    raise SimulationError(
+                        f'{name}: a value that reads itself at t = {t:g} h', kind='reads_itself'
+                    )
                 else:
                     found = vector.other(name, what, self)
             except Exception as problem:  # raised where a read of it takes it, as a call raises
@@ -888,7 +890,9 @@ class Sparse(MovingTransfers, Way):
             or (end_capacity < 0).any()
             or not (np.isfinite(end_request) & (end_request >= 0)).all()
         ):
-            raise SimulationError(f'{self.stores[0]}: a capacity or a request below zero at {t:g} h')
+            raise SimulationError(
+                f'{self.stores[0]}: a capacity or a request below zero at {t:g} h', kind='bad_setting'
+            )
         return Asked(request, capacity, end_request, end_capacity)
 
     sample_on_read = True
@@ -924,7 +928,7 @@ class Sparse(MovingTransfers, Way):
         if self.evaluations is not None:
             self.evaluations += 1
             if self.evaluations > self.plan.numerics.max_evaluations:
-                raise SimulationError('Numerical evaluation budget exceeded')
+                raise SimulationError('Numerical evaluation budget exceeded', kind='evaluation_budget')
         elif self.unpaid is not None:
             self.unpaid += 1
         t, trial = self._held(t, y)
@@ -1023,7 +1027,7 @@ class Sparse(MovingTransfers, Way):
         _, trial = self._held(self.t, self.y)
 
         def reversal(name):
-            raise SimulationError(self._failed(self.t, integrate.reversal_reason(name)))
+            raise SimulationError(self._failed(self.t, integrate.reversal_reason(name)), kind='chattering')
 
         self.sides, self.clock, self.signs, self.held_comparisons = integrate.far_sides(
             self.surfaces,
@@ -1152,7 +1156,7 @@ class Sparse(MovingTransfers, Way):
             limit = self.plan.numerics.max_evaluations
             if self.evaluations + cost > limit:
                 self.evaluations = limit + 1
-                raise SimulationError('Numerical evaluation budget exceeded')
+                raise SimulationError('Numerical evaluation budget exceeded', kind='evaluation_budget')
             self.evaluations += cost
 
     def _undecide(self):
@@ -1477,7 +1481,8 @@ class Sparse(MovingTransfers, Way):
                     end,
                     f'the steps of the solver stayed shorter than {self.plan.numerics.crossing:g} h for '
                     f'{integrate.STALLED_STEPS} steps in a row, from t = {self.brief_from:g} h',
-                )
+                ),
+                kind='chattering',
             )
 
     def _failed(self, t, why):
@@ -1686,9 +1691,13 @@ class Sparse(MovingTransfers, Way):
         try:
             message = rate_guard.step(solver, self.guard_for(self.region.signs))
         except (ExpressionError, ArithmeticError, ValueError) as problem:
-            raise SimulationError(f'Rate evaluation failed at {solver.t:g} h: {problem}') from None
+            raise SimulationError(
+                f'Rate evaluation failed at {solver.t:g} h: {problem}', kind='evaluation'
+            ) from None
         if solver.status == 'failed':
-            raise SimulationError(self._failed(solver.t, f'the solver failed ({message})'))
+            raise SimulationError(
+                self._failed(solver.t, f'the solver failed ({message})'), kind='integration_failed'
+            )
         start, end = solver.t_old, solver.t
         self._count(start, end)
         solution = solver.dense_output()
@@ -1712,7 +1721,9 @@ class Sparse(MovingTransfers, Way):
             end = min(at for at, _, _ in events)
             y = solution(end)
         if ended and end <= self.first:
-            raise SimulationError(self._failed(end, 'Integration made no progress'))
+            raise SimulationError(
+                self._failed(end, 'Integration made no progress'), kind='integration_failed'
+            )
         self.pending = (start, end, solution, np.array(y, dtype=float), ended)
         self._history_span()
         return end

@@ -17,7 +17,7 @@ from tests.reference.from_program import run_of, value_at
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
 @pytest.mark.parametrize('cut', [False, True], ids=['direct', 'empty-event'])
 @pytest.mark.parametrize('leaves', [False, True], ids=['held', 'released'])
-def test_branch_obeys_the_release_decision_while_the_stock_books_both_legs(method, cut, leaves, monkeypatch):
+def test_branch_obeys_the_release_decision_while_the_stock_books_both_legs(method, cut, leaves):
     inlet, outlet = ('0.501', '0.499') if leaves else ('0.5000000000005', '0.4999999999995')
     text = f"""scenario "A counter follows a stock"
     horizon 1 h
@@ -39,7 +39,7 @@ yard:
         after 0.25 h
 yard.inspect.start()
 """
-    model = use_method(text, method, monkeypatch, 'feed')
+    model = use_method(text, method, 'feed')
     machine = Run(Plan.of(model.program, model.configuration))
     record = machine.run()
     assert record.failure is None and record.end == 1
@@ -85,7 +85,7 @@ yard.inspect.start()
 
 @pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 @pytest.mark.parametrize('leaves', [False, True], ids=['held', 'released'])
-def test_a_held_member_key_keeps_its_rank_at_an_empty_event(method, leaves, monkeypatch):
+def test_a_held_member_key_keeps_its_rank_at_an_empty_event(method, leaves):
     inlet, outlet = ('0.501', '0.499') if leaves else ('0.5000000000005', '0.4999999999995')
     text = f"""scenario "Two eligible counter keys"
     horizon 1 h
@@ -113,7 +113,7 @@ yard:
         after 0.25 h
 yard.inspect.start()
 """
-    model = use_method(text, method, monkeypatch, 'meter')
+    model = use_method(text, method, 'meter')
     machine = Run(Plan.of(model.program, model.configuration))
     record = machine.run()
     assert record.failure is None and record.end == 1
@@ -132,7 +132,7 @@ yard.inspect.start()
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
 @pytest.mark.parametrize('cut', [False, True], ids=['direct', 'restored'])
-def test_a_retained_net_eventually_exits_the_comparison_band(method, cut, monkeypatch):
+def test_a_retained_net_eventually_exits_the_comparison_band(method, cut):
     # The two physical leg amounts differ by 1e-12 L/h on a 1 L comparison
     # scale. At 1,000 h the retained stock reaches the 1e-9 L band edge.
     text = """scenario "A counter following an accumulating balance"
@@ -168,17 +168,10 @@ yard:
 yard.inspect.start()
 """
     if method == 'moving_declared':
-        connect = Plan.connect
-
-        def force(plan, *args, **kwargs):
-            return [
-                replace(g, moves=True) if g.way == 'declared' else g for g in connect(plan, *args, **kwargs)
-            ]
-
-        monkeypatch.setattr(Plan, 'connect', force)
         model = compile_text(text, UNITS)
+        model = replace(model, configuration=replace(model.configuration, method=method))
     else:
-        model = use_method(text, method, monkeypatch, 'feed')
+        model = use_method(text, method, 'feed')
     oracle, error = run_of(model.program, model.configuration)
     assert error is None
     times = (999, 1000, 1001, 2000)

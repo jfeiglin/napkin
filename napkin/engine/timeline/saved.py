@@ -58,7 +58,7 @@ from ...core import expr as nodes
 from ...core.errors import ExpressionError
 from ...program.refs import Expr, Path
 from ..continuous.transfers import ClockLeg
-from ..errors import SimulationError
+from ..failures import SimulationError
 from ..solve.kept import Kept
 from ..solve.solver import Budget, Solver
 from .component import ComponentWay
@@ -75,7 +75,6 @@ _ERRORS = {
     kind.__name__: kind
     for kind in (
         ExpressionError,
-        SimulationError,
         ArithmeticError,
         ZeroDivisionError,
         ValueError,
@@ -166,16 +165,25 @@ def _pairs(mapping):
 
 
 def _captured(found):
-    """A value that a delay captured, or the error that reading it raised, as data."""
+    """A value that a delay captured, or the error that reading it raised, as data (a failure with its
+    kind)."""
+    if isinstance(found, SimulationError):
+        return ('error', type(found).__name__, str(found), found.kind)
     if isinstance(found, Exception):
         return ('error', type(found).__name__, str(found))
     return ('value', found)
 
 
 def _uncaptured(data):
-    if data[0] == 'error':
-        return _ERRORS.get(data[1], SimulationError)(data[2])
-    return data[1]
+    """What `_captured` saved. An error of a type that `_ERRORS` does not name is a failure: of its
+    kind, or `evaluation`."""
+    if data[0] != 'error':
+        return data[1]
+    if data[1] in _ERRORS:
+        return _ERRORS[data[1]](data[2])
+    if len(data) > 3:
+        return SimulationError(data[2], kind=data[3])
+    return SimulationError(data[2], kind='evaluation')
 
 
 # ---- save ---------------------------------------------------------------------------------------------

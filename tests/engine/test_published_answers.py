@@ -29,7 +29,7 @@ import numpy as np
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.errors import SimulationError
+from napkin.engine.failures import SimulationError
 from napkin.engine.timeline import Plan, Run, declared, selection
 from napkin.engine.timeline import network as local_network
 from napkin.program.build import (

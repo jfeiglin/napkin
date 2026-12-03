@@ -113,10 +113,12 @@ def value_bytes(value):
 
 
 def configuration_bytes(configuration):
-    """The canonical bytes of a configuration, without its request."""
+    """The canonical bytes of a configuration, without its request, and without its method when it
+    chooses none: the engine's own choice of methods is part of the engine, which a stored run keys
+    separately (`store.key`), so the hash of a model does not depend on the field."""
     out, memo = [b'Configuration{'], {}
     for item in fields(configuration):
-        if item.name != 'request':
+        if item.name != 'request' and not (item.name == 'method' and configuration.method is None):
             _encode(item.name, out, memo)
             _encode(getattr(configuration, item.name), out, memo)
     out.append(b'}')

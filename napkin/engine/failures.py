@@ -1,0 +1,157 @@
+"""The failures of a run, and the other exceptions of the engine (docs/engine/README.md, "When a run
+stops").
+
+A run that cannot go on stops with a `SimulationError`. Its message tells in words what stopped the
+run. Its `kind` names the rule that stopped it: one of `KINDS`, one kind for each rule, whichever part
+of the engine finds it. Its `details` hold what the failure found, as data. The failure entry of the
+record keeps the message and the kind. A test reads the kind, not the words.
+
+`Outside` refuses a part of a program that the engine does not run. `SolverFailure` is an integrator
+that cannot make its next step. A run that meets one of them stops with a failure of its kind
+(`kind_of`), as it stops with a `SimulationError`: no exception of the engine leaves a run.
+"""
+
+from __future__ import annotations
+
+from functools import partial
+
+# {kind: what stops the run}: the rules that can stop a run. A table in docs/engine/README.md gives
+# each with the same words.
+KINDS = {
+    # The setup that the plan finds: the run stops at its start, or when an occurrence starts.
+    'outside': (
+        'The engine does not run a part of the program, or the part has a type error that the check '
+        'of the program does not find. The plan refuses it at the start, or when the run first reads it.'
+    ),
+    'method_cannot_hold': (
+        'A method cannot hold a connected set: the configuration chooses it for the set, or the set '
+        'meets a limit of the method as the run goes.'
+    ),
+    'priority_flow': 'A priority at an endpoint names a flow that is not a flow of that endpoint.',
+    'two_writers': 'Two solvers name one value in their solve_for.',
+    'two_solvers': 'Two solvers meet in one calculation: one solver must own the joint decision.',
+    'member_twice': 'A literal of a collection names one member two times.',
+    'not_stored': 'A read of a stored value (`elapsed`) names a path that is no stored value.',
+    'rate_relation': (
+        'A request or a capacity reads a rate or a result that depends on it: a relation between '
+        'rates needs a declared solver.'
+    ),
+    'moving_read': (
+        'A connected set reads a rate or a result of another set that moves, and the engine cannot '
+        'integrate the two sets together.'
+    ),
+    'reversed_range': 'The lower end of a range is above its upper end.',
+    'assertion': 'An assertion of the program does not hold.',
+    # Values.
+    'reads_itself': 'A value reads itself: a starting value, a formula or a comparison scale.',
+    'read_too_early': (
+        'A value is read before it has a value: a rate before its flows settle, or a result before '
+        'its first solve.'
+    ),
+    'outside_range': 'A value is outside its range: at the start, after a write or after a move.',
+    'past_bound': 'The flows move a store past one of its bounds by more than its tolerance.',
+    'not_finite': 'A value, a state or the amount of a write is not a finite number.',
+    'bad_setting': 'A request or a capacity is below zero or is not a number, or a request is not finite.',
+    'bad_amount': 'A move takes an amount that is below zero or is not finite.',
+    'bad_duration': 'A delay or the time of a reset is not a duration of zero or more.',
+    'type_error': (
+        'A statement meets a part of the wrong type as the run goes: an assignment to what is no '
+        'value, or a start of what is no event.'
+    ),
+    'evaluation': 'An expression cannot be evaluated, for example because of a division by zero.',
+    'no_member': (
+        'A read of a collection finds no member: the collection is empty, or no member has a key at '
+        'or below the key that the read gives.'
+    ),
+    'no_moment': 'A read asks for the mean or the standard deviation of a distribution that has none.',
+    'no_outcome': 'No eligible outcome of a categorical draw has a weight.',
+    'switch_draw': 'A switch draws from a distribution that is not categorical.',
+    # Occurrences and limits.
+    'frozen': 'A write, a move or a flow changes a store of a finished occurrence, which is frozen.',
+    'retirement': 'An occurrence finishes while a store of its own holds more than its allowance.',
+    'occurrence_limit': (
+        'An event starts more occurrences than `max_occurrences` allows, or more active occurrences '
+        'than `max_active` allows.'
+    ),
+    'round_limit': (
+        'At one time, the run makes more rounds, or more segments of no length, than `max_rounds` allows.'
+    ),
+    'evaluation_budget': 'A method evaluates its rates more times than `max_evaluations` allows.',
+    'fit_limit': 'The fit of a value over a step needs more cuts than the record allows.',
+    'record_budget': (
+        'The history needs more pieces than the budget of pieces: the record stops at the last check '
+        'that fits.'
+    ),
+    # Between moments.
+    'chattering': (
+        'The rates switch back and forth at a condition or a bound and neither side holds, or the '
+        'steps of the solver stay shorter than the crossing tolerance.'
+    ),
+    'departure_unresolved': (
+        'The engine cannot find the side of the conditions that the rates take just after an instant.'
+    ),
+    'integration_failed': 'The integrator cannot make its next step, or makes no progress.',
+    'transfer_uncertified': 'The engine cannot certify the amount that a curved rate moves over an interval.',
+    'contact_uncertified': 'The engine cannot certify the first instant at which a comparison holds.',
+    'strict_threshold': 'A strict threshold on a value that changes continuously has no first instant.',
+    'placement_refused': (
+        'The engine cannot put a store on the level that it reaches within the capacities, the '
+        'fractions and the ranges of its flows.'
+    ),
+    # Local sharing and declared solvers.
+    'sharing_failed': 'Local sharing finds no rates: its rows have no answer, or its calculation does not settle.',
+    'sharing_scale': 'A program of local sharing has a coefficient that HiGHS refuses, or a term that HiGHS drops.',
+    'sharing_undefined': (
+        'Local sharing has no answer that the spec defines: a ring of stores at a bound, or a request '
+        'at an endpoint that a route meets.'
+    ),
+    'solver_language': 'The problem of a declared solver has a form that its constraint language does not have.',
+    'solve_refused': 'The solve library refuses the problem of a declared solver as the run makes it.',
+    'solve_failed': 'A declared solver cannot give the answer of its selection order.',
+    # The engine.
+    'internal': 'A check of the engine on its own work fails: a defect of the engine, not of the program.',
+}
+
+
+class SimulationError(RuntimeError):
+    """A failure that stops a run: its message (`str`), its rule (`kind`, one of `KINDS`), what it
+    found (`details`, a dict) and the diagnostics of the run for a report (`diagnostics`)."""
+
+    def __init__(self, message, diagnostics=None, *, kind, details=None):
+        if kind not in KINDS:
+            raise ValueError(f'no failure has the kind {kind!r}')
+        super().__init__(message)
+        self.kind = kind
+        self.details = dict(details or {})
+        items = [{'message': message, **item} for item in diagnostics or []]
+        if not any(item.get('severity') == 'error' for item in items):
+            items.append({'severity': 'error', 'message': message})
+        self.diagnostics = items
+
+    def __reduce__(self):
+        """A failure goes through pickle with its kind and the rest of its state (a run in a process
+        of a pool, `study._pool`)."""
+        return partial(SimulationError, kind=self.kind), (str(self),), self.__dict__
+
+
+class Outside(Exception):
+    """A part of a program that this engine does not run: the message names the part and the
+    reason, a rule of the spec or a type error that the program's check lets through."""
+
+
+class SolverFailure(RuntimeError):
+    """A solver could not make its next step within its tolerances."""
+
+
+def kind_of(problem):
+    """The kind of an error that stops a run: the kind of a `SimulationError`, `outside` for a part
+    that the engine does not run (`Outside`), `integration_failed` for an integrator that cannot make
+    its next step (`SolverFailure`), and `evaluation` for an expression that cannot be evaluated
+    (`ExpressionError`, `ArithmeticError`)."""
+    if isinstance(problem, SimulationError):
+        return problem.kind
+    if isinstance(problem, Outside):
+        return 'outside'
+    if isinstance(problem, SolverFailure):
+        return 'integration_failed'
+    return 'evaluation'

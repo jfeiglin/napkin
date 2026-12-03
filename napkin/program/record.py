@@ -253,7 +253,9 @@ class Entry:
 
 @dataclass(frozen=True)
 class Manifest:
-    """What a record holds: the horizon, and every value (`everything`) or only those of `keys`."""
+    """What a record holds: the horizon, and every value (`everything`) or only those of `keys`; and
+    the method that the configuration of the run chose (`config.Configuration.method`), None where
+    the engine chose the method of each set."""
 
     horizon: Number
     everything: bool = True
@@ -265,6 +267,7 @@ class Manifest:
     unchecked_time_rates: tuple[tuple[str, Number], ...] = ()
     # Distinct quota check times, in increasing order. Older records have no check clock.
     check_times: tuple[float, ...] | None = None
+    method: str | None = None
 
     def names(self, key):
         """Whether a record with this manifest holds the value of a key: every value, or a key of its
@@ -431,7 +434,7 @@ class Record:
             'failure',
             '',
             '',
-            (('message', message), ('budget', pieces)),
+            (('message', message), ('kind', 'record_budget'), ('budget', pieces)),
         )
         covered = tuple(row for row in self.manifest.unchecked_time_rates if row[1] < end)
         started = {entry.owner for entry in trace if entry.kind == 'start'}

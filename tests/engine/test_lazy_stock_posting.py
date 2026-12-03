@@ -82,7 +82,6 @@ yard:
 yard.change.start()
 """,
         method,
-        monkeypatch,
         'main',
     )
     machine = Run(Plan.of(model.program, model.configuration), (Breakpoint('yard.change.step[0]'),))

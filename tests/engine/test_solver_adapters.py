@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from napkin.engine import solvers
-from napkin.engine.solvers import SolverFailure
+from napkin.engine.failures import SolverFailure
 
 RTOL, ATOL = 1e-8, 1e-10
 # How far a solution may be from the closed form, in units of the error that the tolerances ask for at

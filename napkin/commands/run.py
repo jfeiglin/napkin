@@ -161,21 +161,22 @@ def main(args):
 
 def recorded(program, configuration, entry):
     """The record of a run of a program, through the run store (`napkin.store.run`, `common.stored`):
-    the stored record when one covers the run, else a new run. A part that the engine does not run,
-    and a configuration that the program cannot take, are a Failed."""
+    the stored record when one covers the run, else a new run. A part that the engine does not run
+    (a failure of the kind `outside`), and a configuration that the program cannot take, are a
+    Failed."""
     from .. import store
-    from ..engine.timeline import Outside
     from ..program.config import ConfigurationError
 
     common.stored()
     try:
-        return store.run(program, configuration)
-    except Outside as error:
-        raise common.Failed(
-            [common.problem('engine', f'the engine does not run this: {error}', entry)]
-        ) from None
+        record = store.run(program, configuration)
     except ConfigurationError as error:
         raise common.Failed([common.problem('configuration', error, entry)]) from None
+    failure = record.failure
+    if failure is not None and failure.detail('kind') == 'outside':
+        message = f'the engine does not run this: {failure.detail("message")}'
+        raise common.Failed([common.problem('engine', message, entry)])
+    return record
 
 
 def held(record, program=None, ledgers=True):
