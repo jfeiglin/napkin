@@ -27,10 +27,10 @@ The definition
    At rate zero, a route holds in both directions: the conditions hold with the route as a
    connection in each direction, each with its own states of the points. The weight w of a
    connection is its request (of a route, the part of its request in that direction, else zero).
-   At a stock on a bound, a flow counts by its net connection there: a
-   flow with legs that fills and drains the stock is a net inflow or a net outflow (rate and weight
-   the difference of those of its legs), or no member where its legs balance. The points of the
-   endpoints (L1, R1) count each connection.
+   At a stock on a bound, a flow counts by its net connection there: a flow with legs that fills
+   and drains the stock is a net inflow or a net outflow (rate and weight the difference of those
+   of its legs), or no member where its legs balance. The points of the endpoints (L1, R1) count
+   each connection.
 3. Points. A point has members (connections) and a rule:
    - capacity (L1): an endpoint with a capacity K. Its connections share S = K.
    - empty (L2): a stock on its lower bound. Its outflows share S = the sum of its inflow rates.
@@ -115,7 +115,9 @@ Some problems have several fixed points (`Solution.fixed`), or a continuum (`Sol
   both (`test_sharing_oracle.py`);
 - a ring of stocks on their lower bounds: each passes what the other gives, at any common rate;
 - a ring of pulls whose flows ask for nothing and have no capacity: any circulation;
-- a route that a pull or a push asks to move in each direction: one fixed point for each.
+- a route that a raising point asks to move in one direction, where its request or another raising
+  point holds it in the other: one fixed point for each direction (the engine stops with
+  `sharing_undefined` where a route meets an endpoint with a request).
 Where a pull goes round a ring of junctions, rule E can make a circulation that rule T does not:
 `feed -> j1`, `a: j1 -> j2`, `b: j2 -> j1`, `drain: j2 -> SINK` (request 1) gives b = 1 and a = 2,
 because j1 splits its pull equally between feed and b (rule T gives b = 0).
