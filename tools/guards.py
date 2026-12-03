@@ -481,6 +481,7 @@ GUARDS = {
     ],
     'napkin/engine/timeline/declared.py': [
         *SOLVERS,
+        'tests/engine/test_declared_builder.py',
         'tests/engine/solve/test_ranks.py',
         'tests/engine/test_moving_solver_bounds.py',
         'tests/engine/test_frozen_numerical_prefix.py',

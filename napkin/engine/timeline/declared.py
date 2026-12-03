@@ -155,9 +155,16 @@ class DeclaredWay(Way):
 
     def _formed(self, t, lower, upper):
         """(the problem at time t with the stores flagged on their bounds, its arrays, its digest)."""
+        problem = self._problem(t, lower, upper)
+        arrays = problem.arrays()
+        return problem, arrays, _signature(arrays)  # a digest: a checkpoint holds it as data (`saved.py`)
+
+    def _problem(self, t, lower, upper):
+        """The problem at time t with the stores flagged on their bounds (`Former.problem`). A value
+        that cannot be evaluated, and a problem that the builder refuses, stop the run with a kind."""
         declared = self.declared
         try:
-            problem = self.former.problem(t, lower, upper)
+            return self.former.problem(t, lower, upper)
         except ExpressionError as problem:
             raise SimulationError(
                 f'{problem} [the solver {declared.id}, t = {t:g} h]', kind='evaluation'
@@ -166,8 +173,6 @@ class DeclaredWay(Way):
             raise SimulationError(
                 f'the solver {declared.id} at t = {t:g} h: {problem}', kind='solve_refused'
             ) from None
-        arrays = problem.arrays()
-        return problem, arrays, _signature(arrays)  # a digest: a checkpoint holds it as data (`saved.py`)
 
     def _solved(self, t, problem, arrays):
         """The polished answer of a problem by the selection order, on the solver that the run keeps."""
@@ -357,7 +362,7 @@ class DeclaredWay(Way):
         """Hard relation identities shared by proposed changes on this physical leg."""
         former = self.former
         if not hasattr(former, 'cols'):
-            former.problem(self.run.now, *self.faces.flags(self.y))
+            self._problem(self.run.now, *self.faces.flags(self.y))
         rows = getattr(former, 'hard_incidence', None)
         if rows is None:
             rows = former.hard_incidence = {}
@@ -384,7 +389,7 @@ class DeclaredWay(Way):
             return None
         former, net = self.former, self.net
         if not hasattr(former, 'cols'):
-            former.problem(t, *self.faces.flags(self.y))
+            self._problem(t, *self.faces.flags(self.y))
         columns = {}
         for name, delta in changes.items():
             c = self.leg_rows[name]
