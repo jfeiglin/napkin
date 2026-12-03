@@ -83,6 +83,28 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - A declared solver whose set has more than 20 moving stocks no longer stops for its size. Each
   evaluation counts against `Numerics.max_evaluations`, and a run that passes it stops with the
   failure kind `evaluation_budget` (audit 3.8) (R1).
+- Removed: the estimators of a study other than `mean_interval` and `quantile_interval`, and the
+  distribution families `beta` and `bernoulli` ([change 42](docs/design/decisions.md#change-42)) (F1).
+- Removed: the hints for text in language 0.0.1
+  ([change 43](docs/design/decisions.md#change-43)). Text in an old form gets the general error, and
+  `none` and `is` are no longer reserved words (F1).
+- Changed: the unit registry reads a unit that the model does not declare with `*` and `/` from the
+  left ([D12](docs/design/decisions.md#d12)). The notation with `-` and `^n` is removed (F1).
+- Changed: `report` and `monte_carlo` take the side table as `table=` only. The keyword `model=` is
+  removed (F1).
+- Removed: the progress and cancel hooks of a study and `Cancelled`; `Checkpoint.edit(key=)`; the
+  functions `proofs.never_falls` and `proofs.reads` (use the methods of `Proofs`);
+  `report.schema.json`; the adapters of the solvers and `SolverFailure`; the helper methods of
+  `Problem` (F1).
+- Removed: the code that read older checkpoints and records. A checkpoint no longer has the field
+  `zero_faces` (F1).
+- Removed: the 91 result files of the earlier catalogue, `tools/compare.py` and the historical formats
+  of the publisher. `python -m tools.verify` is the one comparison of two builds. The five catalogue
+  tests that compared with the retired engine now check the calculations of their own packages (F1).
+- `tests/reference/sharing.py` gives every fixed point of a problem of local sharing under rule E
+  ([change 36](docs/design/decisions.md#change-36)). [The census](docs/audit/rule-e-census.md) solved
+  each sharing problem of the 258 cases of `tools/verify.py` with it: rule E changes no answer there,
+  and each problem has one fixed point (E1).
 - [The decisions](docs/design/decisions.md#change-36) record the owner's rulings on the audit as
   changes 36 to 43. `docs/design/spec/` holds the specification and the rulings that the code cites.
   [docs/known-issues.md](docs/known-issues.md) gives each open defect and the package that fixes it
@@ -130,7 +152,7 @@ of them.
   differences of each pair of draws.
 - `--model PATH` writes the readings of any model.
 - The publisher no longer writes `methods.md`, `runs.csv`, `runs.json` or the review files. The files
-  of the earlier studies stay in the catalogue as history.
+  of the earlier studies are removed from the catalogue.
 
 **Removed flags of the `napkin` command** ([docs/cli.md](docs/cli.md)).
 
