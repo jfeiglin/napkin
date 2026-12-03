@@ -1,10 +1,10 @@
 """Small random networks of stores and flows whose moments meet: the one generator of them.
 
 `network(seed)` makes a program of one or two stores and one to three flows. The requests change at
-times that a stage or a key time meets often, a stage reads a rate at a time that crossings
+times that a stage or a key time meets often (`KINDS`), a stage reads a rate at a time that crossings
 and key times meet often, and two firings at one time start an occurrence whose pipe joins a store
 and then read a rate. `tests/engine/test_clock_moments.py` compares each network with the reference
-interpreter.
+interpreter, and `tests/engine/test_differential.py` runs it on each method that can hold it.
 """
 
 from __future__ import annotations
@@ -55,6 +55,9 @@ FACTORS = (
     {'hour': 2, 'factor': 1},
     {'hour': 3, 'factor': 3},
 )
+# The kinds of a request (`network`): a constant, a branch on the time, a branch on a store, a keyed
+# read by the time, and the least of a constant and a branch on the time.
+KINDS = ('constant', 'time', 'store', 'keyed', 'least')
 
 
 def rate(number):
@@ -65,10 +68,11 @@ def compared(op, left, right):
     return {'lt': left < right, 'le': left <= right, 'gt': left > right, 'ge': left >= right}[op]
 
 
-def network(seed, *, empty_time=None):
+def network(seed, *, empty_time=None, drawn=None):
     """A random program (see the module): stores `s<k>.water`, flows `f<k>.pipe`, the table
     `readings`, and the operator `ops`, whose events read the rates. Gives the program, the keys to
-    compare, and an edit of a store (its key and a level within its bounds)."""
+    compare, and an edit of a store (its key and a level within its bounds). The kind of each request
+    (`KINDS`) is appended to the list `drawn`, when one is given."""
     rng = random.Random(seed)
     b = Builder(UNITS)
     readings = b.template('Reading', input_('hour', 'h', 0), input_('factor', '', 1))
@@ -85,6 +89,8 @@ def network(seed, *, empty_time=None):
         """A request whose condition changes at a time that a stage or a key time meets often."""
         r1, r2 = rng.choice([0, Fraction(1, 2), 1, 2]), rng.choice([Fraction(1, 2), 1, 2, 3])
         kind = rng.choice(['constant', 'time', 'time', 'store', 'store', 'keyed', 'least'])
+        if drawn is not None:
+            drawn.append(kind)
         if kind == 'constant':
             return rate(r2)
         if kind == 'time':
