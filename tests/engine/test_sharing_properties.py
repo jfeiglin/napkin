@@ -49,7 +49,10 @@ def networks(draw):
     them directed, some with two legs, some routes; endpoints with a capacity, a request and a
     priority of some of their connections."""
     stocks = STOCKS[: draw(st.integers(1, 4))]
-    ends = st.sampled_from([None, *stocks])
+    places = (None, *stocks)  # None: the boundary
+    ends = st.sampled_from(places).flatmap(
+        lambda source: st.tuples(st.just(source), st.sampled_from([end for end in places if end != source]))
+    )
     flows, connections = [], []  # connections: (name, source, sink)
     for k in range(draw(st.integers(1, 6))):
         kind = draw(st.sampled_from(['directed'] * 6 + ['legs', 'route']))
@@ -63,14 +66,12 @@ def networks(draw):
         elif kind == 'legs':
             parts = []
             for m in range(2):
-                source = draw(ends)
-                sink = draw(ends.filter(lambda end, source=source: end != source))
+                source, sink = draw(ends)
                 parts.append(one_leg(f'l{m}', source, sink, draw(REQUESTS), draw(CAPACITIES)))
                 connections.append((f'x{k}.l{m}', source, sink))
             flows.append(flow_with_legs(f'x{k}', *parts))
         else:
-            source = draw(ends)
-            sink = draw(ends.filter(lambda end, source=source: end != source))
+            source, sink = draw(ends)
             flows.append(directed_flow(f'f{k}', source, sink, draw(REQUESTS), draw(CAPACITIES)))
             connections.append((f'f{k}', source, sink))
     endpoints = []
