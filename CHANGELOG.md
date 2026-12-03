@@ -108,6 +108,14 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - The manifest of a record holds the numerical settings of its run (`numerics`), and a reader of the
   record uses them. Before, a reader used the default settings for a run with other settings
   (audit 3.10) (N1).
+- `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
+  `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
+  heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).
+- `napkin sample` runs its central run once and gives its record to the study
+  (`monte_carlo(central=...)`) (P1).
+- The key of a stored run names the versions of highspy, numpy, qdldl and scipy, so each stored run
+  is calculated again once. The store removes the lock file of each entry that it removes, and the
+  lock files that no entry has. `store.counts` is removed (P1).
 - `tests/reference/sharing.py` gives every fixed point of a problem of local sharing under rule E
   ([change 36](docs/design/decisions.md#change-36)). [The census](docs/audit/rule-e-census.md) solved
   each sharing problem of the 258 cases of `tools/verify.py` with it: rule E changes no answer there,
