@@ -146,7 +146,7 @@ def _tier(kept, face, F, tier, budget, work):
                 work.programs += 1
                 work.fair_programs += 1
                 programs += 1
-                run = ranked.exact(kept, run, work, step)
+                run = ranked.exact(kept, run, step)
                 if programs == 1:
                     primal.enter_context(kept.option('simplex_strategy', PRIMAL_SIMPLEX))
                 found = run.x[t] * fraction_unit  # the physical fraction of each part
@@ -189,7 +189,6 @@ def _tier(kept, face, F, tier, budget, work):
         kept.delete_rows(first)
         kept.delete_cols(t)
         kept.set_cost(np.zeros(kept.n))
-    work.levels += sum(_distinct(each) for each in reached)
     return levels
 
 

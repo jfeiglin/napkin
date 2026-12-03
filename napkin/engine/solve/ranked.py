@@ -104,7 +104,7 @@ def _feasible(kept):
     return kept.run().status == OPTIMAL
 
 
-def exact(kept, run, work, step):
+def exact(kept, run, step):
     """`run`, or a second run with tight tolerances when a dual of `run` has the wrong sign by more
     than TAU, or when its answer misses a row or a bound of the program by more than the tight
     tolerance (`Kept._missed`): HiGHS holds a row to its own tolerance, so where two rows nearly tie
@@ -115,7 +115,6 @@ def exact(kept, run, work, step):
     size 3 read 7e-11, passed, and left the next rank an empty face (a moving solver whose two
     bounds meet, on one platform's arithmetic)."""
     if _wrong_sign(kept, run) > TAU or (run.missed_by is not None and run.missed_by > TIGHT):
-        work.tight += 1
         run = kept.tight()
         if run.status != OPTIMAL or not run.answered:
             reached = {'status': str(run.status).split('.')[-1]}
@@ -197,7 +196,7 @@ def optimize(kept, face, w, work):
         step = f'objective {k + 1}'
         run = solve(kept, step, first=k == 0)
         work.programs += 1
-        run = exact(kept, run, work, step)
+        run = exact(kept, run, step)
         optima.append(float(run.objective))
         pin(kept, face, run)
     kept.set_cost(np.zeros(kept.n))

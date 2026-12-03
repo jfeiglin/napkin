@@ -140,17 +140,14 @@ def stage(A, row_lower, row_upper, lower, upper, target, weight, budget, work, w
     step = f'distance of {what}'
     for superlu in (False, True):
         try:
-            x, steps = nearest(
+            x = nearest(
                 A, row_lower, row_upper, lower, upper, target, weight, budget.newton_steps, work, superlu
             )
-            work.newton.append(steps)
             work.methods.append('newton')
             return x
         except Unconverged as stopped:
-            work.newton.append(stopped.steps)
             newton, residual = stopped.steps, stopped.residual
     status, x, taken = quadratic(A, row_lower, row_upper, lower, upper, target, weight, budget.qp_iterations)
-    work.qp.append(taken)
     work.methods.append('qp')
     reached = {'newton steps': newton, 'residual': residual, 'qp iterations': taken}
     if status == OPTIMAL:
@@ -170,8 +167,8 @@ def stage(A, row_lower, row_upper, lower, upper, target, weight, budget, work, w
 
 def nearest(A, row_lower, row_upper, lower, upper, target, weight, steps, work, superlu=False):
     """The method of the module text within `steps` Newton steps, its systems factorized by LDL' (and
-    SuperLU where LDL' falls short) or, with `superlu`, by SuperLU alone; gives (x, the steps taken),
-    or raises `Unconverged`."""
+    SuperLU where LDL' falls short) or, with `superlu`, by SuperLU alone; gives x, or raises
+    `Unconverged`."""
     A = sp.csr_array(A)
     m = A.shape[0]
     if np.any(lower > upper + TOL * (1.0 + np.abs(lower))):
@@ -239,10 +236,9 @@ def nearest(A, row_lower, row_upper, lower, upper, target, weight, steps, work, 
                 eps = max(EPS, eps / 10.0)
                 dual.weigh(np.where(prox, eps, dual.w))
     finally:
-        work.factorizations += dual.factorizations
         work.superlu += dual.superlu
     x[free] = z[:nf]
-    return x, taken
+    return x
 
 
 def _attempt(dual, c, y, tolerance, steps):
@@ -265,7 +261,6 @@ class _Dual:
         self.superlu = superlu  # SuperLU factorizes the systems from now on
         self.ldl = None  # the LDL' of the stage's pattern, made at its first factorization
         self.factor = None
-        self.factorizations = 0
         if self.m:
             K = sp.block_array(
                 [[sp.diags_array(np.ones(self.N)), self.ET], [E, sp.diags_array(-np.ones(self.m))]]
@@ -312,7 +307,6 @@ class _Dual:
                     np.where(free, self.w, self.w * (1.0 + RHO)), np.full(self.m, -delta)
                 ]
                 self.factor = (key, self._factorized())
-                self.factorizations += 1
             step = self._solved(key, np.r_[np.zeros(self.N), -r])[self.N :]
             # dual ascent: the gradient of the dual is r, and the step solves (E D E' + delta) step = r
             slope = float(r @ step)
@@ -348,7 +342,6 @@ class _Dual:
         except _Inaccurate:
             self.superlu = True
             self.factor = (key, self._factorized())
-            self.factorizations += 1
             return self.factor[1].solve(rhs)
 
     def search(self, c, y, step, slope):
