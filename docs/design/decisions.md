@@ -1107,8 +1107,8 @@ applies it.
 - The parser and the model recognize old forms only to refuse each with a hint that names what
   replaced it. The hints take about 185 lines in five files, with about 30 tests (section 6.3 of the
   audit). The hints and their tests go.
-- Text in an old form gets the error of any text that the language does not hold. No old form comes
-  back into the language.
+- Text in an old form gets the error of any text that the language does not hold. No old form
+  returns to the language.
 - [docs/language/changes.md](../language/changes.md) still gives what replaced each word of the old
   language.
 
