@@ -50,6 +50,20 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - `max_occurrences`, `max_active` and `max_rounds` limit a run that does not stop. The configuration
   of a run can change each limit.
 
+**The repair of the engine** ([docs/progress.md](docs/progress.md)). The repair follows the
+[audit](docs/audit/README.md). Each item below names its package of work.
+
+- `Configuration(method=...)` sets the method of each connected set: `family`, `lines`,
+  `component`, `sparse`, `declared` or `moving_declared`. If the method cannot hold a set that it
+  applies to, the run stops with the failure kind `method_cannot_hold`.
+  `napkin.engine.timeline.methods_for(program, configuration)` gives the methods that can hold each
+  set (V2).
+- Each failure of a run has a kind, for example `outside`, `method_cannot_hold` or `record_budget`.
+  The failure entry of the record holds the kind. The module `napkin.engine.failures` replaces
+  `napkin.engine.errors` ([docs/engine/README.md](docs/engine/README.md)) (V2).
+- `run()` no longer raises an exception for a part that the engine does not run. The record holds a
+  failure of kind `outside`, at 0 h with no history if the plan refuses the part (audit 3.6) (V2).
+
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
 
