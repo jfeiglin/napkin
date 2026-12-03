@@ -12,7 +12,6 @@ import math
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.failures import Outside
 from napkin.engine.timeline.record import Reader, key_of, unit_of
 from napkin.program.build import (
     BOOL,
@@ -277,8 +276,9 @@ def test_a_collection_assigned_in_a_stage_is_refused_with_the_reason_of_the_spec
         value('total', 'L/h', formula(fsum(this.pumps.rate))),
         event('drop', after(q(1, 'h'), assign(this.pumps, literal(named('p1'))))),
     )
-    with pytest.raises(Outside, match='links are fixed for the run'):
-        run(b.finish(), configured(2))
+    record = run(b.finish(), configured(2))
+    assert (record.failure.t, record.failure.detail('kind')) == (0, 'outside')
+    assert 'links are fixed for the run' in record.failure.detail('message')
 
 
 def test_a_request_that_reads_an_actual_rate_of_its_own_set_needs_a_declared_solver():

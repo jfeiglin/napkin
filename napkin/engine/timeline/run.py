@@ -45,9 +45,14 @@ Every stage and firing reads the rates and results of the last sharing at its ti
 A flow that leaves keeps its last shared rate until then. Setup precedes the first sharing.
 
 A run that fails stops there: its record holds the failure, as the last entry of its trace, and the
-histories to the time at which it stopped, without the stage that failed. A run that a breakpoint
-stops gives its checkpoint, whose record so far ends with a `pause` entry, and `resume` goes on in
-place (`checkpoints.py`). A record that stops early gives no value after its stop (`Record.after`).
+histories to the time at which it stopped, without the stage that failed. Each error that stops a
+run is such a failure, with its kind (`FAILURES`, `failures.kind_of`): also a part that the engine
+does not run (`Outside`), which the run meets when it first reads the part, and an integrator that
+cannot make its next step (`SolverFailure`). A plan that refuses a part gives a record with no
+history and only the failure, at 0 h (`refused`). A run whose record cannot make the histories to
+its failure gives a record with the failure alone (`alone`). A run that a breakpoint stops gives
+its checkpoint, whose record so far ends with a `pause` entry, and `resume` goes on in place
+(`checkpoints.py`). A record that stops early gives no value after its stop (`Record.after`).
 """
 
 from __future__ import annotations
@@ -65,10 +70,10 @@ from ...core.errors import ExpressionError
 from ...expressions import evaluate
 from ...program.checkpoint import CheckpointError
 from ...program.config import ConfigurationError
-from ...program.record import Unavailable
+from ...program.record import Entry, Manifest, Record, Unavailable
 from ..continuous.system import run_settings, step_cap
 from ..continuous.walk import walked
-from ..failures import SimulationError, kind_of
+from ..failures import Outside, SimulationError, SolverFailure, kind_of
 from .chance import Chance
 from .checkpoints import Breaks, Stopped
 from .collections import dynamic_value, index_of, kept, looked_up, reduced
@@ -101,6 +106,8 @@ _MISSING = object()
 
 # Reads in these phases use the preceding sharing. The settling itself reads the committed inputs.
 UNSETTLED = ('stages', 'conditions')
+# The errors that stop a run: each is the failure of the run, with its kind (`failures.kind_of`).
+FAILURES = (SimulationError, ExpressionError, ArithmeticError, Outside, SolverFailure)
 
 
 def _literal(node, units):
@@ -1067,7 +1074,7 @@ class Run:
             self.chance.kept = {(site, owner) for site, owner, _ in self.chance.made}
             self.checkpoint = self.breaks.checkpoint(stopped.stop)
             return self.checkpoint
-        except (SimulationError, ExpressionError, ArithmeticError) as problem:
+        except FAILURES as problem:
             if self.arriving and self.moment.phase == 'stages':
                 self.finish_arrival()
             found = getattr(problem, 'details', {})
@@ -1080,9 +1087,14 @@ class Run:
                 self.bound_at.clear()
                 self.accepted = self.now
                 self.ways.cut(self.now)
-            self.ways.record_accepted(self.now)
             failure = self.recorder.failure(self.now, str(problem), kind=kind_of(problem), **details)
-            return self.recorder.record(self.now, failure)
+            try:
+                self.ways.record_accepted(self.now)
+                return self.recorder.record(self.now, failure)
+            except FAILURES:
+                # The record cannot make the histories to the failure: it orders its values and finds
+                # the failure again (a formula that reads itself through a key, `Plan.ordered`).
+                return alone(self.plan.configuration, failure)
         return self.recorder.record(self.plan.horizon)
 
     def loop(self):
@@ -1297,6 +1309,24 @@ class Run:
         found = [self.occurrences.next_due(), self.triggers.next_timer(), contact]
         found += [at for at in self.key_times() if at > before]
         return any(at is not None and self.clock.due(at, t) for at in found)
+
+
+def refused(configuration, refusal):
+    """The record of a run whose plan refuses a part of the program (`Outside`): it holds no history,
+    and its trace holds only the failure, at 0 h, of the kind `outside`."""
+    return alone(
+        configuration, Entry(0.0, 0, 'failure', '', '', (('message', str(refusal)), ('kind', 'outside')))
+    )
+
+
+def alone(configuration, failure):
+    """The record of a run under a configuration that holds no history: its trace holds only the
+    entry of its failure."""
+    request = configuration.request
+    manifest = Manifest(
+        request.horizon, request.everything, request.keys, check_times=(0.0,), method=configuration.method
+    )
+    return Record(manifest, (), (failure,), failure)
 
 
 class _Failed:

@@ -103,7 +103,8 @@ The function runs a program under a configuration to the horizon of its request,
 which it stopped, with its failure. A run that one of `breakpoints` stops gives a `Checkpoint`
 (`napkin/program/checkpoint.py`); [`Session`](#session) is the simple way to use breakpoints.
 
-The engine refuses a part that it does not run with `napkin.engine.failures.Outside`, and a
+A part that the engine does not run stops the run with a failure of the kind `outside`. If the plan
+refuses the part, the record holds no history and only the failure, at 0 h. The engine refuses a
 configuration that the program cannot take with `napkin.program.config.ConfigurationError`. The
 failure of a record gives its kind (`record.failure.detail('kind')`, one of
 `napkin.engine.failures.KINDS`) and its words (`detail('message')`): see "When a run stops" in

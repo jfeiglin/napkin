@@ -106,7 +106,7 @@ from ...expressions import UnitSystem
 from ...program import parts as p
 from ...program.refs import Distribution, Formula, Lookup, spelled
 from ..continuous.walk import walked
-from ..failures import SimulationError, kind_of
+from ..failures import Outside, SimulationError, kind_of
 from .collections import kept, member_at
 from .plan import BACKWARD, FORMULA, FORWARD
 from .reads import lazily
@@ -498,7 +498,7 @@ class Moment:
         if ran:
             try:
                 self.execute(step.body, tx, made.scope)
-            except (SimulationError, ExpressionError, ArithmeticError) as problem:
+            except (SimulationError, ExpressionError, ArithmeticError, Outside) as problem:
                 raise SimulationError(
                     f'{problem} [stage {live.step + 1} of {made.id}, t = {run.now:g} h]',
                     kind=kind_of(problem),

@@ -7,7 +7,8 @@ of the engine finds it. Its `details` hold what the failure found, as data. The 
 record keeps the message and the kind. A test reads the kind, not the words.
 
 `Outside` refuses a part of a program that the engine does not run. `SolverFailure` is an integrator
-that cannot make its next step.
+that cannot make its next step. A run that meets one of them stops with a failure of its kind
+(`kind_of`), as it stops with a `SimulationError`: no exception of the engine leaves a run.
 """
 
 from __future__ import annotations
@@ -18,6 +19,10 @@ from functools import partial
 # each with the same words.
 KINDS = {
     # The setup that the plan finds: the run stops at its start, or when an occurrence starts.
+    'outside': (
+        'The engine does not run a part of the program, or the part has a type error that the check '
+        'of the program does not find. The plan refuses it at the start, or when the run first reads it.'
+    ),
     'method_cannot_hold': (
         'A method cannot hold a connected set: the configuration chooses it for the set, or the set '
         'meets a limit of the method as the run goes.'
@@ -129,12 +134,6 @@ class SimulationError(RuntimeError):
         return partial(SimulationError, kind=self.kind), (str(self),), self.__dict__
 
 
-def kind_of(problem):
-    """The kind of an error that stops a run: the kind of a `SimulationError`, and `evaluation` for
-    an expression that cannot be evaluated (`ExpressionError`, `ArithmeticError`)."""
-    return problem.kind if isinstance(problem, SimulationError) else 'evaluation'
-
-
 class Outside(Exception):
     """A part of a program that this engine does not run: the message names the part and the
     reason, a rule of the spec or a type error that the program's check lets through."""
@@ -142,3 +141,17 @@ class Outside(Exception):
 
 class SolverFailure(RuntimeError):
     """A solver could not make its next step within its tolerances."""
+
+
+def kind_of(problem):
+    """The kind of an error that stops a run: the kind of a `SimulationError`, `outside` for a part
+    that the engine does not run (`Outside`), `integration_failed` for an integrator that cannot make
+    its next step (`SolverFailure`), and `evaluation` for an expression that cannot be evaluated
+    (`ExpressionError`, `ArithmeticError`)."""
+    if isinstance(problem, SimulationError):
+        return problem.kind
+    if isinstance(problem, Outside):
+        return 'outside'
+    if isinstance(problem, SolverFailure):
+        return 'integration_failed'
+    return 'evaluation'

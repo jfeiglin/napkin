@@ -38,6 +38,9 @@ of its terms (a check of A x on the instance's own matrix, `Kept.A`), is made ag
 instance with the same program, options and basis, then on one with no basis (`Kept.run`). The
 program is the same, so the answer is the same; only the work grows.
 
+A program or a change of the program that HiGHS refuses stops the solve with a `SolveFailure`
+(`numerical`), as any other answer that is no answer does.
+
 `quadratic` solves the convex QP of a distance step on an instance of its own, the exact fallback of
 the distance method.
 """
@@ -50,6 +53,8 @@ import numpy as np
 import scipy.sparse as sp
 from scipy.optimize._highspy import _core as highs
 
+from .failures import NUMERICAL, SolveFailure
+
 INF = highs.kHighsInf
 Status = highs.HighsModelStatus
 OPTIMAL, EMPTY = Status.kOptimal, Status.kModelEmpty
@@ -58,6 +63,8 @@ AT_LOWER = highs.HighsBasisStatus.kLower
 AT_UPPER = highs.HighsBasisStatus.kUpper
 AT_ZERO = highs.HighsBasisStatus.kZero
 ERROR = highs.HighsStatus.kError
+# The step that a `SolveFailure` names when HiGHS refuses a program or a change of the kept instance.
+STEP = 'the kept instance'
 # The statuses that say something of the program. Any other (kUnknown, an error of HiGHS) says nothing
 # of it, and the run is made again on a fresh instance (`Kept.run`).
 STATED = (OPTIMAL, EMPTY, Status.kInfeasible, Status.kUnbounded, Status.kUnboundedOrInfeasible)
@@ -126,7 +133,7 @@ class Kept:
         self.s = highs._Highs()
         self.s.passOptions(_options())
         if self.s.passModel(_model(A, row_lower, row_upper, lower, upper, np.zeros(self.n))) == ERROR:
-            raise ValueError('HiGHS refused the program')
+            raise SolveFailure(NUMERICAL, STEP, 'HiGHS refused the program')
         # the bounds that the instance holds, so that a change sends only what differs
         self.lower, self.upper = _f64(lower).copy(), _f64(upper).copy()
         self.row_lower, self.row_upper = _f64(row_lower).copy(), _f64(row_upper).copy()
@@ -152,7 +159,7 @@ class Kept:
                 len(index), index, _f64(self.lower[index]), _f64(self.upper[index])
             )
             if status == ERROR:
-                raise ValueError('HiGHS refused the bounds of columns')
+                raise SolveFailure(NUMERICAL, STEP, 'HiGHS refused the bounds of columns')
 
     def set_row_bounds(self, index, lower, upper):
         """The bounds of the rows `index`."""
@@ -194,7 +201,7 @@ class Kept:
             )
             == ERROR
         ):
-            raise ValueError('HiGHS refused the new columns')
+            raise SolveFailure(NUMERICAL, STEP, 'HiGHS refused the new columns')
         self.lower, self.upper = np.r_[self.lower, lower], np.r_[self.upper, upper]
         self.A = sp.csr_array(sp.hstack([self.A, columns]))
         first, self.n = self.n, self.n + k
@@ -218,7 +225,7 @@ class Kept:
             )
             == ERROR
         ):
-            raise ValueError('HiGHS refused the new rows')
+            raise SolveFailure(NUMERICAL, STEP, 'HiGHS refused the new rows')
         self.row_lower, self.row_upper = np.r_[self.row_lower, lower], np.r_[self.row_upper, upper]
         self.A = sp.csr_array(sp.vstack([self.A, rows]))
         first, self.m = self.m, self.m + k
@@ -378,7 +385,7 @@ class Kept:
         s = highs._Highs()
         s.passOptions(old.getOptions())
         if s.passModel(old.getLp()) == ERROR:
-            raise ValueError('HiGHS refused the program')
+            raise SolveFailure(NUMERICAL, STEP, 'HiGHS refused the program')
         if basis is not None and basis.valid:
             s.setBasis(basis)
         self.s = s

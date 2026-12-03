@@ -10,7 +10,8 @@ It reads a program (`napkin/program`) under a run configuration and gives the re
   `resume(program, checkpoint)` goes on in a fresh process (`checkpoints.py`). Both return the
   completed record or the next checkpoint.
 - `Plan.of(program, configuration)`: what the run reads of the program (`plan.py`). It refuses a part
-  that the engine does not run, with its reason (`napkin.engine.failures.Outside`).
+  that the engine does not run, with its reason (`napkin.engine.failures.Outside`); `run` gives that
+  refusal as the failure of the run, of the kind `outside` (`run.refused`).
 - `read(record, program, paths, times)`: the values of named paths at chosen times, each in its
   declared unit (`record.py`).
 - `methods_for(program, configuration)`: the methods that can hold each connected set of a run at its
@@ -51,12 +52,12 @@ from dataclasses import replace
 
 from ...program.checkpoint import CheckpointError
 from ...program.config import METHODS
-from ..failures import SimulationError
+from ..failures import Outside, SimulationError
 from .chance import paused
 from .checkpoints import engine_version, program_digest
 from .plan import SOLVED, Plan, holds
 from .record import Reading, read
-from .run import Run
+from .run import Run, refused
 
 __all__ = ['Plan', 'Reading', 'Run', 'methods_for', 'paused', 'read', 'resume', 'run']
 
@@ -64,10 +65,15 @@ __all__ = ['Plan', 'Reading', 'Run', 'methods_for', 'paused', 'read', 'resume', 
 def run(program, configuration, breakpoints=()):
     """One run of a program under a configuration, to the horizon of its request: its record. A run
     that fails gives the record to the time at which it stopped, with the failure. A run that one of
-    the breakpoints stops gives its checkpoint. A part that this engine does not run is refused
-    (`Outside`), and so is a configuration that the program cannot take
+    the breakpoints stops gives its checkpoint. A part that this engine does not run stops the run
+    with a failure of the kind `outside`: at 0 h, with no history, where the plan refuses it
+    (`run.refused`). A configuration that the program cannot take is refused
     (`napkin.program.config.ConfigurationError`)."""
-    return Run(Plan.of(program, configuration), breakpoints).run()
+    try:
+        plan = Plan.of(program, configuration)
+    except Outside as refusal:
+        return refused(configuration, refusal)
+    return Run(plan, breakpoints).run()
 
 
 def methods_for(program, configuration):

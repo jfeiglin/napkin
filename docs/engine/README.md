@@ -40,7 +40,8 @@ contact, near-tie, endpoint, leg and member ([terms](../language/README.md#terms
 The engine does these steps in each run (`napkin/engine/timeline/run.py`):
 
 1. It makes the plan (`Plan.of(program, configuration)`). A part that the engine does not run stops
-   the plan with `Outside` and its reason.
+   the plan with `Outside` and its reason, and the run stops at its start with a failure of the
+   kind `outside` (see "When a run stops").
 2. It evaluates the start values once: each input, draw, link, stored value and captured request or
    capacity, in the order of what each value reads. An input outside its admitted range stops the
    run. Each assertion over inputs is checked once.
@@ -518,10 +519,17 @@ with what it found (`details`). A test reads the kind, not the words. The messag
 the kind `solve_failed` gives the name of the failure of the solve
 ([solver.md](solver.md#failure-names)).
 
+A part that the engine does not run is a failure too, of the kind `outside`, with the part and the
+reason. Where the plan refuses the part, the run stops at 0 h, and its record holds no history and
+only the failure (`run.refused`). Where the run first reads the part as it goes (a stage), the run
+stops there, with the record so far. A configuration that the program cannot take is not a failure
+of a run: `run()` refuses it (`ConfigurationError`).
+
 The kinds (`failures.KINDS`):
 
 | Kind | Cause |
 | --- | --- |
+| `outside` | The engine does not run a part of the program, or the part has a type error that the check of the program does not find. The plan refuses it at the start, or when the run first reads it. |
 | `method_cannot_hold` | A method cannot hold a connected set: the configuration chooses it for the set, or the set meets a limit of the method as the run goes. |
 | `priority_flow` | A priority at an endpoint names a flow that is not a flow of that endpoint. |
 | `two_writers` | Two solvers name one value in their solve_for. |
