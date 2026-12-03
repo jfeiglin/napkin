@@ -88,4 +88,3 @@ def test_a_narrow_physical_interval_still_has_two_distinct_ends(metric):
     answer = Solver().solve(problem)
     # Both ranks optimize a coordinate already fixed by the first objective.
     assert answer.x[0] == 1e-12
-    assert answer.optima == (-1e-12, 1e-12)

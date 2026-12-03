@@ -25,7 +25,7 @@ from .failures import (
     SolveFailure,
 )
 from .problem import FLOW, INTERNAL, OTHER, Problem
-from .solver import Answer, Solver, Work
+from .solver import Answer, Solver
 
 __all__ = [
     'DISTANCE_BUDGET',
@@ -40,5 +40,4 @@ __all__ = [
     'Problem',
     'SolveFailure',
     'Solver',
-    'Work',
 ]

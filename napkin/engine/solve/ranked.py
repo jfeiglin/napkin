@@ -178,7 +178,7 @@ def pin(kept, face, run):
     return len(changed), len(pinned)
 
 
-def optimize(kept, face, w, work):
+def optimize(kept, face, w):
     """The hard constraints, then each objective in written order, each optimum pinned. Gives the
     optima in working units; with no objective, one run with no cost finds the hard constraints
     feasible."""
@@ -186,13 +186,11 @@ def optimize(kept, face, w, work):
     if not w.costs:
         kept.set_cost(np.zeros(kept.n))
         solve(kept, 'the hard constraints', first=True)
-        work.programs += 1
         return optima
     for k, cost in enumerate(w.costs):
         kept.set_cost(np.r_[cost, np.zeros(kept.n - len(cost))])
         step = f'objective {k + 1}'
         run = solve(kept, step, first=k == 0)
-        work.programs += 1
         run = exact(kept, run, step)
         optima.append(float(run.objective))
         pin(kept, face, run)

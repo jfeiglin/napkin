@@ -133,8 +133,6 @@ class Kept:
         # the bounds that the instance holds, so that a change sends only what differs
         self.lower, self.upper = _f64(lower).copy(), _f64(upper).copy()
         self.row_lower, self.row_upper = _f64(row_lower).copy(), _f64(row_upper).copy()
-        self.iterations = 0  # the simplex iterations of every run of the instance
-        self.renewals = 0  # the fresh instances that took its place (`run`)
 
     # -- changes in place --------------------------------------------------------------------------
     def set_cost(self, cost):
@@ -385,7 +383,6 @@ class Kept:
         if basis is not None and basis.valid:
             s.setBasis(basis)
         self.s = s
-        self.renewals += 1
 
     def _once(self):
         """One run of HiGHS from the present basis, as it ends."""
@@ -395,7 +392,6 @@ class Kept:
         status = s.getModelStatus()
         info = s.getInfo()
         iterations = max(0, info.simplex_iteration_count)
-        self.iterations += iterations
         if status == EMPTY:
             # no column is left: the answer is empty
             zeros = np.zeros(self.m)

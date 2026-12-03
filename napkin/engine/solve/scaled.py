@@ -35,14 +35,12 @@ class Scaled:
         self.A.sort_indices()
         self.row_lower = arrays.row_lower * self.row_scale
         self.row_upper = arrays.row_upper * self.row_scale
-        # objective k in author units is norms[k] * (costs[k] . xi)
-        self.costs, self.norms = [], []
+        # objective k in working units: its cost over the largest of its terms
+        self.costs = []
         for columns, values in arrays.objectives:
             cost = np.zeros(arrays.n)
             np.add.at(cost, columns, values * s[columns])
-            norm = float(np.abs(cost).max(initial=0.0)) or 1.0
-            self.costs.append(cost / norm)
-            self.norms.append(norm)
+            self.costs.append(cost / (float(np.abs(cost).max(initial=0.0)) or 1.0))
         # the served fraction of claim i is min(1, F_i . xi)
         self.request, self.tier = arrays.request, arrays.tier
         self.F = served_rows(arrays.F, self.request, s) if len(self.request) else sp.csr_array(arrays.F)

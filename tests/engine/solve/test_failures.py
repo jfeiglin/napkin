@@ -95,7 +95,8 @@ def test_fair_sharing_stops_by_name_at_its_budget():
     assert (stopped.name, stopped.step) == (FAIR_BUDGET, 'fair sharing, tier 0')
     assert stopped.reached == {'levels': 1, 'programs': 1, 'held': 2, 'pending': 1}
     assert '1 levels in 1 programs, 1 claims pending' in str(stopped)
-    assert Solver(Budgets(fair_programs=2)).solve(cases.bottlenecks(objective=False)).work.fair_programs == 2
+    # and two programs answer
+    bottlenecks_answered(Solver(Budgets(fair_programs=2)).solve(cases.bottlenecks(objective=False)))
 
 
 def test_the_fair_budget_counts_every_tier():
@@ -114,7 +115,6 @@ def test_parts_that_share_no_row_share_their_programs():
         for column in flows.values():
             p.claim({column: 1.0}, 6.0)
     answer = Solver(Budgets(fair_programs=2)).solve(p)
-    assert answer.work.fair_programs == 2
     assert answer.levels == pytest.approx([F(1, 3), F(1, 3), F(1, 2)] * 2, abs=1e-6)
     for copy in ('north', 'south'):
         assert [answer[(copy, name)] for name in 'abc'] == pytest.approx([2, 2, 3], abs=1e-5)
@@ -129,24 +129,26 @@ def test_the_distance_step_stops_by_name_at_its_budget():
 
 
 def test_a_stage_whose_ldl_solve_misses_its_accuracy_goes_on_by_superlu(monkeypatch):
-    # every solve by LDL' misses DISTANCE_LDL_ERROR: the stage goes on by SuperLU, which answers the band
-    # 4 <= x + y <= 6 nearest (0, 0) at (2, 2)
+    # every solve by LDL' misses DISTANCE_LDL_ERROR, and the stage may not go to the QP of HiGHS: it goes
+    # on by SuperLU, which answers the band 4 <= x + y <= 6 nearest (0, 0) at (2, 2)
     def inaccurate(self, rhs):
         raise distance._Inaccurate
 
+    def no_fallback(*args):
+        raise AssertionError('the stage went to the QP of HiGHS')
+
     monkeypatch.setattr(distance._LDL, 'solve', inaccurate)
+    monkeypatch.setattr(distance, 'quadratic', no_fallback)
     answer = Solver().solve(cases.band(0.0))
     assert (answer['x'], answer['y']) == pytest.approx((2.0, 2.0), abs=1e-9)
-    assert answer.work.methods == ['newton']
-    assert answer.work.superlu == 1
 
 
 def test_a_lost_optimum_is_a_numerical_failure_and_no_answer(monkeypatch):
     # a distance step that breaks the kept optimum: the end check refuses the answer
     select = distance.select
 
-    def broken(face, w, budget, work):
-        xi = select(face, w, budget, work)
+    def broken(face, w, budgets):
+        xi = select(face, w, budgets)
         return np.where(w.kind == FLOW, 0.0, xi)
 
     monkeypatch.setattr(distance, 'select', broken)
@@ -157,7 +159,7 @@ def test_a_lost_optimum_is_a_numerical_failure_and_no_answer(monkeypatch):
 
 def test_a_row_missed_by_a_step_is_a_numerical_failure(monkeypatch):
     select = distance.select
-    monkeypatch.setattr(distance, 'select', lambda face, w, budget, work: select(face, w, budget, work) + 1.0)
+    monkeypatch.setattr(distance, 'select', lambda face, w, budgets: select(face, w, budgets) + 1.0)
     stopped = failure(cases.sum_one())
     assert (stopped.name, stopped.step) == (NUMERICAL, 'the end check')
 
@@ -195,24 +197,21 @@ def bottlenecks_answered(answer):
 def test_a_fair_program_that_says_nothing_is_run_again_on_a_fresh_instance(monkeypatch):
     # the first run finds the hard constraints feasible; the second is the first fair program
     unknown(monkeypatch, {2})
-    answer = Solver().solve(cases.bottlenecks(objective=False))
-    bottlenecks_answered(answer)
-    assert answer.work.renewals == 1
+    bottlenecks_answered(Solver().solve(cases.bottlenecks(objective=False)))
 
 
 def test_a_fresh_instance_with_no_basis_comes_next(monkeypatch):
+    # two runs in a row say nothing: the second fresh instance answers (a third stops by name, below)
     unknown(monkeypatch, {2, 3})
-    answer = Solver().solve(cases.bottlenecks(objective=False))
-    bottlenecks_answered(answer)
-    assert answer.work.renewals == 2
+    bottlenecks_answered(Solver().solve(cases.bottlenecks(objective=False)))
 
 
 def test_an_objective_program_that_says_nothing_is_run_again(monkeypatch):
     unknown(monkeypatch, {1})
     answer = Solver().solve(cases.bottlenecks(objective=True))
-    assert answer.work.renewals == 1
     # a + b <= 4 and b + c <= 5 serve at most 9 - b W of 18 W: the least unmet is 9 W, at b = 0
-    assert answer.optima[0] == pytest.approx(9.0, abs=6e-6)
+    assert sum(answer[('unmet', k)] for k in 'abc') == pytest.approx(9.0, abs=6e-6)
+    assert answer['b'] == pytest.approx(0.0, abs=6e-6)
 
 
 def test_a_status_that_fresh_instances_meet_too_stops_by_name_with_the_size(monkeypatch):
@@ -247,9 +246,7 @@ def drifted(monkeypatch, failing):
 
 def test_an_optimum_whose_values_miss_the_program_is_run_again(monkeypatch):
     drifted(monkeypatch, {2})
-    answer = Solver().solve(cases.bottlenecks(objective=False))
-    bottlenecks_answered(answer)
-    assert answer.work.renewals == 1
+    bottlenecks_answered(Solver().solve(cases.bottlenecks(objective=False)))
 
 
 def test_an_optimum_that_misses_on_fresh_instances_too_stops_by_name(monkeypatch):

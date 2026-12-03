@@ -130,7 +130,6 @@ def test_the_same_run_repeated_is_identical():
     first, second = run(Solver(), Solver()), run(Solver(), Solver())
     for a, b in zip(first, second):
         assert np.array_equal(a.x, b.x) and np.array_equal(a.levels, b.levels, equal_nan=True)
-        assert a.optima == b.optima
 
 
 def test_a_problem_solved_again_on_a_kept_solver():

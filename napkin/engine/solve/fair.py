@@ -69,16 +69,25 @@ from .kept import INF, PRIMAL_SIMPLEX
 from .scaled import row_max
 
 
-def share(kept, face, w, budget, work):
-    """The fair-sharing rank of every tier, in order; gives the level of each claim."""
+def share(kept, face, w, budgets):
+    """The fair-sharing rank of every tier, in order, within the budget of `budgets`; gives the
+    level of each claim."""
     levels = np.full(len(w.request), np.nan)
+    spent = _Spent(budgets.fair_programs)
     for tier in np.unique(w.tier).tolist():
         chosen = np.flatnonzero(w.tier == tier)
-        levels[chosen] = _tier(kept, face, sp.csr_array(w.F[chosen]), tier, budget, work)
+        levels[chosen] = _tier(kept, face, sp.csr_array(w.F[chosen]), tier, spent)
     return levels
 
 
-def _tier(kept, face, F, tier, budget, work):
+class _Spent:
+    """The programs of fair sharing that one solve has run, over all its tiers, against its budget."""
+
+    def __init__(self, budget):
+        self.budget, self.programs = budget, 0
+
+
+def _tier(kept, face, F, tier, spent):
     """The max-min levels of the claims F of one tier, which the face then holds: one program a round
     for all the parts of the tier (`_parts`), each with its own t."""
     K, width = F.shape
@@ -128,8 +137,8 @@ def _tier(kept, face, F, tier, budget, work):
             kept.option('simplex_update_limit', FAIR_BASIS_UPDATES),
         ):
             while pending.any():
-                if work.fair_programs >= budget.fair_programs:
-                    raise _exceeded(step, reached, programs, levels, pending, budget)
+                if spent.programs >= spent.budget:
+                    raise _exceeded(step, reached, programs, levels, pending, spent.budget)
                 try:
                     run = ranked.solve(kept, step)
                 except SolveFailure as failure:
@@ -139,8 +148,7 @@ def _tier(kept, face, F, tier, budget, work):
                         raise
                     primal.close()
                     run = ranked.solve(kept, step)
-                work.programs += 1
-                work.fair_programs += 1
+                spent.programs += 1
                 programs += 1
                 run = ranked.exact(kept, run, step)
                 if programs == 1:
@@ -155,10 +163,10 @@ def _tier(kept, face, F, tier, budget, work):
                 if low.any():
 
                     def check():
-                        if work.fair_programs >= budget.fair_programs:
-                            raise _exceeded(step, reached, programs, levels, pending, budget)
+                        if spent.programs >= spent.budget:
+                            raise _exceeded(step, reached, programs, levels, pending, spent.budget)
 
-                    unserved = _unserved(kept, F, np.flatnonzero(low), width, step, work, check)
+                    unserved = _unserved(kept, F, np.flatnonzero(low), width, step, spent, check)
                     if len(unserved):
                         levels[unserved] = 0.0
                         pending[unserved] = False
@@ -236,7 +244,7 @@ def _hold(kept, face, F, scale, first, index, single, level, width):
         face.add(rows, lower, np.full(len(many), INF))
 
 
-def _unserved(kept, F, claims, width, step, work, check):
+def _unserved(kept, F, claims, width, step, spent, check):
     """The claims of `claims` that no answer of the face serves: the largest F_i . x, by a program of
     its own, is at most FAIR_DUAL (a route's claim reads its signed rate in the direction of its request,
     which is below zero where it carries against it). The programs run on a fresh instance of the
@@ -260,8 +268,7 @@ def _unserved(kept, F, claims, width, step, work, check):
                 if failure.name == UNBOUNDED:
                     continue  # served without end
                 raise
-            work.programs += 1
-            work.fair_programs += 1
+            spent.programs += 1
             if -float(run.objective) * unit <= FAIR_DUAL:
                 found.append(i)
     return np.array(found, dtype=np.int64)
@@ -301,6 +308,6 @@ def _exceeded(step, reached, programs, levels, pending, budget):
         FAIR_BUDGET,
         step,
         f'{count} levels in {programs} programs, {int(pending.sum())} claims pending '
-        f'(budget: {budget.fair_programs} programs)',
+        f'(budget: {budget} programs)',
         {'levels': count, 'programs': programs, 'held': held, 'pending': int(pending.sum())},
     )

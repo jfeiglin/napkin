@@ -40,8 +40,6 @@ budget can pass in one setting and stop by name in another.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-
 import numpy as np
 import scipy.sparse as sp
 
@@ -54,24 +52,12 @@ from .problem import FLOW, OTHER
 from .scaled import Scaled
 
 
-@dataclass
-class Work:
-    """The work that one solve did, in the units of its budgets."""
-
-    programs: int = 0  # linear programs run (hard constraints, objectives, fair sharing)
-    renewals: int = 0  # fresh instances that took the kept one's place (`kept.Kept.run`)
-    fair_programs: int = 0
-    superlu: int = 0  # runs of a distance stage that SuperLU factorized, in part or alone (`distance`)
-    methods: list = field(default_factory=list)  # 'newton' or 'qp', for each distance stage
-
-
 class Answer:
     """The answer of one solve: the value of each unknown in author units and in the order of the
-    problem, each objective's optimum, each claim's fair level (its served fraction, at most one),
-    and the work done."""
+    problem, and each claim's fair level (its served fraction, at most one)."""
 
-    def __init__(self, keys, x, optima, levels, work, checks=None):
-        self.keys, self.x, self.optima, self.levels, self.work = keys, x, optima, levels, work
+    def __init__(self, keys, x, levels, checks=None):
+        self.keys, self.x, self.levels = keys, x, levels
         self._at = {key: i for i, key in enumerate(keys)}
         self._checks = checks
 
@@ -117,19 +103,16 @@ class Solver:
         arrays = problem.arrays()
         _check_hard(arrays)
         w = self._follow(Scaled(arrays))
-        kept, work = self._kept, Work()
         if not arrays.m and _fully_served_targets(arrays, w):
-            return _answer(arrays, w, arrays.target.copy(), (), np.ones(len(arrays.request)), work)
-        renewed = kept.renewals
-        face = ranked.Face(w)
+            return _answer(arrays, w, arrays.target.copy(), (), np.ones(len(arrays.request)))
+        kept, face = self._kept, ranked.Face(w)
         try:
-            optima = ranked.optimize(kept, face, w, work)
-            levels = fair.share(kept, face, w, self.budgets, work)
-            xi = distance.select(face, w, self.budgets, work)
+            optima = ranked.optimize(kept, face, w)
+            levels = fair.share(kept, face, w, self.budgets)
+            xi = distance.select(face, w, self.budgets)
         finally:
             self._restore(w)
-            work.renewals = kept.renewals - renewed
-        return _answer(arrays, w, arrays.positive_parts(w.author(xi)), optima, levels, work)
+        return _answer(arrays, w, arrays.positive_parts(w.author(xi)), optima, levels)
 
     def _follow(self, w):
         """Make the kept instance hold the program of `w`; gives `w` in the instance's order."""
@@ -234,14 +217,14 @@ def _check_hard(arrays):
         )
 
 
-def _answer(arrays, w, x, optima, levels, work):
-    """The checked answer in author units and in the order of the problem."""
+def _answer(arrays, w, x, optima, levels):
+    """The checked answer in author units and in the order of the problem; `optima` are the kept
+    optima of the written objectives, in working units."""
     checks = _end_checks(arrays, w, optima, levels)
     failure = checks(x)
     if failure is not None:
         raise failure
-    optima = tuple(v * norm for v, norm in zip(optima, w.norms))
-    return Answer(arrays.keys, x, optima, levels, work, checks)
+    return Answer(arrays.keys, x, levels, checks)
 
 
 def _end_checks(arrays, w, optima, levels):
