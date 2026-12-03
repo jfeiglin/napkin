@@ -81,9 +81,6 @@ DEFAULT_LIMIT_GB = 4.0
 
 # The store that this process uses: its directory, or None.
 _active = {'directory': None}
-# The runs that this process asked the store for: those that it held (hits), and those that it did not
-# hold, which this process ran (misses).
-counts = {'hits': 0, 'misses': 0}
 
 
 # --- Turning the store on ---------------------------------------------------------------------
@@ -461,11 +458,8 @@ def run(program, configuration, log=None):
             # Another process may have stored the run while this one waited.
             record = _held(directory, run_key, request)
             if record is None:
-                counts['misses'] += 1
                 record = _fresh(program, configuration, log)
                 _save(directory, run_key, program, configuration, record, log)
-                return record
-    counts['hits'] += 1
     return record
 
 

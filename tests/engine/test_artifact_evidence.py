@@ -12,6 +12,7 @@ from napkin.engine.report import report
 from napkin.engine.timeline.record import key_of
 from napkin.model.compile import compile_text
 from napkin.program.artifact import loads
+from tests.store_entries import on_disk
 
 METERS = """scenario "Meters"
     horizon 1 h
@@ -64,14 +65,12 @@ def test_cached_record_uses_the_current_artifacts_citations_in_either_query_orde
     config = replace(
         original.configuration, request=replace(original.configuration.request, everything=False, keys=keys)
     )
-    before = dict(store.counts)
     with store.use(tmp_path):
-        record = store.run(original.program, config)
+        record, first = on_disk(tmp_path, lambda: store.run(original.program, config))
         changed = loads(edited.artifact().data())
         reordered = replace(config, request=replace(config.request, keys=tuple(reversed(keys))))
-        cached = store.run(changed.program, reordered)
-    assert store.counts['hits'] - before['hits'] == 1
-    assert store.counts['misses'] - before['misses'] == 1
+        cached, second = on_disk(tmp_path, lambda: store.run(changed.program, reordered))
+    assert first == {'read': 0, 'written': 1} and second == {'read': 1, 'written': 0}
     for paths in (['total', 'north.reading'], ['north.reading', 'total']):
         old = report(record, original.program, config, paths, [1], table=original.table)
         new = report(cached, changed.program, reordered, paths, [1], table=changed.table)
