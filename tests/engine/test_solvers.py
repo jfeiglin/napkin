@@ -62,7 +62,7 @@ from napkin.program.build import (
     value,
     when,
 )
-from napkin.program.config import Configuration, Request
+from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
 from tests.reference.from_program import run_of, value_at
 
@@ -357,11 +357,20 @@ def test_a_moving_solver_solves_again_where_a_store_meets_its_bound():
     )
 
 
-def test_a_moving_solver_beyond_its_limit_of_stores_stops_by_name():
-    record = run(tapering(count=21), Configuration(Request(1)))
-    message = record.failure.detail('message')
-    assert record.failure.t == 0
-    assert 'the solver provider.share' in message and '21 stores' in message and 'more than 20' in message
+def test_a_moving_solver_of_any_size_runs():
+    """Change 3: no limit of size stops a run. 21 empty tanks ask 10 L/h each, more than their share
+    of the limit through the hour (10 L - 8/21 L > 8/21 L): each gets 8/21 L/h."""
+    program = tapering(count=21)
+    record = run(program, Configuration(Request(1)))
+    assert record.failure is None
+    for name in ('tank0.water', 'tank20.water'):
+        assert values(record, program, name, (0.5, 1)) == pytest.approx((4 / 21, 8 / 21), rel=1e-6)
+
+
+def test_a_moving_solver_past_its_budget_of_evaluations_stops_by_name():
+    """Each solve at a trial state of the integrator counts against `Numerics.max_evaluations`."""
+    record = run(tapering(), Configuration(Request(3), numerics=Numerics(max_evaluations=10)))
+    assert record.failure.detail('kind') == 'evaluation_budget'
 
 
 def test_two_solvers_whose_flows_share_a_store_fail_by_name():

@@ -51,6 +51,8 @@ from __future__ import annotations
 import math
 from bisect import bisect_left, bisect_right
 from contextlib import contextmanager, suppress
+from functools import partial
+from itertools import pairwise
 from operator import itemgetter
 
 import numpy as np
@@ -74,9 +76,10 @@ from ..continuous.transfers import (
     radau_amount,
 )
 from ..failures import SimulationError
+from ..requests import within_band
 from .collections import combined, dynamic_value, looked_up, selected
 from .contacts import put_bounds
-from .lines import asked_of
+from .lines import asked_of, exempt_of
 from .network import IN, OUT, SIDES, Asked, Instant, network_of
 from .plan import DYNAMIC, FORMULA, LOOKUP, REDUCE
 from .reads import lazily
@@ -96,6 +99,8 @@ class _RateSample(Exception):
 
 
 _MISSING = object()
+# What a read of a side of a switch can raise: the switch reads a branch that the state does not take.
+_UNREAD = (ExpressionError, TypeError, ValueError, ArithmeticError, LookupError)
 
 
 class _Held:
@@ -627,6 +632,12 @@ class Sparse(MovingTransfers, Way):
         self.setting_names = tuple(names)
         self.settings = vector.compiled(names)
         self.size = len(names)
+        # The rule of the sign of a request (`engine.requests`): the node of each request, for its
+        # band, the connections that it exempts, and whether a request was below zero at an
+        # evaluation since the last accepted state (`_test_requests`).
+        self.request_nodes = [nodes.ref(name) for name in names[: len(connections)]]
+        self.exempt = exempt_of(self.net)
+        self.below = False
         if self.stores:
             self.amounts.clock_legs(self.net.connections, place, plan, run.env)
         self.constant_requests = self.held_settings(plan, names) or (
@@ -798,23 +809,38 @@ class Sparse(MovingTransfers, Way):
 
     def _switch(self, solution, start, end, name, select):
         """The first time in (start, end] at which a keyed read selects another entry than the one
-        that it holds through the segment, to within the crossing tolerance; or None. Here the
-        observation is the selected row identity, including filters and ranking. A numeric key
-        surface exposed by a moving segment is located with the other operands in `_turns`."""
+        that it holds through the segment, to within the crossing tolerance; or None. The step reads
+        it at each time of `_reads`, and halves the interval between the read that finds another
+        entry and the read before it (or the whole step, where that finds a time between the two
+        reads, as for a step with no read between its ends). Here the observation is the selected row
+        identity, including
+        filters and ranking. A numeric key surface exposed by a moving segment is located with the
+        other operands in `_turns`."""
         if name in self.region.lookups:
             return None  # numeric eligibility and ranking comparisons own its switches
         held = self.selection[name]
-        if select(end, solution(end)) == held:
-            return None
         crossing = self.plan.numerics.crossing
-        left, right = start, end
-        while right - left > crossing:
-            middle = 0.5 * (left + right)
-            if select(middle, solution(middle)) == held:
-                left = middle
-            else:
-                right = middle
-        return right
+
+        def halved(left, right):
+            while right - left > crossing:
+                middle = 0.5 * (left + right)
+                if select(middle, solution(middle)) == held:
+                    left = middle
+                else:
+                    right = middle
+            return right
+
+        for before, after in pairwise(self._reads(start, end)):
+            if select(after, solution(after)) == held:
+                continue
+            if before > start and select(end, solution(end)) != held:
+                # The search of the whole step, as for a step with no read between its ends, where
+                # it finds a time between the two reads.
+                at = halved(start, end)
+                if before < at <= after:
+                    return at
+            return halved(before, after)
+        return None
 
     def _conditioned(self, names):
         """The stores that the settings `names` read through a comparison, a membership or an
@@ -837,14 +863,15 @@ class Sparse(MovingTransfers, Way):
 
     # ---- the field --------------------------------------------------------------------------------
 
-    def asked(self, t, y):
-        """What the connections and the endpoints ask at time t and state y."""
+    def asked(self, t, y, accepted=False):
+        """What the connections and the endpoints ask at time t and state y: at a state that the
+        set accepts (`accepted`), or at a trial state (`_asked`)."""
         if self.levels:
             found, rates = self._prefix(t, y)
             at, settings, _ = self.levels[-1]
             found[at] = settings(t, y, rates)
-            return self._asked(found, t, y, rates)
-        return self._asked(self.settings(t, y), t, y)
+            return self._asked(found, t, y, rates, accepted)
+        return self._asked(self.settings(t, y), t, y, accepted=accepted)
 
     def _prefix(self, t, y):
         """Settle upstream levels in order at this time and state. The returned rates belong
@@ -861,24 +888,28 @@ class Sparse(MovingTransfers, Way):
         rates = self._prefix(t, y)[1] if self.levels else None
         return _Evaluation(self.vector, t, y, rates)
 
-    def _asked(self, found, t, y, rates=None):
-        """What the connections and the endpoints ask, from the values of their settings."""
+    def _asked(self, found, t, y, rates=None, accepted=False):
+        """What the connections and the endpoints ask, from the values of their settings. Each request
+        follows the rule of its sign (`engine.requests`): tested at a state that the set accepts, and
+        zero where it is below zero at a trial state, which `below` notes for the test of the accepted
+        state at the end of the step (`_test_requests`)."""
         count, size = len(self.stores), len(self.net.source)
-        if self.vector.nodes and np.any(found < 0):
+        if self.vector.nodes and np.any(found[size:] < 0):
             # A smooth continuation of max(0, x) can be negative outside the current
             # segment. Local sharing has a zero floor on service. Keep its floor there
             # only when the authored setting is valid at the trial state.
-            vector = self.vector
-            held = vector.nodes, vector._schedules
-            try:
-                vector.nodes, vector._schedules = {}, {}
-                trial = _Evaluation(vector, t, y, rates)
-                for k in np.flatnonzero(found < 0):
+            with self._authored():
+                trial = _Evaluation(self.vector, t, y, rates)
+                for k in np.flatnonzero(found[size:] < 0) + size:
                     if trial.value(self.setting_names[k]) >= 0:
                         found[k] = 0.0
-            finally:
-                vector.nodes, vector._schedules = held
-        request = asked_of(self.net, found[:size], t)
+        within = authored = None
+        if np.any((found[:size] < 0) & ~self.exempt):
+            if accepted:
+                within, authored = self._rule(t, y, rates)
+            else:
+                self.below = True
+        request = asked_of(self.net, found[:size], t, accepted=accepted, within=within, authored=authored)
         capacity = np.full(size, math.inf)
         capacity[self.capped] = found[size : size + len(self.capped)]
         end_request, end_capacity = np.zeros((2, count)), np.full((2, count), math.inf)
@@ -894,6 +925,43 @@ class Sparse(MovingTransfers, Way):
                 f'{self.stores[0]}: a capacity or a request below zero at {t:g} h', kind='bad_setting'
             )
         return Asked(request, capacity, end_request, end_capacity)
+
+    @contextmanager
+    def _authored(self):
+        """The settings as the program writes them, with no branch held, for an evaluation."""
+        vector = self.vector
+        held = vector.nodes, vector._schedules
+        try:
+            vector.nodes, vector._schedules = {}, {}
+            yield
+        finally:
+            vector.nodes, vector._schedules = held
+
+    def _rule(self, t, y, rates):
+        """(within, authored) of the rule of the sign of a request at time t and state y
+        (`engine.requests`): the band of zero of each request, and the request that the program
+        writes, where the segment holds a branch."""
+        units = self.plan.units
+        trial = _Evaluation(self.vector, t, y, rates)
+        within = within_band(
+            units.comparisons, self.request_nodes, lambda node: lazily(node, trial.value, units, t)
+        )
+        authored = None
+        if self.vector.nodes:
+
+            def authored(k):
+                with self._authored():
+                    return _Evaluation(self.vector, t, y, rates).value(self.setting_names[k])
+
+        return within, authored
+
+    def _test_requests(self, t, y):
+        """Test what the connections ask at a state that the set accepts, at time t: the rule of the
+        sign of a request (`engine.requests`) stops the run where one is below zero by more than its
+        band. A state where no request was below zero at any evaluation (`below`) needs no test."""
+        if self.below:
+            self.below = False
+            self.asked(*self._held(t, y), accepted=True)
 
     sample_on_read = True
     records_on_arrival = False  # its step is recorded when it ends, or when a reader needs it
@@ -1049,46 +1117,202 @@ class Sparse(MovingTransfers, Way):
             stock_at=self.run.stock_state.point,
         )
 
+    def _reads(self, start, end):
+        """The times at which a step from `start` to `end` reads its switches and its keyed reads: its
+        start, each multiple of the step cap inside it (`Run.cap`, the `resolution` of the model, at
+        which Component reads its roots too) and its end. The multiples are of the run's clock, so a
+        run that resumes from a checkpoint reads at the same times."""
+        cap = self.run.cap
+        times = [start]
+        k = math.floor(start / cap) + 1
+        while (at := k * cap) < end:
+            if at > start:
+                times.append(at)
+            k += 1
+        times.append(end)
+        return times
+
     def _turns(self, solution, start, end):
-        """Locate every armed switch on one accepted step, using the actual dense state."""
-        if not self.signs:
-            return
-
-        def reader(t):
-            return self._side(t, solution(t))
-
-        before, after = reader(start), reader(end)
-        ends = []  # the stores' rates at the step's two ends, once, when a switch needs them
+        """The changes of the switches on one accepted step: each (time, pair, kind) at which a switch
+        leaves the side that the segment holds (`signs`: an open side, 1 or -1, or its band, 0). A
+        switch of a set with no stores has its own search (`Triggers.switching_time`); every other
+        switch is read on the dense solution of the step (`_changes`)."""
+        found, watched = [], {}
         for pair, sign in self.signs.items():
-            a, b = pair
             if pair in self.labels:
                 moving, affine, _ = self.labels[pair]
-                at = self.run.triggers.switching_time(a, b, moving, sign, affine)
+                at = self.run.triggers.switching_time(*pair, moving, sign, affine)
+                if at is not None and start < at <= end:
+                    found.append((at, pair, 'switch' if sign else 'band exit'))
             else:
+                watched[pair] = sign
+        if watched:
+            found.extend(self._changes(watched, solution, start, end))
+        return found
+
+    def _changes(self, watched, solution, start, end):
+        """The changes of the switches `watched` ({pair: the side that the segment holds}) on one
+        accepted step, which reads each of them at each time of `_reads` (docs/audit/README.md, 3.2:
+        a change between two reads of the ends of a step is lost) and compares the side that it holds
+        with the side that it reads there:
+
+        - an open side that a read finds at zero or past it, after a read on that side, ends at a
+          switch, which `integrate.crossing_time` locates between the two reads; a fixed clock, and a
+          store on a line against a fixed value, have an exact time (`_held_root`);
+        - an open side whose start is in its band (a departure) holds from the first read on that
+          side; a read past the band on the other side ends it at a band exit: the first time past
+          the band after the read before;
+        - a band ends at a band exit, the first time out of it after the read before;
+        - the step does not read a switch whose start is out of the band that it holds, or past its
+          band on the other side: a moment that groups a switch holds its far side from up to the
+          crossing tolerance before its time.
+
+        A switch that the step holds from its start is first searched on the whole step, as a step
+        with no read between its ends is: that time holds where it is between the two reads
+        (`located`). A switch that the start cannot read is one that the step does not read
+        (`integrate.branch_sides`). One that a later read cannot read ends at a band exit at the
+        first time at which it cannot be read. A change that cannot be located stops the run by name.
+        The reads stop at the first read after a change: a later change does not come first."""
+        units = self.plan.units
+        comparisons = units.comparisons
+        readers = {}
+
+        def reader(t):
+            found = readers.get(t)
+            if found is None:
+                found = readers[t] = self._side(t, solution(t))
+            return found
+
+        def gap(pair, t):
+            read = reader(t)
+            return read(pair[0]) - read(pair[1])
+
+        def wrong(pair, sign):
+            """Whether the switch is past its band on the side other than `sign`, at a time."""
+            within = integrate.contact_band(pair, reader, units)
+            return lambda t: (value := gap(pair, t)) * sign < 0 and not within(t, value)
+
+        def outside(pair):
+            return lambda t: integrate.comparison_side(pair, reader(t), comparisons) != 0
+
+        def unread(pair):
+            def fails(t):
                 try:
-                    accepted = exact = None
-                    if sign:
-                        first = before(a) - before(b)
-                        accepted = first, after(a) - after(b)
-                        exact = integrate.fixed_clock(pair, before, self.moves)
-                        if exact is None:
-                            exact = self._held_root(pair, first, solution, start, end, reader, ends)
-                    at = integrate.switch_time(
-                        pair,
-                        reader,
-                        start,
-                        end,
-                        self.plan.units,
-                        sign,
-                        accepted=accepted,
-                        exact=exact,
-                    )
-                except (ExpressionError, TypeError, ValueError, ArithmeticError, LookupError):
+                    gap(pair, t)
+                except _UNREAD:
+                    return True
+                return False
+
+            return fails
+
+        events, held = [], {}  # held: {pair: (what the step holds, the gap at the last read)}
+        starts = {}  # the gap at the start of each switch that the step holds from its start
+        reader(start)
+        ends = []  # the stores' rates at the step's two ends, once, when a switch needs them
+        for pair, sign in watched.items():
+            try:
+                first = gap(pair, start)
+                if sign == 0:
+                    mode = None if outside(pair)(start) else 'band'
+                elif first * sign > 0:
+                    mode = 'open'
+                    exact = integrate.fixed_clock(pair, reader(start), self.moves)
+                    if exact is None:
+                        exact = self._held_root(pair, first, solution, start, end, reader, ends)
+                    if exact is not None and start < exact <= end:
+                        events.append((exact, pair, 'switch'))
+                        continue
+                else:
+                    mode = 'departing' if integrate.contact_band(pair, reader, units)(start, first) else None
+            except _UNREAD:
+                continue
+            if mode is not None:
+                held[pair] = mode, first
+                if mode != 'departing':
+                    starts[pair] = first
+
+        def located(pair, before, t, whole, part):
+            """The time of a change of `pair` that the read at t finds after the read before: the time
+            that the search of the whole step finds (`whole`, the search of a step with no read
+            between its ends), where it is in (before, t]; else the time that the search between the
+            two reads finds (`part`)."""
+            if whole is not None and (before, t) != (start, end):
+                with suppress(*_UNREAD):
+                    at = whole()
+                    if at is not None and before < at <= t:
+                        return at
+            return self._locate(pair, part, before, t)
+
+        for before, t in pairwise(self._reads(start, end)):
+            if not held or any(at <= before for at, _, _ in events):
+                break
+            reader(t)
+            for pair, (mode, last) in list(held.items()):
+                sign = watched[pair]
+                try:
+                    now = gap(pair, t)
+                    if mode == 'band':
+                        change = outside(pair)(t)
+                    elif mode == 'open':
+                        change = now * sign <= 0
+                    else:
+                        change = now * sign <= 0 and wrong(pair, sign)(t)
+                except _UNREAD:
+                    test = unread(pair)
+                    at = self._locate(pair, lambda: integrate.first_outside(test, before, t), before, t)
+                    events.append((at, pair, 'band exit'))
+                    del held[pair]
                     continue
-            if at is not None and start < at <= end:
-                # Leaving equality restarts the field at its actual state. Only a physical
-                # crossing may place a stock on its target or consume a clock contact.
-                yield at, pair, 'switch' if sign else 'band exit'
+                if not change:
+                    held[pair] = ('open' if mode == 'departing' and now * sign > 0 else mode), now
+                    continue
+                del held[pair]
+                first = starts.get(pair)
+                if mode == 'open':
+                    within = integrate.contact_band(pair, reader, units)
+
+                    def crossing(low, high, accepted, pair=pair, sign=sign, within=within):
+                        return integrate.crossing_time(
+                            lambda at: gap(pair, at), low, high, side=sign, accepted=accepted, within=within
+                        )
+
+                    whole = None
+                    if first is not None:
+
+                        def whole(crossing=crossing, pair=pair, first=first):
+                            return crossing(start, end, (first, gap(pair, end)))
+
+                    part = partial(crossing, before, t, (last, now))
+                    events.append((located(pair, before, t, whole, part), pair, 'switch'))
+                else:
+                    test = outside(pair) if mode == 'band' else wrong(pair, sign)
+                    whole = None
+                    if mode == 'band' and first is not None:
+
+                        def whole(test=test):
+                            return integrate.first_outside(test, start, end) if test(end) else None
+
+                    part = partial(integrate.first_outside, test, before, t)
+                    events.append((located(pair, before, t, whole, part), pair, 'band exit'))
+        return events
+
+    @staticmethod
+    def _locate(pair, find, start, end):
+        """The time in (start, end] that `find()` gives for a change of the switch `pair` between two
+        reads of a step. A search that cannot give one stops the run by name."""
+        try:
+            at = find()
+        except _UNREAD as problem:
+            at, why = None, f': {problem}'
+        else:
+            why = ''
+        if at is None or not start < at <= end:
+            raise SimulationError(
+                f'the switch ({nodes.text(pair[0])}, {nodes.text(pair[1])}) changes its side between '
+                f'{start!r} h and {end!r} h, and the time of the change cannot be found{why}',
+                kind='contact_uncertified',
+            )
+        return at
 
     def _held_root(self, pair, first, solution, start, end, reader, ends):
         """The crossing of a store with a fixed threshold when the store moves at one rate through
@@ -1665,6 +1889,7 @@ class Sparse(MovingTransfers, Way):
 
             # Time-keyed rows remain selected until the scheduled key. The incoming trial
             # may extend through its time band to bracket a simultaneous store bound.
+            self.below = False
             self.solver = Radau(
                 field,
                 self.t,
@@ -1675,6 +1900,7 @@ class Sparse(MovingTransfers, Way):
                 atol=self.atol,
                 jac_sparsity=self.pattern(),
             )
+            self._test_requests(self.t, self.y)  # the start of the segment, which Radau evaluated
             self.capture = CollocationRates(
                 self.solver, lambda: self.last_rates, opening[0], legs=itemgetter(0)
             )
@@ -1688,6 +1914,7 @@ class Sparse(MovingTransfers, Way):
             if solver.status == 'finished' and solver.t < until:
                 solver.status = 'running'
         self.run.now = solver.t
+        self.below = False
         try:
             message = rate_guard.step(solver, self.guard_for(self.region.signs))
         except (ExpressionError, ArithmeticError, ValueError) as problem:
@@ -1716,6 +1943,11 @@ class Sparse(MovingTransfers, Way):
                 events.append((at, row, 'release'))
         events.extend(self._turns(solution, start, end))
         self.contacts, self.band_contacts = events, []
+        if not events:
+            # The state that Radau accepted at the end of the step, where it evaluated the rates. A
+            # step that an event cuts ends at another state: the next segment starts there and
+            # tests it (`_test_requests`).
+            self._test_requests(end, solver.y)
         ended = bool(events) or (solver.status == 'finished' and end in self.cap_turns)
         if events:
             end = min(at for at, _, _ in events)

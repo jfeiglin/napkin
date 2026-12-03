@@ -134,7 +134,6 @@ def rows(cases, methods, section, package, reason):
 
 
 PLAIN = ('default', 'component', 'sparse')
-MISSED = 'Sparse does not see x go above the mark inside one step: seen stays 0 L'
 COMPONENT_REFUSES = (
     'Component, the default, refuses a store on its bound between moving flows (method_cannot_hold), '
     'where Sparse completes'
@@ -143,17 +142,8 @@ COMPONENT_REFUSES = (
 # run that disagrees with the default or with a reference, `default` for the default itself.
 KNOWN = {
     **rows(
-        ['goal_plain', 'logistic'],
-        PLAIN,
-        '3.1',
-        'R1',
-        'a request below zero at a trial state stops the run (bad_setting); Component records it at 0 h',
-    ),
-    **rows(
         ['goal_max'], PLAIN, '3.1', 'C2', 'no rest on the comparison of max(0 L, ...) (departure_unresolved)'
     ),
-    **rows(['pulse', 'pulse_three_answers'], ['sparse'], '3.2', 'R1', MISSED),
-    **rows(['pulse_plan_picks_sparse', 'pulse_resolution'], ['default', 'sparse'], '3.2', 'R1', MISSED),
     **rows(['refuse', 'remedy_formula'], ['sparse'], '3.3', 'L3', COMPONENT_REFUSES),
     **rows(
         ['big_legs'],

@@ -200,7 +200,8 @@ def test_a_flow_whose_rate_goes_below_zero_inside_a_long_step_stops_the_run():
     assert 0 < len(solver_steps(program, hours)) < 3 * hours / 4
     below = cells(parts, [{'rise': 0.0003}, {'rise': 0.001}])
     record = run(below, configured(hours))
-    assert "Negative flow rates: ['cells[1].drain']" in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'bad_setting'
+    assert 'cells[1].drain' in record.failure.detail('message')
     assert record.failure.t <= 0.4 / 0.001
 
 

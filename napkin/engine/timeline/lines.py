@@ -40,10 +40,12 @@ import math
 
 import numpy as np
 
+from ...core import expr as nodes
 from .. import departure
 from ..allocation import StockFaces
 from ..continuous.transfers import HeldAmounts
 from ..failures import SimulationError
+from ..requests import requests, within_band
 from .contacts import continued_lines, put_lines
 from .family import Columns, due_through
 from .network import BACKWARD, FORWARD, IN, OUT, SIDES, Asked, Instant, network_of
@@ -66,6 +68,7 @@ class Lines(Way):
         self.net, connections, self.recorded = network_of(run, sets, stores)
         self.flows, self.stores = self.net.flows, stores
         self.requests = [connection.request for connection in connections]
+        self.request_nodes = [nodes.ref(name) for name in self.requests]  # for the band of each request
         self.capped = [k for k, connection in enumerate(connections) if connection.capacity is not None]
         self.capacities = [connections[k].capacity for k in self.capped]
         self.end_settings = []  # (side, store, which, engine name)
@@ -120,9 +123,11 @@ class Lines(Way):
     # ---- what is asked --------------------------------------------------------------------------
 
     def _asked(self, t):
-        """What the connections and the endpoints ask at time t."""
+        """What the connections and the endpoints ask at time t, a moment, which the lines accept."""
         columns, count = self.columns, len(self.stores)
-        request = asked_of(self.net, np.array(columns.at(self.requests, t), dtype=float), t)
+        within = within_band(self.plan.units.comparisons, self.request_nodes, columns.reader(t))
+        raw = np.array(columns.at(self.requests, t), dtype=float)
+        request = asked_of(self.net, raw, t, accepted=True, within=within)
         capacity = np.full(len(self.rate), math.inf)
         if self.capped:
             capacity[self.capped] = columns.at(self.capacities, t)
@@ -434,27 +439,29 @@ class Lines(Way):
         """Nothing to commit: a line holds to its next event."""
 
 
-def asked_of(net, raw, t):
+def exempt_of(net):
+    """The connections whose request may be below zero: the legs of a route (the request that the
+    route's sign names may cross zero) and the free pipes (`requests`)."""
+    if net.plain:
+        return net.free_pipe
+    return (net.roles == FORWARD) | (net.roles == BACKWARD) | net.free_pipe
+
+
+def asked_of(net, raw, t, *, accepted, within=None, authored=None):
     """The requests of the connections from the values of their request names at time t: a leg of a
-    route reads the positive part of the route's signed request in its direction (the request that
-    the route's sign names may cross zero), and any other request must be a number not below zero."""
-    request = raw.copy()
-    if not net.plain:
-        forward, backward = net.roles == FORWARD, net.roles == BACKWARD
-        request[forward] = np.maximum(raw[forward], 0.0)
-        request[backward] = np.maximum(-raw[backward], 0.0)
-        signed = forward | backward
-    else:
-        signed = np.zeros(len(raw), dtype=bool)
+    route reads the positive part of the route's signed request in its direction, and any other
+    request follows the rule of its sign at a state that the method accepts or at a trial state
+    (`engine.requests.requests`, which gives `within` and `authored`)."""
     if not np.isfinite(raw).all():
         k = int(np.flatnonzero(~np.isfinite(raw))[0])
         raise SimulationError(
             f'{net.connections[k]}: a request that is {raw[k]:g} at {t:g} h', kind='bad_setting'
         )
-    negative = (raw < 0) & ~signed & ~net.free_pipe
-    if negative.any():
-        k = int(np.flatnonzero(negative)[0])
-        raise SimulationError(
-            f'Negative flow rates: {net.connections[k]} asks {raw[k]:g} at {t:g} h', kind='bad_setting'
-        )
+    request = requests(
+        raw, t, net.connections, accepted=accepted, within=within, exempt=exempt_of(net), authored=authored
+    )
+    if not net.plain:
+        forward, backward = net.roles == FORWARD, net.roles == BACKWARD
+        request[forward] = np.maximum(raw[forward], 0.0)
+        request[backward] = np.maximum(-raw[backward], 0.0)
     return request

@@ -72,7 +72,9 @@ it; each solve is an entry `solve` of the trace, at its time and round.
 
 A problem that reads what moves (a store of the set through a setting, a relation or a domain, or
 the time) runs on `MovingDeclared`: its rates follow the state, solved at each trial state of an
-integrator, in a set of at most `MOVING` stores; a larger one stops by name (D3).
+integrator, in a set of any size (change 3). Each evaluation of the rates that the integrator asks for
+counts against the budget of evaluations of the run (`Numerics.max_evaluations`), as an evaluation
+of the rates of Component and Sparse does.
 
 The answer is polished (`polished`): put exactly on the bounds and rows that it holds to the
 library's tolerance, so that at a vertex its numbers are the vertex's, as exact arithmetic gives.
@@ -122,12 +124,13 @@ from ..continuous.transfers import (
 )
 from ..continuous.walk import walked
 from ..failures import SimulationError
+from ..requests import within_band
 from ..solve import FLOW, OTHER, Budget, Problem, SolveFailure, Solver
 from ..solve.scaled import served_rows
 from .collections import selected
 from .contacts import continued_lines, put_bounds, put_lines
 from .family import Columns, due_through
-from .lines import asked_of
+from .lines import asked_of, exempt_of
 from .network import (
     BACKWARD,
     DIRECT,
@@ -152,7 +155,6 @@ from .record import fitted
 from .region import Region, key_surfaces
 from .way import MovingTransfers, Way
 
-MOVING = 20  # the most stores of a declared solver's set whose problem moves between moments
 ANSWER = 1e-7  # the precision of an answer of the solve library, relative to its size
 # An answer this near a bound or a row's side, relative to their size, holds it exactly: the
 # library keeps each optimum and each fair level to about 1e-7 (`solve/ranked.py` KEPT, `fair.py`
@@ -231,6 +233,11 @@ class Former:
         self._reads = {}
         self._names = {}  # what each name that reads an unknown gives at the instant (`_name`)
         self._touch = None  # the place of each store in the oracle's order (`_first_touch`)
+        # The rule of the sign of a request (`engine.requests`): whether the problem is made at a
+        # state that the way accepts (a trial state of `MovingDeclared` is none), and whether a
+        # request was below zero at a trial state since the way last tested an accepted one.
+        self.accepted, self.below = True, False
+        self.exempt = exempt_of(net)
 
     # ---- whether a name reads an unknown -------------------------------------------------------
 
@@ -262,7 +269,7 @@ class Former:
         self._names = {}  # what each name that reads an unknown gives at this instant (`_name`)
         self.pending, self.rows = [], []  # positive parts (key, Affine), rows (key, terms, lower, upper)
         problem = self.problem_
-        requests = asked_of(net, np.array(self._settings([c.request for c in self.connections], t), float), t)
+        requests = self.asked(t)
         capped = [k for k, c in enumerate(self.connections) if c.capacity is not None]
         capacity = np.full(len(self.connections), math.inf)
         if capped:
@@ -622,6 +629,28 @@ class Former:
             return read(name)
 
         return observed
+
+    def asked(self, t):
+        """The request of each connection at time t, by the rule of its sign (`engine.requests`):
+        tested where the problem is made at a state that the way accepts (`accepted`)."""
+        self.t = t
+        raw = np.array(self._settings([c.request for c in self.connections], t), float)
+        within = authored = None
+        if np.any((raw < 0) & ~self.exempt):
+            if self.accepted:
+                read = self._reader()
+                of = [nodes.ref(c.request) for c in self.connections]
+                within = within_band(
+                    self.plan.units.comparisons, of, lambda node: self._known_value(node, read)
+                )
+                if self.region is not None and self.region.signs:
+                    # A held branch can continue below zero past its switch: the request that the
+                    # program writes decides there.
+                    def authored(k):
+                        return self.run.value(self.connections[k].request, t)
+            else:
+                self.below = True
+        return asked_of(self.net, raw, t, accepted=self.accepted, within=within, authored=authored)
 
     def _settings(self, names, t):
         if self.region is None:
@@ -1542,23 +1571,22 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
     output, the rates and the results from solves at the fitted times.
 
     Each evaluation of the rates is a whole solve, and Radau's Jacobian by differences costs one for
-    each store, so a step costs a few solves times the stores. A set of more than `MOVING` stores
-    stops the run when it is built, with a diagnostic that names the solver, what moves and the
-    limit, and never holds a moving rate at its value of the last moment (D3: a large valid model may
-    stop with an explicit failure of time; it never freezes a moving rate)."""
+    each store, so a step costs a few solves times the stores. A set of any size runs (change 3): each
+    evaluation of the rates that the integrator asks for counts against the run's budget of
+    evaluations (`Numerics.max_evaluations`, `_integrated_rates`), and a run that needs more stops by
+    name (`evaluation_budget`).
+    It never holds a moving rate at its value of the last moment (D3: a large valid model may stop
+    with an explicit failure of time; it never freezes a moving rate).
+
+    A request below zero at a trial state counts as zero, and stops nothing; the step tests the
+    requests at the state that it accepts (`_test_requests`), by the rule of their sign
+    (`engine.requests`)."""
 
     lines = False
 
     def __init__(self, run, connected, values, t, key):
         super().__init__(run, connected, values, t, key)
-        if len(self.stores) > MOVING:
-            raise SimulationError(
-                f'the solver {self.declared.id}: its problem reads what moves between moments, so its '
-                f'{len(self.stores)} stores follow a solve at each trial state of the integrator; a '
-                f'set of more than {MOVING} stores would take a whole solve for each store at each '
-                'step, and stops here: read values that hold between moments, or split the set',
-                kind='method_cannot_hold',
-            )
+        self.evaluations = 0  # the evaluations that the integrator asked for (`_integrated_rates`)
         self.time = self.t0
         self.held_comparisons = None
         self.low, self.high = self.faces.flags(self.y)
@@ -1729,7 +1757,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         key = (float(t), trial.tobytes(), self.low.tobytes(), self.high.tobytes())
         found = self._cache.get(key)
         if found is None:
-            self.trial = trial
+            self.trial, self.former.accepted = trial, False
             try:
                 flows, results = self.answer(float(t), self.low, self.high)
                 found = (flows, results, self._net(flows), self.former.requests)
@@ -1737,7 +1765,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                 self.failed = float(t), np.array(y, copy=True)
                 raise
             finally:
-                self.trial = None
+                self.trial, self.former.accepted = None, True
             if len(self._cache) > 256:
                 self._cache.clear()
             self._cache[key] = found
@@ -1763,7 +1791,11 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
 
     def _integrated_rates(self, t, y):
         """Advance gross physical legs with their store derivatives using the same trial solve.
-        Only the accepted dense prefix is consumed. The leg coordinates never enter the LP."""
+        Only the accepted dense prefix is consumed. The leg coordinates never enter the LP. Each
+        evaluation that the integrator asks for counts against the budget of evaluations of the run."""
+        self.evaluations += 1
+        if self.evaluations > self.plan.numerics.max_evaluations:
+            raise SimulationError('Numerical evaluation budget exceeded', kind='evaluation_budget')
         flows, _, net, requests = self._at(t, y)
         carried = self.physical_rates(flows, requests)
         return np.concatenate((self._physical_net(net, carried), carried))
@@ -1858,6 +1890,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                         atol=self.step_atol,
                         max_step=numerics.max_step,
                     )
+                self.former.below = False
                 message = rate_guard.step(solver, self.guard_for(self.region.signs))
                 if solver.status == 'failed':
                     raise SimulationError(
@@ -1866,6 +1899,8 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                 start, end = float(solver.t_old), float(solver.t)
                 output = solver.dense_output()
                 found = self._events(output, start, end, armed)
+                if not found:
+                    self._test_requests(end, solver.y)  # the state that the step accepts
             except (SimulationError, ExpressionError, ArithmeticError):
                 solver = None
                 if self.failed is not None and self.failed[0] - now > numerics.crossing:
@@ -1906,6 +1941,19 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         )
         return Segment(self.time, now, OdeSolution(times, outputs), event, plain, openings)
 
+    def _test_requests(self, t, y):
+        """Test the requests at the state (t, y) that a step accepts, by the rule of their sign
+        (`engine.requests`), where a trial state of the step had a request below zero."""
+        former = self.former
+        if not former.below:
+            return
+        former.below = False
+        before, self.trial = former.t, self._held(y)
+        try:
+            former.asked(t)
+        finally:
+            self.trial, former.t = None, before
+
     def _events(self, solution, start, end, armed):
         """Locate store contacts and switch operands on this smooth step's dense trajectory."""
         found = [(at, self.stores[row], kind) for at, row, kind in armed.crossings(solution, start, end)]
@@ -1924,12 +1972,13 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                     return gap > 0
                 mask = np.zeros(len(self.stores), dtype=bool)
                 mask[row] = True
-                self.trial = self._held(state)
+                # A state of the dense output between the accepted states: a trial state.
+                self.trial, self.former.accepted = self._held(state), False
                 try:
                     self._formed(t, self.low, self.high)
                     rate = self._face_rates(flows, mask, requests)[row]
                 finally:
-                    self.trial = None
+                    self.trial, self.former.accepted = None, True
                 return direction * rate > 0
 
             if departing(end):

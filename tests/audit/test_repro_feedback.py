@@ -96,9 +96,9 @@ def rate(name, flow, times):
 @pytest.mark.parametrize(
     ('name', 'owner', 'stock'),
     [
-        pytest.param('goal_plain', 'tank', 'level', marks=xfail('audit 3.1; package R1')),
+        ('goal_plain', 'tank', 'level'),
         pytest.param('goal_max', 'tank', 'level', marks=xfail('audit 3.1; package C2')),
-        pytest.param('logistic', 'pop', 'x', marks=xfail('audit 3.1; package R1')),
+        ('logistic', 'pop', 'x'),
     ],
 )
 def test_a_stock_that_approaches_its_goal_completes_its_horizon(name, owner, stock):
@@ -152,8 +152,8 @@ def test_a_level_with_a_pulse_follows_its_closed_form(name):
     [
         'pulse',
         'pulse_three_answers',
-        pytest.param('pulse_plan_picks_sparse', marks=xfail('audit 3.2; package R1')),
-        pytest.param('pulse_resolution', marks=xfail('audit 3.2; package R1')),
+        'pulse_plan_picks_sparse',
+        'pulse_resolution',
     ],
 )
 def test_a_pulse_above_a_mark_is_counted(name):

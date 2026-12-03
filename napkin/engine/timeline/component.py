@@ -294,6 +294,7 @@ class Component:
             # outside its bounds.
             for k in range(len(numerical.t) - 1):
                 check_bounds(s, numerical.y[:, k])
+            field.accepted(numerical.t, numerical.y)  # the sign of each request (`Field.accepted`)
         check_bounds(s, last, at=found.end, targets=found.targets, solution=solution)
         reached = tuple(sorted((found.targets or {}).items()))
         return Segment(start, found.end, solution, first, last, numerical, reached)

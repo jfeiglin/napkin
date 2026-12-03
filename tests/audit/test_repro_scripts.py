@@ -99,7 +99,7 @@ def window(kind, mark):
 
 @pytest.mark.parametrize(
     'kind',
-    ['one', pytest.param('two', marks=xfail('audit 3.2; package R1'))],
+    ['one', 'two'],
     ids=['one_inflow', 'two_inflows'],
 )
 @pytest.mark.parametrize('depth', [2e-6, 2e-5])
@@ -329,7 +329,7 @@ def staffing(count):
     )
 
 
-@pytest.mark.parametrize('count', [20, pytest.param(21, marks=xfail('audit 3.8; package R1'))])
+@pytest.mark.parametrize('count', [20, 21])
 def test_a_declared_solver_reads_any_number_of_stocks_that_move(count):
     """Change 3: no limit of size stops a run. The solver's problem reads `count` stocks that move
     (MovingDeclared), and gives care their sum: count (10 - t) h."""
