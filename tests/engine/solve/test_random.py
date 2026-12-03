@@ -9,8 +9,8 @@
    and closed routes, against brute force: linprog's `max t`, then one program for each pending
    claim, on the optimal face given as a row.
 
-A held claim keeps its level to 1e-7 of its request (`fair.FIX`), so an answer that follows from
-fair sharing is compared within 1e-5 of the sizes of its problem.
+A held claim keeps its level to 1e-7 of its request (`numerics.FAIR_LEVEL_KEPT`), so an answer that
+follows from fair sharing is compared within 1e-5 of the sizes of its problem.
 """
 
 from fractions import Fraction

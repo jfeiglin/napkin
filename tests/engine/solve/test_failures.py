@@ -127,7 +127,7 @@ def test_the_distance_step_stops_by_name_at_its_budget():
 
 
 def test_a_stage_whose_ldl_solve_misses_its_accuracy_goes_on_by_superlu(monkeypatch):
-    # every solve by LDL' misses ACCURATE: the stage goes on by SuperLU, which answers the band
+    # every solve by LDL' misses DISTANCE_LDL_ERROR: the stage goes on by SuperLU, which answers the band
     # 4 <= x + y <= 6 nearest (0, 0) at (2, 2)
     def inaccurate(self, rhs):
         raise distance._Inaccurate

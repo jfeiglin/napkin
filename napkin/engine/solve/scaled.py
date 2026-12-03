@@ -82,10 +82,11 @@ def row_max(A):
 
 def served_rows(F, request, scale=None):
     """The served fraction of each claim per unit of the unknowns (in working units, times `scale`):
-    claim i's row of F over request_i. A request below `TINY` is no claim (`network.is_claim`), but a
-    small normal request can still overflow on the way: (1 / request) times a coefficient, or times a
-    large scale. Such rows are formed again in one step, F_i * scale / request_i. A row that is still
-    not finite has a served fraction that no float holds: a named failure, never a dropped claim."""
+    claim i's row of F over request_i. A request below `numerics.CLAIM_FLOOR` is no claim
+    (`network.is_claim`), but a small normal request can still overflow on the way: (1 / request)
+    times a coefficient, or times a large scale. Such rows are formed again in one step,
+    F_i * scale / request_i. A row that is still not finite has a served fraction that no float holds:
+    a named failure, never a dropped claim."""
     with np.errstate(over='ignore'):
         rows = sp.diags_array(1.0 / request) @ F
         if scale is not None:

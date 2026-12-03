@@ -36,6 +36,7 @@ import numpy as np
 from ...distributions import FAMILIES, PERT_WEIGHT, quantile
 from ...program.config import MEDIAN
 from ..failures import SimulationError
+from ..numerics import TAIL_DEPTH
 
 
 def uniform(seed, key):
@@ -63,19 +64,16 @@ def numeric(distribution, units, u):
 # Gauss-Legendre points and weights on [-1, 1], for the moments of a normal truncated to an
 # interval (`_tail`).
 _POINTS, _WEIGHTS = np.polynomial.legendre.leggauss(64)
-# How far into a tail its density counts: past the point where it has fallen by e^-50 from where the
-# interval starts, what is left changes no moment by a part in 1e20.
-_DEPTH = 50.0
 _HALF_LOG_TAU = 0.5 * math.log(2.0 * math.pi)
 
 
 def _tail(alpha, width):
     """The density of a standard normal on [alpha, alpha + width], alpha >= 0, as quadrature: points
     y from alpha, and the weights of the density at alpha + y relative to its value at alpha,
-    e^(-alpha y - y^2/2). The points end where that has fallen by e^-50 (`_DEPTH`), or at the end of
+    e^(-alpha y - y^2/2). The points end where that has fallen by e^-50 (`TAIL_DEPTH`), or at the end of
     the interval, so the density falls by the same factor over them however far out the tail lies:
     nothing underflows, and no mass is a difference of two masses near 1."""
-    reach = 2.0 * _DEPTH / (alpha + math.sqrt(alpha * alpha + 2.0 * _DEPTH))
+    reach = 2.0 * TAIL_DEPTH / (alpha + math.sqrt(alpha * alpha + 2.0 * TAIL_DEPTH))
     end = min(width, reach)
     y = 0.5 * end * (_POINTS + 1.0)
     return y, 0.5 * end * _WEIGHTS * np.exp(-alpha * y - 0.5 * y * y)

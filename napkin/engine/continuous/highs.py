@@ -29,6 +29,8 @@ import highspy
 import numpy as np
 from scipy.optimize import OptimizeResult, linprog
 
+from ..numerics import LINPROG_CHECK
+
 # The parts of HiGHS that the engine uses (see the module text): a new instance of the solver is
 # `Highs()`; the data that it takes and gives; its statuses; and its infinity.
 Highs = highspy.Highs
@@ -58,8 +60,6 @@ OPTIONS.simplex_strategy = highspy.simplex_constants.SimplexStrategy.kSimplexStr
 # The solver's tolerance for a satisfied bound: a solution may lie this far past it, in the units of
 # the variables (served fractions from 0 to 1 at a boundary allocation).
 FEASIBILITY = OPTIONS.primal_feasibility_tolerance
-# linprog's check of a solution (`_check_result`), with its default tolerance of 1e-9.
-TOLERANCE = np.sqrt(1e-9) * 10
 # The solver refuses a program with a coefficient of LARGEST (1e15) or more (its "Model error", which
 # linprog reports with the status of a program that has no answer, 2), drops each coefficient of
 # SMALLEST (1e-9) or less without a word, and reads a bound of BOUNDLESS (1e20) or more as none.
@@ -135,9 +135,9 @@ def solve(c, a_ub, b_ub, a_eq, b_eq, bounds):
         or np.isnan(objective)
         or np.isnan(slack).any()
         or np.isnan(residual).any()
-        or not np.all((x >= limits[:, 0] - TOLERANCE) & (x <= limits[:, 1] + TOLERANCE))
-        or (slack < -TOLERANCE).any()
-        or (np.abs(residual) > TOLERANCE).any()
+        or not np.all((x >= limits[:, 0] - LINPROG_CHECK) & (x <= limits[:, 1] + LINPROG_CHECK))
+        or (slack < -LINPROG_CHECK).any()
+        or (np.abs(residual) > LINPROG_CHECK).any()
     ):
         return fallback()
     return OptimizeResult(x=x, fun=objective, status=0, success=True)

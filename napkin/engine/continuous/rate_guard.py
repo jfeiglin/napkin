@@ -19,13 +19,12 @@ from ...core import derivatives, expr, intervals, ops
 from ...core.comparisons import against
 from ...core.errors import ExpressionError
 from ..failures import SimulationError
+from ..numerics import PROOF_HALVINGS
 from ..solvers import retry_shorter
 from .transfers import _WEIGHTS
 
 # What a proof can raise when a bound is unavailable.
 _UNPROVED = (ExpressionError, ArithmeticError, LookupError, TypeError, ValueError, RecursionError)
-# The most halvings of a step's proof cell before the guard retries the physical step.
-DEPTH = 4
 
 
 def _bind(run, name, definition, fixed, aliases, operands, sides):
@@ -199,18 +198,20 @@ def _subdivided(error, start, end, allowance):
 
     `error(a, b)` bounds the integrated error on the cell [a, b]. A prefix meets its cells, so its
     error is at most the sum of their errors: all cells share the one allowance. Halve the cell with
-    the largest error, to DEPTH halvings of the step, until the sum fits."""
+    the largest error, to PROOF_HALVINGS halvings of the step, until the sum fits."""
     middle = start + (end - start) / 2
     cells = [(error(start, middle), start, middle, 1), (error(middle, end), middle, end, 1)]
     while (total := math.fsum(cell[0] for cell in cells)) > allowance:
         # Stop when the cells cannot fit even if each halving left halves their errors. This only
         # saves work: the step is then retried. A cell with no finite bound yet can still fit.
         hoped = (
-            size / 2 ** (DEPTH - depth) for size, _, _, depth in cells if size < math.inf or depth == DEPTH
+            size / 2 ** (PROOF_HALVINGS - depth)
+            for size, _, _, depth in cells
+            if size < math.inf or depth == PROOF_HALVINGS
         )
         if math.fsum(hoped) > allowance:
             return None
-        worst = max(cell for cell in cells if cell[3] < DEPTH)
+        worst = max(cell for cell in cells if cell[3] < PROOF_HALVINGS)
         cells.remove(worst)
         _, a, b, depth = worst
         middle = a + (b - a) / 2

@@ -240,6 +240,7 @@ GUARDS = {
         'tests/model/test_structure_checks.py',
     ],
     'napkin/program/checkpoint.py': ['tests/test_restored_edit_stops.py', 'tests/engine/test_edits.py'],
+    'napkin/program/config.py': ['tests/architecture/test_numerics.py', 'tests/test_api.py'],
     'napkin/program/record.py': [
         'tests/engine/test_record_claims.py',
         'tests/engine/test_reader_history.py',
@@ -284,6 +285,19 @@ GUARDS = {
     ],
     'napkin/engine/estimators.py': ['tests/engine/test_estimators.py'],
     'napkin/engine/expectations.py': ['tests/engine/test_expectations.py'],
+    # The tolerances of the engine: the guard of their home and the tests that read them by name.
+    'napkin/engine/numerics.py': [
+        'tests/architecture/test_numerics.py',
+        'tests/engine/solve/',
+        'tests/engine/test_radau.py',
+        'tests/engine/test_chattering.py',
+        'tests/engine/test_methods.py',
+        'tests/engine/test_sampling.py',
+        'tests/engine/test_published_answers.py',
+        'tests/engine/test_program_units.py',
+        'tests/reference/test_switch_band.py',
+        'tests/commands/test_contract.py',
+    ],
     'napkin/engine/report.py': [
         'tests/commands/test_run_report.py',
         'tests/acceptance/test_rules_across_paths.py',

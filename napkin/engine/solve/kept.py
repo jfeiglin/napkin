@@ -29,11 +29,11 @@ default). Two failures at 30,000 places (`scratch/rewrite/b1/solve/bench.py` at 
   answer, up to 1.1e-4 on a balance row (3.4e-5 of the size of its terms) at the 145th, which HiGHS,
   checking its own updated activities, reported as optimal; its t* was 3.4e-7 above that of the same
   program solved cold on a fresh instance, the claims it held cut the face, and the 147th program
-  was infeasible. Fair sharing now refactorizes every 100 updates (`fair.UPDATES`): the largest
+  was infeasible. Fair sharing now refactorizes every 100 updates (`FAIR_BASIS_UPDATES`): the largest
   drift over those programs was then 5.1e-8 of the size, and t* that of the fresh instance.
 
 So a run whose status says nothing of the program (not in STATED), or whose answer misses a row or
-a bound of the program by more than MISS times the primal tolerance of the run, relative to the size
+a bound of the program by more than HIGHS_MISS times the primal tolerance of the run, relative to the size
 of its terms (a check of A x on the instance's own matrix, `Kept.A`), is made again on a fresh
 instance with the same program, options and basis, then on one with no basis (`Kept.run`). The
 program is the same, so the answer is the same; only the work grows.
@@ -53,6 +53,7 @@ import numpy as np
 import scipy.sparse as sp
 
 from ..continuous import highs
+from ..numerics import HIGHS_MISS, HIGHS_TIGHT
 from .failures import NUMERICAL, SolveFailure
 
 INF = highs.kHighsInf
@@ -68,13 +69,8 @@ STEP = 'the kept instance'
 # The statuses that say something of the program. Any other (kUnknown, an error of HiGHS) says nothing
 # of it, and the run is made again on a fresh instance (`Kept.run`).
 STATED = (OPTIMAL, EMPTY, Status.kInfeasible, Status.kUnbounded, Status.kUnboundedOrInfeasible)
-# An optimum whose values miss the program by more than this many times the primal tolerance of its
-# run, relative to the size of the terms, is no answer either (`Kept.run`).
-MISS = 10.0
 DUAL_SIMPLEX = 1  # HiGHS's simplex_strategy for the dual simplex
 PRIMAL_SIMPLEX = 4  # and for the primal simplex
-# The tightest tolerances that HiGHS takes, for a second run whose duals must be exact (`Kept.tight`).
-TIGHT = 1e-10
 
 
 class Run:
@@ -354,11 +350,11 @@ class Kept:
 
     def _checked(self, run):
         """`run` with `answered`: its status says something of the program, and an optimum holds the
-        rows and bounds to MISS times the primal tolerance of the run (`_missed`)."""
+        rows and bounds to HIGHS_MISS times the primal tolerance of the run (`_missed`)."""
         run.answered = run.status in STATED
         if run.status == OPTIMAL:
             run.missed, run.missed_by = self._missed(run.x)
-            run.answered = run.missed <= MISS * self.s.getOptionValue('primal_feasibility_tolerance')[1]
+            run.answered = run.missed <= HIGHS_MISS * self.s.getOptionValue('primal_feasibility_tolerance')[1]
         return run
 
     def _missed(self, x):
@@ -419,8 +415,8 @@ class Kept:
         """One more run from the present basis with the tightest tolerances of HiGHS, so that its
         duals are exact where the first run left a dual of the wrong sign within its tolerance."""
         with (
-            self.option('dual_feasibility_tolerance', TIGHT),
-            self.option('primal_feasibility_tolerance', TIGHT),
+            self.option('dual_feasibility_tolerance', HIGHS_TIGHT),
+            self.option('primal_feasibility_tolerance', HIGHS_TIGHT),
         ):
             return self.run()
 

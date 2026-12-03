@@ -457,7 +457,8 @@ A study runs one program under several configurations (`napkin/engine/study.py`)
 
 ## Tolerances and reproducibility
 
-The numerical settings of a run (`Numerics`) set every tolerance of the engine:
+The numerical settings of a run (`Numerics`) set these tolerances of the engine. The comparison
+factor is `Numerics.comparison_factor`, the larger of `rtol` and `atol_factor`.
 
 | Tolerance | Value | Where it applies |
 | --- | --- | --- |
@@ -466,6 +467,10 @@ The numerical settings of a run (`Numerics`) set every tolerance of the engine:
 | Integration accuracy | `rtol`, and `atol_factor` times the integration size (Component) or the scale (Sparse, MovingDeclared) of each stock | The numerical methods ([methods.md](methods.md#integration-tolerances)). |
 | Crossing tolerance | `crossing`, 1e-8 h | The time of a contact or a crossing, and the time between two moments. |
 | Step cap | `max_step`, 1 h, or the `resolution` of the scenario | The interval at which a numerical method reads its roots and its field inside a long step. |
+
+No configuration sets the tolerances and the limits of the numerical methods themselves. They are
+the constants of `napkin/engine/numerics.py`, with one name and one line of text for each
+meaning. No other module of the engine defines a tolerance (`tests/architecture/test_numerics.py`).
 
 A declared `scale` can change only three things ([change 33](../design/decisions.md#change-33)):
 

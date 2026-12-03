@@ -154,30 +154,33 @@ dual, this is the optimal face itself, and it adds no row.
 
 Pinning is exact only with an optimal dual. So `ranked.exact` decides, for each objective and each fair
 program, whether an answer is exact enough to pin. It runs the program again at HiGHS's tightest
-tolerance (`kept.TIGHT`, 1e-10) in two cases:
+tolerance (`HIGHS_TIGHT`, 1e-10) in two cases:
 
-- a dual has the wrong sign by more than `TAU`;
-- the answer misses a row or a bound by more than `TIGHT`, in the working units of the program
+- a dual has the wrong sign by more than `RANKED_DUAL`;
+- the answer misses a row or a bound by more than `HIGHS_TIGHT`, in the working units of the program
   (`missed_by`).
 
-A held fair claim gets a lower bound `FIX` below its level, never an equality, because HiGHS knows the
-level only to its feasibility tolerance.
+A held fair claim gets a lower bound `FAIR_LEVEL_KEPT` below its level, never an equality, because
+HiGHS knows the level only to its feasibility tolerance.
 
-| Constant | Value | Where | What it decides |
+The tolerances of the library are in `napkin/engine/numerics.py`, with the other tolerances of the
+engine.
+
+| Constant | Value | Used in | What it decides |
 | --- | --- | --- | --- |
-| `ranked.TAU` | 1e-9 | `napkin/engine/solve/ranked.py` | A reduced cost or a dual above this is not zero. |
-| `ranked.KEPT` | 1e-7 | `napkin/engine/solve/ranked.py` | An optimum is kept to this, relative to the magnitude of its terms. |
-| `ranked.NEAR` | 1e-9 | `napkin/engine/solve/ranked.py` | A value this near its bound, relative to the bound, rests on it. |
-| `kept.TIGHT` | 1e-10 | `napkin/engine/solve/kept.py` | The tight primal tolerance of HiGHS. |
-| `kept.MISS` | 10 | `napkin/engine/solve/kept.py` | A run that misses its program by more than this times the primal tolerance, relative to the magnitude of its terms, runs again on a fresh instance. |
-| `fair.TAU` | 1e-9 | `napkin/engine/solve/fair.py` | A claim whose dual is above this is held at its level. |
-| `fair.FIX` | 1e-7 | `napkin/engine/solve/fair.py` | A held claim keeps its level to this. |
-| `fair.FULL` | 1e-9 | `napkin/engine/solve/fair.py` | A level within this of one serves every pending claim in full. |
-| `fair.UPDATES` | 100 | `napkin/engine/solve/fair.py` | HiGHS factorizes its basis again after this many updates. |
-| `distance.TOL` | 1e-9 | `napkin/engine/solve/distance.py` | A row is met when its residual is below this times one plus the magnitude of its terms. |
-| `distance.FEASIBLE` | 1e-7 | `napkin/engine/solve/distance.py` | A stalled method counts a row as met to this. |
-| `distance.ACCURATE` | 1e-10 | `napkin/engine/solve/distance.py` | An LDL' solve with a backward error above this goes to SuperLU. |
-| `solver.CHECK` | 1e-6 | `napkin/engine/solve/solver.py` | The end checks of a row, a bound and a fair level, relative to the magnitude of the terms. |
+| `RANKED_DUAL` | 1e-9 | `solve/ranked.py` | A reduced cost or a dual above this is not zero. |
+| `RANKED_KEPT` | 1e-7 | `solve/ranked.py` | An optimum is kept to this, relative to the magnitude of its terms. |
+| `RANKED_ON_BOUND` | 1e-9 | `solve/ranked.py` | A value this near its bound, relative to the bound, rests on it. |
+| `HIGHS_TIGHT` | 1e-10 | `solve/kept.py` | The tight primal tolerance of HiGHS. |
+| `HIGHS_MISS` | 10 | `solve/kept.py` | A run that misses its program by more than this times the primal tolerance, relative to the magnitude of its terms, runs again on a fresh instance. |
+| `FAIR_DUAL` | 1e-9 | `solve/fair.py` | A claim whose dual is above this is held at its level. |
+| `FAIR_LEVEL_KEPT` | 1e-7 | `solve/fair.py` | A held claim keeps its level to this. |
+| `FAIR_FULL` | 1e-9 | `solve/fair.py` | A level within this of one serves every pending claim in full. |
+| `FAIR_BASIS_UPDATES` | 100 | `solve/fair.py` | HiGHS factorizes its basis again after this many updates. |
+| `DISTANCE_MET` | 1e-9 | `solve/distance.py` | A row is met when its residual is below this times one plus the magnitude of its terms. |
+| `DISTANCE_STALLED_MET` | 1e-7 | `solve/distance.py` | A stalled method counts a row as met to this. |
+| `DISTANCE_LDL_ERROR` | 1e-10 | `solve/distance.py` | An LDL' solve with a backward error above this goes to SuperLU. |
+| `ANSWER_CHECK` | 1e-6 | `solve/solver.py` | The end checks of a row, a bound and a fair level, relative to the magnitude of the terms. |
 
 **The kept instance.** One `solve.Solver` serves each declared solver for the whole run
 (`Ways.kept`). Its HiGHS instance follows each new problem by the keys of its unknowns and rows. It
@@ -275,8 +278,8 @@ same answers bit for bit. One `Solver` for each declared solver of a run, and no
 make sure of this. Anything else agrees within the tolerances of the steps
 ([change 11](../design/decisions.md#change-11)). Examples are a sample alone or in a batch, a problem
 formed fresh against a kept one, and another platform. There a threshold at a tolerance boundary can
-decide differently. Such a threshold is a dual against `TAU`, a level against `FULL`, a miss against
-`MISS`, or a residual against the stall rule. Then the work differs and the answers agree within the
+decide differently. Such a threshold is a dual against `RANKED_DUAL` or `FAIR_DUAL`, a level against
+`FAIR_FULL`, a miss against `HIGHS_MISS`, or a residual against the stall rule. Then the work differs and the answers agree within the
 tolerances. A solve near a budget can pass in one setting and stop by name in another.
 
 ## Speed

@@ -30,14 +30,12 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from ..program.config import SAMPLED
-
-# The most samples of one study.
-LIMIT = 100_000
+from .numerics import MOST_SAMPLES
 
 
 @dataclass(frozen=True)
 class SamplingSettings:
-    """The samples of a Monte Carlo study: how many (1 to `LIMIT`), and the seed of the study (a whole
+    """The samples of a Monte Carlo study: how many (1 to `MOST_SAMPLES`), and the seed of the study (a whole
     number from 0 to 2^63 - 1)."""
 
     samples: int = 200
@@ -47,9 +45,9 @@ class SamplingSettings:
         if (
             isinstance(self.samples, bool)
             or not isinstance(self.samples, int)
-            or not 1 <= self.samples <= LIMIT
+            or not 1 <= self.samples <= MOST_SAMPLES
         ):
-            raise ValueError(f'samples is a whole number from 1 to {LIMIT}, not {self.samples!r}')
+            raise ValueError(f'samples is a whole number from 1 to {MOST_SAMPLES}, not {self.samples!r}')
         if isinstance(self.seed, bool) or not isinstance(self.seed, int) or not 0 <= self.seed < 2**63:
             raise ValueError(f'seed is a whole number from 0 to 2^63 - 1, not {self.seed!r}')
 

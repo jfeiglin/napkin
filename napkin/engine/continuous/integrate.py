@@ -15,6 +15,16 @@ from ...core.comparisons import against, band_from_floor_width
 from ...expressions import ExpressionError, compile_program, evaluate, names_in
 from ...program.config import Numerics
 from ..failures import SimulationError
+from ..numerics import (
+    CURVED_CHEAP_SAFETY,
+    CURVED_FINEST_STEPS,
+    CURVED_REFINED_EVALUATIONS,
+    ROOT_TOLERANCE,
+    STALLED_STEPS,
+    STEP_AIM,
+    STEP_LONGEST_WAIT,
+    STEP_WORTH,
+)
 from ..solvers import radau_rate, retry_shorter
 from . import affine, dense, rate_guard
 from .bounds import state_limits
@@ -24,8 +34,6 @@ from .walk import walked
 # The other side of the surface of `abs(x)`: the number zero.
 ZERO = nodes.const(0)
 
-# The tolerances of solve_ivp's root location (`solve_event_equation` in scipy.integrate._ivp.ivp).
-ROOT_TOLERANCE = 4 * np.finfo(float).eps
 # solve_ivp's messages for an integration that reaches its end (0) and one that a root ends (1).
 MESSAGES = {
     0: 'The solver successfully reached the end of the integration interval.',
@@ -383,30 +391,14 @@ def departure(fun, solution, at, state, rtol, atol):
     return apart(solution.h, fun(at, state), slope(solution, at), state, rtol, atol)
 
 
-# The difference of a step that the next step aims at (`departure`): a quarter of the tolerance, so
-# that a step whose difference is a few times that of the step before it is still used.
-AIM = 0.25
-# A step longer than the check interval is read at each half of an interval inside it. Below two
-# intervals that costs more evaluations of the field than the steps that it saves.
-WORTH = 2.0
-
-
 def next_limit(length, far, check, ceiling):
     """The longest step after a step of `length` whose largest difference is `far`: the difference
-    grows as the fourth power of the step, so this is the step that brings it to `AIM`, with a
+    grows as the fourth power of the step, so this is the step that brings it to `STEP_AIM`, with a
     margin; the check interval when that is not worth more than the interval; `ceiling` at the most."""
-    longest = 0.9 * length * (AIM / max(far, 1e-6)) ** 0.25 if math.isfinite(far) else 0.0
-    return min(ceiling, longest) if longest >= WORTH * check else min(ceiling, check)
+    longest = 0.9 * length * (STEP_AIM / max(far, 1e-6)) ** 0.25 if math.isfinite(far) else 0.0
+    return min(ceiling, longest) if longest >= STEP_WORTH * check else min(ceiling, check)
 
 
-# The most steps of the check interval that the solver takes before it tries a longer step again.
-LONGEST_WAIT = 32
-
-# A segment is stalled after STALLED_STEPS accepted steps in a row, each shorter than the shortest
-# time between two moments that the engine tells apart (the run's `Numerics.crossing`): with the
-# default, it has then moved less than 1e-5 h in that many steps. This is what a rate that switches
-# back and forth at a condition makes the solver do (`Limit.accepted`).
-STALLED_STEPS = 1000
 # The status of an integration that stopped stalled (`radau`).
 STALLED = -2
 
@@ -420,9 +412,9 @@ class Limit:
     - A step that is not used does the same from the difference that was too large. When that
       holds the solver at the check interval, the limit grows again (to two intervals, then by
       what the steps show) after `wait` steps of the interval at most. The wait is one step after
-      a first step that is not used. It doubles with each further one, to `LONGEST_WAIT` at the
+      a first step that is not used. It doubles with each further one, to `STEP_LONGEST_WAIT` at the
       most, until a longer step is used and allows a longer step after it: in a part of the
-      solution where a longer step fails each time, about one step in `LONGEST_WAIT` is lost,
+      solution where a longer step fails each time, about one step in `STEP_LONGEST_WAIT` is lost,
       and not each second one.
 
     It also counts the accepted steps in a row that are shorter than `moment`, the time between two
@@ -463,13 +455,13 @@ class Limit:
         if self.allowed > self.check:
             self.wait, self.after = 0, 1
         else:
-            self.wait, self.after = self.after, min(2 * self.after, LONGEST_WAIT)
+            self.wait, self.after = self.after, min(2 * self.after, STEP_LONGEST_WAIT)
 
     def unused(self, length, far):
         """A step of `length` is not used: its difference `far` is too large."""
         self.allowed = next_limit(length, far, self.check, self.ceiling)
         if not self.allowed > self.check:
-            self.wait, self.after = self.after, min(2 * self.after, LONGEST_WAIT)
+            self.wait, self.after = self.after, min(2 * self.after, STEP_LONGEST_WAIT)
 
 
 def radau(
@@ -822,18 +814,6 @@ def branch_sides(surfaces, side, comparisons):
     return signs, equal
 
 
-# Two cheap estimates settle a curved comparison only when both clear its band, or both stay inside it,
-# by this many times their difference, plus the solver's embedded error (`CurvedMotion.change`).
-CHEAP_SAFETY = 4.0
-# The refined trial is tried first with at most this many rate evaluations: four DOP853 steps of 12 and
-# the first rate. Nearly all take one step. A rejected step counts too, so a trial that needs more uses
-# the cheap estimates (`CurvedMotion`).
-REFINED_EVALUATIONS = 49
-# The finest cheap estimate takes this many equal steps. The estimates of 1, 2, 4 ... steps use at most
-# about 12 × 63 rate evaluations at a contact (`CurvedMotion.change`).
-FINEST_STEPS = 32
-
-
 class _Exceeded(Exception):
     """A refined trial needs more rate evaluations than its limit."""
 
@@ -865,13 +845,13 @@ def _increments(t, y, h, rates, steps):
 
 class CurvedMotion:
     """Displacements along one short outgoing trial, shared by every curved comparison at a contact.
-    The refined trial (DOP853 at the comparison factor) is tried first, with at most REFINED_EVALUATIONS
-    rate evaluations; nearly all take one step, and then every comparison reads it. A trial that needs
-    more can take thousands, or never end: a stock that starts to move from rest has an increment far
-    below any tolerance that matters, and a store whose rate is only roundoff cannot meet its tolerance
-    at all. Then each comparison is judged on its own operands, with cheap estimates of 1, 2, 4 ...
-    FINEST_STEPS equal DOP853 steps (`change`). They are never refined, so no store can make them fail,
-    and they are made only as far as a comparison needs them."""
+    The refined trial (DOP853 at the comparison factor) is tried first, with at most
+    CURVED_REFINED_EVALUATIONS rate evaluations; nearly all take one step, and then every comparison
+    reads it. A trial that needs more can take thousands, or never end: a stock that starts to move
+    from rest has an increment far below any tolerance that matters, and a store whose rate is only
+    roundoff cannot meet its tolerance at all. Then each comparison is judged on its own operands, with
+    cheap estimates of 1, 2, 4 ... CURVED_FINEST_STEPS equal DOP853 steps (`change`). They are never
+    refined, so no store can make them fail, and they are made only as far as a comparison needs them."""
 
     def __init__(self, t, y, h, drift, rates, side_at, place, factor):
         self.t, self.y, self.h, self.rates, self.side_at, self.place = t, y, h, rates, side_at, place
@@ -883,7 +863,7 @@ class CurvedMotion:
             self.refined = self._reader(displacement)  # a constant field: the displacement is exact
             return
         self.middle, self.displacement = middle, displacement
-        found = self._trial(REFINED_EVALUATIONS)
+        found = self._trial(CURVED_REFINED_EVALUATIONS)
         self.refined = None if found is None else self._reader(found)
 
     def _estimate(self, k):
@@ -951,24 +931,26 @@ class CurvedMotion:
     def change(self, a, left, b, right, both):
         """The change of a - b along the trial, zero inside the band of two moving operands.
         Without the refined trial, two successive cheap estimates (n and 2n steps) settle it, with an
-        allowance of CHEAP_SAFETY times their difference plus the embedded error of the finer one, read
-        through the two operands: both on one side outside the band by more than the allowance give the
-        finer change; both inside the band by more than the allowance give zero. Two estimates can miss
-        the same turn and agree, which is why the allowance holds the embedded error too. Else the next
-        pair of estimates. A change that FINEST_STEPS steps cannot settle is roundoff: zero, so the root
-        at the band exit stays armed (`switching_roots`) and finds a real separation. Only the two
-        operands decide: no other store can stop or slow the decision."""
+        allowance of CURVED_CHEAP_SAFETY times their difference plus the embedded error of the finer
+        one, read through the two operands: both on one side outside the band by more than the
+        allowance give the finer change; both inside the band by more than the allowance give zero. Two
+        estimates can miss the same turn and agree, which is why the allowance holds the embedded error
+        too. Else the next pair of estimates. A change that CURVED_FINEST_STEPS steps cannot settle is
+        roundoff: zero, so the root at the band exit stays armed (`switching_roots`) and finds a real
+        separation. Only the two operands decide: no other store can stop or slow the decision."""
         if self.refined is not None:
             da, db = self.refined(a, left), self.refined(b, right)
             change = da - db
             return 0 if both and abs(change) <= self.band(left, right, da, db, both) else change
         coarse, _ = self._estimate(0)
         da, db = coarse(a, left), coarse(b, right)
-        for k in range(1, FINEST_STEPS.bit_length()):
+        for k in range(1, CURVED_FINEST_STEPS.bit_length()):
             fine, shifted = self._estimate(k)
             fa, fb = fine(a, left), fine(b, right)
             p1, p2 = da - db, fa - fb
-            allowance = CHEAP_SAFETY * abs(p1 - p2) + abs(shifted(a, left) - fa) + abs(shifted(b, right) - fb)
+            allowance = (
+                CURVED_CHEAP_SAFETY * abs(p1 - p2) + abs(shifted(a, left) - fa) + abs(shifted(b, right) - fb)
+            )
             outside = (
                 abs(p1) - self.band(left, right, da, db, both),
                 abs(p2) - self.band(left, right, fa, fb, both),

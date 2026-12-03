@@ -10,7 +10,7 @@ which a provider's solver names some, limits, orders and objectives of shortfall
    objective higher, no claim served a smaller fraction, and every row and bound held, each to the
    library's tolerance of the size of its terms, measured here from the problem's arrays alone. At a
    size of one litre, and of 1e-7 litres, where every rate is below the polish's tolerance of one
-   canonical unit (`declared.NEAR`);
+   canonical unit (`numerics.POLISH_ON_BOUND`);
 2. the same model written in L, mL and kL gives the same physical values.
 
 Then the audit's two cases and their variants at smaller requests, worked by hand, and the same rule
@@ -30,6 +30,7 @@ import pytest
 
 from napkin.engine import read, run
 from napkin.engine.failures import SimulationError
+from napkin.engine.numerics import SHARING_ROW
 from napkin.engine.timeline import Plan, Run, declared, selection
 from napkin.engine.timeline import network as local_network
 from napkin.program.build import (
@@ -348,10 +349,10 @@ def distance(x, target):
 
 
 def precision(x, target):
-    """How far a rounding of x within the rows' precision (`selection.FEASIBLE` of the part's size)
+    """How far a rounding of x within the rows' precision (`numerics.SHARING_ROW` of the part's size)
     can move the root of its distance from the targets."""
     size = max(float(np.abs(x).max(initial=0.0)), float(np.abs(target).max(initial=0.0)))
-    return float(np.sqrt(((selection.FEASIBLE * (size + np.abs(x))) ** 2).sum()))
+    return float(np.sqrt(((SHARING_ROW * (size + np.abs(x))) ** 2).sum()))
 
 
 def no_farther_in_local_sharing(monkeypatch, seed, routes):

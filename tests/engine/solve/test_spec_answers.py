@@ -3,7 +3,7 @@ solver", "Solver and execution contract" and the acceptance cases), from the sel
 
 The expected values are the spec's, worked by hand where it gives them as prose. The library holds a
 fair level to 1e-7 of each request (a held claim keeps its level as a lower bound with that slack,
-`fair.FIX`), so an answer is compared within 1e-6 of the size of its request.
+`numerics.FAIR_LEVEL_KEPT`), so an answer is compared within 1e-6 of the size of its request.
 """
 
 from fractions import Fraction

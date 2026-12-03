@@ -13,7 +13,7 @@ pieces of each value of a run:
   On a straight segment (a closed form of constant rates) a store has one exact piece of its rate,
   and a flow one constant piece. A curved segment (an exponential closed form, or the solver) gives
   pieces with a `Curve` (`napkin/program/record.py`): the value follows a Chebyshev series of
-  degree `DEGREE` over the piece, within the tolerance of the value, and a piece is cut in two until
+  degree `FIT_DEGREE` over the piece, within the tolerance of the value, and a piece is cut in two until
   it does; a fit that comes out a line of a slope other than zero is a series of degree one, since
   its slope is the fit's over its span (`fitted`). A solver's segment is fitted step by step: its
   dense output is a cubic in each step, which the series holds exactly. The sparse integrator
@@ -129,6 +129,7 @@ from ...program.record import ChangeHistory, Curve, Entry, History, Key, Manifes
 from ..continuous.integrate import crossing_time, switch_layers, switch_pairs
 from ..continuous.kernels import Affine, MatrixExponential
 from ..failures import SimulationError
+from ..numerics import FIT_DEGREE, FIT_MOST_CUTS, FIT_RELATIVE, FIT_SAMPLED, FIT_SHORTEST
 from .collections import dynamic_value, exact_member, history_of, index_of, kept, known, looked_up, reduced
 from .plan import (
     BUILTINS,
@@ -175,27 +176,16 @@ def _freeze_pieces(pieces, finish, value):
     pieces.append((finish, value, 0.0))
 
 
-DEGREE = 8
 # The points of a fit on [-1, 1], and the points between them at which a fit is checked, with the
 # start of the piece. The end of a piece is the start of the next, whose value can jump there.
-_NODES = np.cos(np.pi * (np.arange(DEGREE + 1) + 0.5) / (DEGREE + 1))[::-1]
-_CHECKS = np.cos(np.pi * np.arange(1, DEGREE + 2) / (DEGREE + 1))[::-1]
+_NODES = np.cos(np.pi * (np.arange(FIT_DEGREE + 1) + 0.5) / (FIT_DEGREE + 1))[::-1]
+_CHECKS = np.cos(np.pi * np.arange(1, FIT_DEGREE + 2) / (FIT_DEGREE + 1))[::-1]
 # The same interpolation applies to every column of sampled values. The check matrix gives the
 # rise of a series from the start of its piece to each check.
-_FIT_MATRIX = np.linalg.inv(chebyshev.chebvander(_NODES, DEGREE))
-_CHECK_MATRIX = chebyshev.chebvander(_CHECKS, DEGREE) - chebyshev.chebvander(-1.0, DEGREE)
-# A piece shorter than this, in hours, is not cut again: it holds what the fit gives.
-SHORTEST = 1e-9
-# A fit holds a value to its tolerance, or to this part of its largest size in the piece, which
-# the roundoff of a value far from zero allows.
-RELATIVE = 1e-12
-# The most cuts of one value in one fit: a value that needs more is a failure (`fitted`).
-MOST = 4096
-# A float holds a time only to its spacing there, so a value that moves at a rate r is sampled only
-# to within about r times that spacing. A check of a fit allows this many such spacings.
-SAMPLED = 4
+_FIT_MATRIX = np.linalg.inv(chebyshev.chebvander(_NODES, FIT_DEGREE))
+_CHECK_MATRIX = chebyshev.chebvander(_CHECKS, FIT_DEGREE) - chebyshev.chebvander(-1.0, FIT_DEGREE)
 # The sample interval on each side of a check: the check at the start of a piece has none before it.
-_AROUND = np.maximum(np.arange(DEGREE + 1) - 1, 0)
+_AROUND = np.maximum(np.arange(FIT_DEGREE + 1) - 1, 0)
 # The fields of a flow, a route and an endpoint, and of a leg of a route, which is the positive part of
 # the route's rate and request in its direction (spec, "What each scope can see").
 FIELDS = ('actual_rate', 'request', 'capacity')
@@ -209,14 +199,14 @@ def _times(start, end, points):
 
 
 def _sampled(times, nodes, start, end):
-    """For each check of each value: `SAMPLED` spacings of a float time on the piece, times the slope
+    """For each check of each value: `FIT_SAMPLED` spacings of a float time on the piece, times the slope
     between the two samples around the check. The slope is local, so a steep part of a piece does not
     widen the allowance of a check in a quiet part."""
     steps = np.diff(times)[:, None]
     rises = np.abs(np.diff(nodes, axis=0))
     with np.errstate(divide='ignore', invalid='ignore'):
         slopes = np.where(steps > 0, rises / steps, 0.0)
-    return SAMPLED * np.spacing(max(abs(start), abs(end))) * slopes[_AROUND]
+    return FIT_SAMPLED * np.spacing(max(abs(start), abs(end))) * slopes[_AROUND]
 
 
 def _product(matrix, columns):
@@ -228,7 +218,7 @@ def _product(matrix, columns):
 def fitted(values, start, end, tolerance, names=None):
     """The pieces of k values from `start` to `end`: one list for each value, each piece a (time,
     value, rate). `values(times)` gives an array of one row for each time; `tolerance` holds one
-    number for each value, which a fit may widen to `RELATIVE` of the value's largest size in the
+    number for each value, which a fit may widen to `FIT_RELATIVE` of the value's largest size in the
     piece. A value that the series holds as a constant has the rate 0, and any other a `Curve` in
     its place, which the record's piece keeps in its own field (`_history`): a line too, as a series
     of degree one, since its slope is the fit's over the span that it was fitted to, and so follows
@@ -240,8 +230,8 @@ def fitted(values, start, end, tolerance, names=None):
 
     A check allows a value at least the error that the times of its samples give (`_sampled`): a
     value that moves fast at a late time changes within the spacing of a float time, and no fit can
-    hold it closer than that. A piece shorter than `SHORTEST` is not checked: it holds what its fit
-    gives. A value whose fit still misses after `MOST` cuts of it is a failure, by its name in
+    hold it closer than that. A piece shorter than `FIT_SHORTEST` is not checked: it holds what its fit
+    gives. A value whose fit still misses after `FIT_MOST_CUTS` cuts of it is a failure, by its name in
     `names`: no value of a real run comes near that many (a formula's failure makes it unavailable
     there, `_numbers`)."""
     found = [[] for _ in tolerance]
@@ -252,22 +242,22 @@ def fitted(values, start, end, tolerance, names=None):
         times = _times(a, b, _NODES)
         nodes = values(times)[:, columns]
         coefficients = _product(_FIT_MATRIX, nodes)
-        allowed = np.maximum(tolerance[columns], RELATIVE * np.max(np.abs(nodes), axis=0))
-        checked = np.full(len(columns), b - a > SHORTEST)
+        allowed = np.maximum(tolerance[columns], FIT_RELATIVE * np.max(np.abs(nodes), axis=0))
+        checked = np.full(len(columns), b - a > FIT_SHORTEST)
         if checked.any():
             checks = values(_times(a, b, _CHECKS))[:, columns]
             first = checks[0]
-            widened = np.maximum(allowed, RELATIVE * np.max(np.abs(checks), axis=0))
+            widened = np.maximum(allowed, FIT_RELATIVE * np.max(np.abs(checks), axis=0))
             allowed = np.where(checked, widened, allowed)
             made = _product(_CHECK_MATRIX, coefficients) + first
             sampled = np.maximum(allowed, _sampled(times, nodes, a, b))
             missed = checked & np.any(np.abs(made - checks) > sampled, axis=0)
             if missed.any():
-                over = columns[missed & (cuts[columns] >= MOST)]
+                over = columns[missed & (cuts[columns] >= FIT_MOST_CUTS)]
                 if len(over):
                     name = names[int(over[0])] if names is not None else 'a value'
                     raise SimulationError(
-                        f'the fit of {name} from {a:g} to {b:g} h needed more than {MOST} cuts',
+                        f'the fit of {name} from {a:g} to {b:g} h needed more than {FIT_MOST_CUTS} cuts',
                         kind='fit_limit',
                     )
                 middle = 0.5 * (a + b)
@@ -323,7 +313,7 @@ def collocated(start, length, rows, tolerance, jumps=False):
     rows = np.asarray(rows, dtype=float)
     coefficients = _product(_THROUGH[4], rows)
     first = rows[0].copy()
-    allowed = np.maximum(np.asarray(tolerance, dtype=float), RELATIVE * np.max(np.abs(rows), axis=0))
+    allowed = np.maximum(np.asarray(tolerance, dtype=float), FIT_RELATIVE * np.max(np.abs(rows), axis=0))
     constant = np.all(rows == rows[0], axis=0)
     if jumps:
         nodes = rows[1:]
@@ -382,25 +372,25 @@ def _fitted_one(sample, start, end, tolerance):
         times = _times(a, b, _NODES)
         nodes = sample(times)
         coefficients = [_summed(row, nodes) for row in _FIT_ROWS]
-        allowed = _maximum(tolerance, RELATIVE * _largest(nodes))
-        if b - a > SHORTEST:
+        allowed = _maximum(tolerance, FIT_RELATIVE * _largest(nodes))
+        if b - a > FIT_SHORTEST:
             checks = sample(_times(a, b, _CHECKS))
             first = checks[0]
-            allowed = _maximum(allowed, RELATIVE * _largest(checks))
+            allowed = _maximum(allowed, FIT_RELATIVE * _largest(checks))
             made = [_summed(row, coefficients) + first for row in _CHECK_ROWS]
             # The allowance of each check for the spacing of float times (`_sampled`).
-            spacing = SAMPLED * np.spacing(max(abs(a), abs(b)))
+            spacing = FIT_SAMPLED * np.spacing(max(abs(a), abs(b)))
             slopes = []
-            for k in range(DEGREE):
+            for k in range(FIT_DEGREE):
                 step = times[k + 1] - times[k]
                 slopes.append(abs(nodes[k + 1] - nodes[k]) / step if step > 0 else 0.0)
             if any(
                 abs(made[k] - checks[k]) > _maximum(allowed, spacing * slopes[_AROUND_ROWS[k]])
-                for k in range(DEGREE + 1)
+                for k in range(FIT_DEGREE + 1)
             ):
-                if cuts >= MOST:
+                if cuts >= FIT_MOST_CUTS:
                     raise SimulationError(
-                        f'the fit of a value from {a:g} to {b:g} h needed more than {MOST} cuts',
+                        f'the fit of a value from {a:g} to {b:g} h needed more than {FIT_MOST_CUTS} cuts',
                         kind='fit_limit',
                     )
                 middle = 0.5 * (a + b)

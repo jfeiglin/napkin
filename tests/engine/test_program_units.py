@@ -35,6 +35,7 @@ import pytest
 from napkin.engine import read
 from napkin.engine.continuous import highs
 from napkin.engine.failures import SimulationError
+from napkin.engine.numerics import SUM_ROUNDOFF
 from napkin.engine.timeline import Plan, Run, network, selection
 from napkin.program.build import SINK, SOURCE, Builder, call, flow, formula, legs, q, t, this, value
 from napkin.program.config import Configuration, Request
@@ -76,7 +77,9 @@ def test_a_claim_at_every_scale_below_its_store_has_its_share_or_what_the_others
         if patching / 2 > highs.SMALLEST:
             assert found[1:] == pytest.approx([level, patching * level], rel=1e-12, abs=1e-14), patching
         else:
-            assert found[1:] == pytest.approx([level, patching * level], rel=0, abs=2 * highs.SMALLEST), patching
+            assert found[1:] == pytest.approx([level, patching * level], rel=0, abs=2 * highs.SMALLEST), (
+                patching
+            )
 
 
 def effects(patching):
@@ -105,7 +108,7 @@ def test_the_part_at_which_the_cyber_prototype_stopped_has_its_answer(patching):
     assert found[1] == 1.0
     assert found[2:] == pytest.approx([level, level * ratio, level], rel=1e-9)
     claim = patching / 7.256e-3 > highs.SMALLEST
-    assert abs(found[0] - patching * level) <= (selection.ROUNDOFF if claim else highs.SMALLEST) * 7.256e-3
+    assert abs(found[0] - patching * level) <= (SUM_ROUNDOFF if claim else highs.SMALLEST) * 7.256e-3
 
 
 def test_a_half_life_outflow_beside_an_empty_shelf_runs_through_every_scale(monkeypatch):

@@ -107,7 +107,7 @@ def test_a_level_that_highs_gives_within_its_tolerance_takes_what_the_hard_rows_
 
 def holds(rows, x):
     """Whether x, a served fraction for each unknown, holds each hard row of `rows` and each bound of
-    [0, 1] as local sharing holds a row at the end of rank 4 (`selection._holds`: to `FEASIBLE` of
+    [0, 1] as local sharing holds a row at the end of rank 4 (`selection._holds`: to `SHARING_ROW` of
     the size of its terms, at targets of one)."""
     n = rows.n
     return selection._holds(rows, selection._plain(rows, np.zeros(n), np.ones(n)), x, np.ones(n))

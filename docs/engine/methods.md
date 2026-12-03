@@ -28,7 +28,7 @@ reads. The plan gives each set its method by these rules, in this order:
    - all its flows are directed (no route, no flow with legs);
    - no endpoint of its stocks has a setting;
    - no keyed read that it reads moves;
-   - it has at most 150 stocks (`plan.LIMIT`);
+   - it has at most 150 stocks (`COMPONENT_MOST_STORES` of `numerics.py`);
    - each stock meets at most one flow on each side.
 5. Any other set whose rates move runs on Sparse.
 
@@ -352,7 +352,7 @@ the sum of its incoming and outgoing rates. Equality keeps the bound.
   (`departure.refined`).
 - When numerical uncertainty still covers the boundary, the stock keeps its bound and the trace gets
   a `settle` entry with a near-tie (`departure.record_tie`). A rate that the general solver of local
-  sharing gives is uncertain by at least `selection.FEASIBLE` (10⁻⁹) of its size, the accuracy to
+  sharing gives is uncertain by at least `SHARING_ROW` (10⁻⁹) of its size, the accuracy to
   which the solver holds its rows and claims (`network.Instant`, `measure`).
 - Every method decides which stocks stay on their bounds by one rule (`departure.settle`): Lines
   (`network.Instant.settle`), Component (`continuous/bounds.py` `refresh_bounds`), Sparse

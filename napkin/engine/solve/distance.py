@@ -29,30 +29,32 @@ Two changes to A3's method make it converge on the face that fair sharing leaves
   Newton step is huge; Armijo's backtracking from a whole step stalls far from the maximum (the two
   bottlenecks: no convergence in 200 steps), where the exact search, which does not depend on the
   length of the step, converges in 3.
-- The proximal weight starts at EPS_START, the weight of a coordinate of the stage, and falls tenfold
-  after each proximal problem that took at most SETTLED Newton steps, down to A3's EPS. With A3's
-  weight from the start, a zero-weight level moves a thousand times as far as the dual, the free set
-  changes at every step, and the first problem does not converge in 400 steps; with the weight one
-  throughout, 176 proximal problems are needed. The schedule took 9 (101 Newton steps, 3.1 s).
+- The proximal weight starts at DISTANCE_FIRST_WEIGHT, the weight of a coordinate of the stage, and
+  falls tenfold after each proximal problem that took at most DISTANCE_SETTLED_STEPS Newton steps,
+  down to A3's DISTANCE_LAST_WEIGHT. With A3's weight from the start, a zero-weight level moves a
+  thousand times as far as the dual, the free set changes at every step, and the first problem does
+  not converge in 400 steps; with the weight one throughout, 176 proximal problems are needed. The
+  schedule took 9 (101 Newton steps, 3.1 s).
 
-The rows are met to TOL of their size where the method gets there. The earlier ranks met them only
-to HiGHS's tolerance, so where the method stalls (STALL steps that do not halve the largest
-residual) with every row met to FEASIBLE, they count as met to that precision, and so does the stop
-rule of the proximal method. (At 1,000 places with shortage, the first proximal problem cycled at a
-residual of 1.9e-7 for 900 steps before it reached 4e-12.)
+The rows are met to DISTANCE_MET of their size where the method gets there. The earlier ranks met
+them only to HiGHS's tolerance, so where the method stalls (DISTANCE_STALL_STEPS steps that do not
+halve the largest residual) with every row met to DISTANCE_STALLED_MET, they count as met to that
+precision, and so does the stop rule of the proximal method. (At 1,000 places with shortage, the
+first proximal problem cycled at a residual of 1.9e-7 for 900 steps before it reached 4e-12.)
 
 The Newton system [[D, E'], [E, -delta I]] has D > 0 and delta > 0: it is quasi-definite, so it has
 an LDL' factorization in any symmetric order. Its pattern stays over a stage and only its diagonal
 follows the free set, so `qdldl` (OSQP's LDL', Apache-2.0) orders it and analyses its pattern once a
 stage, and each new diagonal is a numeric factorization alone, where SuperLU orders and pivots
-afresh each time; each solve is refined REFINE times against the system, since LDL' does not pivot.
-At 30,000 places at normal need the method then takes its 446 steps in 45 s instead of 342 s
-(`scratch/rewrite/p1/adopted.py` at af5428b); in prototype P1 its answers were within 6e-7 of SuperLU's. Without pivoting LDL' is not as sure: with
-weights up to 1 + RHO and delta = DELTA, a solve's backward error |K x - b| / (|K| |x| + |b|) rose
-to 0.15 on the objective's face of 3,000 places, where SuperLU's stays below 1e-15, and on another
-face its steps, accurate to 1e-12, stalled where SuperLU's converged. So a stage starts by LDL' and
-goes on by SuperLU from the dual point that it has reached, for the rest of the stage, at its first
-solve whose backward error is above ACCURATE or a factorization that LDL' refuses; and a stage that
+afresh each time; each solve is refined DISTANCE_REFINEMENTS times against the system, since LDL'
+does not pivot. At 30,000 places at normal need the method then takes its 446 steps in 45 s instead
+of 342 s (`scratch/rewrite/p1/adopted.py` at af5428b); in prototype P1 its answers were within 6e-7
+of SuperLU's. Without pivoting LDL' is not as sure: with weights up to 1 + DISTANCE_BOUND_WEIGHT and
+delta = DISTANCE_REGULARIZATION, a solve's backward error |K x - b| / (|K| |x| + |b|) rose to 0.15 on
+the objective's face of 3,000 places, where SuperLU's stays below 1e-15, and on another face its
+steps, accurate to 1e-12, stalled where SuperLU's converged. So a stage starts by LDL' and goes on by
+SuperLU from the dual point that it has reached, for the rest of the stage, at its first solve whose
+backward error is above DISTANCE_LDL_ERROR or a factorization that LDL' refuses; and a stage that
 does not converge so within its Newton steps runs again by SuperLU alone, within as many. Every step
 keeps the method's rules; only the factorization of its system changes.
 
@@ -74,22 +76,23 @@ import qdldl
 import scipy.sparse as sp
 from scipy.sparse.linalg import splu
 
+from ..numerics import (
+    DISTANCE_BOUND_WEIGHT,
+    DISTANCE_FIRST_WEIGHT,
+    DISTANCE_FIXED_MET,
+    DISTANCE_LAST_WEIGHT,
+    DISTANCE_LDL_ERROR,
+    DISTANCE_MET,
+    DISTANCE_REFINEMENTS,
+    DISTANCE_REGULARIZATION,
+    DISTANCE_SETTLED_STEPS,
+    DISTANCE_STALL_STEPS,
+    DISTANCE_STALLED_MET,
+)
 from .failures import DISTANCE_BUDGET, NUMERICAL, SolveFailure
 from .kept import OPTIMAL, Status, quadratic
 from .problem import FLOW, OTHER
 from .scaled import row_max
-
-EPS_START = 1.0  # the first proximal weight of a coordinate with no weight
-EPS = 1e-3  # its last proximal weight
-SETTLED = 3  # a proximal problem solved in this many Newton steps lowers the weight tenfold
-TOL = 1e-9  # a row is met when its residual is below this times (1 + the size of its terms)
-FEASIBLE = 1e-7  # or below this, HiGHS's tolerance, to which the ranks met the rows, once it stalls
-STALL = 10  # Newton steps that do not halve the largest residual make a stall
-LOOSE = 1e-6  # a row of fixed columns alone holds to this times (1 + its size): the ranks met it
-RHO = 1e8  # a coordinate at a bound weighs (1 + RHO) times more in the Newton system
-DELTA = 1e-14  # the regularization of the Newton system
-REFINE = 2  # the steps of iterative refinement of a solve by LDL'
-ACCURATE = 1e-10  # a solve by LDL' whose backward error is above this goes to SuperLU for the stage
 
 
 class Unconverged(Exception):
@@ -171,7 +174,7 @@ def nearest(A, row_lower, row_upper, lower, upper, target, weight, steps, work, 
     `Unconverged`."""
     A = sp.csr_array(A)
     m = A.shape[0]
-    if np.any(lower > upper + TOL * (1.0 + np.abs(lower))):
+    if np.any(lower > upper + DISTANCE_MET * (1.0 + np.abs(lower))):
         raise Unconverged(0, np.inf)  # a crossed interval: the QP tells the failure
     fixed = upper <= lower
     x = np.where(fixed, np.minimum(lower, upper), 0.0)
@@ -181,7 +184,7 @@ def nearest(A, row_lower, row_upper, lower, upper, target, weight, steps, work, 
     B = sp.csr_array(A[:, free])
     lo_r, hi_r = row_lower - shift, row_upper - shift
     empty = np.diff(B.indptr) == 0
-    slack = LOOSE * (1.0 + size)
+    slack = DISTANCE_FIXED_MET * (1.0 + size)
     if np.any(empty & ((lo_r > slack) | (hi_r < -slack))):
         raise Unconverged(0, float(np.max(np.maximum(lo_r, -hi_r)[empty])))
     keep = np.flatnonzero(~empty & (np.isfinite(lo_r) | np.isfinite(hi_r)))
@@ -197,14 +200,14 @@ def nearest(A, row_lower, row_upper, lower, upper, target, weight, steps, work, 
     zl, zu = np.r_[lower[free], lo_r[loose]], np.r_[upper[free], hi_r[loose]]
     w = np.r_[weight[free], np.zeros(ns)]
     prox = w <= 0
-    eps = EPS_START
+    eps = DISTANCE_FIRST_WEIGHT
     w = np.where(prox, eps, w)
     c = np.r_[target[free], np.zeros(ns)]
     # the first centres of the proximal coordinates: the target in the box, a slack at its row there
     cx = np.clip(c[:nf], zl[:nf], zu[:nf])
     c[:nf][prox[:nf]] = cx[prox[:nf]]
     c[nf:] = np.clip(B[loose] @ cx, zl[nf:], zu[nf:])
-    tolerance = TOL * (1.0 + np.abs(e) + abs(B) @ np.abs(cx))
+    tolerance = DISTANCE_MET * (1.0 + np.abs(e) + abs(B) @ np.abs(cx))
     dual = _Dual(E, e, zl, zu, w, superlu)
     y = np.zeros(mk)
     taken = outer = 0
@@ -232,8 +235,8 @@ def nearest(A, row_lower, row_upper, lower, upper, target, weight, steps, work, 
                 break
             if taken >= steps or outer >= steps:
                 raise Unconverged(taken, residual)
-            if used <= SETTLED and eps > EPS:
-                eps = max(EPS, eps / 10.0)
+            if used <= DISTANCE_SETTLED_STEPS and eps > DISTANCE_LAST_WEIGHT:
+                eps = max(DISTANCE_LAST_WEIGHT, eps / 10.0)
                 dual.weigh(np.where(prox, eps, dual.w))
     finally:
         work.superlu += dual.superlu
@@ -283,28 +286,32 @@ class _Dual:
 
     def solve(self, c, y, tolerance, steps):
         """Newton steps on the dual from y until every row is met; gives (z, y, the largest residual,
-        the steps taken, the precision to which the rows are met: TOL, FEASIBLE after a stall, or
-        None)."""
+        the steps taken, the precision to which the rows are met: DISTANCE_MET, DISTANCE_STALLED_MET
+        after a stall, or None)."""
         z, r = self.point(c, y)
         if not self.m:
-            return z, y, 0.0, 0, TOL
+            return z, y, 0.0, 0, DISTANCE_MET
         best, since = np.inf, 0
         for used in range(max(steps, 0)):
             if np.all(np.abs(r) <= tolerance):
-                return z, y, float(np.abs(r).max()), used, TOL
+                return z, y, float(np.abs(r).max()), used, DISTANCE_MET
             size = float(np.abs(r).max())
             best, since = (size, 0) if size <= 0.5 * best else (best, since + 1)
-            if since >= STALL and np.all(np.abs(r) <= tolerance * (FEASIBLE / TOL)):
-                return z, y, size, used, FEASIBLE
+            if since >= DISTANCE_STALL_STEPS and np.all(
+                np.abs(r) <= tolerance * (DISTANCE_STALLED_MET / DISTANCE_MET)
+            ):
+                return z, y, size, used, DISTANCE_STALLED_MET
             u = c - (self.ET @ y) / self.w
             free = (u > self.zl) & (u < self.zu)
             # Levenberg-Marquardt: delta follows the residual, a power of ten, so that one
             # factorization serves while the free set and delta stay
-            delta = 10.0 ** np.clip(np.ceil(np.log10(size)) - 2, -14, -4) if self.lm else DELTA
+            delta = (
+                10.0 ** np.clip(np.ceil(np.log10(size)) - 2, -14, -4) if self.lm else DISTANCE_REGULARIZATION
+            )
             key = (free.tobytes(), delta)
             if self.factor is None or self.factor[0] != key:
                 self.K.data[self.diagonal] = np.r_[
-                    np.where(free, self.w, self.w * (1.0 + RHO)), np.full(self.m, -delta)
+                    np.where(free, self.w, self.w * (1.0 + DISTANCE_BOUND_WEIGHT)), np.full(self.m, -delta)
                 ]
                 self.factor = (key, self._factorized())
             step = self._solved(key, np.r_[np.zeros(self.N), -r])[self.N :]
@@ -317,7 +324,7 @@ class _Dual:
                 return z, y, size, used + 1, None  # the dual has no maximum: the rows cannot hold
             y = y + alpha * step
             z, r = self.point(c, y)
-        met = TOL if np.all(np.abs(r) <= tolerance) else None
+        met = DISTANCE_MET if np.all(np.abs(r) <= tolerance) else None
         return z, y, float(np.abs(r).max()), max(steps, 0), met
 
     def _factorized(self):
@@ -335,7 +342,7 @@ class _Dual:
         return splu(self.K, permc_spec='MMD_AT_PLUS_A')
 
     def _solved(self, key, rhs):
-        """K x = rhs by the present factorization; a solve by LDL' that misses ACCURATE makes the
+        """K x = rhs by the present factorization; a solve by LDL' that misses DISTANCE_LDL_ERROR makes the
         stage go on by SuperLU, from this system."""
         try:
             return self.factor[1].solve(rhs)
@@ -380,14 +387,14 @@ class _Dual:
 
 
 class _Inaccurate(Exception):
-    """A solve by LDL' whose backward error is above ACCURATE."""
+    """A solve by LDL' whose backward error is above DISTANCE_LDL_ERROR."""
 
 
 class _LDL:
     """The LDL' factorization of the quasi-definite Newton system K by qdldl: its order and the
     analysis of its pattern are made once (`__init__`), and `update` factorizes the values that K
-    holds now, the pattern unchanged. A solve is refined REFINE times against K, and one whose
-    backward error is above ACCURATE raises `_Inaccurate`."""
+    holds now, the pattern unchanged. A solve is refined DISTANCE_REFINEMENTS times against K, and one whose
+    backward error is above DISTANCE_LDL_ERROR raises `_Inaccurate`."""
 
     def __init__(self, K):
         self.K = K
@@ -400,10 +407,10 @@ class _LDL:
 
     def solve(self, rhs):
         x = self.solver.solve(rhs)
-        for _ in range(REFINE):
+        for _ in range(DISTANCE_REFINEMENTS):
             x = x + self.solver.solve(rhs - self.K @ x)
         error = np.abs(self.K @ x - rhs).max(initial=0.0)
         scale = (self.size @ np.abs(x) + np.abs(rhs)).max(initial=0.0)
-        if not (np.all(np.isfinite(x)) and error <= ACCURATE * scale):
+        if not (np.all(np.isfinite(x)) and error <= DISTANCE_LDL_ERROR * scale):
             raise _Inaccurate
         return x

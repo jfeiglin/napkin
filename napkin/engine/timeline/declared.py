@@ -124,6 +124,7 @@ from ..continuous.transfers import (
 )
 from ..continuous.walk import walked
 from ..failures import SimulationError
+from ..numerics import POLISH_ON_BOUND, RELEASE_FACTOR, SOLVE_PRECISION, SUM_ROUNDOFF
 from ..requests import within_band
 from ..solve import FLOW, OTHER, Budget, Problem, SolveFailure, Solver
 from ..solve.scaled import served_rows
@@ -154,12 +155,6 @@ from .reads import lazily
 from .record import fitted
 from .region import Region, key_surfaces
 from .way import MovingTransfers, Way
-
-ANSWER = 1e-7  # the precision of an answer of the solve library, relative to its size
-# An answer this near a bound or a row's side, relative to their size, holds it exactly: the
-# library keeps each optimum and each fair level to about 1e-7 (`solve/ranked.py` KEPT, `fair.py`
-# FIX), which the distance step may take, and checks its answer to this (`solve/solver.py` CHECK).
-NEAR = 1e-6
 
 
 class _ChangingRow(Exception):
@@ -1124,7 +1119,9 @@ class DeclaredWay(Way):
         result = departure.rates(delta, traffic, held, terms)
         # Only a small difference of opposing measured legs needs a second solve.
         # A value taken directly from an authored request or hard bound is known.
-        candidates = held & (self.lower != self.upper) & (traffic > 0) & (np.abs(delta) <= ANSWER * traffic)
+        candidates = (
+            held & (self.lower != self.upper) & (traffic > 0) & (np.abs(delta) <= SOLVE_PRECISION * traffic)
+        )
         compared = None
         for i in np.flatnonzero(candidates).tolist():
             legs = np.concatenate((ends[IN].of(i), ends[OUT].of(i)))
@@ -1363,7 +1360,7 @@ class DeclaredWay(Way):
             else:
                 x = published(arrays, found)
                 value = arrays.A @ x
-                error = ANSWER * (abs(arrays.A) @ np.abs(x))
+                error = SOLVE_PRECISION * (abs(arrays.A) @ np.abs(x))
                 equal = arrays.row_lower == arrays.row_upper
                 authored = np.array([key[0] == 'relation' for key in arrays.row_keys], dtype=bool)
                 low = authored & (np.abs(value - arrays.row_lower) <= error)
@@ -1967,8 +1964,8 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                     carried[self.net.ends[IN].of(row)].sum() + carried[self.net.ends[OUT].of(row)].sum()
                 )
                 direction = 1 if self.low[row] else -1
-                gap = direction * raw[row] - departure.FACTOR * traffic
-                if gap < -departure.SUM_ERROR * traffic or abs(raw[row]) > ANSWER * traffic or traffic == 0:
+                gap = direction * raw[row] - RELEASE_FACTOR * traffic
+                if gap < -SUM_ROUNDOFF * traffic or abs(raw[row]) > SOLVE_PRECISION * traffic or traffic == 0:
                     return gap > 0
                 mask = np.zeros(len(self.stores), dtype=bool)
                 mask[row] = True
@@ -2036,7 +2033,10 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         first = answers([start])[0]
         tolerance = np.array(
             [
-                max(self.recorder.tolerance.get(name, 0.0), ANSWER * max(self.run.own_scale(name), abs(v)))
+                max(
+                    self.recorder.tolerance.get(name, 0.0),
+                    SOLVE_PRECISION * max(self.run.own_scale(name), abs(v)),
+                )
                 for name, v in zip(names, first)
             ]
         )
@@ -2192,7 +2192,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
 
     def drift(self):
         """The rate of each store at the present state, a store held on a bound at zero: what a
-        condition read an instant after a moment (`triggers.AFTER`) follows before the next segment
+        condition read an instant after a moment (`numerics.JUST_AFTER`) follows before the next segment
         is made, as a line follows its rate. It is the answer of an untraced solve there."""
         return self._derivative(self.time, self.y)
 
@@ -2308,7 +2308,7 @@ def _paired_answer(arrays):
 
 
 def polished(arrays, x, levels):
-    """The answer put exactly on the bounds and rows that it holds to within `NEAR` of their own
+    """The answer put exactly on the bounds and rows that it holds to within `POLISH_ON_BOUND` of their own
     size, its claims that fair sharing held together at one level on one fraction, and its claims
     served in full that it leaves at most at their requests on them, by the least change of the other
     unknowns in the metric of the distance step, each over its reference scale, so that an answer that
@@ -2317,7 +2317,7 @@ def polished(arrays, x, levels):
 
     The library meets its rows to 1e-9 of their size, keeps an optimum to 1e-7 of its size, which
     the later ranks may take, and holds a claim that it cannot serve in full at its level less 1e-7
-    (`solve/fair.py`, FIX), and one served in full at its request less as much, which the distance
+    (`solve/fair.py`, FAIR_LEVEL_KEPT), and one served in full at its request less as much, which the distance
     step may take. In exact arithmetic the claims that one program of fair sharing holds rest on one
     level, which the rows that bind them give, and a claim served in full that is served no more
     rests on its request. So at a vertex the polished answer has the numbers of the vertex, and an
@@ -2337,8 +2337,8 @@ def polished(arrays, x, levels):
     size = _sizes(arrays)
     levels = np.asarray(levels, dtype=float)
     kept = _served(arrays, x, levels)
-    low = np.isfinite(lower) & (np.abs(x - lower) <= NEAR * size) & ~kept
-    high = np.isfinite(upper) & (np.abs(x - upper) <= NEAR * size) & ~low & ~kept
+    low = np.isfinite(lower) & (np.abs(x - lower) <= POLISH_ON_BOUND * size) & ~kept
+    high = np.isfinite(upper) & (np.abs(x - upper) <= POLISH_ON_BOUND * size) & ~low & ~kept
     kept = _starved(arrays, x, levels, low, high)
     low, high = low & ~kept, high & ~kept
     found = x.copy()
@@ -2349,15 +2349,21 @@ def polished(arrays, x, levels):
         value = A @ found
         own = abs(A) @ size
         equal = arrays.row_lower == arrays.row_upper
-        left = np.isfinite(arrays.row_lower) & (equal | (np.abs(value - arrays.row_lower) <= NEAR * own))
-        right = np.isfinite(arrays.row_upper) & ~left & (np.abs(value - arrays.row_upper) <= NEAR * own)
+        left = np.isfinite(arrays.row_lower) & (
+            equal | (np.abs(value - arrays.row_lower) <= POLISH_ON_BOUND * own)
+        )
+        right = (
+            np.isfinite(arrays.row_upper)
+            & ~left
+            & (np.abs(value - arrays.row_upper) <= POLISH_ON_BOUND * own)
+        )
         rows = np.flatnonzero(left | right)
         blocks.append(A[rows])
         sides.append(np.where(left, arrays.row_lower, arrays.row_upper)[rows])
     if len(levels):
         fraction = served_rows(arrays.F, arrays.request)
         served = fraction @ found
-        full = np.flatnonzero((levels >= 1.0) & (served <= 1.0 + NEAR))
+        full = np.flatnonzero((levels >= 1.0) & (served <= 1.0 + POLISH_ON_BOUND))
         blocks.append(fraction[full])
         sides.append(np.ones(len(full)))
         groups = {}
@@ -2402,9 +2408,9 @@ def _starved(arrays, x, levels, low, high):
     F = sp.csr_array(arrays.F)
     served = (F @ x) / arrays.request
     on = np.where(low, arrays.lower, np.where(high, arrays.upper, x))
-    short = (F @ on) / arrays.request < 1.0 - NEAR
+    short = (F @ on) / arrays.request < 1.0 - POLISH_ON_BOUND
     snapped = low | high
-    for i in np.flatnonzero((levels >= 1.0) & (served <= 1.0 + NEAR) & short).tolist():
+    for i in np.flatnonzero((levels >= 1.0) & (served <= 1.0 + POLISH_ON_BOUND) & short).tolist():
         terms = F.indices[F.indptr[i] : F.indptr[i + 1]]
         if snapped[terms].all():
             found[terms] = True
@@ -2426,7 +2432,7 @@ def _served(arrays, x, levels):
     if len(levels):
         F = sp.csr_array(arrays.F)
         served = (F @ x) / arrays.request
-        alone = np.flatnonzero((np.diff(F.indptr) == 1) & (levels >= 1.0) & (served <= 1.0 + NEAR))
+        alone = np.flatnonzero((np.diff(F.indptr) == 1) & (levels >= 1.0) & (served <= 1.0 + POLISH_ON_BOUND))
         found[F.indices[F.indptr[alone]]] = True
     return found
 
