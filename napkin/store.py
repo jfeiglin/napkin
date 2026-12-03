@@ -11,7 +11,9 @@ R-A4a-08) is a digest of exactly these:
 - the digest of the engine (`napkin/engine/digest.py`), the one digest of the code that a run can
   run, which a checkpoint names too: the files of `engine/`, `program/` and `core/`, and
   `__init__.py`, `expressions.py`, `distributions.py` and `session.py`;
-- the Python, numpy and scipy versions, the machine, the processor and the numpy CPU features;
+- the version of Python and of each library that the code of a run imports (`LIBRARIES`: numpy,
+  scipy, `highspy` for HiGHS and `qdldl` for its LDL' factorization), the machine, the processor and
+  the numpy CPU features;
 - for a run with edits, its log (`napkin.session.Log`): the breakpoints and each edit, with the stop
   of its hit, that a caller made at a checkpoint (docs/design/decisions.md, change 15). Such a run is the program
   stopped at each hit of the breakpoints, edited there and resumed, to the end
@@ -36,7 +38,9 @@ renamed into place, with the configuration that it ran, its log (None for none) 
 program; the program is kept once, in `<directory>/programs/<digest>.program`, so that `verify` can
 run an entry again. Each key has a lock (`<directory>/locks/<key>.lock`): a process that needs a run
 that another process is running waits for it, then reads it. When the entries pass the size limit
-(`NAPKIN_STORE_LIMIT`, in gigabytes, 4 by default), the least recently used go.
+(`NAPKIN_STORE_LIMIT`, in gigabytes, 4 by default), the least recently used go, and then each lock
+file that has no entry and that no process holds: the lock of each entry that went, and the lock of
+a run that stored nothing.
 
 The store does nothing until a caller turns it on (`use`, `activate`): the commands, the catalogue
 tests (the root conftest.py) and the tools. The engine, language and acceptance unit tests never use
@@ -61,6 +65,7 @@ from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import fields, is_dataclass, replace
 from fractions import Fraction
+from importlib.metadata import version
 from pathlib import Path
 
 try:
@@ -81,6 +86,9 @@ DEFAULT_LIMIT_GB = 4.0
 
 # The store that this process uses: its directory, or None.
 _active = {'directory': None}
+# The libraries that the code of a run imports (the files of `engine_digest`): the key names the
+# installed version of each.
+LIBRARIES = ('highspy', 'numpy', 'qdldl', 'scipy')
 
 
 # --- Turning the store on ---------------------------------------------------------------------
@@ -214,16 +222,13 @@ def _processor():
 
 
 def _environment():
-    import scipy
-
     try:
         from numpy._core._multiarray_umath import __cpu_features__ as features
     except ImportError:
         features = {}
     return {
         'python': sys.version,
-        'numpy': np.__version__,
-        'scipy': scipy.__version__,
+        **{name: version(name) for name in LIBRARIES},
         'machine': platform.machine(),
         'processor': _processor(),
         'cpu_features': sorted(name for name, enabled in features.items() if enabled),
@@ -363,12 +368,57 @@ def _locked(directory, run_key):
         return
     path = _lock_file(directory, run_key)
     path.parent.mkdir(parents=True, exist_ok=True)
-    handle = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    handle = None
+    while handle is None:
+        handle = _take(path)
     try:
-        fcntl.flock(handle, fcntl.LOCK_EX)
         yield
     finally:
         fcntl.flock(handle, fcntl.LOCK_UN)
+        os.close(handle)
+
+
+def _take(path):
+    """The open lock file at `path`, locked, waiting while another process holds it; or None when the
+    file is gone from the path by then. The sweep of the size limit removes a lock file that no
+    process holds (`_remove_lock`), so a process that waited on it holds a file that no other process
+    finds: it takes the file at the path again."""
+    handle = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        if _same_file(handle, path):
+            return handle
+    except BaseException:
+        os.close(handle)
+        raise
+    os.close(handle)
+    return None
+
+
+def _same_file(handle, path):
+    """Whether an open file is the file at `path`."""
+    try:
+        named = os.stat(path)
+    except FileNotFoundError:
+        return False
+    held = os.fstat(handle)
+    return (named.st_dev, named.st_ino) == (held.st_dev, held.st_ino)
+
+
+def _remove_lock(path):
+    """Remove a lock file that no process holds: lock it without waiting, remove it, and let it go. A
+    file that a process holds stays."""
+    try:
+        handle = os.open(path, os.O_RDWR)
+    except FileNotFoundError:
+        return
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if _same_file(handle, path):
+            path.unlink()
+    except BlockingIOError:  # a process holds it
+        pass
+    finally:
         os.close(handle)
 
 
@@ -391,7 +441,8 @@ def _limit():
 
 
 def _limit_size(directory):
-    """Remove the least recently used files while the store is over its limit, down to 90%."""
+    """Remove the least recently used files while the store is over its limit, down to 90%; then
+    each lock file that has no entry and that no process holds."""
     limit = _limit()
     found = _files(directory)
     total = sum(size for _, size, _ in found)
@@ -403,6 +454,10 @@ def _limit_size(directory):
         with contextlib.suppress(FileNotFoundError):
             path.unlink()
             total -= size
+    if fcntl is not None:
+        for path in directory.glob('locks/*.lock'):
+            if not _entry(directory, path.stem).exists():
+                _remove_lock(path)
 
 
 def _touch(*paths):

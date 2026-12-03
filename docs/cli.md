@@ -532,7 +532,8 @@ digest of these parts:
 - the canonical bytes of the program;
 - the configuration and its request;
 - the code of the engine;
-- the versions of Python, numpy and scipy, and the machine.
+- the versions of Python and of the libraries that a run calls (numpy, scipy, highspy and qdldl), and
+  the machine.
 
 A label is in no key, so a new label reads the stored run.
 

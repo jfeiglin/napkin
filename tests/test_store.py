@@ -2,16 +2,19 @@
 what a run computes from and its request; a different request has its own entry; a failure is stored; a run with
 edits is stored under its log, which its key digests with the code that plays it; a process waits
 for a run that another holds; writes are atomic; the size limit removes the least recently used
-files; and a run calls only code of the files that its key digests, the one digest of the engine
-(`napkin/engine/digest.py`) that a checkpoint names too. The tests see what the store did on disk: a
-run that it holds reads its entry, and a run that it does not hold writes one
-(`tests.store_entries.on_disk`). The values are worked by hand:
+files, and then each lock file that has no entry and that no process holds; the key names the
+version of each library that a run imports; and a run calls only code of the files that its key
+digests, the one digest of the engine (`napkin/engine/digest.py`) that a checkpoint names too. The
+tests see what the store did on disk: a run that it holds reads its entry, and a run that it does not
+hold writes one (`tests.store_entries.on_disk`). The values are worked by hand:
 the tank fills at its median rate, 2 L/h, so it holds 2 L for each hour; the dispatch of change 15
 (`examples.pump_dispatch`) waits once unattended, and sends its one spare when its order is edited
 to SEND."""
 
 from __future__ import annotations
 
+import ast
+import fcntl
 import multiprocessing
 import os
 import sys
@@ -19,6 +22,7 @@ import textwrap
 import threading
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
+from importlib.metadata import version
 from pathlib import Path
 
 import pytest
@@ -351,6 +355,93 @@ def test_the_size_limit_removes_the_least_recently_used_files(tmp_path, monkeypa
         store.run(model.program, sampled(model, 2))
     remaining = set(tmp_path.glob('??/*.run'))
     assert len(remaining) == 2 and first not in remaining and second in remaining and program.is_file()
+
+
+def held(path):
+    """Whether a process holds the lock file at `path`."""
+    try:
+        handle = os.open(path, os.O_RDWR)
+    except FileNotFoundError:
+        return False
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(handle)
+    return False
+
+
+def test_the_size_limit_removes_the_lock_file_of_each_entry_that_goes_and_of_no_entry(tmp_path, monkeypatch):
+    """The sweep of the size limit removes the least recently used entry with its lock file, and the
+    lock file of a run that stored nothing (a log that does not play again takes its lock, then
+    raises). A lock file that a process holds stays: the run that it guards is not done."""
+    model = tank()
+    program, log = dispatch_log()
+    moved = replace(log, stops=(replace(log.stops[0], t=0.5),))
+    with store.use(tmp_path):
+        for seed in (0, 1):
+            store.run(model.program, sampled(model, seed))
+        with pytest.raises(CheckpointError):
+            store.run(program, ONE_HOUR, moved)
+    first, second = sorted(tmp_path.glob('??/*.run'), key=lambda path: path.stat().st_mtime_ns)
+    (kept,) = tmp_path.glob('programs/*.program')
+    for age, path in enumerate((first, second, kept)):
+        os.utime(path, (LONG_AGO + age, LONG_AGO + age))
+    sizes = [path.stat().st_size for path in (first, second, kept)]
+    monkeypatch.setenv('NAPKIN_STORE_LIMIT', str(1.02 * sum(sizes) / 0.9 / 1e9))
+    locks = tmp_path / 'locks'
+    failed = store.key(program, ONE_HOUR, moved)
+    assert {path.stem for path in locks.glob('*.lock')} == {first.stem, second.stem, failed}
+    with store.use(tmp_path), store._locked(tmp_path, 'f' * 64):
+        store.run(model.program, sampled(model, 2))
+        assert held(locks / f'{"f" * 64}.lock')
+    third = store.key(model.program, sampled(model, 2))
+    assert {path.stem for path in tmp_path.glob('??/*.run')} == {second.stem, third}
+    assert {path.stem for path in locks.glob('*.lock')} == {second.stem, third, 'f' * 64}
+
+
+def test_a_process_that_waited_on_a_lock_file_that_is_gone_takes_the_file_at_its_path(tmp_path):
+    """The sweep removes a lock file that no process holds, and a process can wait on that file while
+    the sweep removes it. When that process gets the lock, it holds a file that no other process can
+    find. So it takes the lock of the file at the path again, and a process that comes later waits
+    for it. Here the holder removes the file before it lets it go, which leaves the waiting process
+    in the same state."""
+    run_key = 'a' * 64
+    path = store._lock_file(tmp_path, run_key)
+    inside = []
+
+    def wait():
+        with store._locked(tmp_path, run_key):
+            inside.append(held(path))
+
+    with store._locked(tmp_path, run_key):
+        waiting = threading.Thread(target=wait)
+        waiting.start()
+        waiting.join(0.3)
+        assert waiting.is_alive()
+        path.unlink()
+    waiting.join()
+    assert inside == [True]
+
+
+def test_the_key_names_the_version_of_each_library_that_the_code_of_a_run_imports():
+    """The files of the digest of the engine import numpy, scipy, `highspy` (HiGHS) and `qdldl` (the
+    LDL' factorization of `engine/solve/distance.py`), and no other library. The environment of the
+    key names the installed version of each, so another version of one of them is another key."""
+    imported = set()
+    for path in digest.files():
+        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+            if isinstance(node, ast.Import):
+                imported.update(alias.name.partition('.')[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.level == 0:
+                imported.add(node.module.partition('.')[0])
+    libraries = sorted(imported - set(sys.stdlib_module_names) - {'napkin'})
+    assert libraries == list(store.LIBRARIES) == ['highspy', 'numpy', 'qdldl', 'scipy']
+    assert {name: store.ENVIRONMENT[name] for name in libraries} == {
+        name: version(name) for name in libraries
+    }
+    assert repr(sorted(store.ENVIRONMENT.items())).encode() == store._ENVIRONMENT_BYTES
 
 
 def test_verify_runs_stored_runs_again_and_finds_one_that_differs(tmp_path, capsys):
