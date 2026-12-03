@@ -44,7 +44,7 @@ the issue. The rulings that the repair applies are changes 36 to 43 of
 | `napkin run` makes the evidence trail of each reported value, also for text output that never prints it. `Proofs.reads` walks the read graph again for each value. A report of 991 values of the cyber prototype takes 707 s after a run of 216 s. | P1 |
 | The key of the run store omits `qdldl`, and the store never removes a lock file. | P1 |
 | `napkin sample` makes the central run two times. | P1 |
-| A `Reader` fits a record with the default `Numerics`, not with those of the run. Each `read()` makes a new `Reader`, which makes a plan and replays the trace. | X1 |
+| Each `read()` makes a new `Reader`, which makes a plan and replays the trace. | X1 |
 | `Plan.connect` takes time in proportion to the flows times the leaves, and it runs again at each settle. `Plan.of` takes 4.24 s at 1,600 tanks. | L1 |
 | Component gives the solver a Jacobian pattern that is almost dense: 19,461 of 19,600 entries at 140 stocks. | L2, which removes the numerical path of Component |
 | A `UnitRegistry` pickles only after an import of `napkin.model.ir`, which registers the reducer that it needs. | F1 |

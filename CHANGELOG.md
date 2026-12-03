@@ -101,6 +101,13 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - Removed: the 91 result files of the earlier catalogue, `tools/compare.py` and the historical formats
   of the publisher. `python -m tools.verify` is the one comparison of two builds. The five catalogue
   tests that compared with the retired engine now check the calculations of their own packages (F1).
+- The tolerances and numerical limits of the engine have one home, `napkin/engine/numerics.py`, each
+  with its own name; a test refuses a numeric constant in another module of the engine.
+  `Numerics.comparison_factor` gives the factor of the comparison band. The problem of a declared
+  solver has its own module, `napkin/engine/timeline/former.py` (audit 5.10) (N1).
+- The manifest of a record holds the numerical settings of its run (`numerics`), and a reader of the
+  record uses them. Before, a reader used the default settings for a run with other settings
+  (audit 3.10) (N1).
 - `tests/reference/sharing.py` gives every fixed point of a problem of local sharing under rule E
   ([change 36](docs/design/decisions.md#change-36)). [The census](docs/audit/rule-e-census.md) solved
   each sharing problem of the 258 cases of `tools/verify.py` with it: rule E changes no answer there,

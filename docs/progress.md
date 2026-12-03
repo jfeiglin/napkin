@@ -25,7 +25,7 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 | 0 | H1 | `highspy` in place of the private parts of SciPy | R | Merged (fe30184) |
 | 0 | V4 | A differential test across the methods | Tests | Merged (0cac95e) |
 | 1 | R1, E1, F1 | Sparse sees each change. The reference of rule E and its census. Removal of dead code | A, tests, R | Merged: R1 (b3ca6a0), F1 (9ebce38), E1 (a06d5a0). [The census of rule E](audit/rule-e-census.md): no case of `tools/verify.py` changes, and each problem has one fixed point |
-| 2 | N1, N2, P1, F2 | One module of tolerances. One band for a bound. Commands and store. One program checker | R, A | N1 and F2 run |
+| 2 | N1, N2, P1, F2 | One module of tolerances. One band for a bound. Commands and store. One program checker | R, A | N1 merged (b87e85c). P1 and F2 run |
 | 3 | L1, S1, F3 | One interface of a method. One builder of selections. One resolver of paths | R, A | Waits |
 | 4 | L2, S2, F4 | One integration loop. A new HiGHS instance for each solve. One fold of the core | A, R | Waits |
 | 5 | L3, A1, F5 | Component as a closed form. One adapter of SciPy. One collection | A, R | Waits |
