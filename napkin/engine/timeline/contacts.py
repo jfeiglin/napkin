@@ -7,8 +7,8 @@ from operator import itemgetter
 class Placements(dict):
     """Located stock targets, retaining distinct simultaneous targets of the same stock."""
 
-    def __init__(self, levels=()):
-        super().__init__(levels)
+    def __init__(self):
+        super().__init__()
         self.others = {}
         self.located = {}
 

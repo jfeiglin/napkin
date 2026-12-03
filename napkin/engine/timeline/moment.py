@@ -406,13 +406,12 @@ class Moment:
         else:
             self.rounds(self.run.now, held)
 
-    def at(self, t, changed, met, switched):
-        """Run the moment at t. Rebuild what changed in the ways, including the stores that met
-        a bound, the flows whose rates switched and the keyed reads that step there."""
+    def at(self, t, changed, switched):
+        """Run the moment at t. Rebuild what changed in the ways, including the flows whose rates
+        switched and the keyed reads that step there."""
         run = self.run
         run.now = t
         run.moved.update(changed)
-        run.moved.update(met)
         run.moved.update(switched)
         run.changed.update(run.keyed_changes(t))
         self._round(0)

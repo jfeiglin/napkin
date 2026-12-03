@@ -537,10 +537,10 @@ class Triggers:
         elif math.isfinite(until):
             heapq.heappush(self.windows, (until, key, version))
 
-    def _atoms(self, node, positive=True):
+    def _atoms(self, node):
         """The comparisons of a condition, through its boolean formulas, each with its polarity
         (whether `not` turns it over), found with no recursion (`walk.walked`)."""
-        return walked(self._atoms_of(node, positive))
+        return walked(self._atoms_of(node, True))
 
     def _atoms_of(self, node, positive):
         """The computation of `_atoms`: each part through a boolean formula is one that it yields."""
@@ -907,7 +907,7 @@ class Triggers:
 
         if not affine:
             ways = {self._giver(name) for name in moving if name != 't'}
-            breaks = sorted({at for way in ways if hasattr(way, 'breaks') for at in way.breaks(now, until)})
+            breaks = sorted({at for way in ways if way is not None for at in way.breaks(now, until)})
             for s, e in pairwise((now, *breaks, until)):
                 at = switch_time(pair, reader, s, e, units, outgoing)
                 if at is not None:

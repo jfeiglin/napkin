@@ -482,7 +482,7 @@ def test_a_stop_after_its_moment_booked_a_resting_component_keeps_its_incoming_r
     live = Run(Plan.of(b.finish(), Configuration(Request(2))), (Breakpoint('tank.look.step[0]'),))
     stop = live.run()
     (way,) = live.ways.instances
-    assert stop.stop.t == way.booked_through == 1.5 and way.resting is not None
+    assert stop.stop.t == way.amounts.through == 1.5 and way.resting is not None
     assert dict(saved._instance(way)[2])['arrival_rates'][0] == 1.5
 
 

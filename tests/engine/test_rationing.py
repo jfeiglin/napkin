@@ -74,7 +74,8 @@ def shared(flows, stores, asked, ends=None, classes=None, lower=(), upper=()):
     request = np.array([r for r, _ in asked], dtype=float)
     capacity = np.array([INF if c is None else c for _, c in asked], dtype=float)
     flags = [np.isin(np.arange(count), list(chosen)) for chosen in (lower, upper)]
-    return Instant(network, Asked(request, capacity, end_request, end_capacity), *flags).rates().tolist()
+    instant = Instant(network, Asked(request, capacity, end_request, end_capacity), *flags)
+    return network.carried(instant.values(), instant.asked).tolist()
 
 
 def test_a_capacity_is_shared_in_proportion_or_by_priority():

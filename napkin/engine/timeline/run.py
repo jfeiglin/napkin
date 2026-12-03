@@ -144,9 +144,9 @@ class Stepped:
             raise ExpressionError(f'{self.spelled}: no member has a key at or below {t:g}')
         return place
 
-    def name_at(self, t, incoming=False):
+    def name_at(self, t):
         """The engine name of the value that the read selects at time t."""
-        return self.names[self.place(t, incoming)]
+        return self.names[self.place(t)]
 
 
 class Run:
@@ -1136,9 +1136,8 @@ class Run:
 
     def next_moment(self):
         """Run the ways to the next moment; gives its time, the engine names that changed in the
-        ways at that time (an event of an instance that a condition or a set reads), the stores that
-        met a bound there, at an event of an instance at the time of the moment, and the switches of
-        rates that the ways' states reached there (`Ways.switched`)."""
+        ways at that time (an event of an instance that a condition or a set reads), and the switches
+        of rates that the ways' states reached there (`Ways.switched`)."""
         before = self.now
         limit = float(self.discrete())
         self.limit = self.clock.apart(limit)
@@ -1198,7 +1197,7 @@ class Run:
                 if readers or (jumped and self.triggers.reads_any(changed)):
                     # The instance settled its event itself: no stage is due at its time.
                     aligned = self.ways.observe(at)
-                    return at, changed | aligned, set(), self.ways.switched(at)
+                    return at, changed | aligned, self.ways.switched(at)
                 flows = [
                     name.rsplit('.', 1)[0] for name in rates if name.rsplit('.', 1)[0] in self.plan.flows
                 ]
@@ -1265,7 +1264,7 @@ class Run:
                 and not self.contacts
                 and not self._besides(before, moment, contact)
             )
-            return moment, changed, set(), set()
+            return moment, changed, set()
 
     def consumed_in(self, surfaces, t):
         """Located switches of this set still consumed at t, including on a rebuilt or restored set."""

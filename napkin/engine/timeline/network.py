@@ -951,10 +951,6 @@ class Instant:
                 return rate
         return departure.rate(net, traffic, lambda: (incoming, outgoing))
 
-    def rates(self):
-        """The rate of every connection."""
-        return self.net.carried(self.values(), self.asked)
-
     # ---- one part ----------------------------------------------------------------------------------
 
     def solve(self, part):

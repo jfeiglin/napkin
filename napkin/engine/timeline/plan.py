@@ -412,13 +412,13 @@ class Connected:
     stores: tuple[str, ...]
     flows: tuple[str, ...]
     formulas: tuple[str, ...]
-    stepped: tuple[str, ...] = ()
-    way: str = COMPONENT
-    rates: frozenset = frozenset()
-    reads: frozenset = frozenset()
-    solver: str | None = None
-    results: tuple[str, ...] = ()
-    moves: bool = False
+    stepped: tuple[str, ...]
+    way: str
+    rates: frozenset
+    reads: frozenset
+    solver: str | None
+    results: tuple[str, ...]
+    moves: bool
     group: Group | None = dataclasses.field(default=None, compare=False, repr=False)
 
 
@@ -986,12 +986,6 @@ class Plan:
     def size(self):
         """How much the plan has named: a read that names a value, a draw or a derived read grows it."""
         return len(self.values), len(self.draws), len(self._derived), len(self.failures)
-
-    def statement(self, origin):
-        """The statement of the program at an origin."""
-        if self._statements is None:
-            self._statements = dict(_program_statements(self.program))
-        return self._statements[origin]
 
     @staticmethod
     def owner_of(scope):
@@ -1639,14 +1633,6 @@ class Plan:
             if value.node is not None:
                 found |= set(nodes.names(value.node)) - {'t'}
         return found
-
-    def expanded_ever(self, name):
-        """What a value reads through formulas and reductions under any definition that it had."""
-        parts = [self.expanded(name)]
-        for _, value in self.defined.get(name, ()):
-            if value.kind == FORMULA:
-                parts.append(self.expansion(value.node))
-        return Expanded.union(parts)
 
     # ---- events -------------------------------------------------------------------------------
 
@@ -2620,12 +2606,12 @@ class Plan:
                 return _type_of(part.type)
         return '', False
 
-    def project(self, point, steps, origin=''):
+    def project(self, point, steps):
         """The engine name that the steps from a member of a dynamic collection name."""
         for step in steps:
-            point = self._step(point, step, origin)
+            point = self._step(point, step, '')
         if point[0] != 'value':
-            raise Outside(f'{origin}: a member of a collection read whole, not one of its values')
+            raise Outside(': a member of a collection read whole, not one of its values')
         return point[1]
 
     def _unit_of(self, name):

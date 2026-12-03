@@ -472,7 +472,7 @@ def run(program, configuration, log=None):
 # --- Verification -------------------------------------------------------------------------------
 
 
-def verify(directory, number, rng=None):
+def verify(directory, number):
     """Run `number` stored runs of this code and environment again, each with the configuration that
     it ran, its log and its program, and compare each record with its entry, bit for bit
     (`fingerprint`). Gives the paths of the entries that differ."""
@@ -489,7 +489,7 @@ def verify(directory, number, rng=None):
             and _program_file(directory, entry['program']).is_file()
         ):
             candidates.append(path)
-    chosen = (rng or random.Random()).sample(sorted(candidates), min(number, len(candidates)))
+    chosen = random.Random().sample(sorted(candidates), min(number, len(candidates)))
     differ = []
     for path in chosen:
         entry = _stored(directory, path.stem)

@@ -563,11 +563,7 @@ class Occurrences:
                     {
                         start,
                         end,
-                        *(
-                            at
-                            for c in shares
-                            for at in getattr(watched[c][0], 'breaks', lambda a, b: ())(start, end)
-                        ),
+                        *(at for c in shares for at in watched[c][0].breaks(start, end)),
                     }
                 )
                 exact, measured = self.transferred.get(key, (0, 0))
@@ -601,8 +597,7 @@ class Occurrences:
         for connection, (way, interval) in watched.items():
             # Register one physical prefix even when both endpoints are frozen.
             amount = sum(
-                sum(interval(a, b))
-                for a, b in pairwise([start, *getattr(way, 'breaks', lambda a, b: ())(start, cutoff), cutoff])
+                sum(interval(a, b)) for a, b in pairwise([start, *way.breaks(start, cutoff), cutoff])
             )
             way.certify(connection, start, cutoff, amount)
         if not crossings:

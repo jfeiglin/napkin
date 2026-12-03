@@ -193,15 +193,15 @@ class Classifier:
                 if s.expanded_frozen(key[0]).isdisjoint(stationary)
             }
 
-    def proven_zero(self, expr, assumptions=frozenset()):
-        """Whether an expression (a node) is proved zero in this segment.
-        `assumptions` holds the nodes that a branch knows not to be zero. The formulas that it reads
+    def proven_zero(self, expr):
+        """Whether an expression (a node) is proved zero in this segment. The formulas that it reads
         are followed with no recursion (`walk.walked`), so a chain of them is no limit."""
-        return walked(self._zero_of(expr, assumptions))
+        return walked(self._zero_of(expr, frozenset()))
 
     def _zero_of(self, node, assumptions):
-        """The computation of `proven_zero`, kept for each node and assumptions: an acyclic graph of
-        formulas (a plan refuses a cycle) gives one answer for a node, whatever path reaches it."""
+        """The computation of `proven_zero`, kept for each node and assumptions (the nodes that a
+        branch knows not to be zero): an acyclic graph of formulas (a plan refuses a cycle) gives one
+        answer for a node, whatever path reaches it."""
         key = (node, assumptions)
         if key not in self._zero:
             try:
