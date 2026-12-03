@@ -23,10 +23,11 @@ The definition
    fraction φ in [0, 1], a route its signed rate.
 2. Connections. A directed flow is one connection, with the rate x. Each leg with a request r > 0 is
    one connection, with the rate φ·r. A leg that asks for nothing carries nothing and is in no point.
-   When no leg asks for anything, φ = 0. A route moves in the direction of its request and is one
-   connection in that direction. A route that asks for nothing can move in each direction, and each
-   direction gives its own fixed points. The weight w of a connection is its request (of a route,
-   the size of its request). At a stock on a bound, a flow counts by its net connection there: a
+   When no leg asks for anything, φ = 0. A route is one connection in the direction of its rate.
+   At rate zero, a route holds in both directions: the conditions hold with the route as a
+   connection in each direction, each with its own states of the points. The weight w of a
+   connection is its request (of a route, the part of its request in that direction, else zero).
+   At a stock on a bound, a flow counts by its net connection there: a
    flow with legs that fills and drains the stock is a net inflow or a net outflow (rate and weight
    the difference of those of its legs), or no member where its legs balance. The points of the
    endpoints (L1, R1) count each connection.
@@ -97,7 +98,9 @@ Where the spec and the ruling say nothing, this definition chooses, for these re
 - An endpoint request with `priority(...)` raises its first class until the total of the endpoint
   is R, then the next class. A request needs no excess where the total serves it. Rule T raises the
   sum of the first class alone to R.
-- A route moves only in the direction of its request. Rule T lets a route move against it.
+- The request of a route asks only in its own direction, so a push or a pull can move a route
+  against its request, as rule T does. A route at rate zero holds in both directions (2): else a
+  route that a pull asks to move would stay at zero with the other direction chosen.
 - A stock does not raise itself (10): else a junction whose flows ask for nothing would carry any
   rate, its pull and its push each raising the other side.
 - 11: else the two faces of a junction would limit each other at any rate, down to zero.
@@ -112,7 +115,7 @@ Some problems have several fixed points (`Solution.fixed`), or a continuum (`Sol
   both (`test_sharing_oracle.py`);
 - a ring of stocks on their lower bounds: each passes what the other gives, at any common rate;
 - a ring of pulls whose flows ask for nothing and have no capacity: any circulation;
-- a route that asks for nothing, where each direction holds: one fixed point for each.
+- a route that a pull or a push asks to move in each direction: one fixed point for each.
 Where a pull goes round a ring of junctions, rule E can make a circulation that rule T does not:
 `feed -> j1`, `a: j1 -> j2`, `b: j2 -> j1`, `drain: j2 -> SINK` (request 1) gives b = 1 and a = 2,
 because j1 splits its pull equally between feed and b (rule T gives b = 0).
@@ -455,26 +458,44 @@ def _ask(regime, cls, weight, level):
 class Fixed:
     """A fixed point: the value of each flow by its name (a rate, the signed rate of a route, the
     served fraction of a flow with legs), the state of each point by its key (`free`, `inactive`,
-    `saturated`, or (`own` or `excess`, class, level)), and the direction of each route (+1, -1)."""
+    `saturated`, or (`own` or `excess`, class, level)), and the direction of each route (+1, -1).
+    A route at rate zero holds in both directions (2): `alternatives` holds the same values with the
+    other directions of those routes, each with its own states."""
 
     values: dict
     states: dict = field(default_factory=dict)
     directions: dict = field(default_factory=dict)
+    alternatives: tuple = ()
 
 
 def check(problem, fixed):
     """The conditions of the definition that `fixed` breaks, as texts: none for a fixed point. It reads
     only the problem and the fixed point, not the search."""
     found = []
+    still = [flow.name for flow in problem.flows if flow.route and fixed.values[flow.name] == 0]
+    shown = set()
+    for each in (fixed, *fixed.alternatives):
+        if each.values != fixed.values:
+            found.append('an alternative of a fixed point has other values')
+            continue
+        shown.add(tuple(each.directions.get(name, 1) for name in still))
+        found += _check(problem, each)
+    for directions in product((1, -1), repeat=len(still)):
+        if directions not in shown:
+            moved = ', '.join(f'{name} {d:+d}' for name, d in zip(still, directions))
+            found.append(f'a route at rate zero does not hold in each direction: none for {moved}')
+    return found
+
+
+def _check(problem, fixed):
+    """The conditions of the definition that `fixed` breaks, with its routes in its directions."""
+    found = []
     directions = {}
     for flow in problem.flows:
         if not flow.route:
             continue
         value = fixed.values[flow.name]
-        chosen = 1 if value > 0 else -1 if value < 0 else fixed.directions.get(flow.name, 1)
-        if flow.request * chosen < 0:
-            found.append(f'{flow.name} moves against its request')
-        directions[flow.name] = chosen
+        directions[flow.name] = 1 if value > 0 else -1 if value < 0 else fixed.directions.get(flow.name, 1)
     model = _Model(problem, directions)
     values = []
     for flow in model.flows:
@@ -954,7 +975,7 @@ class _Search:
                 for v, c in direction.items():
                     at[v] += t * c
             fixed = self._fixed(state, at)
-            if fixed is not None and not check(model.problem, fixed):
+            if fixed is not None and not _check(model.problem, fixed):
                 passing.append(fixed)
         distinct = {tuple(sorted(each.values.items())): each for each in passing}
         if len(distinct) > 1:
@@ -1155,12 +1176,15 @@ class Solution:
     def fixed(self, limit=64):
         found = []
         for chosen in product(*self.parts):
-            values, states, directions = {}, {}, {}
-            for each in chosen:
-                values.update(each.values)
-                states.update(each.states)
-                directions.update(each.directions)
-            found.append(Fixed(values, states, directions))
+            merged = []
+            for each in product(*[(one, *one.alternatives) for one in chosen]):
+                values, states, directions = {}, {}, {}
+                for one in each:
+                    values.update(one.values)
+                    states.update(one.states)
+                    directions.update(one.directions)
+                merged.append(Fixed(values, states, directions))
+            found.append(Fixed(merged[0].values, merged[0].states, merged[0].directions, tuple(merged[1:])))
             if len(found) >= limit:
                 break
         return found
@@ -1220,18 +1244,39 @@ def _parts(problem):
 
 def solve(problem, budget=200_000):
     """Every fixed point of a problem (`Solution`). A part whose search tries more than `budget`
-    regimes raises `TooLarge`."""
+    regimes raises `TooLarge`.
+
+    Each part is searched with each direction of each of its routes. A fixed point where a route has
+    rate zero is kept only where the same values are a fixed point with each direction of each such
+    route (2); it carries those as its `alternatives`."""
     parts, continuum = [], False
     for part in _parts(problem):
-        routes = [flow for flow in part.flows if flow.route]
-        options = [((1,) if flow.request > 0 else (-1,) if flow.request < 0 else (1, -1)) for flow in routes]
-        found = {}
-        for chosen in product(*options):
-            search = _Search(_Model(part, {flow.name: d for flow, d in zip(routes, chosen)}), budget)
+        names = [flow.name for flow in part.flows if flow.route]
+        searched = {}  # directions -> {values: Fixed}
+        broad = set()  # the directions whose search has a continuum
+        for chosen in product((1, -1), repeat=len(names)):
+            search = _Search(_Model(part, dict(zip(names, chosen))), budget)
             search.run()
-            continuum = continuum or search.continuum
-            for key, each in search.found.items():
-                found.setdefault(key, each)
+            searched[chosen] = search.found
+            if search.continuum:
+                broad.add(chosen)
+        found = {}
+        for chosen, fixed_points in searched.items():
+            for key, each in fixed_points.items():
+                if key in found:
+                    continue
+                still = [n for n, name in enumerate(names) if each.values[name] == 0]
+                others = []
+                for flips in product((1, -1), repeat=len(still)):
+                    other = list(chosen)
+                    for n, d in zip(still, flips):
+                        other[n] = d
+                    other = tuple(other)
+                    if other != chosen:
+                        others.append(searched[other].get(key))
+                if all(other is not None for other in others):
+                    found[key] = Fixed(each.values, each.states, each.directions, tuple(others))
+                    continuum = continuum or chosen in broad
         parts.append(list(found.values()))
     return Solution(parts, continuum)
 

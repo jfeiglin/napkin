@@ -314,9 +314,9 @@ def test_a_ring_of_empty_stocks_has_a_continuum_of_fixed_points():
     assert all(each['a'] == each['b'] for each in found)
 
 
-def test_a_route_that_asks_nothing_has_a_fixed_point_in_each_direction():
-    """A route between two empty stocks that asks nothing: forward, the pull of `east` raises it to
-    what drain asks; backward, it takes from `east`, which has nothing to give. Both hold."""
+def test_a_route_that_asks_nothing_moves_where_a_pull_takes_it():
+    """A route between two empty stocks that asks nothing: the pull of `east` raises it to what drain
+    asks. At rate zero it would have to hold in both directions, and forward the pull asks it to move."""
     made = problem(
         [
             directed('feed', None, 'west', 1, 1),
@@ -325,9 +325,37 @@ def test_a_route_that_asks_nothing_has_a_fixed_point_in_each_direction():
         ],
         [Stock('west', lower=True), Stock('east', lower=True)],
     )
+    assert unique(made) == {'feed': 1, 'link': 1, 'drain': 1}
+
+
+def test_a_push_moves_a_route_against_its_request():
+    """A full stock with an inflow that asks 1 L/h, and a route that asks 1 L/h into it: the route
+    cannot move forward into a full stock, and the push of the stock moves it backward to make room
+    for the inflow. The request of a route asks in its own direction only."""
+    made = problem(
+        [directed('fill', None, 'tank', 1), route('link', 'yard', 'tank', 1, 3)],
+        [Stock('tank', upper=True), Stock('yard')],
+    )
+    assert unique(made) == {'fill': 1, 'link': -1}
+
+
+def test_a_route_that_two_pulls_ask_for_has_a_fixed_point_in_each_direction():
+    """A route between two empty stocks, each with a drain and a feed that asks nothing: the pull of
+    each stock shares its want between its feed and the route in equal increments, so the route
+    carries half a drain in either direction."""
+    made = problem(
+        [
+            directed('feed_west', None, 'west'),
+            directed('drain_west', 'west', None, 1),
+            route('link', 'west', 'east'),
+            directed('feed_east', None, 'east'),
+            directed('drain_east', 'east', None, 1),
+        ],
+        [Stock('west', lower=True), Stock('east', lower=True)],
+    )
     found, continuum = every(made)
     assert not continuum
-    assert sorted((each['link'], each['drain']) for each in found) == [(0, 0), (1, 1)]
+    assert sorted(each['link'] for each in found) == [Fraction(-1, 2), Fraction(1, 2)]
 
 
 def test_a_pull_round_a_ring_of_junctions_makes_a_circulation():
