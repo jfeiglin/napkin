@@ -20,9 +20,13 @@ def test_a_number_within_the_value_rule_is_a_note_and_one_beyond_it_a_difference
     within = captured([[1.0, 2.0 + 1e-6], [False, True]])
     stops, notes = verify.readings(BASE, within, {})
     assert stops == [] and notes == ['readings differ by up to 1e-06 (tank.water at 1.0 h)']
-    assert verify.readings(BASE, within, {}, exact=True)[0] == ['tank.water at 1.0 h: 2.0, now 2.000001']
+    assert verify.readings(BASE, within, {}, exact=True)[0] == [
+        'tank.water at 1.0 h: 2.0, now 2.000001 (by 1e-06, relative 5e-07)'
+    ]
     beyond = captured([[1.0, 2.1], [False, True]])
-    assert verify.readings(BASE, beyond, {})[0] == ['tank.water at 1.0 h: 2.0, now 2.1']
+    assert verify.readings(BASE, beyond, {})[0] == [
+        'tank.water at 1.0 h: 2.0, now 2.1 (by 0.1, relative 0.0476)'
+    ]
 
 
 def test_another_yes_no_an_unavailable_value_or_another_list_differs():
