@@ -632,7 +632,10 @@ def touched_check(parser, base, jobs, plan):
         ),
     ]
     steps = [(label, step) for label, key, step in stages if selected[key]]
-    print(f'Scope: {len(changed)} changed files (the changes since the merge base of HEAD with {base})')
+    count = len(changed)
+    print(
+        f'Scope: {count} changed {"file" if count == 1 else "files"} (since the merge base of HEAD with {base})'
+    )
     for label, key in (
         ('Guarded modules', 'guarded'),
         ('Not guarded (no pattern in tools/guards.py; check their tests with --tests PATH)', 'unguarded'),
