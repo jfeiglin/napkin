@@ -112,7 +112,8 @@ failure of a record gives its kind (`record.failure.detail('kind')`, one of
 
 A `Record` has its `manifest`, its `histories`, its `trace` and its `failure`. `record.entries(kind)`
 gives the entries of the trace, and `record.near_ties()` gives the decisions within the tolerance of
-their boundary.
+their boundary. The manifest keeps the numerical settings of the run (`record.manifest.numerics`), and
+a reader of the record works under them.
 
 ```python
 import napkin

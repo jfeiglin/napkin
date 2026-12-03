@@ -272,8 +272,8 @@ A run gives one record (`napkin/program/record.py`). It holds:
 - **Near-ties.** The detail `near` of an entry gives, for each comparison that decided within its
   band: the origin, the comparison, the difference and the tolerance. A `contact` entry gives a switch
   or a bound that joined a scheduled moment, with its located time and its signed difference in hours.
-- **The manifest.** The horizon, the values that the record holds, the comparison settings and
-  the times when the engine checked the piece budget.
+- **The manifest.** The horizon, the values that the record holds, the numerical settings of the run
+  (`numerics`), the comparison settings and the times when the engine checked the piece budget.
 - **The failure,** when the run stopped. A value after the stop is `Unavailable`, with the reason.
 
 **The budget of pieces.** `request.pieces` sets the limit for the requested histories that the
@@ -319,10 +319,12 @@ time of a change at each time, from the recorded values of what it reads.
 
 `Reader.history(key)` gives the pieces of any value that the manifest names. For a value that the
 record keeps, it gives that history. For a value that the reader calculates, it fits one curve from
-the reader's own values. It cuts the curve at the check times of the manifest, at the piece starts
-of the kept values that it reads, at the corners of a `min` or a `max`, and at each change of a
-yes/no value. A report reads these pieces for its lag windows and for the times that a value holds.
-`Reader.keys()` gives every value that the manifest names, in the order of the record.
+the reader's own values, with the tolerances of the run (`atol_factor` and `crossing` of the
+manifest's `numerics`), as the recorder fits a formula. It cuts the curve at the check times of the
+manifest, at the piece starts of the kept values that it reads, at the corners of a `min` or a `max`,
+and at each change of a yes/no value. A report reads these pieces for its lag windows and for the
+times that a value holds. `Reader.keys()` gives every value that the manifest names, in the order of
+the record.
 
 `napkin.report(record, program, configuration, paths, times, lags=None, table=None)` reads the same
 values and adds the unit, the label, the status display, the evidence trail and the near-ties of

@@ -35,10 +35,13 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, fields
+from typing import TYPE_CHECKING
 
 from .parts import Unit
-from .record import Key
 from .refs import Distribution, EnumValue, Number
+
+if TYPE_CHECKING:  # record.py imports Numerics: a record's manifest holds the settings of its run
+    from .record import Key
 
 SAMPLED, MEDIAN = 'sampled', 'median'
 # The methods that run a connected set (docs/engine/methods.md), which a configuration can choose.

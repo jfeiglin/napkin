@@ -1,12 +1,13 @@
 """The tolerances and the numerical limits of the engine have one home: `napkin/engine/numerics.py`.
 
 The settings of a run are `program.config.Numerics`, and the factor of its comparison band is
-`Numerics.comparison_factor`: nothing else computes max(rtol, atol_factor). Every other number that a
+`Numerics.comparison_factor`: nothing else computes max(rtol, atol_factor). A record keeps the settings
+of its run (`Manifest.numerics`), and its reader works under them. Every other number that a
 numerical method of the engine reads is a constant of numerics.py, with a name that tells what it is
 for and a line of text. The tests here fail when a module of the engine other than numerics.py defines
 a number at module level that `ELSEWHERE` does not give with its reason, when a number of numerics.py
-has no line of text or no reader, and when a module other than config.py computes the comparison
-factor.
+has no line of text or no reader, when a module other than config.py computes the comparison
+factor, and when a reader fits by other settings than its run's.
 
 A number is a numeric literal, arithmetic of numbers, a value of the float type (`np.finfo(float).eps`,
 `sys.float_info.epsilon`), a mathematical constant (`math.pi`, `math.inf`), a call of `float`, `int`,
@@ -23,6 +24,7 @@ from napkin.program.config import Configuration, Numerics, Request
 ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / 'napkin' / 'engine'
 HOME = ENGINE / 'numerics.py'
+UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
 
 # The numbers that modules of the engine other than numerics.py define, and why each is not a
 # tolerance or a numerical limit. A new number of the engine goes in numerics.py, or in this list with
@@ -220,10 +222,7 @@ def test_a_run_and_its_proofs_compare_by_the_factor_of_their_numerical_settings(
     from napkin.program.proofs import Proofs
     from napkin.program.reach import _Reach
 
-    model = compile_text(
-        'scenario "A tank"\n    horizon 1 h\ntank:\n    water: L = 10 L in [0, 20]\n',
-        {'L': {'volume': 1}, 'h': {'time': 1}},
-    )
+    model = compile_text('scenario "A tank"\n    horizon 1 h\ntank:\n    water: L = 10 L in [0, 20]\n', UNITS)
     assert Numerics().comparison_factor == 1e-9
     for numerics, factor in (
         (Numerics(rtol=1e-7, atol_factor=1e-8), 1e-7),
@@ -234,3 +233,41 @@ def test_a_run_and_its_proofs_compare_by_the_factor_of_their_numerical_settings(
         assert Plan.of(model.program, configuration).units.comparisons.factor == factor
         assert _Reach(model.program, configuration).comparisons.factor == factor
         assert Proofs(model.program, configuration).units.comparisons.factor == factor
+
+
+def test_a_record_keeps_the_numerical_settings_of_its_run_and_its_reader_fits_by_them(monkeypatch):
+    """The manifest of a record holds the settings of its run, also through the JSON of a checkpoint,
+    and a reader of the record works under them: its plan has them, and it fits a value that it works
+    out (`Reader.history`) with the run's absolute tolerance and crossing tolerance, as the recorder
+    fits a formula. By hand: `double` is twice a tank that drains from 10 L at 1 L/h, so it is 20 L to
+    18 L over the two hours, and its tolerance is atol_factor times its size, 1e-6 x 18 to 20."""
+    from napkin.engine import run
+    from napkin.engine.timeline import record as recording
+    from napkin.program.checkpoint import decode, encode
+
+    model = compile_text(
+        'scenario "A tank"\n    horizon 2 h\ntank:\n    water: L = 10 L in [0, 20]\n'
+        '    flow drain: this.water -> SINK\n        request = 1 L/h\n'
+        '    double: formula(L) = formula(this.water * 2)\n',
+        UNITS,
+    )
+    numerics = Numerics(rtol=1e-7, atol_factor=1e-6, max_step=0.5, crossing=1e-6)
+    made = run(model.program, Configuration(Request(2.0), numerics=numerics))
+    assert made.failure is None
+    assert made.manifest.numerics == numerics
+    assert decode(encode(made)).manifest.numerics == numerics
+    assert run(model.program, Configuration(Request(2.0))).manifest.numerics == Numerics()
+    reader = recording.Reader(made, model.program)
+    assert reader.plan.numerics == numerics
+    fitted, numbers = [], recording._numbers
+
+    def watched(at, tried, a, b, first, tolerance, crossing):
+        fitted.append((float(tolerance[0]), crossing))
+        return numbers(at, tried, a, b, first, tolerance, crossing)
+
+    monkeypatch.setattr(recording, '_numbers', watched)
+    reader.history(recording.key_of(model.program, 'tank.double'))
+    assert fitted
+    for tolerance, crossing in fitted:
+        assert 18e-6 * (1 - 1e-9) <= tolerance <= 20e-6 * (1 + 1e-9)
+        assert crossing == 1e-6

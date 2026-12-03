@@ -1322,7 +1322,12 @@ def alone(configuration, failure):
     entry of its failure."""
     request = configuration.request
     manifest = Manifest(
-        request.horizon, request.everything, request.keys, check_times=(0.0,), method=configuration.method
+        request.horizon,
+        request.everything,
+        request.keys,
+        check_times=(0.0,),
+        method=configuration.method,
+        numerics=configuration.numerics,
     )
     return Record(manifest, (), (failure,), failure)
 

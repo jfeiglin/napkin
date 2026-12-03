@@ -96,7 +96,8 @@ last committed change), depth first with no recursion, and keeps what each
 evaluation read, which a report's evidence trail follows. It never reads a fitted curve of such a
 value: a fit is checked at a few points of each piece only, so it could lose a kink between two of
 them, or a yes/no that changes and changes back. Its plan replays this record's starts and captures under
-the comparison settings of its manifest (`Plan.replay`).
+the numerical and comparison settings of its manifest (`Plan.replay`), so a value that it fits
+(`Reader.history`) has the tolerances of the run, as the recorder's fit of a formula has.
 """
 
 from __future__ import annotations
@@ -122,7 +123,7 @@ from ...core.evaluation import ARITHMETIC, failure
 from ...core.units import UnitRegistry, UnitSystem, rational
 from ...expressions import evaluate
 from ...program import parts as p
-from ...program.config import Configuration, Numerics, Request
+from ...program.config import Configuration, Request
 from ...program.parts import DistributionType, OccurrenceType
 from ...program.proofs import always
 from ...program.record import ChangeHistory, Curve, Entry, History, Key, Manifest, Piece, Record, Unavailable
@@ -1171,6 +1172,7 @@ class Recorder:
             tuple(sorted(self.run.unchecked_time_rates.items())) if self.run is not None else (),
             (*self.fits.ends, end) if end > self.fits.ends[-1] else tuple(self.fits.ends),
             plan.configuration.method,
+            plan.numerics,
         )
         made = Record(manifest, tuple(held), trace, failure)
         if not ongoing:
@@ -1946,10 +1948,10 @@ def in_unit(value, scale):
 
 
 def _plan_of(program, record):
-    """Rebuild the declarations and occurrence bindings owned by this record's trace."""
-    factor = record.manifest.comparison_factor
-    numerics = Numerics(rtol=factor, atol_factor=factor)
-    plan = Plan.of(program, Configuration(Request(record.manifest.horizon), numerics=numerics))
+    """Rebuild the declarations and occurrence bindings owned by this record's trace, under the
+    numerical settings of its run (`Manifest.numerics`)."""
+    configuration = Configuration(Request(record.manifest.horizon), numerics=record.manifest.numerics)
+    plan = Plan.of(program, configuration)
     plan.comparison_scales.update(record.manifest.comparison_scales)
     plan.replay(record.trace)
     return plan
@@ -2200,7 +2202,8 @@ class Reader:
 
     def _fit(self, key, name):
         """The pieces of a value that the reader works out, fitted as the recorder fits a formula
-        (`Recorder.formula`) to the values that the reader gives: from its start (an occurrence's
+        (`Recorder.formula`), with the absolute tolerance and the crossing tolerance of the run
+        (`Manifest.numerics`), to the values that the reader gives: from its start (an occurrence's
         start, else 0 h) to the end of the record, cut at the record's check times and at the pieces of
         the histories that it reads; at the corners of a min, a max, a clip or an abs, found first;
         a yes/no and a text at each change. A reader of its own takes the samples, so they enter
@@ -2238,7 +2241,7 @@ class Reader:
         def tolerance(t):
             found = tried(t)
             size = max(scale, abs(float(found))) if _line_number(found) else scale
-            return np.array([Numerics().atol_factor * size])
+            return np.array([self.plan.numerics.atol_factor * size])
 
         def operand(expression, t):
             return lazily(expression, lambda other: sampler.at(other, t), self.units, t)
