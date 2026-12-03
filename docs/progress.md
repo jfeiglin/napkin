@@ -1,0 +1,57 @@
+# The repair of the engine: progress
+
+This page records the state of the repair that follows the [audit of December 2026](audit/README.md).
+The repair fixes each defect of the audit and keeps one implementation of each mechanism of the engine.
+The owner decided the rules of sharing, the level of a stock, the rest on a switch, resume, the bands of
+comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
+[The decisions](design/decisions.md) record these rulings from change 36.
+
+## How the repair works
+
+- Each package of work has one goal and one owner of each file.
+- A package is a refactor (R) or a change of answers (A). A refactor keeps each result of
+  `tools/verify.py --exact` identical. A change of answers has one commit, and that commit lists each
+  changed case and the mathematics that proves the new answer.
+- Up to three packages run at the same time, in one wave. A wave ends with the everyday tests and one
+  run of `tools/verify.py --set all`, which also checks the invariants of each case.
+
+## The packages
+
+| Wave | Package | Goal | Type | State |
+| --- | --- | --- | --- | --- |
+| 0 | V1 | One engine digest. The tools for the repair: invariants, the list of changed cases, the tests of a change | R | Started |
+| 0 | V2 | A supported choice of method. Named failures. Each refusal of a run is a failure | R, A | Started |
+| 0 | V3 | Correct references. The reproductions of the audit as tests. The rulings in the documents | Tests, docs | Started |
+| 0 | H1 | `highspy` in place of the private parts of SciPy | R | Waits for V1 |
+| 0 | V4 | A differential test across the methods | Tests | Waits for V2, V3 |
+| 1 | R1, E1, F1 | Sparse sees each change. The reference of rule E and its census. Removal of dead code | A, tests, R | Waits |
+| 2 | N1, N2, P1, F2 | One module of tolerances. One band for a bound. Commands and store. One program checker | R, A | Waits |
+| 3 | L1, S1, F3 | One interface of a method. One builder of selections. One resolver of paths | R, A | Waits |
+| 4 | L2, S2, F4 | One integration loop. A new HiGHS instance for each solve. One fold of the core | A, R | Waits |
+| 5 | L3, A1, F5 | Component as a closed form. One adapter of SciPy. One collection | A, R | Waits |
+| 6 | D2, DY1, F6 | One level of a stock. `napkin.dynamics` on public interfaces. Bands at compile time | R, A | Waits |
+| 7 | E2, D2c, F7 | Rule E of sharing. Removal of the ledger. Rules of declared solvers once | R, A | Waits |
+| 8 | C1, X1 | One locator of crossings. One serializer and checkpoint | A, R | Waits |
+| 9 | C2, M1 | Surfaces and the rest on a switch. Moments touch only what changed | A, R | Waits |
+| 10 | Z1, Z2, F8 | An immutable plan and resume without replay. Kinds, guards and documents | R | Waits |
+
+## The defects and their packages
+
+| Defect of the audit | Package |
+| --- | --- |
+| 3.1 A stock that approaches its goal stops the run | R1, C2 |
+| 3.2 Sparse gives a wrong answer and reports no failure | R1 |
+| 3.3 The method decides whether a model has an answer | L3 |
+| 3.4 The reference interpreter gives a wrong answer | V3 |
+| 3.5 A checkpoint does not resume from its saved state | D2, Z1 |
+| 3.6 Refusals leave `run()` as exceptions | V2 |
+| 3.7 A stock held on its bound moves through it | D2 |
+| 3.8 MovingDeclared stops a run for its size | R1 |
+| 3.9 The two front ends accept different programs | F2 |
+| 3.10 Smaller defects | P1, L1, X1 |
+| 4.1 A store cannot slide on its bound | E2 |
+| 4.2 A residue of roundoff stops the run | D2 |
+| 4.3 Integration makes no progress | N2, C1 |
+| 4.4 Fair sharing across a tier | E2 |
+| 4.5 A relay stops by name | C2 |
+| 4.6 The three rows of the notebook | Z2 |
