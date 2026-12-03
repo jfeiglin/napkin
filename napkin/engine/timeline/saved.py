@@ -52,11 +52,11 @@ from dataclasses import fields, is_dataclass
 
 import numpy as np
 import scipy.sparse as sp
-from scipy.optimize._highspy import _core as highs
 
 from ...core import expr as nodes
 from ...core.errors import ExpressionError
 from ...program.refs import Expr, Path
+from ..continuous import highs
 from ..continuous.transfers import ClockLeg
 from ..failures import SimulationError
 from ..solve.kept import Kept

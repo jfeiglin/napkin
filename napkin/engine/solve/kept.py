@@ -2,8 +2,8 @@
 
     min c.x   with   row_lower <= A x <= row_upper,   lower <= x <= upper
 
-This is the solver that SciPy bundles, read through SciPy's private interface
-(`scipy.optimize._highspy`), as `napkin/engine/continuous/highs.py` reads it, on one thread. A `Kept`
+This is HiGHS through its public Python interface, `highspy`, read through the names of
+`napkin/engine/continuous/highs.py` (the one module that imports it), on one thread. A `Kept`
 instance belongs to one run of the engine and never to a compiled plan, so that its state follows
 from that run's own problems and the same run, repeated, answers bit for bit alike (`solver`, the
 owner's rule of reproducibility). Costs, bounds, columns and rows change in
@@ -51,8 +51,8 @@ from contextlib import contextmanager
 
 import numpy as np
 import scipy.sparse as sp
-from scipy.optimize._highspy import _core as highs
 
+from ..continuous import highs
 from .failures import NUMERICAL, SolveFailure
 
 INF = highs.kHighsInf
@@ -130,7 +130,7 @@ class Kept:
     def __init__(self, A, row_lower, row_upper, lower, upper):
         self.m, self.n = A.shape
         self.A = sp.csr_array(A)  # the matrix that the instance holds, for the check of each answer
-        self.s = highs._Highs()
+        self.s = highs.Highs()
         self.s.passOptions(_options())
         if self.s.passModel(_model(A, row_lower, row_upper, lower, upper, np.zeros(self.n))) == ERROR:
             raise SolveFailure(NUMERICAL, STEP, 'HiGHS refused the program')
@@ -165,7 +165,7 @@ class Kept:
         """The bounds of the rows `index`."""
         index = np.asarray(index, dtype=np.int64)
         self.row_lower[index], self.row_upper[index] = lower, upper
-        # the binding of SciPy changes the bounds of one row a call
+        # the binding of highspy changes the bounds of one row a call
         change = self.s.changeRowBounds
         for i, low, high in zip(
             index.tolist(), self.row_lower[index].tolist(), self.row_upper[index].tolist()
@@ -382,7 +382,7 @@ class Kept:
         program that it is passed loses its scale factors) and starts its simplex data afresh."""
         old = self.s
         basis = old.getBasis() if keep_basis else None
-        s = highs._Highs()
+        s = highs.Highs()
         s.passOptions(old.getOptions())
         if s.passModel(old.getLp()) == ERROR:
             raise SolveFailure(NUMERICAL, STEP, 'HiGHS refused the program')
@@ -438,7 +438,7 @@ def quadratic(A, row_lower, row_upper, lower, upper, target, weight, iterations)
     """min 1/2 sum w (x - c)^2 over the rows and bounds, by the QP of HiGHS on an instance of its own
     with at most `iterations` iterations. Gives (status, x, iterations taken)."""
     n = A.shape[1]
-    s = highs._Highs()
+    s = highs.Highs()
     s.passOptions(_options())
     if s.passModel(_model(A, row_lower, row_upper, lower, upper, -weight * target)) == ERROR:
         return Status.kSolveError, None, 0

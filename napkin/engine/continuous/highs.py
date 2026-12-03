@@ -1,35 +1,60 @@
-"""The linear programs of the boundary allocation (`fields.Field._linear_program`), solved as
-`scipy.optimize.linprog(..., method='highs')` solves them, without the cost of its wrapper.
+"""The engine's access to HiGHS, and the linear programs of local sharing, solved as
+`scipy.optimize.linprog(..., method='highs')` solves them.
 
-linprog converts and checks its inputs, gives the HiGHS solver that SciPy bundles five option
-values through a checker of each option, solves, and checks the solution against the bounds and
-the constraints. For a program of the allocation, that wrapper takes longer than the solver.
-`solve` gives the same arrays and the same option values to the same solver, a new instance for
-each program, and decides success with the same check, so each solution is linprog's, bit for bit.
-Every other case goes to linprog itself, which gives its own result and messages: an input that is
-not finite or not of the shapes that the allocation makes, a status of the solver that is not
-optimal, and a solution that fails the check. The module reads SciPy's private interface to HiGHS
-(`scipy.optimize._highspy`); a test compares `solve` with linprog on many programs
-(tests/engine/test_highs.py).
+The engine uses HiGHS through its public Python interface, the library `highspy`, at the version
+that `requirements.lock` pins (docs/design/decisions.md, change 41). Only this module imports the
+library. The other modules that use HiGHS read the names below: the kept instance of a declared
+solver (`napkin/engine/solve/kept.py`) and the saved state of a run (`napkin/engine/timeline/saved.py`).
+tests/engine/solve/test_highs_contract.py checks the version, each name, and answers against linprog.
+
+`solve` solves the linear programs of the selection order of local sharing
+(`napkin/engine/timeline/selection.py`) and of the allocation at the bounds of a component
+(`Allocation.linear_program`, `napkin/engine/allocation.py`) without the cost of linprog's wrapper.
+linprog converts and checks its inputs, gives HiGHS five option values through a checker of each
+option, solves, and checks the solution against the bounds and the constraints. For a program of
+local sharing, that wrapper takes longer than the solver. `solve` gives the same arrays and the
+same option values to the same version of HiGHS, a new instance for each program, and decides
+success with the same check, so each solution is linprog's, bit for bit. (linprog uses the copy of
+HiGHS that SciPy bundles. tests/engine/test_highs.py compares `solve` with linprog on many
+programs.) Every other case goes to linprog itself, which gives its own result and messages: an
+input that is not finite or not of the shapes that the allocation makes, a status of the solver
+that is not optimal, and a solution that fails the check.
 """
 
 from __future__ import annotations
 
 import math
 
+import highspy
 import numpy as np
 from scipy.optimize import OptimizeResult, linprog
-from scipy.optimize._highspy import _core as highs
+
+# The parts of HiGHS that the engine uses (see the module text): a new instance of the solver is
+# `Highs()`; the data that it takes and gives; its statuses; and its infinity.
+Highs = highspy.Highs
+HighsOptions, HighsLp, HighsHessian, HighsBasis = (
+    highspy.HighsOptions,
+    highspy.HighsLp,
+    highspy.HighsHessian,
+    highspy.HighsBasis,
+)
+MatrixFormat, HessianFormat = highspy.MatrixFormat, highspy.HessianFormat
+HighsStatus, HighsModelStatus, HighsBasisStatus = (
+    highspy.HighsStatus,
+    highspy.HighsModelStatus,
+    highspy.HighsBasisStatus,
+)
+kHighsInf = highspy.kHighsInf
 
 # The option values that linprog gives HiGHS for method='highs' with its defaults
 # (`scipy.optimize._linprog_highs`); every other option keeps the solver's default. The solver
 # copies them from this object, which nothing changes.
-OPTIONS = highs.HighsOptions()
+OPTIONS = HighsOptions()
 OPTIONS.presolve = 'on'
-OPTIONS.highs_debug_level = highs.HighsDebugLevel.kHighsDebugLevelNone
+OPTIONS.highs_debug_level = 0  # kHighsDebugLevelNone, which highspy does not name
 OPTIONS.log_to_console = False
 OPTIONS.output_flag = False
-OPTIONS.simplex_strategy = highs.simplex_constants.SimplexStrategy.kSimplexStrategyDual
+OPTIONS.simplex_strategy = highspy.simplex_constants.SimplexStrategy.kSimplexStrategyDual
 # The solver's tolerance for a satisfied bound: a solution may lie this far past it, in the units of
 # the variables (served fractions from 0 to 1 at a boundary allocation).
 FEASIBILITY = OPTIONS.primal_feasibility_tolerance
@@ -44,10 +69,10 @@ BOUNDLESS = OPTIONS.infinite_bound
 
 def bounded(values):
     """Each infinite value as the solver's infinity, with its sign (linprog's `_replace_inf`). The
-    solver's infinity is the float infinity in SciPy 1.18, so the values stay as they are there."""
-    if highs.kHighsInf != math.inf:
+    solver's infinity is the float infinity in highspy 1.12, so the values stay as they are there."""
+    if kHighsInf != math.inf:
         infinite = np.isinf(values)
-        values[infinite] = np.sign(values[infinite]) * highs.kHighsInf
+        values[infinite] = np.sign(values[infinite]) * kHighsInf
     return values
 
 
@@ -87,12 +112,12 @@ def solve(c, a_ub, b_ub, a_eq, b_eq, bounds):
         return fallback()
     start, index, value = columns(np.vstack((upper_rows, equal_rows)))
     rhs = bounded(np.concatenate((upper_limits, equal_values)))
-    lp = highs.HighsLp()
+    lp = HighsLp()
     lp.num_col_ = count
     lp.num_row_ = len(rhs)
     lp.a_matrix_.num_col_ = count
     lp.a_matrix_.num_row_ = len(rhs)
-    lp.a_matrix_.format_ = highs.MatrixFormat.kColwise
+    lp.a_matrix_.format_ = MatrixFormat.kColwise
     lp.col_cost_ = cost
     lp.col_lower_ = bounded(limits[:, 0].copy())
     lp.col_upper_ = bounded(limits[:, 1].copy())
@@ -101,11 +126,11 @@ def solve(c, a_ub, b_ub, a_eq, b_eq, bounds):
     lp.a_matrix_.start_ = start
     lp.a_matrix_.index_ = index
     lp.a_matrix_.value_ = value
-    solver = highs._Highs()
-    error = highs.HighsStatus.kError
+    solver = Highs()
+    error = HighsStatus.kError
     if solver.passOptions(OPTIONS) == error or solver.passModel(lp) == error or solver.run() == error:
         return fallback()
-    if solver.getModelStatus() != highs.HighsModelStatus.kOptimal:
+    if solver.getModelStatus() != HighsModelStatus.kOptimal:
         return fallback()
     objective = solver.getInfo().objective_function_value
     solution = solver.getSolution()

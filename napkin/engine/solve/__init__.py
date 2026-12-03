@@ -3,7 +3,7 @@
 A declared solver chooses an answer by the spec's selection order: the hard constraints, the written
 objectives in order, fair sharing of the claims in each priority tier, the flows nearest their
 requests, then the other unknowns nearest their references. This package does that on arrays, with
-numpy, scipy, the HiGHS solver that SciPy bundles and the LDL' factorization of `qdldl`; the engine
+numpy, scipy, the HiGHS solver of `highspy` and the LDL' factorization of `qdldl`; the engine
 forms the problems from programs.
 
 - `Problem` (`problem`): unknowns, affine rows, ranked objectives and claims, in author units.

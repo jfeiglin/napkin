@@ -151,13 +151,13 @@ libraries.
 | Library | What napkin uses it for | Where |
 | --- | --- | --- |
 | SciPy `Radau` | The integrator of the continuous engine. The engine drives it one step at a time. Each numerical method makes its own instance: Component, Sparse and MovingDeclared. `solvers.py` gives the interface of an adapter, which only the tests of the solvers use, and the helpers that the methods share. | `napkin/engine/continuous/integrate.py`, `napkin/engine/timeline/sparse.py`, `napkin/engine/timeline/declared.py`, `napkin/engine/solvers.py` |
-| HiGHS, as SciPy bundles it | The linear programs of the sharing at a bound, and the kept instance of each declared solver | `napkin/engine/continuous/highs.py`, `napkin/engine/solve/kept.py` |
+| HiGHS, through its Python interface `highspy` ([change 41](decisions.md#change-41)) | The linear programs of the sharing at a bound, and the kept instance of each declared solver | `napkin/engine/continuous/highs.py`, `napkin/engine/solve/kept.py` |
 | `qdldl` | The LDL' factorization of the final distance step of a declared solver ([change 18](decisions.md#change-18)) | `napkin/engine/solve/distance.py` |
 | SciPy `quad` | The amount that a curved rate moves over an interval | `napkin/engine/continuous/transfers.py` |
 | CVODE of SUNDIALS (`sundials4py`) | An optional adapter of the same integrator interface. It is not a dependency. | `napkin/engine/solvers.py` |
 | mpmath | A reference for closed forms, in the tests only | `tests/` |
 
-The dependencies of the package are `jsonschema`, `numpy`, `qdldl` and `scipy` (`pyproject.toml`).
+The dependencies of the package are `highspy`, `jsonschema`, `numpy`, `qdldl` and `scipy` (`pyproject.toml`).
 
 ### Expressions and operations
 
