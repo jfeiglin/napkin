@@ -23,8 +23,6 @@ ENGINE = ROOT / 'napkin' / 'engine'
 # there for now. Each is a signal that the engine catches itself, or the type of a package that will
 # remove it. A new exception type of the engine goes in failures.py, or in this list with its reason.
 ELSEWHERE = {
-    # Package F1 owns the cancel of a study (study.py).
-    'napkin.engine.study.Cancelled': 'package F1',
     # A breakpoint that stops a run, which `Run._go` turns into a checkpoint (package V1 owns the file).
     'napkin.engine.timeline.checkpoints.Stopped': 'a signal',
     # The record that the budget of pieces stops, which `Run._go` gives (its failure: record_budget).

@@ -14,7 +14,6 @@ from importlib import import_module as _import_module
 
 # The names of the package: {name: the module of the package that defines it}.
 _EXPORTS = {
-    'Cancelled': 'study',
     'SamplingSettings': 'sampling',
     'SimulationError': 'failures',
     'configurations': 'study',

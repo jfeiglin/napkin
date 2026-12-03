@@ -24,11 +24,11 @@ its record. The results come in the order of the configurations, whatever order 
 in. A run alone, in a batch in this process or in another process is one run of the engine, whose
 answers agree within its stated tolerances, and the same study gives the same results again, bit for
 bit (change 11): no run reads the state of another, but for the records of the store. The processes
-end with the process that made them. `progress(done, total)` is called as runs finish; `cancel`, an
-event such as a `threading.Event`, stops the study between runs, or chunks, with `Cancelled`.
+end with the process that made them.
 
-A run that fails gives its record with the failure, as the engine gives it; a part that the engine
-does not run, or a configuration that the program cannot take, raises as `napkin.engine.run` raises.
+A run that fails gives its record with the failure, as the engine gives it, and so does a run of a
+part that the engine does not run: its failure is of the kind `outside`. A configuration that the
+program cannot take raises as `napkin.engine.run` raises.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from __future__ import annotations
 import multiprocessing
 import os
 import threading
-from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 
 from .. import SCHEMA_VERSION, store
@@ -46,12 +46,6 @@ from ..model.runs import check, options_of
 # The chunks of a pool for each of its processes: enough to keep each busy to the end, few enough that
 # the program's results come back in large parts.
 CHUNKS = 4
-# How often a study in a pool looks at `cancel`, in seconds.
-POLL = 0.25
-
-
-class Cancelled(Exception):
-    """The caller stopped a study before all its runs ran."""
 
 
 def edits_for(model, edits=None):
@@ -84,7 +78,7 @@ def whole(program, configuration, record):
     return record
 
 
-def run_all(program, configurations, work=whole, *, jobs=1, progress=None, cancel=None):
+def run_all(program, configurations, work=whole, *, jobs=1):
     """[`work(program, configuration, record)` of each configuration], in their order, each record from
     the run store (see the module). With `jobs` above 1, `work` must be a function that another process
     can import, or a `functools.partial` of one."""
@@ -92,37 +86,27 @@ def run_all(program, configurations, work=whole, *, jobs=1, progress=None, cance
     if isinstance(jobs, bool) or not isinstance(jobs, int) or jobs < 1:
         raise ValueError(f'jobs is a whole number from 1, not {jobs!r}')
     if jobs == 1 or len(configurations) < 2:
-        return _here(program, configurations, work, progress, cancel)
-    return _pool(program, configurations, work, jobs, progress, cancel)
+        return _here(program, configurations, work)
+    return _pool(program, configurations, work, jobs)
 
 
-def study(model, runs=None, edits=None, *, jobs=1, progress=None, cancel=None):
+def study(model, runs=None, edits=None, *, jobs=1):
     """{name: record} of the named runs of a compiled model under one edit document (`configurations`),
     run through the store (`run_all`)."""
     found = configurations(model, runs, edits)
-    records = run_all(model.program, found.values(), jobs=jobs, progress=progress, cancel=cancel)
+    records = run_all(model.program, found.values(), jobs=jobs)
     return dict(zip(found, records))
 
 
-def _stop(cancel):
-    if cancel is not None and cancel.is_set():
-        raise Cancelled
-
-
-def _here(program, configurations, work, progress, cancel):
+def _here(program, configurations, work):
     """The runs one after another in this process."""
-    out = []
-    for configuration in configurations:
-        _stop(cancel)
-        out.append(work(program, configuration, store.run(program, configuration)))
-        if progress is not None:
-            progress(len(out), len(configurations))
-    return out
+    return [
+        work(program, configuration, store.run(program, configuration)) for configuration in configurations
+    ]
 
 
-def _pool(program, configurations, work, jobs, progress, cancel):
+def _pool(program, configurations, work, jobs):
     """The runs in a pool of `jobs` new processes (see the module)."""
-    _stop(cancel)
     size = max(1, -(-len(configurations) // (jobs * CHUNKS)))
     chunks = [configurations[at : at + size] for at in range(0, len(configurations), size)]
     pool = ProcessPoolExecutor(
@@ -131,16 +115,7 @@ def _pool(program, configurations, work, jobs, progress, cancel):
         **store.pool_options(initializer=_start, initargs=(program,)),
     )
     futures = [pool.submit(_chunk, work, chunk) for chunk in chunks]
-    done, pending = 0, set(futures)
     try:
-        while pending:
-            finished, pending = wait(pending, timeout=POLL, return_when=FIRST_COMPLETED)
-            for future in finished:
-                done += len(future.result())
-            if finished and progress is not None:
-                progress(done, len(configurations))
-            if pending:
-                _stop(cancel)
         return [result for future in futures for result in future.result()]
     finally:
         pool.shutdown(wait=True, cancel_futures=True)

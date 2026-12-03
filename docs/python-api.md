@@ -306,7 +306,7 @@ operator.decide#0.order OPEN ('OPEN', 'WAIT')
 ## study
 
 ```text
-napkin.study(model, runs=None, edits=None, *, jobs=1, progress=None, cancel=None)
+napkin.study(model, runs=None, edits=None, *, jobs=1)
 ```
 
 `model` is a `Compiled`. The result is `{name: record}` for each named run of `runs`, or for each
@@ -314,10 +314,7 @@ named run of the model. When the model has none, the result is `{None: record}` 
 The study checks the edit document whole, in every run, before any run starts. Each run goes through
 the run store when a store is active ([cli.md](cli.md#the-run-store)).
 
-- `jobs` above 1 runs the runs on that many new processes. The results come in the order of the runs.
-- The study calls `progress(done, total)` as runs finish.
-- `cancel`, an event such as a `threading.Event`, stops the study between runs with
-  `napkin.engine.study.Cancelled`.
+`jobs` above 1 runs the runs on that many new processes. The results come in the order of the runs.
 
 `napkin.engine.study.edits_for(model, edits)` gives an edit document for the model's revision. The
 document has the schema version and the model hash, with the keys `set`, `options`, `runs` and
@@ -345,7 +342,7 @@ rapid_response (6.0,)
 
 ```text
 napkin.monte_carlo(program, configuration, paths, times, settings=None, *, table=None,
-                   confidence=0.95, with_scales=False, jobs=1, progress=None, cancel=None)
+                   confidence=0.95, with_scales=False, jobs=1)
 ```
 
 The function reads the values of `paths` at `times` in a central run and in each sample of a run.
@@ -396,7 +393,7 @@ tunings 2923.537487392582 2900.9
 
 ```text
 napkin.spread.spread(model, paths, times=None, *, run=None, edits=None, samples=200, seed=0,
-                     with_scales=False, jobs=1, progress=None, cancel=None)
+                     with_scales=False, jobs=1)
 ```
 
 `napkin.spread` is a module. Its function `spread` is the Monte Carlo study of one run of a model, as

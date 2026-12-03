@@ -125,14 +125,12 @@ def monte_carlo(
     confidence=0.95,
     with_scales=False,
     jobs=1,
-    progress=None,
-    cancel=None,
 ):
     """The Monte Carlo study of a run (see the module): `paths` and `times` are the caller's, `table`
-    the side table of the compiler or of an artifact (`report.report`), and `jobs`,
-    `progress` and `cancel` are those of `study.run_all`. A path that the program does not have is a
-    KeyError, and a time outside [0, horizon] or a number of jobs that is no whole number from 1 a
-    ValueError, before any run starts."""
+    the side table of the compiler or of an artifact (`report.report`), and `jobs` that of
+    `study.run_all`. A path that the program does not have is a KeyError, and a time outside
+    [0, horizon] or a number of jobs that is no whole number from 1 a ValueError, before any run
+    starts."""
     settings = settings or SamplingSettings()
     paths, times = tuple(paths), tuple(float(t) for t in times)
     horizon = float(configuration.request.horizon)
@@ -154,16 +152,7 @@ def monte_carlo(
     if central.stopped is not None:
         return replace(study, refused=f'the central run stops: {central.stopped}')
     work = partial(_sampled, paths, times, with_scales)
-    samples = tuple(
-        run_all(
-            program,
-            sampled(configuration, settings),
-            work,
-            jobs=jobs,
-            progress=progress,
-            cancel=cancel,
-        )
-    )
+    samples = tuple(run_all(program, sampled(configuration, settings), work, jobs=jobs))
     study = replace(study, samples=samples)
     failed = [(k, sample) for k, sample in enumerate(samples) if sample.stopped is not None]
     if failed:

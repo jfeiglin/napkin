@@ -1,8 +1,8 @@
 """Spreads (`napkin/spread.py`): the Monte Carlo study of one run of a model, from its file or from the
 compiled model, under an edit document; in a pool of processes or in this process, which agree, and the
-same spread gives the same study again. Invalid settings and a refused document stop before any run, a
-cancelled spread stops between samples, and the processes of a pool end with the process that made
-them. Each sample of the tank holds its closed form: its start plus 4 h times the rate that it drew.
+same spread gives the same study again. Invalid settings and a refused document stop before any run,
+and the processes of a pool end with the process that made them. Each sample of the tank holds its
+closed form: its start plus 4 h times the rate that it drew.
 """
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ import signal
 import subprocess
 import sys
 import textwrap
-import threading
 import time
 from pathlib import Path
 
@@ -22,7 +21,7 @@ import pytest
 from napkin import spread as spreads
 from napkin import store
 from napkin.engine.sampling import SamplingSettings
-from napkin.engine.study import Cancelled, edits_for
+from napkin.engine.study import edits_for
 from napkin.engine.uncertainty import monte_carlo
 from napkin.model.compile import load_scenario
 from napkin.model.language.problems import LanguageError
@@ -128,34 +127,24 @@ def test_a_spread_in_a_pool_agrees_with_one_process_and_is_the_same_again(path):
     assert spreads.spread(path, ['tank.water'], [1, 4], samples=12, seed=5) == here
 
 
-def test_a_cancelled_spread_stops_between_samples(path):
-    cancel, seen = threading.Event(), []
-
-    def progress(done, total):
-        seen.append(done)
-        cancel.set()
-
-    with pytest.raises(Cancelled):
-        spreads.spread(path, ['tank.water'], samples=50, progress=progress, cancel=cancel)
-    assert seen == [1]
-
-
 PARENT = """
-import os, sys, time, multiprocessing
-from napkin.spread import spread
+import os, sys, time
+from napkin.engine.study import run_all
+from napkin.model.compile import load_scenario
 
-def progress(done, total):
-    print(' '.join(str(child.pid) for child in multiprocessing.active_children()), flush=True)
+def work(program, configuration, record):
+    print(os.getpid(), flush=True)
     time.sleep(120)
 
 if __name__ == '__main__':
-    spread(sys.argv[1], ['tank.water'], samples=40, jobs=2, progress=progress)
+    model = load_scenario(sys.argv[1])
+    run_all(model.program, [model.configuration] * 8, work, jobs=2)
 """
 
 
 @pytest.mark.skipif(not Path('/proc').is_dir(), reason='reads the state of a process in /proc')
 def test_the_processes_of_a_pool_end_with_the_process_that_made_them(path, tmp_path):
-    """The parent waits in its progress, and is killed: its two sample processes end too."""
+    """The two processes of a pool wait in their work, and their parent is killed: they end too."""
     script = tmp_path / 'parent.py'
     script.write_text(PARENT)
     environment = {**os.environ, 'PYTHONPATH': str(ROOT), 'NAPKIN_STORE': 'off'}
@@ -163,8 +152,8 @@ def test_the_processes_of_a_pool_end_with_the_process_that_made_them(path, tmp_p
         [sys.executable, str(script), str(path)], stdout=subprocess.PIPE, text=True, env=environment, cwd=ROOT
     )
     try:
-        children = [int(pid) for pid in parent.stdout.readline().split()]
-        assert len(children) == 2
+        children = [int(parent.stdout.readline()) for _ in range(2)]
+        assert len(set(children)) == 2
         parent.send_signal(signal.SIGKILL)
         parent.wait(10)
         deadline = time.monotonic() + 10
