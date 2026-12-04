@@ -271,31 +271,34 @@ of these (`Run.sizes_of`):
 
 The scale of a stock is its declared `scale`, or else 1 in its unit.
 
-**The step cap** is `max_step`, 1 h by default, or the `resolution` of the scenario. Each moving
-method gives it a different meaning:
+**The step cap** is `max_step`, 1 h by default, or the `resolution` of the scenario:
 
 | Method | What the step cap does | Where |
 | --- | --- | --- |
 | Component | The interval at which the engine reads the roots and the field inside a long step. It does not limit the steps of the solver. | `integrate.radau` |
-| Sparse | Nothing. The solver gets no `max_step`, so `resolution` has no effect. | `sparse.Sparse` |
+| Sparse | The interval at which the engine reads the conditions and the field inside a long step. It does not limit the steps of the solver. | `loop.Cap`, `loop.reads` |
 | MovingDeclared | The longest step of the solver. | `declared.MovingDeclared` |
 
-On Component, the control of the error of the solver decides its steps. Inside a step longer than the
-cap:
+On Component and on Sparse, the control of the error of the solver decides its steps. Inside a step
+longer than the cap:
 
 1. At each half of the cap, the engine compares the field with the rate of the dense solution
-   (`loop.departure`). Their difference times the step must be inside the solver's tolerance.
-   Else the engine does not use the step, and tries again from its start with a shorter limit.
-2. At each whole cap, the engine reads the roots.
+   (`loop.departure`). Their difference times the step must be inside the solver's tolerance. Else
+   the engine does not use the step, and tries again from its start with a shorter limit. Sparse
+   reads at each half of the cap on the clock of the run, so a resumed run reads at the same times.
+   Sparse compares only the stores that no bound holds. Where no rate of the set reads the time and
+   the solution does not move in the step, the field is the same at each half of the cap, so one
+   read stands for all of them.
+2. At each whole cap, the engine reads the roots (Component) or the conditions (Sparse).
 
 After a fall to the cap, the solver waits before it tries a longer step again. The wait doubles with
-each fall in a row, to 32 steps of the cap at most (`loop.Limit`). A pulse of a rate that lasts
-less than half a cap can fall between two reads and stay unseen. On Component, a model with such a
-pulse sets a `resolution` shorter than the pulse.
+each fall in a row, to 32 steps of the cap at most (`loop.Limit`). A pulse of a rate that lasts less
+than half a cap can fall between two reads and stay unseen. A model with such a pulse sets a
+`resolution` shorter than the pulse.
 
-On Sparse, a shorter `resolution` does not help. Sparse reads each condition of a rate only at the two
-ends of a step, so it can miss a pulse, and give a wrong answer with no failure
-([known issues](../known-issues.md); section 3.2 of [the audit](../audit/README.md)).
+On MovingDeclared, no step of the solver is longer than the cap. The solver reads the field at the
+points of each step, which are less than half a step apart, and the conditions at the end of each
+step: the field and the conditions are read as often as on the other methods, or more often.
 
 ## Branches and the comparison band
 

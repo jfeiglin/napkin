@@ -17,6 +17,7 @@ steps than the run has caps, or one of its steps holds the times that the test i
 """
 
 import math
+from dataclasses import replace
 
 import pytest
 from scipy.optimize import brentq
@@ -101,14 +102,15 @@ def test_a_crossing_in_a_long_quiet_time_is_where_the_closed_form_puts_it_with_f
 # ---- a short pulse in a long quiet time ---------------------------------------------------------------
 
 
-def test_a_short_pulse_of_a_rate_in_a_long_quiet_time_is_not_jumped_over():
+@pytest.mark.parametrize('method', [None, 'sparse'], ids=['component', 'sparse'])
+def test_a_short_pulse_of_a_rate_in_a_long_quiet_time_is_not_jumped_over(method):
     """The rate of each cell is a pulse of a tenth of an hour, or half of that, at one time of 42
     days, and nothing else: the cell ends at the area of its pulse. Before its pulse a cell does not
     move, so the solver takes steps of many caps there, and a step over the pulse reads the rate at
     no time inside it. The engine reads the rate at each half of a cap inside a long step and does
     not use the step. The pulses are at a whole cap, at a half, between the two, early in the run;
     the last one is narrow, and in the middle between two whole caps. The area of each cell says that
-    no pulse is jumped over."""
+    no pulse is jumped over, on each method (the step cap has one meaning: `loop.Cap`)."""
     pulses = [(500.25, 0.1), (500.0, 0.1), (499.75, 0.1), (123.4, 0.1), (700.5, 0.05)]
     rate = build.call('exp', -(((t - this.center) / this.width) ** 2)) * q(1, '1/h')
     parts = (
@@ -119,10 +121,33 @@ def test_a_short_pulse_of_a_rate_in_a_long_quiet_time_is_not_jumped_over():
     )
     program = cells(parts, [{'center': center, 'width': width} for center, width in pulses], total='filled')
     areas = [width * math.sqrt(math.pi) for _, width in pulses]
-    record = run(program, configured(42 * DAY))
+    record = run(program, replace(configured(42 * DAY), method=method))
     found = [at(record, program, f'cells[{row}].filled', 42 * DAY)[0] for row in range(len(pulses))]
     assert found == pytest.approx(areas, rel=1e-6)
     assert at(record, program, 'total', 42 * DAY) == pytest.approx([sum(areas)], rel=1e-7)
+
+
+@pytest.mark.parametrize('method', [None, 'sparse'], ids=['component', 'sparse'])
+def test_a_short_pulse_of_a_rate_that_reads_a_moving_level_is_not_jumped_over(method):
+    """The pulses of the test above, of a level that rises at 1 h/h from 0 h in place of the time: the
+    rate reads a store, so no guard of the rates of the clock sees the pulse between the points of a
+    step (`rate_guard`). Only the field at each half of the cap inside a long step sees it, on each
+    method (`loop.Cap`). The area of each cell is that of its pulse."""
+    pulses = [(500.25, 0.1), (500.0, 0.1), (499.75, 0.1), (123.4, 0.1), (700.5, 0.05)]
+    rate = build.call('exp', -(((this.level - this.center) / this.width) ** 2)) * q(1, '1/h')
+    parts = (
+        input_('center', 'h', 500),
+        input_('width', 'h', 0.1),
+        value('level', 'h', 0, scale=1),
+        value('filled', '', 0, scale=1),
+        flow('rise', SOURCE, this.level, request=q(1, 'h/h')),
+        flow('burst', SOURCE, this.filled, request=formula(rate)),
+    )
+    program = cells(parts, [{'center': center, 'width': width} for center, width in pulses], total='filled')
+    areas = [width * math.sqrt(math.pi) for _, width in pulses]
+    record = run(program, replace(configured(42 * DAY), method=method))
+    found = [at(record, program, f'cells[{row}].filled', 42 * DAY)[0] for row in range(len(pulses))]
+    assert found == pytest.approx(areas, rel=1e-6)
 
 
 # ---- a bound inside a long step ------------------------------------------------------------------------

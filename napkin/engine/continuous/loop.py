@@ -7,9 +7,8 @@ events of a step) and its booking. The loop owns what is the same for every meth
 - the only construction of a solver (`solver`): SciPy's Radau;
 - one accepted step (`accept_step`): the rate guard steps the solver (`rate_guard.step`), and a failure
   of the rates or of the solver stops the run;
-- the helpers of the step cap: the difference between the field and the dense solution
-  (`departure`), the longest next step (`Limit`), and the times at which a step reads its
-  conditions (`reads`);
+- the step cap (`Cap`): the field at each half of the cap inside a long step, and the conditions
+  at each cap (`reads`);
 - the stall rule (`stalled`): after `STALLED_STEPS` accepted steps in a row, each shorter than the
   time between two moments that the run tells apart (`Numerics.crossing`), the run stops with the kind
   `chattering`;
@@ -29,7 +28,7 @@ from ...core.errors import ExpressionError
 from ...program.config import Numerics
 from ..failures import SimulationError
 from ..numerics import STALLED_STEPS, STEP_AIM, STEP_LONGEST_WAIT, STEP_WORTH
-from ..solvers import radau_rate
+from ..solvers import radau_rate, retry_shorter
 from . import rate_guard
 
 
@@ -103,9 +102,14 @@ def apart(length, field, rate, state, rtol, atol):
     return float(np.linalg.norm(difference) / difference.size**0.5)
 
 
-def departure(fun, solution, at, state, rtol, atol):
-    """`apart` for the dense solution of one Radau step: the field is asked for at the time."""
-    return apart(solution.h, fun(at, state), radau_rate(solution, at), state, rtol, atol)
+def departure(fun, solution, at, state, rtol, atol, rows=None):
+    """`apart` for the dense solution of one Radau step: the field is asked for at the time. `rows` (a
+    mask of the stores) keeps the stores to compare; by default, all of them."""
+    field, rate = fun(at, state), radau_rate(solution, at)
+    if rows is not None:
+        atol = np.broadcast_to(atol, rows.shape)[rows]
+        field, rate, state = field[rows], rate[rows], state[rows]
+    return apart(solution.h, field, rate, state, rtol, atol)
 
 
 def next_limit(length, far, check, ceiling):
@@ -170,6 +174,53 @@ class Limit:
             self.wait, self.after = self.after, min(2 * self.after, STEP_LONGEST_WAIT)
 
 
+class Cap:
+    """The step cap of one solver (`Numerics.max_step`, the `resolution` of a model): the interval at
+    which the loop reads the field and the conditions of a segment inside a long step. It does not
+    limit the steps of the solver: what its steps show sets the longest next step (`Limit`).
+
+    A step of the cap at most is used as it is. Inside a longer step, at each multiple of half the cap
+    on the clock of the run (a resumed run reads at the same times), the loop compares the field with
+    the rate of the dense solution (`departure`). Where they are too far apart, the loop does not use
+    the step: the solver goes back to the start of the step, with a shorter limit (`retry_shorter`). A
+    method reads its conditions at each multiple of the cap (`reads`).
+
+    `rows`, when given, is a function that gives the mask of the stores to compare on a step. The field
+    must give the same rate as the field of the solver for each of these stores.
+
+    A field is `timeless` when it changes only with the state. In a step whose solution does not move
+    (each coefficient of its polynomial is zero), such a field is the same at each time of the step,
+    so the first read stands for all of them."""
+
+    def __init__(self, interval, field, rtol, atol, moment, rows=None, timeless=False):
+        self.interval, self.field, self.rtol, self.atol, self.rows = interval, field, rtol, atol, rows
+        self.timeless = timeless
+        self.limit = Limit(interval, math.inf, moment)
+
+    def used(self, solution, start, end):
+        """Whether the loop uses the step of the dense `solution` from `start` to `end`."""
+        if not end - start > self.interval:
+            self.limit.short()
+            return True
+        rows = None if self.rows is None else self.rows()
+        half, largest = self.interval / 2, 0.0
+        k = math.floor(start / half) + 1
+        last = start if rows is not None and not rows.any() else end  # no store to compare: no read
+        once = self.timeless and not np.any(solution.Q)
+        while (at := k * half) < last:
+            if at > start:
+                far = departure(self.field, solution, at, solution(at), self.rtol, self.atol, rows)
+                if not far <= 1.0:
+                    self.limit.unused(end - start, far)
+                    return False
+                largest = max(largest, far)
+                if once:
+                    break
+            k += 1
+        self.limit.used(end - start, largest)
+        return True
+
+
 def reads(start, end, cap):
     """The times at which a step from `start` to `end` reads its conditions: its start, each multiple
     of the step cap inside it, on the clock of the run, and its end."""
@@ -184,12 +235,25 @@ def reads(start, end, cap):
 
 
 def accept_step(
-    solver, watches, *, guard, counter, crossing, failed, first, capture=None, turns=(), accepted=None
+    solver,
+    watches,
+    *,
+    guard,
+    counter,
+    crossing,
+    failed,
+    first,
+    cap=None,
+    capture=None,
+    turns=(),
+    accepted=None,
 ):
     """One accepted step of `solver`, and the `Step` that it makes pending, with its events.
 
     - The rate guard steps the solver with `guard`. A failure of an evaluation of the rates stops the
       run with the kind `evaluation`, and a failure of the solver with `integration_failed`.
+    - `cap` (a `Cap`, or None) checks the field inside a step longer than the step cap. A step that it
+      does not use is made again from its start, shorter.
     - The stall rule counts the step on `counter` (`stalled`), which a checkpoint keeps: the count
       goes on across the segments and through a resume. A stalled solver stops the run with the
       kind `chattering`, and `failed(t, why)` says what the method did.
@@ -202,18 +266,28 @@ def accept_step(
       request meets a hard limit.
     - The progress rule: a segment that ends at or before `first`, its start, stops the run with the
       kind `no_progress`, and `failed(t, why, events)` names the events there."""
-    try:
-        message = rate_guard.step(solver, guard)
-    except (ExpressionError, ArithmeticError, ValueError) as problem:
-        raise SimulationError(
-            f'Rate evaluation failed at {solver.t:g} h: {problem}', kind='evaluation'
-        ) from None
-    if solver.status == 'failed':
-        raise SimulationError(stopped(solver.t, f'the solver failed ({message})'), kind='integration_failed')
-    start, end = solver.t_old, solver.t
+    while True:
+        if cap is not None:
+            solver.max_step = cap.limit.allowed
+            # What the solver holds before the step: a step replaces it and changes nothing in place.
+            held = dict(vars(solver))
+        try:
+            message = rate_guard.step(solver, guard)
+        except (ExpressionError, ArithmeticError, ValueError) as problem:
+            raise SimulationError(
+                f'Rate evaluation failed at {solver.t:g} h: {problem}', kind='evaluation'
+            ) from None
+        if solver.status == 'failed':
+            raise SimulationError(
+                stopped(solver.t, f'the solver failed ({message})'), kind='integration_failed'
+            )
+        start, end = solver.t_old, solver.t
+        solution = solver.dense_output()
+        if cap is None or cap.used(solution, start, end):
+            break
+        retry_shorter(solver, held, cap.limit.allowed)
     if stalled(counter, start, end, crossing):
         raise SimulationError(failed(end, stall_reason(crossing, counter.brief_from)), kind='chattering')
-    solution = solver.dense_output()
     if capture is not None:
         capture.finish(solution)
     y = solution(end)

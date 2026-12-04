@@ -558,14 +558,14 @@ class Sparse(MovingTransfers, Way):
         'local_steps last_step held_comparisons amounts'
     )
     derived = (
-        'sets keys set_levels key alive solver _history_end _history_rows _opening_balances _drift plan run '
-        'recorder stores place net recorded flows leg_rows capture stepped capped end_settings following '
-        'vector outputs measured decided decision_cost unpaid cap_turns setting_names settings size '
-        'request_nodes exempt below constant_requests identifiable levels lower upper faces atol incidence '
-        'traffic reads pending_evaluations key_times through_stores held_levels lower_flags upper_flags '
-        'kept_stores kept_flows node_moves region surfaces deciding switching labels rank_switches '
-        'lookup_flows sided _sides_of switch_layers armed_faces first clock contact_clocks contacted '
-        'contacts band_contacts next_clock sides last_carried last_rates held_since held_slopes'
+        'sets keys set_levels key alive solver step_cap _history_end _history_rows _opening_balances _drift '
+        'plan run recorder stores place net recorded flows leg_rows capture stepped capped end_settings '
+        'following vector outputs measured decided decision_cost unpaid cap_turns setting_names settings '
+        'size request_nodes exempt below constant_requests identifiable levels lower upper faces atol '
+        'incidence traffic reads timeless pending_evaluations key_times through_stores held_levels '
+        'lower_flags upper_flags kept_stores kept_flows node_moves region surfaces deciding switching labels '
+        'rank_switches lookup_flows sided _sides_of switch_layers armed_faces first clock contact_clocks '
+        'contacted contacts band_contacts next_clock sides last_carried last_rates held_since held_slopes'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -575,7 +575,7 @@ class Sparse(MovingTransfers, Way):
         levels = [run.ways.levels[key] - run.ways.levels[keys[0]] for key in keys]
         self.sets, self.keys, self.set_levels = sets, keys, levels  # which a checkpoint names (`saved.py`)
         self.key, self.alive = keys[0], True
-        self.solver, self.pending = None, None
+        self.solver = self.step_cap = self.pending = None
         self._history_end = None
         self._history_rows = None
         self._opening_balances = {}
@@ -701,10 +701,14 @@ class Sparse(MovingTransfers, Way):
         )
         self.traffic = abs(self.incidence)
         # The stores that the settings of each flow read, and those of the endpoints at its ends; a
-        # flow whose settings read the rates of an earlier level reads its stores too.
+        # flow whose settings read the rates of an earlier level reads its stores too. The field is
+        # `timeless` when no setting reads the time, a stepped value or a producer that moves: then
+        # it changes only with the state (`loop.Cap`).
         self.reads = []
+        self.timeless = self.outputs is None and not self.following
         for f, flow in enumerate(self.flows):
             found = plan.settings_reads(plan.flows[flow])
+            self.timeless = self.timeless and not (found.time or found.stepped)
             mine = {place[name] for name in found.leaves if name in place}
             level = levels[self._set_of_flow(f)]
             if level > 0:
@@ -1797,7 +1801,7 @@ class Sparse(MovingTransfers, Way):
         solver, capture = self.solver, self.capture
         return (
             solver,
-            None if solver is None else vars(solver).copy(),
+            None if solver is None else (vars(solver).copy(), vars(self.step_cap.limit).copy()),
             capture,
             None if capture is None else (capture.samples.copy(), capture.previous, capture.last),
             (
@@ -1841,8 +1845,10 @@ class Sparse(MovingTransfers, Way):
             self.decision_cost,
         ) = fields
         if solver and kept is not None:
+            state, limit = state
             vars(kept).clear()
             vars(kept).update(state)
+            vars(self.step_cap.limit).update(limit)
             if capture is not None:
                 capture.samples, capture.previous, capture.last = samples
         self.solver, self.capture = (kept if solver else None), capture
@@ -1913,6 +1919,18 @@ class Sparse(MovingTransfers, Way):
             self.capture = CollocationRates(
                 self.solver, lambda: self.last_rates, opening[0], legs=itemgetter(0)
             )
+            # The cap compares the stores that no bound holds. For these stores, the field with
+            # `allocation=True` and no store `watched` gives the rates of the field of the solver; it
+            # skips the comparisons of the held stores (`_net`), which are most of the cost of a read.
+            self.step_cap = loop.Cap(
+                self.run.cap,
+                partial(self.field, allocation=True, watched=np.zeros(len(self.stores), dtype=bool)),
+                numerics.rtol,
+                self.atol,
+                numerics.crossing,
+                rows=lambda: ~(self.lower_flags | self.upper_flags),
+                timeless=self.timeless,
+            )
             self.first = self.t
         solver = self.solver
         # The timeline opens its next window: the solver goes on.
@@ -1929,6 +1947,7 @@ class Sparse(MovingTransfers, Way):
             crossing=self.plan.numerics.crossing,
             failed=self._failed,
             first=self.first,
+            cap=self.step_cap,
             capture=self.capture,
             turns=self.cap_turns,
             accepted=self._test_requests,

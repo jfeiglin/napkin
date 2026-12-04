@@ -473,7 +473,7 @@ factor is `Numerics.comparison_factor`, the larger of `rtol` and `atol_factor`.
 | Conservation allowance | `atol_factor × scale` | The retirement of an occurrence's stock and the amounts of a frozen stock. At setup, a start value can miss a bound by `atol_factor × max(scale, \|value\|)`. |
 | Integration accuracy | `rtol`, and `atol_factor` times the integration size (Component) or the scale (Sparse, MovingDeclared) of each stock | The numerical methods ([methods.md](methods.md#integration-tolerances)). |
 | Crossing tolerance | `crossing`, 1e-8 h | The time of a contact or a crossing, and the time between two moments. |
-| Step cap | `max_step`, 1 h, or the `resolution` of the scenario | The interval at which a numerical method reads its roots and its field inside a long step. |
+| Step cap | `max_step`, 1 h, or the `resolution` of the scenario | The interval at which a numerical method reads its roots or its conditions, and its field, inside a long step; the longest step of MovingDeclared ([methods.md](methods.md#integration-tolerances)). |
 
 No configuration sets the tolerances and the limits of the numerical methods themselves. They are
 the constants of `napkin/engine/numerics.py`, with one name and one line of text for each
