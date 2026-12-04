@@ -383,9 +383,14 @@ The engine chooses its own steps. A run that needs finer steps on Component or M
   its solvers at the same points and makes the same steps as the uninterrupted run.
   [Breakpoints, checkpoints and edits](events.md#breakpoints-checkpoints-and-edits).
 - The file of a checkpoint holds the program's file, the run (its configuration with these settings,
-  its breakpoints, its stops and its edits) and that state, in canonical bytes
+  its breakpoints, its stop and its edits) and that state, in canonical bytes
   (`napkin/program/canonical.py`), each number bit for bit, and nothing else. A run resumed from the
   file in another process makes the run again from that state alone, and gives the same record.
+- That state holds what the run added to its plan: each occurrence that it made, with its arguments,
+  its start and the occurrences that its references name, the definitions that its commits gave, the
+  allocations and the connections present at its endpoints. A restore declares the occurrences again,
+  in the order in which the run made them, and reads the rest as data. Nothing before the stop runs
+  again, and a session keeps no log of its edits to play again: it goes on from its checkpoint.
 - A record keeps the numerical settings of its run (`record.manifest.numerics`), and its reader reads
   under them: a value that the reader works out from the record has the bands and the tolerances of
   the run, whatever the default settings.

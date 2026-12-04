@@ -7,9 +7,9 @@ of a run reads is here, or is made again from what is here by the same code:
 
 - **the plan**: the program's plan, made again (`Plan.of`); each occurrence that the run declared,
   declared again in the order of creation from its id, its arguments, its start and its references
-  (`Plan.occurrence`), which binds its statements as the live run bound them; then what else the run
-  changed of the plan, as data (`Plan.run_state`): the definitions and allocations of commits, the
-  connections present at the endpoints whose flows change, and the stores that move.
+  (`Plan.declare_occurrence`), which binds its statements as the live run bound them; then what else
+  the run changed of the plan, as data (`Plan.run_state`): the definitions and allocations of commits,
+  the connections present at the endpoints whose flows change, and the stores that move.
 - **the run**: the values that it holds, their bounds, sizes and scales, the frozen formulas, the
   books of the stocks (`books.Books`: the residue of each stock, and where the books last read each
   level; the level of a stock is its method's, in the state of its way), the
@@ -47,7 +47,8 @@ The state is a tuple of parts, each a tuple of (name, value) fields, and `save` 
 bytes (`napkin/program/canonical.py`), the one serializer of napkin: each value as it is, of its own
 type (a number of numpy, an array, a collection, a node, a record of the program's contract, a
 connected set, the asks of a set), and the objects that hold the amounts of the legs of a way by
-their attributes (`OBJECTS`). `restore` reads the bytes back (`KINDS`).
+their attributes (`OBJECTS`). `restore` reads the bytes back (`KINDS`), and refuses bytes of another
+shape by the name of the part or the field that differs (`_parts`).
 """
 
 from __future__ import annotations
