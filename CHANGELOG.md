@@ -280,6 +280,15 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   `ship` 1/2 L/h each, and `order_one_tank.scn` and `order_two_tanks.scn` give `f1` 5/6 L/h and `f2`
   1/6 L/h (audit 4.4). A ring of stores at a bound runs where rule E has one answer. The other cases of
   `tools/verify.py` keep their answers (E2).
+- Removed: the failure kinds `sharing_failed` and `sharing_scale`. Rule E has no such failure: a
+  coupled part that has no state of rule E, or more than one with no rule to choose, stops with
+  `sharing_undetermined`. The reference interpreter puts a contact on its target with no correction of
+  the legs, as the engine does since one level (E2).
+- Changed: the spec states two rules of rule E that it left open ([change 36](docs/design/decisions.md#change-36)).
+  A pull or a push raises the flows on the other side of a stock only by what balances it, so at a
+  junction only the side that asks less is raised. Where several states agree and one of them is the
+  greatest, that state is used, with a note in the trace; only then the rule of one class at each
+  endpoint, and then the stop (E2).
 - Fixed: a checkpoint resumes bit for bit. Each moving way declares the state of its step (the time,
   the last step, the count of evaluations), and its solver starts again at each moment from that
   state, in the run with no stop as in a resumed run. A catalogue model (washington_dc) resumes from
