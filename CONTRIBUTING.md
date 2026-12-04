@@ -107,6 +107,7 @@ fails when another module does the work of the mechanism itself or reaches aroun
 | A read of a collection: the entries that a `where` keeps, and the entry that a key selects | `napkin/engine/timeline/collections.py` | `test_collections.py` |
 | The methods of the timeline: their interface and their registry | `napkin/engine/timeline/way.py`, `ways.py` | `test_ways.py` |
 | The integration loop of a moving method | `napkin/engine/continuous/loop.py` | `test_loop.py` |
+| The private parts of SciPy (a step taken again, the end of the interval of a solver, the nodes of Radau) | `napkin/engine/continuous/scipy_adapter.py` | `test_scipy.py` |
 | The field of a run and the ranges of its values, which the analysis of the dynamics reads | `napkin/engine/field.py` | `test_dynamics.py` |
 
 When you add a mechanism, give it one module and a guard in `tests/architecture/` that fails on a
