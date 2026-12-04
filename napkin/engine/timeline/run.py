@@ -1029,12 +1029,10 @@ class Run:
             if self.arriving and self.moment.phase == 'stages':
                 self.finish_arrival()
             found = getattr(problem, 'details', {})
-            details = {
-                field: found[field] for field in ('violations', 'attempts', 'placements') if field in found
-            }
-            if 'attempts' in details or 'placements' in details:
-                # An inadmissible placement rejects the entire batch. Publish
-                # the accepted incoming balances and keep any outgoing stage unrun.
+            details = {field: found[field] for field in ('violations', 'placements') if field in found}
+            if 'placements' in details:
+                # A contact that misses its targets (`contact_residue`) rejects the entire batch. Publish
+                # the accepted incoming levels and keep any outgoing stage unrun.
                 self.bound_at.clear()
                 self.accepted = self.now
                 self.ways.cut(self.now)
