@@ -164,6 +164,22 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   steps move a few decisions of water_controls_wipe by at most 5e-8 h, and the record of the step
   cap counts its reads. The timing cases take 6% more time; the long runs of water_controls_wipe
   take 1.4 to 1.8 times as long, which the rest of the package works on (audit 3.2) (L2).
+- Component has no numerical path of its own. A segment that has a closed form (the classifier, then
+  `affine_segment` or `compartment_solution`) runs in closed form up to its first bound; every other
+  segment runs on the integration loop with Sparse's field and local sharing. Component's copy of
+  sharing at a bound (`Allocation`, `Held`), its Radau loop and `continuous/fields.py`, `bounds.py` and
+  `segment.py` are deleted, about 2,500 lines. A trial state of the solver never stops a run: the loop
+  takes the step again, shorter (audit 5.1) (L2).
+- Fixed: the method no longer decides whether a model has an answer. `refuse.scn`,
+  `remedy_formula.scn`, the set of 150 stocks of `boundary_150.py` and the refused seeds of
+  `test_clock_moments.py` complete on Component, as on Sparse and in the reference interpreter
+  (audit 3.3) (L2).
+- Changed: on Component, the times at which the run checks its conditions are the steps of the loop,
+  so readings move within tolerance. `reservoir.scn` decides at 39.99999999999999 h, one unit in the
+  last place from the closed form (40 h). `goal_max.scn` still stops (audit 3.1), now at 337 h (L2).
+- The reads of the step cap keep the settings that do not move in a step, and calculate again only
+  those that read a store that moves, the time, a rate or a keyed read. The long runs of
+  water_controls_wipe now take 1.3 to 1.7 times as long as before the cap (L2).
 - Changed: each solve of a declared solver makes a fresh HiGHS instance from the problem of the
   moment, starting from the basis of the last solve, which a checkpoint holds as data. The edits of
   one kept instance and their retries go (S2).
