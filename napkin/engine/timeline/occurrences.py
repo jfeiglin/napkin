@@ -707,9 +707,7 @@ class Occurrences:
             try:
                 frozen = run.value(name, observations=observations)
                 if type(frozen) in (float, int) and found.scale is None:
-                    floors[name] = plan.units.comparisons.frozen_floor(
-                        name, lambda n: lazily(n, run.value, plan.units, t)
-                    )
+                    floors[name] = plan.units.comparisons.frozen_floor(name)
             except (ExpressionError, ArithmeticError, ValueError, LookupError, SimulationError) as problem:
                 frozen = Unavailable(
                     f'{name} was not available when {made.id} finished at t = {t:g} h: {problem}'

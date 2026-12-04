@@ -262,7 +262,6 @@ class Manifest:
     everything: bool = True
     keys: tuple[Key, ...] = ()
 
-    comparison_factor: float = 1e-9
     comparison_scales: tuple[tuple[str, float], ...] = ()
     # First committed installation at which each mixed time-dependent rate was outside the pulse guard.
     unchecked_time_rates: tuple[tuple[str, Number], ...] = ()

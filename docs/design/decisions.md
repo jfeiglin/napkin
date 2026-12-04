@@ -1068,6 +1068,14 @@ gives their rule at compile time, in [numerics.md](../language/numerics.md).
 Six places clear their cache by hand. A floor that the program shows is easier to defend than a
 floor that 12 consumers calculate again.
 
+**Amendment, 2026-12-04.** "Once" means once for each run, before it starts, and at compile time
+wherever the program fixes the operands: a literal scale, a constant, the size of a unit. Where a
+scale reads an input of the run, the plan evaluates the rule once, from the program and the inputs
+of the run. A read that can select among the arms of a conditional, the members of a keyed read or
+a lookup, or the definitions of a value that a stage defines again, has the largest of their floors.
+No floor reads the selection of the run. The rules are in
+[numerics.md](../language/numerics.md#how-a-floor-goes-through-an-expression).
+
 ### Change 41
 
 **napkin calls HiGHS through `highspy`.** The owner, 2026-12-03. Package H1 applies it.

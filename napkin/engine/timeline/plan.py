@@ -723,12 +723,17 @@ class Plan:
         self._connect()
         self._classify_asserts()
 
-    def comparison_quantity(self, name, scales, lookup=None, resolve=None, latest=None, *, units=None):
-        """The value's unit, its floor and the formula that supplies its live value."""
+    def comparison_quantity(
+        self, name, scales, lookup=None, resolve=None, visible=None, *, units=None, given=None
+    ):
+        """The value's unit, its floor and the formula that supplies its live value. A formula that
+        commits gave other formulas (`given(name)`, else those of the plan so far) has the largest
+        floor of them; `visible` gives the members of a dynamic collection at the time of a reader
+        (`Collection.binding`)."""
         units = self.units if units is None else units
         value = self.values.get(name) if lookup is None else lookup(name)
         unit = units.scale(value.unit) if value is not None and value.unit else 1.0
-        if latest is None and name in self.frozen_scales:
+        if visible is None and name in self.frozen_scales:
             return Binding(unit, self.frozen_scales[name])
         definition = value.node if value is not None and value.kind == FORMULA else None
         if name in scales:
@@ -740,9 +745,13 @@ class Plan:
                 if not nodes.names(value.scale):
                     return Binding(unit, abs(float(evaluate(value.scale, {}, units))), definition)
             elif value.kind == FORMULA:
-                return Binding(unit, definition, definition)
+                found = given(name) if given is not None else [made for _, made in self.defined.get(name, ())]
+                sides = tuple(
+                    dict.fromkeys([*(made.node for made in found if made.kind == FORMULA), definition])
+                )
+                return Binding(unit, sides if len(sides) > 1 else definition, definition)
             elif name in self.collections:
-                found = self.collections[name].binding(self, unit, units, latest)
+                found = self.collections[name].binding(self, unit, units, visible)
                 if found is not None:
                     return found
         return Binding(unit, unit, definition)

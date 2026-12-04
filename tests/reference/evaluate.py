@@ -16,6 +16,7 @@ proportional sharing) or fails (a capacity, which then sets no limit). Stages an
 rates and results last shared, at the moment's time. Setup has no shared value to read.
 """
 
+import itertools
 from dataclasses import dataclass, field
 from fractions import Fraction
 from types import SimpleNamespace
@@ -224,6 +225,26 @@ ITEM = '<item>'  # the bare name of the member that the test of a `where` is abo
 REVERSED = 'the interval of a membership test is reversed'
 
 
+# The most values of a number that no quantity supplies that a floor follows through a selection: past
+# it, the smallest, the largest and the one nearest zero but zero stand for them all.
+SIDES = 16
+
+
+def kept(values):
+    """The values of a selection, each once; past `SIDES`, the three that its floors read."""
+    values = tuple(dict.fromkeys(values))
+    if len(values) <= SIDES:
+        return values
+    nonzero = [value for value in values if value]
+    return tuple(dict.fromkeys((min(values), max(values), *([min(nonzero, key=abs)] if nonzero else ()))))
+
+
+def largest(values):
+    """The size of a number that no quantity supplies: the largest of its values; one, the size of its
+    unit, where the run gives it."""
+    return Fraction(1) if values is None else max((abs(value) for value in values), default=Fraction(0))
+
+
 class NeedsSettle(Exception):
     """A delay reads a computed result: its evaluation finishes after the round settles."""
 
@@ -235,9 +256,11 @@ class View:
         self.t = Fraction(0)
         self.cells = {}  # Cell -> value
         self.frozen_scales = {}
+        self.definitions = {}  # Cell -> the formulas that it held before its present one
         self.results = None  # var -> value of the last settlement. None before the first one.
         self.occs = {}  # (Ent, event name) -> list of Occ
         self.live = []  # the flows that are connected now, in creation order
+        self.made = []  # every flow made so far, in creation order
         self.entered = {}  # Cell -> the time at which it took its value
         self.bounds = {}  # Cell -> (lo, hi)
         self.held_drifts = set()  # held stocks that book a physical net below the release threshold
@@ -249,9 +272,11 @@ class View:
         v = View()
         v.t, v.cells = self.t, dict(self.cells)
         v.frozen_scales = self.frozen_scales.copy()
+        v.definitions = dict(self.definitions)
         v.results = None if self.results is None else dict(self.results)
         v.occs = {k: list(o) for k, o in self.occs.items()}
         v.live, v.entered, v.bounds = list(self.live), dict(self.entered), dict(self.bounds)
+        v.made = list(self.made)
         v.levels, v.rates = dict(self.levels), dict(self.rates)
         v.held_drifts = self.held_drifts.copy()
         return v
@@ -293,7 +318,6 @@ class Ev:
         self.run, self.view, self.scope, self.mode, self.tx = run, view, scope or Scope(), mode, tx
         self.unknowns = unknowns
         self.operands = {}
-        self.choices = {}
         self.formula_scopes = {}
         self.shared = shared or SimpleNamespace(
             stops=[],
@@ -697,7 +721,9 @@ class Ev:
         return x, y
 
     def operand(self, expression, member=None):
-        """Own scale and unit size of a compared value, independently of the engine."""
+        """Own scale and unit size of a compared value, independently of the engine. No floor reads a
+        value of the run: a read that selects among sides, members or definitions has the largest of
+        their floors (docs/language/numerics.md)."""
         if isinstance(expression, Cell | Res):
             member = expression
             kind, args = 'member', ()
@@ -707,6 +733,10 @@ class Ev:
             return Fraction(0), Fraction(1), {}
         if kind == 'const':
             return Fraction(0), expression._unit_size, {}
+        if member is None and kind in ('attr', 'call'):
+            selection = self.selection(expression)
+            if selection is not None:
+                return self.selected(expression, selection)
         if member is not None or kind in ('attr', 'name'):
             ref = member
             if ref is None:
@@ -741,11 +771,19 @@ class Ev:
                 captured = self.run.own_scales.get(ref)
                 owner = self.fork(self.run.scope_of(ref.owner))
                 return quantity(abs(owner.num(field.scale)) if captured is None else captured, unit)
-            formula = self.raw(ref) if isinstance(ref, Cell) else None
-            if isinstance(formula, FormulaV):
+            definitions = self.definitions(ref) if isinstance(ref, Cell) else ()
+            if len(definitions) == 1:
+                formula = definitions[0]
                 evaluator = self.formula_scopes.get(ref) or self.fork(formula.scope)
                 own, _, terms = evaluator.operand(formula.expr)
                 return own, unit, terms
+            if definitions:  # a formula that stages defined again: the largest of its definitions so far
+                sizes = []
+                for formula in definitions:
+                    evaluator = self.fork(formula.scope)
+                    own, _, terms = evaluator.operand(formula.expr)
+                    sizes.append(own if terms else largest(evaluator.sides(formula.expr)))
+                return quantity(max(sizes), unit)
             return quantity(unit, unit)
         if kind == 'op':
             sym, a, b = args
@@ -759,22 +797,26 @@ class Ev:
                 return floor, right_unit if rterms and not lterms else left_unit, terms
             unit = left_unit * right_unit if sym == '*' else left_unit / right_unit
             if not rterms and lterms:
-                factor = self.num(b) if sym == '*' else 1 / self.num(b)
-                return left * abs(factor), unit, {k: size * factor for k, size in lterms.items()}
+                return self.scaled(expression, sym, left, lterms, unit, self.sides(b))
             if sym == '*' and not lterms and rterms:
-                factor = self.num(a)
-                return right * abs(factor), unit, {k: size * factor for k, size in rterms.items()}
-            numerator = abs(self.num(a)) if rterms and not lterms else left
+                return self.scaled(expression, sym, right, rterms, unit, self.sides(a))
+            numerator = largest(self.sides(a)) if rterms and not lterms else left
             floor = left * right if sym == '*' else numerator / right if right else 0
             return floor, unit, {expression: floor} if lterms or rterms else {}
         if kind == 'neg':
             floor, unit, terms = self.operand(args[0])
             return floor, unit, {k: -size for k, size in terms.items()}
-        if kind == 'if':
-            cond, then, other = args
-            selected = self.choices[id(cond)] if id(cond) in self.choices else self.truth(cond)
-            return self.operand(then if selected else other)
+        if kind == 'if':  # one operand with the largest floor of its sides, whatever the condition
+            arms = [(arm, *self.operand(arm)) for arm in args[1:]]
+            if not any(terms for *_, terms in arms):
+                return Fraction(0), arms[0][2], {}
+            size = max(floor if terms else largest(self.sides(arm)) for arm, floor, _, terms in arms)
+            return size, next(unit for _, _, unit, terms in arms if terms), {expression: size}
         if kind == 'fn' and args[0] in ('min', 'max', 'sum', 'abs', 'clip') and args[1]:
+            if len(args[1]) == 1 and args[0] in ('min', 'max', 'sum'):
+                found = self.collection(args[1][0])
+                if found is not None and found[1]:
+                    return self.selected(expression, [value for _, _, value in found[0].items])
             parts = []
             for part in args[1]:
                 target = self.operands.get(id(part))
@@ -797,6 +839,145 @@ class Ev:
             floor = max(part[0] for part in kept)
             return floor, kept[0][1], {expression: floor} if contributors else {}
         return Fraction(1), Fraction(1), {expression: Fraction(1)}
+
+    def scaled(self, expression, sym, size, terms, unit, values):
+        """A quantity times or divided by a number that no quantity supplies (`values`, from `sides`):
+        scaled by it where the program fixes it; else one contribution of the largest size that its
+        values give, of the smallest but zero for a divisor; a division by zero adds nothing."""
+        if values is not None and len(values) == 1 and (sym == '*' or values[0]):
+            factor = values[0] if sym == '*' else 1 / values[0]
+            return size * abs(factor), unit, {k: amount * factor for k, amount in terms.items()}
+        if sym == '*':
+            size *= largest(values)
+            return size, unit, {expression: size}
+        divisors = [Fraction(1)] if values is None else [abs(value) for value in values if value]
+        size = size / min(divisors) if divisors else Fraction(0)
+        return size, unit, {expression: size}
+
+    def sides(self, expression):
+        """The values that a number that no quantity supplies can take: one where the program fixes
+        it, each of its sides where it selects among sides or definitions, None where the run gives
+        it (a test, a count, a value of the run)."""
+        if isinstance(expression, Cell):
+            definitions = self.definitions(expression)
+            if not definitions:
+                return None
+            found = [self.fork(formula.scope).sides(formula.expr) for formula in definitions]
+            return None if None in found else kept(value for values in found for value in values)
+        if not isinstance(expression, E):
+            return None
+        kind, args = expression._k, expression._a
+        if kind == 'const':
+            value = args[0]
+            return (value,) if isinstance(value, (int, Fraction)) and not isinstance(value, bool) else None
+        if kind in ('name', 'attr'):
+            try:
+                target = self.ref(expression)
+            except RunFailed:
+                return None
+            return self.sides(target) if isinstance(target, Cell) else None
+        if kind == 'if':
+            found = [self.sides(arm) for arm in args[1:]]
+            return None if None in found else kept(value for values in found for value in values)
+        if kind == 'neg':
+            found = self.sides(args[0])
+            return None if found is None else kept(-value for value in found)
+        if kind == 'op' and args[0] in ('+', '-', '*', '/'):
+            sym, a, b = args
+            x, y = self.sides(a), self.sides(b)
+            if x is None or y is None:
+                return None
+            operation = {
+                '+': lambda p, q: p + q,
+                '-': lambda p, q: p - q,
+                '*': lambda p, q: p * q,
+                '/': lambda p, q: p / q,
+            }[sym]
+            return kept(operation(p, q) for p in x for q in y if sym != '/' or q)
+        if kind == 'fn' and args[0] in ('min', 'max', 'abs', 'clip') and args[1]:
+            found = [self.sides(part) for part in args[1]]
+            if None in found:
+                return None
+            if args[0] == 'abs':
+                return kept(abs(value) for value in found[0])
+            if args[0] == 'clip':
+                return kept(min(max(x, low), high) for x, low, high in itertools.product(*found))
+            pick = min if args[0] == 'min' else max
+            return kept(pick(chosen) for chosen in itertools.product(*found))
+        return None
+
+    def definitions(self, cell):
+        """The formulas that a value had so far, the present one last: none for a value that holds no
+        formula."""
+        present = self.raw(cell)
+        if not isinstance(present, FormulaV):
+            return ()
+        return tuple(dict.fromkeys((*self.view.definitions.get(cell, ()), present)))
+
+    def selection(self, expression):
+        """The members that a keyed read (`c.at(k).x`, `c.at(k)`) can select, whatever its key: of a
+        collection that grows during the run, those that it has so far. None for any other read."""
+        steps = []
+        while expression._k == 'attr' and expression._a[0]._k != 'call':
+            steps.append(expression._a[1])
+            expression = expression._a[0]
+        if expression._k == 'attr':
+            steps.append(expression._a[1])
+            expression = expression._a[0]
+        if expression._k != 'call' or expression._a[1] != 'at':
+            return None
+        found = self.collection(expression._a[0])
+        if found is None:
+            return None
+        members = []
+        for _, _, value in found[0].items:
+            member = value
+            for step in reversed(steps):
+                member = self.attr(member, step)
+            members.append(member)
+        return members
+
+    def selected(self, expression, members):
+        """A read that selects among members: one operand with the largest of their floors, where a
+        member that no quantity supplies counts with the size of its values."""
+        found = [(value, *self.operand(value)) for value in members if isinstance(value, Cell | Res)]
+        contributing = [unit for _, _, unit, terms in found if terms]
+        if not contributing:
+            return Fraction(0), Fraction(1), {}
+        size = max(floor if terms else largest(self.sides(value)) for value, floor, _, terms in found)
+        return size, contributing[0], {expression: size}
+
+    def collection(self, expression):
+        """The members that a read of a collection can select, whatever its tests and keys, and whether
+        it selects among them: by a test, or as a collection that grows during the run, whose members
+        are those that it has had so far. None for what is no collection."""
+        kind, args = expression._k, expression._a
+        if kind == 'where':
+            found = self.collection(args[0])
+            return None if found is None else (found[0], True)
+        if kind == 'call' and args[1] in ('where', 'by'):
+            found = self.collection(args[0])
+            return None if found is None else (found[0], found[1] or args[1] == 'where')
+        if kind == 'attr':
+            if args[1] == 'occurrences':
+                found = self.val(expression)
+                return (found, True) if isinstance(found, Coll) else None
+            if args[1] == 'flows':
+                end = self.ref(args[0])
+                if isinstance(end, End):
+                    flows = self.run.incident(self.view.made, end)
+                    return self.natural_collection(x for x, _ in flows), True
+            found = self.collection(args[0])
+            if found is not None:
+                items = ((k, m, self.attr(v, args[1])) for k, m, v in found[0].items)
+                return Coll(items, found[0].key_field), found[1]
+        if kind not in ('attr', 'name', 'coll', 'instances', 'member'):
+            return None
+        try:
+            found = self.ref(expression)
+        except RunFailed:
+            return None
+        return (found, False) if isinstance(found, Coll) else None
 
     def band(self, a, b, x, y):
         left, _, named_left = self.operand(a)
@@ -922,7 +1103,6 @@ class Ev:
         c = self.val(cond)
         if isinstance(c, (Rel, list)):
             raise Diagnostic('unsupported in a solver: a choice that reads an unknown')
-        self.choices[id(cond)] = c
         return self.ref(then if c else other)
 
     def _in(self, x, lo, hi):

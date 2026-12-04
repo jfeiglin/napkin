@@ -34,12 +34,12 @@ ZERO = nodes.const(0.0)
 UNREAD = (ExpressionError, ArithmeticError, LookupError, TypeError, ValueError)
 
 
-def within_band(comparisons, of, read):
+def within_band(comparisons, of):
     """`within(k, value)`: whether `value`, a value of the node `of[k]`, is in the comparison band of
-    zero, or above it. `read` reads a node at the state, for a band that reads the state."""
+    zero, or above it."""
 
     def within(k, value):
-        return value >= 0 or against('ge', *comparisons.gap_band(of[k], ZERO, value, 0.0, read))
+        return value >= 0 or against('ge', *comparisons.gap_band(of[k], ZERO, value, 0.0))
 
     return within
 

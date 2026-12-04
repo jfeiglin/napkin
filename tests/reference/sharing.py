@@ -1353,7 +1353,7 @@ def problem_at(model, record, t):
         capacity, request = number(end.capacity), number(end.request) or Fraction(0)
         if capacity is not None or request > 0 or classes:
             endpoints.append(endpoint(store, side, capacity, request, classes))
-    factor = Fraction(repr(float(record.manifest.comparison_factor)))
+    factor = Fraction(repr(float(record.manifest.numerics.comparison_factor)))
     scales = dict(record.manifest.comparison_scales)
     stocks = []
     for store in sorted(stores):

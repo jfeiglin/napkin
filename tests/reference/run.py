@@ -398,6 +398,7 @@ class Run:
             self._meet_store(cell)
         self.flow_at[owner, decl.name] = f
         self.view.live.append(f)
+        self.view.made.append(f)
         return f
 
     def _meet_store(self, cell):
@@ -1345,6 +1346,8 @@ class Run:
                 self.ledger.append(
                     ('write', t, cell, value - old - moved[cell])
                 )  # a direct write: from or to outside
+            if isinstance(old, FormulaV) and old is not value:
+                view.definitions[cell] = (*view.definitions.get(cell, ()), old)
             view.cells[cell] = value
             if old != value:  # `elapsed` restarts only when the committed value differs
                 view.entered[cell] = t

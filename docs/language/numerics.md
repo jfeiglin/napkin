@@ -81,13 +81,22 @@ unit of the result.
 | `x + 5 L`, `x - 5 L` | The floor of `x`. A literal offset leaves the floor as it is. |
 | `a + b`, `a - b` | The signed contributions of each quantity are added, also through its aliases. The floor is the largest absolute contribution among independent quantities. |
 | `3 * x`, `x / 3` | The floor of `x`, times or divided by the literal in canonical units |
+| `k * x`, `x / k`, `x ** k`, where no quantity supplies `k` | Where `k` can take several values that the program gives, as `2 if C else 3` can, the largest floor that they give: by the largest size, by the smallest size but zero, or by each exponent. Where the run gives `k`, as a count or a test does, its size counts as one. A division by zero adds nothing. |
 | `a * b`, `a / b` | The product or the quotient of the floors |
 | `x ** n`, `sqrt(x)` | The floor raised to `n`, or its square root |
 | `abs(x)`, `exp(x)` and the other functions of one plain number | The floor of `x` |
 | `min`, `max`, `clip` | The largest floor of the quantities that contribute |
-| `a if C else b` | The floor of the arm that the condition selects |
-| `c.at(k).x` | The floor of the member that the key selects |
+| `a if C else b` | The larger floor of its two arms, whichever arm the condition selects. An arm of literals counts with the size of its value. Nothing cancels through the choice. |
+| `c.at(k).x` | The largest floor of the members that the key can select |
+| `sum`, `min` and `max` of `c.where(...).x` | The largest floor of the members of `c`, whichever the test keeps |
+| `sum`, `min`, `max` and `.at(k)` of a collection that grows during the run: the occurrences of an event, the flows of an endpoint | The largest floor of the members that it has had so far |
+| A value that a stage defines again | The largest floor of its definitions so far, the first included |
 | A frozen formula of a finished occurrence | Its floor at the finish |
+
+No floor reads a value of the run: a floor follows from the program and the declared scales. A
+read that can select among arms, members or definitions takes the largest of their floors,
+whichever one the run selects. A declared `scale` that reads an input is evaluated once, before
+the run starts. The `scale` of a value of an occurrence is evaluated when the occurrence starts.
 
 In a comparison:
 

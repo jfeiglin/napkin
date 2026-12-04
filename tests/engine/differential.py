@@ -167,7 +167,7 @@ def answer(found, program):
 def tolerance(record, program, configuration):
     """tol(key, a, b) of the values of a record (see the module), in the declared unit of the key."""
     reader = Reader(record, program)
-    factor = float(record.manifest.comparison_factor)
+    factor = float(record.manifest.numerics.comparison_factor)
     scales = dict(record.manifest.comparison_scales)
     numerics = configuration.numerics
 

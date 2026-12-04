@@ -5,13 +5,14 @@ from __future__ import annotations
 import math
 import operator
 import sys
-from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import MAX_EMAX, MIN_EMIN, Context, Decimal
 from fractions import Fraction
+from itertools import product
 from typing import NamedTuple
 
 from . import expr, ops
+from .errors import ExpressionError
 
 DEFAULT_FACTOR = 1e-9
 
@@ -96,19 +97,6 @@ def composed_floor(operation, sizes, exponent=None):
     return max(sizes, default=1)
 
 
-def _same(a, b):
-    """Whether two values that a floor's walk read are the same: of one type, equal, and of one sign
-    (a zero included). An array is never the same, so its walk always runs."""
-    if type(a) is not type(b):
-        return False
-    try:
-        if not bool(a == b):
-            return False
-    except (TypeError, ValueError):
-        return False
-    return not isinstance(a, float) or math.copysign(1.0, a) == math.copysign(1.0, b)
-
-
 def _magnitude(number):
     return number.copy_abs() if isinstance(number, Decimal) else abs(number)
 
@@ -156,12 +144,12 @@ def collapsed_interval(factor, floor, low, high):
     return high + difference / 2, band
 
 
-def outside_authored_range(amount, low, high, floor):
+def outside_authored_range(factor, amount, low, high, floor):
     """Which exact endpoint excludes a fixed datum, allowing the shared narrow reversed interval."""
     if low is not None and high is not None and low > high:
         if floor is None:
             return None
-        collapsed = collapsed_interval(DEFAULT_FACTOR, abs(floor), low, high)
+        collapsed = collapsed_interval(factor, abs(floor), low, high)
         if collapsed is not None:
             midpoint, band = collapsed
             if against('eq', amount - midpoint, band):
@@ -187,7 +175,7 @@ def recorded_number(value):
 class _Scale:
     unit: float | Decimal
     floor: float | Decimal
-    # Signed contributions in the result's units. None identifies a literal expression.
+    # Signed contributions in the result's units. None identifies a number that no quantity supplies.
     terms: dict | None = None
 
     def scaled(self, unit, factor):
@@ -209,32 +197,77 @@ def _sum_scales(unit, args, subtract):
     return _Scale(unit, max(map(_magnitude, terms.values()), default=0.0), terms)
 
 
-@dataclass
-class SelectedScale:
-    """An operand whose selected members supply its comparison-scale expression."""
+# The most values of a number that no quantity supplies that a floor follows through a selection: past
+# it, the smallest, the largest and the one nearest zero but zero stand for them all.
+SIDES = 16
 
-    choose: Callable
-    keys: set[str]
-    members: tuple[str, ...]
+# How the values of a number that no quantity supplies follow from those of its arguments: through
+# arithmetic. Each other operation gives a value that a floor does not follow (a test, a function of a
+# plain number), as one that the run gives; a conditional selects among its sides (`_union`).
+_SIDE_OPERATIONS = ops.handlers(
+    'the values of a number that no quantity supplies',
+    {
+        'neg': operator.neg,
+        'pos': operator.pos,
+        'add': operator.add,
+        'sub': operator.sub,
+        'mul': operator.mul,
+        'div': operator.truediv,
+        'pow': operator.pow,
+        'min': lambda *values: min(values),
+        'max': lambda *values: max(values),
+        'sum': lambda *values: sum(values),
+        'clip': lambda value, low, high: min(max(value, low), high),
+        'abs': abs,
+    },
+    unsupported=[
+        name
+        for name, operation in ops.OPERATIONS.items()
+        if operation.units not in ('number', 'same', 'product', 'quotient', 'power')
+    ],
+)
 
 
-class UnresolvedScale(LookupError):
-    """A choice or exponent in a scale needs a value at the point of comparison."""
+def _kept(values):
+    """The values of a selection, each once; past `SIDES`, the three that its floors read."""
+    values = tuple(dict.fromkeys(values))
+    if len(values) <= SIDES:
+        return values
+    nonzero = [value for value in values if value]
+    return tuple(dict.fromkeys((min(values), max(values), *([min(nonzero, key=abs)] if nonzero else ()))))
+
+
+def _combined(operation, found):
+    """The values of an operation on numbers that each can take some values (`found`), or None."""
+    if any(values is None for values in found):
+        return None
+    results = []
+    for chosen in product(*found):
+        try:
+            result = operation(*chosen)
+        except (ArithmeticError, ValueError, TypeError):
+            continue  # a side whose value is undefined adds nothing
+        if isinstance(result, complex) or not math.isfinite(result):
+            continue
+        results.append(result)
+    return _kept(results)
 
 
 class Binding(NamedTuple):
-    """A unit's size, the source of a comparison floor, and the live formula for exact reads."""
+    """A unit's size, the source of a comparison floor, and the live formula for exact reads. The
+    floor is the value's own (a number), a formula's whose floor it inherits (a node), or the largest
+    of those of the sides, members or definitions that a read selects among (a tuple of nodes)."""
 
     unit: float
-    floor: float | Decimal | str | expr.Node | SelectedScale
+    floor: float | Decimal | str | expr.Node | tuple
     definition: expr.Node | None = None
 
 
 def _operand_walk(roots, walks):
     """Compile the scale operations on immutable nodes. Visit right operands first, as before.
 
-    A reference or a choice has a live dependency. Its own instruction selects that
-    dependency during evaluation. A policy and its row views share these walks.
+    A reference or a choice depends on what it reads or selects: its own instruction finishes it
+    after those. A policy and its row views share these walks.
     """
     cached = walks.get(roots)
     if cached is not None:
@@ -260,9 +293,10 @@ def _operand_walk(roots, walks):
 class Comparisons:
     """The scale of a numeric operand in the canonical units of this evaluation.
 
-    A binding gives the name's declared unit size and either its own floor or the
-    formula from which it inherits a floor. A literal threshold adopts the scale
-    of the quantity it is compared with.
+    A binding gives the name's declared unit size and either its own floor, the formula from which
+    it inherits a floor, or the sides that a read selects among. A literal threshold adopts the scale
+    of the quantity it is compared with. No floor reads a value of the run: a read that selects among
+    sides, members or definitions has the largest of their floors (docs/language/numerics.md).
     """
 
     def __init__(self, units, factor=DEFAULT_FACTOR, named=None):
@@ -294,37 +328,23 @@ class Comparisons:
         """The live formula for a bound name, when the binding supplies one."""
         return self._binding(name).definition
 
-    def control_names(self, roots):
-        """Names a generated program can need to choose a floor, through its named formulas."""
-        controls, seen, pending = set(), set(), list(roots)
-        while pending:
-            node = pending.pop()
-            if node in seen:
-                continue
-            seen.add(node)
-            if isinstance(node, expr.Ref):
-                definition = self._binding(node.name).floor
-                if isinstance(definition, expr.Node):
-                    pending.append(definition)
-                elif isinstance(definition, SelectedScale):
-                    controls.update(definition.keys)
-                    pending.extend(map(expr.ref, definition.members))
-            elif isinstance(node, expr.IfElse):
-                controls.update(expr.names(node.test))
-                pending.extend((node.body, node.orelse, node.test))
-            elif isinstance(node, expr.Binary) and node.op == 'pow':
-                controls.update(expr.names(node.right))
-                pending.extend(node.children)
-            else:
-                # An expression with no quantity operands (e.g. a predicate) supplies its
-                # current value when it is a coefficient in a product or quotient.
-                if node.children and not _scale_operands(node):
-                    controls.update(expr.names(node))
-                pending.extend(node.children)
-        return controls
+    def _sources(self, node):
+        """What a reference or a choice depends on: (the nodes, the unit of a reference, whether it is
+        a selection among them), or the binding of a reference with a floor of its own."""
+        if isinstance(node, expr.IfElse):
+            return (node.body, node.orelse), None, True
+        binding = self._binding(node.name)
+        source = binding.floor
+        if isinstance(source, tuple):
+            if len(source) != 1:
+                return source, binding.unit, True
+            source = source[0]
+        if isinstance(source, expr.Node):
+            return (source,), binding.unit, False
+        return binding
 
-    def operands(self, roots, read):
-        """Read each operand's scale in the current binding and selected branch."""
+    def operands(self, roots):
+        """Each operand's scale, from the bindings alone."""
         roots = tuple(roots)
         found = {}
         walks = self._operand_walks
@@ -332,39 +352,109 @@ class Comparisons:
         while pending:
             steps, waiting = pending.pop()
             if waiting is not None:
-                node, source, unit = waiting
-                basis = found[source]
-                found[node] = basis if unit is None else _Scale(unit, basis.floor, basis.terms)
+                node, sources, unit, selects = waiting
+                if selects:
+                    found[node] = self._selected(node, unit, sources, [found[source] for source in sources])
+                else:
+                    basis = found[sources[0]]
+                    found[node] = basis if unit is None else _Scale(unit, basis.floor, basis.terms)
 
             for node, parts in steps:
                 if node in found:
                     continue
                 if parts is not None:
-                    found[node] = self._operation(node, [found[part] for part in parts], read)
+                    found[node] = self._operation(node, [found[part] for part in parts])
                     continue
-                if isinstance(node, expr.Ref):
-                    binding = self._binding(node.name)
-                    source = binding.floor
-                    if isinstance(source, SelectedScale):
-                        source = read(source)
-                    if not isinstance(source, expr.Node):
-                        own = Decimal(source) if isinstance(source, str) else source
-                        found[node] = _Scale(binding.unit, own, {node: own})
-                        continue
-                    unit = binding.unit
-                else:
-                    source = node.body if read(node.test) else node.orelse
-                    unit = None  # the selected arm supplies its own unit
-
-                # Finish this reference or choice after its live dependency. The remaining
+                depends = self._sources(node)
+                if isinstance(depends, Binding):
+                    own = Decimal(depends.floor) if isinstance(depends.floor, str) else depends.floor
+                    found[node] = _Scale(depends.unit, own, {node: own})
+                    continue
+                sources, unit, selects = depends
+                # Finish this reference or choice after what it depends on. The remaining
                 # instructions keep their position, even through long definition chains.
-                pending.append((steps, (node, source, unit)))
-                if source not in found:
-                    pending.append((iter(_operand_walk((source,), walks)), None))
+                pending.append((steps, (node, sources, unit, selects)))
+                missing = tuple(source for source in dict.fromkeys(sources) if source not in found)
+                if missing:
+                    pending.append((iter(_operand_walk(missing, walks)), None))
                 break
         return [found[node] for node in roots]
 
-    def _operation(self, node, args, read):
+    def _selected(self, node, unit, sources, scales):
+        """A read that selects among sides, members or definitions: one operand with the largest of
+        their floors, where a side that no quantity supplies counts with the size of its values."""
+        if not any(scale.terms is not None for scale in scales):
+            return _Scale(unit if unit is not None else 1.0, 0.0, None)
+        sizes = [
+            scale.floor if scale.terms is not None else self._largest(self._sides(source))
+            for source, scale in zip(sources, scales, strict=True)
+        ]
+        size = max(sizes)
+        if unit is None:
+            unit = next(scale.unit for scale in scales if scale.terms is not None)
+        return _Scale(unit, size, {node: size})
+
+    @staticmethod
+    def _largest(values):
+        """The size of a number that no quantity supplies: the largest of its values; one, the size of
+        its unit, where the run gives it."""
+        return 1.0 if values is None else max(map(_magnitude, values), default=0.0)
+
+    def _sides(self, node):
+        """The values that a number that no quantity supplies can take, where it multiplies or divides a
+        quantity or is an exponent: one where the program fixes it, each of its sides where it selects
+        among sides, members or definitions, None where the run gives it."""
+        known = self.floors.setdefault('sides', {})
+        if node in known:
+            return known[node]
+        stack, active = [node], set()
+        while stack:
+            top = stack[-1]
+            if top in known:
+                stack.pop()
+                continue
+            parts, rule = self._side_rule(top)
+            missing = [part for part in parts if part not in known]
+            if missing and top not in active:
+                active.add(top)
+                stack.extend(part for part in missing if part not in active)
+                continue
+            stack.pop()
+            active.discard(top)
+            known[top] = rule([known.get(part) for part in parts])
+        return known[node]
+
+    def _side_rule(self, node):
+        """(the nodes that the values of a number come from, how its values follow from theirs)."""
+        from .evaluation import value
+
+        if not expr.names(node):
+            try:
+                found = value(node, {}, self.units)
+            except (ArithmeticError, ValueError, TypeError, LookupError, ExpressionError):
+                found = None
+            if isinstance(found, bool):
+                found = float(found)
+            number = isinstance(found, (int, float, Decimal, Fraction))
+            return (), lambda _: (found,) if number and math.isfinite(found) else None
+        if isinstance(node, expr.Ref):
+            source = self._binding(node.name).floor
+            if isinstance(source, expr.Node):
+                return (source,), lambda found: found[0]
+            if isinstance(source, tuple):
+                return source, _union
+            return (), lambda _: None
+        if isinstance(node, expr.IfElse):
+            return (node.body, node.orelse), _union
+        if isinstance(node, expr.Call) and node.function == 'q':
+            conversion = self.units.parse_unit(node.args[1].value).scale
+            return node.args[:1], lambda found: _combined(lambda v: v * conversion, found)
+        operation = _SIDE_OPERATIONS.get(ops.operation_of(node))
+        if operation is not None:
+            return node.children, lambda found: _combined(operation, found)
+        return (), lambda _: None
+
+    def _operation(self, node, args):
         quantities = [item for item in args if item.terms is not None]
         contributors = quantities or args
         first = contributors[0] if contributors else _Scale(1.0, 0.0)
@@ -380,25 +470,22 @@ class Comparisons:
             a = args[0]
             operation = node.op
             if node.op == 'pow':
-                exponent = read(node.right)
-                unit = _arithmetic(operator.pow, unit, exponent)
-                if exponent == 1:
-                    return first
-            else:
-                b = args[1]
-                if node.op in ('add', 'sub') and quantities:
-                    return _sum_scales(unit, args, node.op == 'sub')
-                if node.op == 'mul':
-                    unit = _arithmetic(operator.mul, a.unit, b.unit)
-                    if len(quantities) == 1:
-                        literal = node.left if a.terms is None else node.right
-                        return first.scaled(unit, read(literal))
-                if node.op == 'div':
-                    unit = _arithmetic(operator.truediv, a.unit, b.unit)
-                    if a.terms is not None and b.terms is None:
-                        return a.scaled(unit, _arithmetic(operator.truediv, 1.0, read(node.right)))
-                    if b.terms is not None and a.terms is None:
-                        sizes = [abs(read(node.left)), b.floor]
+                return self._power(node, first)
+            b = args[1]
+            if node.op in ('add', 'sub') and quantities:
+                return _sum_scales(unit, args, node.op == 'sub')
+            if node.op == 'mul':
+                unit = _arithmetic(operator.mul, a.unit, b.unit)
+                if len(quantities) == 1:
+                    return self._times(
+                        node, first, unit, self._sides(node.left if a.terms is None else node.right)
+                    )
+            if node.op == 'div':
+                unit = _arithmetic(operator.truediv, a.unit, b.unit)
+                if a.terms is not None and b.terms is None:
+                    return self._divided(node, a, unit, self._sides(node.right))
+                if b.terms is not None and a.terms is None:
+                    sizes = [self._largest(self._sides(node.left)), b.floor]
         elif isinstance(node, expr.Call):
             if node.function == 'sum' and quantities:
                 return _sum_scales(unit, args, False)
@@ -408,66 +495,70 @@ class Comparisons:
         own = composed_floor(operation, sizes, exponent) if quantities else 0.0
         return _Scale(unit, own, {node: own} if quantities else None)
 
-    def floor(self, left, right, read=None):
+    @staticmethod
+    def _times(node, quantity, unit, values):
+        """A quantity times a number that no quantity supplies: scaled by it where the program fixes
+        it, else one contribution of the largest size that its values give."""
+        if values is not None and len(values) == 1:
+            return quantity.scaled(unit, values[0])
+        size = _arithmetic(operator.mul, quantity.floor, Comparisons._largest(values))
+        return _Scale(unit, size, {node: size})
+
+    @staticmethod
+    def _divided(node, quantity, unit, values):
+        """A quantity divided by a number that no quantity supplies: by its smallest size but zero,
+        where a division by zero, which the run refuses, adds nothing."""
+        divisors = [1.0] if values is None else [_magnitude(value) for value in values if value]
+        if not divisors:
+            return _Scale(unit, 0.0, {})
+        if values is not None and len(values) == 1:
+            return quantity.scaled(unit, _arithmetic(operator.truediv, 1.0, values[0]))
+        size = _arithmetic(operator.truediv, quantity.floor, min(divisors))
+        return _Scale(unit, size, {node: size})
+
+    def _power(self, node, first):
+        """A power: the floor of each exponent that the program gives, the largest where it selects
+        among them; an exponent that the run gives leaves the floor as it is."""
+        values = self._sides(node.right)
+        if values is None or values == (1,) or values == (1.0,):
+            return first
+        sizes = []
+        for exponent in values:
+            try:
+                sizes.append(composed_floor('pow', [first.floor], exponent))
+            except (ArithmeticError, ValueError):
+                continue  # an exponent whose floor is undefined adds nothing
+        unit = _arithmetic(operator.pow, first.unit, values[0])
+        own = max(sizes, key=_magnitude, default=0.0)
+        if first.terms is None:
+            return _Scale(unit, 0.0, None)
+        return _Scale(unit, own, {node: own})
+
+    def floor(self, left, right):
+        """The floor of a comparison: the largest floor of the quantities among its operands, from the
+        bindings alone, found once."""
         key = left, right
-        cached = self.floors.get(key)
-        if cached is not None:
-            return cached
-        dynamic = False
-        reads = []
+        found = self.floors.get(key)
+        if found is None:
+            operands = self.operands(key)
+            contributors = [item for item in operands if item.terms is not None] or operands
+            found = self.floors[key] = max(item.floor for item in contributors)
+        return found
 
-        def point(node):
-            nonlocal dynamic
-            from .evaluation import value
-
-            if isinstance(node, SelectedScale):
-                if read is None:
-                    raise UnresolvedScale
-                dynamic = True
-                found = node.choose(lambda name: read(expr.ref(name)))
-            elif not expr.names(node):
-                return value(node, {}, self.units)
-            else:
-                if read is None:
-                    raise UnresolvedScale(node)
-                dynamic = True
-                found = read(node)
-            reads.append((node, found))
-            return found
-
-        # A floor that reads the state is a function of the values that its walk reads, in their
-        # order: when each one is the same as at the last walk, the walk takes the same path to the
-        # same floor. The memo lives in `floors`, so whatever clears the floors clears it too.
-        memo = self.floors.get(('reads', left, right)) if read is not None else None
-        if memo is not None:
-            last, result = memo
-            if all(_same(point(node), found) for node, found in last):
-                return result
-            dynamic, reads = False, []
-        operands = self.operands(key, point)
-        contributors = [item for item in operands if item.terms is not None] or operands
-        result = max(item.floor for item in contributors)
-        if not dynamic:
-            self.floors[key] = result
-        elif read is not None:
-            self.floors['reads', left, right] = tuple(reads), result
-        return result
-
-    def frozen_floor(self, name, read):
+    def frozen_floor(self, name):
         """The formula's floor when retired, in a form that the record can serialize."""
-        size = self.floor(expr.ref(name), expr.const(0), read)
-        return recorded_number(size)
+        return recorded_number(self.floor(expr.ref(name), expr.const(0)))
 
-    def band_floor(self, left, right, read=None):
-        return float(band_width(self.factor, self.floor(left, right, read), 0, 0))
+    def band_floor(self, left, right):
+        return float(band_width(self.factor, self.floor(left, right), 0, 0))
 
-    def band(self, left, right, a, b, read=None):
-        return float(band_width(self.factor, self.floor(left, right, read), a, b))
+    def band(self, left, right, a, b):
+        return float(band_width(self.factor, self.floor(left, right), a, b))
 
-    def band_interval(self, left, right, x, y, read=None):
+    def band_interval(self, left, right, x, y):
         """The narrowest and the widest band of a comparison whose operands lie in the closed intervals
         x and y, rounded outward: the band grows with the operands' magnitudes."""
-        floor = self.floor(left, right, read)
+        floor = self.floor(left, right)
 
         def closest(interval):
             return max(interval[0], -interval[1], 0)
@@ -500,23 +591,9 @@ class Comparisons:
             return node_parts(n)
 
         literals = Literals(
-            parts, self.units.exact_scale if self.units is not None else None, self.factor, self.literal_floor
+            parts, self.units.exact_scale if self.units is not None else None, self.factor, self.floor
         )
-        try:
-            return literals.value(node, known)
-        except UnresolvedScale:
-            return None
-
-    def literal_floor(self, left, right):
-        """Resolve a floor using only values fixed by the authored expressions."""
-
-        def read(node):
-            value = self.literal_value(node)
-            if value is None:
-                raise UnresolvedScale(node)
-            return value
-
-        return self.floor(left, right, read)
+        return literals.value(node, known)
 
     def rounded_literal(self, node):
         """The once-rounded value when all selected operands are authored literals."""
@@ -551,30 +628,33 @@ class Comparisons:
             b = self.literal_value(right) if isinstance(a, Fraction) else None
             result = None
             if isinstance(b, Fraction):
-                try:
-                    floor = self.literal_floor(left, right) if bound else 0
-                    result = numeric_gap_band(self.factor, floor, a, b)
-                except UnresolvedScale:
-                    pass  # this floor needs the live evaluation
+                result = numeric_gap_band(self.factor, self.floor(left, right) if bound else 0, a, b)
             cache[key] = result
         return cache[key]
 
-    def gap_band(self, left, right, a, b, read=None, gap=None):
+    def gap_band(self, left, right, a, b, gap=None):
         """The signed gap and band in the operands' units, even beyond float range."""
         if gap is None:
             exact = self.literal_gap(left, right)
             if exact is not None:
                 return exact
-        return numeric_gap_band(self.factor, self.floor(left, right, read), a, b, gap)
+        return numeric_gap_band(self.factor, self.floor(left, right), a, b, gap)
 
-    def ordered(self, op, left, right, a, b, read=None):
+    def ordered(self, op, left, right, a, b):
         if (
             isinstance(a, (str, bool))
             or isinstance(b, (str, bool))
             or not (math.isfinite(a) and math.isfinite(b))
         ):
             return ORDER[op](a, b)
-        return against(op, *self.gap_band(left, right, a, b, read))
+        return against(op, *self.gap_band(left, right, a, b))
+
+
+def _union(found):
+    """The values of a selection: each value of each of its sides, or None where the run gives one."""
+    if any(values is None for values in found):
+        return None
+    return _kept(value for values in found for value in values)
 
 
 def _scale_operands(node):

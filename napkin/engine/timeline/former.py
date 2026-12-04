@@ -666,11 +666,8 @@ class Former(Sharing):
         within = authored = None
         if np.any((raw < 0) & ~self.exempt):
             if self.accepted:
-                read = self._reader()
                 of = [nodes.ref(c.request) for c in self.connections]
-                within = within_band(
-                    self.plan.units.comparisons, of, lambda node: self._known_value(node, read)
-                )
+                within = within_band(self.plan.units.comparisons, of)
                 if self.region is not None and self.region.signs:
                     # A held branch can continue below zero past its switch: the request that the
                     # program writes decides there.
@@ -796,7 +793,7 @@ class Former(Sharing):
             values.append((yield self._value(part, label)))
         x, low, high = values
         if not isinstance(low, Affine | list) and not isinstance(high, Affine | list):
-            if self.plan.units.comparisons.ordered('gt', node.args[1], node.args[2], low, high, self.value):
+            if self.plan.units.comparisons.ordered('gt', node.args[1], node.args[2], low, high):
                 raise ExpressionError(f'{ops.REVERSED}: [{low!r}, {high!r}]')
             if low > high:
                 low = high = high + (low - high) / 2
@@ -911,7 +908,7 @@ def _compare(op, a, b, left, right, label, former):
             raise former._unchecked('a comparison of a relation')
         return (
             []
-            if former.plan.units.comparisons.ordered(op, left, right, a, b, former.value)
+            if former.plan.units.comparisons.ordered(op, left, right, a, b)
             else [(Affine({}, 1.0), '<=', label)]
         )
     if op in ('lt', 'gt', 'ne'):

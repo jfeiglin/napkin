@@ -65,7 +65,7 @@ from itertools import islice
 import numpy as np
 
 from ...core import expr as nodes
-from ...core.comparisons import Binding, SelectedScale
+from ...core.comparisons import Binding
 from ...core.errors import ExpressionError
 from ...program.record import Unavailable
 from ...program.refs import REDUCTIONS
@@ -462,36 +462,19 @@ class Collection:
             parts.append(member if condition is None else nodes.if_else(condition, member, fallback))
         return _aggregate(op, parts, self.spelled)
 
-    def binding(self, plan, unit, units, latest=None):
+    def binding(self, plan, unit, units, visible=None):
         """The comparison scale of its value (`core.comparisons.Binding`, `Plan.comparison_quantity`):
-        the node of what it selects or reduces, or None where its unit gives the scale. `latest` gives
-        the newest occurrence at the time of a reader."""
-        if self.source is not None and self.op == 'at':
-            if self.key is None and self.keep is None and self.by is None:
-                members = plan.occurrences[self.source[1:]]
-                point = latest(members) if latest is not None else members[-1] if members else None
-                if point is not None:
-                    selected_node = nodes.ref(plan.project(point, self.steps))
-                    return Binding(unit, selected_node, selected_node)
-
-            def choose(read):
-                members = plan.members_at(self.source, read)
-                point = self.member_at(members, plan, read, None, units)
-                return nodes.ref(plan.project(point, self.steps))
-
-            names = tuple(plan.project(m, self.steps) for m in plan.members_ever(self.source))
-            controls = self.reads(plan) - set(names)
-            if self.key is not None:
-                controls.update(nodes.names(self.key))
-            return Binding(unit, SelectedScale(choose, controls, names))
-        if self.source is not None and self.op in ('sum', 'min', 'max'):
-
-            def choose(read):
-                members = self.selected(plan.members_at(self.source, read), read, units)
-                return aggregate_node(self.op, (plan.project(m, self.steps) for m in members), self.spelled)
-
-            names = tuple(plan.project(m, self.steps) for m in plan.members_ever(self.source))
-            return Binding(unit, SelectedScale(choose, self.reads(plan) - set(names), names))
+        of a read that selects among members, those members, whose largest floor it has; of a read of
+        members that no test or key selects among, the node of what it reduces or selects; None where
+        its unit gives the scale. The members of a dynamic collection are those that it had so far:
+        `visible(source, members)` gives those that had started at the time of a reader."""
+        if self.source is not None and self.op in ('at', 'sum', 'min', 'max'):
+            members = plan.members_ever(self.source)
+            if visible is not None:
+                members = visible(self.source, members)
+            names = tuple(nodes.ref(plan.project(m, self.steps)) for m in members)
+            newest = self.op == 'at' and self.key is None and self.keep is None and self.by is None
+            return Binding(unit, names, names[-1] if newest and names else None)
         if self.source is not None:
             return None
         if self.op in ('sum', 'min', 'max'):
@@ -500,29 +483,14 @@ class Collection:
             if all(test is None for test in self.tests):
                 selected_node = node_of(self, range(len(self.tests)))
                 return Binding(unit, selected_node, selected_node)
-
-            def choose(read):
-                return node_of(self, self.kept(read, units))
-
-            tests = {n for test in self.tests if test is not None for n in nodes.names(test)}
-            return Binding(unit, SelectedScale(choose, tests, self.names))
+            return Binding(unit, tuple(map(nodes.ref, self.names)))
         if self.op != 'at':
             return None
         fixed = plan.chosen(self.name)
         if fixed:
             selected_node = nodes.ref(fixed)
             return Binding(unit, selected_node, selected_node)
-
-        def choose(read):
-            k = selected(self, read, units, None)
-            if k is None:
-                raise ExpressionError(f'{self.spelled}: no member at this key')
-            return nodes.ref(self.names[k])
-
-        keys = set(nodes.names(self.key))
-        keys.update(k for k in self.keys if isinstance(k, str))
-        keys.update(n for test in self.tests if test is not None for n in nodes.names(test))
-        return Binding(unit, SelectedScale(choose, keys, self.names))
+        return Binding(unit, tuple(map(nodes.ref, self.names)))
 
 
 def member_at(members, source, key, read, units, t, spelled, plan, keep=None, by=None, entering=None):

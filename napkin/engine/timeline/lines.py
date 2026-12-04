@@ -218,7 +218,7 @@ class Lines(Way):
     def _asked(self, t):
         """What the connections and the endpoints ask at time t, a moment, which the lines accept."""
         columns, count = self.columns, len(self.stores)
-        within = within_band(self.plan.units.comparisons, self.request_nodes, columns.reader(t))
+        within = within_band(self.plan.units.comparisons, self.request_nodes)
         raw = np.array(columns.at(self.requests, t), dtype=float)
         request = asked_of(self.net, raw, t, accepted=True, within=within)
         capacity = np.full(len(self.rate), math.inf)
