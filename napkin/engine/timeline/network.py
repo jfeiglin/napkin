@@ -55,13 +55,12 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from functools import cached_property
 
 import numpy as np
 
 from .. import departure, sharing
 from ..failures import SimulationError
-from ..numerics import CLAIM_FLOOR, HIGHS_FEASIBILITY
+from ..numerics import CLAIM_FLOOR
 from . import plan as plans
 from .pools import Csr
 
@@ -623,19 +622,12 @@ class Instant:
         # A connection's capacity within those of the endpoints that it alone serves, and the
         # largest request of those endpoints.
         self.capacity, self.extra = sharing.lone_ends(net, asked)
-        self.rate_errors = {}  # numerical differences on legs refined by the general solver
-        self.uncertain = {}  # unresolved stock departures at this instant
         self.selected = 0  # the parts that the general path of sharing solved, not a closed form
         self.notes = []  # (a flow, the words) of each answer that one class at each point chose (`sharing.general`)
         self.carries = carrying(
             net, asked.request, asked.capacity, asked.end_capacity
         )  # the connections that can carry flow at the instant
         self._full = None  # the value of each flow, for the nets of a part's stores (`_nets`)
-
-    @cached_property
-    def layer(self):
-        """The priority layer of each flow among the connections that can carry flow."""
-        return self.net.layers(self.carries)
 
     # ---- the coupled parts ----------------------------------------------------------------------
 
@@ -769,7 +761,7 @@ class Instant:
         """The values of the flows of one coupled part as they hold just after the instant (the rule
         of every moment: the rates over the interval after a moment are those of the state just after
         it), and the flags of its stores then. One solve with each store held on its bounds decides (a
-        sign test): a store held on one bound whose net rate moves it off (`face_rate`: by more than
+        sign test): a store held on one bound whose net rate moves it off (`departure.rate`: by more than
         the roundoff of its flows) is free just after, and its flag is cleared; every other store stays
         held. The values are the same with the store free: under rule E, the face of a store that its
         net rate leaves limits nothing, and its pull or push raises nothing (an empty store whose
@@ -805,27 +797,11 @@ class Instant:
             incoming = net.carried(full, self.asked, net.ends[IN].of(s))
             outgoing = net.carried(full, self.asked, net.ends[OUT].of(s))
             inflow, outflow = float(incoming.sum()), float(outgoing.sum())
-            found.append((s, self.face_rate(s, incoming, outgoing, inflow - outflow, inflow + outflow)))
+            found.append(
+                (s, departure.rate(inflow - outflow, inflow + outflow, lambda: (incoming, outgoing)))
+            )
         full[part] = 0.0
         return found
-
-    def face_rate(self, s, incoming, outgoing, net, traffic):
-        """Use the general solver's refinement error only where the stock has measured legs."""
-        self.uncertain.pop(s, None)
-        if (
-            self.rate_errors
-            and traffic
-            and abs(net) <= HIGHS_FEASIBILITY * traffic
-            and self.lower[s] != self.upper[s]
-        ):
-            legs = (*self.net.ends[IN].of(s), *self.net.ends[OUT].of(s))
-            error = sum(self.rate_errors.get(c, 0) for c in legs)
-            if error:
-                rate, unresolved = departure.refined(incoming, outgoing, error)
-                if unresolved:
-                    self.uncertain[s] = net, traffic, error
-                return rate
-        return departure.rate(net, traffic, lambda: (incoming, outgoing))
 
     # ---- one part ----------------------------------------------------------------------------------
 

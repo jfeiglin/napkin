@@ -327,9 +327,7 @@ class Lines(Way):
             if low or high:
                 # A store at its bound, held or released (`Instant.settle`): a rate within the
                 # roundoff of its flows holds it there, at a rate of zero (`books.py`).
-                slope = instant.face_rate(s, incoming, outgoing, slope, inflow + outflow)
-                if s in instant.uncertain:
-                    departure.record_tie(self.recorder, t, self.stores[s], *instant.uncertain[s])
+                slope = departure.rate(slope, inflow + outflow, lambda: (incoming, outgoing))
                 if (low and slope < 0) or (high and slope > 0):
                     raise SimulationError(
                         f'{self.stores[s]}: local sharing moves it past its bound at {t:g} h',

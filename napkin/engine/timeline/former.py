@@ -1,7 +1,7 @@
-"""The problem of the selection order at an instant, by the rules of the solve library
-(`napkin/engine/solve/`): `Sharing` forms it over the flows of a network (their unknowns, the rows of
-their legs, endpoints and stores, and their claims), and `Former` for a declared solver's set (the
-way of the set is in `declared.py`), with its results, its constraints and its objectives:
+"""The problem of the selection order of a declared solver's set at an instant, by the rules of the
+solve library (`napkin/engine/solve/`): `Sharing` forms it over the flows of the set's network (their
+unknowns, the rows of their legs, endpoints and stores, and their claims), and `Former` adds the
+results, the constraints and the objectives of the solver (the way of the set is in `declared.py`):
 
 - **unknowns**: each flow of the set, with its request as its target and one canonical unit of its
   dimension as its reference scale (so flows of two dimensions that trade off are each divided by one
@@ -134,30 +134,12 @@ class Sharing:
     """The program of the selection order over the flows of a network at an instant, without
     constraints and objectives (see the module): the unknown of each flow, the rows of its legs, of
     the endpoints and of the stores that rest on a bound, the claims in their tiers, and the
-    preferred classes. Local sharing forms it for a coupled part (`program`), and a declared solver's
-    `Former` for its set, with its results, its constraints and its objectives between the steps.
-    `named` holds the flows that a solver determines (local sharing: none); `where` names the
-    program in a diagnostic."""
-
-    named = None
-    where = 'local sharing'
+    preferred classes. `Former` forms it for a declared solver's set, with its results, its
+    constraints and its objectives between the steps; its `named` holds the flows that the solver
+    determines, and its `where` names the program in a diagnostic."""
 
     def __init__(self, net):
         self.net = net
-
-    def program(self, flows, requests, capacity, carries, ends, stores, lower, upper):
-        """The program of local sharing on the flows `flows` of a coupled part (numbers of the
-        network), whose unknowns are its first columns in that order: the request and the capacity of
-        each connection (`capacity` may hold the part's connections only), the connections that can
-        carry flow, the endpoints `ends` whose connections are all in the part, {(side, store):
-        (request, capacity)}, and the stores `stores` that couple their connections, on the bounds
-        that `lower` and `upper` flag."""
-        self._begin()
-        self._instant(requests, capacity, carries)
-        claims, order = self._flows(flows)
-        preferred = self._endpoints(ends, claims, order)
-        self._stores(stores, lower, upper)
-        return self._finish(lower, upper, claims, order, preferred)
 
     def _begin(self):
         """Start a program: no unknown, no row and no positive part yet."""
@@ -224,8 +206,7 @@ class Sharing:
 
     def _claim(self, f, connections):
         """A flow's claim as the order reads it (`network.Claim`)."""
-        named = self.named is not None and self.net.flows[f] in self.named
-        return Claim(tuple(connections), None, int(self.layer[f]), named)
+        return Claim(tuple(connections), None, int(self.layer[f]), self.net.flows[f] in self.named)
 
     def _endpoints(self, ends, claims, order):
         """The capacity row of each endpoint of `ends`, {(side, store): (request, capacity or None)},
@@ -246,9 +227,7 @@ class Sharing:
                 # An endpoint's claim is in the first layer; it is the solver's when the solver
                 # determines every connection of the endpoint that can carry flow.
                 claims.append((total.terms, wanted))
-                mine = self.named is not None and all(
-                    net.flows[int(net.of[c])] in self.named for c in here if carries[c]
-                )
+                mine = all(net.flows[int(net.of[c])] in self.named for c in here if carries[c])
                 order.append(Claim(tuple(here), (side, s), 1, mine))
                 # The preferred routes of the aggregate request carry it first, class after class
                 # (spec: "A preferred route has first access to useful requested work, up to the
@@ -402,11 +381,6 @@ class Sharing:
                 kind='solver_language',
             )
         self.rows.append((key, affine.terms, -affine.constant if op == '==' else -math.inf, -affine.constant))
-
-    def _no_request(self, side, s, route):
-        """A request at an endpoint that a route meets: the selection order has no answer, and local
-        sharing stops by name (`network.no_request`)."""
-        raise SimulationError(no_request(self.net, side, s, route, self.where), kind='sharing_undefined')
 
 
 class Former(Sharing):
