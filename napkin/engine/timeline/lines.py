@@ -289,6 +289,7 @@ class Lines(Way):
                 if before == [(bool(instant.lower[s]), bool(instant.upper[s])) for s in stores]:
                     break
             found = instant.settle(part)
+            self._noted(t)
             done.update(part)
             for g, value in zip(part, found.tolist()):
                 if value != self.value[g]:
@@ -306,6 +307,12 @@ class Lines(Way):
             for s in stores:
                 self.stale.discard(s)
         return touched
+
+    def _noted(self, t):
+        """Trace each answer of local sharing that one class at each point chose (`Instant.notes`)."""
+        for f, words in self.instant.notes:
+            self.recorder.entry(t, 'settle', self.flows[f], sharing=words)
+        self.instant.notes.clear()
 
     def _lines(self, t, stores, forced=()):
         """Start again the line of each store whose rate changed (or that is `forced`), from its
@@ -350,6 +357,7 @@ class Lines(Way):
         self.instant = Instant(self.net, self.asked, np.zeros(count, dtype=bool), np.zeros(count, dtype=bool))
         self._flags(range(count), t)
         self.value = self.instant.values(after=True)
+        self._noted(t)
         self.selected = bool(self.instant.selected)
         self.rate = self.net.carried(self.value, self.asked)
         for k, name in enumerate(self.recorded):
@@ -376,7 +384,8 @@ class Lines(Way):
         """The groups downstream of the stores `changed`, whose flags are set again at t, upstream
         first (see the module, and `sharing.Downstream`); gives the stores whose flows changed. The
         stores that the groups reach are flagged at t as a part's stores are. None, with no rate
-        changed, where a store rests on its upper bound with inflows: the whole parts are solved then."""
+        changed, where a store rests on its upper bound with inflows, or where the stores at their lower
+        bound pass supply around a ring: the whole parts are solved then."""
         instant, net = self.instant, self.net
         lower, upper = instant.lower, instant.upper
         self._flags(changed, t)
@@ -394,8 +403,11 @@ class Lines(Way):
         if (upper & (net.counts[IN] > 0)).any():
             return None
         part = sharing.Downstream(instant, sorted(region), self.value)
+        found = sharing.share(part)
+        if found is None:
+            return None  # a ring of stores at their lower bound: the whole parts answer it
         touched = set()
-        for f, rate in zip(part.flows, sharing.share(part).tolist()):
+        for f, rate in zip(part.flows, found.tolist()):
             if rate != self.value[f]:
                 self.amounts.change(f, t, self.rate[f])
                 self.value[f] = self.rate[f] = rate

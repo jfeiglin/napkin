@@ -111,6 +111,7 @@ from ...program import parts as p
 from ...program.refs import Distribution, Formula, Lookup, spelled
 from ..continuous.walk import walked
 from ..failures import Outside, SimulationError, kind_of
+from ..numerics import on_bound
 from .collections import kept, member_at
 from .plan import BACKWARD, FORMULA, FORWARD
 from .reads import lazily
@@ -1028,8 +1029,9 @@ def split_ties(run, store, side):
     of the boundary claim by no more than the tolerance of what it reads, while the class after it
     claims more than that. What the endpoint has is its capacity, or less: what flows into the store
     while it is at its lower bound, for its outflow, and what flows out of it while it is at its upper
-    bound, for its inflow (within the store's tolerance). A connection claims its request in its
-    direction within its capacity. An endpoint that nothing limits shares no split."""
+    bound, for its inflow (by the one test of a stock on its bound, `numerics.on_bound`). A connection
+    claims its request in its direction within its capacity. An endpoint that nothing limits shares no
+    split."""
     plan = run.plan
     end = plan.ends[(store, side)]
     classes = run.classes_of(store, side, plan.rankings[(store, side)], {c: c for c in end.flows})
@@ -1039,9 +1041,10 @@ def split_ties(run, store, side):
     if end.capacity is not None:
         limits.append((float(run.value(end.capacity)), end.capacity, f'the capacity of {store}.{side}'))
     lower, upper = run.bounds[store]
-    bound = lower if side == 'outflow' else upper
+    bound, direction = (lower, -1) if side == 'outflow' else (upper, 1)
     level = float(run.value(store))
-    if math.isfinite(bound) and abs(level - bound) <= run.amount_tolerance(store, level, bound):
+    floor = max(run.own_scale(store), abs(bound)) if math.isfinite(bound) else 0.0
+    if on_bound(level, bound, direction, run.plan.units.comparisons.factor, floor):
         other = 'inflow' if side == 'outflow' else 'outflow'
         total = sum(float(run.value(f'{c}.actual_rate')) for c in plan.incident(store, other))
         limits.append(

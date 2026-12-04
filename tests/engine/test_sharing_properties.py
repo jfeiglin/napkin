@@ -1,18 +1,14 @@
 """Properties of local sharing under rule E (decision D1) on random networks of at most 4 stocks and 6
 flows, with random allocations, requests, capacities and bounds: the fixed points that the exact
 reference finds hold its definition (`tests/reference/sharing.py`), and the engine gives the rates
-of the one fixed point where there is one.
-
-The engine holds rule T until package E2 changes it to rule E, so the comparison with the engine is
-an expected failure until then. `engine_values` is the one place that reads the engine: E2 switches
-the comparison on by removing `UNTIL_RULE_E`.
+of the one fixed point where there is one (`engine_values` is the one place that reads the engine).
 """
 
 import math
 
 import numpy as np
 import pytest
-from hypothesis import HealthCheck, Phase, given, settings
+from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from napkin.engine.failures import SimulationError
@@ -36,7 +32,6 @@ from tests.reference.sharing import leg as one_leg
 from tests.reference.sharing import legs as flow_with_legs
 from tests.reference.sharing import route as route_flow
 
-UNTIL_RULE_E = pytest.mark.xfail(strict=False, reason='the engine holds rule T until package E2 (audit 7.6)')
 BUDGET = 50_000  # regimes of the search for one part: far more than these networks need
 STOCKS = ('s0', 's1', 's2', 's3')
 REQUESTS = st.sampled_from([0, 0, 1, 2, 3, '1/2'])
@@ -209,18 +204,13 @@ def matches_the_engine(made):
         found = engine_values(made)
     except SimulationError as error:
         if error.kind == 'sharing_undefined':
-            return  # the spec gives no answer: a ring of stocks on a bound, a route at a requesting endpoint
+            return  # the spec gives no answer: a route at an endpoint that makes a request
         raise
     expected = {name: float(value) for name, value in solution.unique.items()}
     assert found == pytest.approx(expected, rel=1e-9, abs=1e-9)
 
 
-# The first failure is the answer: no shrinking, which an expected failure would only slow down.
-FIRST = (Phase.explicit, Phase.reuse, Phase.generate)
-
-
-@UNTIL_RULE_E
-@settings(EVERYDAY, phases=FIRST)
+@EVERYDAY
 @given(networks())
 def test_the_engine_gives_the_one_fixed_point(made):
     """Where a problem has exactly one fixed point, the engine's local sharing gives its values."""
@@ -228,8 +218,7 @@ def test_the_engine_gives_the_one_fixed_point(made):
 
 
 @pytest.mark.deep
-@UNTIL_RULE_E
-@settings(DEEP, phases=FIRST)
+@DEEP
 @given(networks())
 def test_the_engine_gives_the_one_fixed_point_deep(made):
     matches_the_engine(made)

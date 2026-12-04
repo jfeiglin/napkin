@@ -12,13 +12,14 @@ The rules, each from the spec:
   fall: a stage that changes nothing that the network reads changes no rate.
 - **A junction passes what it takes in.** At `[0, 0]` "total inflow equals total outflow", whatever
   meets it: a route, a flow with legs into a full store, a directed flow.
-- **No answer is a failure where the flows settle.** A ring of stores that pass supply or room around
-  has no answer of local sharing; whether there is one depends on the levels of the stores and on the
-  connections that can carry flow, which a setup and a stage can change. So the run stops by name
-  where the flows settle with the ring there: after the setup, or at the moment it forms. So too where
-  no rates hold just after a moment: held at its bound, a store's sharing moves it off, and free, back
-  past it (docs/design/decisions.md, change 10: a run that cannot answer stops by name, never with a quietly different
-  answer).
+- **No answer is a failure where the flows settle.** Rule E gives the one fixed point of local
+  sharing; a ring of stores that pass supply or room around can have more than one (any common rate
+  that the ring holds), and whether it has depends on the levels of the stores and on the connections
+  that can carry flow, which a setup and a stage can change. So the run stops by name where the flows
+  settle with more than one answer there: after the setup, or at the moment it forms. So too where no
+  rates hold just after a moment: held at its bound, a store's sharing moves it off, and free, back
+  past it (docs/design/decisions.md, change 10: a run that cannot answer stops by name, never with a
+  quietly different answer).
 - **Every endpoint exists for the whole run.** "A stored quantity gains an `outflow` scope when it
   supplies a flow and an `inflow` scope when it receives one", with a request that "defaults to zero"
   and proportional sharing: a stage may give one that the model never configured an allocation or a
@@ -91,10 +92,10 @@ STORES = {  # start, lower, upper
 }
 LOOK = 'ops.look.step[0]'  # the reading stage, where the runs with an edit stop
 # Where local sharing has no answer, the oracle has none (`NotCovered`) and the engine stops, naming
-# the stores or the endpoint: a ring, a request where a route meets, and a store that no rates hold
-# just after a moment (held, they move it off its bound; free, back past it).
+# the stores or the endpoint: more than one fixed point of rule E, a request where a route meets, and a
+# store that no rates hold just after a moment (held, they move it off its bound; free, back past it).
 NO_ANSWER = (
-    'ring of stores',
+    'local sharing: rule E has',
     'a request at an endpoint that the route',
     'switch back and forth at its bound',
 )
@@ -503,7 +504,7 @@ def test_a_junction_between_a_route_and_legs_into_a_full_store_passes_what_it_ta
 
 def ring(setup=()):
     """Two stores empty at 0 L of [0, 10] that feed each other at 1 L/h, the second also out at
-    1/4 L/h: a ring of stores at their lower bound, which local sharing has no answer for."""
+    1/4 L/h: a ring of stores at their lower bound, which passes on only what it holds."""
     b = Builder(UNITS)
     b.entity(
         's0',
@@ -518,24 +519,28 @@ def ring(setup=()):
     return b.finish()
 
 
-def test_a_setup_that_breaks_a_ring_runs_and_one_that_keeps_it_stops_after_it():
+def test_a_setup_that_breaks_a_ring_runs_and_a_ring_that_leaks_carries_nothing():
     """With s0 at 5 L from the setup there is no ring: s1, at its lower bound, passes on what s0
     sends, and its two outflows ask 5/4 L/h, which the pipe from s0, of no capacity, carries in full
-    (a request is soft): s0 loses 5/4 L/h and gains 1 L/h back, 5 - t/4 L. Without, the ring stops
-    the run at 0 h, where the flows first settle: after the setup, so that a stop at its first
-    statement comes first and the failure on resume (before, the engine stopped before the setup)."""
+    (a request is soft): s0 loses 5/4 L/h and gains 1 L/h back, 5 - t/4 L. Without, the two empty
+    stores pass on what flows in, and s1 shares what s0 sends between the pipe back (4/5) and the
+    outflow (1/5): rule E has one fixed point, where nothing flows, so both stores stay empty, also on
+    resume from a stop at the first statement of the setup. (Under rule T the ring stopped the run.)"""
     program = ring([assign(named('s0').water, q(5, 'L'))])
     engine, exact, failure, failed = both(program, Key('s0', ('water',)), [0, 1, 2, 4])
     assert failure is None and failed is None
     assert engine == pytest.approx([5, 4.75, 4.5, 4], rel=1e-12) and exact == [5, 4.75, 4.5, 4]
     program = ring()
-    record = run(program, Configuration(Request(HORIZON)))
-    assert record.failure.t == 0 and 'ring of stores' in record.failure.detail('message')
+    engine, exact, failure, failed = both(program, Key('s1', ('water',)), [0, 1, 2, 4])
+    assert failure is None and failed is None
+    assert engine == [0, 0, 0, 0] and exact == [0, 0, 0, 0]
     made = Run(Plan.of(program, Configuration(Request(HORIZON))), (Breakpoint('setup[0]'),))
     stopped = made.run()
     assert isinstance(stopped, Checkpoint)
     for record in (made.resume(), resume(program, loads(dumps(stopped)))):
-        assert record.failure.t == 0 and 'ring of stores' in record.failure.detail('message')
+        assert record.failure is None
+        (water,) = read(record, program, [Key('s0', ('water',))], [0.0, 4.0])
+        assert list(water.values) == [0, 0]
 
 
 def tank(change, occurrence=False):

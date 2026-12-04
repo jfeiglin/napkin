@@ -373,16 +373,16 @@ the sum of its incoming and outgoing rates. Equality keeps the bound.
 - Near that boundary, the engine compares the individual rates in exact arithmetic before they cancel
   (`departure.refined`).
 - When numerical uncertainty still covers the boundary, the stock keeps its bound and the trace gets
-  a `settle` entry with a near-tie (`departure.record_tie`). A rate that the general solver of local
-  sharing gives is uncertain by at least `SHARING_ROW` (10⁻⁹) of its size, the accuracy to
-  which the solver holds its rows and claims (`network.Instant`, `measure`).
-- Every method decides which stocks stay on their bounds by one rule (`departure.settle`): Lines
-  (`network.Instant.settle`), Sparse and Component (`Sparse._flags`), Declared
-  (`DeclaredWay._settled`) and MovingDeclared (`MovingDeclared._settle`).
-  A store whose rates with it held move it off its bound is released, and the rates are found again.
-  Where its rates with it free move it back past the bound that it left, no rates hold just after
-  the moment, and the run stops by name ([change 10](../design/decisions.md#change-10)). A store on
-  both of its bounds leaves only the one that its rate moves it off.
+  a `settle` entry with a near-tie (`departure.record_tie`).
+- Local sharing decides which stocks stay on their bounds by one solve with each stock held
+  (`network.Instant.settle`, rule E): a stock whose net rate moves it off its bound is free just
+  after the moment, and the rates stay the same. Sparse and Component (`Sparse._flags`), Declared
+  (`DeclaredWay._settled`) and MovingDeclared (`MovingDeclared._settle`) use one loop
+  (`departure.settle`): a store whose rates with it held move it off its bound is released, and the
+  rates are found again. Where its rates with it free move it back past the bound that it left, no
+  rates hold just after the moment, and the run stops by name
+  ([change 10](../design/decisions.md#change-10)). A store on both of its bounds leaves only the one
+  that its rate moves it off.
 
 A stock held on its bound reads its bound: its rate of change is zero while it is held
 ([change 37](../design/decisions.md#change-37)). In this package an inlet of 1 L/h and an outlet of

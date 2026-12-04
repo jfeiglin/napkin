@@ -120,10 +120,17 @@ PREDICTION_HALVINGS = 4096
 JUST_AFTER = 1e-6
 """The hours after now at which a condition is read "just after"."""
 
-# Local sharing (`timeline.network`).
+# Local sharing (`sharing`, `timeline.network`).
 
-SHARING_ROW = 1e-9
-"""A rate of local sharing is known to this part of its size at best (`network.Instant._general`)."""
+# The sweeps of a group of rule E settle in a few rounds where the group has no ring, and
+# geometrically where a pull goes round a ring of stocks: a ring that keeps 5/6 of a step at each
+# sweep settles to 1e-14 in about 180 sweeps.
+SHARING_SETTLED = 1e-14
+"""A group of rule E has settled when no value moves by more than this part of its largest value."""
+SHARING_SWEEPS = 2000
+"""The most sweeps of the iteration of one group of rule E (`sharing.general`)."""
+SHARING_AGREE = 1e-9
+"""Two answers of a group of rule E that differ by less than this part of its largest value are one."""
 # No float holds the served fraction of a smaller request (one over it overflows), and only underflow
 # makes one, such as the request of a rate that decays toward zero over a long run (9 e^-t L/h at
 # 708 h). Nor does it size a part.

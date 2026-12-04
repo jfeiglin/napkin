@@ -2,8 +2,7 @@
 the level of a stock (D2), a stock on its bound between moving rates (3.3, D15) and a stock that
 leaves its bound at a tangent (4.3).
 
-Each model runs with the method that the plan chooses. A test that fails today is a strict xfail that
-names the section of the audit and the package of the repair that changes its answer.
+Each model runs with the method that the plan chooses.
 """
 
 import math
@@ -16,11 +15,6 @@ from tests.audit.repro import CLOSE, message, ran, values
 EXACT = {'rel': 1e-12, 'abs': 1e-12}
 
 
-def xfail(reason):
-    return pytest.mark.xfail(strict=True, reason=reason)
-
-
-@xfail('audit 4.1; package E2')
 def test_a_queue_and_a_rival_share_the_inflow_capacity_of_their_sink():
     """slide.scn (D1, rule E). The queue is empty, so from_queue gets what fill brings in, 1 L/h. The
     inflow capacity of the sink, 2 L/h, gives the rest to the rival: 1 L/h, below its request of
@@ -33,9 +27,7 @@ def test_a_queue_and_a_rival_share_the_inflow_capacity_of_their_sink():
     assert values(program, record, 'sink.stock', [1, 2]) == pytest.approx([2, 4], **EXACT)
 
 
-@pytest.mark.parametrize(
-    'name', ['order_one_tank', pytest.param('order_two_tanks', marks=xfail('audit 4.4; package E2'))]
-)
+@pytest.mark.parametrize('name', ['order_one_tank', 'order_two_tanks'])
 def test_two_flows_share_an_outflow_capacity_by_the_room_of_a_full_tank(name):
     """D1, rule E. tanks.y is full: its room is what g takes out, 1 L/h, and y splits it in proportion
     to the requests of k (5 L/h) and f2 (1 L/h), so f2 gets 1/6 L/h. The outflow capacity of src.s,
@@ -55,7 +47,6 @@ def test_a_stock_held_on_its_bound_reads_its_bound():
     assert values(program, record, 'pool.stock', [1, 10, 100]) == [0, 0, 0]
 
 
-@xfail('audit 4.4; package E2')
 def test_claims_that_share_no_endpoint_are_served_by_their_own_endpoints():
     """tier.scn (D1, rule E). The empty pool splits what supply brings in, 1 L/h, in proportion to the
     requests of rival and of the leg burn of make: 1/2 L/h each. make moves its legs at one served
