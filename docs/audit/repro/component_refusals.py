@@ -7,8 +7,8 @@ Usage, from the root of the repository:
 The networks are those of `tests/engine/test_clock_moments.py`, which skipped a seed when the engine
 stopped with "rests on a bound between a flow in and a flow out" (it now expects the kind
 `method_cannot_hold` there). For each seed from FIRST to LAST - 1 that the engine stops with that
-kind, the script runs the reference interpreter of the test, and the engine again with `plan.LIMIT`
-set to 0 in memory, which sends the set to Sparse.
+kind, the script runs the reference interpreter of the test, and the engine again on Sparse
+(`Configuration.method`; at commit `3cefe5f`, the script set `plan.LIMIT` to 0 in memory).
 
 The default is the one seed 38 (about 10 s). `0 200 600` runs the 200 seeds of the test, where the
 audit found the seeds 38, 105, 109, 129, 153 and 189. SECONDS limits the time (default 50).
@@ -17,8 +17,8 @@ audit found the seeds 38, 105, 109, 129, 153 and 189. SECONDS limits the time (d
 import importlib.util
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
@@ -29,8 +29,7 @@ spec.loader.exec_module(tcm)
 
 
 def on_sparse(program, configuration, keys, oracle):
-    with patch('napkin.engine.timeline.plan.LIMIT', 0):
-        other = tcm.run(program, configuration)
+    other = tcm.run(program, replace(configuration, method='sparse'))
     if other.failure is not None:
         return 'Sparse stops: ' + other.failure.detail('message')[:110]
     if oracle is None:

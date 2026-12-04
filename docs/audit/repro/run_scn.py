@@ -2,10 +2,11 @@
 
 Usage, from the root of the repository:
 
-    python docs/audit/repro/run_scn.py MODEL.scn [--limit N] [--value PATHS] [--at HOURS]
+    python docs/audit/repro/run_scn.py MODEL.scn [--method NAME] [--value PATHS] [--at HOURS]
 
---limit N   sets `napkin.engine.timeline.plan.LIMIT` to N in memory. `--limit 0` sends each set that
-            the plan gives to Component to Sparse. The tests of the engine choose a method in this way.
+--method    the method of each connected set that it applies to (`Configuration.method`, one of
+            `napkin.program.config.METHODS`): `--method sparse` runs each set of stocks whose rates
+            move on Sparse. The tests of the engine choose a method in this way.
 --value     the paths to print, with commas: tank.level,tank.grow.actual_rate
 --at        the times in hours, with commas (default: 0 and the horizon)
 
@@ -14,13 +15,14 @@ The command `napkin run docs/audit/repro/MODEL.scn` runs the same text with the 
 
 import argparse
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import napkin
 from napkin.engine.timeline import Plan, Run
-from napkin.engine.timeline import plan as plan_module
 from napkin.engine.timeline import ways as ways_module
 from napkin.model.compile import compile_text
+from napkin.program.config import METHODS
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 
@@ -28,15 +30,15 @@ UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument('model')
-    parser.add_argument('--limit', type=int)
+    parser.add_argument('--method', choices=METHODS)
     parser.add_argument('--value')
     parser.add_argument('--at')
     arguments = parser.parse_args()
-    if arguments.limit is not None:
-        plan_module.LIMIT = arguments.limit
 
     compiled = compile_text(Path(arguments.model).read_text(encoding='utf-8'), UNITS)
     program, configuration = compiled.program, compiled.configuration
+    if arguments.method is not None:
+        configuration = replace(configuration, method=arguments.method)
 
     built = []
     build = ways_module.Ways.build

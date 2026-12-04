@@ -13,20 +13,22 @@ off, so that each command calculates its run.
 ```text
 export NAPKIN_STORE=off
 python docs/audit/repro/run_scn.py docs/audit/repro/pulse.scn --value tank.seen --at 19
-python docs/audit/repro/run_scn.py docs/audit/repro/pulse.scn --value tank.seen --at 19 --limit 0
+python docs/audit/repro/run_scn.py docs/audit/repro/pulse.scn --value tank.seen --at 19 --method sparse
 napkin run docs/audit/repro/pulse.scn --value tank.seen --at 19h
 ```
 
 - `run_scn.py` compiles one model text and runs it. It prints the sets of the plan, the methods that
   the run built, the failure and the values that you name.
-- `--limit 0` sets `napkin.engine.timeline.plan.LIMIT` to 0 in memory. Each set that the plan gives
-  to Component then goes to Sparse. The tests of the engine choose a method in the same way.
+- `--method sparse` runs each connected set of stocks whose rates move on Sparse
+  (`Configuration.method`). At commit `3cefe5f`, the script had the option `--limit 0` in its place,
+  which set the limit of the size of a Component in memory. The tests of the engine choose a method
+  with `Configuration.method`.
 - `napkin run` takes the same file, because `units.json` is in this folder. It uses the method of
   the plan.
 
 ## The models
 
-"Plan" is the method that the plan chooses. "Sparse" is the same model with `--limit 0`.
+"Plan" is the method that the plan chooses. "Sparse" is the same model on Sparse (`--limit 0` at `3cefe5f`).
 
 | Model | Section | Plan | Result with the method of the plan | Result on Sparse |
 | --- | --- | --- | --- | --- |
