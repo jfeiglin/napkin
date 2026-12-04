@@ -118,6 +118,9 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
   of the checker in a model text comes at the line and column of its part
   ([docs/compiler.md](docs/compiler.md)) (audit 3.9) (F2).
+- The program checker resolves each path that a program reads once: `check.resolved(program)` gives
+  what each path names, its unit and whether it is fixed for the run. `Proofs` reads that table in
+  place of its own resolver ([docs/compiler.md](docs/compiler.md)) (audit 5.1) (F3).
 - `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
   `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
   heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).
