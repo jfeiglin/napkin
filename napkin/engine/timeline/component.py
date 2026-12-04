@@ -29,7 +29,6 @@ from ..continuous.kernels import Affine, Classifier, MatrixExponential, affine_s
 from ..continuous.system import Context
 from ..continuous.walk import walked
 from ..failures import SimulationError
-from .collections import node_of
 from .plan import COMPONENT
 from .sparse import Sparse
 
@@ -199,9 +198,10 @@ class ComponentWay(Sparse):
                     )
         computed = {}
         for name in connected.formulas:
-            if name in plan.reductions:
+            reduction = plan.collections.get(name)
+            if reduction is not None and not (reduction.dynamic or reduction.selects):
                 try:
-                    node = node_of(plan.reductions[name], run.kept_of(name))
+                    node = reduction.node(run.kept_of(name))
                 except ExpressionError as problem:
                     raise SimulationError(str(problem), kind='evaluation') from None
             else:
