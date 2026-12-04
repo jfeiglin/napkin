@@ -708,12 +708,12 @@ def test_a_look_ahead_changes_nothing_committed():
 
 
 def test_a_switch_at_an_accepted_step_end_is_consumed_by_the_following_step():
-    from napkin.engine.locate import crossing_time
+    from napkin.engine.locate import first_change
 
     # Dense interpolation can round above zero at both endpoints. The solver accepted
     # zero at the shared endpoint, so the incoming step owns the crossing exactly once.
     def gap(at):
         return 2 - at + 2**-51
 
-    assert crossing_time(gap, 1, 2, side=1, accepted=(1, 0)) == 2
-    assert crossing_time(gap, 2, 3, side=1, accepted=(0, -1)) is None
+    assert first_change(gap, 1, 2, held=None, side=1, accepted=(1, 0)) == 2
+    assert first_change(gap, 2, 3, held=None, side=1, accepted=(0, -1)) is None

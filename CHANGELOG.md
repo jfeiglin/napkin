@@ -113,6 +113,29 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   for its next crossing now use one band, the comparison band of the stock. A run that makes no
   progress stops with the kind `no_progress`, and its message names the event at the start of the
   segment. `docs/audit/repro/tangent.scn` is the small model (audit 4.3) (N2).
+- Every search of the engine for the time at which a surface changes is in one module,
+  `napkin/engine/locate.py`: `first_change` gives the first change of a surface in a step from a
+  closed form (a known time, a line, the cubic of a Radau step), a certified walk over a bound on its
+  motion, or the reads of the step, by one band rule for every surface: bounds, switches, triggers, the
+  releases of held stocks and the exits of holds
+  ([numerics.md](docs/language/numerics.md#the-band-rule)). `tests/architecture/test_locate.py` guards
+  that no other module of the engine searches a root or halves an interval. No case of
+  `tools/verify.py` changes, bit for bit (audit 4.3, 5.1) (C1).
+- Fixed: Sparse did not read, inside a step, a switch that the step starts past beyond its band (a
+  moment that groups a switch holds the side after it from up to the crossing tolerance before its
+  time), nor a held comparison that starts out of its band. It now reads both by the band rule, with
+  the edge on the side of the start one band beyond it (C1).
+- Fixed: a stock of Sparse whose requests are constants reaches its bound at the closed form of its
+  line: `two_outflows` is empty at 2.5 h exactly, where Sparse disagreed with the other methods (C1).
+- Changed: the time at which the amount of an occurrence meets its allowance is placed to the
+  precision of every root, 4 units of the float epsilon times (1 h + the time), where its search
+  stopped at 1e-14 h (C1).
+- Fixed: a crossing whose comparison band is below the roundoff of its values no longer stops the run
+  with `contact_uncertified`. The contact takes the level of the stock next to the root, on the side
+  that the run reached, and a change next to the start of a step is at the first time past it. 24 of
+  288 variants of a comparison of `clock²/mark²` with a number stopped; they complete, and agree with
+  their closed form to 7e-11. The strongest run of the cyber prototype runs its 20 years, as before
+  this change, so its row of [known issues](docs/known-issues.md) goes (audit 4.3) (C1).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal

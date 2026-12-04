@@ -132,8 +132,8 @@ from ..continuous.dense import Motion
 from ..continuous.integrate import switch_time
 from ..continuous.walk import walked
 from ..failures import SimulationError
-from ..locate import bisected, crossing_time, inverse_level
-from ..numerics import DIFFERENCE_ROUNDOFF, JUST_AFTER, PREDICTION_HALVINGS
+from ..locate import ARRIVAL, CROSSING, EXIT, Edge, Line, first_change, inverse_level, next_to_root
+from ..numerics import JUST_AFTER
 from .moment import Tx, in_unit, near_ties
 from .plan import FORMULA, RATE
 from .reads import lazily
@@ -639,7 +639,7 @@ class Triggers:
                 # moment reads (`holds` just after); else the root of its line, however near.
                 root = self._exact_root(left, right, moving, now)
                 if root is None:
-                    root = now + start / (start - end) * (until - now)
+                    root = Line.through(now, start, until, end).root()
                 if self.within(left, right, now, start) or root <= now:
                     continue
                 if root > until:
@@ -766,7 +766,7 @@ class Triggers:
         first, last = gap(end), gap(through)
         if first != 0 and last != 0 and (first > 0) == (last > 0):
             return None
-        return crossing_time(gap, end, through, accepted=(first, last))
+        return first_change(gap, end, through, held=None, accepted=(first, last))
 
     def separate_contacts(self, t, through):
         """Witnesses inside the time window whose stock cannot join this moment."""
@@ -834,8 +834,18 @@ class Triggers:
             return lazily(node, lambda name: self.run.value(name, t, tx), self.plan.units, t)
 
         a, b = side(left), side(right)
+        comparisons = self.plan.units.comparisons
+        nearest = False
         if len(moving) == 1:
             (name,) = moving
+
+            def residual(level):
+                tx.writes[name] = level
+                return side(left) - side(right)
+
+            def reached():
+                return self.run.ways.instance_of(name).incoming_level(name, located)
+
             if _affine(left, moving, self.plan) and _affine(right, moving, self.plan):
                 slope = self._weights(left, moving, t).get(name, 0.0) - self._weights(right, moving, t).get(
                     name, 0.0
@@ -846,23 +856,26 @@ class Triggers:
             else:
                 # Invert on the branch containing the physical root, even if the canonical
                 # clock lies on its other side. Only the one underlying inventory varies.
-                at_root = self.run.ways.instance_of(name).incoming_level(name, located)
-
-                def residual(level):
-                    tx.writes[name] = level
-                    return side(left) - side(right)
-
-                value = inverse_level(at_root, self.run.bounds[name], residual)
+                value = inverse_level(reached(), self.run.bounds[name], residual)
             if levels is None:
                 actual = self.run.ways.instance_of(name).incoming_level(name, t)
                 return abs(value - actual) <= self.run.comparison_band(name, value, actual)
-            levels.add(name, value)
             tx.writes[name] = value
             a, b = side(left), side(right)
-        gap, band = self.plan.units.comparisons.gap_band(left, right, a, b)
+            if against('ne', *comparisons.gap_band(left, right, a, b)):
+                # No level of the store holds a band below the roundoff of the values that it compares:
+                # the level next to the root, on the side that the run reached, is the nearest
+                # (docs/language/numerics.md, "Where a change is placed").
+                found = next_to_root(value, residual, reached())
+                if found is not None:
+                    value, nearest = found, True
+                tx.writes[name] = value
+                a, b = side(left), side(right)
+            levels.add(name, value)
+        gap, band = comparisons.gap_band(left, right, a, b)
         if levels is None:
             return not against('ne', gap, band)
-        if against('ne', gap, band):
+        if against('ne', gap, band) and not nearest:
             raise SimulationError(
                 f'the crossing of {nodes.notation(left)} and {nodes.notation(right)} at {t:g} h '
                 f'cannot be certified: residual {gap:g} exceeds the comparison band {band:g}',
@@ -897,7 +910,7 @@ class Triggers:
                 return None
             exact = self._exact_root(left, right, moving, now)
             if exact is None:
-                exact = now + start / (start - end) * (until - now)
+                exact = Line.through(now, start, until, end).root()
             return switch_time(pair, reader, now, until, units, outgoing, accepted=(start, end), exact=exact)
         start = self.side(left, now) - self.side(right, now)
         op = {-1: 'ge', 0: 'eq', 1: 'le'}[outgoing]
@@ -921,7 +934,6 @@ class Triggers:
             start = self.side(left, horizon) - self.side(right, horizon)
             now = horizon
         spelled = f'{nodes.notation(left)} {_SPELLING[op]} {nodes.notation(right)}'
-        crossing = self.plan.numerics.crossing
         read = {now: start}
         widths = {}
 
@@ -939,93 +951,44 @@ class Triggers:
                 found = read[t] = float(self.side(left, t)) - float(self.side(right, t))
             return found
 
-        edges = _EDGES[op]
-        before = {edge: False if outgoing else _side(edge, start, width(now)) for edge in edges}
+        before = {edge: False if outgoing else _side(edge, start, width(now)) for edge in _EDGES[op]}
+        edges = tuple(_edge(edge, side, width) for edge, side in before.items())
         motion, breaks = self._forms(left, right, moving, now, until, spelled)
-        halvings, offset = [0], None
 
         def root(edge, s, e, speed=None):
+            # The root of the difference itself where the comparison is physical or holds an open
+            # side; the exit of the band where it holds an equality (`locate.first_change`).
             if physical:
-                return crossing_time(
-                    difference, s, e, within=lambda at, gap: self.within(left, right, at, gap)
+                return first_change(
+                    difference, s, e, held=None, within=lambda at, gap: self.within(left, right, at, gap)
                 )
             if outgoing == 0:
                 return switch_time(
                     (left, right), lambda t: lambda node: self.side(node, t), s, e, self.plan.units, 0
                 )
-            if outgoing:
-                return crossing_time(
-                    difference,
-                    s,
-                    e,
-                    side=outgoing,
-                    speed=speed,
-                    within=lambda at, gap: self.within(left, right, at, gap),
-                )
-            return bisected(
-                lambda t: _side(edge, difference(t), width(t)),
-                before[edge],
+            return first_change(
+                difference,
                 s,
                 e,
-                self.plan.numerics.crossing,
+                held=None,
+                side=outgoing,
+                speed=speed,
+                within=lambda at, gap: self.within(left, right, at, gap),
             )
 
-        def first(s, e):
-            """The first change in (s, e], a piece inside one form of each read, where the answer has
-            not changed before s."""
-            piece = motion(s, e)
-            # The difference at s is the form's sum and the parts that hold, which the read now gives:
-            # within twice the margin of what the run reads, and the roundoff of each.
-            at = piece.value + offset
-            band = width(s)
-            roundoff = DIFFERENCE_ROUNDOFF * (piece.size + abs(at) + abs(offset) + band)
-            reach = piece.change * (1 + DIFFERENCE_ROUNDOFF) + 2 * piece.margin + roundoff
-            reach += abs(width(e) - band)
-            near = [edge for edge in edges if abs(at - _EDGE[edge] * band) <= reach]
-            if not near:
-                return None  # every edge is farther than the difference can move here
-            if piece.spread == 0 or abs(piece.rate) > piece.spread or e - s <= crossing:
-                # Its rate keeps its sign (or the piece is within the crossing tolerance): its ends decide.
-                if physical and abs(difference(e)) <= roundoff and abs(difference(e)) < abs(at):
-                    # It reaches zero at the end of the piece within its roundoff, whose sign depends on
-                    # the platform's arithmetic: a store that empties at a step's end. It crosses there.
-                    return e
-                changed = [edge for edge in near if _side(edge, difference(e), width(e)) != before[edge]]
-                if not changed:
-                    return None
-                if outgoing is None and not physical and e - s <= crossing:
-                    return e
-                speed = abs(piece.rate) + piece.spread if abs(piece.rate) > piece.spread else None
-                return min(root(edge, s, e, speed) for edge in changed)
-            halvings[0] += 1
-            if halvings[0] > PREDICTION_HALVINGS:
-                raise SimulationError(
-                    f'the first contact of {spelled} cannot be certified: its difference stays within '
-                    f'the roundoff of its threshold through {PREDICTION_HALVINGS} halvings of a step from '
-                    f't = {s:g} h; compare a value that moves away from its threshold, or use an '
-                    'inspection schedule',
-                    kind='contact_uncertified',
-                )
-            middle = 0.5 * (s + e)
-            found = first(s, middle)
-            return found if found is not None else first(middle, e)
-
-        found = None
-        if motion is None:
-            # One store that only rises or only falls, whose way gives no form: the ends decide.
-            changed = [edge for edge in edges if _side(edge, difference(until), width(until)) != before[edge]]
-            found = min(
-                (root(edge, now, until) for edge in changed),
-                default=None,
-            )
-        else:
-            points = [now, *breaks, until]
-            offset = start - motion(now, points[1]).value
-            for s, e in pairwise(points):
-                halvings[0] = 0
-                found = first(s, e)
-                if found is not None:
-                    break
+        found = first_change(
+            difference,
+            now,
+            until,
+            motion,
+            held=None,
+            edges=edges,
+            place=CROSSING if outgoing is None and not physical else root,
+            breaks=breaks,
+            crossing=self.plan.numerics.crossing,
+            name=spelled,
+            settles=physical,
+        )
         # A change just after now is read at the first instant that the engine tells apart from now:
         # what is due before it is due at now (`moment.Clock`).
         if outgoing is not None or physical:
@@ -1161,7 +1124,7 @@ class Triggers:
                 begin = clock.exact(now)
                 start = difference(begin)
                 slope = difference(begin + 1) - start
-                return None if slope == 0 else float(begin - start / slope)
+                return None if slope == 0 else float(Line(begin, start, slope).root())
             except (ExpressionError, ArithmeticError, TypeError, ValueError, LookupError):
                 return None  # sides that exact arithmetic does not read: the line's root
         for side, other in ((left, right), (right, left)):
@@ -1170,7 +1133,7 @@ class Triggers:
             line = ways.linear(side.name) if side.name in ways.set_of else None
             if line is not None and line[1] != 0:
                 value, slope, since = line
-                return since + (float(self.side(other, now)) - value) / slope
+                return Line(since, value, slope).root(float(self.side(other, now)))
         return None
 
     def _moving_lookups(self, *parts):
@@ -1224,13 +1187,21 @@ class Triggers:
 
 
 _SPELLING = {'le': '<=', 'ge': '>=', 'lt': '<', 'gt': '>', 'eq': '==', 'ne': '!='}
-_EDGE = {'low': -1.0, 'high': 1.0}  # the place of each edge of a band, in bands
 
 
 def _side(edge, difference, band):
     """The side of an edge of the band on which a difference lies: whether `difference >= -band` for
     the low edge, and whether `difference <= band` for the high one (`_COMPARE`)."""
     return difference >= -band if edge == 'low' else difference <= band
+
+
+def _edge(edge, before, width):
+    """The edge of the band at which the answer of a comparison changes (`locate.Edge`), from the side
+    `before` on which its difference lies now (`_side`): the low edge at -band, the high one at band."""
+    if edge == 'low':
+        level = lambda t: -width(t)  # noqa: E731
+        return Edge(level, -1, EXIT) if before else Edge(level, 1, ARRIVAL)
+    return Edge(width, 1, EXIT) if before else Edge(width, -1, ARRIVAL)
 
 
 def _affine(node, moving, plan):

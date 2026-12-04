@@ -15,7 +15,7 @@ from ...core import expr as nodes
 from ...core.comparisons import against, band_from_floor_width
 from ...expressions import ExpressionError, names_in
 from ..failures import SimulationError
-from ..locate import crossing_time, first_outside
+from ..locate import EXIT, OUTSIDE, Edge, first_change
 from ..numerics import CURVED_CHEAP_SAFETY, CURVED_FINEST_STEPS, CURVED_REFINED_EVALUATIONS
 from . import affine
 from .scipy_adapter import error_estimate
@@ -35,22 +35,34 @@ def comparison_side(pair, read, comparisons, values=None):
 
 
 def switch_time(pair, reader, start, end, units, side, *, accepted=None, exact=None):
-    """Locate departure from held equality or a physical return from the selected open side."""
+    """Locate departure from held equality or a physical return from the selected open side
+    (`locate.first_change`): the first instant out of the band of an equality that holds at the start,
+    or the root of the difference of the sides where it leaves the open side `side`, within the band of
+    its operands. The ends decide: each call reads its interval afresh."""
     if side == 0:
 
         def outside(t):
-            return comparison_side(pair, reader(t), units.comparisons) != 0
+            return -1.0 if comparison_side(pair, reader(t), units.comparisons) != 0 else 1.0
 
-        if not outside(end) or outside(start):
+        if outside(end) > 0 or outside(start) < 0:
             return None
-        return first_outside(outside, start, end)
+        return first_change(
+            outside, start, end, held=0, edges=(Edge(0.0, -1, EXIT, OUTSIDE),), accepted=(1.0, -1.0)
+        )
 
     def gap(t):
         read = reader(t)
         return read(pair[0]) - read(pair[1])
 
-    return crossing_time(
-        gap, start, end, side=side, accepted=accepted, exact=exact, within=contact_band(pair, reader, units)
+    return first_change(
+        gap,
+        start,
+        end,
+        exact=exact,
+        held=None,
+        side=side,
+        accepted=accepted,
+        within=contact_band(pair, reader, units),
     )
 
 
@@ -811,16 +823,30 @@ def far_sides(
 
 
 def exits_of_held_comparisons(edges, factor, solution, start, end):
-    """First representable time on the far side of a held stock's comparison band.
+    """First representable time on the far side of a held stock's comparison band: the exit of the band
+    of a hold (`locate.first_change`, `held=0`; the ends of the step decide). A hold that starts out of
+    its band leaves it one band further, or past its band on the other side.
     This ends the numerical piece without placing the stock on its authored threshold."""
     if not edges:
         return
     initial, final = solution(start), solution(end)
+    states = {start: initial, end: final}
+
+    def state(t):
+        found = states.get(t)
+        if found is None:
+            found = states[t] = solution(t)
+        return found
+
     for row, target, floor in edges:
-
-        def outside(value, target=target, floor=floor):
-            return abs(value - target) > band_from_floor_width(factor, floor, value, target)
-
-        if initial[row] == final[row] or outside(initial[row]) or not outside(final[row]):
+        if initial[row] == final[row]:
             continue
-        yield first_outside(lambda at: outside(solution(at)[row]), start, end), row
+
+        def band(t, row=row, target=target, floor=floor):
+            return band_from_floor_width(factor, floor, state(t)[row], target)
+
+        at = first_change(
+            lambda t, row=row, target=target: state(t)[row] - target, start, end, band=band, held=0
+        )
+        if at is not None:
+            yield at, row
