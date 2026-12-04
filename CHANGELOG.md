@@ -180,6 +180,13 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - The reads of the step cap keep the settings that do not move in a step, and calculate again only
   those that read a store that moves, the time, a rate or a keyed read. The long runs of
   water_controls_wipe now take 1.3 to 1.7 times as long as before the cap (L2).
+- MovingDeclared steps on the integration loop: the solve of its declared solver is the rate field at
+  each trial state, and the step cap, the stall rule, the progress rule and the budget of the loop hold
+  for it as for Sparse. Its own Radau loop, its Jacobian and its retries, its events with their copy of
+  the release test, its crossings and its cache of trials are deleted. Where a held branch has no
+  answer past its switch, the loop makes the step again up to the first switch on the straight path of
+  the step, so the run reaches the switch (it stopped 3e-9 h before it). No case of `tools/verify.py`
+  changes (audit 5.1) (L2).
 - Changed: the plan gives Component each set whose rates move, whose flows are directed and that
   reads no keyed read that moves, whatever its size and its endpoint settings. The limits of 150
   stocks (`COMPONENT_MOST_STORES`), of one flow on each side of a stock and of no endpoint settings
