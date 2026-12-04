@@ -76,7 +76,7 @@ from ..continuous.transfers import (
     radau_amount,
 )
 from ..failures import SimulationError
-from ..numerics import STALLED_STEPS
+from ..numerics import HIGHS_FEASIBILITY, STALLED_STEPS
 from ..requests import within_band
 from .collections import combined, dynamic_value, looked_up, selected
 from .contacts import put_bounds
@@ -1024,7 +1024,9 @@ class Sparse(MovingTransfers, Way):
             # On a held face, proportional shares can sum a last bit above the inflow.
             # Use the same flow-balance roundoff as Lines; an interior level keeps its headroom.
             if self.measured is not None:
-                candidates = np.flatnonzero(compared & (gross > 0) & (np.abs(change) <= 1e-7 * gross))
+                candidates = np.flatnonzero(
+                    compared & (gross > 0) & (np.abs(change) <= HIGHS_FEASIBILITY * gross)
+                )
                 for i in candidates.tolist():
                     change[i] = self.measured.face_rate(
                         i,

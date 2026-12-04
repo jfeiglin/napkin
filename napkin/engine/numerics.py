@@ -108,7 +108,9 @@ HIGHS_TIGHT = 1e-10
 """The tightest tolerances that HiGHS takes, for a second run whose duals must be exact (`Kept.tight`)."""
 # The precision of an answer of the solve library: an optimum is kept to it (`solve.ranked`), a held
 # claim keeps its level to it (`solve.fair`), a distance step that stalls meets the rows to it
-# (`solve.distance`), and a declared solver reads its answers to it (`timeline.declared`).
+# (`solve.distance`), a declared solver reads its answers to it (`timeline.declared`), and a net rate
+# within it of its store's traffic may be the roundoff of local sharing (`network.Instant.face_rate`,
+# `sparse.Sparse._net`).
 HIGHS_FEASIBILITY = 1e-7
 """HiGHS's primal feasibility tolerance (its default), relative to the size of the terms."""
 RANKED_DUAL = 1e-9

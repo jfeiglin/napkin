@@ -96,7 +96,7 @@ import numpy as np
 
 from .. import departure
 from ..failures import SimulationError
-from ..numerics import CLAIM_FLOOR, SHARING_ROW
+from ..numerics import CLAIM_FLOOR, HIGHS_FEASIBILITY, SHARING_ROW
 from . import plan as plans
 from .pools import Csr
 from .selection import Rows, select
@@ -938,7 +938,12 @@ class Instant:
     def face_rate(self, s, incoming, outgoing, net, traffic):
         """Use the general solver's refinement error only where the stock has measured legs."""
         self.uncertain.pop(s, None)
-        if self.rate_errors and traffic and abs(net) <= 1e-7 * traffic and self.lower[s] != self.upper[s]:
+        if (
+            self.rate_errors
+            and traffic
+            and abs(net) <= HIGHS_FEASIBILITY * traffic
+            and self.lower[s] != self.upper[s]
+        ):
             legs = (*self.net.ends[IN].of(s), *self.net.ends[OUT].of(s))
             error = sum(self.rate_errors.get(c, 0) for c in legs)
             if error:
