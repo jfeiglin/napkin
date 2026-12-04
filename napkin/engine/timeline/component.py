@@ -259,7 +259,7 @@ class ComponentWay(Sparse):
             if exact is not None:
                 exact[1].leg_rates = rates.delivered
             else:
-                exact, _ = compartment_solution(s, start, rates, classifier, until, descriptors)
+                exact = compartment_solution(s, start, rates, classifier, until, descriptors)
         except ExpressionError:
             # A closed form reads a fixed part that has no value now, on a side that the rates do not
             # take (spec: a conditional evaluates only its selected side): the loop integrates it.

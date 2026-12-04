@@ -431,14 +431,13 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
     its conservation certificate holds. The aggregate matrix preserves the
     resulting positive compartments for the entire segment.
 
-    Returns the segment end, the solution and the bounds it reaches at that end, or None, with the
-    repayment surfaces found, which a numerical segment watches instead.
+    Returns the segment end, the solution and the bounds that it reaches at that end, or None where
+    no closed form of compartments holds: the integration loop integrates the segment then.
     """
     s = system
     start, state = run.time, run.y
     units, index, lower, upper, atol = s.units, s.index, s.lower, s.upper, s.atol
     flows, definitions = s.flows, s.quantities
-    repayment_surfaces = []
     proven_zero, dynamic_dependencies = classifier.proven_zero, classifier.dynamic_dependencies
     env = field.environment(start, state)
     aliases = dict(s.computed)
@@ -470,7 +469,6 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
             moved.append(weights.get(flow.target, 0) - weights.get(flow.source, 0))
         if any(weight < 0 for weight in moved):
             return None
-        repayment_surfaces.append((cash, debt, floor))
         if state[index[cash]] - state[index[debt]] >= floor:
             coverage[cash] = debt
             return 0.0, {index[debt]: 1 / a}
@@ -564,7 +562,7 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
             continue
         form = linear(expr)
         if form is None:
-            return None, repayment_surfaces
+            return None
         constant, coefficients = form
         for endpoint, sign in ((flow.source, -1), (flow.target, 1)):
             if endpoint:
@@ -575,16 +573,16 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
         source = flow.source
         if source:
             if constant < 0 or any(v < 0 for v in coefficients.values()):
-                return None, repayment_surfaces
+                return None
             if definitions[source].kind == 'cumulative':
-                return None, repayment_surfaces
+                return None
             for column, coefficient in coefficients.items():
                 matrix[index[source], column] -= coefficient
                 if flow.target:
                     matrix[index[flow.target], column] += coefficient
         else:
             if constant < 0 or any(c < 0 for c in coefficients.values()):
-                return None, repayment_surfaces
+                return None
             if flow.target:
                 for column, c in coefficients.items():
                     matrix[index[flow.target], column] += c
@@ -628,9 +626,9 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
             while pending:
                 i = pending.pop()
                 if definitions[s.state_ids[i]].kind != 'stock' or lower[i] != 0:
-                    return None, repayment_surfaces
+                    return None
                 if matrix[i, dimension] < 0 or any(linear_part[i, k] < 0 for k in range(dimension) if k != i):
-                    return None, repayment_surfaces
+                    return None
                 for k in np.nonzero(linear_part[i])[0]:
                     if k not in ancestors:
                         ancestors.add(int(k))
@@ -640,21 +638,21 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
                 linear_part[np.ix_(columns, columns)] @ state[columns] + matrix[columns, dimension]
             )
             if np.any(initial_velocity > 0):
-                return None, repayment_surfaces
+                return None
     for i in range(dimension):
         row = linear_part[i]
         if not np.any(row):
             continue
         if math.isfinite(upper[i]) or (math.isfinite(lower[i]) and lower[i] != 0):
-            return None, repayment_surfaces
+            return None
         # Positive compartments: nonnegative inputs and off-diagonal couplings keep stocks nonnegative.
         allowed_negative = index[coverage[s.state_ids[i]]] if s.state_ids[i] in coverage else i
         if matrix[i, dimension] < -atol[i] or any(
             row[k] < 0 for k in range(dimension) if k not in (i, allowed_negative)
         ):
-            return None, repayment_surfaces
+            return None
         if definitions[s.state_ids[i]].kind == 'cumulative' and row[i] < 0:
-            return None, repayment_surfaces
+            return None
     exact_targets = []
     # A clipped boundary allocation stays fixed only while its rows are constant-rate.
     for i, _ in run.active_bounds:
@@ -664,7 +662,7 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
             and matrix[i, dimension] >= 0
             and all(linear_part[i, k] >= 0 for k in range(dimension) if k != i)
         ):
-            return None, repayment_surfaces
+            return None
     for kind, desc in descriptors:
         if kind == 'bound':
             i, bound = desc
@@ -683,4 +681,4 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
     solution = MatrixExponential.of(matrix, dimension, start, state)
     solution.initial_rates = field.delivered
     solution.leg_terms = leg_terms
-    return (end, solution, targets), repayment_surfaces
+    return end, solution, targets
