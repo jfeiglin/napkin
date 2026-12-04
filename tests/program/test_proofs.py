@@ -16,6 +16,7 @@ from napkin.program.build import (
     add,
     after,
     assign,
+    call,
     count,
     endpoint,
     event,
@@ -169,6 +170,11 @@ def _counter(*steps, amount=None):
     [
         (lambda: add(this.tally, q(1, 'person')), True, 'clerk.work.step[0].do[0] of clerk'),
         (lambda: add(this.tally, this.change), True, 'clerk.work.step[0].do[0] of clerk'),
+        (
+            lambda: add(this.tally, call('sum', this.change, q(0, 'person'))),
+            True,
+            'clerk.work.step[0].do[0] of clerk',
+        ),
         (lambda: subtract(this.tally, q(1, 'person')), False, 'takes from what it counts'),
         (lambda: assign(this.tally, q(0, 'person')), False, 'sets what it counts'),
         (lambda: move(q(2, 'person'), this.stock, this.tally), True, 'clerk.work.step[0].do[0] of clerk'),
