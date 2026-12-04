@@ -533,6 +533,12 @@ What the module promises:
 | `input_factors(program, configuration, names)`, `run_function(program, configuration, path, *, time=None)` | The ranges of inputs, and a function of their values: the value of a path at a time |
 | `morris(f, factors, ...)`, `sobol(f, factors, *, samples, ...)` | Morris screening and Sobol indices of such a function |
 
+`equilibria` searches from the state at the start and from `starts` seeded points of a box. `box`
+gives the stocks their spans: `{name of a stock: (low, high)}`, in canonical units. A stock that `box`
+does not name spans its value at the start plus or minus three sizes, inside its bounds. Thus the
+search can miss an equilibrium far from the start. To find it, give a box that holds it, or a state
+near it in `include`.
+
 The model `room` is a waiting room. People come at a fixed rate, and a share of them leaves each hour:
 
 ```scn

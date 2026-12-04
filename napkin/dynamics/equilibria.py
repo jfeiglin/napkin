@@ -4,6 +4,9 @@ An equilibrium is a state of the active stores where every rate is zero. The sea
 each store's size, and its iterates stay within the bounds. The residual is the largest drift of a
 store over the run's horizon, as a share of its size.
 
+- **Where the search starts.** From the state at the start, and from seeded points of a box. The
+  caller gives the box, or each store spans its value at the start plus or minus three sizes, inside
+  its bounds (`equilibria`). An equilibrium outside the box can stay unfound.
 - **The search.** Newton's method first, with a line search that halves the step until the residual
   falls. The line search stalls where the field has a kink, as at a min() or a max(), and where the
   steps run into a corner of the bounds. Then the search starts again from the same state with
@@ -362,13 +365,18 @@ def same(field: VectorField, x, other: Equilibrium):
 
 
 def starting_points(field: VectorField, count, seed, box=None):
-    """The base state, then `count` seeded points of the box: {name: (low, high)} in canonical units,
-    by default the base value plus or minus three sizes, within the bounds."""
+    """The state at the start, then `count` seeded points of the box (`equilibria`): {name of an active
+    store: (low, high)} in canonical units. A store that the box does not name spans its value at the
+    start plus or minus three sizes, inside its bounds."""
     generator = np.random.Generator(np.random.PCG64(seed))
     start = field.start
     low = np.maximum(field.lower, start - 3 * field.scales)
     high = np.minimum(field.upper, start + 3 * field.scales)
     for name, (lo, hi) in (box or {}).items():
+        if name not in field.names:
+            raise ValueError(
+                f'The box names {name}, which is no active store of the field: {", ".join(field.names)}'
+            )
         i = field.names.index(name)
         low[i], high[i] = float(lo), float(hi)
     yield start
@@ -377,8 +385,14 @@ def starting_points(field: VectorField, count, seed, box=None):
 
 
 def equilibria(field: VectorField, *, t=0.0, starts=32, seed=0, box=None, tol=1e-10, include=()):
-    """Every distinct equilibrium that the search (`newton`) reaches from the base state, from `starts`
-    seeded points of the box, and from the states of `include`, ordered by their values."""
+    """Every distinct equilibrium that the search (`newton`) reaches from the state at the start, from
+    `starts` seeded points of a box, and from the states of `include`, ordered by their values.
+
+    The box gives the active stores their spans: {name: (low, high)}, in canonical units. A store that
+    the box does not name spans its value at the start plus or minus three sizes, inside its bounds.
+    So the default box covers the states near the start of the run. The search can miss an equilibrium
+    outside the box, for example a carrying capacity far above a small start value. To find it, give a
+    box that holds it, or a state near it in `include`."""
     found = []
     points = list(starting_points(field, starts, seed, box)) + [np.asarray(x, dtype=float) for x in include]
     for x0 in points:
