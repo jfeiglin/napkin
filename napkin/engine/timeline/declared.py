@@ -26,10 +26,10 @@ problem equal to the one that the solver settled on last is not solved again, as
 it; each solve is an entry `solve` of the trace, at its time and round.
 
 A problem that reads what moves (a store of the set through a setting, a relation or a domain, or
-the time) runs on `MovingDeclared`: its rates follow the state, solved at each trial state of an
-integrator, in a set of any size (change 3). Each evaluation of the rates that the integrator asks for
-counts against the budget of evaluations of the run (`Numerics.max_evaluations`), as an evaluation
-of the rates of Component and Sparse does.
+the time) runs on `MovingDeclared`: its rates follow the state, solved at each trial state of the
+integration loop (`continuous/loop.py`), in a set of any size (change 3). Each evaluation of the rates
+counts against the budget of evaluations of the run (`Numerics.max_evaluations`), as an evaluation of
+the rates of Component and Sparse does.
 
 The answer is the library's, as it is: each number that a basis or an active set gives is exact
 (`solve.exact`), so at a vertex the answer has the numbers of the vertex, as exact arithmetic gives,
@@ -52,16 +52,17 @@ from __future__ import annotations
 import copy
 import hashlib
 import math
+from itertools import pairwise
 
 import numpy as np
-from scipy.integrate import OdeSolution, Radau
+from scipy.integrate import OdeSolution
 
 from ...core import expr as nodes
 from ...core.errors import ExpressionError
 from ...core.units import rational
 from .. import departure
 from ..allocation import StockFaces
-from ..continuous import dense, integrate, loop, rate_guard
+from ..continuous import dense, integrate, loop
 from ..continuous.transfers import (
     HeldAmounts,
     MovingAmounts,
@@ -693,9 +694,10 @@ class DeclaredWay(Way):
 
 
 class Segment:
-    """A segment of a moving set: from `start` to `end`, its dense output (`state(t)`), the store
-    contacts on its final accepted step (empty at the end of the window), and whether it is plain: one that ends at
-    no event before the end of the window, at the last time that answers before a failure."""
+    """A segment of a moving set: from `start` to `end`, its dense output (`state(t)`), the events of
+    its last step (`loop.accept_step`; none at the end of the window), and whether it is plain: one
+    that ends at no event before the end of the window, at the last step that the loop accepted
+    before it stopped the run."""
 
     def __init__(self, start, end, solution, event, plain=False, openings=None):
         self.start, self.end, self.solution, self.event = start, end, solution, event
@@ -712,55 +714,55 @@ class Segment:
 class MovingDeclared(MovingTransfers, DeclaredWay):
     """A declared solver's set whose problem reads what moves between moments: a store of the set,
     through a request, a capacity, a relation or a domain, or the time. Its rates follow the state, as
-    every rate that reads a moving quantity does (spec, "A rate can follow a moving quantity"; D3):
-    SciPy's Radau integrates its stores, and the rates at each trial state of a step are the answer
-    of the selection order there, solved on the solver's kept instance and not traced (spec,
-    "Rounds": evaluations at trial states are separate from the once-in-a-round rule). A segment is
-    Radau's steps (`_next`) from one event to the next. A trial state is read within the stores'
-    bounds (a store that the integrator puts a tolerance past a bound is at its bound: `_held`). The
-    flags of the bounds hold through a segment, and a store held on a bound stays on it; a segment
-    ends where a store reaches a bound or where the answer would move a store held on a bound off it,
-    and where a physical comparison changes branch. Each contact is located on the incoming dense
-    trajectory (`_events`), and the problem
-    is solved there with the new flags (a traced solve). A failure of an evaluation is placed at its
-    time: the steps are made again shorter, halving, until the failure lies within the crossing
-    tolerance of the last step that answered, where the run stops with the record to then (`_next`).
-    Its pieces are fitted to each segment (`record.fitted`): the stores from the integrator's dense
-    output, the rates and the results from solves at the fitted times.
+    every rate that reads a moving quantity does (spec, "A rate can follow a moving quantity"; D3).
+    The integration loop integrates its stores (`continuous/loop.py`), and its field is the answer of
+    the selection order at each trial state of a step, solved by the solver of the set (`Ways.kept`)
+    and not traced (spec, "Rounds": evaluations at trial states are separate from the
+    once-in-a-round rule). The rules of the loop hold: an evaluation that fails at a trial state makes
+    the step shorter, the step cap reads the field inside a long step, and the stall rule and the
+    progress rule stop the run by kind. A segment is the steps of the loop from one event to the next
+    (`_next`). A trial state is read within the stores' bounds (a store that the solver puts a
+    tolerance past a bound is at its bound: `_held`). The flags of the bounds hold through a segment:
+    a held store moves at the rate that the departure comparison gives it away from its bound
+    (`_moving`). A segment ends where a store reaches a bound, where a held store leaves the band of
+    its bound (`StockFaces.armed`) or its held comparison, and where a physical comparison changes
+    branch; the problem is solved there with the new flags (a traced solve). Its pieces are fitted to
+    each segment (`record.fitted`): the stores from the dense output of the loop, the rates and the
+    results from solves at the fitted times.
 
-    Each evaluation of the rates is a whole solve, and Radau's Jacobian by differences costs one for
+    Each evaluation of the rates is a whole solve, and SciPy's Jacobian by differences costs one for
     each store, so a step costs a few solves times the stores. A set of any size runs (change 3): each
-    evaluation of the rates that the integrator asks for counts against the run's budget of
-    evaluations (`Numerics.max_evaluations`, `_integrated_rates`), and a run that needs more stops by
-    name (`evaluation_budget`).
-    It never holds a moving rate at its value of the last moment (D3: a large valid model may stop
-    with an explicit failure of time; it never freezes a moving rate).
+    evaluation of the rates counts against the run's budget of evaluations
+    (`Numerics.max_evaluations`, `_integrated_rates`), and a run that needs more stops by name
+    (`evaluation_budget`). It never holds a moving rate at its value of the last moment (D3: a large
+    valid model may stop with an explicit failure of time; it never freezes a moving rate).
 
-    A request below zero at a trial state counts as zero, and stops nothing; the step tests the
+    A request below zero at a trial state counts as zero, and stops nothing; the loop tests the
     requests at the state that it accepts (`_test_requests`), by the rule of their sign
     (`engine.requests`)."""
 
     method = MOVING_DECLARED
     samples_at_opening = True
-    # Its state (`Way.state`): the time and the flags of its stores, its budget of evaluations, and the
-    # branches and keyed rows of its region, which `restored` installs again.
-    saved = 'time evaluations low high region.signs region.rows held_comparisons'
+    # Its state (`Way.state`): the time and the flags of its stores, its budget of evaluations, the
+    # count of the stall rule (`loop.stalled`), and the branches and keyed rows of its region, which
+    # `restored` installs again.
+    saved = 'time evaluations brief brief_from low high region.signs region.rows held_comparisons'
     derived = (
         'region switch_layers switch_origins held_problem atol step_atol rtol cap_turns prefix snapped '
-        'failed trial _cache'
+        'trial armed'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
         super().__init__(run, sets, values, t, keys, saved)
-        self.evaluations = 0  # the evaluations that the integrator asked for (`_integrated_rates`)
+        self.evaluations = 0  # the evaluations of the rates (`_integrated_rates`)
+        self.brief, self.brief_from = 0, None  # the steps in a row shorter than a moment (`loop.stalled`)
         self.time = self.t0
         self.held_comparisons = None
         self.low, self.high = self.faces.flags(self.y)
         self.pending = self.prefix = None
         self.snapped = False  # wait at the moment until the other ways have arrived
-        self.failed = None  # the time and state of the last evaluation that failed (`_at`)
         self.trial = None
-        self._cache = {}
+        self.armed = None  # the bounds that the stores of the segment watch (`_bounds`)
         numerics = self.plan.numerics
         # Radau already scales its relative term with the current inventory. The absolute
         # floor belongs to the unit and must be the same when this instance is restored.
@@ -853,13 +855,10 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             return
         self.former.region = region
         region.set({}, {})
-        self._cache.clear()
-
         side = self._side(t, self.y)
 
         def choose(signs):
             region.set(signs, region.selected_rows(self.run, signs, side))
-            self._cache.clear()
 
         def reversal(name):
             raise SimulationError(loop.stopped(t, integrate.reversal_reason(name)), kind='chattering')
@@ -896,7 +895,6 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                 contacted,
             )
             region.set(region.signs | ranks, rows)
-            self._cache.clear()
 
     def answers_at(self, t, incoming, flows):
         """Publish every result of one trial answer, including the requests carried by its legs."""
@@ -913,8 +911,8 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
 
     def _held(self, y):
         """A state within the stores' bounds, preserving the accepted coordinates of held stores: what the
-        problem reads at a trial state, which the integrator may put a tolerance past a bound that a
-        store reaches in the step (the step then ends there, `_event`)."""
+        problem reads at a trial state, which the solver may put a tolerance past a bound that a store
+        reaches in the step (the step then ends there, `_bounds`)."""
         return self.faces.trial(np.asarray(y[: len(self.stores)], dtype=float))
 
     def _net(self, flows):
@@ -923,25 +921,14 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         return inflow - outflow
 
     def _at(self, t, y):
-        """(flows, results, the rate of each store) at a trial state, solved once for each state. The
-        answer also reads which stores are held on a bound, so the key holds those flags too."""
-        trial = self._held(y)
-        key = (float(t), trial.tobytes(), self.low.tobytes(), self.high.tobytes())
-        found = self._cache.get(key)
-        if found is None:
-            self.trial, self.former.accepted = trial, False
-            try:
-                flows, results = self.answer(float(t), self.low, self.high)
-                found = (flows, results, self._net(flows), self.former.requests)
-            except (SimulationError, ExpressionError, ArithmeticError):
-                self.failed = float(t), np.array(y, copy=True)
-                raise
-            finally:
-                self.trial, self.former.accepted = None, True
-            if len(self._cache) > 256:
-                self._cache.clear()
-            self._cache[key] = found
-        return found
+        """(flows, results, the rate of each store, the requests) at a trial state: the answer of an
+        untraced solve there, with the stores flagged on their bounds as the segment holds them."""
+        self.trial, self.former.accepted = self._held(y), False
+        try:
+            flows, results = self.answer(float(t), self.low, self.high)
+            return flows, results, self._net(flows), self.former.requests
+        finally:
+            self.trial, self.former.accepted = None, True
 
     def _branch_rates(self, t, y):
         """Use the solved departure decision when picking a side, preserving the physical integrals."""
@@ -950,46 +937,54 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         return self._face_rates(flows, held, requests) if held.any() else net
 
     def _derivative(self, t, y):
+        """The rate of each store at a trial state (`_moving`)."""
         flows, _, net, requests = self._at(t, y)
-        return self._physical_net(net, self.physical_rates(flows, requests))
+        return self._moving(flows, net, requests)
 
-    def _physical_net(self, net, carried):
-        rate = net.copy()
+    def _moving(self, flows, net, requests):
+        """The rate of each store from an answer, as the loop integrates it: a free store moves at its
+        net rate; a store held on one bound at the rate that the departure comparison allows it away
+        from that bound (`_face_rates`), or, where the comparison keeps it there and flows pass
+        through it, at its physical drift (`stocks.physical_face_net`); a store held on both of its
+        bounds stays. So a held store leaves the band of its bound (the event `release` of
+        `StockFaces.armed`) only where the rule of every method releases it (`departure.settle`)."""
+        held = self.low | self.high
+        if not held.any():
+            return net
+        rate = self._face_rates(flows, held, requests)
         rate[self.low & self.high] = 0.0
         through = (self.net.counts[IN] > 0) & (self.net.counts[OUT] > 0)
-        for s in np.flatnonzero((self.low ^ self.high) & through).tolist():
-            rate[s] = self._physical_face_net(s, carried)
+        drifting = np.flatnonzero((self.low ^ self.high) & through & (rate == 0)).tolist()
+        if drifting:
+            carried = self.physical_rates(flows, requests)
+            for s in drifting:
+                rate[s] = self._physical_face_net(s, carried)
         return rate
 
     def _integrated_rates(self, t, y):
-        """Advance gross physical legs with their store derivatives using the same trial solve.
-        Only the accepted dense prefix is consumed. The leg coordinates never enter the LP. Each
-        evaluation that the integrator asks for counts against the budget of evaluations of the run."""
+        """The field of the loop at a trial state: the rate of each store (`_moving`), then the
+        physical rate of each leg, whose amount the state integrates from the start of the segment
+        (the legs never enter the problem; only the accepted dense prefix is booked). Each evaluation
+        counts against the budget of evaluations of the run."""
         self.evaluations += 1
         if self.evaluations > self.plan.numerics.max_evaluations:
             raise SimulationError('Numerical evaluation budget exceeded', kind='evaluation_budget')
         flows, _, net, requests = self._at(t, y)
-        carried = self.physical_rates(flows, requests)
-        return np.concatenate((self._physical_net(net, carried), carried))
+        return np.concatenate((self._moving(flows, net, requests), self.physical_rates(flows, requests)))
 
-    def _jacobian(self, t, y):
-        """Difference the held LP field on a feasible side of each trial coordinate."""
-        base = self._integrated_rates(t, y)
-        jacobian = np.zeros((len(y), len(y)))
-        for k, level in enumerate(y[: len(self.stores)]):
-            step = math.sqrt(np.finfo(float).eps) * max(1, abs(level))
-            trial = y.copy()
-            trial[k] += step
-            try:
-                rate = self._integrated_rates(t, trial)
-            except (SimulationError, ExpressionError, ArithmeticError):
-                # A perturbation can make the continued LP infeasible just beyond a switch.
-                step = -step
-                trial[k] = level + step
-                rate = self._integrated_rates(t, trial)
-                self.failed = None
-            jacobian[:, k] = (rate - base) / step
-        return jacobian
+    def _pattern(self):
+        """The sparse pattern of the Jacobian of the field: each rate can read each store, and no rate
+        reads the amount of a leg, so SciPy's differences move only the stores."""
+        size = len(self.stores) + len(self.leg_rows)
+        pattern = np.zeros((size, size))
+        pattern[:, : len(self.stores)] = 1.0
+        return pattern
+
+    def _compared(self, field):
+        """The rates that the step cap compares at a read, from the field there (`loop.Cap`): each
+        store that no bound holds, each held store that the field moves (`_moving`), and each leg."""
+        held = np.concatenate((self.low | self.high, np.zeros(len(self.leg_rows), dtype=bool)))
+        return ~held | (field != 0)
 
     # ---- segments ----------------------------------------------------------------------------------
 
@@ -1035,83 +1030,70 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         return changed
 
     def _next(self, until):
-        """The next segment from the present: Radau's steps toward `until`, to the end of the window,
-        or to the first time in a step at which a store reaches a bound or the answer would move a
-        store held on a bound off it (`_event`), which ends the segment there. A failure of an
-        evaluation is placed at its time, to the crossing tolerance: the steps are made again with a
-        bound halfway to the failure until it lies within the tolerance of the last step that
-        answered, where the segment ends (a plain one, which the run commits); its next segment then
-        fails at once, and the run stops there, with the record to then."""
+        """The next segment from the present: the steps of the integration loop toward `until`
+        (`loop.accept_step`), to the end of the window or to the first event of a step, which ends the
+        segment there. Where the loop stops the run in a step after steps that it accepted, the segment
+        ends at the last of them (a plain one, which the run commits), and the next segment starts
+        there."""
         numerics = self.plan.numerics
-        window, now = until, self.time
-        armed = self.faces.armed(self.low, self.high)
-        y = np.concatenate((self.y, np.zeros(len(self.leg_rows))))
-        times, outputs, event, plain, solver = [now], [], None, False, None
+        start = self.run.now = self.time
+        self.former.below = False
+        solver = loop.solver(
+            self._integrated_rates,
+            start,
+            np.concatenate((self.y, np.zeros(len(self.leg_rows)))),
+            until,
+            first_step=None,
+            rtol=self.rtol,
+            atol=self.step_atol,
+            sparsity=self._pattern(),
+        )
+        self._test_requests(start, self.y)  # the start of the segment, which the solver evaluated
+        cap = loop.Cap(
+            self.run.cap,
+            lambda solution: self._integrated_rates,
+            self.rtol,
+            self.step_atol,
+            numerics.crossing,
+            rows=self._compared,
+        )
+        self.armed = self.faces.armed(self.low, self.high, releases=self.y)
+        guard = self.guard_for(self.region.signs)
+        times, outputs, plain = [start], [], False
         while True:
-            self.run.now, self.failed = now, None
+            self.run.now = float(solver.t)
             try:
-                # Radau evaluates the rates where it starts, and once more to choose its first step.
-                if solver is None:
-                    solver = Radau(
-                        self._integrated_rates,
-                        now,
-                        y,
-                        until,
-                        jac=self._jacobian,
-                        rtol=self.rtol,
-                        atol=self.step_atol,
-                        max_step=numerics.max_step,
-                    )
-                self.former.below = False
-                message = rate_guard.step(solver, self.guard_for(self.region.signs))
-                if solver.status == 'failed':
-                    raise SimulationError(
-                        f'the solver {self.declared.id}: {message} at {now:g} h', kind='integration_failed'
-                    )
-                start, end = float(solver.t_old), float(solver.t)
-                output = solver.dense_output()
-                found = self._events(output, start, end, armed)
-                if not found:
-                    self._test_requests(end, solver.y)  # the state that the step accepts
-            except (SimulationError, ExpressionError, ArithmeticError):
-                solver = None
-                if self.failed is not None and self.failed[0] - now > numerics.crossing:
-                    failed_at, trial = self.failed
-                    limit = min(failed_at, until)
-                    # A continued LP bound may become infeasible beyond its switch. Shorten the
-                    # retry to the estimated edge. Only an accepted dense trajectory locates it.
-                    edges = self._crossings(
-                        lambda at: (
-                            y[: len(self.stores)]
-                            + (trial[: len(self.stores)] - y[: len(self.stores)])
-                            * ((at - now) / (failed_at - now))
-                        ),
-                        now,
-                        limit,
-                    )
-                    until = min((at for at, _, _ in edges if at < until), default=now + 0.5 * (limit - now))
-                    continue
+                step, events = loop.accept_step(
+                    solver,
+                    (self._bounds, self._releases, self._switches),
+                    guard=guard,
+                    counter=self,
+                    crossing=numerics.crossing,
+                    failed=self._failed,
+                    first=start,
+                    cap=cap,
+                    turns=self.cap_turns,
+                    accepted=self._test_requests,
+                    edge=self._edge,
+                )
+            except SimulationError:
                 if not outputs:
                     raise
-                plain = True  # the steps that answer, to the failure: the next segment raises it
+                plain = True
                 break
-            times.append(end)
-            outputs.append(output)
-            if found:
-                now, event = found[0][0], found
+            times.append(float(step.solution.t))
+            outputs.append(step.solution)
+            if step.ended or solver.status == 'finished':
                 break
-            now, y = end, np.array(solver.y, dtype=float)
-            if solver.status == 'finished':
-                if now >= window:
-                    break
-                solver, until = None, window  # a bound halfway to a failure was met: on to the window
         self.run.now = self.time
         openings = (
             {store: self.run.stock_balance(store, self.time) for store in self.stores}
             if self.held_problem
             else None
         )
-        return Segment(self.time, now, OdeSolution(times, outputs), event, plain, openings)
+        if plain:
+            return Segment(start, times[-1], OdeSolution(times, outputs), None, True, openings)
+        return Segment(start, step.end, OdeSolution(times, outputs), events, False, openings)
 
     def _test_requests(self, t, y):
         """Test the requests at the state (t, y) that a step accepts, by the rule of their sign
@@ -1126,58 +1108,59 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         finally:
             self.trial, former.t = None, before
 
-    def _events(self, solution, start, end, armed):
-        """Locate store contacts and switch operands on this smooth step's dense trajectory."""
-        found = [(at, self.stores[row], kind) for at, row, kind in armed.crossings(solution, start, end)]
-        for row in np.flatnonzero(self.low | self.high).tolist():
+    # The watches of a step (`loop.accept_step`): each gives (time, owner, kind) on the dense solution of
+    # the step.
 
-            def departing(t, row=row):
-                state = solution(t)
-                flows, _, raw, requests = self._at(t, state)
-                carried = self.physical_rates(flows, requests)
-                traffic = float(
-                    carried[self.net.ends[IN].of(row)].sum() + carried[self.net.ends[OUT].of(row)].sum()
-                )
-                direction = 1 if self.low[row] else -1
-                # The rates of the solve library hold to HIGHS_FEASIBILITY: in that of zero, the face
-                # rates of the problem formed again decide.
-                found = departure.release(direction * raw[row], traffic, HIGHS_FEASIBILITY)
-                if found:
-                    return found > 0
-                mask = np.zeros(len(self.stores), dtype=bool)
-                mask[row] = True
-                # A state of the dense output between the accepted states: a trial state.
-                self.trial, self.former.accepted = self._held(state), False
-                try:
-                    self._formed(t, self.low, self.high)
-                    rate = self._face_rates(flows, mask, requests)[row]
-                finally:
-                    self.trial, self.former.accepted = None, True
-                return direction * rate > 0
+    def _bounds(self, solution, start, end, y):
+        """The stores that reach a bound, and the held stores that leave the band of theirs (`armed`)."""
+        for at, row, kind in self.armed.crossings(solution, start, end):
+            yield at, self.stores[row], kind
 
-            if departing(end):
-                # A zero margin can hold over a whole plateau before the rate
-                # reverses. Release at its first strictly inward answer.
-                at = start if departing(start) else integrate.first_outside(departing, start, end)
-                found.append((at, self.stores[row], 'release'))
+    def _releases(self, solution, start, end, y):
+        """The held comparisons that the state leaves on the step: each releases its store."""
         if self.held_comparisons:
             for at, row in integrate.exits_of_held_comparisons(
                 self.held_comparisons, self.faces.factor, solution, start, end
             ):
-                found.append((at, self.stores[row], 'release'))
-        found.extend(self._crossings(solution, start, end))
-        return sorted(found, key=lambda event: event[0])
+                yield at, self.stores[row], 'release'
 
-    def _crossings(self, solution, start, end):
-        """Physical crossings and departures from equality bracketed by one smooth interval."""
+    def _switches(self, solution, start, end, y):
+        """The physical comparisons that change branch on the step, and the bands of equality that the
+        state leaves: each read at each time of `loop.reads` (the start of the step, each multiple of the
+        step cap inside it, its end), and located between the two reads where its side changes."""
 
         def reader(t):
             return self._side(t, solution(t))
 
+        reads = list(pairwise(loop.reads(start, end, self.run.cap)))
         for pair, sign in self.region.signs.items():
-            at = integrate.switch_time(pair, reader, start, end, self.plan.units, sign)
-            if at is not None:
-                yield at, pair, 'switch' if sign else 'band exit'
+            for before, after in reads:
+                at = integrate.switch_time(pair, reader, before, after, self.plan.units, sign)
+                if at is not None:
+                    yield at, pair, 'switch' if sign else 'band exit'
+                    break
+
+    def _edge(self, start, y, rate, end):
+        """The first switch (`_switches`) on the straight path from the state y at start along the field
+        `rate` there, to `end`, where an evaluation fails in a step (`loop.accept_step`): past its
+        switch, a branch that the segment holds can have no answer (a limit `<= fmax(0 L/h, x)` held on
+        x, where x falls below zero), and the step then ends at the switch."""
+        found = self._switches(lambda t: y + (t - start) * rate, start, end, None)
+        return min(found, key=lambda event: event[0], default=None)
+
+    def _failed(self, t, why, events=None):
+        """What a stop of the loop at time t says (`loop.accept_step`): why, for the solver of the set,
+        and with `events`, the events at the start of the segment, where it makes no progress."""
+        found = f'{loop.stopped(t, why)} (the solver {self.declared.id})'
+        if events is None:
+            return found
+        said = '; '.join(
+            f'a {kind} of the switch ({nodes.text(owner[0])}, {nodes.text(owner[1])})'
+            if isinstance(owner, tuple)
+            else f'a {kind} event of {owner}'
+            for _, owner, kind in events
+        )
+        return f'{found}: the segment ends at its start, at {said or "a time when a request meets a limit"}'
 
     def _state(self, t):
         segment = self.pending
@@ -1326,11 +1309,9 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
 
     def cut(self, t):
         """The run stands at time t inside the next segment: the segment up to t is committed, and
-        the answer there is the present. A segment that starts at t is made again after the moment,
-        and the answers of trial states are forgotten, so that none crosses a moment (`saved.py`)."""
+        the answer there is the present. A segment that starts at t is made again after the moment."""
         segment = self.pending
         self.snapped = False
-        self._cache.clear()
         if segment is None or t <= segment.start:
             self.pending = None
             return
@@ -1375,7 +1356,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
 
     def breaks(self, start, end):
         """The times strictly between start and end at which the form of the next segment changes:
-        the ends of the steps of its integrator."""
+        the ends of its steps."""
         segment = self.pending
         if segment is None:
             return []
@@ -1383,21 +1364,17 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
 
     def motion(self, weights, start, end):
         """How the sum of the stores of `weights` ({store: weight}) moves from start to end, a piece
-        inside one step of the next segment (`continuous/dense.py`): the cubic of the step of Radau
-        that holds the piece, which the run reads as it is, and a store held on a bound at its bound."""
+        inside one step of the next segment (`continuous/dense.py`): the cubic of the step of the loop
+        that holds the piece, which the run reads as it is; before that segment, the present state."""
         rows = np.array([self.place[name] for name in weights], dtype=np.int64)
         w = np.array(list(weights.values()), dtype=float)
-        still = np.zeros(len(rows), dtype=bool)
         segment = self.pending
         if segment is None or end <= segment.start:
             return dense.held(self._held(self.y)[rows], w)
         solution = segment.solution
         k = int(np.searchsorted(solution.ts, 0.5 * (start + end), side='right')) - 1
         output = solution.interpolants[min(max(k, 0), len(solution.interpolants) - 1)]
-        found = dense.held(self._held(self.y)[rows[still]], w[still])
-        if not still.all():
-            found += dense.of_step(output, rows[~still], w[~still], start, end)
-        return found
+        return dense.of_step(output, rows, w, start, end)
 
     def rate_at(self, name, t):
         """What the solver gives of a flow at a time inside the present window."""

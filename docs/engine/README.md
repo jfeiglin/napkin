@@ -139,7 +139,7 @@ method. When the forced method cannot hold the set, the run stops with the failu
 | Component | A set whose rates move, with directed flows only and no keyed read that moves, at any size. Each segment takes a closed form where one holds, and the integration loop of Sparse runs the others. |
 | Sparse | Any other set whose rates move. |
 | Declared | The set of a declared solver whose problem reads nothing that moves. |
-| MovingDeclared | The set of a declared solver whose problem reads a moving stock or the time. It has at most 20 stocks. |
+| MovingDeclared | The set of a declared solver whose problem reads a moving stock or the time. |
 
 An endpoint setting is a capacity or a request of an `outflow` or an `inflow`, or a stage that sets
 one. [methods.md](methods.md) tells how each method calculates its stocks.
@@ -484,7 +484,7 @@ factor is `Numerics.comparison_factor`, the larger of `rtol` and `atol_factor`.
 | Conservation allowance | `atol_factor × scale` | The retirement of an occurrence's stock and the amounts of a frozen stock. At setup, a start value can miss a bound by `atol_factor × max(scale, \|value\|)`. |
 | Integration accuracy | `rtol`, and `atol_factor` times the scale of each stock | The numerical methods ([methods.md](methods.md#integration-tolerances)). |
 | Crossing tolerance | `crossing`, 1e-8 h | The time of a contact or a crossing, and the time between two moments. |
-| Step cap | `max_step`, 1 h, or the `resolution` of the scenario | The interval at which a numerical method reads its roots or its conditions, and its field, inside a long step; the longest step of MovingDeclared ([methods.md](methods.md#integration-tolerances)). |
+| Step cap | `max_step`, 1 h, or the `resolution` of the scenario | The interval at which a numerical method reads its conditions, and its field, inside a long step ([methods.md](methods.md#integration-tolerances)). |
 
 No configuration sets the tolerances and the limits of the numerical methods themselves. They are
 the constants of `napkin/engine/numerics.py`, with one name and one line of text for each

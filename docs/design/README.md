@@ -150,7 +150,7 @@ libraries.
 
 | Library | What napkin uses it for | Where |
 | --- | --- | --- |
-| SciPy `Radau` | The integrator of the continuous engine. The engine drives it one step at a time. Each numerical method makes its own instance: Component, Sparse and MovingDeclared. `solvers.py` gives the helpers that the methods share. | `napkin/engine/continuous/integrate.py`, `napkin/engine/timeline/sparse.py`, `napkin/engine/timeline/declared.py`, `napkin/engine/solvers.py` |
+| SciPy `Radau` | The integrator of the continuous engine. The integration loop makes each instance and drives it one step at a time, for Component, Sparse and MovingDeclared. `solvers.py` gives the helpers that the loop and the methods share. | `napkin/engine/continuous/loop.py`, `napkin/engine/solvers.py` |
 | HiGHS, through its Python interface `highspy` ([change 41](decisions.md#change-41)) | The linear programs of the sharing at a bound, and the instance of each solve of the solve library (each declared solver, and local sharing) | `napkin/engine/solve/highs.py`, `napkin/engine/solve/kept.py` |
 | `qdldl` | The LDL' factorization of the final distance step of a declared solver ([change 18](decisions.md#change-18)) | `napkin/engine/solve/distance.py` |
 | SciPy `quad` | The amount that a curved rate moves over an interval | `napkin/engine/continuous/transfers.py` |

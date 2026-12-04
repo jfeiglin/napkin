@@ -197,11 +197,11 @@ yard:
         assert observed == pytest.approx(expected, abs=math.ulp(expected), rel=0)
 
 
-def test_a_released_store_never_reuses_an_answer_solved_while_it_was_held(monkeypatch):
-    from napkin.engine.timeline.declared import MovingDeclared
-
+@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+def test_a_store_released_from_its_floor_follows_the_closed_form(method):
     # The stock is held empty until the inflow passes the outflow, at 0.5 h. Its release is found on
-    # the trajectory with the store still held; the next segment then starts with it free.
+    # the trajectory with the store still held; the next segment then starts with it free, and each
+    # answer there is solved with it free: the stock is (t - 0.5 h)² L/h² from then on.
     text = """scenario "A stock released from its floor"
     horizon 1 h
 yard:
@@ -211,35 +211,11 @@ yard:
     flow tap: this.stock -> SINK
         request = 1 L/h
 """
-    model = use_method(text, 'moving_declared', 'tap')
-    solve, at = MovingDeclared.answer, MovingDeclared._at
-    flags, made, stale, hits = [], {}, [], []
-
-    def answer(self, t, low, high):
-        if flags and flags[-1] is None:
-            flags[-1] = (low.tobytes(), high.tobytes())
-        return solve(self, t, low, high)
-
-    def checked(self, t, y):
-        flags.append(None)
-        try:
-            found = at(self, t, y)
-        finally:
-            used = flags.pop()
-        now = (self.low.tobytes(), self.high.tobytes())
-        if used is not None:
-            made[id(found)] = used
-        else:
-            hits.append(float(t))
-            if made.get(id(found), now) != now:
-                stale.append(float(t))
-        return found
-
-    monkeypatch.setattr(MovingDeclared, 'answer', answer)
-    monkeypatch.setattr(MovingDeclared, '_at', checked)
+    model = use_method(text, method, 'tap')
     record = Run(Plan.of(model.program, model.configuration)).run()
     assert record.failure is None and record.end == 1
-    assert hits and not stale
+    (stock,) = read(record, model.program, ['yard.stock'], [0.25, 0.5, 0.75, 1])
+    assert stock.values == pytest.approx([0, 0, 1 / 16, 1 / 4], rel=0, abs=1e-9)
 
 
 def test_a_subnormal_request_is_no_claim_of_a_declared_solver(recwarn):

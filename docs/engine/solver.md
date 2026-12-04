@@ -304,7 +304,7 @@ differ from zero when the route equations require it.
   each affected solver once, in the order of the levels of the sets. The results publish together. A
   problem equal to the one that the solver answered last is not solved again.
 - **Between moments.** For Declared, the answer holds until a stock meets a bound or leaves one. For
-  MovingDeclared, the engine solves at each trial state of its integrator. These trial solves are not
+  MovingDeclared, the engine solves at each trial state of the integration loop. These trial solves are not
   in the trace ([methods.md](methods.md#movingdeclared)).
 - **In the trace.** Each solve that publishes is a `solve` entry, at its time and its round.
 - **After a failure.** A failed solve publishes nothing. The run stops before a trigger or a report can
@@ -354,8 +354,7 @@ These other stops of a solver set are not `SolveFailure` names. Each stops the r
 that names the solver:
 
 - an unsupported form;
-- two solvers in one set;
-- a MovingDeclared set of more than 20 stocks.
+- two solvers in one set.
 
 ## Reproducibility
 
