@@ -336,6 +336,15 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - Fixed: big_legs and goal_max complete. They stopped on a residue of roundoff (`placement_refused`)
   and on an undecided departure (`departure_unresolved`). Both agree with the reference interpreter
   (audit 4.2, 3.1) (D2).
+- Changed: a move or an assignment that leaves a stock outside its range by no more than the roundoff
+  of its floats puts the stock on its bound, and the books record the residue; past that band the
+  write fails and moves nothing, as before (change 32). A contact whose level misses its target by the
+  roundoff of the stock's traffic, or of the time of the contact, goes on in the same way. The band is
+  the largest of the band of the stock, the roundoff of what went through it, and its rate times the
+  roundoff of the time (`numerics.residue_band`). These runs stopped with `outside_range` or
+  `contact_residue` since D2; no case of `tools/verify.py` changes. The reference interpreter applies
+  the same band to a move. A stock whose traffic is many orders above its own scale still holds its
+  level only to the roundoff of that traffic ([known issues](docs/known-issues.md)) (D2f).
 - The exact ledger is deleted: its reconciliation (`stocks.py` from 1,025 to 116 lines), the decimal
   amounts and the quadrature of `continuous/transfers.py`, the placement rows of declared solvers, its
   shapes in the record (`BalancePoint`, `History.charged_pieces`, the `Fraction` pieces) and its fields
