@@ -13,15 +13,15 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .continuous import dense
 from .failures import SimulationError
+from .locate import Line, bound_crossings, first_change
 from .numerics import bound_band, on_bound
 
 
 @dataclass(frozen=True)
 class ArmedFaces:
     """Stock rows and directed levels watched throughout one numerical segment, each with its band
-    (`dense.bound_crossings`): the band of the stock at its bound, and none for a release."""
+    (`locate.bound_crossings`): the band of the stock at its bound, and none for a release."""
 
     rows: np.ndarray
     levels: np.ndarray
@@ -30,9 +30,26 @@ class ArmedFaces:
     kinds: tuple[str, ...]
 
     def crossings(self, output, start, end, accepted_end=None):
-        for at, i in dense.bound_crossings(
+        for at, i in bound_crossings(
             output, start, end, self.rows, self.levels, self.directions, self.bands, accepted_end=accepted_end
         ):
+            yield at, int(self.rows[i]), self.kinds[i]
+
+    def on_lines(self, since, values, rates, start, end):
+        """The same changes for stocks that move on lines through the step (`values` at `since`, moving
+        at `rates`), each in closed form (`locate.Line`): a held rate reaches its face at its line's
+        start plus the distance over its rate, as the record of the line gives it."""
+        found = []
+        for i, row in enumerate(self.rows.tolist()):
+            rate = float(rates[row])
+            if not rate or not math.isfinite(self.levels[i]):
+                continue
+            line = Line(since, float(values[row]), rate, origin=float(self.levels[i]))
+            direction = int(self.directions[i])
+            at = first_change(None, start, end, band=float(self.bands[i]), exact=line, held=-direction)
+            if at is not None:
+                found.append((at, i))
+        for at, i in sorted(found):
             yield at, int(self.rows[i]), self.kinds[i]
 
 
@@ -63,25 +80,25 @@ class StockFaces:
         return np.clip(values, self.lower, self.upper)
 
     def contact(self, row, value, slope, at, name):
-        """The next physically distinct bound on a held line. A sub-band outward
-        residual already at its face can reach a material breach, never that same root again."""
+        """The next physically distinct bound on a held line, by the band rule (`locate.first_change` on a
+        `Line`): the arrival at the bound ahead of it, or, from the band of the bound where the line
+        starts, the first float past the band. A sub-band outward residual already at its face can reach
+        a material breach, never that same root again."""
         if slope == 0.0:
             return math.inf
         lower = slope < 0
         target = self.lower[row] if lower else self.upper[row]
         if not math.isfinite(target):
             return math.inf
-        distance = (target - value) / slope
-        if distance <= 0:
-            floor = self.low_floor[row] if lower else self.high_floor[row]
-            band = float(bound_band(self.factor, floor, value))
-            if abs(value - target) > band:
-                raise SimulationError(
-                    f'{name}: the accepted transfers move it past its bound at {at:g} h', kind='past_bound'
-                )
-            beyond = math.nextafter(target + (-band if lower else band), -math.inf if lower else math.inf)
-            distance = (beyond - value) / slope
-        return max(math.nextafter(at, math.inf), at + distance)
+        floor = self.low_floor[row] if lower else self.high_floor[row]
+        band = float(bound_band(self.factor, floor, value))
+        if (target - value) / slope <= 0 and abs(value - target) > band:
+            raise SimulationError(
+                f'{name}: the accepted transfers move it past its bound at {at:g} h', kind='past_bound'
+            )
+        line = Line(at, value, slope, origin=target)
+        found = first_change(None, at, math.inf, band=band, exact=line, held=1 if lower else -1)
+        return math.inf if found is None else found
 
     def bands(self, rows, directions):
         """The band of each stock of `rows` at its lower bound (direction -1) or its upper bound (1):
@@ -93,7 +110,7 @@ class StockFaces:
     def armed(self, low, high, *, releases=None):
         """Free stocks watch their finite bounds, each with its band (`bands`): a step that starts in
         the band of a bound, at the bound or past it, has no event at its start
-        (`dense.bound_crossings`). A held stock (`releases`: the levels at which they are held) watches
+        (`locate.bound_crossings`). A held stock (`releases`: the levels at which they are held) watches
         the edge of the band of its bound on the inside, and at least the next float past its level:
         past that edge, the stock is no longer on its bound (`numerics.on_bound`)."""
         free = ~(low | high)

@@ -20,6 +20,8 @@ import pkgutil
 from collections.abc import Mapping
 from pathlib import Path
 
+import pytest
+
 import napkin.core
 import napkin.program
 from napkin.core import ops
@@ -118,6 +120,36 @@ def _reads_an_operation(function):
     )
 
 
+def _analysis(node):
+    """Whether a node is a function that gives a linear form, a sign or a coefficient (`WORDS`)."""
+    return isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and bool(
+        WORDS & set(node.name.strip('_').split('_'))
+    )
+
+
+@pytest.mark.parametrize(
+    ('snippet', 'second'),
+    [
+        ("def linear_part(node):\n    if node.op == 'add':\n        return node.args", True),
+        ("def _sign_of(node):\n    return ops.operation_of(node) == 'neg'", True),
+        ('def linear_part(node):\n    return linear.form(node)', False),
+        ('def evaluated(node):\n    return node.op', False),
+    ],
+)
+def test_the_scan_finds_a_second_linear_form_or_sign(snippet, second):
+    """A function that gives a linear form, a sign or a coefficient and reads the operation of a node."""
+    function = ast.parse(snippet).body[0]
+    assert (_analysis(function) and _reads_an_operation(function)) is second
+
+
+def test_the_scan_finds_a_second_driver_and_an_unchecked_table():
+    """A walk that drives a generator itself, and a table of handlers that `ops.handlers` did not check."""
+    assert _drives(ast.parse('found = walk.send(value)'))
+    assert not _drives(ast.parse('found = next(walk)'))
+    table = {'neg': abs, 'pos': abs}
+    assert _handlers(table) and not isinstance(table, ops.Handlers)
+
+
 def test_one_linear_form_and_one_sign_in_the_core_and_the_program():
     paths = [
         *sorted(CORE.rglob('*.py')),
@@ -128,9 +160,7 @@ def test_one_linear_form_and_one_sign_in_the_core_and_the_program():
         if path in HOMES:
             continue
         for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and WORDS & set(
-                node.name.strip('_').split('_')
-            ):
+            if _analysis(node):
                 place = f'{path.relative_to(ROOT)}:{node.name}'
                 named.add(place)
                 assert not _reads_an_operation(node), (

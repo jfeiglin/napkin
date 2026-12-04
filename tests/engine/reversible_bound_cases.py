@@ -1,17 +1,15 @@
 """Two tanks exchange a signed rate whose unconstrained inventory has an interior minimum."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from fractions import Fraction as F
 from hashlib import sha256
 from math import isclose
 from random import Random
-from unittest.mock import patch
 
 from numpy.polynomial.chebyshev import chebder, chebroots
 
 from napkin.engine.timeline import Plan, Run, read
-from napkin.engine.timeline.declared import MovingDeclared
 from napkin.model.compile import compile_text
 from napkin.program.record import Key
 from tests.reference.errors import NotCovered
@@ -19,12 +17,9 @@ from tests.reference.from_program import run_of, values_at
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 KEYS = (Key('yard', ('a',)), Key('yard', ('b',)))
-METHODS = {'sparse': 'Sparse', 'component': 'ComponentWay', 'declared': 'MovingDeclared', 'secant': 'Lines'}
+# The method that each case runs on (`Way.method`).
+METHODS = {'sparse': 'sparse', 'component': 'component', 'declared': 'moving_declared', 'secant': 'lines'}
 DECLARED_EVALUATIONS = 1500
-
-
-class _TrialLimit(Exception):
-    """A moving solver exhausted the per-spelling trial budget before reaching the horizon."""
 
 
 @dataclass(frozen=True)
@@ -167,39 +162,17 @@ def _extrema(record, key):
 
 
 def _engine(model, method, case, times):
-    machine = Run(Plan.of(model.program, model.configuration))
+    configuration = model.configuration
     if method == 'declared':
-        # MovingDeclared debits Numerics.max_evaluations (evaluation_budget). A smaller budget of
-        # its own, counted through its ordinary integrated field, gives a stalled run a reproducible
-        # failure with the state that it reached, and the other spelling can still run.
-        evaluate = MovingDeclared._integrated_rates
-        count = 0
-
-        def counted(way, at, state):
-            nonlocal count
-            if count == DECLARED_EVALUATIONS:
-                raise _TrialLimit(
-                    type(way).__name__,
-                    {
-                        'completed_evaluations': count,
-                        'accepted_at': float(way.t),
-                        'trial_at': float(at),
-                        'accepted_levels': dict(zip(way.stores, map(float, way.y), strict=False)),
-                    },
-                )
-            count += 1
-            return evaluate(way, at, state)
-
-        try:
-            with patch.object(MovingDeclared, '_integrated_rates', counted):
-                record = machine.run()
-        except _TrialLimit as stop:
-            way, details = stop.args
-            return way, {'trial_budget': details}
-    else:
-        record = machine.run()
+        # MovingDeclared counts its evaluations against Numerics.max_evaluations: a budget smaller than
+        # the default stops a stalled run soon, by name (evaluation_budget), with the record that it
+        # reached, and the other spelling can still run.
+        numerics = replace(configuration.numerics, max_evaluations=DECLARED_EVALUATIONS)
+        configuration = replace(configuration, numerics=numerics)
+    machine = Run(Plan.of(model.program, configuration))
+    record = machine.run()
     flow = 'yard.forward' if method == 'component' else 'yard.pipe'
-    way = type(machine.ways.instance_of(flow)).__name__
+    way = machine.ways.instance_of(flow).method
     errors = {}
     if way != METHODS[method]:
         errors['method'] = way, METHODS[method]

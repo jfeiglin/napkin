@@ -17,14 +17,7 @@ CEILING = '(2 - t / (1 h)) * (1 L/h)'
 # At 1 L/h that shifts a located time by the same number of hours. This
 # tolerance keeps the checks strictly on their own side of the 5e-9 h gap.
 KINK_ERROR = 1.5e-9
-METHODS = {
-    'family': 'Family',
-    'lines': 'Lines',
-    'component': 'ComponentWay',
-    'sparse': 'Sparse',
-    'declared': 'DeclaredWay',
-    'moving_declared': 'MovingDeclared',
-}
+METHODS = ('family', 'lines', 'component', 'sparse', 'declared', 'moving_declared')
 
 
 def configured(case, method):
@@ -93,7 +86,7 @@ def results(case, restore, *, breakpoint='yard.clock.step[0]', stop_at=1, method
     run = Run(plan(), (Breakpoint(breakpoint),) if restore else ())
     record = run.run()
     if method:
-        assert type(run.ways.instance_of('yard.fill')).__name__ == METHODS[method]
+        assert run.ways.instance_of('yard.fill').method == method
     if restore:
         assert isinstance(record, Checkpoint) and record.stop.t == stop_at
         data = dumps(record)

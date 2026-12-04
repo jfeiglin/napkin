@@ -103,7 +103,7 @@ def test_eligible_outcomes_with_no_weight_have_no_draw():
     record = run(guard({'SHUT': 1, 'WAIT': 0}), Configuration(Request(2), mode=SAMPLED, seed=1))
     # With SHUT barred, only WAIT is eligible, with no weight.
     assert record.failure is not None
-    assert 'no eligible outcome has a weight to draw (eligible: WAIT)' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'no_outcome'
 
 
 def test_the_guards_are_read_once_before_the_selector():

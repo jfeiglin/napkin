@@ -73,7 +73,10 @@ KINDS = {
     'switch_draw': 'A switch draws from a distribution that is not categorical.',
     # Occurrences and limits.
     'frozen': 'A write, a move or a flow changes a store of a finished occurrence, which is frozen.',
-    'retirement': 'An occurrence finishes while a store of its own holds more than its allowance.',
+    'retirement': (
+        'An occurrence finishes while a store of its own holds more than the band of a residue of the '
+        'store at zero.'
+    ),
     'occurrence_limit': (
         'An event starts more occurrences than `max_occurrences` allows, or more active occurrences '
         'than `max_active` allows.'

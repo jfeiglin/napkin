@@ -207,6 +207,7 @@ def _observe(case, model, reference):
     if reference:
         record, error = run_of(model.program, model.configuration)
         failure = str(error) if error is not None else ''
+        refused = error is not None and 'nothing is moved' in str(error)  # the oracle's words
         at = record.view.t
         amounts = tuple(value_at(record, model.program, key, at) for key in keys)
         moves = tuple(
@@ -218,13 +219,14 @@ def _observe(case, model, reference):
     else:
         record = run(model.program, model.configuration)
         failure = record.failure.detail('message') if record.failure else ''
+        refused = record.failure is not None and record.failure.detail('kind') == 'outside_range'
         at = record.end
         amounts = tuple(row.values[0] for row in read(record, model.program, keys, [at]))
         moves = tuple(
             (entry.t, entry.detail('source'), entry.detail('destination'), entry.detail('amount'))
             for entry in record.entries('move')
         )
-    outcome = 'refused' if 'nothing is moved' in failure else (failure or 'finished')
+    outcome = 'refused' if refused else (failure or 'finished')
     number = Fraction if reference else float
     expected_moves = tuple((at, 'yard.' + src, 'yard.' + dst, number(n)) for at, src, dst, n in case.moves)
     checks = {

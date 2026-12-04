@@ -115,7 +115,7 @@ def _sampled(paths, times, with_scales, program, configuration, record):
     scales = ()
     stop = stopped(record)
     if with_scales and stop is None:
-        reader = Reader(record, program)
+        reader = Reader.of(record, program)
         scales = tuple(tuple(reading_scale(reader, program, path, at) for at in times) for path in paths)
     return Sample(configuration.seed, values, draws, len(record.near_ties()), stop, scales)
 

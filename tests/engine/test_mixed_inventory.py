@@ -91,7 +91,7 @@ def test_repeated_small_deposits_pay_the_refund_and_leave_no_extra_inventory(dep
     program, config = cycle(4_000_000, deposit, count, excess=1e-7)
     record = run(program, config)
     assert record.failure is not None and record.failure.t == 4, record.failure
-    assert 'nothing is moved' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'outside_range'
     tank, refund = read(record, program, ['yard.tank', 'yard.refund'], [3])
     assert tank.values == (0,)
     assert refund.values == pytest.approx((deposit * count,), abs=1e-14, rel=0)
@@ -266,7 +266,7 @@ def test_a_small_deposit_survives_continuous_flow_until_the_stock_reaches_a_boun
     if bounded:
         assert error is not None
         assert record.failure is not None and record.failure.t == 3
-        assert 'nothing is moved' in record.failure.detail('message')
+        assert record.failure.detail('kind') == 'outside_range'
         assert read(record, program, ['tank.water'], [2])[0].values == (0,)
     else:
         assert error is None

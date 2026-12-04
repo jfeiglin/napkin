@@ -163,7 +163,7 @@ def drain(seed):
             else:
                 assert record.failure is not None
                 assert record.failure.t == pytest.approx(float(end), abs=1e-6)
-                assert 'cannot answer' in record.failure.detail('message')
+                assert record.failure.detail('kind') == 'solve_failed'
                 times = [time for time in times if time < end]
                 staff = staff[: len(times)]
             care = [level - least for level in staff]

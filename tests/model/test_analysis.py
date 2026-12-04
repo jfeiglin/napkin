@@ -110,6 +110,5 @@ def test_a_bound_that_reads_an_input_holds_the_store_at_the_value_of_the_run():
 
 def test_a_bound_that_cannot_be_a_number_stops_the_run_and_names_its_expression():
     record, _ = queue(upper='1 L * (this.cap / (this.cap - this.cap))')
-    assert record.failure is not None
-    message = record.failure.detail('message')
-    assert 'queue.cap - queue.cap' in message and 'division by zero' in message
+    assert record.failure is not None and record.failure.detail('kind') == 'evaluation'
+    assert 'queue.cap - queue.cap' in record.failure.detail('message')

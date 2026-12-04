@@ -127,9 +127,17 @@ failure of a record gives its kind (`record.failure.detail('kind')`, one of
 [engine/README.md](engine/README.md#when-a-run-stops).
 
 A `Record` has its `manifest`, its `histories`, its `trace` and its `failure`. `record.entries(kind)`
-gives the entries of the trace, and `record.near_ties()` gives the decisions within the tolerance of
-their boundary. The manifest keeps the numerical settings of the run (`record.manifest.numerics`), and
-a reader of the record works under them.
+gives the entries of the trace, each of a kind of `napkin.program.record.KINDS`, and
+`record.near_ties()` gives the decisions within the tolerance of their boundary. The manifest keeps
+the numerical settings of the run (`record.manifest.numerics`), and a reader of the record works under
+them: a value that the reader works out has the bands and the tolerances of the run.
+
+A `Checkpoint` has the `program`, the `engine` that ran it, the `configuration`, the `breakpoints`, the
+`stop`, the logical `state` at the stop, the `record` so far, the `edits`, the `saved` state of the
+engine (bytes) and the `stops` so far. `napkin.engine.timeline.dumps(checkpoint)` gives the bytes of its
+file, and `napkin.engine.timeline.loads(data)` gives the checkpoint again, in this process or in
+another: it makes the run again from the saved state, which gives the state and the record. A
+[`Session`](#session) saves and loads with them.
 
 ```python
 import napkin
@@ -191,6 +199,45 @@ sparse None
 reservoir.storm: the method lines, which the configuration chooses, cannot hold this connected set (docs/engine/methods.md)
 ```
 
+### The limits and the budgets of a run
+
+Four settings of a configuration bound the work of a run and the size of its record. No statement of
+the language and no flag of a command sets them: the configuration of a compiled model has their
+defaults, and a Python caller sets them with `dataclasses.replace`.
+
+| Setting | Default | What it bounds | A run that passes it |
+| --- | --- | --- | --- |
+| `Limits` (`max_occurrences`, `max_active`, `max_rounds`) | 1,000,000; 100,000; 1,000 | The starts of one event over the run, the occurrences of one event that are active at once, and the rounds at one time ([language/events.md](language/events.md#limits-of-a-run)) | Stops with `occurrence_limit` or `round_limit`, which names the limit and the event. |
+| `Budgets` (`fair_programs`, `newton_steps`, `qp_iterations`) | 1,000; 500; 100,000 | The work of one solve of a declared solver: the linear programs of its fair sharing, the Newton steps of each distance stage, and the iterations of the exact fallback of a distance stage ([engine/solver.md](engine/solver.md#budgets)) | Stops with `solve_failed`. A distance stage that passes `newton_steps` goes to its fallback. |
+| `Numerics.max_evaluations` | 2,000,000 | The evaluations of the rates of one connected set over the run, on Component, Sparse and MovingDeclared | Stops with `evaluation_budget`. |
+| `Request.pieces` | 10,000,000 | The pieces of the histories that the record keeps | The record ends at the last check whose history fits, with the failure `record_budget`. |
+
+Each is a setting because it stops a runaway run or a costly solve, not because it shapes an answer.
+A run that stays within them gives the same histories and the same trace whatever they are. A run
+that passes one stops with the failure of its kind, and the engine gives no other answer in its
+place. Each counts work, never seconds, so a run that succeeds on one machine succeeds on another. A
+caller lowers one to stop a run sooner, or raises one for a run that passes it. The run store keeps a
+run under its whole configuration, so these settings are part of the key of a stored run.
+
+```python
+from dataclasses import replace
+
+import napkin
+from napkin.program.config import Limits
+
+model = napkin.load_scenario('examples/reservoir')
+numerics = replace(model.configuration.numerics, max_evaluations=10)
+record = napkin.run(model.program, replace(model.configuration, numerics=numerics))
+print(record.failure.t, record.failure.detail('kind'))
+record = napkin.run(model.program, replace(model.configuration, limits=Limits(max_rounds=100)))
+print(record.failure)
+```
+
+```text
+0.0 evaluation_budget
+None
+```
+
 ## read
 
 ```text
@@ -208,6 +255,10 @@ These values are `Unavailable`:
 - a value of an occurrence before its start.
 
 A path that names no value of the program raises `KeyError`.
+
+A record has one reader (`napkin.engine.timeline.record.Reader.of`), which the first read of the
+record makes, with its plan. Every later `read` and `report` of the record shares it, so a second read
+builds nothing again.
 
 ```python
 import napkin

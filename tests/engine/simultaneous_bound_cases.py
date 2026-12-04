@@ -14,7 +14,7 @@ from napkin.program.record import Key
 from tests.reference.from_program import run_of, value_at
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
-METHODS = {'family': 'Family', 'lines': 'Lines', 'declared': 'DeclaredWay', 'sparse': 'Sparse'}
+METHODS = ('family', 'lines', 'declared', 'sparse')
 
 
 def _data(seed):
@@ -107,10 +107,10 @@ def _case(seed, method, cut):
     model = compile_text(source, UNITS)
     machine = Run(Plan.of(model.program, model.configuration))
     record = machine.run()
-    actual_method = type(machine.ways.instance_of('yard.pipe')).__name__
+    actual_method = machine.ways.instance_of('yard.pipe').method
     differences = {}
-    if actual_method != METHODS[method]:
-        differences['method'] = (actual_method, METHODS[method])
+    if actual_method != method:
+        differences['method'] = (actual_method, method)
     rate, at, _, floor, _, _ = _data(seed)
     donor, receiver = _stocks(seed, method)
     times = tuple(at * Fraction(k, 8) for k in range(35))

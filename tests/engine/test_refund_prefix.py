@@ -7,15 +7,13 @@ import pytest
 from napkin.engine import read
 from napkin.engine.report import report
 from napkin.engine.timeline import Plan, Run, dumps, loads
-from napkin.engine.timeline.component import ComponentWay
-from napkin.engine.timeline.sparse import Sparse
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
 
 
-@pytest.mark.parametrize('method', [ComponentWay, Sparse])
+@pytest.mark.parametrize('method', ['component', 'sparse'])
 @pytest.mark.parametrize('pause', ['none', 'empty', 'serialized'])
 def test_refund_from_large_stock_uses_the_accepted_transfer(method, pause, monkeypatch):
     source = """scenario "Refund"
@@ -38,7 +36,7 @@ plant:
     if pause != 'none':
         source += '    idle = event():\n        after 0.5 h\nplant.idle.start()\n'
     model = compile_text(source + 'plant.pay.start()\n', UNITS)
-    config = replace(model.configuration, method='sparse' if method is Sparse else 'component')
+    config = replace(model.configuration, method=method)
     stops = (Breakpoint('plant.idle.step[0]'),) if pause == 'serialized' else ()
     machine = Run(Plan.of(model.program, config), stops)
     # A rate assignment at the horizon can replace the method that integrated the ramp. Patch the class:
@@ -49,7 +47,7 @@ plant:
 
     def finish_ramp(run):
         if run is machine and run.arriving:
-            ramp_methods.append(type(run.ways.instance_of('plant.delivery')))
+            ramp_methods.append(run.ways.instance_of('plant.delivery').method)
         return finish(run)
 
     monkeypatch.setattr(Run, 'finish_arrival', finish_ramp)

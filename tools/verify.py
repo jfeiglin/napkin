@@ -126,8 +126,9 @@ DECISIONS = ('start', 'finish', 'commit', 'fire', 'move', 'failure', 'draw')
 KINDS = ('error', 'invariant', 'decision', 'value', 'missing')
 MOVED = 1e-6  # h, plus 1e-9 of the time: two decision times that agree
 RELATIVE = 1e-4
-# The engine's absolute tolerance factor (`Numerics.atol_factor`, as a record does not hold it): two
-# values within it times the value's scale agree, whatever the history's own size.
+# The absolute tolerance factor of the default numerical settings (`Numerics().atol_factor`), which
+# every case runs with (a record holds the settings of its run, `Manifest.numerics`): two values within
+# it times the value's scale agree, whatever the history's own size.
 ATOL_FACTOR = 1e-10
 QUICK_HOURS = 24.0
 QUICK_SHORTER = {'heat_wave_blackout': 2.0}  # its first hours are slow; 0b measures it alone
@@ -420,7 +421,6 @@ def _readings(model, record):
     from napkin.commands.run import held
     from napkin.engine import read
     from napkin.engine.timeline.plan import name_of
-    from napkin.engine.timeline.record import Reader
 
     end = float(record.end)
     checks = [float(t) for t in (record.manifest.check_times or ()) if float(t) <= end]
@@ -429,7 +429,7 @@ def _readings(model, record):
     times = sorted({*checks, *(end * k / 64 for k in range(65))})
     paths = list(held(record, model.program))
     rows = read(record, model.program, paths, times)
-    reader = Reader(record, model.program)
+    reader = _reader(record, model.program)
     return {
         'paths': paths,
         'times': times,
@@ -442,6 +442,14 @@ def _readings(model, record):
             if name in reader.plan.values and reader.evaluates(name)
         ),
     }
+
+
+def _reader(record, program):
+    """The reader of a record, which every read of it shares (`Reader.of`). The tree of a commit before
+    it (a `baseline` of an older commit runs this file there) makes one."""
+    from napkin.engine.timeline.record import Reader
+
+    return Reader.of(record, program) if hasattr(Reader, 'of') else Reader(record, program)
 
 
 def _engine_digest():
@@ -575,9 +583,7 @@ def _invariants(model, record, numerics):
 def invariants(model, record, numerics):
     """The violations of the rules that each record must obey (see the module), as texts: none when
     each rule holds."""
-    from napkin.engine.timeline.record import Reader
-
-    reader = Reader(record, model.program)
+    reader = _reader(record, model.program)
     factor = float(record.manifest.numerics.comparison_factor)
     scales = dict(record.manifest.comparison_scales)
     end = float(record.end)

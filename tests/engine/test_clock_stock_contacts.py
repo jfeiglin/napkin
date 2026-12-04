@@ -51,10 +51,7 @@ yard.clock.start()
     checkpoint = run.run()
     assert isinstance(checkpoint, Checkpoint)
     way = run.ways.instance_of('yard.link')
-    assert (
-        type(way).__name__
-        == {'component': 'ComponentWay', 'sparse': 'Sparse', 'moving_declared': 'MovingDeclared'}[method]
-    )
+    assert way.method == method
     # The engine and the reference interpreter put the tank on its threshold, and each leg keeps the
     # amount of its trajectory to the moment, which groups the switch of the clock: the difference is
     # the residue of the contact (docs/design/decisions.md, change 37).

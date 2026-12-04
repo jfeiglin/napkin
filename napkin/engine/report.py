@@ -165,7 +165,8 @@ class Report:
     time to which the record reaches, why it stopped there (None for a run to its horizon), and each
     record that a trail cites, (name, kind, text) (None for a report that builds no trail). A
     frozen-stock failure also supplies every contributing (stock, direction, leg) at the first
-    violation, in diagnostic order."""
+    violation, in diagnostic order, and a contact that misses its targets (`contact_residue`) each
+    (stock, level, target) of its batch."""
 
     times: tuple[float, ...]
     values: tuple[Reported, ...]
@@ -174,7 +175,6 @@ class Report:
     stopped: str | None = None
     records: tuple[tuple[str, str, str], ...] | None = None
     violations: tuple[tuple[str, str, str], ...] = ()
-    attempts: tuple[tuple[str, str, str, float, float], ...] = ()
     placements: tuple[tuple[str, float, float], ...] = ()
     rate_guard_note: str = ''
 
@@ -207,7 +207,7 @@ def report(record, program, configuration, paths, times, lags=None, options=(), 
     if unknown:
         raise ValueError(f'a lag of {unknown[0]}, which the report does not select')
     end, stopped = _end(record, horizon)
-    reader = Reader(record, program)
+    reader = Reader.of(record, program)
     # The proofs serve the lags (that a value never falls) and the trails (what a value reads).
     proofs = Proofs(program, configuration, _changes(record, program)) if lags or trails else None
     trail = _Trail(record, program, table, proofs, reader, tuple(options)) if trails else None
@@ -252,7 +252,6 @@ def report(record, program, configuration, paths, times, lags=None, options=(), 
         stopped,
         None if trail is None else trail.records(),
         failure_details('violations'),
-        failure_details('attempts'),
         failure_details('placements'),
         record.rate_guard_note,
     )

@@ -136,7 +136,7 @@ method. When the forced method cannot hold the set, the run stops with the failu
 | --- | --- |
 | Family | One directed flow with no endpoint settings, whose rates read nothing that moves. All such sets run together on arrays. |
 | Lines | Any other set whose rates read nothing that moves. |
-| Component | A set whose rates move, with directed flows only and no keyed read that moves, at any size. Each segment takes a closed form where one holds, and the integration loop of Sparse runs the others. |
+| Component | A set whose rates move, with directed flows only and no keyed read or dynamic read that moves, at any size. Each segment takes a closed form where one holds, and the integration loop of Sparse runs the others. |
 | Sparse | Any other set whose rates move. |
 | Declared | The set of a declared solver whose problem reads nothing that moves. |
 | MovingDeclared | The set of a declared solver whose problem reads a moving stock or the time. |
@@ -221,6 +221,19 @@ Between two moments each connected set runs on its method. The next moment is th
 - an event of a method (a stock that reaches a bound, the end of a segment) that changes what a
   condition or another set reads.
 
+Every surface that a step reads changes by one rule, and one locator finds where
+(`napkin/engine/locate.py`, `first_change`): a stock against its bound, a switch in a rate, a
+trigger's condition, the release of a held stock and the exit of a held comparison. A step that starts
+on the band of a surface makes no event at its start; its event is the first exit from the band, or the
+first arrival at the surface from off it ([the band rule](../language/numerics.md#the-band-rule)). The
+locator reads the most exact form of the surface that the method gives: a clock time, a line, the cubic
+of a Radau step, a bound on its motion over each piece, or else the reads of the step. It places an
+arrival at its root, an exit at the first float time past the band, and a trigger's condition to the
+crossing tolerance ([where a change is placed](../language/numerics.md#where-a-change-is-placed)). A
+contact of a condition puts the stock that it reads at the level of its root (`Triggers.anchor`): where
+the band of the condition is below the roundoff of its values, at the level next to the root, on the
+side that the run reached.
+
 A condition on a value that moves is watched step by step
 ([change 20](../design/decisions.md#change-20); `napkin/engine/timeline/triggers.py`). For a value on a line, the engine calculates the time of the
 crossing exactly. For a value on a curve, it reads the form of the method's solution over each step:
@@ -275,8 +288,10 @@ A run gives one record (`napkin/program/record.py`). It holds:
   `value + rate * (time - t)` from its time until the next piece. A curved piece holds a
   Chebyshev series of degree 8 or less. A step of the sparse integrator gives one piece of each
   value from what the step computed, and the recorder reads no rate again
-  (`record.collocated`). A stock's piece is the step's dense cubic. A flow's piece is the cubic
-  through what local sharing gave at the step's start and at its three collocation nodes. Over the
+  (`record.collocated`). A stock's piece is the step's dense cubic. It is a line only where the four
+  values of the step are on a line to their roundoff: the tolerance of the stock does not make a
+  curve into a line. A flow's piece is the cubic through what local sharing gave at the step's
+  start and at its three collocation nodes, by the same rule. Over the
   whole step, it moves what the step's books hold. A flow that jumped at the start, as one does that
   begins to ask there, has the quadratic through the nodes, which the step integrated: it opens at
   what holds just after. A flow's history therefore has the precision of the integration, not of a
@@ -298,7 +313,8 @@ A run gives one record (`napkin/program/record.py`). It holds:
 
 **The budget of pieces.** `request.pieces` sets the limit for the requested histories that the
 record keeps. The engine counts every piece of those histories, a piece at an inclusive cutoff
-too. A value that the reader calculates uses no pieces. So a request of only such values never
+too, with one function (`napkin.program.record.charged`), which the run and the record share. A value
+that the reader calculates uses no pieces. So a request of only such values never
 stops at its budget.
 
 If the record exceeds the budget, the engine selects the latest check time whose complete
@@ -329,7 +345,9 @@ keeps its original coefficients and fit length when the stop falls inside its in
 time, in the declared unit of the path. A value comes only from what the record holds. Any other
 value is `Unavailable` with the reason: a time before 0 h or after the stop, a value that the record
 does not hold. The reader calculates a formula, a reduction, a keyed read, a dynamic read and the
-time of a change at each time, from the recorded values of what it reads.
+time of a change at each time, from the recorded values of what it reads. A record has one reader
+(`Reader.of`), which its first read makes with its plan, and every later `read`, `report` and
+`Reader.history` of the record shares it.
 
 `Reader.history(key)` gives the pieces of any value that the manifest names. For a value that the
 record keeps, it gives that history. For a value that the reader calculates, it fits one curve from
@@ -590,7 +608,7 @@ The kinds (`failures.KINDS`):
 | `no_outcome` | No eligible outcome of a categorical draw has a weight. |
 | `switch_draw` | A switch draws from a distribution that is not categorical. |
 | `frozen` | A write, a move or a flow changes a store of a finished occurrence, which is frozen. |
-| `retirement` | An occurrence finishes while a store of its own holds more than its allowance. |
+| `retirement` | An occurrence finishes while a store of its own holds more than the band of a residue of the store at zero. |
 | `occurrence_limit` | An event starts more occurrences than `max_occurrences` allows, or more active occurrences than `max_active` allows. |
 | `round_limit` | At one time, the run makes more rounds, or more segments of no length, than `max_rounds` allows. |
 | `evaluation_budget` | A method evaluates its rates more times than `max_evaluations` allows. |

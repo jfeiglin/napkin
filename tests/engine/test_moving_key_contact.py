@@ -83,9 +83,7 @@ def test_a_moving_member_key_selects_its_outgoing_row_at_the_grouped_stage(filte
     worker = Run(Plan.of(model.program, model.configuration))
     record = worker.run()
     assert record.failure is None and record.end == 2
-    assert type(worker.ways.instance_of('yard.inlet')).__name__ == (
-        'MovingDeclared' if declared else 'Sparse'
-    )
+    assert worker.ways.instance_of('yard.inlet').method == ('moving_declared' if declared else 'sparse')
     at = 0.99999999975
     water, before, afterward, again, level = read(
         record,

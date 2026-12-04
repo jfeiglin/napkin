@@ -136,14 +136,6 @@ KNOWN = {
         'the network stops at 3 h (chattering): the rate of f1.pipe reads s0.water through a condition',
     ),
     **rows(['relay'], PLAIN, '4.5', 'C2', 'the relay stops at 5 h (chattering), where it holds 10 L'),
-    **rows(
-        ['two_outflows'],
-        ['sparse'],
-        'new',
-        'C1',
-        'new: Sparse puts the contact of the tank with its bound one float after 2.5 h, so at 2.5 h it '
-        'reads the rates of before the contact',
-    ),
 }
 # The cases that the reference interpreter does not cover today.
 UNCOVERED = {

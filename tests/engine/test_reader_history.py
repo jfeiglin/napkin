@@ -3,10 +3,13 @@ value that the reader reads from it; a fit of the reader's values for a value th
 (`Reader.evaluates`), cut at the corners of a min or a max and at each change of a yes/no. And the
 values that a record lists (`Reader.keys`)."""
 
+import pickle
+
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline.record import Reader, key_of
+from napkin.engine.timeline.plan import Plan
+from napkin.engine.timeline.record import Reader, key_of, named, stock_ledgers
 from napkin.model.compile import compile_text
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
@@ -71,3 +74,42 @@ def test_the_keys_are_the_values_that_the_record_keeps_and_those_that_its_reader
     worked_out = set(keys) - stored
     assert all(reader.evaluates(str(key)) for key in worked_out)
     assert {key_of(program, path) for path in ('yard.peak', 'yard.capped', 'yard.full')} <= worked_out
+
+
+@pytest.fixture
+def plans(monkeypatch):
+    """The configurations of the plans that are made while a test runs (`Plan.of`)."""
+    made, of = [], Plan.of
+    monkeypatch.setattr(
+        Plan, 'of', lambda program, configuration: made.append(configuration) or of(program, configuration)
+    )
+    return made
+
+
+def test_a_record_has_one_reader_with_one_plan_which_every_read_shares(plans):
+    """The first read of a record makes its reader (`Reader.of`), and its plan; a later read, a fit of a
+    value that the reader works out and the ledgers of its stocks make no other. The samples of a fit
+    enter neither the reader's memory nor its evidence."""
+    model = compile_text(SOURCE, UNITS)
+    program, record = model.program, run(model.program, model.configuration)
+    del plans[:]
+    (capped,) = read(record, program, ['yard.capped'], [0.5])
+    reader = Reader.of(record, program)
+    assert len(plans) == 1 and capped.values == pytest.approx((0.3,))
+    (peak,) = read(record, program, ['yard.peak'], [0.25])
+    assert Reader.of(record, program) is reader and peak.values == (0.0,)
+    found, evidence = dict(reader.found), dict(reader.read)
+    assert len(reader.history(key_of(program, 'yard.peak')).pieces) > 2
+    list(stock_ledgers(program, record))
+    assert len(plans) == 1 and (reader.found, reader.read) == (found, evidence)
+    # A record goes through pickle as its fields: its reader is made again where a read needs it.
+    copied = pickle.loads(pickle.dumps(record))
+    assert copied == record and '_reader' not in vars(copied)
+
+
+def test_named_checks_the_keys_of_a_program_against_one_plan(plans):
+    model = compile_text(SOURCE, UNITS)
+    del plans[:]
+    assert named(model.program, key_of(model.program, 'yard.x')) == ('L', 1.0)
+    assert named(model.program, key_of(model.program, 'yard.peak')) == ('L', 1.0)
+    assert len(plans) == 1

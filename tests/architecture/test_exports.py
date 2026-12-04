@@ -65,6 +65,20 @@ def test_no_module_defines_a_module_hook_of_its_own():
     assert found == set()
 
 
+@pytest.mark.parametrize(
+    ('snippet', 'own'),
+    [
+        ('def __getattr__(name):\n    return import_module(TABLE[name])', 1),
+        ('__dir__ = lambda: sorted(TABLE)', 1),
+        ('__getattr__, __dir__ = _lazy(globals(), TABLE)', 1),
+        ('__getattr__, __dir__ = _exports(globals(), TABLE)', 0),
+    ],
+)
+def test_the_scan_finds_a_module_hook_of_its_own(snippet, own):
+    """A second rule of lazy names: a hook that a module defines, or gets from another helper."""
+    assert len([node for node in _hooks(ast.parse(snippet)) if not _from_the_helper(node)]) == own
+
+
 def test_the_three_packages_and_only_they_take_their_hooks_from_the_helper():
     found = {name for name, tree in _modules() if any(_from_the_helper(node) for node in _hooks(tree))}
     assert found == {f'{package.replace(".", "/")}/__init__.py' for package in PACKAGES}

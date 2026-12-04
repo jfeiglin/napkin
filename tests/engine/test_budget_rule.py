@@ -204,7 +204,7 @@ clock.tick.start()
         witness.setattr(Recorder, 'boundary', observe)
         whole = run(request)
     if stage_fails:
-        assert whole.failure.t == 1 and 'division by zero' in whole.failure.detail('message')
+        assert whole.failure.t == 1 and whole.failure.detail('kind') == 'evaluation'
     else:
         assert whole.failure is None
     starts = charged_starts(whole)
@@ -515,7 +515,7 @@ def test_an_inclusive_stage_failure_keeps_the_stock_line():
     program = tank(assign(this.ticks, 1 / this.ticks))
     request = Request(4, everything=False, keys=(WATER,), pieces=2)
     record = Run(Plan.of(program, Configuration(request))).run()
-    assert record.end == 2 and 'division by zero' in record.failure.detail('message')
+    assert record.end == 2 and record.failure.detail('kind') == 'evaluation'
     assert record.failure.detail('budget') is None
     assert record.history(WATER).pieces[-1] == Piece(0, 10, -2)
     assert record.value(WATER, 2) == 6

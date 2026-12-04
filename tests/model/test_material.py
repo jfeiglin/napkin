@@ -208,7 +208,7 @@ def test_an_assertion_of_a_sum_fails_when_a_flow_takes_from_its_stores():
         record.failure is not None
         and abs(record.failure.t - exit_time) <= model.configuration.numerics.crossing
     )
-    assert 'assert[0]: the assertion does not hold' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'assertion'
 
 
 def test_an_assertion_of_a_sum_of_stores_on_lines_is_certified_by_its_ends():

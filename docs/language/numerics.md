@@ -14,10 +14,12 @@ band**. It also tells what a declared scale can change, and which runs give the 
 5. [Scale hints](#scale-hints)
 6. [What a scale can change](#what-a-scale-can-change)
 7. [Contacts and placement](#contacts-and-placement)
-8. [Near-ties](#near-ties)
-9. [Numerical settings](#numerical-settings)
-10. [Reproducibility](#reproducibility)
-11. [The explicit-time rate check](#the-explicit-time-rate-check)
+8. [The band rule](#the-band-rule)
+9. [Where a change is placed](#where-a-change-is-placed)
+10. [Near-ties](#near-ties)
+11. [Numerical settings](#numerical-settings)
+12. [Reproducibility](#reproducibility)
+13. [The explicit-time rate check](#the-explicit-time-rate-check)
 
 ## The comparison band
 
@@ -181,7 +183,7 @@ A declared scale is part of the model. It can change three things:
 | What | How |
 | --- | --- |
 | A comparison inside the band | The floor of a comparison is the scale. A smaller scale makes the band narrower, so a comparison can change its result. |
-| The accuracy of integration | The absolute tolerance of a stock is `atol_factor` times its size. |
+| The accuracy of integration | The absolute tolerance of a stock is `atol_factor` times its size. The record keeps each step of the Radau method as the step calculated it, whatever the scale. It fits a closed form of Component to the tolerance of the stock. |
 | The choice among equally optimal answers of a solver | The final distance step divides each unknown that is no flow by its scale ([flows-and-solvers.md](flows-and-solvers.md#the-selection-order)). |
 
 A scale never changes a hard rule. What moves is conserved, a stock stays inside its range, and two
@@ -268,6 +270,63 @@ example, use different levels to start and to stop a flow, or give the flows a p
 
 The engine pages give the details ([engine/README.md](../engine/README.md)).
 
+## The band rule
+
+A **surface** is a value whose side the run reads inside a step: a stock against its bound, the two
+sides of a condition in a rate, of a trigger's condition or of a held comparison, and the level at
+which a held stock is released. Each surface has a band: the comparison band of what it compares (for
+a bound, the band of the stock at the bound). One rule says when a surface changes, for every surface
+and every method:
+
+- A step that starts on one side of a surface changes where it reaches the surface.
+- A step that starts on the band, at the surface or past it within the band, makes no event at its
+  start. Its event is the first exit from the band past the surface, or, after an exit from the band
+  on its own side, the first arrival at the surface. So a value that turns by less than the band at a
+  contact is no event, and no step ends where it starts.
+- A step that holds one side and starts past the band on the other side reads the surface the same
+  way, with the edge of the band on that side one band beyond its start. A moment that groups a switch
+  holds the side after the switch from up to the crossing tolerance before its time: the step reads
+  the switch again once the value comes over.
+- A step that holds an equality changes at the first exit from the band. When it starts out of the
+  band, the edge on that side is one band beyond its start.
+
+A trigger's condition changes where the difference of its sides enters or leaves its band: `x >= 5 L`
+holds from `5 L` less the band.
+
+## Where a change is placed
+
+The engine finds the first change of a surface in a step from the most exact form that it has
+(`napkin/engine/locate.py`, `first_change`):
+
+- A closed form. A clock time. A line: a stock that moves at a held rate reaches a level at the start
+  of its line plus the distance over its rate, so a tank at 5 L that drains at 2 L/h is empty at
+  2.5 h exactly. The cubic of a step of the Radau method: the engine cuts it at its turns and decides
+  its sign in exact arithmetic near zero, so a touch counts and a miss narrower than the rounding of
+  the cubic does not.
+- A bound on how the value moves over each piece of the step. A piece that cannot reach an edge of the
+  band is skipped. A piece on which the value moves one way is decided by its ends. Any other piece is
+  halved, up to 4096 halvings of one step; past that, the run stops (`contact_uncertified`).
+- Else the reads of the step, at each multiple of the step cap inside it.
+
+Once the engine knows the two times between which a surface changes, it places the change:
+
+- the arrival at a surface at its root, within 4 units of the float epsilon times (1 h + the time),
+  the precision of the time of a contact in its residue band above; closer, to adjacent float times,
+  when the band of the operands is narrower;
+- the exit from a band at the first float time past the band;
+- a trigger's condition and the entry that a keyed read selects to the crossing tolerance, at the first
+  time read past the change.
+
+A change is after the start of its step: a root next to the start is placed at the first float time
+past it.
+
+At a contact of a condition, the engine puts the stock that the condition reads at the level of its
+root. Where the band of the condition is below the roundoff of its values, no level of the stock holds
+the band: a quotient, or a formula with no unit and a small scale. For example,
+`(this.clock * this.clock / (4000 L * 4000 L) - 0.5) / (1 - 0.5)` has a floor of 1.25 × 10⁻⁷ and a band of
+1.25 × 10⁻¹⁶ at 0, but near its root it rounds to 2.2 × 10⁻¹⁶. The contact then takes the level of the
+stock next to the root, on the side that the run reached, and the run goes on.
+
 ## Near-ties
 
 A tiny difference can change a discrete result. A trigger fires or not, a branch goes one way or
@@ -323,8 +382,13 @@ The engine chooses its own steps. A run that needs finer steps on Component or M
   first step. A checkpoint saves that state and the step that the set keeps, so a restored run starts
   its solvers at the same points and makes the same steps as the uninterrupted run.
   [Breakpoints, checkpoints and edits](events.md#breakpoints-checkpoints-and-edits).
-- The file of a checkpoint holds that state in canonical bytes (`napkin/program/canonical.py`), each
-  number bit for bit, so a run resumed from the file in another process gives the same record.
+- The file of a checkpoint holds the program's file, the run (its configuration with these settings,
+  its breakpoints, its stops and its edits) and that state, in canonical bytes
+  (`napkin/program/canonical.py`), each number bit for bit, and nothing else. A run resumed from the
+  file in another process makes the run again from that state alone, and gives the same record.
+- A record keeps the numerical settings of its run (`record.manifest.numerics`), and its reader reads
+  under them: a value that the reader works out from the record has the bands and the tolerances of
+  the run, whatever the default settings.
 - A checkpoint saves the number of rate evaluations that the run has used. A restored run uses the
   remaining `max_evaluations` allowance.
 - A budget of a solver counts work, never seconds. A run that succeeds on one machine succeeds on

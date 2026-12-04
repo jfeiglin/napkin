@@ -7,27 +7,13 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine.timeline import Plan, Run
-from napkin.engine.timeline.component import ComponentWay
-from napkin.engine.timeline.declared import DeclaredWay, MovingDeclared
-from napkin.engine.timeline.family import Family
-from napkin.engine.timeline.lines import Lines
-from napkin.engine.timeline.sparse import Sparse
 from napkin.model.compile import compile_text
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
-# The method that each test runs on (`Configuration.method`).
-METHOD = {
-    Family: 'family',
-    Lines: 'lines',
-    ComponentWay: 'component',
-    Sparse: 'sparse',
-    DeclaredWay: 'declared',
-    MovingDeclared: 'moving_declared',
-}
 
 
 def touching(method, direction, horizon=0.5):
-    single = method is Family
+    single = method == 'family'
     if direction == 'outflow':
         stock, other = '1 L in [0 L,]', '0 L'
         pipe = 'this.stock -> this.'
@@ -46,7 +32,7 @@ plant:
 """
     if not single:
         text += f'    flow second: {ends[1]}\n        request = 2 L/h\n'
-    if method in (DeclaredWay, MovingDeclared):
+    if method in ('declared', 'moving_declared'):
         text += """provider:
     share = solver:
         inputs:
@@ -55,19 +41,19 @@ plant:
             pipe.actual_rate
 """
     model = compile_text(text, UNITS)
-    machine = Run(Plan.of(model.program, replace(model.configuration, method=METHOD[method])))
+    machine = Run(Plan.of(model.program, replace(model.configuration, method=method)))
     result = machine.run()
     assert result.failure is None, result.failure
-    assert type(machine.ways.instance_of('plant.first')) is method
+    assert machine.ways.instance_of('plant.first').method == method
     return machine
 
 
-@pytest.mark.parametrize('method', [Family, Lines, ComponentWay, Sparse, DeclaredWay, MovingDeclared])
+@pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('direction', ['outflow', 'inflow'])
 def test_contact_preserves_the_unequal_incoming_shares_and_both_ends(method, direction):
     machine = touching(method, direction)
     end = 0.5
-    parts = [Fraction(1)] if method is Family else [Fraction(1, 3), Fraction(2, 3)]
+    parts = [Fraction(1)] if method == 'family' else [Fraction(1, 3), Fraction(2, 3)]
     assert machine.level('plant.stock', end) == (direction == 'inflow')
     residue = machine.books.residues.get('plant.stock', 0.0)
     assert abs(residue) <= machine.books.band('plant.stock', float(direction == 'inflow'), 0.0)

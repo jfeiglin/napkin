@@ -189,7 +189,7 @@ def test_a_rise_and_fall_inside_one_step_is_found_though_the_ends_of_the_step_ar
 
 def test_a_strict_threshold_on_a_value_that_turns_is_still_a_diagnostic():
     record = run(*reservoir('solver', *watch('high', this.water > q(2, 'L'))))
-    assert 'strict threshold' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'strict_threshold'
     assert record.failure.t == 0
 
 

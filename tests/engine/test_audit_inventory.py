@@ -84,7 +84,8 @@ def test_finished_stock_rejects_an_authored_nonzero_move():
     compiled = retired(move='0.02')
     record = run(compiled.program, compiled.configuration)
     assert record.failure is not None and record.failure.t == 0.5
-    assert 'plant.retire#0.batch belongs to the finished occurrence' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'frozen'
+    assert 'plant.retire#0.batch' in record.failure.detail('message')
     assert record.entries('move') == ()
     oracle, error = run_of(compiled.program, compiled.configuration)
     assert oracle.view.t == Fraction(1, 2)
@@ -111,7 +112,8 @@ def test_finished_stock_limits_cumulative_computed_transfer(rate, split, against
     expected = 0.5 + float(Fraction(1, 10**10) / Fraction(rate))
     assert record.failure is not None, record.end
     assert record.failure.t == pytest.approx(expected, abs=1e-8, rel=0)
-    assert 'plant.retire#0.batch belongs to the finished occurrence' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'frozen'
+    assert 'plant.retire#0.batch' in record.failure.detail('message')
     assert error is not None and float(oracle.view.t) == pytest.approx(expected, abs=1e-8, rel=0)
     if split:
         live = Run(Plan.of(compiled.program, compiled.configuration), (Breakpoint('plant.watch.step[1]'),))
@@ -413,7 +415,7 @@ def test_a_bounded_move_preserves_both_inventories(initial_src, floor, initial_d
     oracle, error = run_of(program, config)
     assert (record.failure is None) == (error is None) == fits
     if not fits:
-        assert 'nothing is moved' in record.failure.detail('message')
+        assert record.failure.detail('kind') == 'outside_range'
         assert not record.entries('move')
     else:
         assert record.entries('move')[0].detail('amount') == float(amount)

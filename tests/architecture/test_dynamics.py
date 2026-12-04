@@ -41,11 +41,11 @@ def _tree(name):
     return ast.parse(path.read_text(), filename=str(path))
 
 
-def _imports(name):
-    """(line, module, name) of each import of a module of the package, with each relative import read
-    from the package; the name is None for an import of the module itself."""
+def _imports(name, tree=None):
+    """(line, module, name) of each import of a module of the package (or of `tree`), with each relative
+    import read from the package; the name is None for an import of the module itself."""
     package = PACKAGE.split('.')
-    for node in ast.walk(_tree(name)):
+    for node in ast.walk(_tree(name) if tree is None else tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 yield node.lineno, alias.name, None
@@ -62,35 +62,65 @@ def _private(name):
 
 @pytest.mark.parametrize('name', MODULES)
 def test_the_analysis_imports_only_the_public_names_of_the_engine_that_it_uses(name):
-    found = [
-        f'{name}:{line}: {module} {imported}'
-        for line, module, imported in _imports(name)
-        if (module == 'napkin.engine' or module.startswith('napkin.engine.'))
-        and imported not in ENGINE.get(module, ())
-    ]
+    found = [f'{name}:{line}: {module} {imported}' for line, module, imported in _outside(name)]
     assert not found, found
 
 
 @pytest.mark.parametrize('name', MODULES)
 def test_the_analysis_imports_no_private_name(name):
-    found = [
-        f'{name}:{line}: {module} {imported}'
-        for line, module, imported in _imports(name)
-        if any(map(_private, module.split('.'))) or _private(imported or '')
-    ]
+    found = [f'{name}:{line}: {module} {imported}' for line, module, imported in _private_imports(name)]
     assert not found, found
 
 
 @pytest.mark.parametrize('name', MODULES)
 def test_the_analysis_reads_no_private_member_of_another_object(name):
-    found = [
-        f'{name}:{node.lineno}: .{node.attr}'
-        for node in ast.walk(_tree(name))
+    found = [f'{name}:{node.lineno}: .{node.attr}' for node in _private_reads(name)]
+    assert not found, found
+
+
+def _outside(name, tree=None):
+    """The imports of a module of the package of names of the engine that `ENGINE` does not give."""
+    return [
+        (line, module, imported)
+        for line, module, imported in _imports(name, tree)
+        if (module == 'napkin.engine' or module.startswith('napkin.engine.'))
+        and imported not in ENGINE.get(module, ())
+    ]
+
+
+def _private_imports(name, tree=None):
+    """The imports of a module of the package of a private module or name."""
+    return [
+        (line, module, imported)
+        for line, module, imported in _imports(name, tree)
+        if any(map(_private, module.split('.'))) or _private(imported or '')
+    ]
+
+
+def _private_reads(name, tree=None):
+    """The reads of a module of the package of a private member of an object other than itself."""
+    return [
+        node
+        for node in ast.walk(_tree(name) if tree is None else tree)
         if isinstance(node, ast.Attribute)
         and _private(node.attr)
         and not (isinstance(node.value, ast.Name) and node.value.id == 'self')
     ]
-    assert not found, found
+
+
+def test_the_scan_finds_an_analysis_that_reaches_into_the_engine():
+    """A second door into the engine: an import of a name that `ENGINE` does not give or of a private
+    name, and a read of a private member of another object."""
+    tree = ast.parse(
+        'from ..engine.timeline.ways import WAYS\nfrom napkin.engine.field import _sets\n'
+        'rates = way._rates\nfrom napkin.engine.field import Field\n'
+    )
+    assert [found[1:] for found in _outside('snippet.py', tree)] == [
+        ('napkin.engine.timeline.ways', 'WAYS'),
+        ('napkin.engine.field', '_sets'),
+    ]
+    assert [found[1:] for found in _private_imports('snippet.py', tree)] == [('napkin.engine.field', '_sets')]
+    assert [node.attr for node in _private_reads('snippet.py', tree)] == ['_rates']
 
 
 def test_the_guard_reads_each_import_from_the_package():

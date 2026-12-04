@@ -33,7 +33,6 @@ from napkin.program.config import Request
 from napkin.program.record import Key
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
-REVERSED = 'the interval of a membership test is reversed'
 
 TANK = """
 scenario "Within"
@@ -100,7 +99,7 @@ def test_a_condition_on_an_interval_that_a_stage_reverses_fails_the_run_then(con
     request = Request(8, everything=False, keys=(Key('watch', ('rung',)), Key('watch', ('opened',))))
     record = run(found.program, replace(found.configuration, request=request))
     assert record.failure is not None and record.failure.t == 1
-    assert REVERSED in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'evaluation'
 
 
 GUARD = """
@@ -136,7 +135,7 @@ def test_a_guard_on_the_boundary_is_a_near_tie_and_on_a_reversed_interval_fails_
     reversed_ = compiled(GUARD.replace('AT', '2') + 'tank.swap.start()\n')
     record = run(reversed_.program, reversed_.configuration)
     assert record.failure is not None and record.failure.t == 2
-    assert REVERSED in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'evaluation'
 
 
 def test_an_edit_at_a_stop_that_reverses_the_interval_fails_the_resumed_run_when_it_reads_it():
@@ -153,7 +152,7 @@ def test_an_edit_at_a_stop_that_reverses_the_interval_fails_the_resumed_run_when
     made.edit(Key('tank', ('hi',)), 0.5)
     record = made.resume()
     assert record.failure is not None and record.failure.t == 1
-    assert f'{REVERSED}: [1.0, 0.5]' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'evaluation'
     # Unedited, the interval stays ordered and the trigger fires at 5 h.
     unedited = run(found.program, found.configuration)
     assert value_at(unedited, found.program, 'watch.rung', 8) == pytest.approx(5)

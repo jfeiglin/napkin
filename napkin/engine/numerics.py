@@ -27,7 +27,7 @@ SUM_ROUNDOFF = 32 * np.finfo(float).eps
 
 
 # A stock on its bound (`allocation.StockFaces`), the band of a bound that a step leaves
-# (`continuous.dense.bound_crossings`), and the band of a residue (`timeline.books`).
+# (`locate.bound_crossings`), and the band of a residue (`timeline.books`).
 
 
 def bound_band(factor, floor, level):
@@ -59,7 +59,7 @@ def residue_band(factor, floor, level, traffic=0.0, rate=0.0, t=0.0):
 
     The time of a contact is a float, which its locator puts within ROOT_TOLERANCE of the root,
     absolute and relative: brentq at that tolerance, the tightest relative one that it takes
-    (`integrate.crossing_time`, `dense.bound_crossings`), or closer, a bisection to adjacent instants
+    (`locate.crossing_time`, `locate.bound_crossings`), or closer, a bisection to adjacent instants
     or a closed form. That is ROOT_TOLERANCE × (1 + |t|), 4 to 12 units in the last place of a time
     from 1 h on, and a level that moves at `rate` there misses its target by up to `rate` times it.
 

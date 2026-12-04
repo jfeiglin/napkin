@@ -3,7 +3,7 @@
 Radau interpolates a quadratic rate through its three collocation points. An
 interval bound on its absolute error times the step length also bounds the
 amount missed on every prefix. This checks authored requests and capacities.
-The solver and physical transfer ledger still decide what can be delivered.
+Local sharing and the declared solvers still decide what can be delivered.
 The roundoff of the floating calculation is an estimate (`_roundoff`), not a bound.
 """
 

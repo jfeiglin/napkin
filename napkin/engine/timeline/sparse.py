@@ -69,6 +69,7 @@ from ..continuous import dense, integrate, loop
 from ..continuous.scipy_adapter import C, step_solution
 from ..continuous.transfers import CollocationRates, MovingAmounts, radau_amount
 from ..failures import SimulationError
+from ..locate import ARRIVAL, CROSSING, OUTSIDE, Line, first_change, rule
 from ..numerics import bound_band
 from ..requests import within_band
 from .collections import Members, combined, selected
@@ -176,7 +177,9 @@ class Vector:
     def _kind(self, name):
         """How an evaluation gets a name: a leaf (`store`, `rate` of an earlier level, `time`,
         `constant`, read once) or a derived value (`formula`, `member` of a template's shared
-        formula, `reduction`, `stepped` keyed read by the time, `lookup`)."""
+        formula, `reduction`, `stepped` keyed read by the time, `lookup`, `dynamic` read of the
+        members that its collection has now). A dynamic read is never a constant: what its members
+        project can move between moments, as the actual rate of a flow of an earlier level does."""
         found = self._kinds.get(name)
         if found is None:
             value = self.plan.values.get(name)
@@ -193,7 +196,7 @@ class Vector:
             elif kind == FORMULA or (name in self.defined and value is not None and value.node is not None):
                 self.formulas[name] = value
                 found = 'member' if value.shape is not None else 'formula'
-            elif collection is not None and collection.dynamic and self.defined:
+            elif collection is not None and collection.dynamic:
                 members = tuple(self.plan.members(collection.source))
                 self._entries[name] = members  # the installed membership, until the next sharing
                 found = 'dynamic'
@@ -894,14 +897,12 @@ class Sparse(MovingTransfers, Way):
         held = self.selection[name]
         crossing = self.plan.numerics.crossing
 
-        def halved(left, right):
-            while right - left > crossing:
-                middle = 0.5 * (left + right)
-                if select(middle, solution(middle)) == held:
-                    left = middle
-                else:
-                    right = middle
-            return right
+        def kept(t):
+            return 1.0 if select(t, solution(t)) == held else -1.0
+
+        def changed(left, right):
+            # The entry that it holds at left, another at right (`locate.first_change`).
+            return first_change(kept, left, right, place=CROSSING, crossing=crossing, accepted=(1.0, -1.0))
 
         for before, after in pairwise(loop.reads(start, end, self.run.cap)):
             if select(after, solution(after)) == held:
@@ -909,10 +910,10 @@ class Sparse(MovingTransfers, Way):
             if before > start and select(end, solution(end)) != held:
                 # The search of the whole step, as for a step with no read between its ends, where
                 # it finds a time between the two reads.
-                at = halved(start, end)
+                at = changed(start, end)
                 if before < at <= after:
                     return at
-            return halved(before, after)
+            return changed(before, after)
         return None
 
     def _conditioned(self, names):
@@ -1331,24 +1332,25 @@ class Sparse(MovingTransfers, Way):
     def _changes(self, watched, solution, start, end):
         """The changes of the switches `watched` ({pair: the side that the segment holds}) on one
         accepted step, which reads each of them at each time of `loop.reads` (docs/audit/README.md, 3.2:
-        a change between two reads of the ends of a step is lost) and compares the side that it holds
-        with the side that it reads there:
+        a change between two reads of the ends of a step is lost) and tests the side that it holds by
+        the band rule (`locate.rule`, docs/language/numerics.md), in the band of the operands:
 
-        - an open side that a read finds at zero or past it, after a read on that side, ends at a
-          switch, which `integrate.crossing_time` locates between the two reads; a fixed clock, and a
+        - an open side that the step starts on ends at a switch when a read finds the difference at
+          zero or past it: its root between the two reads (`locate.first_change`); a fixed clock, and a
           store on a line against a fixed value, have an exact time (`_held_root`);
-        - an open side whose start is in its band (a departure) holds from the first read on that
-          side; a read past the band on the other side ends it at a band exit: the first time past
-          the band after the read before;
-        - a band ends at a band exit, the first time out of it after the read before;
-        - the step does not read a switch whose start is out of the band that it holds, or past its
-          band on the other side: a moment that groups a switch holds its far side from up to the
-          crossing tolerance before its time.
+        - an open side whose start is on its band, at its surface or past it, makes no event at the
+          start: a read past the band on the other side ends it at a band exit, the first time past the
+          band after the read before; after a read past the band on its own side, it ends at a switch
+          as above. A start past the band on the other side (a moment that groups a switch holds its
+          far side from up to the crossing tolerance before its time) is read the same way, with the
+          far edge one band beyond its start;
+        - a band ends at a band exit, the first time out of it after the read before (one band beyond
+          the start on the side where a start out of the band is).
 
-        A switch that the step holds from its start is first searched on the whole step, as a step
-        with no read between its ends is: that time holds where it is between the two reads
-        (`located`). A switch that the start cannot read is one that the step does not read
-        (`integrate.branch_sides`). One that a later read cannot read ends at a band exit at the
+        A switch that the step holds from its start (on its open side, or in its band) is first searched
+        on the whole step, as a step with no read between its ends is: that time holds where it is
+        between the two reads (`located`). A switch that the start cannot read is one that the step does
+        not read (`integrate.branch_sides`). One that a later read cannot read ends at a band exit at the
         first time at which it cannot be read. A change that cannot be located stops the run by name.
         The reads stop at the first read after a change: a later change does not come first."""
         units = self.plan.units
@@ -1365,49 +1367,47 @@ class Sparse(MovingTransfers, Way):
             read = reader(t)
             return read(pair[0]) - read(pair[1])
 
-        def wrong(pair, sign):
-            """Whether the switch is past its band on the side other than `sign`, at a time."""
-            within = integrate.contact_band(pair, reader, units)
-            return lambda t: (value := gap(pair, t)) * sign < 0 and not within(t, value)
+        def band(pair):
+            """The comparison band of a switch at a time, in the units of its operands."""
 
-        def outside(pair):
-            return lambda t: integrate.comparison_side(pair, reader(t), comparisons) != 0
+            def width(t):
+                read = reader(t)
+                return float(comparisons.gap_band(*pair, read(pair[0]), read(pair[1]), 0.0)[1])
+
+            return width
 
         def unread(pair):
             def fails(t):
                 try:
                     gap(pair, t)
                 except _UNREAD:
-                    return True
-                return False
+                    return -1.0
+                return 1.0
 
             return fails
 
-        events, held = [], {}  # held: {pair: (what the step holds, the gap at the last read)}
+        events, held = [], {}  # held: {pair: (the edges that the step watches, the gap at the last read)}
         starts = {}  # the gap at the start of each switch that the step holds from its start
         reader(start)
         ends = []  # the stores' rates at the step's two ends, once, when a switch needs them
         for pair, sign in watched.items():
             try:
                 first = gap(pair, start)
-                if sign == 0:
-                    mode = None if outside(pair)(start) else 'band'
-                elif first * sign > 0:
-                    mode = 'open'
+                if sign and first * sign > 0:
                     exact = integrate.fixed_clock(pair, reader(start), self.node_moves)
                     if exact is None:
                         exact = self._held_root(pair, first, solution, start, end, reader, ends)
                     if exact is not None and start < exact <= end:
                         events.append((exact, pair, 'switch'))
                         continue
-                else:
-                    mode = 'departing' if integrate.contact_band(pair, reader, units)(start, first) else None
+                width = band(pair)
+                start_band = width(start)
             except _UNREAD:
                 continue
-            if mode is not None:
-                held[pair] = mode, first
-                if mode != 'departing':
-                    starts[pair] = first
+            value = first * sign if sign else first
+            held[pair] = rule(1 if sign else 0, value, width, start_band), first
+            if value > 0 if sign else abs(value) <= start_band:
+                starts[pair] = first
 
         def located(pair, before, t, whole, part):
             """The time of a change of `pair` that the read at t finds after the read before: the time
@@ -1425,33 +1425,42 @@ class Sparse(MovingTransfers, Way):
             if not held or any(at <= before for at, _, _ in events):
                 break
             reader(t)
-            for pair, (mode, last) in list(held.items()):
+            for pair, (edges, last) in list(held.items()):
                 sign = watched[pair]
                 try:
                     now = gap(pair, t)
-                    if mode == 'band':
-                        change = outside(pair)(t)
-                    elif mode == 'open':
-                        change = now * sign <= 0
-                    else:
-                        change = now * sign <= 0 and wrong(pair, sign)(t)
+                    value = now * sign if sign else now
+                    passed = next((edge for edge in edges if edge.past(value, t)), None)
                 except _UNREAD:
-                    test = unread(pair)
-                    at = self._locate(pair, lambda: integrate.first_outside(test, before, t), before, t)
-                    events.append((at, pair, 'band exit'))
+                    fails = unread(pair)
+
+                    def unreadable(fails=fails, before=before, t=t):
+                        return first_change(fails, before, t, place=OUTSIDE, accepted=(1.0, -1.0))
+
+                    events.append((self._locate(pair, unreadable, before, t), pair, 'band exit'))
                     del held[pair]
                     continue
-                if not change:
-                    held[pair] = ('open' if mode == 'departing' and now * sign > 0 else mode), now
+                if passed is None:
+                    held[pair] = edges, now
+                    continue
+                if passed.then:
+                    # Out of the band on its own side: it ends at its next arrival at the surface.
+                    held[pair] = passed.then, now
                     continue
                 del held[pair]
                 first = starts.get(pair)
-                if mode == 'open':
+                if passed.kind == ARRIVAL:
                     within = integrate.contact_band(pair, reader, units)
 
                     def crossing(low, high, accepted, pair=pair, sign=sign, within=within):
-                        return integrate.crossing_time(
-                            lambda at: gap(pair, at), low, high, side=sign, accepted=accepted, within=within
+                        return first_change(
+                            lambda at: gap(pair, at),
+                            low,
+                            high,
+                            held=None,
+                            side=sign,
+                            accepted=accepted,
+                            within=within,
                         )
 
                     whole = None
@@ -1463,14 +1472,17 @@ class Sparse(MovingTransfers, Way):
                     part = partial(crossing, before, t, (last, now))
                     events.append((located(pair, before, t, whole, part), pair, 'switch'))
                 else:
-                    test = outside(pair) if mode == 'band' else wrong(pair, sign)
+
+                    def exit_(low, high, pair=pair, sign=sign, edges=edges):
+                        return first_change(lambda at: gap(pair, at), low, high, held=sign, edges=edges)
+
                     whole = None
-                    if mode == 'band' and first is not None:
+                    if not sign and first is not None:
 
-                        def whole(test=test):
-                            return integrate.first_outside(test, start, end) if test(end) else None
+                        def whole(exit_=exit_):
+                            return exit_(start, end)
 
-                    part = partial(integrate.first_outside, test, before, t)
+                    part = partial(exit_, before, t)
                     events.append((located(pair, before, t, whole, part), pair, 'band exit'))
         return events
 
@@ -1511,8 +1523,8 @@ class Sparse(MovingTransfers, Way):
         rate = ends[0][k]
         if not rate or rate != ends[1][k]:
             return None
-        at = start - first / (direction * rate)
-        if not start < at <= end:
+        at = first_change(None, start, end, exact=Line(start, first, direction * rate), held=None)
+        if at is None:
             return None
         read = reader(at)
         if not integrate.contact_band(pair, reader, self.plan.units)(at, read(pair[0]) - read(pair[1])):
@@ -1691,15 +1703,15 @@ class Sparse(MovingTransfers, Way):
                 for k in self.kept_stores:
                     yield self.stores[k], [(start, float(self.held_levels[k]), float(self.held_slopes[k]))]
         elif self.kept_stores:
-            tolerance = np.maximum(self.atol[self.kept_stores], 1e-300)
 
             def states(times):
                 return np.array([solution(at)[self.kept_stores] for at in times])
 
             if samples is not None:
                 times = solution.t_old + solution.h * np.concatenate(([0.0], C))
-                columns = collocated(solution.t_old, solution.h, states(times), tolerance)
+                columns = collocated(solution.t_old, solution.h, states(times))
             else:
+                tolerance = np.maximum(self.atol[self.kept_stores], 1e-300)
                 columns = fitted(states, start, end, tolerance, [self.stores[k] for k in self.kept_stores])
             for k, rows in zip(self.kept_stores, columns, strict=True):
                 yield self.stores[k], rows
@@ -1712,7 +1724,7 @@ class Sparse(MovingTransfers, Way):
             )
             if samples is not None:
                 rows = np.array([primary[self.kept_flows] for _, primary in samples])
-                columns = collocated(solution.t_old, solution.h, rows, tolerance, jumps=True)
+                columns = collocated(solution.t_old, solution.h, rows, jumps=tolerance)
                 for k, pieces in zip(self.kept_flows, columns, strict=True):
                     yield self.recorded[k], pieces
                 return
@@ -2034,7 +2046,7 @@ class Sparse(MovingTransfers, Way):
         # next segment starts there and tests it (`_test_requests`).
         self.pending, self.contacts = loop.accept_step(
             solver,
-            (self.armed_faces.crossings, self._keys, self._releases, self._switches),
+            (self._faces, self._keys, self._releases, self._switches),
             guard=self.guard_for(self.region.signs),
             counter=self,
             crossing=self.plan.numerics.crossing,
@@ -2049,8 +2061,16 @@ class Sparse(MovingTransfers, Way):
         self._history_span()
         return self.pending.end
 
-    # The watches of a step (`loop.accept_step`), after the stores that reach or leave a bound
-    # (`armed_faces`): each gives (time, owner, kind) on the dense solution of the step.
+    # The watches of a step (`loop.accept_step`): each gives (time, owner, kind) on the dense solution of
+    # the step.
+
+    def _faces(self, solution, start, end, y):
+        """The stores that reach or leave a bound on the step (`armed_faces`, by the band rule): on the
+        lines of their held rates where the requests hold through the segment (`constant_requests`: the
+        record and the cut put the stores on them), else on the dense output of the step."""
+        if self.constant_requests:
+            return self.armed_faces.on_lines(self.held_since, self.held_levels, self.held_slopes, start, end)
+        return self.armed_faces.crossings(solution, start, end, y)
 
     def _keys(self, solution, start, end, y):
         """The keys of the keyed reads that change on the step."""

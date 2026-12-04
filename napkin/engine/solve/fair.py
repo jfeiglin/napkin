@@ -20,8 +20,8 @@ in full at a t* of 1 - 1e-11, left a face that no answer meets
 value in every answer, so it is held at that value without a program (a closed flow that keeps its
 request).
 
-**The precision of a level**, the one rule of the engine's fair sharing (a declared solver's and
-local sharing's, `network.Instant._general`). The face holds no level as a number: a level is the
+**The precision of a level**, the one rule of the fair sharing of a declared solver (`Solver`, its
+step `fair`). The face holds no level as a number: a level is the
 value of a program's basis (`kept.Kept._vertex`), one exact solve, and the face that holds it is the
 program's optimal face itself. The program's columns and rows that rest on a bound with a dual above
 RANKED_DUAL are pinned there (`ranked.pin`), and the claims that it holds get one row each but one,

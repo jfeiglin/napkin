@@ -260,7 +260,7 @@ def test_the_limit_of_active_occurrences_names_the_oldest_and_where_it_waits():
 
 def test_the_limit_of_starts_of_one_event_counts_finished_occurrences_too():
     record = limited(Limits(max_occurrences=3), after(q(0, 'h')))
-    assert record.failure.t == 4 and 'max_occurrences is 3' in record.failure.detail('message')
+    assert record.failure.t == 4 and record.failure.detail('kind') == 'occurrence_limit'
 
 
 def test_the_limit_of_rounds_at_one_time_names_the_events_that_started_then():
@@ -270,8 +270,8 @@ def test_the_limit_of_rounds_at_one_time_names_the_events_that_started_then():
         'plant', event('inspect', when(t >= q(1, 'h'), start(this.inspect), reset=reset_when(t >= q(0, 'h'))))
     )
     record = run(b.finish(), Configuration(Request(HORIZON), limits=Limits(max_rounds=5)))
-    message = record.failure.detail('message')
-    assert record.failure.t == 1 and 'max_rounds is 5' in message and 'plant.inspect (5 starts)' in message
+    assert record.failure.t == 1 and record.failure.detail('kind') == 'round_limit'
+    assert 'plant.inspect' in record.failure.detail('message')
 
 
 @pytest.mark.parametrize('name', ['deliveries_current_flows', 'frozen_formula', 'rising_ramp'])

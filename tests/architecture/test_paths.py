@@ -28,33 +28,57 @@ def tree(module):
     return ast.parse(module.read_text(), filename=str(module))
 
 
+def _resolves(tree):
+    """Whether a module makes a resolver of its own: it names `Resolver`."""
+    names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    names |= {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+    return 'Resolver' in names
+
+
+def _lookups(tree):
+    """The lines where a module looks up a step by its name (`LOOKUPS`)."""
+    return [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in LOOKUPS
+    ]
+
+
+def _steps(tree):
+    """{the name of each step of a module (`_step`, `_flow_step`): whether it takes what the check
+    names (`found`)}, with their lines."""
+    return {
+        (node.name, node.lineno): 'found' in [arg.arg for arg in node.args.args]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name in ('_step', '_flow_step')
+    }
+
+
 @pytest.mark.parametrize('module', READERS, ids=lambda module: module.name)
 def test_a_reader_of_paths_makes_no_resolver(module):
-    names = {node.id for node in ast.walk(tree(module)) if isinstance(node, ast.Name)}
-    names |= {node.attr for node in ast.walk(tree(module)) if isinstance(node, ast.Attribute)}
-    assert 'Resolver' not in names
+    assert not _resolves(tree(module))
 
 
 @pytest.mark.parametrize('module', READERS, ids=lambda module: module.name)
 def test_a_reader_of_paths_looks_up_no_step_by_its_name(module):
-    found = [
-        f'{module.name}:{node.lineno}: .{node.func.attr}(...)'
-        for node in ast.walk(tree(module))
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in LOOKUPS
-    ]
-    assert not found, found
+    assert not _lookups(tree(module)), f'{module.name}: lines {_lookups(tree(module))}'
 
 
 @pytest.mark.parametrize('module', READERS, ids=lambda module: module.name)
 def test_each_step_of_a_reader_of_paths_takes_what_the_check_names(module):
-    steps = [
-        node
-        for node in ast.walk(tree(module))
-        if isinstance(node, ast.FunctionDef) and node.name in ('_step', '_flow_step')
-    ]
+    steps = _steps(tree(module))
     assert steps
-    for step in steps:
-        assert 'found' in [arg.arg for arg in step.args.args], f'{module.name}:{step.lineno}: {step.name}'
+    assert [where for where, takes in steps.items() if not takes] == [], module.name
+
+
+def test_the_scan_finds_a_second_resolver_of_paths():
+    """A reader that resolves a path itself: with a resolver of its own, by a lookup of a step by its
+    name, or with a step that does not take what the check names."""
+    assert _resolves(ast.parse('names = check.Resolver(program).names(scope)'))
+    assert _lookups(ast.parse("member = template.part('water')")) == [1]
+    assert _lookups(ast.parse("member = program.root_value('tank')")) == [1]
+    assert _steps(ast.parse('def _step(self, node, scope):\n    return node')) == {('_step', 1): False}
+    assert _steps(ast.parse('def _step(self, node, found):\n    return found')) == {('_step', 1): True}
 
 
 def test_the_plan_refuses_no_type_error_that_the_check_refuses():

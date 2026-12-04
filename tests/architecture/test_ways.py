@@ -8,11 +8,14 @@ class it is. Each class declares its state (`Way.state`): the paths that a check
 attributes that its constructor, the run or `Way.restored` makes again.
 
 The tests here fail when a method does not register or does not do an operation, when a class has
-another constructor, when a module of `napkin/` other than way.py asks whether an object is of the
-class of a method, when a method of a class (or of a class that it inherits) assigns an attribute of
-its instance that the class does not declare, and when an instance, after a run of its method, after
-a stop and after a restore, holds an attribute that its class does not declare (the run, the stocks
-and a restore also give an instance attributes).
+another constructor, when a module of `napkin/` other than way.py or a test asks whether an object is
+of the class of a method, or a test names the class of a method (a test asks the name of the method,
+`way.method`, or what it can do), when a method of a class (or of a class that it inherits) assigns an
+attribute of its instance that the class does not declare, and when an instance, after a run of its
+method, after a stop and after a restore, holds an attribute that its class does not declare (the run,
+the stocks and a restore also give an instance attributes). They also fail when a test patches the
+choice of a method (`plan.LIMIT`, `Plan.connect`): a test chooses the method of a set through its
+configuration (`Configuration.method`), which `plan.choose` takes.
 """
 
 import ast
@@ -34,6 +37,12 @@ from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import METHODS
 
 ROOT = Path(__file__).resolve().parents[2]
+HOME = ROOT / 'napkin' / 'engine' / 'timeline' / 'way.py'
+# The tests of a package at work that still name the class of a method: the final sweep moves them onto
+# the name of the method (`way.method`).
+AT_WORK = {'tests/engine/test_switch_segments.py'}
+# What a test does not patch: the choice of the method of a set, which its configuration makes.
+CHOICE = {'LIMIT', 'connect'}
 OPERATIONS = (
     'begin',
     'retire',
@@ -129,6 +138,9 @@ def _classes(node):
     elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
         yield from _classes(node.left)
         yield from _classes(node.right)
+    elif isinstance(node, ast.IfExp):
+        yield from _classes(node.body)
+        yield from _classes(node.orelse)
     else:
         yield node
 
@@ -143,7 +155,9 @@ def _asked(tree):
         elif isinstance(node, ast.Compare) and isinstance(node.left, ast.Call):
             called = node.left.func
             if isinstance(called, ast.Name) and called.id == 'type':
-                yield from ((node.lineno, each) for each in node.comparators)
+                yield from (
+                    (node.lineno, each) for compared in node.comparators for each in _classes(compared)
+                )
 
 
 def _bound(tree, name):
@@ -176,32 +190,167 @@ def _value(path, tree, node):
     return getattr(owner, name)
 
 
-def test_no_module_but_way_py_asks_whether_an_object_is_of_the_class_of_a_method():
+def _held(tree):
+    """The expressions that a module holds as values: the items of a list, a tuple or a set, the keys and
+    the values of a dict, and the operands of a comparison. A test that tells the methods apart by
+    class holds a class there: as a parameter (`[ComponentWay, Sparse]`), in a table (`{Lines:
+    'lines'}`), or to compare it (`method is Sparse`)."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.List | ast.Tuple | ast.Set):
+            items = node.elts
+        elif isinstance(node, ast.Dict):
+            items = [each for each in (*node.keys, *node.values) if each is not None]
+        elif isinstance(node, ast.Compare):
+            items = [node.left, *node.comparators]
+        else:
+            continue
+        yield from ((node.lineno, each) for item in items for each in _classes(item))
+
+
+def _questions(path, tree, names, held=False):
+    """Where a module asks whether an object is of the class of a method: (line, the class). With
+    `held`, also where it holds a class of a method as a value (`_held`)."""
+    aliases = {
+        alias.asname
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+        if alias.name in names and alias.asname
+    }
+    found, seen = [], set()
+    for line, node in [*_asked(tree), *(_held(tree) if held else ())]:
+        named = node.attr if isinstance(node, ast.Attribute) else getattr(node, 'id', None)
+        if named in names | aliases and id(node) not in seen:
+            seen.add(id(node))
+            value = _value(path, tree, node)
+            if isinstance(value, type) and issubclass(value, Way):
+                found.append((line, named))
+    return found
+
+
+def _named(tree, names):
+    """Where a test names the class of a method in a text (`'Sparse'`): (line, the class)."""
+    return [
+        (node.lineno, node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in names
+    ]
+
+
+def test_no_module_but_way_py_and_no_test_asks_whether_an_object_is_of_the_class_of_a_method():
     names = {cls.__name__ for cls in _ways()}
-    home = ROOT / 'napkin' / 'engine' / 'timeline' / 'way.py'
-    problems = []
-    for path in sorted((ROOT / 'napkin').rglob('*.py')):
-        if path == home:
+    paths = [*sorted((ROOT / 'napkin').rglob('*.py')), *sorted((ROOT / 'tests').rglob('*.py'))]
+    problems, at_work = [], set()
+    for path in paths:
+        if path in (HOME, Path(__file__).resolve()):
             continue
         text = path.read_text()
         if not any(name in text for name in names):
             continue
         tree = ast.parse(text, str(path))
-        aliases = {
-            alias.asname
-            for node in ast.walk(tree)
-            if isinstance(node, ast.ImportFrom)
-            for alias in node.names
-            if alias.name in names and alias.asname
-        }
-        for line, node in _asked(tree):
-            named = node.attr if isinstance(node, ast.Attribute) else getattr(node, 'id', None)
-            if named not in names | aliases:
-                continue
-            found = _value(path, tree, node)
-            if isinstance(found, type) and issubclass(found, Way):
-                problems.append(f'{path.relative_to(ROOT)}:{line}: {named}')
-    assert not problems, 'ask a capability of the way (way.py), not its class:\n' + '\n'.join(problems)
+        name = path.relative_to(ROOT).as_posix()
+        test = name.startswith('tests/')
+        found = _questions(path, tree, names, held=test) + (_named(tree, names) if test else [])
+        if found and name in AT_WORK:
+            at_work.add(name)
+        else:
+            problems += [f'{name}:{line}: {named}' for line, named in found]
+    assert not problems, 'ask the name of the method (`way.method`) or what it can do, not its class:\n' + (
+        '\n'.join(problems)
+    )
+    assert at_work == AT_WORK  # a test that names no class leaves the list
+
+
+@pytest.mark.parametrize(
+    ('snippet', 'found'),
+    [
+        ('from napkin.engine.timeline.sparse import Sparse\nassert isinstance(way, Sparse)', 1),
+        ('from napkin.engine.timeline import lines\nassert type(way) is lines.Lines', 1),
+        (
+            'from napkin.engine.timeline.family import Family\nfrom napkin.engine.timeline.lines import Lines\n'
+            'assert isinstance(way, Family if held else Lines)',
+            2,
+        ),
+        ("assert type(way).__name__ == 'ComponentWay'", 1),
+        (
+            'from napkin.engine.timeline.component import ComponentWay\n'
+            'from napkin.engine.timeline.sparse import Sparse\n'
+            "@pytest.mark.parametrize('method', [ComponentWay, Sparse])\n"
+            'def test_a_cut(method):\n'
+            '    assert type(way) is method and method is not Sparse',
+            3,
+        ),
+        ("from napkin.engine.timeline.lines import Lines\nMETHOD = {Lines: 'lines'}", 1),
+        ("assert way.method == 'component' and way.moves", 0),
+        ("from napkin.engine.timeline.sparse import Sparse\nmonkeypatch.setattr(Sparse, 'field', field)", 0),
+        ('from napkin.engine.timeline.plan import Plan\nassert isinstance(plan, Plan)', 0),
+    ],
+)
+def test_the_scan_finds_a_test_that_asks_the_class_of_a_method(snippet, found):
+    """A second way to tell the methods apart: by the class of an instance, by a class as a value, or by
+    the name of a class."""
+    names = {cls.__name__ for cls in _ways()}
+    tree = ast.parse(snippet)
+    assert (
+        len(_questions(ROOT / 'tests' / 'snippet.py', tree, names, held=True) + _named(tree, names)) == found
+    )
+
+
+def _plan(node):
+    """Whether an expression names the module of the plan or its class: `plan`, `timeline.plan`, `Plan`."""
+    return ast.unparse(node).rpartition('.')[2] in ('plan', 'Plan')
+
+
+def _patched_choice(tree):
+    """Where a module patches the choice of a method (`CHOICE`): by `setattr`, `monkeypatch.setattr`,
+    `patch.object`, `patch` of its dotted path, or an assignment. (line, what it patches)."""
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            called = getattr(node.func, 'attr', getattr(node.func, 'id', None))
+            args = node.args
+            if called in ('setattr', 'object') and len(args) > 1 and _plan(args[0]):
+                if isinstance(args[1], ast.Constant) and args[1].value in CHOICE:
+                    found.append((node.lineno, f'{ast.unparse(args[0])}.{args[1].value}'))
+            elif called in ('patch', 'setattr') and args and isinstance(args[0], ast.Constant):
+                owner, _, attribute = str(args[0].value).rpartition('.')
+                if attribute in CHOICE and owner.rpartition('.')[2] in ('plan', 'Plan'):
+                    found.append((node.lineno, args[0].value))
+        elif isinstance(node, ast.Assign | ast.AugAssign):
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                if isinstance(target, ast.Attribute) and target.attr in CHOICE and _plan(target.value):
+                    found.append((node.lineno, ast.unparse(target)))
+    return found
+
+
+def test_no_test_patches_the_choice_of_a_method():
+    found = [
+        f'{path.relative_to(ROOT)}:{line}: {what}'
+        for folder in ('tests', 'scenarios')
+        for path in sorted((ROOT / folder).rglob('*.py'))
+        if path != Path(__file__).resolve()
+        for line, what in _patched_choice(ast.parse(path.read_text(), str(path)))
+    ]
+    assert not found, 'choose the method of a set through its configuration (`Configuration.method`):\n' + (
+        '\n'.join(found)
+    )
+
+
+@pytest.mark.parametrize(
+    ('snippet', 'found'),
+    [
+        ("monkeypatch.setattr(plan, 'LIMIT', 1)", 1),
+        ("with patch.object(Plan, 'connect', connect):\n    run()", 1),
+        ("monkeypatch.setattr('napkin.engine.timeline.plan.LIMIT', 1)", 1),
+        ("with patch('napkin.engine.timeline.plan.Plan.connect', connect):\n    run()", 1),
+        ('timeline.plan.LIMIT = 1', 1),
+        ("monkeypatch.setattr(evaluation, 'LIMIT', 8)", 0),
+        ("configuration = replace(configuration, method='sparse')", 0),
+    ],
+)
+def test_the_scan_finds_a_patch_of_the_choice_of_a_method(snippet, found):
+    """A second rule of the choice of a method: one that a test patches into the plan."""
+    assert len(_patched_choice(ast.parse(snippet))) == found
 
 
 def _declared(way):
@@ -222,7 +371,12 @@ def test_each_class_declares_a_path_once_and_makes_each_member_that_a_path_reach
 
 def _assigned(cls):
     """The attributes that the methods of a class assign on `self`."""
-    for node in ast.walk(ast.parse(textwrap.dedent(inspect.getsource(cls)))):
+    return _assigned_in(ast.parse(textwrap.dedent(inspect.getsource(cls))))
+
+
+def _assigned_in(tree):
+    """The attributes that the methods of the classes of a tree assign on `self`."""
+    for node in ast.walk(tree):
         if isinstance(node, ast.Assign):
             targets = node.targets
         elif isinstance(node, ast.AugAssign | ast.AnnAssign):
@@ -246,6 +400,14 @@ def test_each_attribute_that_a_method_assigns_on_its_instance_is_declared():
             if isinstance(cls, type) and issubclass(cls, Way):
                 undeclared = set(_assigned(cls)) - _declared(way)
                 assert not undeclared, (way.method, cls.__name__, sorted(undeclared))
+
+
+def test_the_scan_finds_an_attribute_that_a_class_of_a_method_does_not_declare():
+    """A second state of a method: an attribute that a method of its class keeps, undeclared."""
+    tree = ast.parse(
+        'class Faster(Sparse):\n    def step(self, levels):\n        self.t = levels.t\n        self.cache = levels\n'
+    )
+    assert set(_assigned_in(tree)) - _declared(WAYS['sparse']) == {'cache'}
 
 
 def _undeclared(instances):

@@ -217,12 +217,12 @@ def test_real_posting_ends_the_moving_step_and_the_new_balance_holds():
 def test_private_prefix_uses_the_same_joint_fit_as_the_completed_step(model):
     """One stock's subdivided fit also supplies the common grid of its held neighbour."""
     import numpy as np
-    from scipy.integrate._ivp.radau import RadauDenseOutput
 
+    from napkin.engine.continuous.scipy_adapter import step_solution
     from napkin.engine.timeline.record import fitted
 
     start, end = 1000.0, 1000.0000001
-    solution = RadauDenseOutput(
+    solution = step_solution(
         start, end, np.array([10.0, 4.0]), np.array([[0.0, 0.0, 0.0], [0.5, 0.25, 0.25]])
     )
     run = Run(Plan.of(model.program, model.configuration))

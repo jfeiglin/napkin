@@ -112,11 +112,9 @@ def test_a_tank_that_held_fills_leaves_its_bound_and_never_falls_below_it(monkey
     _, record = ran(moving)
     water = record.history(Key('tank', ('water',)))
     if method == 'sparse':
-        message = record.failure.detail('message')
-        assert message.startswith('tank.water: local sharing has no rates that hold just after the moment'), (
-            message
-        )
-        assert 'held at its lower bound' in message and 'switch back and forth at its bound' in message
+        # No rates hold just after the moment at the lower bound of tank.water.
+        assert record.failure.detail('kind') == 'chattering'
+        assert record.failure.detail('message').startswith(departure.no_rates('tank.water', True))
         assert record.failure.t == pytest.approx(1.0, abs=1e-6)
         assert water.at(record.failure.t) >= -1e-9
     else:
@@ -144,8 +142,7 @@ def test_the_rule_stops_where_a_released_store_moves_back_past_its_bound():
 
     with pytest.raises(SimulationError) as stopped:
         departure.settle([True], [False], nets, lambda i: 's')
-    assert str(stopped.value) == departure.no_rates('s', True)
-    assert 'held at its lower bound' in str(stopped.value)
+    assert stopped.value.kind == 'chattering' and str(stopped.value) == departure.no_rates('s', True)
 
 
 def test_the_rule_releases_until_the_flags_stay():
