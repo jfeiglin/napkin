@@ -108,6 +108,11 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - The manifest of a record holds the numerical settings of its run (`numerics`), and a reader of the
   record uses them. Before, a reader used the default settings for a run with other settings
   (audit 3.10) (N1).
+- Fixed: a stock that leaves its bound at a tangent stopped the run with "Integration made no
+  progress … chattering", where nothing chatters. The release of a stock from its bound and the search
+  for its next crossing now use one band, the comparison band of the stock. A run that makes no
+  progress stops with the kind `no_progress`, and its message names the event at the start of the
+  segment. `docs/audit/repro/tangent.scn` is the small model (audit 4.3) (N2).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
