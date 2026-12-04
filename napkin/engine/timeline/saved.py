@@ -191,7 +191,7 @@ def at_stop(run):
     projected = copy(run)
     projected.stock_state = copy(run.stock_state)
     projected.stock_state.run = projected
-    projected.stock_state.balances = dict(run.stock_state.balances)
+    projected.stock_state.openings = dict(run.stock_state.openings)
     projected.stock_state.ranges = dict(run.stock_state.ranges)
     projected.stock_state.ends = dict(run.stock_state.ends)
     projected.recorder = recorder = run.recorder.projection(projected)
@@ -224,9 +224,6 @@ def at_stop(run):
         if live is preview:
             continue
         before = dict(_instance(live)[2])
-        arrival = _state_value(before['arrival'])
-        if arrival is not None:
-            preview.arrival = arrival  # the live rates, which the cut of the preview ends
         delta = tuple((path, data) for path, data in _instance(preview)[2] if before[path] != data)
         if delta:
             deltas.append((k, delta))
@@ -280,7 +277,7 @@ def save(run, recorder, arrival):
                 ('frozen', _pairs(run.frozen)),
                 ('changes', tuple((name, tuple(times)) for name, times in run.changes.items())),
                 ('written', _pairs(run.written)),
-                ('stocks', _pairs(run.stock_state.balances)),
+                ('openings', _pairs(run.stock_state.openings)),
                 ('stock_ranges', _pairs(run.stock_state.ranges)),
                 ('incoming_ends', _pairs(run.stock_state.ends)),
                 ('books', _books(run.books)),
@@ -600,7 +597,7 @@ def _run(run, found):
     run.frozen = dict(found['frozen'])
     run.changes = {name: list(times) for name, times in found['changes']}
     run.written = dict(found['written'])
-    run.stock_state.balances = dict(found['stocks'])
+    run.stock_state.openings = dict(found['openings'])
     run.stock_state.ranges = dict(found['stock_ranges'])
     run.stock_state.ends = dict(found['incoming_ends'])
     _restore_books(run.books, dict(found['books']))

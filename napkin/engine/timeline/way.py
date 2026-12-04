@@ -4,7 +4,7 @@ timeline reaches a moment."""
 from abc import ABC, abstractmethod
 from bisect import bisect_right
 from functools import cached_property
-from math import inf, nextafter
+from math import inf
 from types import MappingProxyType
 
 from ...core import expr as nodes
@@ -125,8 +125,7 @@ class Way(ABC):
     # them, each path takes its value again, and `restored` makes what derives from those values.
     # Every other attribute that an instance holds is in `derived`: its constructor, the run or
     # `restored` makes it again.
-    saved = 'donor certified adjustments resting resting_rates arrival'
-    derived = 'run clock_rates arrival_rates arrival_amounts'
+    derived = 'run clock_rates arrival_amounts'
 
     @classmethod
     def state(cls):
@@ -143,23 +142,6 @@ class Way(ABC):
         its sets, their keys, the time from which it runs and the value of each of its stores."""
         return self.sets, self.keys, self.t0, dict(zip(self.stores, self.y.tolist(), strict=True))
 
-    @property
-    def arrival(self):
-        """The rates of the incoming step that a checkpoint at the run's time keeps (`arrival_rates`):
-        while a step that starts before then is pending, those of the connections of the stocks at
-        rest on a bound. (time, {connection: rate}), or None."""
-        kept = self.arrival_rates
-        if self.resting is not None and self.pending is not None:
-            end = self.run.now
-            if self.holds_incoming(end):
-                left = self.incoming_rates(nextafter(end, -inf))
-                kept = end, {name: left(name) for name in self.resting.incident}
-        return kept
-
-    @arrival.setter
-    def arrival(self, kept):
-        self.arrival_rates = kept
-
     def restored(self):  # noqa: B027 (most methods derive nothing from their saved state)
         """At load, after each saved path has its value again (`saved`): make what derives from them."""
 
@@ -173,16 +155,9 @@ class Way(ABC):
     held_rates = frozenset()  # the rates of a way that moves that hold through the present segment
     cap_turns = ()  # the times at which a request meets a hard limit (`capacity_turns`)
     following = MappingProxyType({})  # the ways whose stores a sparse group reads, by store
-    # The ledger, as it is (packages D2 and D2c replace it): the single donor of a pipe, the certified
-    # prefixes, the corrections, the rates and amounts of the arrival that a checkpoint kept, and the
-    # stocks at rest on a bound.
-    donor = None
-    certified = None
-    adjustments = None
-    arrival_rates = None
+    # The amounts of the legs at the arrival of a restored run (`saved.restore`), which `_transferred`
+    # reads at that time.
     arrival_amounts = None
-    resting_rates = None
-    resting = None
     recorded_through = None  # end of the history given to the recorder (None: none yet)
 
     def breaks(self, start, end):
@@ -206,10 +181,6 @@ class Way(ABC):
     def reached(self, t):
         """Whether the recorder holds this way's history through t."""
         return self.recorded_through is not None and self.recorded_through >= t
-
-    def holds_incoming(self, end):
-        """Whether a pending step starts before `end`: its incoming rates there are not yet settled."""
-        return False
 
     def prepare_clock_rates(self, *, observe):
         """Bind the scope once per installation, including reconstructed checkpoint ways."""
@@ -296,10 +267,6 @@ class Way(ABC):
     def accepted_level(self, name, t):
         opening = self.run.opening_levels if t == self.run.now else {}
         return opening[name] if name in opening else self.incoming_level(name, t)
-
-    def incoming_rates(self, t):
-        """The physical directed rates on the already installed trajectory."""
-        return lambda name: self.run.value(f'{name}.actual_rate', t)
 
     def arrive(self, t, through):
         """Close the incoming segment after the stages and give the names the re-share needs."""
@@ -507,12 +474,6 @@ class MovingTransfers(Way):
 
     def _pending_end(self):
         return self.pending.end
-
-    def _pending_start(self):
-        return self.pending.start
-
-    def holds_incoming(self, end):
-        return self.pending is not None and self._pending_start() < end
 
     @property
     def probe_until(self):
