@@ -189,6 +189,24 @@ def test_a_limit_is_never_over_the_longest_step_of_the_solver():
         assert held.allowed == 1.0
 
 
+def test_a_step_of_the_cap_whose_end_the_clock_rounds_up_is_used_as_it_is():
+    """A step of one check interval from 63.97036435826961 h ends at 64.97036435826962 h, as the solver
+    adds the two: from 64 h the times of the clock are twice as far apart, and the sum rounds up, so
+    the step is one rounding longer than the interval. The cap uses it as a step of the interval, with
+    no read inside. A read there that finds the step too far from its field sets the limit to the
+    interval again, and the solver takes the same step again, with no end (the bench family `stiff`
+    at size 2)."""
+    start = 63.97036435826961
+    end = start + 1.0
+    assert end - start > 1.0
+
+    def field(solution):
+        raise AssertionError('the cap reads inside a step of the interval')
+
+    cap = loop.Cap(1.0, field, 1e-6, 1e-9, 1e-9)
+    assert cap.used(None, start, end)
+
+
 # ---- the band exit of a held comparison ------------------------------------------------------------
 
 

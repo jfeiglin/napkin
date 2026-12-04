@@ -198,11 +198,13 @@ class Cap:
     which the loop reads the field and the conditions of a segment inside a long step. It does not
     limit the steps of the solver: what its steps show sets the longest next step (`Limit`).
 
-    A step of the cap at most is used as it is. Inside a longer step, at each multiple of half the cap
-    on the clock of the run (a resumed run reads at the same times), the loop compares the field with
-    the rate of the dense solution (`departure`). Where they are too far apart, the loop does not use
-    the step: the solver goes back to the start of the step, with a shorter limit (`retry_shorter`). A
-    method reads its conditions at each multiple of the cap (`reads`).
+    A step of the cap at most is used as it is: one that ends at the start plus the cap on the clock, as
+    the solver adds the two, is such a step, also where the sum rounds up. The limit is the cap at the
+    least, so the solver always gets a step that the loop uses. Inside a longer step, at each multiple
+    of half the cap on the clock of the run (a resumed run reads at the same times), the loop compares
+    the field with the rate of the dense solution (`departure`). Where they are too far apart, the
+    loop does not use the step: the solver goes back to the start of the step, with a shorter limit
+    (`retry_shorter`). A method reads its conditions at each multiple of the cap (`reads`).
 
     `field(solution)` gives the field of the reads inside the step of the dense `solution`: a function
     of the time and the state. It can keep what does not move in that step (`Sparse._read_field`).
@@ -221,7 +223,7 @@ class Cap:
 
     def used(self, solution, start, end):
         """Whether the loop uses the step of the dense `solution` from `start` to `end`."""
-        if not end - start > self.interval:
+        if not end > start + self.interval:
             self.limit.short()
             return True
         field = self.field(solution)
