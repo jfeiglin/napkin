@@ -374,6 +374,13 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   resumed run still gives the record of the run with no stop, bit for bit. Pieces and check times move
   back toward the steps of before; every reading stays within the tolerance of those. Back to back,
   jackson:early takes 4.1 s, from 11.0 s, and washington_dc:standard 16.5 s, from 21.9 s (SP).
+- Changed: one serializer, the canonical bytes of the program file, writes every file of napkin: the
+  program file, the checkpoint and the entries of the store. A checkpoint file (format 3) holds the
+  program file, the run (its configuration, breakpoints, stops and edits) and the saved state, and no
+  copy of the record; `napkin.engine.timeline.dumps` and `loads` write and read it. A checkpoint of an
+  earlier format is refused by name. The store keeps no pickles: each stored run is calculated again
+  once. The JSON of checkpoints, the second `program_digest` and the code for older formats are
+  deleted. No record or reading changes (X1).
 - `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
   `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
   heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).
