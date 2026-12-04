@@ -42,6 +42,7 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 | 0 | 30a2d3b | 13,896 passed, 4 skipped, 49 strict xfails | 258 of 258 cases agree with the start (c7c23b2). No case breaks a rule of a record. |
 | 1 | 0c0aaba | 13,768 passed, 4 skipped, 37 strict xfails | 258 of 258 cases agree with wave 0 (30a2d3b). No case breaks a rule of a record. |
 | 2 | 3296993 | 13,799 passed, 4 skipped, 36 strict xfails | 244 of 258 cases agree with wave 1 (0c0aaba). The other 14, `heat_wave_blackout` and its variants and `prototype@0.5y`, read their values at moved times, as the change of answers of N2 lists. No case breaks a rule of a record. |
+| 3 | d3743ca | 13,892 passed, 4 skipped, 38 strict xfails. Five tests of a closed pipe failed: since S1, the message of a ring named the closed pipe as a flow of its part. Fixed in 35c800f | 257 of 258 cases agree with wave 2 (3296993). The other, `prototype@0.5y`, reads its values at moved times, as the change of answers of S1 lists. Two checkpoints save their state in the new form of L1. No case breaks a rule of a record. |
 
 ## The defects and their packages
 
@@ -56,7 +57,7 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 | 3.7 A stock held on its bound moves through it | D2 |
 | 3.8 MovingDeclared stops a run for its size | R1 (fixed) |
 | 3.9 The two front ends accept different programs | F2 (fixed) |
-| 3.10 Smaller defects | P1, L1, X1 |
+| 3.10 Smaller defects | P1 (fixed: the trails, the read graph, the store, `napkin sample`), L1 (fixed: `Plan.connect` and `Plan.expansion`), X1 |
 | 4.1 A store cannot slide on its bound | E2 |
 | 4.2 A residue of roundoff stops the run | D2 |
 | 4.3 Integration makes no progress | N2 (fixed: the small model completes), C1, F6 |
