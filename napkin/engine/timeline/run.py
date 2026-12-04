@@ -282,7 +282,10 @@ class Run:
                 if read in env:
                     continue
                 if read in waiting:
-                    raise SimulationError(f'{read}: a starting value that reads itself', kind='reads_itself')
+                    # The check of a program refuses starting values that read each other (`cycle`).
+                    raise AssertionError(
+                        f'{read}: a starting value that reads itself, which the check passed'
+                    )
                 yield self._starting(read, waiting)
         waiting.discard(name)
         return env[name]
