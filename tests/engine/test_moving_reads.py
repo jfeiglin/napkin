@@ -501,6 +501,19 @@ def test_a_solver_follows_each_step_of_a_sparse_set_that_it_reads():
     assert [entry.t for entry in record.entries('solve')] == [0]
 
 
+def test_two_solvers_that_read_the_rates_of_one_another_stop_the_run_by_kind():
+    """As in the test of a solver that follows a moving solver, but tank drains also a hundredth of
+    what east takes: each solver reads a rate that the other gives. One declared solver must own a
+    relation between rates (docs/known-issues.md)."""
+    b = Builder(UNITS)
+    drain = formula(this.water / q(10, 'h') + named('east').take.actual_rate / 100)
+    tank = b.entity('tank', value('water', 'L', 10, lower=0), flow('drain', this.water, SINK, request=drain))
+    b.entity('upstream', solver('share', given('d', tank.drain), solve_for(local.d.actual_rate)))
+    record = run(shared_follower(b, tank.drain), Configuration(Request(2)))
+    assert record.failure.t == 0
+    assert record.failure.detail('kind') == 'rate_relation'
+
+
 def test_a_moving_rate_that_reads_an_enum_value_runs_on_the_sparse_integrator():
     """A tank with an outflow capacity, on the sparse integrator (`Configuration.method`), drains at a
     tenth of its water an hour while its valve, an enum value, is OPEN: 100 e^(-t/10) L to 2 h, when
