@@ -29,8 +29,8 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 | 3 | L1, S1, F3 | One interface of a method. One builder of selections. One resolver of paths | R, A | Merged: F3 (75c5f29), S1 (9c08ee2), L1 (d3743ca) |
 | 4 | L2, S2, F4 | One integration loop. A new HiGHS instance for each solve. One fold of the core | A, R | Merged: F4 (762caf2), S2 (bb41436, its fix 84ba108), L2 in three parts (e19cfe7: Sparse on the loop, the step cap; 4278eec: Component on the loop, the cheaper reads of the cap; 0bb6275: MovingDeclared on the loop), and its fourth (6cdc7ef): each moving way declares the state of its step, and its solver starts again from it at each moment, so a checkpoint resumes bit for bit; then its fix of the step cap (c23ba6b) and its last part (f629a6d): a declared solver follows the moving sets whose rates it reads. L2 makes the restart at each moment cheaper |
 | 5 | L3, A1, F5 | Component as a closed form. One adapter of SciPy. One collection | A, R | Merged: F5 (f372be5), early; its lines of `sparse.py` and `component.py` follow L2. L3 (037f071): Component takes every directed set whose rates move, and each segment decides its closed form; the limit of 150 stocks goes. A1 (541a48e): one adapter holds the private parts of SciPy, with its contract test. F5b (2803a9c): Sparse and Component read their collections through the one Collection object, and the plan's views of the reads by kind go |
-| 6 | D2, DY1, F6 | One level of a stock. `napkin.dynamics` on public interfaces. Bands at compile time | R, A | Merged: F6 in part (9b1f334, early): the plan reads checked paths; F6b (9fab52f) and F6c (5e26c2a): each floor comes from the program and its declared scales, once for each plan, and reads no value of the run. DY1 (f8ebe4a): `napkin.dynamics` reads the engine through one module. D2 runs |
-| 7 | E2, D2c, F7 | Rule E of sharing. Removal of the ledger. Rules of declared solvers once | R, A | Merged: F7 (475b434), early: it needs only F3; the first step of E2 (7dd91cc), early: every copy of local sharing calls one `share`. Rule E waits for D2, and D2c for D2 |
+| 6 | D2, DY1, F6 | One level of a stock. `napkin.dynamics` on public interfaces. Bands at compile time | R, A | Merged: F6 in part (9b1f334, early): the plan reads checked paths; F6b (9fab52f) and F6c (5e26c2a): each floor comes from the program and its declared scales, once for each plan, and reads no value of the run. DY1 (f8ebe4a): `napkin.dynamics` reads the engine through one module. D2 (a225b15): each stock has one level, the float of its method; the books check each contact and each step, and a stock held on its bound reads its bound. Its follow-up D2f runs: a move or a contact that misses its bound only by the roundoff of its floats goes on, where the band of the stock alone stopped it |
+| 7 | E2, D2c, F7 | Rule E of sharing. Removal of the ledger. Rules of declared solvers once | R, A | Merged: F7 (475b434), early: it needs only F3; the first step of E2 (7dd91cc), early: every copy of local sharing calls one `share`. Rule E (the second step of E2) and D2c run |
 | 8 | C1, X1 | One locator of crossings. One serializer and checkpoint | A, R | Waits |
 | 9 | C2, M1 | Surfaces and the rest on a switch. Moments touch only what changed | A, R | Waits |
 | 10 | Z1, Z2, F8 | An immutable plan and resume without replay. Kinds, guards and documents | R | Merged: the first part of Z2 (67c7605), early: one export helper and the public names of the notebook, the contributing guide, a release check on Python 3.12, one code and one message for each refusal of a part of a solver. The rest waits |
@@ -52,18 +52,18 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 
 | Defect of the audit | Package |
 | --- | --- |
-| 3.1 A stock that approaches its goal stops the run | R1 (fixed: the plain goal and the logistic complete), C2 |
+| 3.1 A stock that approaches its goal stops the run | R1 (fixed: the plain goal and the logistic complete), D2 (fixed: goal_max completes), C2 (the rest on a switch) |
 | 3.2 Sparse gives a wrong answer and reports no failure | R1 (fixed), L2 (fixed: a pulse of a rate that reads a level that moves) |
 | 3.3 The method decides whether a model has an answer | L2 (fixed: `refuse.scn`, `remedy_formula.scn`, the set of 150 stocks and the refused seeds complete on Component), L3 (fixed: the choice of method reads the shape of a set, not its size; `rigid` reads what a capacity gives) |
 | 3.4 The reference interpreter gives a wrong answer | V3 (fixed) |
-| 3.5 A checkpoint does not resume from its saved state | L2 (fixed: each solver starts again at each moment from the declared state of its step, so a resumed run is the run with no stop, bit for bit), D2 (the one level in the saved state), Z1 (no replay) |
+| 3.5 A checkpoint does not resume from its saved state | L2 (fixed: each solver starts again at each moment from the declared state of its step, so a resumed run is the run with no stop, bit for bit), D2 (fixed: the saved state holds the one level and the books), Z1 (no replay) |
 | 3.6 Refusals leave `run()` as exceptions | V2 (fixed) |
-| 3.7 A stock held on its bound moves through it | D2 |
+| 3.7 A stock held on its bound moves through it | D2 (fixed) |
 | 3.8 MovingDeclared stops a run for its size | R1 (fixed) |
 | 3.9 The two front ends accept different programs | F2 (fixed) |
 | 3.10 Smaller defects | P1 (fixed: the trails, the read graph, the store, `napkin sample`), L1 (fixed: `Plan.connect` and `Plan.expansion`), X1 |
 | 4.1 A store cannot slide on its bound | E2 |
-| 4.2 A residue of roundoff stops the run | D2 |
+| 4.2 A residue of roundoff stops the run | D2 (fixed: big_legs completes), D2f (a move or a contact short by roundoff) |
 | 4.3 Integration makes no progress | N2 (fixed: the small model completes), C1, F6 |
 | 4.4 Fair sharing across a tier | E2 |
 | 4.5 A relay stops by name | C2 |
