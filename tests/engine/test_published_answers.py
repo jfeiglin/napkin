@@ -27,7 +27,7 @@ import numpy as np
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, declared, selection
+from napkin.engine.timeline import Plan, Run, declared
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -252,54 +252,7 @@ def test_a_delivery_below_highs_precision_gets_what_the_others_leave(small):
     assert found == pytest.approx(small / (1 + small), rel=0, abs=1e-9)
 
 
-@pytest.mark.parametrize('supply', [0, 0.375])
-@pytest.mark.parametrize('constraint', ['empty store', 'junction', 'directional capacity'])
-def test_an_idle_served_fraction_keeps_a_tiny_supply_row(supply, constraint):
-    # A fixed inlet supplies a part of the outlet's request. A third flow with
-    # no open legs has a dimensionless fraction, held at zero.
-    request = 2.0**-80
-    inlet = supply * request
-    rows = selection.Rows(3)
-    balance = [-1, 1, 0]
-    if constraint == 'empty store':
-        rows.at_most(balance, 0)
-    elif constraint == 'junction':
-        rows.equal_to(balance, 0)
-    else:
-        rows.with_parts([-1, 0, 0], [(1, 1)], 0)
-    target = [inlet, request, 0]
-    claims = [[(np.array([0, 1, 0]), request)]]
-    rates = selection.select(rows, [inlet, 0, 0], target, claims, [], target)
-    assert tuple(rates) == (inlet, inlet, 0)
-
-
 # ---- local sharing: every rank, the last included ------------------------------------------------------
-
-
-def two_outlets():
-    """A part of local sharing by hand: a store held at its top passes 2 L/h on to two outlets, `a`
-    asking 1 L/h and `b` idle (its target zero), so `a + b == 2` and `a` is served in full. Rank 4 puts
-    the rates nearest their targets on that row: (1.5, 0.5), at a squared distance of 0.5."""
-    rows = selection.Rows(2)
-    rows.equal_to([1.0, 1.0], 2.0)
-    lower, upper, target = np.zeros(2), np.full(2, np.inf), np.array([1.0, 0.0])
-    claims = [(np.array([1.0, 0.0]), 1.0)]  # a served in full keeps a >= 1 (rank 2)
-    rows.at_least([1.0, 0.0], 1.0)
-    return rows, lower, upper, target, claims
-
-
-def test_local_sharing_gives_no_candidate_farther_from_the_targets_the_answers_place():
-    """(1, 1) and (2, 0) hold the row and serve `a` in full, as the answer (1.5, 0.5) does, and are
-    farther from the targets, at 1: neither takes the answer's place. A rounding of the answer by
-    1e-13 does, as the snaps of roundoff after rank 4 do (`selection._kept`)."""
-    rows, lower, upper, target, claims = two_outlets()
-    answer = selection.nearest(rows, lower, upper, target, np.array([1.0, 1.0]), 2.0)
-    assert answer == pytest.approx([1.5, 0.5], abs=1e-12)
-    for candidate in ([1.0, 1.0], [2.0, 0.0], [1.25, 0.75]):
-        found = selection._kept(rows, lower, upper, target, claims, answer, (np.array(candidate),))
-        assert found is answer, candidate
-    rounded = answer + np.array([1e-13, -1e-13])
-    assert selection._kept(rows, lower, upper, target, claims, answer, (rounded,)) is rounded
 
 
 def local_solves(monkeypatch, seed, routes):

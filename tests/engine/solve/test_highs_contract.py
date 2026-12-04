@@ -9,10 +9,10 @@ move or change a part of the interface. These tests fail first, before a run giv
 - only the one module reads the library, and only its public names; no module reads the copy of
   HiGHS that SciPy bundles;
 - each name, method, field and option of HiGHS that the engine uses exists;
-- the engine's two paths to HiGHS give linprog's answers: `highs.solve` (local sharing) and a kept
-  instance (`Kept`, a declared solver), on a feasible, an infeasible and an unbounded program, and
-  on warm starts from a basis that goes through the saved form of `saved.py`. The QP of the distance
-  method gives its closed form.
+- the engine's two paths to HiGHS give linprog's answers: `highs.solve` (the allocation at the
+  bounds of a component) and a kept instance (`Kept`, the solve library), on a feasible, an
+  infeasible and an unbounded program, and on warm starts from a basis that goes through the saved
+  form of `saved.py`. The QP of the distance method gives its closed form.
 """
 
 import ast
@@ -81,9 +81,7 @@ FIELDS = {
         'output_flag',
         'simplex_strategy',
         'primal_feasibility_tolerance',
-        'large_matrix_value',
         'small_matrix_value',
-        'infinite_bound',
     ),
 }
 MATRIX = ('num_col_', 'num_row_', 'format_', 'start_', 'index_', 'value_')
@@ -196,7 +194,7 @@ def test_each_part_of_highs_that_the_engine_uses_exists():
         assert highs.HighsBasisStatus(int(member)) == member
 
 
-def test_local_sharing_gives_linprogs_answers():
+def test_the_fast_path_gives_linprogs_answers():
     for program in (FEASIBLE, INFEASIBLE, UNBOUNDED):
         c, a_ub, b_ub, bounds = program
         got, want = highs.solve(c, a_ub, b_ub, None, None, bounds), reference(*program)

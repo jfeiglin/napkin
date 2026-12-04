@@ -71,22 +71,10 @@ PREDICTION_HALVINGS = 4096
 JUST_AFTER = 1e-6
 """The hours after now at which a condition is read "just after"."""
 
-# Local sharing (`timeline.selection`, `timeline.network`).
+# Local sharing (`timeline.network`).
 
-SHARING_LEVEL_KEPT = 1e-9
-"""A claim rises above its fair level only by more than this part of it; a level at or below it is zero."""
 SHARING_ROW = 1e-9
 """A row of local sharing holds to this part of the size of its terms (`network.Instant._general`)."""
-SHARING_BREAK = 1e-12
-"""Rank 4 of local sharing takes a row that the point breaks by more than this part of its terms."""
-SHARING_NOISE = 1e-2
-"""The roundoff of a term, as a part of SHARING_BREAK times the largest unknown of the part."""
-SHARING_STEPS = 50
-"""The most steps of rank 4 of local sharing, for each unknown and row of the part."""
-SHARING_ROOM = 1024
-"""A fair level moves out by at most this many times HiGHS's tolerance on it (`selection._least_room`)."""
-SHARING_HALVINGS = 40
-"""The halvings of the room that a fair level takes, down to the least (`selection._least_room`)."""
 # No float holds the served fraction of a smaller request (one over it overflows), and only underflow
 # makes one, such as the request of a rate that decays toward zero over a long run (9 e^-t L/h at
 # 708 h). Nor does it size a part.

@@ -6,11 +6,10 @@ import math
 import textwrap
 from fractions import Fraction
 
-import numpy as np
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, resume, selection
+from napkin.engine.timeline import Plan, Run, resume
 from napkin.engine.timeline.record import Reader
 from napkin.model.compile import compile_text
 from napkin.program.build import (
@@ -165,18 +164,6 @@ def test_publishing_an_idle_route_preserves_its_stock(amount_unit, rate_unit, la
     idle, stock = read(record, program, ['pipes.idle.actual_rate', 'stock.water'], [0, 1])
     assert idle.values == (0, 0)
     assert stock.values == (10, 10)
-
-
-def test_local_sharing_keeps_an_idle_rate_zero_beside_a_large_unserved_request():
-    """For targets (30 million, 0), a cap of 10 million on the first fixes the nearest answer
-    at (10 million, 0). The first delivery stays put, so 1 on the second worsens the distance."""
-    rows = selection.Rows(2)
-    lower, upper = np.zeros(2), np.array([10_000_000, np.inf])
-    target = np.array([30_000_000, 0])
-    answer = np.array([10_000_000, 0])
-    candidate = np.array([10_000_000, 1])
-    kept = selection._kept(rows, lower, upper, target, [], answer, (candidate,))
-    assert kept.tolist() == [10_000_000, 0]
 
 
 def test_declared_solver_shares_two_source_to_sink_flows():

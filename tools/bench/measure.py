@@ -75,7 +75,7 @@ FILES = (
         (
             'napkin/engine/allocation.py',
             'napkin/engine/solve/',
-            *(f'napkin/engine/timeline/{name}.py' for name in ('network', 'selection', 'declared')),
+            *(f'napkin/engine/timeline/{name}.py' for name in ('network', 'declared')),
             *(
                 f'napkin/engine/continuous/{name}.py'
                 for name in ('fields', 'kernels', 'bounds', 'system', 'highs')

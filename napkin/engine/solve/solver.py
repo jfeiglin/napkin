@@ -340,8 +340,8 @@ def farther(x, before, target, precision):
     from its targets. Roundings are allowed whatever they add, so a polish that puts a claim exactly
     on its request passes, and so a delivery moved from one pipe to another does not hide in a stage
     whose other deviations are large. It is the rule of every change of an answer after its selection
-    order: of a declared solver's (`Answer.admits`, in working units: each coordinate over its scale)
-    and of local sharing's (`timeline/selection.py`, in the units of the rates)."""
+    order, a declared solver's or local sharing's (`Answer.admits`, in working units: each coordinate
+    over its scale)."""
     # Subtract the squares algebraically. Coordinates that did not move contribute neither a
     # change nor roundoff, even when they missed a very large target.
     difference = x - before

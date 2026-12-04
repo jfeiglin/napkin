@@ -232,7 +232,6 @@ PLACES = {
         '/x/napkin/engine/allocation.py',
         '/x/napkin/engine/solve/fair.py',
         '/x/napkin/engine/timeline/network.py',
-        '/x/napkin/engine/timeline/selection.py',
         '/x/napkin/engine/timeline/declared.py',
         *(
             f'/x/napkin/engine/continuous/{name}.py'
