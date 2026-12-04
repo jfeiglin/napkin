@@ -12,9 +12,11 @@ solvers in one calculation, and a relation outside the constraint language, fail
 
 A solver decides only the rates that it names (the owner's rule after G2): a flow of its calculation
 that it does not name keeps its endpoints' local sharing, and a relation on such a flow is refused by
-name. A store that the answer moves off its bound is released at once and the problem solved again.
-The polish of an answer is relative to each unknown's own size: a small requested delivery survives
-it, and an idle pipe with a small capacity stays idle.
+name. Where rule E gives such flows a state with a note (the greatest, that of one class at each
+endpoint, or that of the sweeps past the limit of the search), the trace shows the note with the
+answer of the solver, as it does for local sharing. A store that the answer moves off its bound is
+released at once and the problem solved again. The polish of an answer is relative to each unknown's
+own size: a small requested delivery survives it, and an idle pipe with a small capacity stays idle.
 
 The expected numbers are worked by hand from the rules of the spec: the staffing solver of
 "Allocating staff hours" gives care 70% of the staff hours (outreach at its minimum, 30%), and fair
@@ -29,7 +31,7 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine import read, run
+from napkin.engine import read, run, sharing
 from napkin.engine.solve.failures import INFEASIBLE
 from napkin.engine.timeline import Plan
 from napkin.engine.timeline.run import Run
@@ -644,10 +646,11 @@ def test_an_idle_pipe_with_a_small_capacity_stays_idle(spare):
     assert water == 5
 
 
-def ring_of_empty_tanks(spill):
-    """Two empty tanks that pass water to each other through pipes that ask 1 L/h, and a solver that
-    names only a fill: into the first tank, or, with `spill`, into a third tank that a closed pipe
-    joins to the first."""
+def ring_of_empty_tanks(spill, capacity=None, moving=False):
+    """Two empty tanks that pass water to each other through pipes that ask 1 L/h (each within
+    `capacity`, where given), and a solver that names only a fill: into the first tank, or, with
+    `spill`, into a third tank that a closed pipe joins to the first. With `moving`, the capacity of
+    the fill reads the time, so the problem of the solver moves (`MovingDeclared`)."""
     b = Builder(UNITS)
     first = b.entity('first', value('water', 'L', 0, lower=0, upper=10))
     second = b.entity('second', value('water', 'L', 0, lower=0, upper=10))
@@ -655,12 +658,14 @@ def ring_of_empty_tanks(spill):
     if spill:
         third = b.entity('third', value('water', 'L', 5, lower=0, upper=10))
         closed = [flow('spill', third.water, first.water, capacity=q(0, 'L/h'))]
+    within = {} if capacity is None else {'capacity': q(capacity, 'L/h')}
+    most = formula(q(2, 'L/h') + t / q(1, 'h') * q(1, 'L/h')) if moving else q(2, 'L/h')
     b.entity(
         'pipes',
-        flow('fill', SOURCE, third.water if spill else first.water, capacity=q(2, 'L/h')),
+        flow('fill', SOURCE, third.water if spill else first.water, capacity=most),
+        flow('there', first.water, second.water, request=q(1, 'L/h'), **within),
+        flow('back', second.water, first.water, request=q(1, 'L/h'), **within),
         *closed,
-        flow('there', first.water, second.water, request=q(1, 'L/h')),
-        flow('back', second.water, first.water, request=q(1, 'L/h')),
     )
     b.entity(
         'provider', solver('plan', given('fill', named('pipes').fill), solve_for(local.fill.actual_rate))
@@ -692,6 +697,81 @@ def test_a_ring_that_local_sharing_cannot_decide_among_the_flows_that_a_solver_d
     assert record.failure.detail('kind') == 'sharing_undetermined'
     message = record.failure.detail('message')
     assert all(name in message for name in ('first.water', 'second.water', 'provider.plan')), message
+
+
+def noted(record):
+    """The one entry of the trace that notes an answer of rule E (`Instant.notes`): (its time, its
+    flow, the note)."""
+    (entry,) = [entry for entry in record.entries('settle') if entry.detail('sharing')]
+    return entry.t, entry.part, entry.detail('sharing')
+
+
+@pytest.mark.parametrize('case', ['greatest', 'past the limit', 'moving'])
+def test_the_note_of_rule_e_at_the_flows_that_a_solver_does_not_name_is_in_the_trace(case, monkeypatch):
+    """The pipes of the ring, which the solver does not name, ask 1 L/h within 1/2 L/h: alone (the
+    spill is closed), they can carry any common rate up to 1/2 L/h round the ring. Rule E has more than
+    one answer, and the greatest, 1/2 L/h, is theirs (the ruling R2), with its note; past the limit of
+    the exact search, the state that the sweeps reach, the same, with its own note. The trace shows the
+    note with the answer of the solver, as the lines show theirs: an entry `settle` at 0 h of the first
+    flow of the part, whose note names the stores and the flows of the part. So too where the capacity
+    of the fill reads the time, and the problem moves."""
+    if case == 'past the limit':
+        monkeypatch.setattr(sharing, 'SHARING_SEARCH', 0)
+    program, configuration = ring_of_empty_tanks(spill=True, capacity=0.5, moving=case == 'moving')
+    record = run(program, configuration)
+    assert record.failure is None
+    rates = {'fill': 0, 'there': 0.5, 'back': 0.5}
+    for name, rate in rates.items():
+        assert values(record, program, f'pipes.{name}.actual_rate', (0, 0.5)) == (rate, rate)
+    if case != 'moving':  # the reference has no setting that changes between moments
+        oracle, failed = run_of(program, configuration)
+        assert failed is None
+        for name, rate in rates.items():
+            assert value_at(oracle, program, Key('pipes', (name, 'actual_rate')), 0) == rate
+    when, part, note = noted(record)
+    assert (when, part) == (0, 'pipes.there')
+    assert note.startswith(sharing.LARGE_NOTE if case == 'past the limit' else sharing.GREATEST_NOTE)
+    assert all(name in note for name in ('first.water', 'second.water', 'pipes.there', 'pipes.back'))
+
+
+def test_the_note_of_one_class_at_the_flows_that_a_solver_does_not_name_is_in_the_trace():
+    """An empty tank sends water up to a junction, which passes it back through `first`, ranked ahead,
+    and `second`, and asks 2 L/h at its outflow; a feed fills the tank, a drain empties it, and its
+    outflow takes at most 3 L/h. The solver names only the drain. Rule E has more than one answer, none
+    the greatest: the 2 L/h back split from 3/2 and 1/2 L/h up to 2 and 0 L/h. One class at each
+    endpoint gives 3/2 and 1/2 L/h, with its note, as the reference has it. The trace shows the note
+    with the answer of the solver: an entry `settle` at 0 h of `first`, whose note names the stores
+    and the flows of the part."""
+    b = Builder(UNITS)
+    tank = b.entity(
+        'tank', value('water', 'L', 0, lower=0, upper=100, outflow=endpoint(capacity=q(3, 'L/h')))
+    )
+    ranked = endpoint(request=q(2, 'L/h'), allocation=priority(named('pipes').first))
+    junction = b.entity('junction', value('water', 'L', 0, lower=0, upper=0, outflow=ranked))
+    b.entity(
+        'pipes',
+        flow('first', junction.water, tank.water, request=q(1, 'L/h')),
+        flow('second', junction.water, tank.water),
+        flow('up', tank.water, junction.water),
+        flow('feed', SOURCE, tank.water, request=q(0.5, 'L/h')),
+        flow('drain', tank.water, SINK, request=q(1, 'L/h')),
+    )
+    b.entity(
+        'provider', solver('plan', given('drain', named('pipes').drain), solve_for(local.drain.actual_rate))
+    )
+    program, configuration = b.finish(), Configuration(Request(1))
+    record = run(program, configuration)
+    assert record.failure is None
+    oracle, failed = run_of(program, configuration)
+    assert failed is None
+    for name, rate in (('first', 1.5), ('second', 0.5), ('up', 2), ('feed', 1), ('drain', 1)):
+        assert values(record, program, f'pipes.{name}.actual_rate', (0, 0.5)) == (rate, rate)
+        assert value_at(oracle, program, Key('pipes', (name, 'actual_rate')), 0) == rate
+    when, part, note = noted(record)
+    assert (when, part) == (0, 'pipes.first')
+    assert note.startswith(sharing.ONE_CLASS_NOTE)
+    names = ('tank.water', 'junction.water', 'pipes.first', 'pipes.second', 'pipes.up', 'pipes.drain')
+    assert all(name in note for name in names)
 
 
 def test_flows_that_a_solver_does_not_name_can_leave_its_rows_no_answer_and_the_run_stops_by_name():

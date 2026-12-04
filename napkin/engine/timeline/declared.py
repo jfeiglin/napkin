@@ -219,7 +219,9 @@ class DeclaredWay(Way):
         return self._lines(t, low, high, forced), changed
 
     def _trace_answer(self, t, *, solved):
-        """Keep the branch inputs of committed answers, including a change that reuses the same LP."""
+        """Keep the branch inputs of committed answers, including a change that reuses the same LP, and
+        each note of rule E at the flows that the solver does not name (`Former.kept_notes`), as the
+        lines keep theirs (`Lines._noted`)."""
         declared = self.declared
         if self.former.conditional:
             reads = tuple(sorted(self.former.consulted))
@@ -241,6 +243,8 @@ class DeclaredWay(Way):
             self._last_reads = reads
         elif solved:
             self.recorder.entry(t, 'solve', declared.origin, declared.member)
+        for flow, words in self.former.kept_notes:
+            self.recorder.entry(t, 'settle', flow, sharing=words)
 
     def _settled(self, t, low, high):
         """The answer at time t with the stores flagged on their bounds (`low`, `high`) where it holds

@@ -20,7 +20,9 @@ results, the constraints and the objectives of the solver (the way of the set is
   decides"): its unknown is fixed at its value by rule E, with every flow of the set as local sharing
   has it, at the flags of the problem (`network.Instant.local`). A part of local sharing that has no
   answer stops the run by its kind, with what to name; where these values leave the hard rows no
-  answer, the solve stops by name, with them (`declared.py`);
+  answer, the solve stops by name, with them (`declared.py`). A part whose value is not the one
+  state of rule E gives its note (`Instant.notes`), which the trace shows at each answer of the
+  solver, as the lines show theirs (`kept_notes`);
 - **claims**: each positive request of a flow that the solver names (a route's in the direction of
   its sign, a flow with legs' on its fraction, as a request of one), and of an endpoint that one of
   them can serve, in tiers by their layers (`network.passed_layers`): an endpoint's `priority(...)`
@@ -412,6 +414,9 @@ class Former(Sharing):
         self.unknown = {}
         self.named = set(self.declared.flows)  # the flows whose values the solver determines
         self.undecided = set()  # the values of the set's other flows, which local sharing gives
+        # Those flows by their numbers, and (a flow, the words) of each note of rule E at their values,
+        # in the last problem (`_kept`).
+        self.kept_flows, self.kept_notes = [], []
         for flow in net.flows:
             found = plan.flows[flow]
             name = f'{flow}.served_fraction' if found.kind == 'legs' else f'{flow}.actual_rate'
@@ -522,10 +527,12 @@ class Former(Sharing):
         """{flow number: value} of each flow of the set that the solver does not name: its value by
         local sharing (rule E), with every flow of the set as local sharing has it, at the flags of
         the problem (`network.Instant.local`). Only the coupled parts that hold such a flow are
-        solved. A part with no answer stops the run by its kind, with what to name."""
+        solved. A part with no answer stops the run by its kind, with what to name. The notes of the
+        parts that rule E answers with a note are `kept_notes`, which the trace shows with the answer
+        of the problem (`DeclaredWay._trace_answer`)."""
         net = self.net
         unnamed = [f for f, flow in enumerate(net.flows) if flow not in self.named]
-        self.kept_flows = unnamed
+        self.kept_flows, self.kept_notes = unnamed, []
         if not unnamed:
             return {}
         end_request = np.zeros((2, len(net.stores)))
@@ -544,6 +551,7 @@ class Former(Sharing):
                 kind=failure.kind,
                 details=failure.details,
             ) from None
+        self.kept_notes = [(net.flows[f], words) for f, words in instant.notes]
         return dict(zip(unnamed, found.tolist()))
 
     def kept_words(self, arrays):

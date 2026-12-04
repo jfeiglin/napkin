@@ -375,6 +375,10 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   among those flows carries the rate that it asks for. Where those rates leave the rows of the solver
   no answer, the run stops with `solve_failed`, and the message names the solver, the flows with their
   rates and the rows that they meet (E2).
+- Fixed: the trace shows the notes of rule E for the flows that a declared solver does not name, as it
+  shows them for local sharing. Where rule E gives these flows its greatest state, the state of one
+  class at each endpoint, or the state of its sweeps past the limit of the exact search, each answer of
+  the solver has an entry `settle` with the note (E2).
 - Removed: rule T, the order of the claims across a coupled part (`network.claim_order`, `Claim`, and
   the supply and room depths of the stores), from the engine and from the reference interpreter. The
   row of docs/known-issues.md on the sweeps of rule E goes, and a row on the limit of the exact search
