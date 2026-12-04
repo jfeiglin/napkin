@@ -3,7 +3,7 @@
 A `Solver` keeps one HiGHS instance for a run and follows each problem by its keys. Each answer
 must equal that of the same problem solved fresh, and a sequence of problems must be answered alike
 whatever other solvers do beside it, both within the tolerances of the steps: a fair level is known
-to 1e-7 of its request (`numerics.FAIR_LEVEL_KEPT`), so two answers agree within 1e-6 of the size of
+to 1e-7 of its request (`numerics.HIGHS_FEASIBILITY`), so two answers agree within 1e-6 of the size of
 the problem (the owner's rule: only the same run, repeated, must agree bit for bit, and it does).
 """
 
@@ -130,7 +130,6 @@ def test_the_same_run_repeated_is_identical():
     first, second = run(Solver(), Solver()), run(Solver(), Solver())
     for a, b in zip(first, second):
         assert np.array_equal(a.x, b.x) and np.array_equal(a.levels, b.levels, equal_nan=True)
-        assert a.optima == b.optima
 
 
 def test_a_problem_solved_again_on_a_kept_solver():

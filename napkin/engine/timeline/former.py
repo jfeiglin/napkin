@@ -1,5 +1,7 @@
-"""The problem of a declared solver's set at an instant (`Former`), formed from the program by the
-rules of the solve library (`napkin/engine/solve/`) for the way of the set (`declared.py`):
+"""The problem of the selection order at an instant, by the rules of the solve library
+(`napkin/engine/solve/`): `Sharing` forms it over the flows of a network (their unknowns, the rows of
+their legs, endpoints and stores, and their claims), and `Former` for a declared solver's set (the
+way of the set is in `declared.py`), with its results, its constraints and its objectives:
 
 - **unknowns**: each flow of the set, with its request as its target and one canonical unit of its
   dimension as its reference scale (so flows of two dimensions that trade off are each divided by one
@@ -80,6 +82,7 @@ from .network import (
     carrying,
     claim_order,
     is_claim,
+    no_request,
     physical_capacities,
 )
 from .plan import DYNAMIC, FORMULA, LOOKUP, REDUCE
@@ -125,14 +128,295 @@ def _affine(value):
     return value if isinstance(value, Affine) else Affine({}, _number(value))
 
 
-class Former:
+class Sharing:
+    """The program of the selection order over the flows of a network at an instant, without
+    constraints and objectives (see the module): the unknown of each flow, the rows of its legs, of
+    the endpoints and of the stores that rest on a bound, the claims in their tiers, and the
+    preferred classes. Local sharing forms it for a coupled part (`program`), and a declared solver's
+    `Former` for its set, with its results, its constraints and its objectives between the steps.
+    `named` holds the flows that a solver determines (local sharing: none); `where` names the
+    program in a diagnostic."""
+
+    named = None
+    where = 'local sharing'
+
+    def __init__(self, net):
+        self.net = net
+
+    def program(self, flows, requests, capacity, carries, ends, stores, lower, upper):
+        """The program of local sharing on the flows `flows` of a coupled part (numbers of the
+        network), whose unknowns are its first columns in that order: the request and the capacity of
+        each connection (`capacity` may hold the part's connections only), the connections that can
+        carry flow, the endpoints `ends` whose connections are all in the part, {(side, store):
+        (request, capacity)}, and the stores `stores` that couple their connections, on the bounds
+        that `lower` and `upper` flag."""
+        self._begin()
+        self._instant(requests, capacity, carries)
+        claims, order = self._flows(flows)
+        preferred = self._endpoints(ends, claims, order)
+        self._stores(stores, lower, upper)
+        return self._finish(lower, upper, claims, order, preferred)
+
+    def _begin(self):
+        """Start a program: no unknown, no row and no positive part yet."""
+        self.problem_, self.cols, self.convex, self.parts = Problem(), {}, set(), {}
+        self.pending, self.rows = [], []  # positive parts (key, Affine), rows (key, terms, lower, upper)
+
+    def _instant(self, requests, capacity, carries):
+        """What the program reads of the instant: the request and the capacity of each connection, and
+        the connections that can carry flow (`network.carrying`), whose structure orders the claims."""
+        self.requests, self.capacity, self.carries = requests, capacity, carries
+        self.layer = self.net.layers(carries)  # the priority layers among the connections that carry
+        self.classes = None  # the priority classes among them (`_ranked`)
+
+    def _flows(self, flows):
+        """The unknown of each flow of `flows` (numbers of the network), the rows of its legs and its
+        claim: gives (claims, order), the (terms, request) of each claim and the claim as the order
+        reads it (`network.Claim`)."""
+        net, problem, requests, capacity = self.net, self.problem_, self.requests, self.capacity
+        claims, order = [], []
+        for f in flows:
+            flow = net.flows[f]
+            mine = net.conns.of(f).tolist() if not net.plain else [f]
+            kind = int(net.kinds[f])
+            if kind == LEGS:
+                asks = bool(is_claim(requests[mine]).any())
+                column = problem.unknown(
+                    ('flow', flow), 0.0, 1.0 if asks else 0.0, FLOW, 1.0 if asks else 0.0
+                )
+                for c in mine:
+                    if math.isfinite(capacity[c]) and is_claim(requests[c]):
+                        self.rows.append(
+                            (
+                                ('leg', net.connections[c]),
+                                {column: float(requests[c])},
+                                -math.inf,
+                                capacity[c],
+                            )
+                        )
+                if asks:
+                    claims.append(({column: 1.0}, 1.0))
+                    order.append(self._claim(f, mine))
+                self.cols[f'{flow}.served_fraction'] = column
+                continue
+            if kind == ROUTE:
+                signed = self._route_request(f, mine)
+                cap = capacity[mine[0]]
+                column = problem.unknown(('flow', flow), -cap, cap, FLOW, signed)
+                if is_claim(abs(signed)):
+                    claims.append(({column: 1.0 if signed > 0 else -1.0}, abs(signed)))
+                    order.append(self._claim(f, mine))
+            else:
+                column = problem.unknown(
+                    ('flow', flow), 0.0, capacity[mine[0]], FLOW, float(requests[mine[0]])
+                )
+                if is_claim(requests[mine[0]]):
+                    claims.append(({column: 1.0}, float(requests[mine[0]])))
+                    order.append(self._claim(f, mine))
+            self.cols[f'{flow}.actual_rate'] = column
+        return claims, order
+
+    def _route_request(self, f, mine):
+        """The signed request of route f: its forward leg's request less its backward leg's."""
+        return float(self.requests[mine[0]] - self.requests[mine[1]])
+
+    def _claim(self, f, connections):
+        """A flow's claim as the order reads it (`network.Claim`)."""
+        named = self.named is not None and self.net.flows[f] in self.named
+        return Claim(tuple(connections), None, int(self.layer[f]), named)
+
+    def _endpoints(self, ends, claims, order):
+        """The capacity row of each endpoint of `ends`, {(side, store): (request, capacity or None)},
+        and its claim, added to `claims` and `order` (`_flows`): gives its preferred classes, each
+        (its place in the order of the preferred classes, terms, amount)."""
+        net, carries = self.net, self.carries
+        preferred = []
+        for (side, s), (wanted, cap) in ends.items():
+            store = net.stores[s]
+            here = net.ends[side].of(s).tolist()
+            total = self._total(here)
+            if cap is not None and math.isfinite(cap):
+                self._relation(total.plus(cap, -1.0), '<=', ('end', store, SIDES[side]))
+            if is_claim(wanted):
+                route = next((c for c in here if int(net.roles[c]) in (FORWARD, BACKWARD)), None)
+                if route is not None:
+                    self._no_request(side, s, int(net.of[route]))
+                # An endpoint's claim is in the first layer; it is the solver's when the solver
+                # determines every connection of the endpoint that can carry flow.
+                claims.append((total.terms, wanted))
+                mine = self.named is not None and all(
+                    net.flows[int(net.of[c])] in self.named for c in here if carries[c]
+                )
+                order.append(Claim(tuple(here), (side, s), 1, mine))
+                # The preferred routes of the aggregate request carry it first, class after class
+                # (spec: "A preferred route has first access to useful requested work, up to the
+                # outstanding claim it serves"): as much of it as can be on the first class, then on
+                # the first two, after every tier of fair sharing.
+                carried = Affine()
+                for members in self._ranked((side, s))[:-1]:
+                    carried = carried.plus(self._total(list(members)))
+                    preferred.append(((self._place(s), side), dict(carried.terms), wanted))
+        return preferred
+
+    def _ranked(self, end):
+        """The priority classes of an endpoint among its connections that can carry flow."""
+        if self.classes is None:
+            self.classes = self.net.ranking(self.carries)
+        return self.classes.get(end, ())
+
+    def _place(self, s):
+        """The place of a store in the order in which the preferred classes of its endpoints are
+        served: its number in the network."""
+        return s
+
+    def _stores(self, stores, lower, upper):
+        """The row of each store of `stores` that rests on a bound: what leaves a store at its lower
+        bound must also arrive, what arrives at a store at its upper bound must also leave, and a
+        store at both bounds balances."""
+        net = self.net
+        for s in stores:
+            if not (lower[s] or upper[s]):
+                continue
+            store = net.stores[s]
+            balance = Affine()
+            for c in net.ends[IN].of(s).tolist():
+                balance = balance.plus(self._signed(c))
+            for c in net.ends[OUT].of(s).tolist():
+                balance = balance.plus(self._signed(c), -1.0)
+            if lower[s] and upper[s]:
+                # A store held at both bounds balances: one equality, not two rows of one sign each,
+                # which leave the distance step a slack on a row that the other row repeats (at
+                # 30,000 places a Newton system of 316k unknowns instead of 233k, P1)
+                self._relation(balance, '==', ('store', store, 'held'))
+            elif lower[s]:
+                self._relation(balance.times(-1.0), '<=', ('store', store, 'lower'))
+            else:
+                self._relation(balance, '<=', ('store', store, 'upper'))
+
+    def _finish(self, lower, upper, claims, order, preferred, objectives=()):
+        """The program from its steps: the positive parts, the rows, the objectives (terms each, in
+        order), the claims in their tiers (`_order`), and after them each preferred class in a tier of
+        its own, in their order (one claim alone in a tier is served as far as it can be)."""
+        problem = self.problem_
+        made = self._parts()
+        problem.rows(
+            [key for key, _, _, _ in self.rows],
+            _matrix([made(terms) for _, terms, _, _ in self.rows], len(problem.keys)),
+            [low for _, _, low, _ in self.rows],
+            [high for _, _, _, high in self.rows],
+        )
+        for terms in objectives:
+            problem.minimize(made(terms))
+        places = self._order(lower, upper, order)
+        tiers = {key: k for k, key in enumerate(sorted(set(places)))}
+        for (terms, wanted), key in zip(claims, places):
+            problem.claim(made(terms), wanted, tiers[key])
+        for k, (_, terms, wanted) in enumerate(sorted(preferred, key=lambda item: item[0])):
+            problem.claim(made(terms), wanted, len(tiers) + k)
+        return problem
+
+    def _order(self, lower, upper, order):
+        """The place of each claim in the selection order (`network.claim_order`)."""
+        return claim_order(self.net, lower, upper, self.carries, order)
+
+    def _parts(self):
+        """Make the positive parts of the problem, in one block for each depth (a part of an
+        expression that holds parts comes after them); gives the map from the terms of an Affine,
+        whose parts are placeholders (negative columns), to terms over the problem's columns."""
+        problem, column = self.problem_, {}
+        depth = {}
+        for p, (_, affine) in enumerate(self.pending):
+            depth[-(p + 1)] = 1 + max((depth[j] for j in affine.terms if j < 0), default=0)
+        for level in sorted(set(depth.values())):
+            places = [p for p in range(len(self.pending)) if depth[-(p + 1)] == level]
+            terms = [{column.get(j, j): v for j, v in self.pending[p][1].terms.items()} for p in places]
+            found = problem.positive_parts(
+                [self.pending[p][0] for p in places],
+                _matrix(terms, len(problem.keys)),
+                [self.pending[p][1].constant for p in places],
+            )
+            column.update({-(p + 1): int(j) for p, j in zip(places, found.tolist())})
+
+        def made(terms):
+            return {column.get(j, j): v for j, v in terms.items()}
+
+        return made
+
+    def _term(self, c):
+        """The nonnegative rate of a connection: a directed flow's rate, a leg's fraction times its
+        request, the positive part of a route's rate in the direction of its leg."""
+        net = self.net
+        f, role = int(net.of[c]), int(net.roles[c])
+        column = self.cols[self._flow_name(f)]
+        if role == LEG:
+            return Affine({column: float(self.requests[c])})
+        if role == FORWARD:
+            return self._positive(('leg rate', net.connections[c]), Affine({column: 1.0}))
+        if role == BACKWARD:
+            return self._positive(('leg rate', net.connections[c]), Affine({column: -1.0}))
+        return Affine({column: 1.0})
+
+    def _signed(self, c):
+        """The same rate with its sign kept: a route counts once, on its forward leg."""
+        net = self.net
+        role = int(net.roles[c])
+        if role == FORWARD:
+            return Affine({self.cols[self._flow_name(int(net.of[c]))]: 1.0})
+        if role == BACKWARD:
+            return Affine()
+        return self._term(c)
+
+    def _total(self, connections):
+        total = Affine()
+        for c in connections:
+            total = total.plus(self._term(c))
+        return total
+
+    def _flow_name(self, f):
+        flow = self.net.flows[f]
+        return f'{flow}.served_fraction' if int(self.net.kinds[f]) == LEGS else f'{flow}.actual_rate'
+
+    def _positive(self, key, affine):
+        """max(0, affine) as an INTERNAL unknown of the problem, one for each key: a placeholder (a
+        negative column) until the problem's parts are made together (`_parts`)."""
+        if not affine.terms:
+            return max(affine.constant, 0.0)
+        column = self.parts.get(key)
+        if column is None:
+            column = self.parts[key] = -(len(self.pending) + 1)
+            self.pending.append((key, affine))
+            self.convex.add(column)
+        return Affine({column: 1.0})
+
+    def _relation(self, affine, op, key):
+        """The row `affine <= 0` or `affine == 0`."""
+        affine = _affine(affine)
+        if any(affine.terms.get(j, 0.0) < 0 for j in self.convex) or (
+            op == '==' and any(j in self.convex for j in affine.terms)
+        ):
+            raise SimulationError(
+                f'{key[1] if len(key) > 1 else key}: a positive part on the large side of a relation, in '
+                f'{self.where} (not convex)',
+                kind='solver_language',
+            )
+        self.rows.append((key, affine.terms, -affine.constant if op == '==' else -math.inf, -affine.constant))
+
+    def _no_request(self, side, s, route):
+        """A request at an endpoint that a route meets: the selection order has no answer, and local
+        sharing stops by name (`network.no_request`)."""
+        raise SimulationError(no_request(self.net, side, s, route, self.where), kind='sharing_undefined')
+
+
+class Former(Sharing):
     """The problem of a declared solver's set at an instant (see the module). One former serves an
     instance of the way: what each name reads is found once."""
 
     def __init__(self, run, connected, net, connections):
+        super().__init__(net)
         self.run, self.plan = run, run.plan
         self.declared = run.plan.solvers[connected.solver]
-        self.connected, self.net, self.connections = connected, net, connections
+        self.where = f'the solver {self.declared.id}'
+        self.connected, self.connections = connected, connections
         self.columns = Columns(run)
         defined = {name for name in connected.formulas if run.plan._is_rate(name)}
         self.region = Region(defined=defined) if defined else None
@@ -153,7 +437,7 @@ class Former:
         self.consulted = set()
         self._reads = {}
         self._names = {}  # what each name that reads an unknown gives at the instant (`_name`)
-        self._touch = None  # the place of each store in the oracle's order (`_first_touch`)
+        self._touch = None  # the place of each store in the oracle's order (`_place`)
         # The rule of the sign of a request (`engine.requests`): whether the problem is made at a
         # state that the way accepts (a trial state of `MovingDeclared` is none), and whether a
         # request was below zero at a trial state since the way last tested an accepted one.
@@ -178,18 +462,22 @@ class Former:
     def _symbolic(self, node):
         return any(self.reads_unknown(name) for name in nodes.names(node) if name != 't')
 
+    def _no_request(self, side, s, route):
+        """A request at an endpoint that a route meets: a form that the language of a solver does not
+        have (`network.no_request`)."""
+        raise SimulationError(no_request(self.net, side, s, route, self.where), kind='solver_language')
+
     # ---- the problem -------------------------------------------------------------------------------
 
     def problem(self, t, lower, upper):
         """The problem (`solve.Problem`) at time t, with the stores flagged on their lower and upper
         bounds; the request of each connection is `requests`."""
-        plan, net, declared = self.plan, self.net, self.declared
-        self.t, self.problem_, self.cols, self.convex, self.parts = t, Problem(), {}, set(), {}
+        net, declared = self.net, self.declared
+        self.t = t
+        self._begin()
         self.consulted.clear()
         self.hard_incidence = None
         self._names = {}  # what each name that reads an unknown gives at this instant (`_name`)
-        self.pending, self.rows = [], []  # positive parts (key, Affine), rows (key, terms, lower, upper)
-        problem = self.problem_
         requests = self.asked(t)
         capped = [k for k, c in enumerate(self.connections) if c.capacity is not None]
         capacity = np.full(len(self.connections), math.inf)
@@ -212,105 +500,13 @@ class Former:
                     end_capacity = np.full((2, len(net.stores)), math.inf)
                 end_capacity[side, s] = cap
         carries = carrying(net, requests, capacity, end_capacity)
-        layer = net.layers(carries)  # the priority layers among the connections that can carry flow
-        classes = net.ranking(carries)
-
         # Preserve the authored carrying eligibility used to rank claims.
-        capacity = physical_capacities(net, capacity, slice(None), lower, upper)
-
-        def claim(f, connections):
-            """A flow's claim as the order reads it (`network.Claim`)."""
-            return Claim(tuple(connections), None, int(layer[f]), net.flows[f] in self.named)
-
-        claims, order = [], []  # (terms, request) of each claim, and each claim as the order reads it
-        for f, flow in enumerate(net.flows):
-            mine = net.conns.of(f).tolist() if not net.plain else [f]
-            kind = int(net.kinds[f])
-            if kind == LEGS:
-                asks = bool(is_claim(requests[mine]).any())
-                column = problem.unknown(
-                    ('flow', flow), 0.0, 1.0 if asks else 0.0, FLOW, 1.0 if asks else 0.0
-                )
-                for c in mine:
-                    if math.isfinite(capacity[c]) and is_claim(requests[c]):
-                        self.rows.append(
-                            (
-                                ('leg', self.connections[c].name),
-                                {column: float(requests[c])},
-                                -math.inf,
-                                capacity[c],
-                            )
-                        )
-                if asks:
-                    claims.append(({column: 1.0}, 1.0))
-                    order.append(claim(f, mine))
-                self.cols[f'{flow}.served_fraction'] = column
-                continue
-            if kind == ROUTE:
-                signed = float(self._settings([plan.flows[flow].request], t)[0])
-                if not math.isfinite(signed):
-                    raise SimulationError(
-                        f'{flow}: a request that is {signed:g} at {t:g} h', kind='bad_setting'
-                    )
-                cap = capacity[mine[0]]
-                column = problem.unknown(('flow', flow), -cap, cap, FLOW, signed)
-                if is_claim(abs(signed)):
-                    claims.append(({column: 1.0 if signed > 0 else -1.0}, abs(signed)))
-                    order.append(claim(f, mine))
-            else:
-                column = problem.unknown(
-                    ('flow', flow), 0.0, capacity[mine[0]], FLOW, float(requests[mine[0]])
-                )
-                if is_claim(requests[mine[0]]):
-                    claims.append(({column: 1.0}, float(requests[mine[0]])))
-                    order.append(claim(f, mine))
-            self.cols[f'{flow}.actual_rate'] = column
+        self._instant(requests, physical_capacities(net, capacity, slice(None), lower, upper), carries)
+        claims, order = self._flows(range(len(net.flows)))
         for name in self.connected.results:
             self.cols[name] = self._result(name)
-        preferred = []  # (the place of the endpoint in the oracle's order, terms, amount)
-        for (side, s), (wanted, cap) in ends.items():
-            store = net.stores[s]
-            here = net.ends[side].of(s).tolist()
-            total = self._total(here)
-            if cap is not None and math.isfinite(cap):
-                self._relation(total.plus(cap, -1.0), '<=', ('end', store, SIDES[side]))
-            if is_claim(wanted):
-                if any(int(net.roles[c]) in (FORWARD, BACKWARD) for c in here):
-                    raise SimulationError(
-                        f'{store}.{SIDES[side]}.request with a route at that endpoint, in the solver '
-                        f'{declared.id}: a request on the positive parts of a route is not convex',
-                        kind='solver_language',
-                    )
-                # An endpoint's claim is in the first layer; it is the solver's when the solver
-                # determines every connection of the endpoint that can carry flow.
-                claims.append((total.terms, wanted))
-                mine = all(net.flows[int(net.of[c])] in self.named for c in here if carries[c])
-                order.append(Claim(tuple(here), (side, s), 1, mine))
-                # The preferred routes of the aggregate request carry it first, class after class
-                # (spec: "A preferred route has first access to useful requested work, up to the
-                # outstanding claim it serves"): as much of it as can be on the first class, then on
-                # the first two, after every tier of fair sharing.
-                carried = Affine()
-                for members in classes.get((side, s), ())[:-1]:
-                    carried = carried.plus(self._total(list(members)))
-                    preferred.append(((self._first_touch(s), side), dict(carried.terms), wanted))
-        for s, store in enumerate(net.stores):
-            if not (lower[s] or upper[s]):
-                continue
-            balance = Affine()
-            for c in net.ends[IN].of(s).tolist():
-                balance = balance.plus(self._signed(c))
-            for c in net.ends[OUT].of(s).tolist():
-                balance = balance.plus(self._signed(c), -1.0)
-            if lower[s] and upper[s]:
-                # A store held at both bounds balances: one equality, not two rows of one sign each,
-                # which leave the distance step a slack on a row that the other row repeats (at
-                # 30,000 places a Newton system of 316k unknowns instead of 233k, P1)
-                self._relation(balance, '==', ('store', store, 'held'))
-            elif lower[s]:
-                self._relation(balance.times(-1.0), '<=', ('store', store, 'lower'))
-            else:
-                self._relation(balance, '<=', ('store', store, 'upper'))
+        preferred = self._endpoints(ends, claims, order)
+        self._stores(range(len(net.stores)), lower, upper)
         for origin, node in declared.constraints:
             seen = {}
             for affine, op, label in _relations(self.value(node), origin):
@@ -331,32 +527,23 @@ class Former:
                     kind='solver_language',
                 )
             objectives.append(terms)
-        made = self._parts()
-        problem.rows(
-            [key for key, _, _, _ in self.rows],
-            _matrix([made(terms) for _, terms, _, _ in self.rows], len(problem.keys)),
-            [low for _, _, low, _ in self.rows],
-            [high for _, _, _, high in self.rows],
-        )
-        for terms in objectives:
-            problem.minimize(made(terms))
-        places = self._order(lower, upper, carries, order)
-        tiers = {key: k for k, key in enumerate(sorted(set(places)))}
-        for (terms, wanted), key in zip(claims, places):
-            problem.claim(made(terms), wanted, tiers[key])
-        # Each preferred class is a tier of its own after the others, in the order in which the
-        # oracle meets the endpoints: one claim alone in a tier is served as far as it can be.
-        for k, (_, terms, wanted) in enumerate(sorted(preferred, key=lambda item: item[0])):
-            problem.claim(made(terms), wanted, len(tiers) + k)
-        return problem
+        return self._finish(lower, upper, claims, order, preferred, objectives)
 
-    def _order(self, lower, upper, carries, order):
+    def _route_request(self, f, mine):
+        """The signed request of route f, as the program writes it."""
+        flow = self.net.flows[f]
+        signed = float(self._settings([self.plan.flows[flow].request], self.t)[0])
+        if not math.isfinite(signed):
+            raise SimulationError(f'{flow}: a request that is {signed:g} at {self.t:g} h', kind='bad_setting')
+        return signed
+
+    def _order(self, lower, upper, order):
         """The place of each claim in the selection order (`network.claim_order`): the endpoints'
         rules rank every claim, and the solver's own sharing acts only among the claims that they
         leave equal. A ring that local sharing reads, among flows that the solver does not name, fails
         with what to name."""
         try:
-            return claim_order(self.net, lower, upper, carries, order)
+            return super()._order(lower, upper, order)
         except SimulationError as ring:
             raise SimulationError(
                 f'{ring}; the solver {self.declared.id} does not name every flow there, and a flow that '
@@ -365,7 +552,7 @@ class Former:
                 details=ring.details,
             ) from None
 
-    def _first_touch(self, s):
+    def _place(self, s):
         """The place of a store in the order in which the oracle meets the stores of a problem: by
         the first connection that meets it, its flows in their order of creation, a connection's
         source before its sink."""
@@ -379,29 +566,6 @@ class Former:
                     if end >= 0:
                         found.setdefault(end, (place, which))
         return found[s]
-
-    def _parts(self):
-        """Make the positive parts of the problem, in one block for each depth (a part of an
-        expression that holds parts comes after them); gives the map from the terms of an Affine,
-        whose parts are placeholders (negative columns), to terms over the problem's columns."""
-        problem, column = self.problem_, {}
-        depth = {}
-        for p, (_, affine) in enumerate(self.pending):
-            depth[-(p + 1)] = 1 + max((depth[j] for j in affine.terms if j < 0), default=0)
-        for level in sorted(set(depth.values())):
-            places = [p for p in range(len(self.pending)) if depth[-(p + 1)] == level]
-            terms = [{column.get(j, j): v for j, v in self.pending[p][1].terms.items()} for p in places]
-            found = problem.positive_parts(
-                [self.pending[p][0] for p in places],
-                _matrix(terms, len(problem.keys)),
-                [self.pending[p][1].constant for p in places],
-            )
-            column.update({-(p + 1): int(j) for p, j in zip(places, found.tolist())})
-
-        def made(terms):
-            return {column.get(j, j): v for j, v in terms.items()}
-
-        return made
 
     def _result(self, name):
         """The column of a result that is no flow: its domain, its reference and its scale."""
@@ -469,65 +633,6 @@ class Former:
                 )
             found[where] = (wanted, cap)
         return found
-
-    def _term(self, c):
-        """The nonnegative rate of a connection: a directed flow's rate, a leg's fraction times its
-        request, the positive part of a route's rate in the direction of its leg."""
-        net = self.net
-        f, role = int(net.of[c]), int(net.roles[c])
-        column = self.cols[self._flow_name(f)]
-        if role == LEG:
-            return Affine({column: float(self.requests[c])})
-        if role == FORWARD:
-            return self._positive(('leg rate', net.connections[c]), Affine({column: 1.0}))
-        if role == BACKWARD:
-            return self._positive(('leg rate', net.connections[c]), Affine({column: -1.0}))
-        return Affine({column: 1.0})
-
-    def _signed(self, c):
-        """The same rate with its sign kept: a route counts once, on its forward leg."""
-        net = self.net
-        role = int(net.roles[c])
-        if role == FORWARD:
-            return Affine({self.cols[self._flow_name(int(net.of[c]))]: 1.0})
-        if role == BACKWARD:
-            return Affine()
-        return self._term(c)
-
-    def _total(self, connections):
-        total = Affine()
-        for c in connections:
-            total = total.plus(self._term(c))
-        return total
-
-    def _flow_name(self, f):
-        flow = self.net.flows[f]
-        return f'{flow}.served_fraction' if int(self.net.kinds[f]) == LEGS else f'{flow}.actual_rate'
-
-    def _positive(self, key, affine):
-        """max(0, affine) as an INTERNAL unknown of the problem, one for each key: a placeholder (a
-        negative column) until the problem's parts are made together (`_parts`)."""
-        if not affine.terms:
-            return max(affine.constant, 0.0)
-        column = self.parts.get(key)
-        if column is None:
-            column = self.parts[key] = -(len(self.pending) + 1)
-            self.pending.append((key, affine))
-            self.convex.add(column)
-        return Affine({column: 1.0})
-
-    def _relation(self, affine, op, key):
-        """The row `affine <= 0` or `affine == 0`."""
-        affine = _affine(affine)
-        if any(affine.terms.get(j, 0.0) < 0 for j in self.convex) or (
-            op == '==' and any(j in self.convex for j in affine.terms)
-        ):
-            raise SimulationError(
-                f'{key[1] if len(key) > 1 else key}: a positive part on the large side of a relation, in the '
-                f'solver {self.declared.id} (not convex)',
-                kind='solver_language',
-            )
-        self.rows.append((key, affine.terms, -affine.constant if op == '==' else -math.inf, -affine.constant))
 
     # ---- expressions with unknowns ----------------------------------------------------------------
 

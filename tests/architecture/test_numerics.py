@@ -173,7 +173,7 @@ def test_numerics_holds_numbers_each_with_one_line_of_text():
         elif not isinstance(text.value.value, str) or '\n' in text.value.value.strip():
             problems.append(f'{name}: a text of more than one line')
     assert problems == []
-    assert len(numbers) > 50
+    assert len(numbers) > 40
 
 
 def test_each_number_of_numerics_has_a_reader():

@@ -1,9 +1,10 @@
-"""The selection order of a declared solver on one kept HiGHS instance (spec: "Solver and execution
-contract"):
+"""The selection order of a declared solver, and of local sharing (`network.Instant._general`), on
+one kept HiGHS instance (spec: "Solver and execution contract"):
 
 1. the hard constraints: the bounds and rows of the problem;
 2. the written objectives in order, each attained optimum kept (`ranked`);
-3. fair sharing of the claims, one priority tier after another (`fair`);
+3. fair sharing of the claims, one priority tier after another, each held claim at its level, or
+   where the later ranks have no answer so, HIGHS_FEASIBILITY below it (`fair`, the repair);
 4. the flows nearest their targets, then, with the flows fixed, the other unknowns nearest their
    references (`distance`).
 
@@ -16,17 +17,17 @@ instance then holds the program of the problem formed fresh, in another order, a
 its last basis; each answer equals that of a fresh solve to the tolerances of the steps.
 
 The answer is checked before it is given: each kept optimum, each fair level (each claim's served
-fraction against it), and every bound and row of the problem. A solve that cannot give the answer
-raises a `SolveFailure` by name and never gives another answer in its place. The answer keeps these
-checks (`Answer.admits`): a change that a caller makes to it afterwards, such as the engine's
-polish onto the bounds and rows that it holds, replaces it only if the change passes them too and
-is no worse than the answer on any rank of the selection order, the last included: each written
-objective, each claim's served fraction, and each stage of the distance to the targets (the flows,
-then the other unknowns). The answer of the distance step is unique (spec: "this selects a unique
-published answer"), so a change may move a coordinate within the precision to which the end checks
-hold it, ANSWER_CHECK times one plus its size over its scale, and no more where that takes the stage farther
-from its targets: the solver's answer (1, 0) of two pipes that carry 1, the first asking 1 and the
-second idle, never gives way to (0, 1).
+fraction against it), and every bound and row of the problem. A solve that cannot give the answer,
+after the repair of its levels, raises a `SolveFailure` by name and never gives another answer in
+its place. The answer keeps these checks (`Answer.admits`): a change that a caller makes to it
+afterwards, such as the engine's polish onto the bounds and rows that it holds, replaces it only if
+the change passes them too and is no worse than the answer on any rank of the selection order, the
+last included: each written objective, each claim's served fraction, and each stage of the distance
+to the targets (the flows, then the other unknowns). The answer of the distance step is unique
+(spec: "this selects a unique published answer"), so a change may move a coordinate within the
+precision to which the end checks hold it, ANSWER_CHECK times one plus its size over its scale, and
+no more where that takes the stage farther from its targets: the solver's answer (1, 0) of two pipes
+that carry 1, the first asking 1 and the second idle, never gives way to (0, 1).
 
 Reproducibility (the owner's rule): the same run, with the same code, configuration, seed and
 thread settings on one machine, gives the same answers bit for bit, which one `Solver` for each run
@@ -40,77 +41,52 @@ budget can pass in one setting and stop by name in another.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-
 import numpy as np
 import scipy.sparse as sp
 
-from ..numerics import ANSWER_CHECK, ANSWER_ROUNDOFF, RANKED_KEPT
+from ...program.config import Budgets
+from ..numerics import ANSWER_CHECK, ANSWER_ROUNDOFF, HIGHS_FEASIBILITY
 from . import distance, fair, ranked
-from .failures import INFEASIBLE, NUMERICAL, SolveFailure
+from .failures import DISTANCE_BUDGET, INFEASIBLE, NUMERICAL, SolveFailure
 from .kept import Kept
 from .problem import FLOW, OTHER
 from .scaled import Scaled
 
 
-@dataclass(frozen=True)
-class Budget:
-    """The budgets of the two costly steps, in deterministic work (G0, D0), never in seconds, so
-    that a run that succeeds on one machine succeeds on another.
-
-    The defaults pass the cases of prototype A3 at 3,000 places with room to spare: there fair
-    sharing takes 50 to 170 programs, and the distance method converges on the face that fair sharing
-    leaves in 98 to 177 Newton steps (163 at 1,000 places with shortage), with no fallback
-    (`scratch/rewrite/b1/solve/bench.py` at af5428b). A3's QP took 20,561 iterations on that face."""
-
-    fair_programs: int = 1000  # the linear programs of the fair-sharing step, over all tiers of a solve
-    newton_steps: int = 500  # the Newton steps of each distance stage before the exact fallback
-    qp_iterations: int = 100_000  # the iterations of the QP of HiGHS in that fallback
-
-
-@dataclass
-class Work:
-    """The work that one solve did, in the units of its budgets."""
-
-    programs: int = 0  # linear programs run (hard constraints, objectives, fair sharing)
-    renewals: int = 0  # fresh instances that took the kept one's place (`kept.Kept.run`)
-    fair_programs: int = 0
-    superlu: int = 0  # runs of a distance stage that SuperLU factorized, in part or alone (`distance`)
-    methods: list = field(default_factory=list)  # 'newton' or 'qp', for each distance stage
-
-
 class Answer:
     """The answer of one solve: the value of each unknown in author units and in the order of the
-    problem, each objective's optimum, each claim's fair level (its served fraction, at most one),
-    and the work done."""
+    problem, and each claim's fair level (its served fraction, at most one)."""
 
-    def __init__(self, keys, x, optima, levels, work, checks=None):
-        self.keys, self.x, self.optima, self.levels, self.work = keys, x, optima, levels, work
+    def __init__(self, keys, x, levels, checks=None):
+        self.keys, self.x, self.levels = keys, x, levels
         self._at = {key: i for i, key in enumerate(keys)}
         self._checks = checks
 
     def __getitem__(self, key):
         return float(self.x[self._at[key]])
 
-    def admits(self, x):
+    def admits(self, x, within=ANSWER_CHECK):
         """Whether `x` (author units, in the order of the problem) may take this answer's place: it
         passes the end checks that this answer passed, each to its tolerance (each kept optimum,
-        `RANKED_KEPT`; each claim's served fraction against its fair level, and every row and bound,
-        `ANSWER_CHECK`), preserves every exactly idle flow and changes each other flow within its own
-        coordinate's precision, and is no worse than this answer on any rank: no objective higher by more than
-        RANKED_KEPT of the size of its terms at the two answers, no claim served a smaller fraction by more
-        than ANSWER_CHECK, and no stage of the distance farther from its targets than what its roundings
-        may add (`farther`). The optimum is kept to RANKED_KEPT of a reference scale, so the second check
-        is what keeps a value far below one: a delivery of 5e-8 L/h that meets a request is no
-        rounding of zero, whatever a change of it does to the optimum's tolerance."""
-        return self._checks(np.asarray(x, dtype=float), self.x) is None
+        `HIGHS_FEASIBILITY`; each claim's served fraction against its fair level, `ANSWER_CHECK`;
+        every row and bound, `within`), preserves every exactly idle flow and changes each other flow
+        within its own coordinate's precision, and is no worse than this answer on any rank: no
+        objective higher by more than HIGHS_FEASIBILITY of the size of its terms at the two answers,
+        no claim served a smaller fraction by more than ANSWER_CHECK, and no stage of the distance
+        farther from its targets than what its roundings may add (`farther`). The optimum is kept to
+        HIGHS_FEASIBILITY of a reference scale, so the second check is what keeps a value far below
+        one: a delivery of 5e-8 L/h that meets a request is no rounding of zero, whatever a change of
+        it does to the optimum's tolerance. `within` is ANSWER_CHECK for a declared solver, and
+        SHARING_ROW for local sharing, whose rows hold to it (`network.Instant._general`)."""
+        return self._checks(np.asarray(x, dtype=float), self.x, within) is None
 
 
 class Solver:
-    """The selection order for one run, on one kept HiGHS instance (see the module text)."""
+    """The selection order for one run, on one kept HiGHS instance (see the module text), within
+    the budgets of the run's configuration (`Budgets`; the defaults when none is given)."""
 
-    def __init__(self, budget=None):
-        self.budget = budget or Budget()
+    def __init__(self, budgets=None):
+        self.budgets = budgets or Budgets()
         self._kept = None
         self.stale = False  # the next solve starts on a fresh instance with the kept one's basis
         self._columns, self._rows = [], []  # the keys of the instance's columns and rows, in its order
@@ -130,19 +106,30 @@ class Solver:
         arrays = problem.arrays()
         _check_hard(arrays)
         w = self._follow(Scaled(arrays))
-        kept, work = self._kept, Work()
         if not arrays.m and _fully_served_targets(arrays, w):
-            return _answer(arrays, w, arrays.target.copy(), (), np.ones(len(arrays.request)), work)
-        renewed = kept.renewals
+            return _answer(arrays, w, arrays.target.copy(), (), np.ones(len(arrays.request)))
         face = ranked.Face(w)
         try:
-            optima = ranked.optimize(kept, face, w, work)
-            levels = fair.share(kept, face, w, self.budget, work)
-            xi = distance.select(face, w, self.budget, work)
+            return self._ranks(arrays, w, face, 0.0)
+        except SolveFailure as failure:
+            if not face.held or failure.name not in (NUMERICAL, DISTANCE_BUDGET):
+                raise
+        # The later ranks found no answer on the levels held exactly (a program with none, a distance
+        # step that did not meet the rows, an end check): a level is only as exact as its program, so
+        # the solve runs once more with each held HIGHS_FEASIBILITY below it (`fair`).
+        return self._ranks(arrays, w, ranked.Face(w), HIGHS_FEASIBILITY)
+
+    def _ranks(self, arrays, w, face, room):
+        """Ranks 2 to 4 on the kept instance and the face `face`, with each claim that fair sharing
+        holds `room` below its level (`fair.share`), and the checked answer."""
+        kept = self._kept
+        try:
+            optima = ranked.optimize(kept, face, w)
+            levels = fair.share(kept, face, w, self.budgets, room)
+            xi = distance.select(face, w, self.budgets)
         finally:
             self._restore(w)
-            work.renewals = kept.renewals - renewed
-        return _answer(arrays, w, arrays.positive_parts(w.author(xi)), optima, levels, work)
+        return _answer(arrays, w, arrays.positive_parts(w.author(xi)), optima, levels)
 
     def _follow(self, w):
         """Make the kept instance hold the program of `w`; gives `w` in the instance's order."""
@@ -247,26 +234,27 @@ def _check_hard(arrays):
         )
 
 
-def _answer(arrays, w, x, optima, levels, work):
-    """The checked answer in author units and in the order of the problem."""
+def _answer(arrays, w, x, optima, levels):
+    """The checked answer in author units and in the order of the problem; `optima` are the kept
+    optima of the written objectives, in working units."""
     checks = _end_checks(arrays, w, optima, levels)
     failure = checks(x)
     if failure is not None:
         raise failure
-    optima = tuple(v * norm for v, norm in zip(optima, w.norms))
-    return Answer(arrays.keys, x, optima, levels, work, checks)
+    return Answer(arrays.keys, x, levels, checks)
 
 
 def _end_checks(arrays, w, optima, levels):
-    """The end checks of a solve, as a function check(x, replaced=None) of an answer x (author
-    units, in the order of the problem) that gives the `SolveFailure` of the first check that x fails,
-    or None: each kept optimum (`ranked.lost`), each claim's served fraction against its fair level,
-    and every row and bound, in working units, each to its tolerance; and, for an x that would replace
-    the answer `replaced`, every rank against that answer's, in the order of the selection order:
-    each objective, each claim's served fraction, and each stage of the distance (`farther`,
+    """The end checks of a solve, as a function check(x, replaced=None, within=ANSWER_CHECK) of an
+    answer x (author units, in the order of the problem) that gives the `SolveFailure` of the first
+    check that x fails, or None: each kept optimum (`ranked.lost`), each claim's served fraction
+    against its fair level, and every row and bound, in working units, each to its tolerance
+    (`within` for the rows and the bounds); and, for an x that would replace the answer
+    `replaced`, every rank against that answer's, in the order of the selection order: each
+    objective, each claim's served fraction, and each stage of the distance (`farther`,
     `Answer.admits`)."""
 
-    def check(x, replaced=None):
+    def check(x, replaced=None, within=ANSWER_CHECK):
         xi = x[w.columns] / w.scale
         lost = ranked.lost(w, optima, xi)
         if lost:
@@ -281,7 +269,7 @@ def _end_checks(arrays, w, optima, levels):
         if before is not None:
             for k, cost in enumerate(w.costs):
                 size = np.abs(cost) @ (np.abs(before) + np.abs(xi))
-                if cost @ xi > cost @ before + RANKED_KEPT * size + ANSWER_ROUNDOFF * (
+                if cost @ xi > cost @ before + HIGHS_FEASIBILITY * size + ANSWER_ROUNDOFF * (
                     np.abs(cost).sum() + size
                 ):
                     return SolveFailure(
@@ -329,8 +317,8 @@ def _end_checks(arrays, w, optima, levels):
                     )
         size = 1.0 + abs(w.A) @ np.abs(xi)
         value = w.A @ xi
-        missed = np.maximum(w.row_lower - value, value - w.row_upper) - ANSWER_CHECK * size
-        outside = np.maximum(w.lower - xi, xi - w.upper) - ANSWER_CHECK * (1.0 + np.abs(xi))
+        missed = np.maximum(w.row_lower - value, value - w.row_upper) - within * size
+        outside = np.maximum(w.lower - xi, xi - w.upper) - within * (1.0 + np.abs(xi))
         if (missed > 0).any() or (outside > 0).any() or not np.isfinite(xi).all():
             where = (
                 f'row {arrays.row_keys[w.rows[int(np.argmax(missed))]]!r}'
@@ -352,8 +340,8 @@ def farther(x, before, target, precision):
     from its targets. Roundings are allowed whatever they add, so a polish that puts a claim exactly
     on its request passes, and so a delivery moved from one pipe to another does not hide in a stage
     whose other deviations are large. It is the rule of every change of an answer after its selection
-    order: of a declared solver's (`Answer.admits`, in working units: each coordinate over its scale)
-    and of local sharing's (`timeline/selection.py`, in the units of the rates)."""
+    order, a declared solver's or local sharing's (`Answer.admits`, in working units: each coordinate
+    over its scale)."""
     # Subtract the squares algebraically. Coordinates that did not move contribute neither a
     # change nor roundoff, even when they missed a very large target.
     difference = x - before

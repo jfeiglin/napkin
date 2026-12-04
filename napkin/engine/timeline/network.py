@@ -16,7 +16,9 @@ rest on a bound are two arrays of flags. `Instant` gives the value of each flow 
 `carried` the rate of each connection.
 
 **Local sharing** (G0; spec, "Local allocation"). Each endpoint shares among its own connections by
-its own rule, and the flows follow the selection order without objectives (`selection.py`): the
+its own rule, and the flows follow the selection order without objectives: the program of the
+declared solvers' builder without constraints and objectives (`former.Sharing`), which the solve
+library answers (`napkin/engine/solve/`) as it answers a declared solver (`Instant._general`): the
 hard rows (each flow's bounds: a rate within [0, its capacity], a route's within [-capacity,
 capacity], a fraction within [0, 1] and each leg within its own capacity; each endpoint's capacity;
 and the row of each store that rests on a bound: what leaves a store at its lower bound must also
@@ -45,9 +47,10 @@ Its tier is (its level, its layer), one rule for local sharing and for a declare
   first layer.
 
 The capacity of an endpoint that a leg of a route meets holds the positive part of the route's rate
-(`Rows.convex`). The request of such an endpoint has no answer of local sharing (fair sharing would
-maximize a convex function, and the oracle does not settle it either): the run stops with a failure
-that names the endpoint.
+(an INTERNAL unknown of the solve library). The request of such an endpoint has no answer of the
+selection order (fair sharing would maximize a convex function, and the oracle does not settle it
+either): the run stops with a failure that names the endpoint and the route (`no_request`), in local
+sharing as in a declared solver.
 
 **Just after the instant.** The rates of a moment are those of the state just after it, whether or
 not a moment falls there (`Instant.settle`, which lines read; the sparse integrator holds its flags the
@@ -60,8 +63,8 @@ hold just after the moment, and the run stops by name: the rates switch back and
 The flows that share no row and no claim are independent, so an instant cuts the flows into
 **coupled parts**: a store at its lower bound with outflows, or at its upper bound with inflows,
 couples the flows of its connections, and so does an endpoint of two connections or more that has a
-capacity or a request. A part is solved alone, by a closed form where one holds, else by
-`selection.select`:
+capacity or a request. A part is solved alone, by a closed form where one holds, else by the
+selection order (`Instant._general`):
 
 - **one flow**: a directed flow's request within its capacities, raised to the largest request of
   an endpoint that it alone serves (a request is soft); a route's signed request within the
@@ -96,10 +99,11 @@ import numpy as np
 
 from .. import departure
 from ..failures import SimulationError
-from ..numerics import CLAIM_FLOOR, SHARING_ROW
+from ..numerics import CLAIM_FLOOR, HIGHS_FEASIBILITY, SHARING_ROW
+from ..solve import SolveFailure, Solver
+from ..solve.scaled import Scaled, dropped
 from . import plan as plans
 from .pools import Csr
-from .selection import Rows, select
 
 OUT, IN = 0, 1  # the two sides of a store: its outflow and its inflow
 SIDES = ('outflow', 'inflow')
@@ -271,6 +275,19 @@ def claim_level(net, supply, room):
         return max(max(supply(int(net.source[c])), room(int(net.sink[c]))) for c in connections)
 
     return level
+
+
+def no_request(net, side, s, f, where):
+    """The words of the failure of a request at an endpoint that the route f meets, in `where`. The
+    claim of the request holds the positive part of the route's signed rate in its direction, and
+    fair sharing would maximize it: a maximized positive part is not convex
+    (docs/language/flows-and-solvers.md, "The language of a solver": `nonlinear`), and the oracle
+    covers no such request either. So the selection order has no answer, and the run stops by name:
+    one rule in local sharing (`sharing_undefined`) and in a declared solver (`solver_language`)."""
+    return (
+        f'{net.stores[s]}.{SIDES[side]}: a request at an endpoint that the route {net.flows[f]} meets, in '
+        f'{where}: its claim would maximize the positive part of a signed rate, which is not convex'
+    )
 
 
 @dataclass(frozen=True)
@@ -535,10 +552,8 @@ class Network:
         roles=None,
         kinds=None,
         connections=None,
-        own_scales=None,
     ):
         self.flows, self.stores = tuple(flows), tuple(stores)
-        self.own_scales = np.ones(len(flows)) if own_scales is None else np.asarray(own_scales, dtype=float)
         count = len(self.stores)
         self.source = np.asarray(source, dtype=np.int64).reshape(-1)
         self.sink = np.asarray(sink, dtype=np.int64).reshape(-1)
@@ -572,6 +587,7 @@ class Network:
         self.classes = dict(classes)
         self._layers = {}
         self.plans = {}  # the plans of local sharing, one for each structure (`Instant.values`)
+        self.answers = {}  # the answers of its programs, by their numbers (`Instant._general`)
         self.flow_sets = np.asarray(flow_sets, dtype=np.int64)
         self.store_sets = np.asarray(store_sets, dtype=np.int64)
 
@@ -662,17 +678,7 @@ def network_of(run, sets, stores):
         f'{flow}.served_fraction' if plan.flows[flow].kind == plans.LEGS else f'{flow}.actual_rate'
         for flow in flows
     ]
-    network = Network(
-        flows,
-        stores,
-        source,
-        sink,
-        classes,
-        flow_sets,
-        store_sets,
-        own_scales=[run.own_scale(name) for name in recorded],
-        **extra,
-    )
+    network = Network(flows, stores, source, sink, classes, flow_sets, store_sets, **extra)
     return network, connections, recorded
 
 
@@ -808,11 +814,7 @@ class Instant:
                     self._no_request(side, s, f)
 
     def _no_request(self, side, s, f):
-        raise SimulationError(
-            f'{self._name(s)}.{SIDES[side]}: a request at an endpoint that the route {self.net.flows[f]} '
-            'meets; local sharing has no answer for the positive part of a signed rate in a claim',
-            kind='sharing_undefined',
-        )
+        raise SimulationError(no_request(self.net, side, s, f, 'local sharing'), kind='sharing_undefined')
 
     def values(self, after=False):
         """The value of every flow: a rate, a signed rate or a served fraction; with `after`, as they
@@ -938,7 +940,12 @@ class Instant:
     def face_rate(self, s, incoming, outgoing, net, traffic):
         """Use the general solver's refinement error only where the stock has measured legs."""
         self.uncertain.pop(s, None)
-        if self.rate_errors and traffic and abs(net) <= 1e-7 * traffic and self.lower[s] != self.upper[s]:
+        if (
+            self.rate_errors
+            and traffic
+            and abs(net) <= HIGHS_FEASIBILITY * traffic
+            and self.lower[s] != self.upper[s]
+        ):
             legs = (*self.net.ends[IN].of(s), *self.net.ends[OUT].of(s))
             error = sum(self.rate_errors.get(c, 0) for c in legs)
             if error:
@@ -1141,21 +1148,30 @@ class Instant:
         return rates
 
     def _general(self, part):
-        """The values of a part by the selection order (`selection.select`)."""
+        """The values of a part by the selection order: the program of the declared solvers' builder
+        without constraints and objectives (`former.Sharing`) on the part's flows, the endpoints whose
+        connections are all in it and the stores that couple their connections, solved by the solve
+        library on a solver of its own and published as a declared solver's answer is
+        (`declared.published`), each row to SHARING_ROW: a change of the library's answer holds each
+        row and bound to that part of its terms, as the departures from a bound read the rates (a
+        served fraction 5.2e-7 below one, where a store's row holds it, is no rounding of one:
+        `timing:prototype_0.5y` of `tools/verify.py`). So the answer is a function of the numbers of
+        the program alone, and the network keeps the answers of the programs that it met by their
+        numbers (`_numbers`), whatever the names of their flows and stores: the parts of a large
+        network repeat. A program with a term that HiGHS would drop stops the run by name
+        (`solve.scaled.dropped`)."""
+        from .declared import published  # declared.py and former.py read this module
+        from .former import Sharing
+
         self.selected += 1
         net, asked, lower, upper = self.net, self.asked, self.lower, self.upper
         request = asked.request
-        place = {f: k for k, f in enumerate(part)}
-        n = len(part)
         mine = {f: self._connections(f) for f in part}
-        stores = sorted(
-            {int(s) for f in part for c in mine[f] for s in (net.source[c], net.sink[c]) if s >= 0}
-        )
         connections = [c for f in part for c in mine[f]]
+        stores = sorted({int(s) for c in connections for s in (net.source[c], net.sink[c]) if s >= 0})
         if not (request[connections] > 0).any() and not (asked.end_request[:, stores] > 0).any():
             # Nothing is asked (no request in a part is below zero: `lines.asked_of`), so there is no
-            # claim, every bound and row holds at the targets, and the selection order gives them
-            # (`selection.select`, through `_serves_in_full`).
+            # claim, every bound and row holds at the targets, and the selection order gives them.
             for c in connections:
                 self.rate_errors.pop(c, None)
             return np.array(
@@ -1169,127 +1185,95 @@ class Instant:
                 ],
                 dtype=float,
             )
-        rows = Rows(n)
-
-        def term(connections):
-            """The total rate of connections: its linear part over the part's flows, and the
-            positive parts of the routes' rates, as (flow's place, sign)."""
-            a, parts = np.zeros(n), []
-            for c in connections:
-                k, role = place[int(net.of[c])], net.roles[c]
-                if role == DIRECT:
-                    a[k] += 1.0
-                elif role == LEG:
-                    a[k] += request[c]
-                else:
-                    parts.append((k, 1.0 if role == FORWARD else -1.0))
-            return a, parts
-
-        def signed(connections):
-            """The same total with the sign of a route kept: a route counts once, on its forward leg."""
-            a = np.zeros(n)
-            for c in connections:
-                k, role = place[int(net.of[c])], net.roles[c]
-                a[k] += {DIRECT: 1.0, FORWARD: 1.0, BACKWARD: 0.0, LEG: request[c]}[int(role)]
-            return a
-
-        claims, prefs = [], []
+        inside, ends = set(connections), {}
         for s in stores:
-            outs, ins = net.ends[OUT].of(s).tolist(), net.ends[IN].of(s).tolist()
-            if (lower[s] and outs) or (upper[s] and ins):
-                net_in = signed(ins) - signed(outs)
-                if lower[s]:
-                    rows.at_least(net_in, 0.0)  # what leaves must also arrive
-                if upper[s]:
-                    rows.at_most(net_in, 0.0)  # what arrives must also leave
-            for side, here in ((OUT, outs), (IN, ins)):
-                if not here or any(int(net.of[c]) not in place for c in here):
-                    continue
-                total, parts = term(here)
-                if math.isfinite(asked.end_capacity[side][s]):
-                    if parts:
-                        rows.with_parts(total, parts, asked.end_capacity[side][s])
-                    else:
-                        rows.at_most(total, asked.end_capacity[side][s])
-                wanted = float(asked.end_request[side][s])
-                if is_claim(wanted):
-                    if parts:
-                        route = next(c for c in here if net.roles[c] in (FORWARD, BACKWARD))
-                        self._no_request(side, s, int(net.of[route]))
-                    claims.append((Claim(tuple(here), (side, s), 1), total, wanted))
-                    ranked = net.ranking(self.carries).get((side, s))
-                    if ranked:
-                        carried = np.zeros(n)
-                        for members in ranked[:-1]:
-                            carried = carried + term(members)[0]
-                            prefs.append((carried, wanted))
-        low, high, target = np.zeros(n), np.full(n, math.inf), np.zeros(n)
-        ceilings = physical_capacities(net, asked.capacity, [mine[f][0] for f in part], lower, upper)
-        for f in part:
-            k, cs = place[f], mine[f]
-            kind = int(net.kinds[f])
-            one = np.zeros(n)
-            one[k] = 1.0
-
-            def claim(served, wanted, cs=cs, f=f):
-                claims.append((Claim(tuple(cs), None, int(self.layer[f])), served, wanted))
-
-            if kind == DIRECTED:
-                c = cs[0]
-                high[k], target[k] = ceilings[k], request[c]
-                if is_claim(request[c]):
-                    claim(one, float(request[c]))
-            elif kind == ROUTE:
-                forward, backward = cs
-                signed_request = float(request[forward] - request[backward])
-                low[k], high[k], target[k] = -asked.capacity[forward], asked.capacity[forward], signed_request
-                if is_claim(abs(signed_request)):  # its sign names the direction of its one claim
-                    claim(math.copysign(1.0, signed_request) * one, abs(signed_request))
-            else:
-                asking = [c for c in cs if request[c] > 0]
-                high[k] = 1.0 if asking else 0.0  # every leg asks nothing: the fraction is zero
-                target[k] = high[k]
-                for c in asking:
-                    if math.isfinite(asked.capacity[c]):
-                        rows.at_most(request[c] * one, asked.capacity[c])
-                if asking:
-                    claim(one, 1.0)
-        tiers = {}
-        places = claim_order(net, lower, upper, self.carries, [claim for claim, _, _ in claims])
-        for place, (_, a, wanted) in zip(places, claims):
-            tiers.setdefault(place, []).append((a, wanted))
-
-        def measure(raw, refined):
-            # The general solver holds each row and claim only to SHARING_ROW of its size, so a rate
-            # that it gives is known to that part of itself at best, whatever its refinement moved:
-            # a net rate at a store within the sum of these is no departure (`face_rate`).
-            for k, flow in enumerate(part):
-                for c in mine[flow]:
-                    self.rate_errors.pop(c, None)
-                    if refined[k] in (low[k], high[k], target[k]):
-                        continue
-                    uncertainty = max(
-                        abs(refined[k] - raw[k]),
-                        math.ulp(float(refined[k])),
-                        SHARING_ROW * max(abs(float(refined[k])), abs(float(target[k]))),
-                    )
-                    self.rate_errors[c] = uncertainty * (request[c] if net.roles[c] == LEG else 1.0)
-
+            for side in (OUT, IN):
+                here = net.ends[side].of(s).tolist()
+                wanted, cap = float(asked.end_request[side][s]), float(asked.end_capacity[side][s])
+                if here and inside.issuperset(here) and (wanted > 0 or math.isfinite(cap)):
+                    ends[(side, s)] = (wanted, cap)
+        capacity = dict(
+            zip(connections, physical_capacities(net, asked.capacity, connections, lower, upper).tolist())
+        )
+        coupling = [s for s in stores if self.couples(s)]
         try:
-            return select(
-                rows,
-                low,
-                high,
-                [tiers[key] for key in sorted(tiers)],
-                prefs,
-                target,
-                net.own_scales[list(part)],
-                measure,
+            problem = Sharing(net).program(
+                part, request, capacity, self.carries, ends, coupling, lower, upper
             )
+            arrays = problem.arrays()
+            key = _numbers(arrays)
+            found = net.answers.get(key)
+            if found is None:
+                share = dropped(Scaled(arrays).A)
+                if share:
+                    raise SimulationError(
+                        f'local sharing: a program with a term of {share:g} of its row, which HiGHS drops',
+                        kind='sharing_scale',
+                    )
+                answer = Solver().solve(problem)
+                found = answer.x, published(arrays, answer, SHARING_ROW)
+                if len(net.answers) > 4096:
+                    net.answers.clear()
+                net.answers[key] = found
+        except (SolveFailure, ValueError) as failure:
+            raise SimulationError(
+                f'local sharing cannot answer: {failure}; {self._described(part, stores)}',
+                kind='sharing_failed',
+            ) from None
         except SimulationError as problem:
             raise SimulationError(
-                f'{problem}; the part: the stores {", ".join(self._name(s) for s in stores)} and the '
-                f'flows {", ".join(net.flows[f] for f in part)}',
-                kind=problem.kind,
-                details=problem.details,
+                f'{problem}; {self._described(part, stores)}', kind=problem.kind, details=problem.details
             ) from None
+        n = len(part)
+        raw, values = found[0][:n], found[1][:n]
+        low, high, target = arrays.lower[:n], arrays.upper[:n], arrays.target[:n]
+        # A rate of local sharing is known to SHARING_ROW of itself at best (a change of its
+        # publication holds each row to that part of its terms, and the library's answer each row
+        # to its own tolerance), whatever its publication moved: a net rate at a store within the
+        # sum of these is no departure (`face_rate`).
+        for k, flow in enumerate(part):
+            for c in mine[flow]:
+                self.rate_errors.pop(c, None)
+                if values[k] in (low[k], high[k], target[k]):
+                    continue
+                uncertainty = max(
+                    abs(values[k] - raw[k]),
+                    math.ulp(float(values[k])),
+                    SHARING_ROW * max(abs(float(values[k])), abs(float(target[k]))),
+                )
+                self.rate_errors[c] = uncertainty * (request[c] if net.roles[c] == LEG else 1.0)
+        return values.copy()
+
+    def _described(self, part, stores):
+        """The stores and the flows of a part, for a diagnostic."""
+        return (
+            f'the part: the stores {", ".join(self._name(s) for s in stores)} and the flows '
+            f'{", ".join(self.net.flows[f] for f in part)}'
+        )
+
+
+def _numbers(arrays):
+    """What the answer of a program of local sharing reads (`solve.problem.Arrays`): its numbers and
+    the kinds of its keys, without the names of its flows and stores."""
+    parts = [
+        tuple(key[0] for key in arrays.keys),
+        tuple(key[0] for key in arrays.row_keys),
+        arrays.lower,
+        arrays.upper,
+        arrays.scale,
+        arrays.target,
+        arrays.kind,
+        arrays.row_lower,
+        arrays.row_upper,
+        arrays.A.data,
+        arrays.A.indices,
+        arrays.A.indptr,
+        arrays.request,
+        arrays.tier,
+        arrays.F.data,
+        arrays.F.indices,
+        arrays.F.indptr,
+    ]
+    for columns, matrix, constants in arrays.positive:
+        parts += [columns, matrix.data, matrix.indices, matrix.indptr, constants]
+    return tuple(part if isinstance(part, tuple) else np.asarray(part).tobytes() for part in parts)

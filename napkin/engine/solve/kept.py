@@ -3,7 +3,7 @@
     min c.x   with   row_lower <= A x <= row_upper,   lower <= x <= upper
 
 This is HiGHS through its public Python interface, `highspy`, read through the names of
-`napkin/engine/continuous/highs.py` (the one module that imports it), on one thread. A `Kept`
+`napkin/engine/solve/highs.py` (the one module that imports it), on one thread. A `Kept`
 instance belongs to one run of the engine and never to a compiled plan, so that its state follows
 from that run's own problems and the same run, repeated, answers bit for bit alike (`solver`, the
 owner's rule of reproducibility). Costs, bounds, columns and rows change in
@@ -52,8 +52,8 @@ from contextlib import contextmanager
 import numpy as np
 import scipy.sparse as sp
 
-from ..continuous import highs
 from ..numerics import HIGHS_MISS, HIGHS_TIGHT
+from . import highs
 from .failures import NUMERICAL, SolveFailure
 
 INF = highs.kHighsInf
@@ -103,6 +103,12 @@ def _f64(values):
     return np.ascontiguousarray(values, dtype=np.float64)
 
 
+def _widened(A, k):
+    """The CSR matrix A with k more columns at its end that hold no entry (fewer, for k below zero,
+    where its last columns hold none)."""
+    return sp.csr_array((A.data, A.indices, A.indptr), shape=(A.shape[0], A.shape[1] + k))
+
+
 def _model(A, row_lower, row_upper, lower, upper, cost):
     A = sp.csc_array(A)
     A.sort_indices()
@@ -133,8 +139,6 @@ class Kept:
         # the bounds that the instance holds, so that a change sends only what differs
         self.lower, self.upper = _f64(lower).copy(), _f64(upper).copy()
         self.row_lower, self.row_upper = _f64(row_lower).copy(), _f64(row_upper).copy()
-        self.iterations = 0  # the simplex iterations of every run of the instance
-        self.renewals = 0  # the fresh instances that took its place (`run`)
 
     # -- changes in place --------------------------------------------------------------------------
     def set_cost(self, cost):
@@ -199,7 +203,7 @@ class Kept:
         ):
             raise SolveFailure(NUMERICAL, STEP, 'HiGHS refused the new columns')
         self.lower, self.upper = np.r_[self.lower, lower], np.r_[self.upper, upper]
-        self.A = sp.csr_array(sp.hstack([self.A, columns]))
+        self.A = _widened(self.A, k) if not columns.nnz else sp.csr_array(sp.hstack([self.A, columns]))
         first, self.n = self.n, self.n + k
         return np.arange(first, self.n)
 
@@ -237,8 +241,12 @@ class Kept:
         cols, rows = list(basis.col_status), list(basis.row_status)
         self.s.deleteCols(len(index), _i32(index))
         self.lower, self.upper = np.delete(self.lower, index), np.delete(self.upper, index)
-        self.A = sp.csr_array(self.A[:, np.setdiff1d(np.arange(self.n), index)])
-        self.n -= len(index)
+        n = self.n - len(index)
+        if index[0] == n and not (self.A.indices >= n).any():
+            self.A = _widened(self.A, n - self.n)  # the last columns, which hold no entry
+        else:
+            self.A = sp.csr_array(self.A[:, np.setdiff1d(np.arange(self.n), index)])
+        self.n = n
         if basis.valid:
             gone = set(index.tolist())
             lost = sum(1 for j in gone if cols[j] == BASIC)
@@ -263,8 +271,13 @@ class Kept:
         held = {i: [int(j) for j in self.s.getRowEntries(i)[1]] for i in tight}
         self.s.deleteRows(len(index), _i32(index))
         self.row_lower, self.row_upper = np.delete(self.row_lower, index), np.delete(self.row_upper, index)
-        self.A = sp.csr_array(self.A[np.setdiff1d(np.arange(self.m), index)])
-        self.m -= len(index)
+        m = self.m - len(index)
+        if index[0] == m:  # the last rows
+            A, end = self.A, self.A.indptr[m]
+            self.A = sp.csr_array((A.data[:end], A.indices[:end], A.indptr[: m + 1]), shape=(m, self.n))
+        else:
+            self.A = sp.csr_array(self.A[np.setdiff1d(np.arange(self.m), index)])
+        self.m = m
         if basis.valid:
             gone = set(index.tolist())
             rows = [status for i, status in enumerate(rows) if i not in gone]
@@ -385,7 +398,6 @@ class Kept:
         if basis is not None and basis.valid:
             s.setBasis(basis)
         self.s = s
-        self.renewals += 1
 
     def _once(self):
         """One run of HiGHS from the present basis, as it ends."""
@@ -395,7 +407,6 @@ class Kept:
         status = s.getModelStatus()
         info = s.getInfo()
         iterations = max(0, info.simplex_iteration_count)
-        self.iterations += iterations
         if status == EMPTY:
             # no column is left: the answer is empty
             zeros = np.zeros(self.m)

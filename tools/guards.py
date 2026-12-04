@@ -365,7 +365,6 @@ GUARDS = {
         'tests/engine/test_continuous_domains.py',
         'tests/engine/test_chattering.py',
         'tests/engine/test_dense_bounds.py',
-        'tests/engine/test_highs.py',
         *ENGINE,
     ],
     'napkin/engine/continuous/__init__.py': [
@@ -385,11 +384,6 @@ GUARDS = {
     'napkin/engine/continuous/dense.py': [
         'tests/engine/test_turning_values.py',
         'tests/engine/test_moving_placement_capacity.py',
-    ],
-    'napkin/engine/continuous/highs.py': [
-        'tests/engine/solve/test_highs_contract.py',
-        'tests/engine/test_program_units.py',
-        'tests/engine/test_full_local_claims.py',
     ],
     'napkin/engine/continuous/fields.py': ['tests/engine/test_pulse_methods.py'],
     'napkin/engine/continuous/integrate.py': ['tests/engine/test_resolution.py'],
@@ -413,6 +407,15 @@ GUARDS = {
         'tests/engine/solve/',
         *SOLVERS,
         'tests/reference/test_solver_memberships.py',
+        'tests/engine/test_highs.py',
+        # Local sharing solves a part that no closed form answers here (`network.Instant._general`).
+        'tests/engine/test_sharing_plan.py',
+        'tests/engine/test_local_sharing.py',
+        'tests/engine/test_local_sharing_rule.py',
+        'tests/engine/test_full_local_claims.py',
+        'tests/engine/test_published_answers.py',
+        'tests/engine/test_program_units.py',
+        'tests/engine/test_audit_inventory.py',
         *ENGINE,
     ],
     'napkin/engine/solve/__init__.py': ['tests/engine/test_moving_solver_bounds.py'],
@@ -481,6 +484,7 @@ GUARDS = {
     ],
     'napkin/engine/timeline/declared.py': [
         *SOLVERS,
+        'tests/engine/test_declared_builder.py',
         'tests/engine/solve/test_ranks.py',
         'tests/engine/test_moving_solver_bounds.py',
         'tests/engine/test_frozen_numerical_prefix.py',
@@ -666,14 +670,6 @@ GUARDS = {
         'tests/engine/test_held_history_budgets.py',
         'tests/engine/test_stock_step_observation.py',
         'tests/test_restored_edit_stops.py',
-    ],
-    'napkin/engine/timeline/selection.py': [
-        'tests/engine/test_sharing_plan.py',
-        'tests/engine/test_local_sharing.py',
-        'tests/engine/test_full_local_claims.py',
-        'tests/engine/test_published_answers.py',
-        'tests/engine/test_program_units.py',
-        'tests/engine/test_audit_inventory.py',
     ],
     'napkin/engine/timeline/sparse.py': [
         'tests/engine/test_pulse_methods.py',

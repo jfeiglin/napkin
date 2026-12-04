@@ -13,6 +13,8 @@ import copy
 import numpy as np
 import scipy.sparse as sp
 
+from ..numerics import SUM_ROUNDOFF
+from . import highs
 from .failures import NUMERICAL, SolveFailure
 from .problem import OTHER
 
@@ -35,14 +37,12 @@ class Scaled:
         self.A.sort_indices()
         self.row_lower = arrays.row_lower * self.row_scale
         self.row_upper = arrays.row_upper * self.row_scale
-        # objective k in author units is norms[k] * (costs[k] . xi)
-        self.costs, self.norms = [], []
+        # objective k in working units: its cost over the largest of its terms
+        self.costs = []
         for columns, values in arrays.objectives:
             cost = np.zeros(arrays.n)
             np.add.at(cost, columns, values * s[columns])
-            norm = float(np.abs(cost).max(initial=0.0)) or 1.0
-            self.costs.append(cost / norm)
-            self.norms.append(norm)
+            self.costs.append(cost / (float(np.abs(cost).max(initial=0.0)) or 1.0))
         # the served fraction of claim i is min(1, F_i . xi)
         self.request, self.tier = arrays.request, arrays.tier
         self.F = served_rows(arrays.F, self.request, s) if len(self.request) else sp.csr_array(arrays.F)
@@ -78,6 +78,16 @@ def row_max(A):
         filled = np.diff(A.indptr) > 0
         out[filled] = np.maximum.reduceat(np.abs(A.data), A.indptr[:-1][filled])
     return out
+
+
+def dropped(A):
+    """The largest coefficient of a working matrix (each row over its largest coefficient, `Scaled.A`) that
+    HiGHS drops without a word (`highs.SMALLEST`, 1e-9, or less) while it is more than the roundoff
+    of its row (`SUM_ROUNDOFF`), or zero. A program with one leaves that term out of its answer: a
+    fraction whose leg asks 1e-10 of what its store's row moves is served in full where it can have
+    1%. Local sharing stops by name there (`network.Instant._general`)."""
+    size = np.abs(A.data)
+    return float(size[(size <= highs.SMALLEST) & (size > SUM_ROUNDOFF)].max(initial=0.0))
 
 
 def served_rows(F, request, scale=None):

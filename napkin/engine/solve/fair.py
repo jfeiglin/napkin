@@ -17,16 +17,25 @@ holds at least one claim, and t* rises or stays. When t* reaches one, every pend
 in full. A claim whose columns the face has fixed reads one value in every answer, so it is held at
 that value without a program (a closed flow that keeps its request).
 
-A held claim gets a lower bound below t* by at most FAIR_LEVEL_KEPT, never an equality: t* is known
-only to the feasibility tolerance of HiGHS, and an equality at the computed level made a later
-program infeasible at 30,000 places (A3). A held claim cannot rise above its level in the later
-programs without lowering a claim at that level, so the lower bound holds it. A claim of one column
-is held by a bound of that column, and any other claim by a row. The programs run at HiGHS's
-tightest primal tolerance, so that t* - FAIR_LEVEL_KEPT can be reached: at the default 1e-7, t* came
-out high by more than FAIR_LEVEL_KEPT on a random network of 8 places, the face that the distance
-step reads was empty at 1e-9, and its method could not converge. At 30,000 places with need x1.45,
-one of 1,287 programs at that tolerance ended on the kept instance with HiGHS's status kUnknown,
-which says nothing of the program; a fresh instance holding the same program answered it, as
+**The precision of a level**, the one rule of the engine's fair sharing (a declared solver's and
+local sharing's, `network.Instant._general`). A held claim gets a lower bound at its level t*: it
+cannot rise above its level in the later programs without lowering a claim at that level, so the
+bound holds it there, as an equality would. A claim of one column is held by a bound of that column,
+and any other claim by a row. The programs run at HiGHS's tightest primal tolerance (at the default
+1e-7, t* came out high by more than that on a random network of 8 places, the face that the distance
+step reads was empty at 1e-9, and its method could not converge), so a level is as exact as its
+program, and the answer keeps it to the precision to which the later ranks meet their rows: on the
+parts of local sharing, the oracle's levels (`tests/reference/order.py`) to roundoff. A bound below
+the level leaves the distance step that much room, which it takes where a target lies beyond the
+level: 1e-7 below, a share of 1/4 L/h came out 1.9e-7 L/h short and a route that has no share
+carried 1.2e-6 L/h (`tests/engine/test_local_sharing.py`, seed 8 with routes). A level is only as
+exact as its program, though: at 30,000 places, held exactly, it made a later program infeasible
+(A3). So where a later rank has no answer on the levels held exactly (NUMERICAL from a later
+program of fair sharing, the distance step or the end checks, or DISTANCE_BUDGET), the solve runs
+once more with each level held HIGHS_FEASIBILITY below it (`room`, `solver.Solver.solve`): an
+answer of that repair keeps each level to HIGHS_FEASIBILITY. At 30,000 places with need x1.45, one
+of 1,287 programs at that tolerance ended on the kept instance with HiGHS's status kUnknown, which
+says nothing of the program; a fresh instance holding the same program answered it, as
 `kept.Kept.run` does, with the same t*.
 
 A program of a tier takes few iterations, and HiGHS keeps updating one factorization of the basis
@@ -62,25 +71,41 @@ import numpy as np
 import scipy.sparse as sp
 from scipy.sparse.csgraph import connected_components
 
-from ..numerics import FAIR_BASIS_UPDATES, FAIR_DUAL, FAIR_FULL, FAIR_LEVEL_KEPT, FAIR_SMALL_GAIN, HIGHS_TIGHT
+from ..numerics import (
+    FAIR_BASIS_UPDATES,
+    FAIR_DUAL,
+    FAIR_FULL,
+    FAIR_SMALL_GAIN,
+    HIGHS_FEASIBILITY,
+    HIGHS_TIGHT,
+)
 from . import ranked
 from .failures import FAIR_BUDGET, NUMERICAL, UNBOUNDED, SolveFailure
 from .kept import INF, PRIMAL_SIMPLEX
 from .scaled import row_max
 
 
-def share(kept, face, w, budget, work):
-    """The fair-sharing rank of every tier, in order; gives the level of each claim."""
+def share(kept, face, w, budgets, room=0.0):
+    """The fair-sharing rank of every tier, in order, within the budget of `budgets`, each held claim
+    `room` below its level (zero: at it; see the module); gives the level of each claim."""
     levels = np.full(len(w.request), np.nan)
+    spent = _Spent(budgets.fair_programs)
     for tier in np.unique(w.tier).tolist():
         chosen = np.flatnonzero(w.tier == tier)
-        levels[chosen] = _tier(kept, face, sp.csr_array(w.F[chosen]), tier, budget, work)
+        levels[chosen] = _tier(kept, face, sp.csr_array(w.F[chosen]), tier, spent, room)
     return levels
 
 
-def _tier(kept, face, F, tier, budget, work):
-    """The max-min levels of the claims F of one tier, which the face then holds: one program a round
-    for all the parts of the tier (`_parts`), each with its own t."""
+class _Spent:
+    """The programs of fair sharing that one solve has run, over all its tiers, against its budget."""
+
+    def __init__(self, budget):
+        self.budget, self.programs = budget, 0
+
+
+def _tier(kept, face, F, tier, spent, room):
+    """The max-min levels of the claims F of one tier, which the face then holds `room` below them:
+    one program a round for all the parts of the tier (`_parts`), each with its own t."""
     K, width = F.shape
     levels = np.full(K, np.nan)
     fixed = face.lower == face.upper
@@ -128,8 +153,8 @@ def _tier(kept, face, F, tier, budget, work):
             kept.option('simplex_update_limit', FAIR_BASIS_UPDATES),
         ):
             while pending.any():
-                if work.fair_programs >= budget.fair_programs:
-                    raise _exceeded(step, reached, programs, levels, pending, budget)
+                if spent.programs >= spent.budget:
+                    raise _exceeded(step, reached, programs, levels, pending, spent.budget)
                 try:
                     run = ranked.solve(kept, step)
                 except SolveFailure as failure:
@@ -139,8 +164,7 @@ def _tier(kept, face, F, tier, budget, work):
                         raise
                     primal.close()
                     run = ranked.solve(kept, step)
-                work.programs += 1
-                work.fair_programs += 1
+                spent.programs += 1
                 programs += 1
                 run = ranked.exact(kept, run, step)
                 if programs == 1:
@@ -151,14 +175,14 @@ def _tier(kept, face, F, tier, budget, work):
                 # part shares the rest (`_unserved`); where each can be served but not all together,
                 # the part is held as below, on the signed fractions.
                 low = pending.copy()
-                low[pending] = found[part[pending]] <= FAIR_LEVEL_KEPT
+                low[pending] = found[part[pending]] <= HIGHS_FEASIBILITY
                 if low.any():
 
                     def check():
-                        if work.fair_programs >= budget.fair_programs:
-                            raise _exceeded(step, reached, programs, levels, pending, budget)
+                        if spent.programs >= spent.budget:
+                            raise _exceeded(step, reached, programs, levels, pending, spent.budget)
 
-                    unserved = _unserved(kept, F, np.flatnonzero(low), width, step, work, check)
+                    unserved = _unserved(kept, F, np.flatnonzero(low), width, step, spent, check)
                     if len(unserved):
                         levels[unserved] = 0.0
                         pending[unserved] = False
@@ -180,7 +204,7 @@ def _tier(kept, face, F, tier, budget, work):
                 level = np.where(served, 1.0, found[part])[index]
                 levels[index] = level
                 pending[index] = False
-                _hold(kept, face, F, scale, first, index, single, level, width)
+                _hold(kept, face, F, scale, first, index, single, level, width, room)
     finally:
         kept.delete_rows(first)
         kept.delete_cols(t)
@@ -192,7 +216,10 @@ def _parts(kept, F, pending, free):
     """The part of each pending claim (-1 for the others), numbered from zero in the order of their
     first claims: two claims are in one part when rows of the face (the program of the kept
     instance) and pending claims join them through columns that the face leaves free. Parts share no
-    row, so one program with a t for each part solves each part as if it were alone."""
+    row, so one program with a t for each part solves each part as if it were alone. One pending
+    claim is one part."""
+    if np.count_nonzero(pending) == 1:
+        return np.where(pending, 0, -1).astype(np.int64)
     width = F.shape[1]
     joined = sp.csr_array(
         sp.vstack([sp.csr_array(kept.A[:, :width]), F[pending]]) @ sp.diags_array(free * 1.0)
@@ -209,13 +236,16 @@ def _parts(kept, F, pending, free):
     return part
 
 
-def _hold(kept, face, F, scale, first, index, single, level, width):
-    """The lower bound at the claims' levels with the working tolerance: a bound for a claim of one
-    column, else a row."""
+def _hold(kept, face, F, scale, first, index, single, level, width, room):
+    """The lower bound at the claims' levels, or `room` below them (the repair, see the module): a
+    bound for a claim of one column, else a row."""
     kept.set_row_bounds(first[index], np.full(len(index), -INF), np.full(len(index), INF))
-    # FAIR_LEVEL_KEPT is an allowance in the working row. In a row scaled up to measure the physical rate,
-    # a full FAIR_LEVEL_KEPT of the fraction would allow the distance step to undo part of the sharing.
-    floor = np.nextafter(np.minimum(level, 1.0) - FAIR_LEVEL_KEPT / np.maximum(1.0, scale[index]), -np.inf)
+    face.held = True
+    floor = np.minimum(level, 1.0)
+    if room:
+        # The room is an allowance in the working row. In a row scaled up to measure the physical
+        # rate, a full room of the fraction would allow the distance step to undo part of the sharing.
+        floor = np.nextafter(floor - room / np.maximum(1.0, scale[index]), -np.inf)
     one = single[index]
     if one.any():
         claims = index[one]
@@ -236,7 +266,7 @@ def _hold(kept, face, F, scale, first, index, single, level, width):
         face.add(rows, lower, np.full(len(many), INF))
 
 
-def _unserved(kept, F, claims, width, step, work, check):
+def _unserved(kept, F, claims, width, step, spent, check):
     """The claims of `claims` that no answer of the face serves: the largest F_i . x, by a program of
     its own, is at most FAIR_DUAL (a route's claim reads its signed rate in the direction of its request,
     which is below zero where it carries against it). The programs run on a fresh instance of the
@@ -260,8 +290,7 @@ def _unserved(kept, F, claims, width, step, work, check):
                 if failure.name == UNBOUNDED:
                     continue  # served without end
                 raise
-            work.programs += 1
-            work.fair_programs += 1
+            spent.programs += 1
             if -float(run.objective) * unit <= FAIR_DUAL:
                 found.append(i)
     return np.array(found, dtype=np.int64)
@@ -290,7 +319,7 @@ def _hold_zero(kept, face, F, scale, first, index, single, width):
 def _distinct(reached):
     """The number of distinct levels among the t* of a part's programs (t* rises or stays)."""
     return int(
-        sum(1 for k, level in enumerate(reached) if k == 0 or level > reached[k - 1] + FAIR_LEVEL_KEPT)
+        sum(1 for k, level in enumerate(reached) if k == 0 or level > reached[k - 1] + HIGHS_FEASIBILITY)
     )
 
 
@@ -301,6 +330,6 @@ def _exceeded(step, reached, programs, levels, pending, budget):
         FAIR_BUDGET,
         step,
         f'{count} levels in {programs} programs, {int(pending.sum())} claims pending '
-        f'(budget: {budget.fair_programs} programs)',
+        f'(budget: {budget} programs)',
         {'levels': count, 'programs': programs, 'held': held, 'pending': int(pending.sum())},
     )

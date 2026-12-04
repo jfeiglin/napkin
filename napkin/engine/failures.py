@@ -101,7 +101,7 @@ KINDS = {
     ),
     # Local sharing and declared solvers.
     'sharing_failed': 'Local sharing finds no rates: its rows have no answer, or its calculation does not settle.',
-    'sharing_scale': 'A program of local sharing has a coefficient that HiGHS refuses, or a term that HiGHS drops.',
+    'sharing_scale': 'A program of local sharing has a term that HiGHS drops.',
     'sharing_undefined': (
         'Local sharing has no answer that the spec defines: a ring of stores at a bound, or a request '
         'at an endpoint that a route meets.'

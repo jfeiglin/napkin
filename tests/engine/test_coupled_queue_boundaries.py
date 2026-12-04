@@ -284,7 +284,8 @@ def test_solver_noise_at_the_waterline_does_not_stop_a_proportional_allocation(m
     HiGHS may return a vertex slightly past a bound that it treats as satisfied. That noise must
     neither stop the run nor change the allocation beyond the tolerance: the same split as above,
     0.2 for the first process and 0.3 for the second."""
-    from napkin.engine.continuous import highs
+    from napkin.engine.numerics import HIGHS_FEASIBILITY
+    from napkin.engine.solve import highs
 
     original = highs.solve
 
@@ -292,7 +293,7 @@ def test_solver_noise_at_the_waterline_does_not_stop_a_proportional_allocation(m
         found = original(objective, *args, **kwargs)
         # Only the programs whose objective is one unknown: a fair level, or a claim that may rise.
         if found.success and np.count_nonzero(objective) == 1:
-            found.x = found.x + 0.1 * highs.FEASIBILITY
+            found.x = found.x + 0.1 * HIGHS_FEASIBILITY
         return found
 
     program = sharing('proportional', 'lower')

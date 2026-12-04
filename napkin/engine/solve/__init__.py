@@ -1,4 +1,4 @@
-"""The solve library: the selection order of a declared solver, on arrays.
+"""The solve library: the selection order of a declared solver and of local sharing, on arrays.
 
 A declared solver chooses an answer by the spec's selection order: the hard constraints, the written
 objectives in order, fair sharing of the claims in each priority tier, the flows nearest their
@@ -9,10 +9,14 @@ forms the problems from programs.
 - `Problem` (`problem`): unknowns, affine rows, ranked objectives and claims, in author units.
 - `Solver` (`solver`): the selection order on one HiGHS instance that a run keeps (`kept`), in
   working units (`scaled`), with its steps in `ranked`, `fair` and `distance`.
-- `Budget`: the budgets of fair sharing and of the distance steps, in deterministic work.
+- `highs`: the engine's one access to HiGHS, which the kept instance, the working units, the
+  allocation at the bounds of a component and the saved state of a run read.
+- The budgets of fair sharing and of the distance steps, in deterministic work, are the
+  configuration's (`napkin.program.config.Budgets`), which a `Solver` takes as they are.
 - `SolveFailure` (`failures`): a solve that cannot answer stops by name and never answers otherwise.
 
-Sharing at an endpoint outside a declared solver is local and is not done here.
+Local sharing answers here a coupled part that no closed form answers: the problem of the declared
+solvers' builder without constraints and objectives (`timeline.network.Instant._general`).
 """
 
 from .failures import (
@@ -24,7 +28,7 @@ from .failures import (
     SolveFailure,
 )
 from .problem import FLOW, INTERNAL, OTHER, Problem
-from .solver import Answer, Budget, Solver, Work
+from .solver import Answer, Solver
 
 __all__ = [
     'DISTANCE_BUDGET',
@@ -36,9 +40,7 @@ __all__ = [
     'OTHER',
     'UNBOUNDED',
     'Answer',
-    'Budget',
     'Problem',
     'SolveFailure',
     'Solver',
-    'Work',
 ]

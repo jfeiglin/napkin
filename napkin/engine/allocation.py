@@ -26,9 +26,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .continuous import dense, highs
+from .continuous import dense
 from .failures import SimulationError
 from .numerics import bound_band, on_bound
+from .solve import highs
 
 
 @dataclass(frozen=True)

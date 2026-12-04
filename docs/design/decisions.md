@@ -11,6 +11,7 @@ the entry says what replaced it.
 | Changes 1 to 29 | "Changes after G0" in `scratch/rewrite/PLAN.md` at commit `af5428b` | 2026-11-18 to 2026-11-21 |
 | Changes 30 to 35 | The decisions of the last round of the owner | after 2026-11-21 |
 | Changes 36 to 43 | The rulings of the owner on the decisions that [the audit of December 2026](../audit/README.md#8-decisions-that-the-owner-must-take) asked for | 2026-12-03 |
+| Change 44 | Package S1 of [the repair of the engine](../progress.md): merge 3 of the audit | 2026-12-04 |
 
 Each change from 36 names the package of work that applies it, in
 [the repair of the engine](../progress.md). Until that package merges, the code follows the earlier
@@ -358,7 +359,7 @@ at `[0, 0]` or full or empty stocks make several rates depend on one another
 (`napkin/engine/timeline/network.py`). [docs/language/flows-and-solvers.md](../language/flows-and-solvers.md)
 gives the rules of local allocation.
 
-Amended by [change 36](#change-36).
+Amended by [change 36](#change-36) and [change 44](#change-44).
 
 ### Change 3
 
@@ -900,6 +901,8 @@ an oversubscribed store) is not limited by the store: it is served in full where
 is less. The old programs did the same. The amount is below the roundoff of the store, so no reading
 shows it, and the guard allows it.
 
+Amended by [change 44](#change-44).
+
 ### Change 36
 
 **Rule E: each endpoint shares by its own allocation, and a flow gets the least offer of its
@@ -1118,3 +1121,79 @@ Each word stays out of the language, but its refusal by name goes.
 
 **Why.** The changelog calls the engine unreleased, so no model outside this repository is in the
 old language (section 6.3 of the audit).
+
+### Change 44
+
+**Local sharing on the solve library: one builder of the selection program, and one fair order.**
+Package S1 of [the repair of the engine](../progress.md) applies merge 3 of
+[the audit](../audit/README.md#75-stage-3-merge-the-copies) (its sections 5.1, 5.3 and 5.4).
+
+- **One builder.** Local sharing forms the problem of a coupled part that no closed form answers
+  with the builder of the declared solvers, without constraints and objectives
+  (`former.Sharing.program`). The solve library answers it as it answers a declared solver, and the
+  engine publishes the answer the same way (`network.Instant._general`, `declared.published`). The
+  answer of a part depends only on the numbers of its problem, so the network keeps the answers by
+  those numbers: the parts of a large network repeat. A change of the library's answer in its
+  publication (a polish, a paired answer) holds each row and bound to `SHARING_ROW` of its terms,
+  the precision of local sharing (`Answer.admits`); a declared solver's holds them to
+  `ANSWER_CHECK`. The library reads each problem in its own working units (`solve/scaled.py`), in
+  place of the units of [change 35](#change-35). A program with a term that HiGHS drops still stops
+  the run by name (`solve.scaled.dropped`, the kind `sharing_scale`), and the models of change 35
+  that run (`tests/engine/test_program_units.py`) keep their answers.
+- **A request at an endpoint that a route meets** has no answer of the selection order. Its claim
+  would maximize the positive part of the route's signed rate, and a maximized positive part is not
+  convex: it is `nonlinear` in
+  [the language of a solver](../language/flows-and-solvers.md#the-language-of-a-solver). The
+  reference interpreter covers no such request either. Local sharing and a declared solver stop the
+  run with one message that names the endpoint and the route (`network.no_request`), with the kinds
+  `sharing_undefined` and `solver_language`.
+- **One fair order** (`napkin/engine/solve/fair.py`). Fair sharing holds each claim at its level
+  exactly: a lower bound at the level, which is an equality in exact arithmetic, because a held
+  claim cannot rise. Where a later rank has no answer on the levels held so, the solve runs once
+  more with each level held `HIGHS_FEASIBILITY` below it. The engine publishes a route that an
+  answer leaves near zero at zero (`declared.polished`).
+
+**What it amends.** [Change 2](#change-2) says that the solve library serves only the declared
+solvers. Local sharing now uses it for each part that needs the selection order. Each endpoint still
+shares locally, by rule T (`network.claim_order`), until package E2 applies [change 36](#change-36).
+The units of [change 35](#change-35) go with `selection.py`, and the engine's access to HiGHS
+(`continuous/highs.py` in [change 41](#change-41)) moves into the library as `solve/highs.py`. The
+guard of change 35 stays, in the library's terms: a coefficient of a working row (each row over its
+largest coefficient, each rate in its own unit and each served fraction in [0, 1]) that HiGHS drops,
+while it is more than the roundoff of its row.
+
+**A known limit.** The library holds a row to the tolerance of HiGHS, 10⁻⁷ of its largest
+coefficient, as it does for a declared solver. A term above what HiGHS drops and below that tolerance
+does not hold its claim at the level of its row. A flow with legs that takes 2·10⁻⁹ L/h of an empty
+store that 1 L/h fills, beside a use that asks 100 L/h of it, is served in full where it can have
+1/(100 + 2·10⁻⁹); at 10⁻⁷ L/h it is served 0.0122 (`tests/engine/test_program_units.py`, marked
+xfail). The programs of change 35 stopped that run by name up to 10⁻⁷ L/h, and from 10⁻⁶ L/h both
+give the exact share. On parts written by hand, a claim of 1.4·10⁻⁹ to 1.4·10⁻⁷ of the largest flow
+that it meets (the part at which the cyber prototype stopped) gets up to 5.8·10⁻⁸ of that flow more
+than its share, and a leg whose capacity is 3·10⁻⁹ below its request can be served in full: rank 4
+of change 35 held those rows exactly.
+
+**Why.** The two builders already differed on a request at an endpoint with a route, and two ways
+of holding a level gave two contracts of precision (sections 5.1 and 5.4 of the audit). The
+evidence chose the way of holding a level:
+
+- With each level held `HIGHS_FEASIBILITY` below it, local sharing on the library failed 28 tests
+  against the reference interpreter. A share of 1/4 L/h came out 1.9·10⁻⁷ L/h short, and a route
+  with no share carried 1.2·10⁻⁶ L/h (`tests/engine/test_local_sharing.py`, seed 8 with routes).
+  With each level held exactly, 22 of them pass. The other 6 had a route at 10⁻¹² L/h or less
+  beside a junction, which the publication now puts at zero.
+- On a random network (`tests/engine/solve/test_random.py`, seed 9), the slack of 10⁻⁷ in the first
+  level came out 1.15·10⁻⁶ high in a later one. The levels held exactly agree with a brute force at
+  the tightest tolerances of HiGHS to 3·10⁻¹⁴.
+- An equality at a computed level made a later program of 30,000 places infeasible (prototype A3).
+  The second solve holds each level as the library held it before this change, `HIGHS_FEASIBILITY`
+  below it, which answered there.
+
+**The answers that change** (`tools/verify.py` against `b87e85c`, the commit before the package): no
+case of `quick`. Two cases of `repro` by one rounding, each now the float nearest its exact value:
+the rate k of `order_one_tank`, 5/6 (k shares the 1 L/h that leaves the full tank with f2, 5 to 1),
+and the rival of `tier`, 1/11. Three cases of `timing`, the prototype: its first answers of local
+sharing that differ are one rounding apart, those of `selection.py` the floats nearest the exact
+values (`_rational_lp` of `tests/reference/order.py`) and those of the library one rounding from
+them; the integration of the stocks carries that to a curve 8·10⁻¹⁰ apart and one check time more
+or less. Each of the 434 programs of the half-year run is within 1.2·10⁻¹⁴ of its exact answer.

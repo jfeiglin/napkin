@@ -578,7 +578,7 @@ The kinds (`failures.KINDS`):
 | `strict_threshold` | A strict threshold on a value that changes continuously has no first instant. |
 | `placement_refused` | The engine cannot put a store on the level that it reaches within the capacities, the fractions and the ranges of its flows. |
 | `sharing_failed` | Local sharing finds no rates: its rows have no answer, or its calculation does not settle. |
-| `sharing_scale` | A program of local sharing has a coefficient that HiGHS refuses, or a term that HiGHS drops. |
+| `sharing_scale` | A program of local sharing has a term that HiGHS drops. |
 | `sharing_undefined` | Local sharing has no answer that the spec defines: a ring of stores at a bound, or a request at an endpoint that a route meets. |
 | `solver_language` | The problem of a declared solver has a form that its constraint language does not have. |
 | `solve_refused` | The solve library refuses the problem of a declared solver as the run makes it. |

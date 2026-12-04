@@ -3,7 +3,7 @@
 A flow with legs meets a group in supply order through its one leg there: an empty store shares what
 flows in among the legs that drain it, each leg within its flow's fraction of its request, as far as
 the flow's legs allow (`_fraction`). Its other legs carry the same fraction of their requests. The
-closed form must give what the selection order gives (`selection.select`), as for directed flows
+closed form must give what the selection order gives (`network.Instant._general`), as for directed flows
 (`test_closed_form_short.py`).
 
 The networks are lines of tasks drawn from a seed: each task takes from the store before it and

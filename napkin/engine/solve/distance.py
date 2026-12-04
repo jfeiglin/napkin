@@ -24,11 +24,12 @@ Prototype A3 adds two parts, where they are needed:
 Two changes to A3's method make it converge on the face that fair sharing leaves, where A3's did not
 (1,200 Newton steps at 3,000 places):
 
-- The line search stays exact with slacks too, where A3 used Armijo's. Each held claim has a width
-  of about 1e-7, the dual is nearly flat outside it, and every coordinate can rest on a bound, so the
-  Newton step is huge; Armijo's backtracking from a whole step stalls far from the maximum (the two
-  bottlenecks: no convergence in 200 steps), where the exact search, which does not depend on the
-  length of the step, converges in 3.
+- The line search stays exact with slacks too, where A3 used Armijo's. Each held claim had a width
+  of about 1e-7 (its level held that much below it, now the repair of `fair`) or less, the dual is
+  nearly flat outside it, and every coordinate can rest on a bound, so the Newton step is huge;
+  Armijo's backtracking from a whole step stalls far from the maximum (the two bottlenecks: no
+  convergence in 200 steps), where the exact search, which does not depend on the length of the
+  step, converges in 3.
 - The proximal weight starts at DISTANCE_FIRST_WEIGHT, the weight of a coordinate of the stage, and
   falls tenfold after each proximal problem that took at most DISTANCE_SETTLED_STEPS Newton steps,
   down to A3's DISTANCE_LAST_WEIGHT. With A3's weight from the start, a zero-weight level moves a
@@ -38,7 +39,7 @@ Two changes to A3's method make it converge on the face that fair sharing leaves
 
 The rows are met to DISTANCE_MET of their size where the method gets there. The earlier ranks met
 them only to HiGHS's tolerance, so where the method stalls (DISTANCE_STALL_STEPS steps that do not
-halve the largest residual) with every row met to DISTANCE_STALLED_MET, they count as met to that
+halve the largest residual) with every row met to HIGHS_FEASIBILITY, they count as met to that
 precision, and so does the stop rule of the proximal method. (At 1,000 places with shortage, the
 first proximal problem cycled at a residual of 1.9e-7 for 900 steps before it reached 4e-12.)
 
@@ -87,7 +88,7 @@ from ..numerics import (
     DISTANCE_REGULARIZATION,
     DISTANCE_SETTLED_STEPS,
     DISTANCE_STALL_STEPS,
-    DISTANCE_STALLED_MET,
+    HIGHS_FEASIBILITY,
 )
 from .failures import DISTANCE_BUDGET, NUMERICAL, SolveFailure
 from .kept import OPTIMAL, Status, quadratic
@@ -103,14 +104,14 @@ class Unconverged(Exception):
         self.steps, self.residual = steps, residual
 
 
-def select(face, w, budget, work):
+def select(face, w, budgets):
     """The two stages on the face; gives the answer in working units (the order of `w`)."""
     A, row_lower, row_upper = face.arrays(w.A)
     lower, upper = face.lower.copy(), face.upper.copy()
     flows, others = w.kind == FLOW, w.kind == OTHER
     xi = None
     if flows.any():
-        xi = stage(A, row_lower, row_upper, lower, upper, w.target, flows * 1.0, budget, work, 'the flows')
+        xi = stage(A, row_lower, row_upper, lower, upper, w.target, flows * 1.0, budgets, 'the flows')
         lower[flows] = upper[flows] = xi[flows]
     if others.any() or xi is None:
         # The LP chose the face in physical coordinates. Only the distance between remaining
@@ -131,27 +132,24 @@ def select(face, w, budget, work):
             A = sp.csr_array(A.multiply((1.0 / rows)[:, None]))
             row_lower, row_upper = row_lower / rows, row_upper / rows
             lower, upper, target = lower / scale, upper / scale, target / scale
-        xi = stage(A, row_lower, row_upper, lower, upper, target, others * 1.0, budget, work, 'the others')
+        xi = stage(A, row_lower, row_upper, lower, upper, target, others * 1.0, budgets, 'the others')
         if scale is not None:
             xi *= scale
     return xi
 
 
-def stage(A, row_lower, row_upper, lower, upper, target, weight, budget, work, what):
+def stage(A, row_lower, row_upper, lower, upper, target, weight, budgets, what):
     """One distance stage: the method within its budget, by LDL' and, where it does not converge so,
     again by SuperLU alone; else the QP of HiGHS within its own budget."""
     step = f'distance of {what}'
     for superlu in (False, True):
         try:
-            x = nearest(
-                A, row_lower, row_upper, lower, upper, target, weight, budget.newton_steps, work, superlu
+            return nearest(
+                A, row_lower, row_upper, lower, upper, target, weight, budgets.newton_steps, superlu
             )
-            work.methods.append('newton')
-            return x
         except Unconverged as stopped:
             newton, residual = stopped.steps, stopped.residual
-    status, x, taken = quadratic(A, row_lower, row_upper, lower, upper, target, weight, budget.qp_iterations)
-    work.methods.append('qp')
+    status, x, taken = quadratic(A, row_lower, row_upper, lower, upper, target, weight, budgets.qp_iterations)
     reached = {'newton steps': newton, 'residual': residual, 'qp iterations': taken}
     if status == OPTIMAL:
         # the QP holds a bound to its tolerance; the answer of the method is always within it
@@ -161,14 +159,14 @@ def stage(A, row_lower, row_upper, lower, upper, target, weight, budget, work, w
             DISTANCE_BUDGET,
             step,
             f'the method did not converge in {newton} Newton steps (residual {residual:.1e}) '
-            f'and the QP did not finish in {budget.qp_iterations} iterations',
+            f'and the QP did not finish in {budgets.qp_iterations} iterations',
             reached,
         )
     reached['status'] = str(status).split('.')[-1]
     raise SolveFailure(NUMERICAL, step, f'the QP of HiGHS ended with the status {reached["status"]}', reached)
 
 
-def nearest(A, row_lower, row_upper, lower, upper, target, weight, steps, work, superlu=False):
+def nearest(A, row_lower, row_upper, lower, upper, target, weight, steps, superlu=False):
     """The method of the module text within `steps` Newton steps, its systems factorized by LDL' (and
     SuperLU where LDL' falls short) or, with `superlu`, by SuperLU alone; gives x, or raises
     `Unconverged`."""
@@ -211,35 +209,32 @@ def nearest(A, row_lower, row_upper, lower, upper, target, weight, steps, work, 
     dual = _Dual(E, e, zl, zu, w, superlu)
     y = np.zeros(mk)
     taken = outer = 0
-    try:
-        while True:
-            outer += 1
+    while True:
+        outer += 1
+        z, y1, residual, used, met = _attempt(dual, c, y, tolerance, steps - taken)
+        taken += used
+        if met is None and taken < steps:
+            # the retry of A3: a Levenberg-Marquardt term, as in a face of no width
+            dual.lm = True
             z, y1, residual, used, met = _attempt(dual, c, y, tolerance, steps - taken)
             taken += used
-            if met is None and taken < steps:
-                # the retry of A3: a Levenberg-Marquardt term, as in a face of no width
-                dual.lm = True
-                z, y1, residual, used, met = _attempt(dual, c, y, tolerance, steps - taken)
-                taken += used
-                dual.lm = False
-            if met is None:
-                raise Unconverged(taken, residual)
-            y = y1
-            if not prox.any():
-                break
-            move = float(np.abs(z[prox] - c[prox]).max())
-            c[prox] = z[prox]
-            # the proximal term leaves eps * move in the conditions of the true problem: stop when
-            # that is within the precision to which the rows were met (a tighter rule cycles there)
-            if eps * move <= met * (1.0 + float(np.abs(z[prox]).max())):
-                break
-            if taken >= steps or outer >= steps:
-                raise Unconverged(taken, residual)
-            if used <= DISTANCE_SETTLED_STEPS and eps > DISTANCE_LAST_WEIGHT:
-                eps = max(DISTANCE_LAST_WEIGHT, eps / 10.0)
-                dual.weigh(np.where(prox, eps, dual.w))
-    finally:
-        work.superlu += dual.superlu
+            dual.lm = False
+        if met is None:
+            raise Unconverged(taken, residual)
+        y = y1
+        if not prox.any():
+            break
+        move = float(np.abs(z[prox] - c[prox]).max())
+        c[prox] = z[prox]
+        # the proximal term leaves eps * move in the conditions of the true problem: stop when
+        # that is within the precision to which the rows were met (a tighter rule cycles there)
+        if eps * move <= met * (1.0 + float(np.abs(z[prox]).max())):
+            break
+        if taken >= steps or outer >= steps:
+            raise Unconverged(taken, residual)
+        if used <= DISTANCE_SETTLED_STEPS and eps > DISTANCE_LAST_WEIGHT:
+            eps = max(DISTANCE_LAST_WEIGHT, eps / 10.0)
+            dual.weigh(np.where(prox, eps, dual.w))
     x[free] = z[:nf]
     return x
 
@@ -286,7 +281,7 @@ class _Dual:
 
     def solve(self, c, y, tolerance, steps):
         """Newton steps on the dual from y until every row is met; gives (z, y, the largest residual,
-        the steps taken, the precision to which the rows are met: DISTANCE_MET, DISTANCE_STALLED_MET
+        the steps taken, the precision to which the rows are met: DISTANCE_MET, HIGHS_FEASIBILITY
         after a stall, or None)."""
         z, r = self.point(c, y)
         if not self.m:
@@ -298,9 +293,9 @@ class _Dual:
             size = float(np.abs(r).max())
             best, since = (size, 0) if size <= 0.5 * best else (best, since + 1)
             if since >= DISTANCE_STALL_STEPS and np.all(
-                np.abs(r) <= tolerance * (DISTANCE_STALLED_MET / DISTANCE_MET)
+                np.abs(r) <= tolerance * (HIGHS_FEASIBILITY / DISTANCE_MET)
             ):
-                return z, y, size, used, DISTANCE_STALLED_MET
+                return z, y, size, used, HIGHS_FEASIBILITY
             u = c - (self.ET @ y) / self.w
             free = (u > self.zl) & (u < self.zu)
             # Levenberg-Marquardt: delta follows the residual, a power of ten, so that one

@@ -231,13 +231,10 @@ PLACES = {
     'field': [
         '/x/napkin/engine/allocation.py',
         '/x/napkin/engine/solve/fair.py',
+        '/x/napkin/engine/solve/highs.py',
         '/x/napkin/engine/timeline/network.py',
-        '/x/napkin/engine/timeline/selection.py',
         '/x/napkin/engine/timeline/declared.py',
-        *(
-            f'/x/napkin/engine/continuous/{name}.py'
-            for name in ('fields', 'kernels', 'bounds', 'system', 'highs')
-        ),
+        *(f'/x/napkin/engine/continuous/{name}.py' for name in ('fields', 'kernels', 'bounds', 'system')),
     ],
     'solver': [
         '/x/napkin/engine/continuous/integrate.py',

@@ -116,8 +116,9 @@ def same(found, expected, solved=False):
     """A yes/no or a text is the same; a number is within 1e-8 of it, relatively: a set whose rates
     move is integrated to the run's tolerance of 1e-9 at each step (the falling ramp's kink at 2.5 h
     costs it 2e-9). A model with a declared solver is within 1e-6: fair sharing holds each claim
-    that it cannot raise to its level less 1e-7 of its request (`napkin/engine/numerics.py`, FAIR_LEVEL_KEPT),
-    which the distance step may take (the two bottlenecks give b = 2 W - 6e-7 W)."""
+    that it cannot raise at its level, or where the later ranks have no answer so, at its level less
+    HIGHS_FEASIBILITY (1e-7) of its request (`napkin/engine/solve/fair.py`), which the distance step
+    may take."""
     if isinstance(expected, bool | str):
         return found == expected and type(found) is type(expected)
     if solved:

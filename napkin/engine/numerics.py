@@ -90,22 +90,10 @@ PREDICTION_HALVINGS = 4096
 JUST_AFTER = 1e-6
 """The hours after now at which a condition is read "just after"."""
 
-# Local sharing (`timeline.selection`, `timeline.network`).
+# Local sharing (`timeline.network`).
 
-SHARING_LEVEL_KEPT = 1e-9
-"""A claim rises above its fair level only by more than this part of it; a level at or below it is zero."""
 SHARING_ROW = 1e-9
-"""A row of local sharing holds to this part of the size of its terms."""
-SHARING_BREAK = 1e-12
-"""Rank 4 of local sharing takes a row that the point breaks by more than this part of its terms."""
-SHARING_NOISE = 1e-2
-"""The roundoff of a term, as a part of SHARING_BREAK times the largest unknown of the part."""
-SHARING_STEPS = 50
-"""The most steps of rank 4 of local sharing, for each unknown and row of the part."""
-SHARING_ROOM = 1024
-"""A fair level moves out by at most this many times HiGHS's tolerance on it (`selection._least_room`)."""
-SHARING_HALVINGS = 40
-"""The halvings of the room that a fair level takes, down to the least (`selection._least_room`)."""
+"""A row of local sharing holds to this part of the size of its terms (`network.Instant._general`)."""
 # No float holds the served fraction of a smaller request (one over it overflows), and only underflow
 # makes one, such as the request of a rate that decays toward zero over a long run (9 e^-t L/h at
 # 708 h). Nor does it size a part.
@@ -114,10 +102,8 @@ CLAIM_FLOOR = float(np.finfo(float).tiny)
 
 # A declared solver (`timeline.declared`).
 
-SOLVE_PRECISION = 1e-7
-"""The precision of an answer of the solve library, relative to its size."""
-# The library keeps each optimum and each fair level to about 1e-7 (RANKED_KEPT, FAIR_LEVEL_KEPT),
-# which the distance step may take, and checks its answer to this (ANSWER_CHECK).
+# The library keeps each optimum to about 1e-7 (HIGHS_FEASIBILITY), which the distance step may take,
+# and each fair level to that at most (`solve.fair`), and checks its answer to this (ANSWER_CHECK).
 POLISH_ON_BOUND = 1e-6
 """An answer this near a bound or a row's side, relative to their size, holds it exactly (`polished`)."""
 
@@ -127,16 +113,19 @@ HIGHS_MISS = 10.0
 """An optimum that misses its program by more than this many primal tolerances is no answer (`Kept.run`)."""
 HIGHS_TIGHT = 1e-10
 """The tightest tolerances that HiGHS takes, for a second run whose duals must be exact (`Kept.tight`)."""
+# The precision of an answer of the solve library: an optimum is kept to it (`solve.ranked`), a held
+# claim that the later ranks cannot hold at its level keeps it to it (`solve.fair`, the repair), a
+# distance step that stalls meets the rows to it (`solve.distance`), a declared solver reads its
+# answers to it (`timeline.declared`), and a net rate within it of its store's traffic may be the
+# roundoff of local sharing (`network.Instant.face_rate`, `sparse.Sparse._net`).
+HIGHS_FEASIBILITY = 1e-7
+"""HiGHS's primal feasibility tolerance (its default), relative to the size of the terms."""
 RANKED_DUAL = 1e-9
 """A reduced cost or a dual above this is not zero (`solve.ranked`)."""
-RANKED_KEPT = 1e-7
-"""An optimum is kept to this, relative to the size of its terms (HiGHS's feasibility, `solve.ranked`)."""
 RANKED_ON_BOUND = 1e-9
 """A value this near its bound, relative to the bound's size, rests on it (`solve.ranked`)."""
 FAIR_DUAL = 1e-9
 """A dual above this holds its claim (`solve.fair`)."""
-FAIR_LEVEL_KEPT = 1e-7
-"""A held claim keeps its level to this, the feasibility tolerance of HiGHS (`solve.fair`)."""
 FAIR_FULL = 1e-9
 """A t* within this of one serves every pending claim in full (`solve.fair`)."""
 FAIR_BASIS_UPDATES = 100
@@ -151,8 +140,6 @@ DISTANCE_SETTLED_STEPS = 3
 """A proximal problem solved in this many Newton steps lowers the weight tenfold (`solve.distance`)."""
 DISTANCE_MET = 1e-9
 """A row is met when its residual is below this times (1 + the size of its terms) (`solve.distance`)."""
-DISTANCE_STALLED_MET = 1e-7
-"""Or below this, HiGHS's tolerance, to which the ranks met the rows, once the distance step stalls."""
 DISTANCE_STALL_STEPS = 10
 """Newton steps that do not halve the largest residual make a stall (`solve.distance`)."""
 DISTANCE_FIXED_MET = 1e-6
@@ -170,7 +157,7 @@ ANSWER_CHECK = 1e-6
 ANSWER_ROUNDOFF = 64 * np.finfo(float).eps
 """A change of an answer this small, of its reference scales, is roundoff (`solve.solver`)."""
 
-# HiGHS through linprog (`continuous.highs`).
+# HiGHS through linprog (`solve.highs`).
 
 LINPROG_CHECK = np.sqrt(1e-9) * 10
 """linprog's check of a solution (`_check_result`), with its default tolerance of 1e-9."""

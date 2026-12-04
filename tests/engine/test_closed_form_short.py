@@ -3,7 +3,7 @@
 Where a store rests at its lower bound and its inflows carry no more than they ask, its outflows
 share what flows in by their allocation, and groups in supply order give that in closed form
 (water-filling, R-A3-09). Everywhere else, and wherever the form does not hold, the selection order
-gives the rates (`selection.select`). The closed form must give what the selection order gives: the
+gives the rates (`network.Instant._general`). The closed form must give what the selection order gives: the
 runs are compared with it and without it, and with what the model says in closed form.
 
 The model is a tank with one inflow and two outflows that share it, on the sparse integrator: the

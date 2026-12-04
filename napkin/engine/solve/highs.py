@@ -1,18 +1,18 @@
-"""The engine's access to HiGHS, and the linear programs of local sharing, solved as
-`scipy.optimize.linprog(..., method='highs')` solves them.
+"""The engine's access to HiGHS, and the linear programs of the allocation at the bounds of a
+component, solved as `scipy.optimize.linprog(..., method='highs')` solves them.
 
 The engine uses HiGHS through its public Python interface, the library `highspy`, at the version
 that `requirements.lock` pins (docs/design/decisions.md, change 41). Only this module imports the
-library. The other modules that use HiGHS read the names below: the kept instance of a declared
-solver (`napkin/engine/solve/kept.py`) and the saved state of a run (`napkin/engine/timeline/saved.py`).
+library. The other modules that use HiGHS read the names below: the kept instance and the working
+form of the solve library (`kept.py`, `scaled.py`) and the saved state of a run
+(`napkin/engine/timeline/saved.py`).
 tests/engine/solve/test_highs_contract.py checks the version, each name, and answers against linprog.
 
-`solve` solves the linear programs of the selection order of local sharing
-(`napkin/engine/timeline/selection.py`) and of the allocation at the bounds of a component
+`solve` solves the linear programs of the allocation at the bounds of a component
 (`Allocation.linear_program`, `napkin/engine/allocation.py`) without the cost of linprog's wrapper.
 linprog converts and checks its inputs, gives HiGHS five option values through a checker of each
-option, solves, and checks the solution against the bounds and the constraints. For a program of
-local sharing, that wrapper takes longer than the solver. `solve` gives the same arrays and the
+option, solves, and checks the solution against the bounds and the constraints. For a small
+program, that wrapper takes longer than the solver. `solve` gives the same arrays and the
 same option values to the same version of HiGHS, a new instance for each program, and decides
 success with the same check, so each solution is linprog's, bit for bit. (linprog uses the copy of
 HiGHS that SciPy bundles. tests/engine/test_highs.py compares `solve` with linprog on many
@@ -57,14 +57,8 @@ OPTIONS.highs_debug_level = 0  # kHighsDebugLevelNone, which highspy does not na
 OPTIONS.log_to_console = False
 OPTIONS.output_flag = False
 OPTIONS.simplex_strategy = highspy.simplex_constants.SimplexStrategy.kSimplexStrategyDual
-# The solver's tolerance for a satisfied bound: a solution may lie this far past it, in the units of
-# the variables (served fractions from 0 to 1 at a boundary allocation).
-FEASIBILITY = OPTIONS.primal_feasibility_tolerance
-# The solver refuses a program with a coefficient of LARGEST (1e15) or more (its "Model error", which
-# linprog reports with the status of a program that has no answer, 2), drops each coefficient of
-# SMALLEST (1e-9) or less without a word, and reads a bound of BOUNDLESS (1e20) or more as none.
-LARGEST, SMALLEST = OPTIONS.large_matrix_value, OPTIONS.small_matrix_value
-BOUNDLESS = OPTIONS.infinite_bound
+# The solver drops each coefficient of SMALLEST (1e-9) or less without a word (`solve.scaled.dropped`).
+SMALLEST = OPTIONS.small_matrix_value
 
 
 def columns(matrix):
