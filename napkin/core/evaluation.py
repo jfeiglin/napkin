@@ -27,7 +27,7 @@ from collections import OrderedDict
 from threading import RLock
 
 from . import expr, ops
-from .comparisons import Comparisons
+from .comparisons import ORDER, Comparisons
 from .errors import ExpressionError
 
 # The value of code that a program computes when it runs.
@@ -360,17 +360,6 @@ def _on_two(template, compute, kind=CARRIES):
     return handler
 
 
-# How each comparison is written, and its value.
-COMPARISONS = {
-    'eq': ('==', operator.eq),
-    'ne': ('!=', operator.ne),
-    'lt': ('<', operator.lt),
-    'le': ('<=', operator.le),
-    'gt': ('>', operator.gt),
-    'ge': ('>=', operator.ge),
-}
-
-
 def _chain(writer, node):
     """Short-circuit the comparison chain; its middle operands are each read once."""
     written = [(writer.sure(source), value) for source, value in map(writer.code, node.operands)]
@@ -546,7 +535,7 @@ TABLE = ops.handlers(
         'not': _on_one('(not {})', operator.not_, HIDES_ONE),
         'and': _lazy(True),
         'or': _lazy(False),
-        **dict.fromkeys(COMPARISONS, _chain),
+        **dict.fromkeys(ORDER, _chain),
         'if': _choice,
         'add': _on_two('({} + {})', operator.add),
         'sub': _on_two('({} - {})', operator.sub),

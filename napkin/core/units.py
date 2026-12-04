@@ -29,6 +29,7 @@ from types import MappingProxyType
 from . import expr, ops
 from .comparisons import Comparisons
 from .errors import ExpressionError
+from .fold import PARTS, fold
 
 
 @dataclass(frozen=True)
@@ -335,36 +336,44 @@ def _numbers(units, message):
             raise ExpressionError(message)
 
 
-def _arguments(infer, node, count):
+def _all(node):
+    """The units of the arguments of a function, from the left."""
+    units = []
+    for arg in node.args:
+        units.append((yield arg))
+    return units
+
+
+def _arguments(node, count):
     """The units of the arguments of a function that takes `count` of them. The arguments are read
     first, so an error inside one of them comes before an error of their number."""
-    units = [infer(arg) for arg in node.args]
+    units = yield from _all(node)
     if len(units) != count:
         raise ExpressionError(f'{node.function} requires exactly one argument')
     return units
 
 
-def _number(infer, node, registry):
+def _number(registry, node):
     if isinstance(node, expr.Unary):
-        unit = infer(node.operand)
+        unit = yield node.operand
         _numbers([unit], 'Numeric unary operator on nonnumeric value')
         return unit
-    (unit,) = _arguments(infer, node, 1)
+    (unit,) = yield from _arguments(node, 1)
     _numbers([unit], f'{node.function} requires numbers')
     return unit
 
 
-def _condition(infer, node, registry):
+def _condition(registry, node):
     for part in node.children:
-        same(infer(part), BOOLEAN)
+        same((yield part), BOOLEAN)
     return BOOLEAN
 
 
-def _chain(infer, first, links):
+def _chain(first, links):
     """The unit of a chain of comparisons: `links` gives each next operation and node."""
-    left = infer(first)
+    left = yield first
     for op, operand in links:
-        right = infer(operand)
+        right = yield operand
         same(left, right)
         if left.kind not in ('number', 'zero') and op not in ('eq', 'ne'):
             raise ExpressionError('Ordered comparisons require numeric values')
@@ -372,21 +381,21 @@ def _chain(infer, first, links):
     return BOOLEAN
 
 
-def _compared(infer, node, registry):
-    return _chain(infer, node.operands[0], zip(node.ops, node.operands[1:]))
+def _compared(registry, node):
+    return (yield from _chain(node.operands[0], zip(node.ops, node.operands[1:])))
 
 
-def _choice(infer, node, registry):
-    same(infer(node.test), BOOLEAN)
-    return same(infer(node.body), infer(node.orelse))
+def _choice(registry, node):
+    same((yield node.test), BOOLEAN)
+    return same((yield node.body), (yield node.orelse))
 
 
-def _same_unit(infer, node, registry):
+def _same_unit(registry, node):
     if isinstance(node, expr.Binary):
-        result = same(infer(node.left), infer(node.right))
+        result = same((yield node.left), (yield node.right))
         _numbers([result], 'Arithmetic requires numbers')
         return result
-    units = [infer(arg) for arg in node.args]
+    units = yield from _all(node)
     name = node.function
     if name == 'clip':
         if len(units) != 3:
@@ -403,25 +412,26 @@ def _same_unit(infer, node, registry):
     return result
 
 
-def _factors(infer, node):
+def _factors(node):
     """The units of the two sides of a product, a quotient or a power; a plain zero is a plain number."""
-    left, right = infer(node.left), infer(node.right)
+    left = yield node.left
+    right = yield node.right
     _numbers([left, right], 'Arithmetic requires numbers')
     return (NUMBER if left == ZERO else left), (NUMBER if right == ZERO else right)
 
 
-def _product(infer, node, registry):
-    left, right = _factors(infer, node)
+def _product(registry, node):
+    left, right = yield from _factors(node)
     return left.multiply(right).canonical()
 
 
-def _quotient(infer, node, registry):
-    left, right = _factors(infer, node)
+def _quotient(registry, node):
+    left, right = yield from _factors(node)
     return left.multiply(right, divide=True).canonical()
 
 
-def _power(infer, node, registry):
-    left, right = _factors(infer, node)
+def _power(registry, node):
+    left, right = yield from _factors(node)
     same(right, NUMBER)
     exponent = literal(node.right)
     if exponent is not None:
@@ -433,27 +443,27 @@ def _power(infer, node, registry):
     return NUMBER
 
 
-def _root(infer, node, registry):
-    (unit,) = _arguments(infer, node, 1)
+def _root(registry, node):
+    (unit,) = yield from _arguments(node, 1)
     return (NUMBER if unit == ZERO else unit).power(0.5).canonical()
 
 
-def _plain(infer, node, registry):
-    (unit,) = _arguments(infer, node, 1)
+def _plain(registry, node):
+    (unit,) = yield from _arguments(node, 1)
     same(unit, NUMBER)
     return NUMBER
 
 
-def _literal_unit(infer, node, registry):
+def _literal_unit(registry, node):
     args = node.args
     if len(args) != 2 or not isinstance(args[1], expr.Const) or not isinstance(args[1].value, str):
         raise ExpressionError('q requires a number and literal registered unit')
-    same(infer(args[0]), NUMBER)
+    same((yield args[0]), NUMBER)
     return registry.parse_unit(args[1].value).canonical()
 
 
-def _membership(infer, node, registry):
-    units = [infer(arg) for arg in node.args]
+def _membership(registry, node):
+    units = yield from _all(node)
     if len(units) != 3:
         raise ExpressionError('within requires exactly three arguments')
     _numbers([same(same(units[0], units[1]), units[2])], 'A membership tests numbers')
@@ -486,10 +496,11 @@ TABLE = ops.handlers(
 def unit_of(node, symbol_units, registry):
     """(the unit of an expression, the names that it reads). `symbol_units` gives the unit of each
     name. An expression that breaks a rule for units is an ExpressionError: the first one that a
-    reading of the expression from left to right meets."""
+    reading of the expression from left to right meets. The unit is a fold of the expression
+    (`fold`), with the handlers of `TABLE`."""
     dependencies = set()
 
-    def infer(part):
+    def known(part):
         if isinstance(part, expr.Ref):
             if part.name not in symbol_units:
                 raise ExpressionError(f'Unknown symbol {part.name!r}')
@@ -504,9 +515,8 @@ def unit_of(node, symbol_units, registry):
             if isinstance(value, (int, float)) and math.isfinite(value):
                 return ZERO if value == 0 else NUMBER
             raise ExpressionError('Only finite numbers, booleans, and strings are allowed')
-        handler = TABLE.get(ops.operation_of(part))
-        if handler is None:
+        if ops.operation_of(part) not in TABLE:
             raise ExpressionError('Unsupported function or keyword arguments')
-        return handler(infer, part, registry)
+        return PARTS
 
-    return infer(node), frozenset(dependencies)
+    return fold(node, TABLE, known, registry), frozenset(dependencies)

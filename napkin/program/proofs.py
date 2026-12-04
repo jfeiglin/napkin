@@ -81,9 +81,11 @@ from fractions import Fraction
 from functools import cached_property
 
 from ..core import expr as nodes
+from ..core import linear, signs
 from ..core.comparisons import Comparisons
 from ..core.errors import ExpressionError
 from ..core.evaluation import checked_value
+from ..core.fold import PARTS, walked
 from ..core.units import UnitSystem, rational
 from . import parts as p
 from .check import FIXED_PROPERTIES, Found, Scope, resolved
@@ -191,10 +193,6 @@ class _Fall(Exception):
     """What can make a value fall, or what the proof cannot settle: the reason."""
 
 
-class _Nonlinear(Exception):
-    """A part of an expression that a linear form does not write."""
-
-
 class _Pending(Exception):
     """Jobs that a proof needs before it has them: each (`form` or `rise`, a formula point), the
     linear form or the proof by parts of a formula. The search (`Proofs._find`) does them first and
@@ -203,33 +201,6 @@ class _Pending(Exception):
     def __init__(self, jobs):
         super().__init__(len(jobs))
         self.jobs = jobs
-
-
-def _walked(computation):
-    """The result of a computation on a stack of its own, with no recursion of Python (re-audit 15):
-    a computation is a generator that yields each computation that it needs and is sent its result,
-    and returns its own; an exception that a needed one raises is thrown into the one that waits for
-    it, where a call would have raised it. It is the driver of the engine's walks
-    (`napkin/engine/continuous/walk.py`) for the program, which the engine imports."""
-    stack, sent, thrown = [computation], None, None
-    while True:
-        top = stack[-1]
-        try:
-            asked = top.send(sent) if thrown is None else top.throw(thrown)
-        except StopIteration as done:
-            stack.pop()
-            if not stack:
-                return done.value
-            sent, thrown = done.value, None
-            continue
-        except Exception as problem:
-            stack.pop()
-            if not stack:
-                raise
-            sent, thrown = None, problem
-            continue
-        stack.append(asked)
-        sent, thrown = None, None
 
 
 def _formula(point):
@@ -296,32 +267,6 @@ class _Writer:
     value: object = None
     at: _At | None = None
     event: str | None = None
-
-
-def _added(left, right):
-    found = dict(left)
-    for term, (lo, hi) in right.items():
-        low, high = found.get(term, (0.0, 0.0))
-        found[term] = (low + lo, high + hi)
-    return {term: bounds for term, bounds in found.items() if bounds != (0.0, 0.0)}
-
-
-def _scaled(form, factor):
-    factor = float(factor)
-    return {
-        term: (min(lo * factor, hi * factor), max(lo * factor, hi * factor))
-        for term, (lo, hi) in form.items()
-        if factor != 0
-    }
-
-
-def _widened(form):
-    """A form of a member that may not be counted: each coefficient its own or zero."""
-    return {term: (min(lo, 0.0), max(hi, 0.0)) for term, (lo, hi) in form.items()}
-
-
-def _sign_of(number):
-    return 1 if number > 0 else -1 if number < 0 else 0
 
 
 class Proofs:
@@ -392,12 +337,12 @@ class Proofs:
         its members. A named collection is the collection that it names (spec, "Collections, keys
         and projections"), of a member, of the root or a local of an event: a path that steps into it
         reads its init, so a read over it is the read over the collection written in its place. The
-        walk goes on a stack of its own (`_walked`): a chain of named collections, each read through
+        walk goes on a stack of its own (`walked`): a chain of named collections, each read through
         the one before, of any length needs no recursion of Python."""
-        return _walked(self._points(path, at, moving))
+        return walked(self._points(path, at, moving))
 
     def _points(self, path, at, moving, selection=None):
-        """The computation of `points` (`_walked`). When building an evidence trail, keep the
+        """The computation of `points` (`walked`). When building an evidence trail, keep the
         reads that select these points as well as the projected fields."""
         chain = self.paths.of(path, at.scope).chain
         found = yield self._start(path.start, chain[0], at, moving, selection)
@@ -601,10 +546,10 @@ class Proofs:
 
     def fixed(self, node, reads, at):
         """Whether an expression reads only what is fixed for the run: constants, inputs and links."""
-        return _walked(self._fixed(node, reads, at))
+        return walked(self._fixed(node, reads, at))
 
     def _fixed(self, node, reads, at):
-        """The computation of `fixed` (`_walked`): each read is fixed for the run by the checker's
+        """The computation of `fixed` (`walked`): each read is fixed for the run by the checker's
         rule (`check.Resolved.fixed`), and names one point on this member that the proof follows (a
         lookup whose key moves here names none); the points are found on the stack."""
         for name in nodes.names(node):
@@ -734,47 +679,27 @@ class Proofs:
 
     def sign(self, node, reads, at):
         """1 for a value that is never negative, -1 for one never positive, 0 for zero, None when the
-        proof does not know: from a fixed value, a bound of a stored number (the run keeps a store in
-        its bounds; it checks an input's range only when the configuration sets it, and then its value
-        is fixed), and the signs of the parts of the arithmetic."""
-        found = self.constant(node, reads, at)
-        if isinstance(found, (int, float)) and not isinstance(found, bool):
-            return _sign_of(found)
-        if isinstance(node, nodes.Ref):
-            read = reads.get(node.name)
-            points = self.points(read, at) if isinstance(read, Path) else ()
-            if len(points) == 1 and points[0][0][0] == 'value' and points[0][0][2].kind == p.STATE:
-                _, _, part, place = points[0][0]
-                for bound, sign in ((part.lower, 1), (part.upper, -1)):
-                    limit = None if bound is None else self.constant(bound.node, dict(bound.reads), place)
-                    if isinstance(limit, (int, float)) and sign * limit >= 0:
-                        return sign
-            return None
-        if isinstance(node, nodes.Unary) and node.op in ('neg', 'pos'):
-            inner = self.sign(node.operand, reads, at)
-            return None if inner is None else -inner if node.op == 'neg' else inner
-        if isinstance(node, nodes.Binary) and node.op in ('add', 'sub', 'mul', 'div'):
-            left, right = self.sign(node.left, reads, at), self.sign(node.right, reads, at)
-            if node.op == 'sub':
-                right = None if right is None else -right
-            if node.op in ('mul', 'div'):
-                if left == 0 or (right == 0 and node.op == 'mul'):
-                    return 0
-                return None if left is None or right is None else left * right
-            if left == 0 or right == 0:
-                return right if left == 0 else left
-            return left if left == right else None
-        if isinstance(node, nodes.Call) and node.function in ('max', 'min', 'abs', 'sum'):
-            signs = [self.sign(arg, reads, at) for arg in node.args]
-            if node.function == 'abs':
-                return 1
-            if node.function == 'max' and any(sign in (0, 1) for sign in signs):
-                return 1
-            if node.function == 'min' and any(sign in (0, -1) for sign in signs):
-                return -1
-            known = set(signs)
-            return known.pop() if len(known) == 1 and None not in known else None
-        return None
+        proof does not know (`core/signs.py`): from a fixed value, a bound of a stored number (the run
+        keeps a store in its bounds; it checks an input's range only when the configuration sets it,
+        and then its value is fixed), and the signs of the parts of the arithmetic."""
+
+        def known(part):
+            found = self.constant(part, reads, at)
+            if _number(found):
+                return signs.of_number(found)
+            if isinstance(part, nodes.Ref):
+                read = reads.get(part.name)
+                points = self.points(read, at) if isinstance(read, Path) else ()
+                if len(points) == 1 and points[0][0][0] == 'value' and points[0][0][2].kind == p.STATE:
+                    _, _, state, place = points[0][0]
+                    for bound, sign in ((state.lower, 1), (state.upper, -1)):
+                        limit = None if bound is None else self.constant(bound.node, dict(bound.reads), place)
+                        if isinstance(limit, (int, float)) and sign * limit >= 0:
+                            return sign
+                return None
+            return None if isinstance(part, nodes.Const) else PARTS
+
+        return signs.of(node, known)
 
     # ---- the writers of the program ----------------------------------------------------------------------
 
@@ -863,7 +788,7 @@ class Proofs:
                 ('capacity',),
             ):
                 # Keep the assigned setting distinct from the other setting of the same connection.
-                for point, _ in _walked(self._points(statement.target, at, True, _Selection([]))):
+                for point, _ in walked(self._points(statement.target, at, True, _Selection([]))):
                     if point[0] in ('rate', 'network field'):
                         for setting in self._point_parts(point, {}):
                             found.settings.setdefault(setting, []).append(stage)
@@ -973,7 +898,7 @@ class Proofs:
         """Why what some points name never falls (their linear form, else their parts), or _Fall."""
         try:
             form = self.points_form(points)
-        except _Nonlinear:
+        except linear.Nonlinear:
             pass
         else:
             return self.check(form)
@@ -990,7 +915,7 @@ class Proofs:
         """Why an expression that no linear form writes never falls, by its parts, or _Fall."""
         try:
             return self.check(self.linear(node, reads, at))
-        except _Nonlinear:
+        except linear.Nonlinear:
             pass
         parts = None
         if isinstance(node, nodes.Call) and node.function in ('min', 'max', 'sum'):
@@ -1092,7 +1017,7 @@ class Proofs:
                 except _Pending as pending:
                     stack.append(((which, point), True))  # again, once what it needs is done
                     stack += [(job, False) for job in pending.jobs]
-                except (_Fall, _Nonlinear) as problem:
+                except (_Fall, linear.Nonlinear) as problem:
                     table[key] = problem
         finally:
             self._searching -= 1
@@ -1130,7 +1055,7 @@ class Proofs:
         form = {}
         for point, one in points:
             found = self.point_form(point)
-            form = _added(form, found if one else _widened(found))
+            form = linear.added(form, found if one else linear.widened(found))
         return form
 
     def point_form(self, point):
@@ -1160,38 +1085,22 @@ class Proofs:
         raise _Fall(f'it reads a {kind}, which is no number')
 
     def linear(self, node, reads, at):
-        """The linear form of an expression: {term: (least, greatest coefficient)}, or _Nonlinear."""
-        if self.fixed(node, reads, at):
-            return {}
-        if isinstance(node, nodes.Ref):
-            return self.read_form(reads[node.name], at)
-        if isinstance(node, nodes.Unary) and node.op in ('neg', 'pos'):
-            inner = self.linear(node.operand, reads, at)
-            return _scaled(inner, -1) if node.op == 'neg' else inner
-        if isinstance(node, nodes.Binary) and node.op in ('add', 'sub'):
-            right = self.linear(node.right, reads, at)
-            return _added(
-                self.linear(node.left, reads, at), right if node.op == 'add' else _scaled(right, -1)
-            )
-        if isinstance(node, nodes.Binary) and node.op == 'mul':
-            for factor, operand in ((node.left, node.right), (node.right, node.left)):
-                value = self.constant(factor, reads, at)
-                if _number(value):
-                    return _scaled(self.linear(operand, reads, at), value)
-        if isinstance(node, nodes.Binary) and node.op == 'div':
-            value = self.constant(node.right, reads, at)
-            if _number(value) and value != 0:
-                return _scaled(self.linear(node.left, reads, at), 1 / value)
-        if isinstance(node, nodes.IfElse) and self.fixed(node.test, reads, at):
-            test = self.constant(node.test, reads, at)
-            if isinstance(test, bool):
-                return self.linear(node.body if test else node.orelse, reads, at)
-        if isinstance(node, nodes.Call) and node.function == 'sum':
-            form = {}
-            for arg in node.args:
-                form = _added(form, self.linear(arg, reads, at))
-            return form
-        raise _Nonlinear(nodes.notation(node))
+        """The linear form of an expression (`core/linear.py`): {term: (least, greatest coefficient)},
+        or `linear.Nonlinear`. What is fixed for the run counts nothing, and a reference counts what
+        it reads (`read_form`); a number that is fixed scales a product or a quotient, and a test that
+        is fixed takes its branch."""
+
+        def known(part):
+            if self.fixed(part, reads, at):
+                return {}
+            if isinstance(part, nodes.Ref):
+                return self.read_form(reads[part.name], at)
+            return PARTS
+
+        def test(part):
+            return self.constant(part, reads, at) if self.fixed(part, reads, at) else None
+
+        return linear.form(node, known, lambda part: self.constant(part, reads, at), test)
 
     def read_form(self, read, at):
         """The linear form of one read of an expression."""
@@ -1208,7 +1117,7 @@ class Proofs:
             return self.points_form(points)
         if isinstance(read, (Since, Elapsed)):
             raise _Fall(f'{spelled(read)} falls to zero when what it follows starts or changes again')
-        raise _Nonlinear(type(read).__name__)
+        raise linear.Nonlinear(type(read).__name__)
 
     def check(self, form):
         """Why a linear form never falls, from each writer of each stored number that it counts, or
@@ -1257,16 +1166,12 @@ class Proofs:
 
     @staticmethod
     def _coefficients(ends, form):
-        """The least and the greatest coefficient of an end, which is one of its candidates (an
-        entity parameter or a lookup can name any of them): zero for SOURCE and SINK."""
-        if not ends:
-            return 0.0, 0.0
-        found = [form.get(key, (0.0, 0.0)) for key, _ in ends]
-        if any(not one and key[0].endswith('#') for key, one in ends):
-            # One declaration describes every live occurrence. An endpoint reached through
-            # a saved reference or lookup can designate a sibling of the one being reported.
-            found.append((0.0, 0.0))
-        return min(lo for lo, _ in found), max(hi for _, hi in found)
+        """The least and the greatest coefficient of an end (`linear.hull`), which is one of its
+        candidates (an entity parameter or a lookup can name any of them): zero for SOURCE and SINK.
+        One declaration describes every live occurrence, so an end reached through a saved reference
+        or a lookup can be a sibling of the one being reported: zero too."""
+        sibling = any(not one and key[0].endswith('#') for key, one in ends)
+        return linear.hull(form, [key for key, _ in ends], zero=sibling)
 
     def writer(self, writer, form):
         """_Fall when a writer can make a linear form fall."""
@@ -1372,7 +1277,7 @@ class Proofs:
             chain = self.paths.of(Path(start, steps), Scope()).chain
         if points and points[0][0][0] == 'flow':
             for step, found in zip(steps[1:], chain[2:], strict=True):
-                points = [entry for point, _ in points for entry in _walked(self._step(point, step, found))]
+                points = [entry for point, _ in points for entry in walked(self._step(point, step, found))]
         parts = [part for point, _ in points for part in self._point_parts(point, places)]
         if not parts:
             raise KeyError(f'{key}: no value of the program')
@@ -1437,7 +1342,7 @@ class Proofs:
                         # A field of a flow, or of the leg of a route in its direction.
                         direction = incident[4] if incident[0] == 'leg' else ''
                         named = self.paths.step(Found(incident[0], incident[2], name=direction), name)
-                        for rate, _ in _walked(self._step(incident, name, named)):
+                        for rate, _ in walked(self._step(incident, name, named)):
                             parts = self._point_parts(rate, places)
                             edges.extend(parts)
                             if definite:
@@ -1533,7 +1438,7 @@ class Proofs:
                 read = read.value
             if isinstance(read, Path):
                 selection = _Selection([])
-                for point, one in _walked(self._points(read, scope, True, selection)):
+                for point, one in walked(self._points(read, scope, True, selection)):
                     for part in self._point_parts(point, places):
                         yield part, certain and one
                 pending.extend(

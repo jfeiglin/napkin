@@ -36,7 +36,7 @@ import numpy as np
 from scipy import special
 
 from . import expr, ops
-from .comparisons import Comparisons, UnresolvedScale, against, band_from_floor_width
+from .comparisons import ORDER, Comparisons, UnresolvedScale, against, band_from_floor_width
 from .errors import ExpressionError
 from .evaluation import value as scalar_value
 
@@ -400,16 +400,6 @@ def _reads_array(run, terms):
     )
 
 
-COMPARISONS = {
-    'eq': lambda a, b: a == b,
-    'ne': lambda a, b: a != b,
-    'lt': lambda a, b: a < b,
-    'le': lambda a, b: a <= b,
-    'gt': lambda a, b: a > b,
-    'ge': lambda a, b: a >= b,
-}
-
-
 def _ordered(op, left, right):
     """The comparison of two values for each instance, as Python compares them: two numbers, or two
     texts. A text and a number are never equal, and have no order."""
@@ -422,7 +412,7 @@ def _ordered(op, left, right):
             raise ExpressionError('A text and a number have no order')
         return np.asarray(op == 'ne')
     try:
-        return np.asarray(COMPARISONS[op](left, right)).astype(bool)
+        return np.asarray(ORDER[op](left, right)).astype(bool)
     except TypeError as exc:
         raise ExpressionError(str(exc)) from exc
 
@@ -576,7 +566,7 @@ TABLE = ops.handlers(
         'not': _not,
         'and': _lazy(True),
         'or': _lazy(False),
-        **dict.fromkeys(COMPARISONS, _chain),
+        **dict.fromkeys(ORDER, _chain),
         'if': _choice,
         'add': _arithmetic(lambda a, b: a + b),
         'sub': _arithmetic(lambda a, b: a - b),

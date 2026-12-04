@@ -94,19 +94,27 @@ A function of the language is a call such as `erf(x)`. `tests/engine/test_erf.py
 the tests that a new function needs. Do these steps in order:
 
 1. Add an `Operation` to `OPERATIONS` in `core/ops.py`. It states the arity, the rule for units
-   (one of `UNIT_RULES`), the domain and the kinks. It also states the partial derivatives and how
-   the value moves with each argument. `core/derivatives.py` takes the derivative from it.
+   (one of `UNIT_RULES`) and the domain. It states the kind of its kinks (one of `KINKS`), and for
+   a function with corners, the pairs of arguments whose order selects its piece (`switches`) and
+   its piece on a part (`active`). It also states the partial derivatives, how the value moves with
+   each argument, and its rule of a linear form (one of `LINEAR_RULES`, or None). The folds of the
+   core take their handlers from it: the derivative (`core/derivatives.py`), the unit
+   (`core/units.py`), the linear form (`core/linear.py`) and the sign (`core/signs.py`). A new rule
+   for units needs a function in `RULES` of `core/units.py`, and a new linear rule a function in
+   `RULES` of `core/linear.py` and of `core/signs.py`.
 2. Add the name to `FUNCTIONS` in `core/expr.py`.
-3. Give the function a handler in each table that `ops.handlers` checks: `TABLE` of
-   `core/evaluation.py` (with its runtime function and its entry of `OF_ONE`), of `core/arrays.py`
-   and of `core/intervals.py`. A table that lacks the operation fails when Python imports its
-   module, so no consumer can miss it in silence. `core/units.py` takes the handler from the rule
-   for units of the operation. A new rule for units needs a function in `RULES` of that module.
+3. Give the function a handler in each table that `ops.handlers` checks, or name it there as
+   unsupported: `TABLE` of `core/evaluation.py` (with its runtime function and its entry of
+   `OF_ONE`), of `core/arrays.py` and of `core/intervals.py`, and `EXACT` of `core/literals.py` (the
+   exact value of an expression of literals). A table that lacks the operation fails when Python
+   imports its module, so no consumer can miss it in silence.
 4. Add the function to the tables that name each function:
-   - `core/literals.py`: the exact value of an expression of literals;
    - `core/comparisons.py`: the floor of the comparison band;
    - `FUNCTIONS` in `model/language/parse.py`;
-   - the types of calls in `model/semantic.py` (`PURE`, for a function of one plain number).
+   - the types of calls in `model/semantic.py` (`PURE`, for a function of one plain number);
+   - for a function with corners, the two lists of the engine that do not read `switches` yet:
+     `switch_pairs` in `engine/continuous/integrate.py` and `_layers` in
+     `engine/timeline/record.py`. `tests/core/test_corners.py` fails until they have it.
 5. Write it in the picture: `_FUNCTIONS` in `draw/notation.py` gives its LaTeX. `draw/triggers.py`
    writes any other function by its name.
 6. Check what a solver can say with it: `call` in `model/solvers.py` refuses a function of an
