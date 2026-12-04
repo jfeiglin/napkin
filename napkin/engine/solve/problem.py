@@ -18,10 +18,10 @@ unknown, its served fraction in [0, 1] with scale one and target one (zero when 
 leg's rate is that fraction times the leg's request wherever the rows read the leg, and the activity
 makes one claim of request one on the fraction.
 
-Unknowns and rows have keys (any hashable values). A `Solver` keeps one HiGHS instance for a run and
-matches each new problem to it by these keys, so the engine forms the problem of each moment fresh,
-and unknowns that join or leave become columns that the instance adds or deletes. A key names the
-same thing in every problem of a run; it is never reused for another thing.
+Unknowns and rows have keys (any hashable values). A `Solver` starts each solve from the basis of its
+last answer, which it holds by these keys (`solver.Basis`), so the engine forms the problem of each
+moment fresh, and an unknown or a row that stays keeps its status in the basis. A key names the same
+thing in every problem of a run; it is never reused for another thing.
 
 `unknowns`, `rows` and `positive_parts` take whole arrays, for problems of many thousand places.
 """

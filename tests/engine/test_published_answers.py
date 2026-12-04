@@ -1,33 +1,21 @@
-"""The answer that a declared solver publishes (`declared.published`; re-audit row 06): each change
-of the answer after the solve, the polish onto the bounds and rows that it holds and the clip to its
-bounds, is a candidate that takes the place of the solver's checked answer only if it passes the
-solve's end checks and is no worse on any rank (`solve.Answer.admits`).
+"""The answer that a declared solver publishes (re-audit row 06): the library's answer as it is
+(`solve.exact`), with no change after the solve.
 
-Two rules, on the random solver programs of `test_random_solvers` (one to three tanks, flows of
-which a provider's solver names some, limits, orders and objectives of shortfalls and rates):
-
-1. at every solve, the published answer is no worse than the solver's on any rank: no written
-   objective higher, no claim served a smaller fraction, and every row and bound held, each to the
-   library's tolerance of the size of its terms, measured here from the problem's arrays alone. At a
-   size of one litre, and of 1e-7 litres, where every rate is below the polish's tolerance of one
-   canonical unit (`numerics.POLISH_ON_BOUND`);
-2. the same model written in L, mL and kL gives the same physical values.
-
-Then the audit's two cases and their variants at smaller requests, worked by hand, and the same rule
-in local sharing (the readiness audit of `8b3a01a`, row 06's rule), whose general solver publishes
-as a declared solver does (`network.Instant._general`): rule 1 on the random networks of
-`test_local_sharing`.
+On the random solver programs of `test_random_solvers` (one to three tanks, flows of which a
+provider's solver names some, limits, orders and objectives of shortfalls and rates), the same model
+written in L, mL and kL gives the same physical values. Then the audit's two cases and their variants
+at smaller requests, worked by hand: a small request split between two pipes, and a delivery below
+the precision of HiGHS.
 """
 
 from __future__ import annotations
 
 from fractions import Fraction
 
-import numpy as np
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, declared
+from napkin.engine.timeline import Plan, Run
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -49,70 +37,7 @@ from napkin.program.build import (
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
 from tests.comparison_bands import band_samples
-from tests.engine.test_local_sharing import network
 from tests.engine.test_random_solvers import HORIZON, SCALES, TIMES, UNITS, program
-
-KEPT = 1e-6  # an objective, a served fraction, a row or a bound is held to this of the size of its terms
-
-
-def solves(monkeypatch, source):
-    """The run of `source` to the horizon, and each of its solves as (arrays, the solver's answer,
-    its levels, the published answer)."""
-    found = []
-    publish = declared.published
-
-    def spy(arrays, answer, *within):
-        made = publish(arrays, answer, *within)
-        found.append((arrays, np.array(answer.x), np.asarray(answer.levels, dtype=float), np.array(made)))
-        return made
-
-    monkeypatch.setattr(declared, 'published', spy)
-    return run(source, Configuration(Request(HORIZON))), found
-
-
-def no_worse(arrays, raw, levels, made):
-    """The ranks on which `made` is worse than `raw`, the solver's answer, beyond the tolerance: each
-    as a short text."""
-    worse = []
-    scale = arrays.scale
-    for k, (columns, values) in enumerate(arrays.objectives):
-        size = np.abs(values) @ (np.abs(raw[columns]) + np.abs(made[columns]))
-        if values @ made[columns] > values @ raw[columns] + KEPT * size + 1e-12 * (
-            np.abs(values) @ scale[columns]
-        ):
-            worse.append(f'objective {k + 1}: {values @ made[columns]!r} after {values @ raw[columns]!r}')
-    if len(levels):
-        served = [np.minimum((arrays.F @ x) / arrays.request, 1.0) for x in (raw, made)]
-        for i in np.flatnonzero(served[1] < np.minimum(served[0], levels) - KEPT * (1 + served[0])).tolist():
-            worse.append(f'claim {i}: served {served[1][i]!r} after {served[0][i]!r}')
-    if arrays.A.shape[0]:
-        value = arrays.A @ made
-        size = abs(arrays.A) @ (scale + np.abs(made))
-        missed = np.maximum(arrays.row_lower - value, value - arrays.row_upper) > KEPT * size
-        worse += [f'row {arrays.row_keys[i]!r}' for i in np.flatnonzero(missed).tolist()]
-    outside = np.maximum(arrays.lower - made, made - arrays.upper) > KEPT * (scale + np.abs(made))
-    worse += [f'unknown {arrays.keys[j]!r}' for j in np.flatnonzero(outside).tolist()]
-    return worse
-
-
-def published_never_worse(monkeypatch, seed, size):
-    source, _ = program(seed, size=size)
-    _, found = solves(monkeypatch, source)
-    for arrays, raw, levels, made in found:
-        assert not no_worse(arrays, raw, levels, made), (seed, size, no_worse(arrays, raw, levels, made))
-
-
-@pytest.mark.parametrize('seed', range(40))
-@pytest.mark.parametrize('size', [1, Fraction(1, 10**7)], ids=['litres', 'tiny'])
-def test_the_published_answer_is_never_worse_than_the_solvers_on_any_rank(monkeypatch, seed, size):
-    published_never_worse(monkeypatch, seed, size)
-
-
-@pytest.mark.deep
-@pytest.mark.parametrize('seed', range(40, 600))
-@pytest.mark.parametrize('size', [1, Fraction(1, 10**7)], ids=['litres', 'tiny'])
-def test_more_published_answers_are_never_worse_than_the_solvers(monkeypatch, seed, size):
-    published_never_worse(monkeypatch, seed, size)
 
 
 def physical(seed, unit):
@@ -217,10 +142,10 @@ def split(want, unit, claim, objective):
 )
 def test_a_small_request_split_between_two_pipes_is_met_as_the_solver_meets_it(unit, want, claim, objective):
     """Re-audit row 06: the solver meets a request of 5e-7 L/h through two pipes, 2.5e-7 L/h each
-    (the distance step splits what neither pipe asks for equally), and the polish once put both on
+    (the distance step splits what neither pipe asks for equally), and a polish once put both on
     their lower bound, which they are within 1e-6 L/h of: the tank's request unserved, and a
-    normalized loss of 0 published as 1. Each change is now kept only where it serves the claim and
-    the objective as the solver does, in any unit of volume and at smaller requests too."""
+    normalized loss of 0 published as 1. The answer is published as the solver gives it, in any unit
+    of volume and at smaller requests too."""
     one, two, loss = split(want, unit, claim, objective)
     assert one == pytest.approx(want / 2, rel=1e-9)
     assert two == pytest.approx(want / 2, rel=1e-9)
@@ -250,57 +175,3 @@ def test_a_delivery_below_highs_precision_gets_what_the_others_leave(small):
     assert big == pytest.approx(1 / (1 + small), rel=1e-12)
     assert 0 <= found <= small
     assert found == pytest.approx(small / (1 + small), rel=0, abs=1e-9)
-
-
-# ---- local sharing: every rank, the last included ------------------------------------------------------
-
-
-def local_solves(monkeypatch, seed, routes):
-    """Each program of local sharing that the general solver solves in a run of a random network
-    (`test_local_sharing.network`) to 3 h, published as a declared solver's answer is
-    (`network.Instant._general`, `declared.published`): (arrays, the library's answer, its levels,
-    the published answer)."""
-    found = []
-    publish = declared.published
-
-    def spy(arrays, answer, *within):
-        made = publish(arrays, answer, *within)
-        found.append((arrays, np.array(answer.x), np.asarray(answer.levels, dtype=float), np.array(made)))
-        return made
-
-    with monkeypatch.context() as observe:
-        observe.setattr(declared, 'published', spy)
-        source, _ = network(seed, routes)
-        run(source, Configuration(Request(3)))
-    return found
-
-
-def no_worse_in_local_sharing(monkeypatch, seed, routes):
-    """The published answer of each program of local sharing is no worse than the library's on any
-    rank (`no_worse`); gives the number of programs."""
-    found = local_solves(monkeypatch, seed, routes)
-    for arrays, raw, levels, made in found:
-        assert not no_worse(arrays, raw, levels, made), (seed, routes, no_worse(arrays, raw, levels, made))
-    return len(found)
-
-
-@pytest.mark.parametrize('routes', [False, True], ids=['flows', 'routes and legs'])
-@pytest.mark.parametrize('seed', range(60))
-def test_local_sharing_publishes_no_answer_worse_than_the_librarys(monkeypatch, seed, routes):
-    no_worse_in_local_sharing(monkeypatch, seed, routes)
-
-
-@pytest.mark.deep
-@pytest.mark.parametrize('routes', [False, True], ids=['flows', 'routes and legs'])
-@pytest.mark.parametrize('seed', range(60, 600))
-def test_more_parts_of_local_sharing_publish_no_answer_worse_than_the_librarys(monkeypatch, seed, routes):
-    no_worse_in_local_sharing(monkeypatch, seed, routes)
-
-
-def test_many_random_networks_have_a_part_of_the_general_solver(monkeypatch):
-    """The rule above is not vacuous: many random networks have a part that local sharing solves by
-    the selection order, not by a closed form."""
-    found = 0
-    for seed in range(30):
-        found += no_worse_in_local_sharing(monkeypatch, seed, False) > 0
-    assert found >= 5, found

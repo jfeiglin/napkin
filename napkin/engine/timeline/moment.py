@@ -449,9 +449,6 @@ class Moment:
                 self.again = False
                 # What is due is fixed when the moment begins: its first round opens it (`Clock`).
                 queue = run.occurrences.due(t, self.round == 1)
-                # A run can stop in the stages of a round: each solver takes its next solve on a fresh
-                # instance with its basis, so that its state there is data (`saved.py`).
-                run.ways.renew()
             else:
                 queue, held = held[0][held[1] :], None
             self.phase = 'stages'

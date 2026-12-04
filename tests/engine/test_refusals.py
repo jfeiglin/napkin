@@ -149,7 +149,7 @@ def test_a_forced_method_is_kept_in_the_record_of_a_refusal():
 
 
 def kept(lower=(0.0, 0.0)):
-    """A kept instance of x + y in [0, 1], each of x and y in [lower, 1]."""
+    """The instance of a solve of x + y in [0, 1], each of x and y in [lower, 1]."""
     return Kept(sp.csr_array(np.array([[1.0, 1.0]])), [0.0], [1.0], list(lower), [1.0, 1.0])
 
 
@@ -158,16 +158,16 @@ def kept(lower=(0.0, 0.0)):
     [
         (lambda: kept(lower=(np.nan, 0.0)), 'program'),
         (lambda: kept().set_bounds(np.array([0]), np.array([np.nan]), np.array([1.0])), 'bounds of columns'),
-        (lambda: kept().add_cols(np.zeros(1), np.ones(1), sp.csc_array(np.array([[np.inf]]))), 'new columns'),
+        (lambda: kept().set_row_bounds(np.array([0]), np.array([np.nan]), np.array([1.0])), 'bounds of rows'),
     ],
-    ids=['program', 'bounds', 'columns'],
+    ids=['program', 'bounds', 'rows'],
 )
 def test_a_program_that_highs_refuses_is_a_named_failure_of_the_solve(change, refused):
     """HiGHS takes no bound that is not a number and no coefficient that is not finite."""
     with pytest.raises(SolveFailure) as failure:
         change()
-    assert (failure.value.name, failure.value.step) == (NUMERICAL, 'the kept instance')
-    assert str(failure.value) == f'numerical in the kept instance: HiGHS refused the {refused}'
+    assert (failure.value.name, failure.value.step) == (NUMERICAL, 'the instance of HiGHS')
+    assert str(failure.value) == f'numerical in the instance of HiGHS: HiGHS refused the {refused}'
 
 
 def test_each_error_that_stops_a_run_has_its_kind():

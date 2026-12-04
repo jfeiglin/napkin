@@ -40,6 +40,7 @@ ELSEWHERE = {
     'napkin.engine.solve.failures.SolveFailure': 'the solve library',
     'napkin.engine.solve.distance.Unconverged': 'the solve library',
     'napkin.engine.solve.distance._Inaccurate': 'the solve library',
+    'napkin.engine.solve.exact.Singular': 'the solve library',
 }
 
 

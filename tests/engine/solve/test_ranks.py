@@ -1,22 +1,19 @@
 """Every rank of the selection order, the final distance included (the readiness audit of `8b3a01a`,
-row 06; `solve.Answer.admits`): an answer that takes the place of the solver's is no worse on any rank,
-the distance to the targets included, each to its tolerance.
+row 06): the answer of a solve is the one that the engine publishes (`solve.exact`), and no answer that
+is equal to it on every earlier rank is nearer the targets, each to its tolerance.
 
 The distance of a stage, the flows and then the other unknowns, is the spec's ("Final targets for
 flows and other unknowns"): the sum of the squared deviations of its coordinates from their targets,
 each over its reference scale. The tests measure it from the problem's arrays alone.
 
-1. The audit's case and its variants, by hand: the answer (1, 0) of two pipes that carry 1 between
-   them, the first asking 1 and the second idle, is not given away for (0, 1), which moves the whole
-   delivery onto the idle pipe; nor is an answer whose flows are the solver's and whose other
-   unknown is farther from its reference.
-2. On random problems of the library, a feasible alternative that is equal on every earlier rank and
-   farther from the targets is never admitted: the same problem solved with other targets, since no
-   earlier rank reads a target (hard rows, objectives and fair levels read none). The answer itself,
-   and a rounding of it by a few units of roundoff, are admitted.
+1. The audit's case and its variants, by hand: two pipes that carry 1 between them, the first asking
+   1 and the second idle, give (1, 0) exactly, never a part of the delivery on the idle pipe; the
+   other unknowns are a rank after the flows.
+2. On random problems of the library, an alternative that is equal on every earlier rank is never
+   nearer the targets than the answer: the same problem solved with other targets, since no earlier
+   rank reads a target (hard rows, objectives and fair levels read none).
 3. On the random solver programs of `test_random_solvers`, in litres and at 1e-7 of them, at every
-   solve: the published answer's distance of each stage is the solver's to the precision of its
-   coordinates, and an alternative made the same way is never admitted.
+   solve: an alternative made the same way is never nearer the targets.
 """
 
 from __future__ import annotations
@@ -29,7 +26,6 @@ import scipy.sparse as sp
 
 from napkin.engine import run
 from napkin.engine.solve import FLOW, OTHER, Problem, SolveFailure, Solver
-from napkin.engine.timeline import declared
 from napkin.program.config import Configuration, Request
 from tests.engine.solve.forms import at_most, equal, maximize
 from tests.engine.solve.test_random import library, tiny
@@ -55,7 +51,7 @@ def precision(arrays, x, kind):
 def farther(arrays, x, y):
     """Whether `y` is clearly farther from the targets than `x` on a stage on which they are not
     otherwise apart: on the flows, or with the same distance of the flows, on the other unknowns, by a
-    thousand times the precision of the coordinates."""
+    thousand times the precision of the coordinates of `x`."""
     for kind in (FLOW, OTHER):
         near, far = np.sqrt(distance(arrays, x, kind)), np.sqrt(distance(arrays, y, kind))
         margin = 1000 * precision(arrays, x, kind) + 1e-3 * near
@@ -146,118 +142,90 @@ def two_pipes(scale=1.0):
 
 
 @pytest.mark.parametrize('scale', [1.0, 1e-7, 1e4])
-def test_a_change_that_moves_the_delivery_onto_the_idle_pipe_is_not_admitted(scale):
-    """The audit's case: the solver's answer is (1, 0) (by hand: the nearest point of a + b = 1 to the
-    targets (1, 0)); (0, 1) meets every row and bound and is equal on every earlier rank (there is
-    none), and it is farther from the targets by a distance of 2, so it does not take the answer's
-    place; nor does any split of the delivery that moves a tenth of it. The answer itself is admitted. Even a
-    rounding by a millionth of its precision must preserve the exactly idle flow."""
+def test_no_part_of_the_delivery_goes_onto_the_idle_pipe(scale):
+    """The audit's case: the answer is (1, 0) exactly (by hand: the nearest point of a + b = 1 to the
+    targets (1, 0)), where (0, 1), or a split that moves a tenth of the delivery, meets every row and
+    bound and is farther from the targets; the idle flow is exactly zero, at every scale."""
     answer = Solver().solve(two_pipes(scale))
-    assert answer.x == pytest.approx([scale, 0.0], abs=1e-9 * scale)
-    for share in (1.0, 0.5, 0.1):
-        assert not answer.admits(np.array([1 - share, share]) * scale), share
-    assert answer.admits(answer.x)
-    assert not answer.admits(answer.x + np.array([-1, 1]) * 1e-12 * scale)
+    assert answer.x.tolist() == [scale, 0.0]
 
 
 def test_the_other_unknowns_are_a_rank_after_the_flows():
     """A pipe that carries 1 and a level that a row ties to nothing else, with the reference 3 in
-    [0, 10]: the solver gives the pipe 1 and the level 3; the same pipe with the level at 7 is equal
-    on the flows and farther on the other unknowns, so it is not admitted."""
+    [0, 10]: the solver gives the pipe 1 and the level 3, its reference, exactly."""
     problem = Problem()
     pipe = problem.unknown('pipe', 0, 2, target=1.0)
     level = problem.unknown('level', 0, 10, kind=OTHER, target=3.0, scale=1.0)
     at_most(problem, 'room', {level: 1.0}, 10.0)
     equal(problem, 'books', {pipe: 1.0}, 1.0)
     answer = Solver().solve(problem)
-    assert answer['pipe'] == pytest.approx(1) and answer['level'] == pytest.approx(3)
-    assert not answer.admits(np.array([1.0, 7.0]))
-    assert answer.admits(np.array([1.0, 3.0 + 1e-12]))
+    assert answer.x.tolist() == [1.0, 3.0]
 
 
 # ---- 2. random problems of the library ---------------------------------------------------------------------
 
 
-def none_farther(seed):
+def none_nearer(seed):
     """Check a random problem of the library (`test_random.tiny`); gives how many of its
     alternatives were farther from the targets."""
     rng = np.random.default_rng(seed)
     spec = tiny(rng)
     answer = Solver().solve(library(spec))
     arrays = library(spec).arrays()
-    assert answer.admits(answer.x)
-    # A rounding of the flows and the other unknowns by a few units of roundoff, its positive parts
-    # their values at it, as any change of an answer gives them (`declared.polished`).
-    moved = (rng.random(arrays.n) - 0.5) * 4e-16 * (1 + np.abs(answer.x)) * (arrays.kind != 0)
-    candidate = arrays.positive_parts(np.clip(answer.x + moved, arrays.lower, arrays.upper))
-    idle = (arrays.kind == FLOW) & (answer.x == 0)
-    assert answer.admits(candidate) == np.all(candidate[idle] == 0)
-
     found = 0
     for y in alternatives(rng, arrays, answer.x, count=4):
-        if farther(arrays, answer.x, y):
-            found += 1
-            assert not answer.admits(y), (seed, answer.x, y)
+        assert not farther(arrays, y, answer.x), (seed, answer.x, y)
+        found += farther(arrays, answer.x, y)
     return found
 
 
 @pytest.mark.parametrize('seed', range(60))
-def test_no_alternative_farther_from_the_targets_takes_the_answers_place(seed):
-    none_farther(seed)
+def test_no_alternative_is_nearer_the_targets_than_the_answer(seed):
+    none_nearer(seed)
 
 
 def test_the_alternatives_are_farther_on_most_problems():
     """The rule above is not vacuous: most random problems have an alternative that is farther."""
-    assert sum(none_farther(seed) > 0 for seed in range(20)) >= 10
+    assert sum(none_nearer(seed) > 0 for seed in range(20)) >= 10
 
 
 # ---- 3. the random solver programs of the engine --------------------------------------------------------------
 
 
 def solves(monkeypatch, source):
-    """Each solve of a run of `source` to the horizon: (its arrays, the solver's answer, the published
-    answer)."""
+    """Each solve of a run of `source` to the horizon: (its arrays, its answer)."""
     found = []
-    publish = declared.published
+    solve = Solver.solve
 
-    def spy(arrays, answer, *within):
-        made = publish(arrays, answer, *within)
-        found.append((arrays, answer, np.array(made)))
-        return made
+    def spy(self, problem):
+        answer = solve(self, problem)
+        found.append((problem.arrays(), answer))
+        return answer
 
-    monkeypatch.setattr(declared, 'published', spy)
-    run(source, Configuration(Request(HORIZON)))
+    with monkeypatch.context() as observe:
+        observe.setattr(Solver, 'solve', spy)
+        run(source, Configuration(Request(HORIZON)))
     return found
 
 
 def every_rank(monkeypatch, seed, size):
     source, _ = program(seed, size=size)
     rng = np.random.default_rng(seed)
-    for arrays, answer, made in solves(monkeypatch, source):
-        for kind in (FLOW, OTHER):
-            near, published = (np.sqrt(distance(arrays, x, kind)) for x in (answer.x, made))
-            assert abs(published - near) <= precision(arrays, answer.x, kind), (
-                seed,
-                size,
-                kind,
-                near,
-                published,
-            )
+    for arrays, answer in solves(monkeypatch, source):
         for y in alternatives(rng, arrays, answer.x, count=2):
-            if farther(arrays, answer.x, y):
-                assert not answer.admits(y), (seed, size, answer.x, y)
+            assert not farther(arrays, y, answer.x), (seed, size, answer.x, y)
 
 
 @pytest.mark.parametrize('seed', range(40))
 @pytest.mark.parametrize('size', [1, Fraction(1, 10**7)], ids=['litres', 'tiny'])
-def test_the_published_answer_keeps_the_distance_and_no_farther_answer_is_admitted(monkeypatch, seed, size):
+def test_no_answer_of_a_run_has_a_nearer_alternative(monkeypatch, seed, size):
     every_rank(monkeypatch, seed, size)
 
 
 @pytest.mark.deep
 @pytest.mark.parametrize('seed', range(40, 400))
 @pytest.mark.parametrize('size', [1, Fraction(1, 10**7)], ids=['litres', 'tiny'])
-def test_more_published_answers_keep_the_distance(monkeypatch, seed, size):
+def test_more_answers_of_runs_have_no_nearer_alternative(monkeypatch, seed, size):
     every_rank(monkeypatch, seed, size)
 
 
@@ -277,16 +245,13 @@ def test_independent_feasible_targets_serve_every_tier_and_keep_their_end_checks
     # Each value is its target exactly, with no program: dividing 0.7 by its scale 0.3 and
     # multiplying back would give 0.7000000000000001.
     assert tuple(result.x) == (4, 6, 0, 0.7)
-    assert result.admits(result.x)
-    assert not result.admits(np.array([4, 6, 1e-10, 0.7]))
 
     # A further rank must go through the solver even on the same already-installed columns.
     maximize(p, {idle: 1})
     ranked_result = solver.solve(p)
     assert tuple(ranked_result.x) == pytest.approx((4, 6, 12, 0.7), abs=1e-6)
 
-    # A renewed instance still returns values and fair levels in the new problem's order.
-    solver.renew()
+    # A problem in another order gets its values and fair levels in its own order.
     reordered = Problem()
     second = reordered.unknown('second', 0, 12, FLOW, target=9, scale=2)
     first = reordered.unknown('first', 0, 12, FLOW, target=3, scale=0.5)
@@ -317,4 +282,3 @@ def test_a_target_certificate_yields_to_caps_and_nontrivial_claims(
     found = Solver().solve(p)
     assert tuple(found.x) == pytest.approx(expected, rel=0, abs=2e-6)
     assert tuple(found.levels) == pytest.approx((level,))
-    assert found.admits(found.x)

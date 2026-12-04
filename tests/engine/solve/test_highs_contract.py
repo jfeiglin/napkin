@@ -1,19 +1,20 @@
 """The contract between the engine and HiGHS (docs/design/decisions.md, change 41).
 
 The engine uses HiGHS through its public Python interface, `highspy`, and only
-`napkin/engine/solve/highs.py` imports it. The solve library (`solve/kept.py`, `scaled.py`), the
-allocation at the bounds of a component (`allocation.py`) and the saved state of a run
-(`timeline/saved.py`) read the names of that module. A release of highspy can rename,
-move or change a part of the interface. These tests fail first, before a run gives another answer:
+`napkin/engine/solve/highs.py` imports it. The solve library (`solve/kept.py`, `scaled.py`) and the
+allocation at the bounds of a component (`allocation.py`) read the names of that module. A release of
+highspy can rename, move or change a part of the interface. These tests fail first, before a run gives
+another answer:
 
 - the installed library is the version that `requirements.lock` pins, and `pyproject.toml` admits it;
 - only the one module reads the library, and only its public names; no module reads the copy of
   HiGHS that SciPy bundles;
 - each name, method, field and option of HiGHS that the engine uses exists;
 - the engine's two paths to HiGHS give linprog's answers: `highs.solve` (the allocation at the
-  bounds of a component) and a kept instance (`Kept`, the solve library), on a feasible, an
-  infeasible and an unbounded program, and on warm starts from a basis that goes through the saved
-  form of `saved.py`. The QP of the distance method gives its closed form.
+  bounds of a component) and the instance of a solve (`Kept`, the solve library), on a feasible, an
+  infeasible and an unbounded program, and on a warm start from a basis as data (the numbers of the
+  statuses, as a solver holds it and a checkpoint saves it). The QP of the distance method gives its
+  closed form.
 """
 
 import ast
@@ -24,6 +25,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import scipy.sparse as sp
 from packaging.requirements import Requirement
 from scipy.optimize import linprog
 
@@ -38,7 +40,7 @@ LIBRARY, BUNDLED = 'highspy', 'scipy.optimize._highspy'
 
 # The parts of HiGHS that the engine uses: the methods of an instance, the fields of the data that it
 # takes and gives, the members of its statuses and formats, and the options that it reads and sets by
-# name (solve/highs.py, kept.py, ranked.py, fair.py, distance.py; timeline/saved.py).
+# name (solve/highs.py, kept.py, ranked.py, fair.py, distance.py).
 METHODS = (
     'passOptions',
     'passModel',
@@ -49,18 +51,11 @@ METHODS = (
     'getSolution',
     'getBasis',
     'setBasis',
-    'getLp',
-    'getOptions',
     'getOptionValue',
     'setOptionValue',
-    'getRowEntries',
     'changeColsCost',
     'changeColsBounds',
     'changeRowBounds',
-    'addCols',
-    'addRows',
-    'deleteCols',
-    'deleteRows',
 )
 FIELDS = {
     'HighsLp': (
@@ -124,9 +119,9 @@ def reference(c, a_ub, b_ub, bounds):
 
 
 def kept(c, a_ub, b_ub, bounds, basis=None):
-    """A kept instance of the program (rows `a_ub x <= b_ub`), as a declared solver makes one."""
+    """The instance of a solve of the program (rows `a_ub x <= b_ub`), as a solver makes one."""
     a_ub, b_ub, bounds = np.array(a_ub), np.array(b_ub), np.array(bounds)
-    made = Kept.of(a_ub, np.full(len(b_ub), -np.inf), b_ub, bounds[:, 0], bounds[:, 1], basis)
+    made = Kept(sp.csr_array(a_ub), np.full(len(b_ub), -np.inf), b_ub, bounds[:, 0], bounds[:, 1], basis)
     made.set_cost(np.array(c))
     return made
 
@@ -189,7 +184,7 @@ def test_each_part_of_highs_that_the_engine_uses_exists():
     assert highs.kHighsInf == np.inf
     # the engine's one name for the feasibility tolerance of HiGHS is the solver's default
     assert solver.getOptionValue('primal_feasibility_tolerance')[1] == HIGHS_FEASIBILITY
-    # a saved basis holds each status as its number (`saved.py`), and the number gives the status back
+    # a basis as data holds each status as its number (`solver.Basis`), and the number gives it back
     for status in MEMBERS['HighsBasisStatus']:
         member = getattr(highs.HighsBasisStatus, status)
         assert highs.HighsBasisStatus(int(member)) == member
@@ -206,7 +201,7 @@ def test_the_fast_path_gives_linprogs_answers():
     assert (reference(*INFEASIBLE).status, reference(*UNBOUNDED).status) == (2, 3)
 
 
-def test_a_kept_instance_gives_linprogs_answers():
+def test_the_instance_of_a_solve_gives_linprogs_answers():
     found = kept(*FEASIBLE).run()
     assert found.status == OPTIMAL and found.answered
     assert found.x == pytest.approx(reference(*FEASIBLE).x, rel=0, abs=1e-12)
@@ -215,14 +210,13 @@ def test_a_kept_instance_gives_linprogs_answers():
     assert kept(*UNBOUNDED).run().status in (Status.kUnbounded, Status.kUnboundedOrInfeasible)
 
 
-def test_a_warm_start_from_a_saved_basis_gives_linprogs_answers():
+def test_a_warm_start_from_a_basis_as_data_gives_linprogs_answers():
     first = kept(*FEASIBLE)
     assert first.run().status == OPTIMAL
-    # the basis as `saved.py` saves it (numbers) and restores it (statuses)
-    basis = first.s.getBasis()
-    saved = (tuple(int(each) for each in basis.col_status), tuple(int(each) for each in basis.row_status))
-    restored = tuple([highs.HighsBasisStatus(each) for each in part] for part in saved)
-    again = kept(*FEASIBLE, basis=restored).run()
+    # the basis as data: the number of each status, as a solver holds it and a checkpoint saves it
+    basis = first.basis()
+    assert all(type(status) is int for part in basis for status in part)
+    again = kept(*FEASIBLE, basis=basis).run()
     # the basis is optimal, so the run takes no iteration
     assert (again.status, again.iterations) == (OPTIMAL, 0)
     assert again.x.tolist() == first.run().x.tolist()

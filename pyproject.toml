@@ -7,6 +7,9 @@ requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE.txt", "ASSET_NOTICES.md"]
 authors = [{name = "Jake Feiglin"}]
+# The pins of highspy and scipy move together: the engine's fast path to HiGHS gives the answers of
+# scipy's linprog, which runs the copy of HiGHS that scipy bundles (1.12.0 in scipy 1.18.1), and it
+# falls back to linprog (napkin/engine/solve/highs.py).
 dependencies = ["highspy>=1.12,<1.13", "jsonschema>=4.26,<5", "numpy>=2.5,<3", "qdldl>=0.1.9,<0.2", "scipy>=1.18,<2"]
 
 [project.optional-dependencies]

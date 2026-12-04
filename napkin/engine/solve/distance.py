@@ -25,7 +25,7 @@ Two changes to A3's method make it converge on the face that fair sharing leaves
 (1,200 Newton steps at 3,000 places):
 
 - The line search stays exact with slacks too, where A3 used Armijo's. Each held claim had a width
-  of about 1e-7 (its level held that much below it, now the repair of `fair`) or less, the dual is
+  of about 1e-7 (its level held that much below it, in A3) or less, the dual is
   nearly flat outside it, and every coordinate can rest on a bound, so the Newton step is huge;
   Armijo's backtracking from a whole step stalls far from the maximum (the two bottlenecks: no
   convergence in 200 steps), where the exact search, which does not depend on the length of the
@@ -37,11 +37,20 @@ Two changes to A3's method make it converge on the face that fair sharing leaves
   not converge in 400 steps; with the weight one throughout, 176 proximal problems are needed. The
   schedule took 9 (101 Newton steps, 3.1 s).
 
-The rows are met to DISTANCE_MET of their size where the method gets there. The earlier ranks met
-them only to HiGHS's tolerance, so where the method stalls (DISTANCE_STALL_STEPS steps that do not
-halve the largest residual) with every row met to HIGHS_FEASIBILITY, they count as met to that
-precision, and so does the stop rule of the proximal method. (At 1,000 places with shortage, the
-first proximal problem cycled at a residual of 1.9e-7 for 900 steps before it reached 4e-12.)
+The rows are met to DISTANCE_MET of their size. The ranks give the face exactly, by the numbers of
+their bases (`solve/exact.py`), so the method meets no row that the ranks met only to HiGHS's
+tolerance, and it has no rule for a stall there (docs/design/decisions.md, change 45).
+
+The answer of a stage is then given again by exact solves on its active set (`_exact`,
+`solve/exact.py`): each coordinate that the method left on a bound stays there, each row that is an
+equality or whose slack rests on a bound holds exactly, and the other coordinates meet the conditions
+of the minimum. The coordinates that the rows fix whatever the minimum come first, by a solve of
+those rows alone (`_fixed`): so a route that a held store holds at zero is zero, where one solve of
+all the conditions together leaves it at the roundoff of the others, -4.4e-43 L/h in seed 168 with
+routes of `tests/engine/test_local_sharing.py`, and the store moves off its bound. So the answer meets
+the rows that it rests on to the roundoff of their terms, and at a vertex it has the numbers of the
+vertex. Where those solves have no one answer, or their answer leaves a bound or a row by more than
+the precision of the method, the answer of the method stays.
 
 The Newton system [[D, E'], [E, -delta I]] has D > 0 and delta > 0: it is quasi-definite, so it has
 an LDL' factorization in any symmetric order. Its pattern stays over a stage and only its diagonal
@@ -75,6 +84,7 @@ from __future__ import annotations
 import numpy as np
 import qdldl
 import scipy.sparse as sp
+from scipy.sparse.csgraph import breadth_first_order, maximum_bipartite_matching
 from scipy.sparse.linalg import splu
 
 from ..numerics import (
@@ -87,13 +97,13 @@ from ..numerics import (
     DISTANCE_REFINEMENTS,
     DISTANCE_REGULARIZATION,
     DISTANCE_SETTLED_STEPS,
-    DISTANCE_STALL_STEPS,
-    HIGHS_FEASIBILITY,
+    EXACT_DENSE,
 )
+from . import exact
 from .failures import DISTANCE_BUDGET, NUMERICAL, SolveFailure
 from .kept import OPTIMAL, Status, quadratic
 from .problem import FLOW, OTHER
-from .scaled import row_max
+from .scaled import power, row_max
 
 
 class Unconverged(Exception):
@@ -106,33 +116,39 @@ class Unconverged(Exception):
 
 def select(face, w, budgets):
     """The two stages on the face; gives the answer in working units (the order of `w`)."""
-    A, row_lower, row_upper = face.arrays(w.A)
+    A, row_lower, row_upper = face.A, face.row_lower, face.row_upper
     lower, upper = face.lower.copy(), face.upper.copy()
     flows, others = w.kind == FLOW, w.kind == OTHER
     xi = None
     if flows.any():
-        xi = stage(A, row_lower, row_upper, lower, upper, w.target, flows * 1.0, budgets, 'the flows')
+        # a flow's working unit is a power of two near its reference scale (`scaled.power`): its
+        # weight is what is left of the metric
+        weight = flows * (w.scale / w.metric_scale) ** 2
+        xi = stage(A, row_lower, row_upper, lower, upper, w.target, weight, budgets, 'the flows')
         lower[flows] = upper[flows] = xi[flows]
     if others.any() or xi is None:
         # The LP chose the face in physical coordinates. Only the distance between remaining
         # nonflow values uses their declared metric. Change coordinates once for either QP method.
         free = others & (lower < upper)
-        scale, target = None, w.target
+        scale, target, weight = None, w.target, others * 1.0
         if np.any(w.metric_scale[free] != w.scale[free]):
-            scale = np.ones(w.n)
-            scale[free] = w.metric_scale[free] / w.scale[free]
+            wanted = np.ones(w.n)
+            wanted[free] = w.metric_scale[free] / w.scale[free]
             # A common change of the metric leaves its minimizer unchanged. Fit the relative
             # lengths to the physical boxes so QP primal tolerances still resolve their widths.
             widths = upper[free] - lower[free]
             widths = np.where(np.isfinite(widths), widths, 1.0)
-            scale[free] /= np.max(scale[free] / widths)
+            wanted[free] /= np.max(wanted[free] / widths)
+            # each coordinate over a power of two near its length, which rounds no number; the
+            # weights carry the rest of the metric
+            scale = power(wanted)
+            weight = others * (scale / wanted) ** 2
             A = sp.csr_array(A.multiply(scale))
-            size = row_max(A)
-            rows = np.where(size > 0, size, 1.0)
+            rows = power(row_max(A))
             A = sp.csr_array(A.multiply((1.0 / rows)[:, None]))
             row_lower, row_upper = row_lower / rows, row_upper / rows
             lower, upper, target = lower / scale, upper / scale, target / scale
-        xi = stage(A, row_lower, row_upper, lower, upper, target, others * 1.0, budgets, 'the others')
+        xi = stage(A, row_lower, row_upper, lower, upper, target, weight, budgets, 'the others')
         if scale is not None:
             xi *= scale
     return xi
@@ -235,8 +251,123 @@ def nearest(A, row_lower, row_upper, lower, upper, target, weight, steps, superl
         if used <= DISTANCE_SETTLED_STEPS and eps > DISTANCE_LAST_WEIGHT:
             eps = max(DISTANCE_LAST_WEIGHT, eps / 10.0)
             dual.weigh(np.where(prox, eps, dual.w))
+    z = _exact(E, e, zl, zu, dual.w, c, prox, np.r_[np.full(nf, -1), loose], z, tolerance)
     x[free] = z[:nf]
     return x
+
+
+def _exact(E, e, zl, zu, w, c, prox, slack_row, z, tolerance):
+    """The answer z of a stage again, by exact solves on its active set: each coordinate that the
+    method left on a bound stays there, and each row that is an equality or whose slack rests on a
+    bound holds exactly. The coordinates that those rows fix whatever the minimum come first
+    (`_fixed`); the others meet the conditions of the stage's minimum on the rows left, w (z - c) +
+    E'y = 0 (a
+    coordinate of no weight on its proximal weight around its last value), by one refined solve
+    (`exact.Factor`). The rows whose slack is free hold no condition; their slacks follow. The method
+    meets its rows to DISTANCE_MET; this answer meets those that it holds to the roundoff of their
+    terms, and gives at a vertex the vertex's numbers. Gives z where the solve has no one answer, or
+    where its answer leaves a bound or a row by more than the method's precision (an active set that
+    was not the answer's)."""
+    m, size = E.shape
+    free = (z > zl) & (z < zu)
+    slack = slack_row >= 0
+    loose = np.zeros(m, dtype=bool)
+    loose[slack_row[slack & free]] = True  # rows whose slack is free: no condition
+    if not (free & ~slack).any():
+        return z
+    found = z.astype(np.longdouble)
+    try:
+        held, solved = _fixed(E, e, ~loose, free & ~slack, found)
+        if solved.any():
+            found[solved] = _minimum(E, e, held, solved, w, np.where(prox, z, c), found)
+    except exact.Singular:
+        return z
+    out = found.astype(float)
+    # the slacks of the rows that hold no condition follow their rows
+    loose_slack = slack & free
+    if loose_slack.any():
+        out[loose_slack] = (E[slack_row[loose_slack]] @ out) + out[loose_slack]
+    reach = tolerance[np.maximum(slack_row, 0)] if m else np.zeros(size)
+    reach = np.where(slack, reach, DISTANCE_MET * (1.0 + np.abs(z)))
+    if np.any(out < zl - reach) or np.any(out > zu + reach):
+        return z
+    return np.clip(out, zl, zu)
+
+
+def _fixed(E, e, held, solved, found):
+    """The coordinates `solved` that the rows `held` fix whatever the minimum, into `found`: the
+    square and overdetermined parts of the decomposition of Dulmage and Mendelsohn. A maximum matching
+    gives each row one coordinate; the minimum decides each coordinate that an alternating path (a
+    coordinate, a row with it, the coordinate of that row) reaches from a coordinate that no row has,
+    and the other rows have no term in those. So the matched rows of the other coordinates make a
+    square system of their own, which one refined solve gives (`exact.Factor`): a zero that its rows
+    give is zero. A row that the matching leaves out depends on the others, and holds no condition
+    after. Gives the rows and the coordinates that are left; `exact.Singular` where the square system
+    is singular."""
+    rows, columns = np.flatnonzero(held), np.flatnonzero(solved)
+    P = sp.csr_array(sp.csr_array(E[rows])[:, columns])
+    P.eliminate_zeros()
+    n = len(columns)
+    match = maximum_bipartite_matching(P, perm_type='column')  # the coordinate of each row, or -1
+    entry = P.tocoo()
+    on = match[entry.row] >= 0
+    alone = np.setdiff1d(np.arange(n), match)
+    # the alternating paths, from a node n before the coordinates that no row has
+    graph = sp.csr_array(
+        (
+            np.ones(on.sum() + len(alone)),
+            (np.r_[entry.col[on], np.full(len(alone), n)], np.r_[match[entry.row[on]], alone]),
+        ),
+        shape=(n + 1, n + 1),
+    )
+    decided = np.zeros(n + 1, dtype=bool)
+    decided[breadth_first_order(graph, n, directed=True, return_predecessors=False)] = True
+    left = (match >= 0) & decided[match]
+    mine = (match >= 0) & ~left
+    if mine.any():
+        known = np.where(solved, 0.0, found)
+        right = e[rows[mine]] - sp.csr_array(E[rows[mine]]).astype(np.longdouble) @ known
+        found[columns[match[mine]]] = exact.Factor(P[np.flatnonzero(mine)][:, match[mine]]).solve(right)
+    held, solved = np.zeros_like(held), np.zeros_like(solved)
+    held[rows[left]] = True
+    solved[columns[decided[:n]]] = True
+    return held, solved
+
+
+def _minimum(E, e, held, solved, w, centre, found):
+    """The coordinates `solved` at the minimum of the stage on the rows `held`, the others at their
+    values in `found`: one refined solve of its conditions, [[W, P'], [P, 0]], factorized with
+    -DISTANCE_REGULARIZATION in place of the zero block (`exact.Factor`), since rows can depend on one
+    another."""
+    k, rows = int(solved.sum()), int(held.sum())
+    if not rows:
+        return centre[solved]
+    weight = w[solved]
+    wide = found[~solved]
+    if k + rows <= EXACT_DENSE:
+        Ed = E.toarray()
+        Eh = Ed[held]
+        right = e[held] - Eh[:, ~solved].astype(np.longdouble) @ wide
+        part = Eh[:, solved]
+        K = np.zeros((k + rows, k + rows))
+        K[:k, :k] = np.diag(weight)
+        K[:k, k:], K[k:, :k] = part.T, part
+        regular = K.copy()
+        regular[k:, k:] = -DISTANCE_REGULARIZATION * np.eye(rows)
+    else:
+        Eh = sp.csr_array(E[np.flatnonzero(held)])
+        right = e[held] - sp.csr_array(Eh[:, np.flatnonzero(~solved)]).astype(np.longdouble) @ wide
+        part = sp.csr_array(Eh[:, np.flatnonzero(solved)])
+        K = sp.block_array([[sp.diags_array(weight), part.T], [part, None]], format='csc')
+        regular = sp.block_array(
+            [
+                [sp.diags_array(weight), part.T],
+                [part, sp.diags_array(np.full(rows, -DISTANCE_REGULARIZATION))],
+            ],
+            format='csc',
+        )
+    right_side = np.r_[weight.astype(np.longdouble) * centre[solved], right]
+    return exact.Factor(K, regular).solve(right_side)[:k]
 
 
 def _attempt(dual, c, y, tolerance, steps):
@@ -281,21 +412,14 @@ class _Dual:
 
     def solve(self, c, y, tolerance, steps):
         """Newton steps on the dual from y until every row is met; gives (z, y, the largest residual,
-        the steps taken, the precision to which the rows are met: DISTANCE_MET, HIGHS_FEASIBILITY
-        after a stall, or None)."""
+        the steps taken, the precision to which the rows are met: DISTANCE_MET, or None)."""
         z, r = self.point(c, y)
         if not self.m:
             return z, y, 0.0, 0, DISTANCE_MET
-        best, since = np.inf, 0
         for used in range(max(steps, 0)):
             if np.all(np.abs(r) <= tolerance):
                 return z, y, float(np.abs(r).max()), used, DISTANCE_MET
             size = float(np.abs(r).max())
-            best, since = (size, 0) if size <= 0.5 * best else (best, since + 1)
-            if since >= DISTANCE_STALL_STEPS and np.all(
-                np.abs(r) <= tolerance * (HIGHS_FEASIBILITY / DISTANCE_MET)
-            ):
-                return z, y, size, used, HIGHS_FEASIBILITY
             u = c - (self.ET @ y) / self.w
             free = (u > self.zl) & (u < self.zu)
             # Levenberg-Marquardt: delta follows the residual, a power of ten, so that one

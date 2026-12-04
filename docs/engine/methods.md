@@ -240,7 +240,7 @@ selects its answer.
 
 `napkin/engine/timeline/declared.py`, `MovingDeclared`. The problem of the solver reads a moving stock
 or the time, so its rates follow the state. SciPy's Radau integrates the stocks. At each trial state
-of a step, the rates are the answer of the selection order there, on the solver's kept instance. The
+of a step, the rates are the answer of the selection order there, by the solver of the set. The
 engine does not trace these trial solves.
 
 - The flags of the bounds hold through a segment. A segment ends where a stock reaches a bound, where

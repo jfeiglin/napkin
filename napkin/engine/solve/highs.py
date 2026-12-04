@@ -3,9 +3,8 @@ component, solved as `scipy.optimize.linprog(..., method='highs')` solves them.
 
 The engine uses HiGHS through its public Python interface, the library `highspy`, at the version
 that `requirements.lock` pins (docs/design/decisions.md, change 41). Only this module imports the
-library. The other modules that use HiGHS read the names below: the kept instance and the working
-form of the solve library (`kept.py`, `scaled.py`) and the saved state of a run
-(`napkin/engine/timeline/saved.py`).
+library. The other modules that use HiGHS read the names below: the instance of a solve and the
+working form of the solve library (`kept.py`, `scaled.py`).
 tests/engine/solve/test_highs_contract.py checks the version, each name, and answers against linprog.
 
 `solve` solves the linear programs of the allocation at the bounds of a component
