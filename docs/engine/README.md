@@ -101,6 +101,17 @@ The plan (`napkin/engine/timeline/plan.py`) reads the program once for each conf
 - **Kinds.** An input is fixed for the run. A stored value starts from its initializer. A formula,
   a reduction, a keyed read, and a request or a capacity written as `formula(...)`, is evaluated at
   each read.
+- **Reads of collections.** Each read of a collection is one object, a `Collection`
+  (`napkin/engine/timeline/collections.py`), in `Plan.collections`. It is a reduction (`sum`,
+  `count`, `min` and the others), a keyed read `.at(x)`, or a read of members that change in a run
+  (the occurrences of an event, the flows at an endpoint). Each evaluator reads it in the same three
+  steps: its members now (`present`), the values that a reduction reads (`asked`), and its value
+  (`value`). A reduction whose `where` reads a value that can change is a formula over its members
+  (`Collection.formula`). The two rules of collections have one copy each in that module:
+  - which entries a `where` keeps (`where`): each entry whose test holds, and each entry with no
+    test, in their order;
+  - which entry a key selects (`at_or_below`): the entry with the greatest key at or below the key.
+    Of equal keys, the entry created later wins.
 - **Stocks.** A value is a stock when a flow or a `move` touches it anywhere in the program. This
   also holds in an occurrence that did not start yet. The plan finds them from the ends of the flows
   and the targets of the moves (`Plan._declare_ends`, `Plan._stock_targets`).

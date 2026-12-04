@@ -344,8 +344,8 @@ class Occurrences:
         run, plan = self.run, self.plan
         found = {}
         for leaf in plan.reads_now(plan.expansion(node)).leaves - computed:
-            dynamic = plan.dynamic.get(leaf)
-            if dynamic is not None and dynamic.steps[-1:] in (('actual_rate',), ('served_fraction',)):
+            collection = plan.collections.get(leaf)
+            if collection is not None and collection.reads_rates:
                 continue
             try:
                 found[leaf] = run.value(leaf)

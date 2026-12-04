@@ -134,7 +134,7 @@ from ..continuous.walk import walked
 from ..failures import SimulationError
 from ..numerics import DIFFERENCE_ROUNDOFF, JUST_AFTER, PREDICTION_HALVINGS
 from .moment import Tx, in_unit, near_ties
-from .plan import FORMULA, LOOKUP, RATE, REDUCE
+from .plan import FORMULA, RATE
 from .reads import lazily
 
 # The comparisons of `napkin/core/expr`, as functions of the difference of their sides and of the
@@ -549,12 +549,12 @@ class Triggers:
                 and node.name not in self.run.frozen
             ):
                 return (yield self._atoms_of(value.node, positive))
-            if value is not None and value.kind == REDUCE and value.boolean:
+            reduction = self.plan.collections.get(node.name)
+            if reduction is not None and not reduction.dynamic and reduction.op in ('any', 'all'):
                 # `any` or `all` of yes/no values changes only where one of its members does.
-                reduction = self.plan.reductions[node.name]
                 atoms = []
-                for k in self.run.kept_of(node.name) if reduction.names else ():
-                    atoms += yield self._atoms_of(nodes.ref(reduction.names[k]), positive)
+                for name in reduction.asked(reduction.present(self.run)):
+                    atoms += yield self._atoms_of(nodes.ref(name), positive)
                 return atoms
             return []
         if isinstance(node, nodes.Unary) and node.op == 'not':
@@ -1135,10 +1135,12 @@ class Triggers:
                 and node.name not in self.run.frozen
             ):
                 yield self._weights_of(value.node, moving, t, scale, found)
-            elif value is not None and value.kind == REDUCE:
-                names = plan.reductions[node.name].names  # a sum, which `_affine` admits
-                for k in self.run.kept_of(node.name):
-                    yield self._weights_of(nodes.ref(names[k]), moving, t, scale, found)
+            elif (reduction := plan.collections.get(node.name)) is not None and not (
+                reduction.dynamic or reduction.selects
+            ):
+                # A sum of resolved entries, which `_affine` admits: the weights of its kept entries.
+                for name in reduction.asked(reduction.present(self.run)):
+                    yield self._weights_of(nodes.ref(name), moving, t, scale, found)
         elif isinstance(node, nodes.Unary):
             yield self._weights_of(node.operand, moving, t, -scale if node.op == 'neg' else scale, found)
         elif node.op in ('add', 'sub'):
@@ -1205,7 +1207,7 @@ class Triggers:
             leaves = (
                 plan.reads_now(plan.field_inputs(plan.expansion(part))).leaves | plan.expansion(part).stepped
             )
-            found |= {leaf for leaf in leaves if leaf in plan.keyed and plan.lookup_moves(leaf, ways.set_of)}
+            found |= {leaf for leaf in leaves if plan.lookup_moves(leaf, ways.set_of)}
         return sorted(found)
 
     def _giver(self, name):
@@ -1299,14 +1301,13 @@ def _affine_of(node, moving, plan):
         return True
     if isinstance(node, nodes.Ref):
         value = plan.values.get(node.name)
-        if value is not None and value.kind == LOOKUP:
-            # A keyed read is a step in what it reads: affine only where nothing that it reads moves.
-            return not (_reads(node, plan) & (moving | {'t'}))
-        if value is not None and value.kind == REDUCE:
-            # A sum of affine values is affine; a count, a least or a greatest value steps or bends.
-            reduction = plan.reductions[node.name]
-            if reduction.op == 'sum' and reduction.names is not None:
-                for name in reduction.names:
+        collection = plan.collections.get(node.name)
+        if collection is not None and not collection.dynamic:
+            # A sum of affine values is affine; a count, a least or a greatest value steps or bends,
+            # and a keyed read is a step in what it reads: affine only where nothing that it reads
+            # moves.
+            if collection.op == 'sum' and collection.names is not None:
+                for name in collection.names:
                     if not (yield _affine_of(nodes.ref(name), moving, plan)):
                         return False
                 return True

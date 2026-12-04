@@ -412,14 +412,14 @@ class _Decision:
     def member_keys(self, source, scope, path):
         """The class of the keys of the members that a lookup selects from: the field that the last
         `by` on its way names (members without one are keyed by their order, which is known). A
-        lookup over entities that reads the field that keys it (`by(k).at(x).k`) is the run's to
-        select: it reads the keys at the values that they have before the solve."""
+        lookup that reads the field that keys it (`by(k).at(x).k`) is no exception: the run selects
+        its member before the solve, by the values that the keys have then."""
         while isinstance(source.start, Where):
             source = source.start.source
         if not isinstance(source.start, By):
             return KNOWN
         found = self.paths.of(source, scope).chain[0]  # the collection that the `by` keys
-        if found is None or (found.kind == 'member' and path.steps == (source.start.key,)):
+        if found is None:
             return KNOWN
         member = dataclasses.replace(found, many=False)
         return self.found(self.paths.step(member, source.start.key), path)

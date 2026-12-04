@@ -456,6 +456,8 @@ GUARDS = {
         'tests/test_store.py',
     ],
     'napkin/engine/timeline/collections.py': [
+        'tests/architecture/test_collections.py',
+        'tests/engine/test_collection_model.py',
         'tests/engine/test_history_work.py',
         'tests/engine/test_collections.py',
         'tests/engine/test_named_collections.py',

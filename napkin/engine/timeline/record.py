@@ -35,9 +35,7 @@ pieces of each value of a run:
   pieces of the value of the member that it selects there; below its first key it holds
   `Unavailable`. Any other keyed read is made from the histories of what can change of what it
   reads (its key, and what its members read that the inputs do not fix), as a formula is. A
-  reduction is fitted from the histories of its kept entries (`collections.history_of`): a sum of
-  lines, a count, an any, an all, a least or a greatest value of values that hold between moments
-  are exact; any other is fitted as a formula is.
+  reduction is fitted from the histories of its kept entries, as a formula is.
 - **A dynamic read** (the occurrences of an event, the flows present at an endpoint) is fitted from
   the histories of what its members project and of the fields that say when each is a member: an
   occurrence is a member from its start, a flow of an occurrence while it is active.
@@ -131,15 +129,12 @@ from ..continuous.integrate import crossing_time, switch_layers, switch_pairs
 from ..continuous.kernels import Affine, MatrixExponential
 from ..failures import SimulationError
 from ..numerics import FIT_DEGREE, FIT_MOST_CUTS, FIT_RELATIVE, FIT_SAMPLED, FIT_SHORTEST
-from .collections import dynamic_value, exact_member, history_of, index_of, kept, known, looked_up, reduced
+from .collections import Members, at_or_below, known
 from .plan import (
     BUILTINS,
     CHANGED,
-    DYNAMIC,
     FORMULA,
-    LOOKUP,
     RATE,
-    REDUCE,
     SIDES,
     Plan,
     name_of,
@@ -883,7 +878,8 @@ class Recorder:
         derived = {
             n
             for n in wanted
-            if plan.values[n].kind in (CHANGED, FORMULA, REDUCE, LOOKUP, DYNAMIC)
+            if plan.values[n].kind in (CHANGED, FORMULA)
+            or n in plan.collections
             or (plan.values[n].kind == RATE and plan.values[n].node is not None)
             or n in plan.defined
         }
@@ -910,12 +906,13 @@ class Recorder:
                 reads |= {f'{owner}.active', f'{owner}.started'} - {name}
             for key in reads:
                 self._readers[key].append(name)
+            collection = plan.collections.get(name)
             if name in plan.defined or (
                 name in fitted
                 and (
                     (value.node is not None and 't' in nodes.names(value.node))
-                    or value.kind == DYNAMIC
-                    or (name in plan.keyed and plan._chosen(plan.keyed[name]) is None)
+                    or (collection is not None and collection.dynamic)
+                    or (collection is not None and collection.indexed and plan.chosen(name) is None)
                 )
             ):
                 self._clock.add(name)
@@ -1043,12 +1040,8 @@ class Recorder:
             pieces = self._defined(name, histories, stop, start=start)
         elif value.kind == RATE:
             pieces = self._rate_interval(name, histories, start, stop)
-        elif value.kind == REDUCE:
-            pieces = self._reduction(name, histories, stop, start=start)
-        elif value.kind == LOOKUP:
-            pieces = self._lookup(name, histories, stop, start=start)
-        elif value.kind == DYNAMIC:
-            pieces = self._dynamic_rows(name, histories, start, stop)
+        elif name in plan.collections:
+            pieces = self._collection(name, histories, start, stop)
         else:
             pieces = self._binding_rows(name, value, histories, birth, start, stop)
         if finish is not None and finish <= end:
@@ -1193,12 +1186,24 @@ class Recorder:
             return History(key, (Piece(*pieces[0]),))
         return History(key, tuple(recorded_piece(*piece) for piece in _compact(pieces)))
 
+    def _collection(self, name, histories, start, end):
+        """The pieces of a read of a collection (`collections.Collection`): of one of members that
+        change in a run, from what it reads at each time (`_dynamic_rows`); of a reduction of
+        resolved entries, from the histories of its kept entries (`_reduction`); of a keyed read, from
+        the pieces of the entry that it selects (`_lookup`)."""
+        collection = self.plan.collections[name]
+        if collection.dynamic:
+            return self._dynamic_rows(name, histories, start, end)
+        if not collection.selects:
+            return self._reduction(name, histories, end, start=start)
+        return self._lookup(name, histories, end, start=start)
+
     def _lookup(self, name, histories, end, *, start=0.0):
         """The pieces of a keyed read: of a stepped one, over each of its key intervals, the pieces of
         the value of the member that it selects there (below its first key `Unavailable`); of any
         other, from the histories of what it reads, as a formula's."""
         plan, run = self.plan, self.run
-        keyed = plan.keyed[name]
+        keyed = plan.collections[name]
         boolean = plan.values[name].boolean
         try:
             stepped = run.stepped_of(name) if plan.stepped(name) else None
@@ -1210,11 +1215,11 @@ class Recorder:
             # What can change of what it reads has a history; what the inputs fix holds its start. A
             # constant key over the natural keys reads the entry that it selects alone (`Plan.reads`),
             # so a chain of such reads reads one history a link.
-            index = run.index_for(name)
+            members = keyed.present(run)
 
             def compute(env):
                 value = lambda read: env[read] if read in env else run.value_of(read)  # noqa: E731
-                return looked_up(keyed, value, plan.units, env['t'], index)
+                return keyed.value(value, plan.units, env['t'], members)
 
             return self.formula(
                 name,
@@ -1232,7 +1237,7 @@ class Recorder:
             stepped.place(start)
         except ExpressionError as problem:
             pieces.append((start, Unavailable(str(problem)), 0.0))
-        for k in range(max(0, bisect_right(times, start) - 1), bisect_right(times, end)):
+        for k in range(max(0, at_or_below(times, start)), at_or_below(times, end) + 1):
             a = max(float(times[k]), start)
             b = min(float(times[k + 1]), end) if k + 1 < len(times) else end
             if k + 1 < len(times) and times[k + 1] <= a:
@@ -1245,69 +1250,37 @@ class Recorder:
         return pieces
 
     def _reduction(self, name, histories, end, *, start=0.0):
-        """Use each member's representation only where that piece is in force."""
+        """The pieces of a reduction of resolved entries, fitted from the histories of its kept entries
+        as a formula is (`formula`)."""
         plan = self.plan
-        reduction = plan.reductions[name]
+        reduction = plan.collections[name]
         try:
-            entries = self.run.kept_of(name)
+            members = reduction.present(self.run)
         except FAILURES as problem:
             return [(start, Unavailable(str(problem)), 0.0)]
+        entries = members.entries
         if reduction.names is None:
             return [(start, len(entries), 0.0)]
-        reads = [reduction.names[k] for k in entries]
+        reads = reduction.asked(members)
         if not reads:
             try:
-                return [(start, reduced(reduction, histories.__getitem__, plan.units, entries), 0.0)]
+                return [(start, reduction.value(histories.__getitem__, plan.units, start, members), 0.0)]
             except FAILURES as problem:
                 return [(start, Unavailable(str(problem)), 0.0)]
-
-        members = []
-        switches = set()
-        for read in reads:
-            rows = []
-            previous = None
-            for piece in _window(histories[read].pieces, start, end):
-                shape = piece.curve or piece.rate
-                use_exact = exact_member(reduction.op, piece.value, shape)
-                if use_exact != previous and piece.t > start:
-                    switches.add(piece.t)
-                previous = use_exact
-                rows.append((piece.t, piece.value, shape))
-            members.append(rows)
-
-        pieces = []
-        breaks = sorted(switches)
-        for a, next_break in pairwise([start, *breaks, None]):
-            b = end if next_break is None else next_break
-            rows = []
-            for member in members:
-                part = _window(member, a, b, key=itemgetter(0))
-                if next_break is not None:
-                    part = part[: bisect_left(part, b, key=itemgetter(0))]
-                rows.append(part)
-            found = history_of(reduction, entries, rows, b)
-            if found is None:
-                found = self.formula(
-                    name,
-                    histories,
-                    b,
-                    reads,
-                    lambda env: reduced(reduction, env.__getitem__, plan.units, entries),
-                    plan.values[name].boolean,
-                    start=a,
-                )
-            pieces.extend(row for row in found if next_break is None or row[0] < b)
-        birth = plan.start_of(name)
-        if pieces and pieces[0][0] < birth:
-            # Exact lines can carry their native origin across an ordinary observation.
-            # An occurrence cannot borrow a member's line from before its own birth.
-            pieces = _native_rows(self._history(plan.values[name].key, pieces), birth, birth, end)
-        return pieces
+        return self.formula(
+            name,
+            histories,
+            end,
+            reads,
+            lambda env: reduction.value(env.__getitem__, plan.units, env['t'], members),
+            plan.values[name].boolean,
+            start=start,
+        )
 
     def _dynamic_rows(self, name, histories, start, end):
         """Read membership and each projected value only where the binding is live."""
         plan = self.plan
-        dynamic = plan.dynamic[name]
+        dynamic = plan.collections[name]
 
         def point(t, readers):
             def value(read):
@@ -1315,10 +1288,10 @@ class Recorder:
                     raise LookupError(f'the record holds no value of {read}')
                 return known(readers[read](t))
 
-            members = plan.members_at(dynamic.source, value, t)
-            return dynamic_value(dynamic, members, plan, value, t, plan.units)
+            members = Members(plan.members_at(dynamic.source, value, t))
+            return dynamic.value(value, plan.units, t, members, plan)
 
-        reads = tuple(sorted(plan.dynamic_reads(name)))
+        reads = tuple(sorted(dynamic.reads(plan)))
         return self.formula(name, histories, end, reads, start=start, point=point)
 
     def formula(
@@ -1480,7 +1453,7 @@ def stored(plan, name):
     time of a change: `Reader.evaluates`)."""
     value = plan.original(name)
     return (
-        value.kind not in (FORMULA, REDUCE, LOOKUP, DYNAMIC, CHANGED)
+        (value.kind not in (FORMULA, CHANGED) and name not in plan.collections)
         or name in plan.defined
         or (value.kind == FORMULA and plan.occurrence_of(name) is not None)
     )
@@ -1493,10 +1466,11 @@ def needed(plan, names, definitions):
     time of a change follows, and the fields that say when each occurrence among them is. Each name
     adds what it reads directly (`Plan.reads` of its declared value, and the node of each
     definition), which the walk follows in turn, so a chain is walked once, and not once for each of
-    its links. A keyed read adds all that the reader reads of it (`Keyed.reads`: the tests of its
-    entries, their keys, its key and the value of each entry that it can select), what the inputs fix
-    included: `Plan.reads` gives only what can change of it, which is what a run follows, and a
-    record holds a value that the inputs fix only where something needs it."""
+    its links. A read of a collection adds all that the reader reads of it (`Collection.reads`: of a
+    keyed read the tests of its entries, their keys, its key and the value of each entry that it can
+    select; of a dynamic read what its members project, and when they are members), what the inputs
+    fix included: `Plan.reads` gives only what can change of a keyed read, which is what a run
+    follows, and a record holds a value that the inputs fix only where something needs it."""
     found = set()
     pending = list(names)
     while pending:
@@ -1506,9 +1480,9 @@ def needed(plan, names, definitions):
         found.add(name)
         value = plan.values[name]
         kind = value.kind
-        if kind == LOOKUP:
-            pending.extend(plan.keyed[name].reads())
-        elif kind in (FORMULA, REDUCE) or (kind == RATE and value.node is not None):
+        if name in plan.collections:
+            pending += sorted(plan.collections[name].reads(plan))
+        elif kind == FORMULA or (kind == RATE and value.node is not None):
             pending.extend(plan.reads(name))
         if name in definitions:
             for _, value in definitions.get(name, ()):
@@ -1516,8 +1490,6 @@ def needed(plan, names, definitions):
                     pending.extend(set(nodes.names(value.node)) - {'t'})
         elif kind == CHANGED:
             pending += sorted(plan.reads(name))  # the value that it follows
-        elif kind == DYNAMIC:
-            pending += sorted(plan.dynamic_reads(name))  # what its members project, and when
         owner = plan.occurrence_of(name)
         if owner is not None:
             pending += [f'{owner}.started', f'{owner}.active']
@@ -2165,7 +2137,8 @@ class Reader:
         formula, a collection, the time of a change) rather than from its history."""
         value = self.plan.values.get(name)
         return value is not None and (
-            self.plan.original(name).kind in (FORMULA, REDUCE, LOOKUP, DYNAMIC, CHANGED)
+            name in self.plan.collections
+            or self.plan.original(name).kind in (FORMULA, CHANGED)
             or name in self.definitions
         )
 
@@ -2350,10 +2323,11 @@ class Reader:
             return self._known(other, t)
 
         owner = self.plan.occurrence_of(name)
-        if value.kind in (REDUCE, LOOKUP):
-            found = self._derived(name, t, read)
-        elif value.kind == DYNAMIC:
+        collection = self.plan.collections.get(name)
+        if collection is not None and collection.dynamic:
             found = self._dynamic(name, t, read)
+        elif collection is not None:
+            found = self._derived(name, t, read)
         elif value.kind == CHANGED:
             found = self._changed(name, t, read)
         elif value.kind != FORMULA or (owner is not None and read(f'{owner}.active') is False):
@@ -2418,7 +2392,7 @@ class Reader:
         """A dynamic read at a time, from the recorded values of its members: what they project and
         the fields that say when each is a member are found first."""
         plan = self.plan
-        dynamic = plan.dynamic[name]
+        dynamic = plan.collections[name]
         try:
             if dynamic.source[0] == 'occurrences':
                 members = plan.members_at(dynamic.source, read, t)
@@ -2430,9 +2404,9 @@ class Reader:
                 if members and not dynamic.steps:
                     read(f'{members[-1][1]}.started')
             else:
-                self._ready(sorted(plan.dynamic_reads(name)), t)
+                self._ready(sorted(dynamic.reads(plan)), t)
                 members = plan.members_at(dynamic.source, read, t)
-            return dynamic_value(dynamic, members, plan, read, t, self.units)
+            return dynamic.value(read, self.units, t, Members(members), plan)
         except FAILURES as problem:
             return Unavailable(str(problem))
 
@@ -2443,7 +2417,7 @@ class Reader:
         for sure is found first: the tests, then the kept entries of a reduction,
         or the keys of a keyed read and its key; a keyed read reads only the entry that it selects."""
         plan = self.plan
-        derived = plan.reductions.get(name) or plan.keyed[name]
+        derived = plan.collections[name]
         try:
             if name not in self.kept:
                 self._ready([each for test in derived.tests if test is not None for each in always(test)], t)
@@ -2453,7 +2427,7 @@ class Reader:
                     tested.append(other)
                     return read(other)
 
-                entries = kept(derived.tests, selector, self.units)
+                entries = derived.kept(selector, self.units)
                 if plan.fixed_filter(name):
                     self.kept[name] = entries, tuple(dict.fromkeys(tested))
             else:
@@ -2461,15 +2435,13 @@ class Reader:
                 self._ready(tested, t)
                 for other in tested:
                     read(other)
-            if name in plan.reductions:
-                reduction = plan.reductions[name]
-                self._ready([reduction.names[k] for k in entries] if reduction.names else (), t)
-                return reduced(reduction, read, self.units, entries)
-            keyed = plan.keyed[name]
-            keys = [keyed.keys[k] for k in entries if isinstance(keyed.keys[k], str)]
-            self._ready([*keys, *sorted(always(keyed.key))], t)
-            index = index_of(keyed, read, self.units, entries)
-            return looked_up(keyed, read, self.units, t, index)
+            members = Members(entries)
+            if derived.selects:
+                keys = [derived.keys[k] for k in entries if isinstance(derived.keys[k], str)]
+                self._ready([*keys, *sorted(always(derived.key))], t)
+            else:
+                self._ready(derived.asked(members), t)
+            return derived.value(read, self.units, t, members)
         except FAILURES as problem:
             return Unavailable(str(problem))
 

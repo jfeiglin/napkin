@@ -18,7 +18,7 @@ import pytest
 
 from napkin.core import expr as nodes
 from napkin.engine import read, run
-from napkin.engine.timeline.collections import holds
+from napkin.engine.timeline.collections import kept
 from napkin.expressions import UnitSystem
 from napkin.program.build import (
     SINK,
@@ -241,7 +241,7 @@ def test_a_collection_test_reads_only_the_side_that_it_takes():
         return True
 
     node = nodes.boolean('or', [nodes.ref('a'), nodes.ref('b')])
-    assert holds(node, value_of, UnitSystem({})) is True
+    assert kept((node,), value_of, UnitSystem({})) == [0]
 
 
 def test_a_gate_short_circuits():

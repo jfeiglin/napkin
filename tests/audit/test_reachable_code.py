@@ -304,7 +304,7 @@ def test_requests_on_endpoints_and_the_allocations_of_an_outflow():
         check(model, record, path, times, expected, EXACT)
 
 
-# --- The exact history of a reduction: Recorder._reduction, collections.history_of ---------------
+# --- The history of a reduction that a pipe reads: Recorder._reduction ---------------------------
 
 REDUCTIONS = """\
 scenario "Pipes whose requests read a sum, a greatest value and a count"

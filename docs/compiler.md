@@ -425,8 +425,8 @@ applies them to every program:
 
 - the forms of its constraints and its objectives (`solver_form`). What selects or counts members in
   a solver is known for the solve: the test of a `where`, the key of a lookup and the keys of the
-  members that it selects from, and the values that `count(...)` counts. A lookup over entities that
-  reads the field that keys it (`by(k).at(x).k`) selects by the keys before the solve;
+  members that it selects from (also of a lookup that reads the field that keys it,
+  `by(k).at(x).k`), and the values that `count(...)` counts;
 - what makes a problem nonlinear (`nonlinear`);
 - the rates that take part in its decision (`participant`);
 - one solver for each connected set of flows and stores (`two_solvers`).

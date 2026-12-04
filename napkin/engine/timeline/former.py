@@ -87,7 +87,7 @@ from .network import (
     no_request,
     physical_capacities,
 )
-from .plan import DYNAMIC, FORMULA, LOOKUP, REDUCE
+from .plan import FORMULA
 from .reads import lazily
 from .region import Region
 
@@ -835,42 +835,40 @@ class Former(Sharing):
             if isinstance(found, list):
                 return [(affine, op, (name, *label)) for affine, op, label in found]
             return found
-        if value.kind == REDUCE:
-            reduction = self.plan.reductions[name]
-            entries = self.run.kept_of(name)
-            return (
-                yield self._reduced(reduction.op, [reduction.names[k] for k in entries], reduction.spelled)
-            )
-        if value.kind == DYNAMIC:
-            dynamic = self.plan.dynamic[name]
-            members = self.plan.members(dynamic.source)
-            if any(self.reads_unknown(control) for control in dynamic.controls(members, self.plan)):
-                raise self._unchecked(f'{dynamic.spelled}: a filter or a key that reads an unknown')
+        collection = self.plan.collections.get(name)
+        if collection is None:
+            raise self._unchecked(f'{name}, which the problem reads as an unknown')
+        if collection.dynamic:
+            # Members that change in a run, which known numbers keep and select.
+            members = self.plan.members(collection.source)
+            if any(self.reads_unknown(control) for control in collection.controls(members, self.plan)):
+                raise self._unchecked(f'{collection.spelled}: a filter or a key that reads an unknown')
             read, units = self._reader(), self.plan.units
-            if dynamic.op == 'at':
-                point = dynamic.member_at(members, self.plan, read, self.t, units)
-                return (yield self._value(nodes.ref(self.plan.project(point, dynamic.steps)), ()))
-            members = dynamic.selected(members, read, units, self.t)
-            names = [self.plan.project(point, dynamic.steps) for point in members]
-            return (yield self._reduced(dynamic.op, names, dynamic.spelled))
-        if value.kind == LOOKUP:
-            # A keyed read that selects its member from known numbers reads that member's value.
-            keyed = self.plan.keyed[name]
-            if self._symbolic(keyed.key) or any(
-                self.reads_unknown(read) for read in keyed.reads() - set(keyed.names)
-            ):
-                raise self._unchecked(f'{keyed.spelled}: a lookup keyed by an unknown')
-            selected_name = self.region.keyed(name) if self.region is not None else None
-            if selected_name is not None:
-                return (yield self._value(nodes.ref(selected_name), ()))
-            entry = selected(keyed, self._reader(), self.plan.units, self.t)
-            if entry is None:
-                x = float(lazily(keyed.key, self._reader(), self.plan.units, self.t))
-                raise SimulationError(
-                    f'{keyed.spelled}: no member has a key at or below {x:g}', kind='no_member'
-                )
-            return (yield self._value(nodes.ref(keyed.names[entry]), ()))
-        raise self._unchecked(f'{name}, which the problem reads as an unknown')
+            if collection.selects:
+                point = collection.member_at(members, self.plan, read, self.t, units)
+                return (yield self._value(nodes.ref(self.plan.project(point, collection.steps)), ()))
+            members = collection.selected(members, read, units, self.t)
+            names = [self.plan.project(point, collection.steps) for point in members]
+            return (yield self._reduced(collection.op, names, collection.spelled))
+        if not collection.selects:
+            # A reduction of resolved entries: the values of the entries that its where keeps.
+            names = collection.asked(collection.present(self.run))
+            return (yield self._reduced(collection.op, names, collection.spelled))
+        # A keyed read that selects its member from known numbers reads that member's value.
+        if self._symbolic(collection.key) or any(
+            self.reads_unknown(read) for read in collection.reads() - set(collection.names)
+        ):
+            raise self._unchecked(f'{collection.spelled}: a lookup keyed by an unknown')
+        held = self.region.keyed(name) if self.region is not None else None
+        if held is not None:
+            return (yield self._value(nodes.ref(held), ()))
+        entry = selected(collection, self._reader(), self.plan.units, self.t)
+        if entry is None:
+            x = float(lazily(collection.key, self._reader(), self.plan.units, self.t))
+            raise SimulationError(
+                f'{collection.spelled}: no member has a key at or below {x:g}', kind='no_member'
+            )
+        return (yield self._value(nodes.ref(collection.names[entry]), ()))
 
     def _reduced(self, op, names, spelled):
         """What a sum, an `all` or a `max` of the values of `names` gives (a computation of

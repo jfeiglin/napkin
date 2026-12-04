@@ -20,7 +20,11 @@ continuous engine and the record read these names; nothing reads the spelling of
   A `where` over flows compares the ends of each member, `item.source` and `item.sink`, by
   identity with a store (`collections.MemberFilter`, `_ends`): each such comparison is answered for each
   flow here, or, over the flows of an endpoint whose members change in a run, for each member as
-  the dynamic read reads it (`Dynamic.keep`).
+  the dynamic read reads it (`Collection.keep`).
+- **Reads of collections.** A reduction, a keyed read and a dynamic read are each one
+  `collections.Collection`, in `collections` by its engine name (`_collect`), which every evaluator
+  reads through it. A reduction whose where reads what can change is a formula over its members
+  instead (`Collection.formula`).
 - **Kinds.** An input is fixed for the run: the configuration's value, or its default. A stored value
   starts from its initializer. Each of these, a link (the id of the member that it names), a draw,
   and a request or a capacity that is captured once, is evaluated at the start of the run, in the
@@ -93,7 +97,7 @@ continuous engine and the record read these names; nothing reads the spelling of
   its locals and the requests and capacities of its flows are values named under its id
   (`tank.receive#0.remaining`), its flows and their legs take the next creation numbers, and its
   bare names are its `Frame`. `replay` makes the occurrences of a record again, for a reader.
-- **Dynamic reads.** A read of a collection whose members change in a run (`Dynamic`): the
+- **Dynamic reads.** A read of a collection whose members change in a run (`Collection.dynamic`): the
   occurrences of an event (`count(this.refill.occurrences)`, `.occurrences.at(t)`, the time of the
   newest start, which `since(e)` reads: `since(e)` is the node `t - ` that time, so it moves as the
   time does) and,
@@ -133,7 +137,7 @@ from dataclasses import dataclass, replace
 from itertools import pairwise
 
 from ...core import expr as nodes
-from ...core.comparisons import Binding, SelectedScale
+from ...core.comparisons import Binding
 from ...core.errors import ExpressionError
 from ...core.units import rational
 from ...expressions import UnitSystem, evaluate
@@ -167,21 +171,8 @@ from ...program.refs import (
 from ..continuous.walk import walked
 from ..failures import Outside, SimulationError
 from ..numerics import COMPONENT_MOST_STORES
-from .collections import (
-    Dynamic,
-    Entries,
-    Keyed,
-    MemberFilter,
-    OccurrenceHistory,
-    Reduction,
-    aggregate_node,
-    guarded_reduction,
-    kept,
-    member_at,
-    node_of,
-    selected,
-)
-from .pools import Keys, pools_of
+from .collections import Collection, Entries, Keys, MemberFilter, OccurrenceHistory, member_at
+from .pools import pools_of
 
 # The kinds of the values of a plan.
 INPUT = 'input'  # fixed for the run
@@ -190,8 +181,10 @@ CAPTURE = 'capture'  # a request or a capacity captured once, at the start
 FORMULA = 'formula'  # evaluated at each read
 RATE = 'rate'  # the actual rate of a flow, which the continuous engine gives
 LINK = 'link'  # fixed: the id of the member that a link names, a text
-REDUCE = 'reduce'  # a reduction of a collection (`Plan.reductions`), evaluated at each read
-LOOKUP = 'lookup'  # a keyed read `.at(x)` (`Plan.keyed`)
+# A read of a collection (`Plan.collections`), evaluated at each read, has one of three kinds, which
+# sparse.py and component.py read until they read `Plan.collections` (F5 follow-up).
+REDUCE = 'reduce'  # a reduction of resolved entries (`Plan.reductions`)
+LOOKUP = 'lookup'  # a keyed read `.at(x)` of resolved entries (`Plan.keyed`)
 DYNAMIC = 'dynamic'  # a read of a collection whose members change in a run (`Plan.dynamic`)
 CHANGED = 'changed'  # the time at which a stored value last changed at a commit (`elapsed`)
 DESCRIBED = 'described'  # `.mean` or `.std` of a distribution-valued value (`Plan.described`)
@@ -612,7 +605,12 @@ class Plan:
         self.changed_of = {}  # a stored value -> the engine name of its CHANGED value
         self.described = {}  # `d.mean` or `d.std` -> (the distribution-valued value, `mean` or `std`)
         self.described_of = {}  # a distribution-valued value -> the engine names of its `.mean`, `.std`
-        self.reductions, self.keyed = {}, {}
+        # The engine name of each read of a collection -> its `collections.Collection`, in the order in
+        # which the plan names them (`_collect`). Until sparse.py and component.py read it (F5
+        # follow-up), they read the same objects by kind: reductions and keyed reads of resolved
+        # entries, and reads of a collection whose members change in a run.
+        self.collections = {}
+        self.reductions, self.keyed, self.dynamic = {}, {}, {}
         self.ends, self.rankings = {}, {}  # (store, side) -> End; -> the items of a priority(...)
         self.connections = {}  # the engine name of each connection -> its `Connection`
         # The engine name of each flow and of each connection -> (what it is, its Flow or
@@ -643,7 +641,7 @@ class Plan:
         self.defined, self.version = {}, 0
         # (a collection that reads no `this`, steps) -> its members' tests, keys, values and
         # the collection (`_keyed`); (ids of those) -> what they read that can change (`_members_part`)
-        self._collections, self._members = {}, {}
+        self._shared, self._members = {}, {}
         self._statements = None  # the statements of the program by their origin (`definitions_of`)
         # What a run changes of the plan, in order, which a restored run makes again (`saved.py`): the
         # occurrences, the values that a first read of an expression names, the definitions and the
@@ -651,7 +649,6 @@ class Plan:
         self.log = []
         self._refuse_parts()
         self._occurrence_settings = _occurrence_settings(program)
-        self.dynamic = {}  # engine name -> `Dynamic`: a read of a collection that changes in a run
         self.events = {}  # (member id, event name) -> (template, row, member, Event)
         self.occurrences = {}  # (member id, event name) -> points indexed by start time
         self.frames = {}  # occurrence id -> its scope (template, row, member, Frame)
@@ -740,66 +737,10 @@ class Plan:
                     return Binding(unit, abs(float(evaluate(value.scale, {}, units))), definition)
             elif value.kind == FORMULA:
                 return Binding(unit, definition, definition)
-            elif value.kind == DYNAMIC and self.dynamic[name].op == 'at':
-                projection = self.dynamic[name]
-                if projection.key is None and projection.keep is None and projection.by is None:
-                    members = self.occurrences[projection.source[1:]]
-                    point = latest(members) if latest is not None else members[-1] if members else None
-                    if point is not None:
-                        selected_node = nodes.ref(self.project(point, projection.steps))
-                        return Binding(unit, selected_node, selected_node)
-
-                def choose(read):
-                    members = self.members_at(projection.source, read)
-                    point = projection.member_at(members, self, read, None, units)
-                    return nodes.ref(self.project(point, projection.steps))
-
-                names = tuple(self.project(m, projection.steps) for m in self.members_ever(projection.source))
-                controls = self.dynamic_reads(name) - set(names)
-                if projection.key is not None:
-                    controls.update(nodes.names(projection.key))
-                return Binding(unit, SelectedScale(choose, controls, names))
-            elif value.kind == DYNAMIC and self.dynamic[name].op in ('sum', 'min', 'max'):
-                dynamic = self.dynamic[name]
-
-                def choose(read):
-                    members = dynamic.selected(self.members_at(dynamic.source, read), read, units)
-                    return aggregate_node(
-                        dynamic.op, (self.project(m, dynamic.steps) for m in members), dynamic.spelled
-                    )
-
-                names = tuple(self.project(m, dynamic.steps) for m in self.members_ever(dynamic.source))
-                return Binding(unit, SelectedScale(choose, self.dynamic_reads(name) - set(names), names))
-            elif value.kind == REDUCE and self.reductions[name].op in ('sum', 'min', 'max'):
-                reduction = self.reductions[name]
-                if not reduction.names:
-                    return Binding(unit, unit)
-                if all(test is None for test in reduction.tests):
-                    selected_node = node_of(reduction, range(len(reduction.tests)))
-                    return Binding(unit, selected_node, selected_node)
-
-                def choose(read):
-                    return node_of(reduction, kept(reduction.tests, read, units))
-
-                tests = {n for test in reduction.tests if test is not None for n in nodes.names(test)}
-                return Binding(unit, SelectedScale(choose, tests, reduction.names))
-            elif value.kind == LOOKUP:
-                keyed = self.keyed[name]
-                fixed = self._chosen(keyed)
-                if fixed:
-                    selected_node = nodes.ref(fixed)
-                    return Binding(unit, selected_node, selected_node)
-
-                def choose(read):
-                    k = selected(keyed, read, units, None)
-                    if k is None:
-                        raise ExpressionError(f'{keyed.spelled}: no member at this key')
-                    return nodes.ref(keyed.names[k])
-
-                keys = set(nodes.names(keyed.key))
-                keys.update(k for k in keyed.keys if isinstance(k, str))
-                keys.update(n for test in keyed.tests if test is not None for n in nodes.names(test))
-                return Binding(unit, SelectedScale(choose, keys, keyed.names))
+            elif name in self.collections:
+                found = self.collections[name].binding(self, unit, units, latest)
+                if found is not None:
+                    return found
         return Binding(unit, unit, definition)
 
     @classmethod
@@ -858,7 +799,7 @@ class Plan:
                 value = self.values.get(leaf)
                 if value is None or value.kind in FIXED:
                     continue  # a draw, which only an input's initializer executes
-                if value.kind != LOOKUP:
+                if leaf not in self.collections or not self.collections[leaf].indexed:
                     return False
                 lookups.append(leaf)
             for leaf in lookups:
@@ -869,10 +810,10 @@ class Plan:
         return True
 
     def fixed_filter(self, name):
-        """Whether membership can be reused across states and historical reads. Only direct reads
-        of immutable fields qualify. A formula can be redefined even if its opening is constant."""
-        derived = self.reductions.get(name) or self.keyed[name]
-        return self._fixed_tests(derived.tests)
+        """Whether the kept entries of a read of resolved entries can be reused across states and
+        historical reads. Only direct reads of immutable fields qualify. A formula can be redefined
+        even if its opening is constant."""
+        return self._fixed_tests(self.collections[name].tests)
 
     def _fixed_tests(self, tests):
         found = self._fixed_filters.get(id(tests))
@@ -911,22 +852,22 @@ class Plan:
         keys is then the same for the whole run."""
         if not self.fixed_filter(name):
             return False
-        found = self._members_part(self.keyed[name], False)
+        found = self._members_part(self.collections[name], False)
         return not (found.leaves or found.formulas or found.stepped or found.time)
 
     def stepped(self, name):
         """Whether a keyed read is by the time with keys that the inputs fix: it selects a member at
         each of its key times, which are moments of the run, and reads that member's value then
-        (`run.Stepped`). Any other keyed read is evaluated where it is read (`collections.looked_up`)."""
-        return self.keyed[name].by_time and self.fixed_keys(name)
+        (`collections.Stepped`). Any other keyed read is evaluated where it is read."""
+        return self.collections[name].by_time and self.fixed_keys(name)
 
     def lookup_reads(self, name):
         """What a keyed read reads that can change (`Expanded`): its key, and what its members read
         that the inputs do not fix (of a stepped one, the values of its members only). A constant key
         over the natural keys of entries that no test filters selects one entry when the plan is made
         (re-audit 15): the read reads that entry alone, so a value that the others read is no cycle."""
-        keyed = self.keyed[name]
-        chosen = self._chosen(keyed)
+        keyed = self.collections[name]
+        chosen = self.chosen(name)
         if chosen is not None:
             return Expanded() if chosen is False else self.expanded(chosen)
         values = self._members_part(keyed, True)
@@ -934,11 +875,14 @@ class Plan:
             return values
         return Expanded.union([self._members_part(keyed, False), values, self.expansion(keyed.key)])
 
-    def _chosen(self, keyed):
-        """The engine name of the entry that a keyed read selects when the plan is made (`lookup_reads`),
-        False when its key is below the first, or None when only a run selects it. Whether the
-        entries have natural keys and no test, and their index, are found once for the entries
-        that keyed reads share."""
+    def chosen(self, name):
+        """The engine name of the entry that a keyed read of resolved entries selects when the plan is
+        made (`lookup_reads`), False when its key is below the first, or None when only a run selects
+        it, or when `name` is no such read. Whether the entries have natural keys and no test, and
+        their index, are found once for the entries that keyed reads share."""
+        keyed = self.collections.get(name)
+        if keyed is None or not keyed.indexed:
+            return None
         if not isinstance(keyed.key, nodes.Const) or isinstance(keyed.key.value, bool | str):
             return None
         found = self._chosen_of.get((id(keyed.keys), id(keyed.tests)))
@@ -954,10 +898,12 @@ class Plan:
         return False if place is None else keyed.names[place]
 
     def lookup_moves(self, name, moving):
-        """Whether a keyed read changes between moments, where `moving` holds the stores that do:
-        the value of a member that it can select moves, or, for one that is not stepped, its key or
-        a key of its members does, the time included (a stepped one changes its member only at its
-        key times, which are moments)."""
+        """Whether `name` is a keyed read of resolved entries that changes between moments, where
+        `moving` holds the stores that do: the value of a member that it can select moves, or, for one
+        that is not stepped, its key or a key of its members does, the time included (a stepped one
+        changes its member only at its key times, which are moments)."""
+        if name not in self.collections or not self.collections[name].indexed:
+            return False
         found = self.reads_now(self.lookup_reads(name))
         return found.time or any(leaf in moving for leaf in found.leaves)
 
@@ -1506,10 +1452,13 @@ class Plan:
         if self.dynamic_ends:
             # The flows present at the endpoint change in a run: its actual rate is their sum then.
             spelling = f'{store}.{side}.actual_rate'
-            self.dynamic[name_of(rate)] = Dynamic(
-                name_of(rate), 'sum', ('flows', store, side), ('actual_rate',), spelling
+            self._collect(
+                Collection(
+                    name_of(rate), 'sum', spelling, source=('flows', store, side), steps=('actual_rate',)
+                ),
+                unit,
+                key=rate,
             )
-            self._add(Value(name_of(rate), rate, DYNAMIC, None, unit))
         else:
             total = None
             for flow in flows:
@@ -2504,31 +2453,29 @@ class Plan:
         if names is not None and not entries.points and read.op == 'count':
             names = None
         self._derived[key] = name
-        reduction = Reduction(name, read.op, entries.tests, names, spelled(read))
+        reduction = Collection(name, read.op, spelled(read), tests=entries.tests, names=names)
         unit = self._unit_of(names[0]) if names and read.op in ('sum', 'min', 'max') else ''
         boolean = read.op in ('any', 'all')
         if self._fixed_tests(entries.tests):
-            self.reductions[name] = reduction
-            self._add(Value(name, None, REDUCE, None, unit, boolean))
+            self._collect(reduction, unit, boolean)
         else:
             fallback = None
             if read.op in ('min', 'max'):
                 # An extremum has no identity. Repeating a retained value preserves its answer.
                 # If none qualifies, the lookup raises at the read, just like an empty extremum.
                 selected = f'{name}|retained'
-                keys = tuple(range(len(names)))
-                self.keyed[selected] = Keyed(
+                retained = Collection(
                     selected,
-                    entries.tests,
-                    keys,
-                    names,
-                    nodes.const(len(names)),
-                    False,
+                    'at',
                     f'{reduction.spelled}: {read.op} of an empty collection',
+                    tests=entries.tests,
+                    keys=tuple(range(len(names))),
+                    names=names,
+                    key=nodes.const(len(names)),
                 )
-                self._add(Value(selected, None, LOOKUP, None, unit))
+                self._collect(retained, unit)
                 fallback = nodes.ref(selected)
-            self._add(Value(name, None, FORMULA, guarded_reduction(reduction, fallback), unit, boolean))
+            self._add(Value(name, None, FORMULA, reduction.formula(fallback), unit, boolean))
         return name
 
     def _keyed(self, path, scope, origin, item):
@@ -2544,7 +2491,7 @@ class Plan:
         # The members of a collection that reads no `this` are the same for every member that reads
         # it with its own key: they are found once, and shared (`_members_part`).
         shared = not any(_uses(lookup.source, kind) for kind in (This, Item, Local))
-        found = self._collections.get((lookup.source, path.steps)) if shared else None
+        found = self._shared.get((lookup.source, path.steps)) if shared else None
         if found is None:
             source = self.resolve(lookup.source, scope, origin, item)
             if source[0] == 'dynamic':
@@ -2567,29 +2514,51 @@ class Plan:
             found = (entries.tests, entries.keys, tuple(point[1] for point in points), lookup.source)
             if shared:
                 # The same source, written again (each member's own formula), is the same collection.
-                self._collections[(lookup.source, path.steps)] = found
+                self._shared[(lookup.source, path.steps)] = found
         tests, keys, names, _ = found
         x = self.node(lookup.key, scope, origin, item)
         self._derived[key] = name
-        self.keyed[name] = Keyed(name, tests, keys, names, x, by_time, spelled(path))
         unit = self._unit_of(names[0]) if names else ''
         boolean = bool(names) and self.values[names[0]].boolean
-        self._add(Value(name, None, LOOKUP, None, unit, boolean))
+        self._collect(
+            Collection(
+                name, 'at', spelled(path), tests=tests, keys=keys, names=names, key=x, by_time=by_time
+            ),
+            unit,
+            boolean,
+        )
         return name
 
     def _dynamic(self, read, op, source, steps, scope, item, keep=None, by=None, selector=None):
-        """The engine name of a read of a collection whose members change in a run, which the plan
-        holds in `dynamic`; `keep` is the test of a where over its flows (`_ends`)."""
+        """The engine name of a read of a collection whose members change in a run; `keep` is the test
+        of a where over its flows (`_ends`)."""
         key, name = self._derived_name(read, scope, item)
         if key in self._derived:
             return name
         self._derived[key] = name
-        self.dynamic[name] = Dynamic(name, op, source, tuple(steps), spelled(read), keep, selector, by)
         unit, boolean = self._projected_type(source, tuple(steps))
         if op in ('any', 'all', 'count', 'latest'):
             unit, boolean = '', op in ('any', 'all')
-        self._add(Value(name, None, DYNAMIC, None, unit, boolean))
+        self._collect(
+            Collection(
+                name, op, spelled(read), key=selector, source=source, steps=tuple(steps), keep=keep, by=by
+            ),
+            unit,
+            boolean,
+        )
         return name
+
+    def _collect(self, collection, unit, boolean=False, key=None):
+        """Hold a read of a collection (`collections.Collection`) in `collections`, with its value."""
+        self.collections[collection.name] = collection
+        if collection.dynamic:
+            view, kind = self.dynamic, DYNAMIC
+        elif collection.selects:
+            view, kind = self.keyed, LOOKUP
+        else:
+            view, kind = self.reductions, REDUCE
+        view[collection.name] = collection  # read by kind until the F5 follow-up
+        self._add(Value(collection.name, key, kind, None, unit, boolean))
 
     def _projected_type(self, source, steps):
         """Unit and boolean kind of a projected value, including before the first member arrives."""
@@ -2688,36 +2657,22 @@ class Plan:
     # ---- what a value reads --------------------------------------------------------------------------
 
     def reads(self, name):
-        """The names that the value `name` reads, directly (a reduction: what its entries read; a
-        keyed read: what can change of what it reads, `lookup_reads`)."""
-        if name in self.reductions:
-            return self.reductions[name].reads()
-        if name in self.keyed:
-            chosen = self._chosen(self.keyed[name])
+        """The names that the value `name` reads, directly (a read of a collection: what it reads,
+        `Collection.reads`, but of a keyed read of resolved entries what can change of what it reads,
+        `lookup_reads`)."""
+        collection = self.collections.get(name)
+        if collection is not None and not collection.indexed:
+            return collection.reads(self)
+        if collection is not None:
+            chosen = self.chosen(name)
             if chosen is not None:
                 return set() if chosen is False else {chosen}  # a constant key reads its entry alone
             found = self.lookup_reads(name)
             return set(found.leaves | found.formulas | found.stepped) - {name}
-        if name in self.dynamic:
-            return self.dynamic_reads(name)
         if name in self.changed:
             return {self.changed[name]}
         node = self.values[name].node
         return set() if node is None else set(nodes.names(node)) - {'t'}
-
-    def dynamic_reads(self, name):
-        """The engine names that a dynamic read reads over the whole run: what each member that it
-        ever had projects, and the fields that say when each is a member."""
-        dynamic = self.dynamic[name]
-        members = self.members_ever(dynamic.source)
-        found = dynamic.controls(members, self) - {'t'}
-        for point in members:
-            if dynamic.steps:
-                found.add(self.project(point, dynamic.steps))
-            owner = point[1] if point[0] == 'occurrence' else self.occurrence_of(point[1])
-            if owner is not None:
-                found |= {f'{owner}.started', f'{owner}.active'}
-        return found
 
     def members_ever(self, source):
         """The points of every member that a dynamic collection had in the run so far."""
@@ -2757,10 +2712,10 @@ class Plan:
         return found
 
     def expanded(self, name):
-        """What a value reads through formulas and reductions (`Expanded`): a formula, a reduction
-        and a keyed read by the time are followed, any other value is a leaf. Each is found once,
-        after what it reads (`walked`): a read of one that is not found yet inside the finding of
-        another asks for it (`Pending`)."""
+        """What a value reads through formulas and reductions (`Expanded`): a formula and a read of
+        resolved entries are followed, any other value is a leaf. Each is found once, after what it
+        reads (`walked`): a read of one that is not found yet inside the finding of another asks for
+        it (`Pending`)."""
         found = self._expanded.get(name)
         if found is not None:
             if found is _VISITING:
@@ -2769,7 +2724,8 @@ class Plan:
         if name == 't':
             return Expanded(time=True)
         value = self.values.get(name)
-        if value is None or value.kind not in (FORMULA, REDUCE, LOOKUP):
+        collection = self.collections.get(name)
+        if value is None or (value.kind != FORMULA and (collection is None or collection.dynamic)):
             return Expanded(leaves=frozenset({name}))
         if self._expanding:
             raise Pending(name)
@@ -2780,8 +2736,9 @@ class Plan:
         asks for is found."""
         self._expanded[name] = _VISITING
         value = self.values[name]
+        collection = self.collections.get(name)
         try:
-            if value.kind == REDUCE:
+            if collection is not None and not collection.selects:
                 # Keep our place while the walker expands a member of a wide reduction.
                 parts = []
                 for read in self.reads(name):
@@ -2808,9 +2765,9 @@ class Plan:
             raise
         finally:
             self._expanding = False
-        if value.kind == LOOKUP and self.stepped(name):
+        if collection is not None and collection.selects and self.stepped(name):
             found = Expanded(found.leaves, found.formulas, found.stepped | {name}, found.time)
-        elif value.kind == LOOKUP:
+        elif collection is not None and collection.selects:
             # Any other keyed read is evaluated where it is read, from what it reads: it is a leaf
             # beside them, so that what holds values between moments holds it too.
             found = Expanded(found.leaves | {name}, found.formulas, found.stepped, found.time)
@@ -2939,23 +2896,29 @@ class Plan:
     def reads_now(self, found):
         """An expansion with what the members of its dynamic reads project now, and what those read,
         beside the names of the dynamic reads themselves."""
-        seen, pending = set(), [leaf for leaf in found.leaves if leaf in self.dynamic]
+        seen, pending = set(), [leaf for leaf in found.leaves if self._changing(leaf)]
         parts = [found]
         while pending:
             name = pending.pop()
             if name in seen:
                 continue
             seen.add(name)
-            dynamic = self.dynamic[name]
-            members = self.members(dynamic.source)
-            consulted = dynamic.controls(members, self)
-            if dynamic.steps:
-                consulted.update(self.project(point, dynamic.steps) for point in members)
-            for consulted_name in sorted(consulted):
+            for consulted_name in sorted(self.collections[name].consulted(self)):
                 inner = self.expanded(consulted_name)
                 parts.append(inner)
-                pending += [leaf for leaf in inner.leaves if leaf in self.dynamic]
+                pending += [leaf for leaf in inner.leaves if self._changing(leaf)]
         return Expanded.union(parts)
+
+    def _changing(self, name):
+        """Whether `name` is a read of a collection whose members change in a run."""
+        collection = self.collections.get(name)
+        return collection is not None and collection.dynamic
+
+    def _settling(self, name):
+        """Whether `name` is a read of the actual rates or the served fractions of the flows of an
+        endpoint whose flows change in a run, which settles with them."""
+        collection = self.collections.get(name)
+        return collection is not None and collection.reads_rates
 
     def connect(self, flows, moving, solvers=None):
         """The connected sets of some flows (`Connected`): a flow joins the stores at its ends and
@@ -3067,12 +3030,7 @@ class Plan:
             for flow in members:
                 own |= {f'{c.name}.actual_rate' for c in self.flows[flow].connections}
             rates = {leaf for leaf in found.leaves if self._is_rate(leaf) or leaf in self.results}
-            rates |= {
-                leaf
-                for leaf in found.leaves
-                if leaf in self.dynamic
-                and self.dynamic[leaf].steps[-1:] in (('actual_rate',), ('served_fraction',))
-            }
+            rates |= {leaf for leaf in found.leaves if self._settling(leaf)}
             results = self.solvers[sid].values if sid is not None else ()
             own |= set(results)
             mine = sorted(rates & own) + sorted(leaf for leaf in rates if self._rate_of_store(leaf, stores))
@@ -3093,14 +3051,7 @@ class Plan:
                     leaf
                     for leaf in found.leaves
                     if leaf not in own
-                    and (
-                        self._is_rate(leaf)
-                        or leaf in self.results
-                        or (
-                            leaf in self.dynamic
-                            and self.dynamic[leaf].steps[-1:] in (('actual_rate',), ('served_fraction',))
-                        )
-                    )
+                    and (self._is_rate(leaf) or leaf in self.results or self._settling(leaf))
                 }
             moves = found.time or any(leaf in moving for leaf in found.leaves)
             settled = any(
@@ -3113,10 +3064,7 @@ class Plan:
             directed = all(self.flows[flow].kind == DIRECTED for flow in members)
             # A keyed read that moves between moments is evaluated at each state: no component holds
             # it as a number of its segment.
-            looked = any(
-                leaf in self.keyed and self.lookup_moves(leaf, moving)
-                for leaf in found.leaves | found.stepped
-            )
+            looked = any(self.lookup_moves(leaf, moving) for leaf in found.leaves | found.stepped)
             if sid is None and not stores and members and members[0] in storeless:
                 # A pipe with no stock of its own follows the changing stores on their installed
                 # segments. Their levels are dependencies in the same order as moving rate reads.
@@ -3161,33 +3109,33 @@ class Plan:
         """The full dependency list, including selection fields fixed for the run.
 
         Stepper eligibility uses the smaller numeric expansion from lookup_reads. A field
-        can be fixed and still be consulted when selecting a row. Keyed.reads supplies
+        can be fixed and still be consulted when selecting a row. `Collection.reads` supplies
         the same conservative candidates to the planner and to selective recording.
         """
         names = found.leaves | found.formulas | found.stepped
-        if self.keyed:
-            pending = [name for name in names if name in self.keyed]
-            seen = set()
-            extra = set()
-            while pending:
-                name = pending.pop()
-                if name in seen:
-                    continue
-                seen.add(name)
-                keyed = self.keyed[name]
-                chosen = self._chosen(keyed)
-                if chosen is not None:
-                    continue  # the numeric expansion already includes the selected entry
-                for field in keyed.reads() - names - extra:
-                    extra.add(field)
-                    part = self.expanded(field)
-                    dependencies = part.leaves | part.formulas | part.stepped
-                    extra.update(dependencies)
-                    pending.extend(
-                        other for other in dependencies if other in self.keyed and other not in seen
-                    )
-            names |= extra
+        pending = [name for name in names if self._indexed(name)]
+        seen = set()
+        extra = set()
+        while pending:
+            name = pending.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            if self.chosen(name) is not None:
+                continue  # the numeric expansion already includes the selected entry
+            for field in self.collections[name].reads() - names - extra:
+                extra.add(field)
+                part = self.expanded(field)
+                dependencies = part.leaves | part.formulas | part.stepped
+                extra.update(dependencies)
+                pending.extend(other for other in dependencies if self._indexed(other) and other not in seen)
+        names |= extra
         return names - own
+
+    def _indexed(self, name):
+        """Whether `name` is a keyed read of resolved entries (`Collection.indexed`)."""
+        collection = self.collections.get(name)
+        return collection is not None and collection.indexed
 
     def setting_ends(self, name):
         """The endpoints (store, side) of the connections whose request or capacity is `name`."""
@@ -3216,8 +3164,13 @@ class Plan:
 
     def _rate_of_store(self, name, stores):
         """Whether a dynamic read is the actual rate of an endpoint of one of `stores`."""
-        dynamic = self.dynamic.get(name)
-        return dynamic is not None and dynamic.source[0] == 'flows' and dynamic.source[1] in stores
+        dynamic = self.collections.get(name)
+        return (
+            dynamic is not None
+            and dynamic.dynamic
+            and dynamic.source[0] == 'flows'
+            and dynamic.source[1] in stores
+        )
 
     def _place_of(self):
         """The place of each value in `values`, as a key of a sort."""

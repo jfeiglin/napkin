@@ -41,9 +41,8 @@ from ..continuous.transfers import HeldAmounts
 from ..continuous.walk import walked
 from ..failures import SimulationError
 from ..requests import requests, within_band
-from .collections import combined, looked_up
 from .contacts import put_bounds
-from .plan import FAMILY, FORMULA, LOOKUP, REDUCE, Pending
+from .plan import FAMILY, FORMULA, Pending
 from .reads import Reads, lazily
 from .way import Way
 
@@ -67,10 +66,13 @@ class Columns:
         return lambda node: lazily(node, lambda name: self.one(name, t), self.plan.units, t)
 
     def _derived(self, name):
-        """Whether a value is computed from others where it is read: a formula, a reduction or a
-        keyed read."""
+        """Whether a value is computed from others where it is read: a formula, or a read of resolved
+        entries (a reduction or a keyed read)."""
+        collection = self.plan.collections.get(name)
+        if collection is not None:
+            return not collection.dynamic
         value = self.plan.values.get(name)
-        return value is not None and value.kind in (FORMULA, REDUCE, LOOKUP)
+        return value is not None and value.kind == FORMULA
 
     def _one(self, name, t, known, waiting):
         """The computation of `one` (`walk.walked`). `known` keeps what this read found, a value or
@@ -87,23 +89,22 @@ class Columns:
                     name, lambda read: lazily(value.node, read, plan.units, t), t, known, waiting
                 )
             )
-        if kind == REDUCE:
-            reduction = plan.reductions[name]
-            entries = run.kept_of(name)
-            if reduction.names is None:
-                return combined(reduction.op, [None] * len(entries), reduction.spelled)
-            found = yield self._at([reduction.names[k] for k in entries], t, known, waiting)
-            return combined(reduction.op, list(found), reduction.spelled)
-        if kind == LOOKUP and plan.stepped(name):
-            return (yield self._one(run.stepped_of(name).name_at(t), t, known, waiting))
-        if kind == LOOKUP:
-            keyed, index = plan.keyed[name], run.index_for(name)
+        collection = plan.collections.get(name)
+        if collection is None or collection.dynamic:
+            return run.value_of(name)
+        members = collection.present(run)
+        if members.stepped is not None:
+            return (yield self._one(members.stepped.name_at(t), t, known, waiting))
+        if collection.selects:
             return (
                 yield from self._evaluated(
-                    name, lambda read: looked_up(keyed, read, plan.units, t, index), t, known, waiting
+                    name, lambda read: collection.value(read, plan.units, t, members), t, known, waiting
                 )
             )
-        return run.value_of(name)
+        # The values of the kept entries of a reduction, found together over the rows.
+        asked = collection.asked(members)
+        found = yield self._at(asked, t, known, waiting)
+        return collection.value(dict(zip(asked, found)).__getitem__, plan.units, t, members)
 
     def _evaluated(self, name, evaluate, t, known, waiting):
         """The value of `evaluate(read)`, for `yield from`: each derived value that it reads and that

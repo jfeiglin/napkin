@@ -6,7 +6,7 @@ from dataclasses import replace
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline.collections import dynamic_value
+from napkin.engine.timeline.collections import Members
 from napkin.engine.timeline.plan import Plan
 from napkin.engine.timeline.record import Reader, Recorder, key_of
 from napkin.engine.uncertainty import Sample, _drawn
@@ -29,7 +29,7 @@ UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 def test_an_early_key_does_not_read_every_later_start(n):
     model = compile_text(SOURCE, UNITS)
     plan = Plan.of(model.program, model.configuration)
-    dynamic = next(d for d in plan.dynamic.values() if d.op == 'at' and d.key is not None)
+    dynamic = next(d for d in plan.collections.values() if d.dynamic and d.op == 'at' and d.key is not None)
     values, starts = {}, []
 
     def read(name):
@@ -43,7 +43,7 @@ def test_an_early_key_does_not_read_every_later_start(n):
         plan.occurrence('yard', 'job', i, (i,), t)
         values[f'yard.job#{i}.started'] = t
         values[f'yard.job#{i}.amount'] = i
-        assert dynamic_value(dynamic, plan.members(dynamic.source), plan, read, t, plan.units) == min(i, 1)
+        assert dynamic.value(read, plan.units, t, Members(plan.members(dynamic.source)), plan) == min(i, 1)
     assert len(starts) <= 2 * n, f'{len(starts)} start-time reads for {n} lookups'
 
 

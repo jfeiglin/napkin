@@ -60,9 +60,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from copy import copy
-from dataclasses import dataclass, replace
-
-import numpy as np
+from dataclasses import replace
 
 from ...core import expr as nodes
 from ...core.comparisons import Comparisons, band_width, collapsed_interval
@@ -76,7 +74,7 @@ from ..continuous.walk import walked
 from ..failures import Outside, SimulationError, kind_of
 from .chance import Chance
 from .checkpoints import Breaks, Stopped
-from .collections import dynamic_value, index_of, kept, looked_up, reduced
+from .collections import Members
 from .contacts import Placements, contact_batch
 from .moment import Clock, Defined, Moment, quantity, span
 from .occurrences import Occurrences
@@ -84,12 +82,9 @@ from .plan import (
     CHANGED,
     DECLARED,
     DESCRIBED,
-    DYNAMIC,
     FORMULA,
     LEGS,
-    LOOKUP,
     RATE,
-    REDUCE,
     RESULT,
     STARTS,
     STATE,
@@ -127,28 +122,6 @@ def _literal(node, units):
     return None
 
 
-@dataclass(frozen=True)
-class Stepped:
-    """A keyed read by the time with fixed keys (`Plan.stepped`): the engine name of the value of
-    the member that it selects from each distinct key of its kept entries (`times`) to the next; it
-    reads that value, as it is then. Below the first key it fails."""
-
-    spelled: str
-    times: np.ndarray
-    names: tuple
-
-    def place(self, t, incoming=False):
-        """The place of the key interval of time t, or an ExpressionError below the first key."""
-        place = int(np.searchsorted(self.times, t, side='left' if incoming else 'right')) - 1
-        if place < 0:
-            raise ExpressionError(f'{self.spelled}: no member has a key at or below {t:g}')
-        return place
-
-    def name_at(self, t):
-        """The engine name of the value that the read selects at time t."""
-        return self.names[self.place(t)]
-
-
 class Run:
     """See the module. `breakpoints` stop the run (`checkpoints.py`)."""
 
@@ -174,7 +147,7 @@ class Run:
         self.bare = False
         self.clock = Clock(plan)  # when something is due (`moment.Clock`)
         self._keyed = None  # {key time: the keyed reads by the time that change there}
-        self._sources = (0, {})  # (how many dynamic reads the plan names, them by their collection)
+        self._sources = (0, {})  # (how many reads of collections the plan names, dynamic ones by source)
         # Written names and changed collections, and the stores and flows due for rebuilding.
         self.published = {}  # plain answers of the last sharing, at the current moment
         self.arriving = False
@@ -222,33 +195,28 @@ class Run:
             raise SimulationError(
                 f'{name} is read before its first solve: a starting value reads it', kind='read_too_early'
             )
-        if value.kind in (REDUCE, LOOKUP):
-            derived = plan.reductions.get(name) or plan.keyed[name]
-            tests = {read for test in derived.tests if test is not None for read in nodes.names(test)} - {'t'}
-            missing = sorted(read for read in tests if read not in env)
+        collection = plan.collections.get(name)
+        if collection is not None and not collection.dynamic:
+            missing = sorted(read for read in collection.tested() if read not in env)
             if missing:
                 return missing
             entries = self.kept_of(name)
-            if value.kind == REDUCE:
-                return (
-                    [derived.names[k] for k in entries if derived.names[k] not in env]
-                    if derived.names
-                    else []
-                )
-            if self._known.get(id(derived.keys)) is not derived.keys:
-                reads = {derived.keys[k] for k in entries if isinstance(derived.keys[k], str)}
+            if not collection.selects:
+                return [read for read in collection.asked(Members(entries)) if read not in env]
+            if self._known.get(id(collection.keys)) is not collection.keys:
+                reads = {collection.keys[k] for k in entries if isinstance(collection.keys[k], str)}
                 missing = sorted(read for read in reads if read not in env)
                 if missing:
                     return missing
                 # The keys of this collection are known: the keyed reads that share it ask no more.
-                self._known[id(derived.keys)] = derived.keys
+                self._known[id(collection.keys)] = collection.keys
             found = self._found(name)
             return [] if found is None or found in env else [found]
         return []
 
     def _found(self, name):
         """The engine name of the value that a keyed read finds at the start, or None."""
-        keyed, entries = self.plan.keyed[name], self.kept_of(name)
+        keyed, entries = self.plan.collections[name], self.kept_of(name)
         index = self._index(name)
         x = float(lazily(keyed.key, self.value_of, self.plan.units, 0.0))
         place = index.find(x)
@@ -260,9 +228,13 @@ class Run:
         plan, env = self.plan, self.env
         if name in plan.draws:
             return self.chance.draw(name)
-        kind = plan.values[name].kind
-        if kind == DYNAMIC:
+        collection = plan.collections.get(name)
+        if collection is not None and collection.dynamic:
             return self.value(name)
+        if collection is not None:
+            index = self._index(name) if collection.selects else None
+            return collection.value(env.__getitem__, plan.units, 0.0, Members(self.kept_of(name), index))
+        kind = plan.values[name].kind
         if kind == CHANGED:
             return 0.0
         if kind == DESCRIBED:
@@ -270,11 +242,6 @@ class Run:
         found = _literal(plan.values[name].node, plan.units)
         if found is not None:
             return found
-        if kind == REDUCE:
-            return reduced(plan.reductions[name], env.__getitem__, plan.units, self.kept_of(name))
-        if kind == LOOKUP:
-            index = (self._index(name), self.kept_of(name))
-            return looked_up(plan.keyed[name], env.__getitem__, plan.units, 0.0, index)
         node = plan.values[name].node
         if isinstance(node, nodes.Ref):
             if node.name not in env:
@@ -347,31 +314,32 @@ class Run:
         return tuple(classes) + ((rest,) if rest else ())
 
     def kept_of(self, name):
-        """The places of the entries that the where tests of a reduction or a keyed read keep: the
-        selection is shared only when the members and enclosing operands are immutable."""
+        """The places of the entries that the where tests of a read of resolved entries keep
+        (`Collection.kept`): the selection is shared only when the members and enclosing operands
+        are immutable."""
         found = self._kept.get(name)
         if found is None:
-            derived = self.plan.reductions.get(name) or self.plan.keyed[name]
+            derived = self.plan.collections[name]
             if not self.plan.fixed_filter(name):
-                return kept(derived.tests, self.value_of, self.plan.units)
+                return derived.kept(self.value_of, self.plan.units)
             shared = self._kept.get(id(derived.tests))
             if shared is None or shared[1] is not derived.tests:
                 shared = self._kept[id(derived.tests)] = (
-                    kept(derived.tests, self.value_of, self.plan.units),
+                    derived.kept(self.value_of, self.plan.units),
                     derived.tests,
                 )
             found = self._kept[name] = shared[0]
         return found
 
     def _index(self, name):
-        """The index of the keys of a keyed read's kept entries at the start, which the keyed reads
-        of one collection share."""
+        """The index of the keys of a keyed read's kept entries at the start (`Collection.index`),
+        which the keyed reads of one collection share."""
         found = self._indexes.get(name)
         if found is None:
-            keyed = self.plan.keyed[name]
+            keyed = self.plan.collections[name]
             shared = self._indexes.get((id(keyed.keys), id(keyed.tests)))
             if shared is None or shared[1] is not keyed.keys:
-                made = index_of(keyed, self.value_of, self.plan.units, self.kept_of(name))[0]
+                made = keyed.index(self.value_of, self.plan.units, self.kept_of(name))[0]
                 shared = self._indexes[(id(keyed.keys), id(keyed.tests))] = (made, keyed.keys)
             found = self._indexes[name] = shared[0]
         return found
@@ -384,12 +352,10 @@ class Run:
         return self._index(name), self.kept_of(name)
 
     def stepped_of(self, name):
-        """The stepped keyed read `name` (`Stepped`), from the keys of its kept entries."""
+        """The stepped keyed read `name` (`collections.Stepped`), from the keys of its kept entries."""
         if name not in self._stepped:
-            keyed, entries, index = self.plan.keyed[name], self.kept_of(name), self._index(name)
-            times = index.times()
-            names = tuple(keyed.names[entries[index.find(key)]] for key in times.tolist())
-            self._stepped[name] = Stepped(keyed.spelled, times, names)
+            keyed = self.plan.collections[name]
+            self._stepped[name] = keyed.stepped(self.kept_of(name), self._index(name))
         return self._stepped[name]
 
     def start(self):
@@ -645,7 +611,7 @@ class Run:
                 if isinstance(frozen, Unavailable):
                     raise ExpressionError(frozen.reason)
                 return frozen
-        if kind in (FORMULA, REDUCE, LOOKUP, DYNAMIC):
+        if kind == FORMULA or name in plan.collections:
             return walked(self._derived(name, t, tx, {}, set(), observations=observations))
         if name in self.ways.set_of:
             return self.ways.value(name, t)
@@ -661,15 +627,18 @@ class Run:
             return isinstance(tx.writes[name], Defined)
         if self.moment.phase in UNSETTLED and name in self.plan.shared:
             return False
+        if name in self.plan.collections:
+            return True
         found = self.plan.values.get(name)
-        kind = found.kind if found is not None else None
-        return kind in (REDUCE, LOOKUP, DYNAMIC) or (kind == FORMULA and name not in self.frozen)
+        return found is not None and found.kind == FORMULA and name not in self.frozen
 
     def in_region(self, name, t, region):
         """Read a calculation on the branches selected for its segment."""
         found = self.plan.values.get(name)
-        if name in region.defined or (
-            found is not None and found.kind in (FORMULA, REDUCE, LOOKUP, DYNAMIC) and name not in self.frozen
+        if (
+            name in region.defined
+            or name in self.plan.collections
+            or (found is not None and found.kind == FORMULA and name not in self.frozen)
         ):
             return walked(self._derived(name, t, None, {}, set(), region))
         return self.value(name, t)
@@ -735,32 +704,16 @@ class Run:
             units, value = plan.units, plan.values[name]
         else:
             units, value = self.units_for(tx), self.definition(name, tx)
-        kind = value.kind
-        if kind == FORMULA or (region is not None and name in region.defined):
+        if value.kind == FORMULA or (region is not None and name in region.defined):
             node = value.node if region is None else region.expression(value.node)
             return read(node.name) if isinstance(node, nodes.Ref) else lazily(node, read, units, t)
-        if kind == REDUCE:
-            reduction = plan.reductions[name]
-            entries = (
-                kept(reduction.tests, read, units) if tx is not None and tx.writes else self.kept_of(name)
-            )
-            if reduction.names is not None:
-                self._ask((reduction.names[k] for k in entries), tx, known)
-            return reduced(reduction, read, units, entries)
-        if kind == LOOKUP:
-            entry = region.keyed(name) if region is not None else None
-            if entry is not None:
-                return read(entry)
-            if tx is not None and tx.writes:
-                return looked_up(plan.keyed[name], read, units, t)
-            if plan.stepped(name):
-                return read(self.stepped_of(name).name_at(t))
-            return looked_up(plan.keyed[name], read, units, t, self.index_for(name))
-        dynamic = plan.dynamic[name]
-        members = plan.members(dynamic.source)
-        if dynamic.keep is None and dynamic.steps and dynamic.op not in ('at', 'latest'):
-            self._ask((plan.project(point, dynamic.steps) for point in members), tx, known)
-        return dynamic_value(dynamic, members, plan, read, t, units)
+        held = region.keyed(name) if region is not None else None  # the entry of its segment
+        if held is not None:
+            return read(held)
+        collection = plan.collections[name]
+        members = collection.present(self, read, units, fresh=tx is not None and bool(tx.writes))
+        self._ask(collection.asked(members, plan), tx, known)
+        return collection.value(read, units, t, members, plan)
 
     def _ask(self, names, tx, known):
         """Raise `Pending` for the derived names among `names` that the read in progress has not
@@ -936,12 +889,13 @@ class Run:
         names = {item for item in changes if isinstance(item, str)}
         sources = {item for item in changes if isinstance(item, tuple)}
         if sources:
-            dynamic = self.plan.dynamic
-            if self._sources[0] != len(dynamic):  # the plan names dynamic reads as the run reads them
+            collections = self.plan.collections
+            if self._sources[0] != len(collections):  # the plan names reads as the run reads them
                 index = {}
-                for name, found in dynamic.items():
-                    index.setdefault(found.source, []).append(name)
-                self._sources = (len(dynamic), index)
+                for name, found in collections.items():
+                    if found.dynamic:
+                        index.setdefault(found.source, []).append(name)
+                self._sources = (len(collections), index)
             names.update(name for source in sources for name in self._sources[1].get(source, ()))
         return names
 
@@ -1127,8 +1081,8 @@ class Run:
         """{key time inside the run: the keyed reads by the time that change there}, made once."""
         if self._keyed is None:
             self._keyed = {}
-            for name in self.plan.keyed:
-                if self.plan.stepped(name):
+            for name, collection in self.plan.collections.items():
+                if collection.indexed and self.plan.stepped(name):
                     for at in self.stepped_of(name).times.tolist():
                         if 0 < at <= self.plan.horizon:
                             self._keyed.setdefault(float(at), []).append(name)
