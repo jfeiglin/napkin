@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from napkin.engine.failures import SimulationError
+from napkin.engine.field import at_start
 from napkin.engine.numerics import FIT_SAMPLED
 from napkin.engine.timeline import Plan, Run, read
 from napkin.engine.timeline import record as recording
@@ -262,7 +263,7 @@ def test_a_formula_keeps_both_input_boundaries_around_a_short_transition():
     )
     program = builder.finish()
     live = Run(Plan.of(program, Configuration(Request(2))))
-    live.prepare()
+    at_start(live)
     begin = 1.0
     landed = begin + live.plan.numerics.crossing / 4
     # Supply the short moving piece and the value posted at its end directly to the recorder.

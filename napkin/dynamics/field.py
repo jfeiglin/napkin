@@ -1,12 +1,11 @@
 """The continuous field of one run at its start, outside a simulation (docs/python-api.md, "Dynamics").
 
 Between moments, the stores that flows meet move by the rates of their flows. `VectorField` gives
-those rates at any state and time. It starts a run of a program under a configuration as the engine
-does (`timeline.Run.prepare`: the values at the start, the size and the bounds of each store, and
-an instance of the way of each connected set), and it reads the rates of each set that moves from
-the engine's own instance: a component of the continuous engine (`timeline/component.py`) or the
-sparse integrator (`timeline/sparse.py`). So the equations of the analysis are the equations that
-the engine runs: one implementation.
+those rates at any state and time. It reads them from the engine's field of a run of a program under
+a configuration at its start (`napkin.engine.field.Field`): the run starts as every run starts, and
+the instance of the way of each set that moves gives its rates, on the method that the plan chooses
+for the set under `Configuration.method`. So the equations of the analysis are the equations that the
+engine runs: one implementation.
 
 - **The state** is the stores of the sets that move, in the order of the program, each in the
   canonical unit of its dimension, as the engine holds it. Several such sets make one field: the
@@ -17,6 +16,11 @@ the engine runs: one implementation.
   selects its member at the time at which the field is read.
 - **Inside the bounds.** No bound and no stock face holds, so the field is the one inside the bounds,
   where no bound cuts a flow. Capacities, the settings of endpoints and local sharing still apply.
+- **Where the field has a value.** Each state of the field is a state that a run accepts, so each
+  request follows the rule of its sign there (`napkin.engine.requests`): a request below zero by more
+  than its band stops a run, and the field has no value at that state (`OutsideDomain`), as where a
+  formula fails or a rate is not finite. A derivative at the edge of that domain takes the difference
+  on the side that has a value.
 - **Active and passive.** The analysis follows the active stores: those that the requests and the
   capacities of the flows read, through formulas. A store that only fills or drains and that nothing
   reads, such as a tally that counts, is passive: it has no equilibrium and changes nothing of the
@@ -33,11 +37,8 @@ from dataclasses import replace
 
 import numpy as np
 
-from ..core.errors import ExpressionError
-from ..engine.failures import SimulationError
-from ..engine.timeline.plan import COMPONENT, DECLARED, SPARSE, STATE, Plan
+from ..engine.field import FAILURES, Field
 from ..engine.timeline.record import key_of
-from ..engine.timeline.run import Run
 from ..program import parts as p
 from ..program.build import X, expr_of, q
 from ..program.config import InputValue, Quantity
@@ -49,8 +50,6 @@ DIFFERENCE_STEP = 1e-6
 # than this share of the largest entry (in units of the sizes), and the difference stays when the step
 # halves. On a smooth field the difference is the curvature times the step, so it halves too.
 KINK = 1e-6
-# What an evaluation of a set's rates raises where the field has no value.
-FAILURES = (SimulationError, ExpressionError, ArithmeticError)
 
 
 class OutsideDomain(ValueError):
@@ -131,33 +130,6 @@ def started(program, values):
     return program
 
 
-class _Moving:
-    """An instance of a way whose rates move: its stores' places in the state of a field, and its
-    rates at a time and a state of its stores."""
-
-    def __init__(self, instance, rows):
-        self.instance, self.rows = instance, rows
-
-    def rates(self, t, y):
-        """The rate of each store of the instance. The evaluations of the analysis count for no budget
-        of the run, as those of the record do."""
-        instance = self.instance
-        evaluations = instance.evaluations
-        # Dynamics asks for the vector field at independent points on either side of a kink.
-        # A branch selected by the timeline for its initial segment belongs only to that trajectory, and
-        # so do the bounds that hold its stores at its start: no bound holds a store here (the analysis
-        # reads the bounds itself). Each keyed read holds the entry of the time and the state.
-        instance.choose({})
-        instance.sides, instance.clock = (), None
-        instance.lower_flags = np.zeros(len(instance.stores), dtype=bool)
-        instance.upper_flags = np.zeros(len(instance.stores), dtype=bool)
-        instance.select(t, y)
-        try:
-            return instance.field(t, y)
-        finally:
-            instance.evaluations = evaluations
-
-
 class VectorField:
     """The rates of the active stores of a program's run at a state and a time, in canonical units
     per hour (see the module). A call `field(x, t)` gives the rates of the active stores at the active
@@ -165,58 +137,19 @@ class VectorField:
 
     def __init__(self, program, configuration):
         self.program, self.configuration = program, configuration
-        plan = self.plan = Plan.of(program, configuration)
-        run = self.run = Run(plan)
-        start, sizes, _ = run.prepare()
-        waiting = {id(connected) for connected in run.waiting}
-        moving, still, instances = [], [], {}
-        for connected in plan.sets:
-            name = (connected.flows or (connected.solver,))[0]
-            if connected.way == DECLARED and connected.moves:
-                raise ValueError(
-                    f'{name}: a declared solver determines these rates, and its problem moves; the '
-                    'field reads the rates of the continuous engine and of the sparse integrator'
-                )
-            if id(connected) in waiting and connected.way in (COMPONENT, SPARSE):
-                raise ValueError(
-                    f'{name}: these rates read what a declared solver gives, which settles after the '
-                    'setup; the field reads the run at its start'
-                )
-            # A set whose settings read a moving rate of another set integrates with it, on the
-            # sparse integrator (`ways.Ways.build`): its instance says whether it moves.
-            instance = run.ways.instance_of(connected.flows[0]) if connected.flows else None
-            if instance is not None and instance.moves:
-                moving.append(connected)
-                instances[id(instance)] = instance
-            else:
-                still.append(connected)
-        place = {name: k for k, name in enumerate(plan.values)}
-        stores = {name for instance in instances.values() for name in instance.stores}
-        self.state_ids = tuple(sorted(stores, key=place.__getitem__))
-        index = {name: k for k, name in enumerate(self.state_ids)}
-        self.moving = [
-            _Moving(instance, np.array([index[name] for name in instance.stores], dtype=int))
-            for instance in instances.values()
-        ]
-        reads = set().union(*(connected.reads for connected in moving))
-        self.base = np.array([float(start[name]) for name in self.state_ids], dtype=float)
-        self.rows = np.array([k for k, name in enumerate(self.state_ids) if name in reads], dtype=int)
-        self.names = tuple(self.state_ids[k] for k in self.rows)
-        resting = [name for name in self.state_ids if name not in reads]
-        resting += [store for connected in still for store in connected.stores]
-        self.passive = tuple(sorted(set(resting), key=place.__getitem__))
-        held = {
-            name for name in reads - set(self.state_ids) if name in place and plan.values[name].kind == STATE
-        }
-        self.held = tuple(sorted(held, key=place.__getitem__))
-        self.scales = np.array([float(sizes[name]) for name in self.names], dtype=float)
-        self.lower = np.array([run.bounds[name][0] for name in self.names], dtype=float)
-        self.upper = np.array([run.bounds[name][1] for name in self.names], dtype=float)
+        engine = self.engine = Field(program, configuration)
+        self.state_ids = engine.stores
+        self.names, self.passive, self.held = engine.active, engine.passive, engine.held
+        index = {name: k for k, name in enumerate(engine.stores)}
+        self.rows = np.array([index[name] for name in self.names], dtype=int)
+        self.base = np.array([engine.start[name] for name in engine.stores], dtype=float)
+        self.scales = np.array([engine.sizes[name] for name in self.names], dtype=float)
+        self.lower = np.array([engine.bounds[name][0] for name in self.names], dtype=float)
+        self.upper = np.array([engine.bounds[name][1] for name in self.names], dtype=float)
         # One of each active store's declared unit in canonical units: a value divided by it is the
         # value in the store's own unit.
-        units = [plan.values[name].unit for name in self.names]
-        self.unit_scales = np.array([plan.units.scale(unit) if unit else 1.0 for unit in units], dtype=float)
-        self.horizon = float(plan.horizon)
+        self.unit_scales = np.array([engine.units[name] for name in self.names], dtype=float)
+        self.horizon = engine.horizon
 
     @property
     def start(self):
@@ -231,11 +164,8 @@ class VectorField:
 
     def rates_of(self, y, t=0.0):
         """The rate of every store of the state `y` (`state_ids`) at the time t."""
-        y = np.asarray(y, dtype=float)
-        derivative = np.zeros(len(y))
         try:
-            for part in self.moving:
-                derivative[part.rows] = part.rates(float(t), y[part.rows])
+            derivative = self.engine.rates(t, y)
         except FAILURES as exc:
             raise OutsideDomain(str(exc)) from exc
         if not np.all(np.isfinite(derivative)):
@@ -249,29 +179,43 @@ class VectorField:
         """The finite-difference step of each active store at `x`."""
         return DIFFERENCE_STEP * np.maximum(np.abs(np.asarray(x, dtype=float)), self.scales)
 
+    def _beside(self, x, j, step, t=0.0):
+        """The active rates at `x` moved by `step` along the active store j, at the time t. None where
+        the moved state lies outside the bounds, or the field has no value there (`OutsideDomain`)."""
+        y = np.array(x, dtype=float)
+        y[j] += step
+        if y[j] < self.lower[j] or y[j] > self.upper[j]:
+            return None
+        try:
+            return self(y, t)
+        except OutsideDomain:
+            return None
+
     def jacobian(self, x, t=0.0):
         """The derivative of the active rates by the active values at `x`, per hour: central
-        differences, or one-sided ones where a bound lies within one step."""
+        differences, or one-sided ones where a bound lies within one step or the field has no value on
+        one side (`_beside`), as where a request falls below zero. `OutsideDomain` where it has no
+        value on either side."""
         x = np.asarray(x, dtype=float)
         h = self.steps(x)
         columns = []
         for j in range(len(x)):
-            up, down = x.copy(), x.copy()
-            up[j] += h[j]
-            down[j] -= h[j]
-            if down[j] < self.lower[j]:
-                columns.append((self(up, t) - self(x, t)) / h[j])
-            elif up[j] > self.upper[j]:
-                columns.append((self(x, t) - self(down, t)) / h[j])
+            ahead, behind = self._beside(x, j, h[j], t), self._beside(x, j, -h[j], t)
+            if ahead is not None and behind is not None:
+                columns.append((ahead - behind) / (2 * h[j]))
+            elif ahead is not None:
+                columns.append((ahead - self(x, t)) / h[j])
+            elif behind is not None:
+                columns.append((self(x, t) - behind) / h[j])
             else:
-                columns.append((self(up, t) - self(down, t)) / (2 * h[j]))
+                raise OutsideDomain(f'The field has no value on either side of {self.names[j]}')
         return np.array(columns).T if columns else np.zeros((0, 0))
 
     def one_sided(self, x, t=0.0):
         """(forward, backward, kinks): the derivative of the active rates by the active values at `x`,
         per hour, from forward and from backward differences, column by column, and for each column
         whether the field has a kink at `x`. Where a bound lies within one step, or the field has no
-        value on one side, both derivatives take the other side.
+        value on one side (`_beside`), both derivatives take the other side.
 
         At the kink of a min() or a max(), the central difference mixes the two sides. The test of a kink
         compares the second difference at the step and at half the step: on a smooth field it halves
@@ -282,21 +226,10 @@ class VectorField:
             return np.zeros((0, 0)), np.zeros((0, 0)), np.zeros(0, dtype=bool)
         h = self.steps(x)
         f0 = self(x, t)
-
-        def moved(j, step):
-            y = x.copy()
-            y[j] += step
-            if y[j] < self.lower[j] or y[j] > self.upper[j]:
-                return None
-            try:
-                return self(y, t)
-            except OutsideDomain:
-                return None
-
         forward, backward = np.zeros((n, n)), np.zeros((n, n))
         both = []
         for j in range(n):
-            up, down = moved(j, h[j]), moved(j, -h[j])
+            up, down = self._beside(x, j, h[j], t), self._beside(x, j, -h[j], t)
             if up is None and down is None:
                 raise OutsideDomain(f'The field has no value on either side of {self.names[j]}')
             ahead = (up - f0) / h[j] if up is not None else None
@@ -314,7 +247,7 @@ class VectorField:
             rows = jump > floor
             if not rows.any():
                 continue
-            up, down = moved(j, h[j] / 2), moved(j, -h[j] / 2)
+            up, down = self._beside(x, j, h[j] / 2, t), self._beside(x, j, -h[j] / 2, t)
             if up is None or down is None:
                 continue
             half = np.abs((up - 2 * f0 + down) / (h[j] / 2)) * sizes[:, j]

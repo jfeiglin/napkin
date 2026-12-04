@@ -25,7 +25,7 @@ yard:
 def installed():
     model = compile_text(SOURCE, {'L': {'volume': 1}, 'h': {'time': 1}})
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare(now=False)
+    run.prepare()
     run.moment.setup()
     (way,) = run.ways.instances
     assert isinstance(way, Sparse) and len(way.levels) == 2

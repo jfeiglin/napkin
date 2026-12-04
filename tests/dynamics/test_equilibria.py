@@ -7,8 +7,9 @@ one equilibrium, whose eigenvalues are those of its matrix.
 The search must cross what stops Newton's line search: a kink where the residual has a local minimum,
 and a smooth local minimum of the residual. A line of equilibria is one equilibrium with one neutral
 mode, and a fold point with the same linear part is not. A rest on a kink takes the class of its less
-stable side, and a smooth rest, however curved, is no kink. Each expectation is a closed form of the
-field (tests/dynamics/models.py)."""
+stable side, and a smooth rest, however curved, is no kink. The search starts near the start of the
+run: a rest far from it, as the capacity of logistic growth, needs a box or a state from the caller.
+Each expectation is a closed form of the field (tests/dynamics/models.py)."""
 
 from __future__ import annotations
 
@@ -28,6 +29,7 @@ from napkin.dynamics import (
     newton,
     vector_field,
 )
+from napkin.dynamics.equilibria import starting_points
 from tests.dynamics.models import (
     CENTRE,
     cubic,
@@ -35,6 +37,7 @@ from tests.dynamics.models import (
     fold_and_decay,
     kinked_stall,
     linear,
+    logistic,
     ridge,
     semistable,
 )
@@ -194,3 +197,37 @@ def test_a_smooth_rest_is_no_kink_however_curved(mu):
         forward, backward, kinks = field.one_sided(x)
         assert (forward - backward)[0, 0] == pytest.approx(-2 * field.steps(x)[0], rel=1e-2)
         assert not kinks.any()
+
+
+def test_the_default_box_holds_the_states_near_the_start():
+    # The start 0.1 person and the size 1 person give the default box [0, 3.1] people. The capacity
+    # K = 10 people lies outside it, so the search finds the rest 0 only.
+    field = vector_field(*logistic())
+    points = np.array(list(starting_points(field, 64, seed=0)))
+    assert points.min() >= 0.0 and points.max() <= 0.1 + 3
+    (found,) = equilibria(field)
+    assert found.value('pop.x') == pytest.approx(0.0, abs=1e-9)
+    assert found.stability == UNSTABLE
+
+
+@pytest.mark.parametrize(('one_flow', 'rel'), [(False, 1e-5), (True, 1e-3)])
+def test_a_box_or_a_state_that_the_caller_gives_finds_a_far_rest(one_flow, rel):
+    # x' = x (K - x) / (K T): the rest 0 has the eigenvalue 1 / T, the rest K the eigenvalue -1 / T. One
+    # flow asks a request below zero above K, where the field has no value. Its rest lies within the
+    # band of the request above K, where the request counts as zero, so the backward difference there
+    # leaves out at most the band over the step: 5 parts in 10^4 of the eigenvalue.
+    field = vector_field(*logistic(one_flow=one_flow))
+    low, high = equilibria(field, box={'pop.x': (0.0, 20.0)})
+    assert low.value('pop.x') == pytest.approx(0.0, abs=1e-9)
+    assert high.value('pop.x') == pytest.approx(10.0, abs=1e-8)
+    assert (low.stability, high.stability) == (UNSTABLE, STABLE)
+    assert low.eigenvalues[0].real == pytest.approx(0.2, rel=1e-5)
+    assert high.eigenvalues[0].real == pytest.approx(-0.2, rel=rel)
+    found = equilibria(field, include=[np.array([9.0])])
+    assert [item.value('pop.x') for item in found] == pytest.approx([0.0, 10.0], abs=1e-8)
+
+
+def test_a_box_names_active_stores_only():
+    field = vector_field(*logistic())
+    with pytest.raises(ValueError, match=r'pop\.capacity, which is no active store'):
+        equilibria(field, box={'pop.capacity': (1.0, 20.0)})

@@ -22,6 +22,7 @@ from dataclasses import replace
 import pytest
 
 from napkin import store
+from napkin.engine.field import at_start
 from napkin.engine.timeline import Plan, Run, read
 from napkin.engine.timeline.record import requested
 from napkin.program.build import (
@@ -269,7 +270,7 @@ def test_a_rolled_back_posting_does_not_use_the_budget():
     name = 'plant.want'
     key = Key('plant', ('want',))
     run = Run(Plan.of(program, Configuration(Request(7, everything=False, keys=(key,), pieces=1))))
-    run.prepare()
+    at_start(run)
     recorder = run.recorder
     original = recorder.record(0, ongoing=True)
     tx = Tx('plant.tick#0')

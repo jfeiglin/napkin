@@ -10,6 +10,7 @@ from scipy.integrate._ivp.radau import C
 
 from napkin.engine.continuous import rate_guard
 from napkin.engine.continuous.transfers import CollocationRates, radau_amount
+from napkin.engine.field import at_start
 from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.declared import MovingDeclared
 from napkin.engine.timeline.rate_scope import rate_node
@@ -27,7 +28,7 @@ yard:
     water: L = 0 L
 """)
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare()
+    at_start(run)
     g = rate_guard.RateGuard(run, {}, {}, None)
     g.rates.append(('input', node, (0,)))
     return g
@@ -248,7 +249,7 @@ yard:
         request = formula(10 L/h if t <= this.threshold else 0 L/h)
 """)
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare()
+    at_start(run)
     name = 'yard.fill.request'
     guard = rate_guard.RateGuard(run, {name: ('yard.water',)}, {'yard.water': 0}, rate_node)
     _, node, _ = guard.rates[0]
@@ -287,7 +288,7 @@ yard:
         request = formula(10 L/h if {test} else 0 L/h)
 """)
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare()
+    at_start(run)
     name = 'yard.fill.request'
     g = rate_guard.RateGuard(run, {name: ('yard.water',)}, {'yard.water': 0}, rate_node)
     _, node, _ = g.rates[0]

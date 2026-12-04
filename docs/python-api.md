@@ -506,6 +506,25 @@ member, a text or a distribution.
 - The values that do not move between moments keep their values at the start. No stage runs, and no
   trigger fires.
 
+What the module promises:
+
+- **The equations of a run.** The field starts the run as every run starts: the values at the start,
+  the checks of the setup, and the size and the bounds of each stock. Then each connected set starts
+  at time 0, on the method of a run: `Configuration.method` chooses it, or the engine chooses it (see
+  [The method of a run](#the-method-of-a-run)). The rates of the field are the rates that this method
+  integrates in a run.
+- **Inside the bounds.** No bound holds a stock, so the field is the field inside the bounds.
+  Capacities, the settings of endpoints and local sharing apply.
+- **Where the field has a value.** A request below zero by more than its comparison band stops a
+  run. At such a state the field has no value: `field(x)` gives `OutsideDomain`, as it does where a
+  formula fails. A derivative next to such a state takes the difference on the side that has a value.
+- **No field.** A connected set of a declared solver whose problem moves has no field. A set whose
+  rates read what a declared solver gives has no field too. `vector_field` names the set
+  (`ValueError`).
+- **The interface.** The module reads the engine through one module, `napkin.engine.field`: the field
+  of a run at its start, and the ranges of the values of a program. Of the rest of the engine, it uses
+  public names only. A test makes sure of this (`tests/architecture/test_dynamics.py`).
+
 | Function | What it gives |
 | --- | --- |
 | `equilibria(field, *, t=0.0, starts=32, seed=0, box=None, tol=1e-10, include=())` | Each distinct equilibrium (`Equilibrium`: `state`, `eigenvalues`, `stability`, `value(name)`) |
@@ -516,6 +535,12 @@ member, a text or a distribution.
 | `state_threshold(program, configuration, path, low, high, classify, *, tol)` | The start value of a stored value where the class of the run's end changes |
 | `input_factors(program, configuration, names)`, `run_function(program, configuration, path, *, time=None)` | The ranges of inputs, and a function of their values: the value of a path at a time |
 | `morris(f, factors, ...)`, `sobol(f, factors, *, samples, ...)` | Morris screening and Sobol indices of such a function |
+
+`equilibria` searches from the state at the start and from `starts` seeded points of a box. `box`
+gives the stocks their spans: `{name of a stock: (low, high)}`, in canonical units. A stock that `box`
+does not name spans its value at the start plus or minus three sizes, inside its bounds. Thus the
+search can miss an equilibrium far from the start. To find it, give a box that holds it, or a state
+near it in `include`.
 
 The model `room` is a waiting room. People come at a fixed rate, and a share of them leaves each hour:
 

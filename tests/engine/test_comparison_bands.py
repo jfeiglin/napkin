@@ -181,6 +181,7 @@ def test_sparse_template_filters_each_member_at_its_own_scale(through_choice):
     requests start at 1 L/h, the finer rows' at 7 L/h. A choice of a coarse and a fine value has the
     larger floor of the two on every row (docs/language/numerics.md): every row counts the signal as
     zero. A signal outside both bands is zero on no row."""
+    from napkin.engine.field import at_start
     from napkin.engine.timeline import Plan, Run
     from napkin.engine.timeline.sparse import Sparse
     from napkin.program.build import endpoint, flow, ifelse, input_
@@ -217,7 +218,7 @@ def test_sparse_template_filters_each_member_at_its_own_scale(through_choice):
         b.table('cells', cell, [{'resolution': x} for x in (1, 0.001, 1, 0.001)])
         program = b.finish()
         timeline = Run(Plan.of(program, cfg))
-        assert all(isinstance(way, Sparse) for way in timeline.prepare()[2])
+        assert all(isinstance(way, Sparse) for way in at_start(timeline)[2])
         record = run(program, cfg)
         assert record.failure is None
         names = [Key(f'cells[{i}]', ('fill', 'actual_rate')) for i in range(4)]
