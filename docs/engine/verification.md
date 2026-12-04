@@ -3,7 +3,7 @@
 A test of the engine compares the engine with something that does not depend on it. That can be an
 exact interpreter, a closed form, exact fractions, or the same run in another spelling. Agreement of two
 builds of the engine is no proof of the mathematics. This page tells which checks exist, how to run
-them, and how to measure the speed of the engine. The engine terms (ledger, crossing tolerance) are defined in
+them, and how to measure the speed of the engine. The engine terms (residue, crossing tolerance) are defined in
 [README.md](README.md#engine-terms).
 
 ## The reference interpreter
@@ -52,7 +52,7 @@ The nine first transformations:
 | `artifact` | Saves the compiled artifact and loads it again. |
 | `checkpoint` | Stops at a breakpoint, saves the checkpoint as text, and resumes it. |
 | `sparse` | Runs the moving set on Sparse in place of Component. |
-| `roundoff` | Moves each ledger read of a decision two places each way (next section). |
+| `invariants` | Changes nothing: the record of the model must keep the rules of every record (next section). |
 
 The other 35 transformations each check one decision of the engine. Each family has the commit that
 first recorded its failures, before the fix ([owners.md](owners.md#audit-repairs) names the owners):
@@ -63,7 +63,7 @@ first recorded its failures, before the fix ([owners.md](owners.md#audit-repairs
 | `comparison_gap`, `comparison_range` | S2: the comparison band and the exact gap. | `caa796d` |
 | `authored_units`, `authored_cells`, `authored_cli` | S6: authored numbers are exact. | `bf35dc2` |
 | `switch_component`, `switch_sparse`, `switch_declared`, `switch_selection` | S3: the side of a switch by its band. | `a247a0f` |
-| `stock_inventory`, `stock_capacity`, `stock_edit` | S4: the exact stock ledger. | `6222254` |
+| `stock_inventory`, `stock_capacity`, `stock_edit` | S4: the balances of the stocks and the decisions at their bounds. | `6222254` |
 | `reversible_bounds`, `simultaneous_bounds` | S9: bounds inside a step. | `67e011b` |
 | `cross_rate` | P1: a rate that reads the rate of another set. | `8106ca2` |
 | `collection_scope`, `collection_kind`, `filter_history`, `authoring_parity` | S5: scopes, collections and the two authoring forms. | `222ee15` |
@@ -83,20 +83,21 @@ first recorded its failures, before the fix ([owners.md](owners.md#audit-repairs
 - A decision can differ only where the trace records a near-tie at it. The comparison then checks the
   moves of the stages before it at that time, and ends there.
 
-## The roundoff probe
+## The rules of every record
 
-The ledger of a stock and the trajectory of its method agree to a few units in the last place. The
-direction of that difference depends on the platform's arithmetic (the OpenBLAS kernel, Linux or
-macOS). So no decision may change with those last places.
+A stock has one level, the float of its method ([change 37](../design/decisions.md#change-37)). Its
+books balance to roundoff, not exactly, and the direction of that roundoff depends on the platform's
+arithmetic (the OpenBLAS kernel, Linux or macOS). So the tests check the rules that hold whatever the
+roundoff:
 
-`stocks.LEDGER_PROBE` (`napkin/engine/timeline/stocks.py`) is zero in every real run. A test sets it to
-`-2` or `2`. Then each ledger read that a decision makes, and each start of a new trajectory, moves
-that many units in the last place (`stocks.probed`). Each case must still give its specified answer.
-
-- `tests/engine/test_ledger_roundoff.py` runs six cases, each with `-2` and `2`. Each case once gave a
-  different answer on Linux than on macOS.
-- The corpus transformation `roundoff` applies the same probe, with `-2` and `2`, to the generated
-  models.
+- The corpus transformation `invariants` runs the generated model and checks its record with the
+  rules of every record (`tools.verify.invariants`): each stock inside its bounds and conserved to
+  roundoff, each actual rate inside its capacity, and each served fraction in [0, 1]. `tools.verify`
+  applies the same rules to each case of its sets.
+- The engine checks the residue of each stock at each contact and each step, inside its band
+  ([README.md](README.md#the-level-of-a-stock)).
+- `tests/engine/test_gate_roundoff.py` gives the level that a gate reads at the end of a solver step a
+  roundoff of each sign. The gate must open where the solver empties the stock.
 
 ## Other exact checks
 

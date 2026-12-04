@@ -4,7 +4,7 @@ timeline reaches a moment."""
 from abc import ABC, abstractmethod
 from bisect import bisect_right
 from functools import cached_property
-from math import inf, nextafter
+from math import inf
 from types import MappingProxyType
 
 from ...core import expr as nodes
@@ -12,7 +12,6 @@ from ...core.units import rational
 from ..continuous import rate_guard
 from ..continuous.transfers import ClockLeg, HeldAmounts, certified_amount, clock_primitive, held_elapsed
 from .rate_scope import clock_rates, rate_node
-from .stocks import RestingAmounts, RestingRates
 
 
 class Way(ABC):
@@ -22,7 +21,7 @@ class Way(ABC):
     operations below that are abstract.
 
     A way that moves between moments has two positions, which only its own methods move: the end of
-    the transfers in its ledger (`commit_through`), and `recorded_through`, the end of the history
+    the transfers that it booked (`commit_through`), and `recorded_through`, the end of the history
     that the recorder holds (`record_through`). Each moves only forward, and the recorded one never
     passes the booked one, so an observation can book transfers without a fit of the history, and a
     fit reads only booked transfers. A way that holds its values between moments has neither, and
@@ -90,8 +89,7 @@ class Way(ABC):
 
     @abstractmethod
     def _transferred(self, name, t):
-        """The amount that the connection `name` carried from the instance's start to t, before the
-        corrections of the ledger (`raw_transferred`)."""
+        """The amount that the connection `name` carried from the instance's start to t (`transferred`)."""
 
     # What a method can do. Callers ask these, never the class of an instance.
     # The name of the method (`plan.METHODS`), which the registry of the methods maps to its class and
@@ -127,8 +125,7 @@ class Way(ABC):
     # them, each path takes its value again, and `restored` makes what derives from those values.
     # Every other attribute that an instance holds is in `derived`: its constructor, the run or
     # `restored` makes it again.
-    saved = 'donor certified adjustments resting resting_rates arrival'
-    derived = 'run clock_rates arrival_rates arrival_amounts'
+    derived = 'run clock_rates arrival_amounts'
 
     @classmethod
     def state(cls):
@@ -145,23 +142,6 @@ class Way(ABC):
         its sets, their keys, the time from which it runs and the value of each of its stores."""
         return self.sets, self.keys, self.t0, dict(zip(self.stores, self.y.tolist(), strict=True))
 
-    @property
-    def arrival(self):
-        """The rates of the incoming step that a checkpoint at the run's time keeps (`arrival_rates`):
-        while a step that starts before then is pending, those of the connections of the stocks at
-        rest on a bound. (time, {connection: rate}), or None."""
-        kept = self.arrival_rates
-        if self.resting is not None and self.pending is not None:
-            end = self.run.now
-            if self.holds_incoming(end):
-                left = self.incoming_rates(nextafter(end, -inf))
-                kept = end, {name: left(name) for name in self.resting.incident}
-        return kept
-
-    @arrival.setter
-    def arrival(self, kept):
-        self.arrival_rates = kept
-
     def restored(self):  # noqa: B027 (most methods derive nothing from their saved state)
         """At load, after each saved path has its value again (`saved`): make what derives from them."""
 
@@ -170,21 +150,14 @@ class Way(ABC):
     solver = None  # the live integrator of a way that steps it one step at a time (the sparse one)
     trial = None  # the state at which a declared solver tries its step (`MovingDeclared`)
     region = None  # the branches that the present segment runs on (`region.Region`)
-    faces = None  # the faces of its stocks (`stocks.StockFaces`)
+    faces = None  # the faces of its stocks (`allocation.StockFaces`)
     declared = None  # the declared solver of the set (`plan.Solver`)
     held_rates = frozenset()  # the rates of a way that moves that hold through the present segment
     cap_turns = ()  # the times at which a request meets a hard limit (`capacity_turns`)
     following = MappingProxyType({})  # the ways whose stores a sparse group reads, by store
-    # The ledger, as it is (packages D2 and D2c replace it): the single donor of a pipe, the certified
-    # prefixes, the corrections, the rates and amounts of the arrival that a checkpoint kept, and the
-    # stocks at rest on a bound.
-    donor = None
-    certified = None
-    adjustments = None
-    arrival_rates = None
+    # The amounts of the legs at the arrival of a restored run (`saved.restore`), which `_transferred`
+    # reads at that time.
     arrival_amounts = None
-    resting_rates = None
-    resting = None
     recorded_through = None  # end of the history given to the recorder (None: none yet)
 
     def breaks(self, start, end):
@@ -209,106 +182,18 @@ class Way(ABC):
         """Whether the recorder holds this way's history through t."""
         return self.recorded_through is not None and self.recorded_through >= t
 
-    def holds_incoming(self, end):
-        """Whether a pending step starts before `end`: its incoming rates there are not yet settled."""
-        return False
-
     def prepare_clock_rates(self, *, observe):
         """Bind the scope once per installation, including reconstructed checkpoint ways."""
         self.clock_rates = clock_rates(self.run, self.flows, self.stores, observe=observe)
 
     def transferred(self, name, t):
-        """Cumulative physical amount on an accepted prefix, including precision-certified legs."""
-        value = self.raw_transferred(name, t)
-        if self.resting is not None:
-            value += self.resting.amount(self, name, t)
-        return value
-
-    def raw_transferred(self, name, t):
-        certified = self.certified
-        if certified is not None:
-            entry = certified.get(name)
-            if entry is not None and t == entry[0] and t <= self.run.now:
-                return entry[1]
-        value = self._transferred(name, t)
-        donor = self.donor
-        if donor is not None and name == donor[0]:
-            # When almost all of a single pipe's source has left, its remaining stock
-            # is better conditioned than subtracting an integral nearly as large as its start.
-            level = self.accepted_level(donor[1], t)
-            if 0 <= level < donor[2] / 2:
-                value = rational(donor[2]) - rational(level)
-        if self.resting_rates is not None and (offset := self.resting_rates.offsets.get(name)) is not None:
-            since, adjustment = offset
-            if since != t:
-                value += adjustment * held_elapsed(since, t)
-        changes = self.adjustments
-        return value + changes.get(name, 0) if changes else value
-
-    def held_value(self, name, t):
-        """A value at t on the branches of the present segment (`integrate.branch_expression`), as
-        this way applied it there (`region`, None for a way that holds none: inside a segment only a
-        located switch changes a branch). A check over the segment's accepted window reads what the
-        segment ran on, never a comparison decided again at each time: near a located switch the raw
-        comparison can flip inside its band before the switch."""
-        region = self.region
-        return self.run.value(name, t) if region is None else self.run.in_region(name, t, region)
-
-    def resting_value(self, name, t):
-        if self.resting_rates is not None:
-            side = self.resting_rates.sides.get(self.place[name])
-            if side is not None:
-                return float(self.y[self.place[name]])
-        if self.resting is not None and name in self.resting.rows:
-            bound = self.resting.rows[name][0]
-            return bound
-        return None
-
-    def set_resting(self, levels, t):
-        if not levels and self.resting is None:
-            return
-        if self.resting is None:
-            self.resting = RestingAmounts()
-        self.resting.update(self, levels, t)
-        if not self.resting.rows:
-            self.resting = None
-
-    def balance_rates(self, changed, rates, t):
-        if changed:
-            if self.resting_rates is None:
-                self.resting_rates = RestingRates()
-            self.resting_rates.update(self, changed, rates, t)
-
-    def single_donor(self, values):
-        if len(self.leg_rows) == 1 and not self.amounts.clocks:
-            name = next(iter(self.leg_rows))
-            leg = self.run.plan.connections[name]
-            if leg.source is not None and leg.source != leg.sink and values[leg.source] > 0:
-                self.donor = name, leg.source, float(values[leg.source])
-
-    def correct(self, name, amount):
-        if self.resting is not None:
-            self.resting.invalidate()
-        if self.adjustments is None:
-            self.adjustments = {}
-        self.adjustments[name] = self.adjustments.get(name, 0) + amount
-        if self.certified is not None and name in self.certified:
-            t, total = self.certified[name]
-            self.certified[name] = t, total + amount
+        """The amount that the connection `name` carried from the instance's start to t, on the accepted
+        prefix (`_transferred`): for the record and the residues of the books, never a level."""
+        return self._transferred(name, t)
 
     def accept_amounts(self, start, end, amounts):
+        """Book the amounts that the legs carried over the accepted interval [start, end]."""
         self.amounts.accept(start, end, amounts)
-        if self.resting is not None:
-            self.resting.invalidate()
-
-    def certify(self, name, start, end, amount):
-        """Retain a higher-precision prefix at the time accepted for both ends of this leg."""
-        base = self.transferred(name, start)
-        if self.certified is None:
-            self.certified = {}
-        self.certified[name] = end, base + amount
-        if self.resting is not None:
-            self.resting.invalidate()
 
     def watch_leg(self, name, start, *, label=None):
         """Integrate the actual directed rate for a boundary-sensitive stock. Separate an exact
@@ -317,11 +202,6 @@ class Way(ABC):
         rate = f'{name}.actual_rate'
         if isinstance(self.amounts, HeldAmounts) or rate in self.held_rates:
             speed = rational(run.value(rate, start))
-            if (
-                self.resting_rates is not None
-                and (offset := self.resting_rates.offsets.get(name)) is not None
-            ):
-                speed += offset[1]
             return lambda a, b: (held_elapsed(a, b) * speed, 0)
         row = self.leg_rows[name]
         leg = self.amounts.clocks.get(row)
@@ -387,10 +267,6 @@ class Way(ABC):
     def accepted_level(self, name, t):
         opening = self.run.opening_levels if t == self.run.now else {}
         return opening[name] if name in opening else self.incoming_level(name, t)
-
-    def incoming_rates(self, t):
-        """The physical directed rates on the already installed trajectory."""
-        return lambda name: self.run.value(f'{name}.actual_rate', t)
 
     def arrive(self, t, through):
         """Close the incoming segment after the stages and give the names the re-share needs."""
@@ -470,7 +346,7 @@ class MovingTransfers(Way):
     @abstractmethod
     def _pending_amount(self, row, t):
         """The amount that the connection of `row` carries on the pending step through t, which the
-        prefix of the ledger reads (`_transferred`)."""
+        accepted prefix reads (`_transferred`)."""
 
     # The hooks of `Way` that only a method that moves fills (a way whose values hold has their
     # defaults there): each moving method does them.
@@ -598,12 +474,6 @@ class MovingTransfers(Way):
 
     def _pending_end(self):
         return self.pending.end
-
-    def _pending_start(self):
-        return self.pending.start
-
-    def holds_incoming(self, end):
-        return self.pending is not None and self._pending_start() < end
 
     @property
     def probe_until(self):

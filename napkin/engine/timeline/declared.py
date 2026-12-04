@@ -49,7 +49,6 @@ published.
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import math
 from itertools import pairwise
@@ -59,29 +58,19 @@ from scipy.integrate import OdeSolution
 
 from ...core import expr as nodes
 from ...core.errors import ExpressionError
-from ...core.units import rational
 from .. import departure
 from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop
-from ..continuous.transfers import (
-    HeldAmounts,
-    MovingAmounts,
-    certified_amount,
-    clock_primitive,
-    polynomial_amount,
-)
+from ..continuous.transfers import HeldAmounts, MovingAmounts
 from ..failures import SimulationError
 from ..numerics import HIGHS_FEASIBILITY
 from ..solve import SolveFailure, Solver
 from .contacts import continued_lines, put_bounds, put_lines
-from .former import Former, _relations
+from .former import Former
 from .lines import LineState
 from .network import (
-    BACKWARD,
     DIRECT,
     IN,
-    LEG,
-    LEGS,
     OUT,
     network_of,
 )
@@ -90,10 +79,6 @@ from .reads import lazily
 from .record import fitted
 from .region import Region, key_surfaces
 from .way import MovingTransfers, Way
-
-
-class _ChangingRow(Exception):
-    """A bound on a proposed change cannot be isolated on the accepted interval."""
 
 
 class DeclaredWay(Way):
@@ -358,192 +343,6 @@ class DeclaredWay(Way):
                 )
         return result
 
-    def placement_rows(self, name):
-        """Hard relation identities shared by proposed changes on this physical leg."""
-        former = self.former
-        if not hasattr(former, 'cols'):
-            self._problem(self.run.now, *self.faces.flags(self.y))
-        rows = getattr(former, 'hard_incidence', None)
-        if rows is None:
-            rows = former.hard_incidence = {}
-
-            def columns(terms):
-                for j in terms:
-                    if j >= 0:
-                        yield j
-                    else:
-                        yield from columns(former.pending[-j - 1][1].terms)
-
-            for key, terms, _, _ in former.rows:
-                if key[0] == 'relation':
-                    for j in set(columns(terms)):
-                        rows.setdefault(j, []).append(('relation', self.declared.id, key))
-        f = self.net.of[self.leg_rows[name]]
-        return rows.get(former.cols[former._flow_name(int(f))], ())
-
-    def placement_relation(self, changes, t, *, rates=False, interval=None):
-        """Check the proposed physical incidence against the declared hard rows. An
-        equality permits only changes in its null space. Inequalities have the slack
-        of the accepted interval; a moving row is checked on its incoming allocation."""
-        if not self.declared.constraints:
-            return None
-        former, net = self.former, self.net
-        if not hasattr(former, 'cols'):
-            self._problem(t, *self.faces.flags(self.y))
-        columns = {}
-        for name, delta in changes.items():
-            c = self.leg_rows[name]
-            f = net.of[c]
-            column = former.cols[former._flow_name(int(f))]
-            role = net.roles[c]
-            if role == LEG:
-                fraction = None
-                for other in net.conns.of(f):
-                    request = former.requests[other]
-                    value = changes.get(net.connections[other], 0)
-                    if not request:
-                        if value:
-                            return self.flows[f]
-                        continue
-                    part = value / rational(request)
-                    if fraction is not None and part != fraction:
-                        return self.flows[f]
-                    fraction = part
-                columns[column] = fraction or 0
-            else:
-                columns[column] = columns.get(column, 0) + (delta if role != BACKWARD else -delta)
-        for key, terms, lower, upper in former.rows:
-            if key[0] != 'relation':
-                continue
-            if not rates and self.moves and any(j in columns for j in terms):
-                origin = key[1]
-                source = dict(self.declared.constraints)[origin]
-                dependency = self.plan.field_inputs(self.plan.expansion(source))
-                if dependency.time or not dependency.leaves.isdisjoint(self.place):
-                    start = self.amounts.through
-                    if not self._moving_relation(key, source, columns, terms, start, t):
-                        return origin
-                    if (
-                        interval is not None
-                        and interval.start > start
-                        and not self._moving_relation(key, source, columns, terms, interval.start, t)
-                    ):
-                        return origin
-                    continue
-            delta = sum(rational(coef) * columns[j] for j, coef in terms.items() if j in columns)
-            if not delta:
-                continue
-            if lower == upper:
-                return key[1]
-            if (delta < 0 and not math.isfinite(lower)) or (delta > 0 and not math.isfinite(upper)):
-                continue
-            arrays = former.problem_.arrays()
-            starts = [self.t0]
-            if interval is not None and interval.start > self.t0:
-                starts.append(interval.start)
-            for start in starts:
-                duration = 1 if rates else rational(t) - rational(start)
-                value = 0
-                for j, coefficient in terms.items():
-                    kind, name = arrays.keys[j][:2]
-                    if kind == 'flow':
-                        f = self.row[name]
-                        if rates or net.kinds[f] == LEGS:
-                            amount = rational(self.value[f]) * duration
-                        else:
-                            amount = 0
-                            for c in net.conns.of(f):
-                                flow_name = net.connections[c]
-                                gross = self.raw_transferred(flow_name, t)
-                                if start != self.t0:
-                                    gross -= self.raw_transferred(flow_name, start)
-                                amount += gross * (-1 if net.roles[c] == BACKWARD else 1)
-                    elif kind == 'value' and name in self.results:
-                        amount = rational(self.results[name]) * duration
-                    else:
-                        return key[1]
-                    value += rational(coefficient) * amount
-                if (delta > 0 and value + delta > rational(upper) * duration) or (
-                    delta < 0 and value + delta < rational(lower) * duration
-                ):
-                    return key[1]
-        return None
-
-    def _moving_relation(self, key, node, changes, terms, start, end):
-        """Integrate a hard row over the same accepted interval as the proposed leg
-        posting. Solve the row for an affected flow and integrate its actual limit.
-        A second changed flow contributes its mean adjustment over that prefix."""
-        if start >= end:
-            return False
-        changed = [j for j in terms if changes.get(j)]
-        if not changed:
-            return True
-        pivot = max(changed, key=lambda j: abs(terms[j]))
-        variables = self.former.problem_.keys
-        if variables[pivot][0] != 'flow':
-            return False
-        flow = self.row[variables[pivot][1]]
-        if self.net.kinds[flow] == LEGS:
-            return False  # proportional legs already require their common fraction
-        duration = rational(end) - rational(start)
-        # The independent reader uses the same active expression branches and column
-        # numbering as the incoming solve. Its symbolic caches never touch that solve.
-        reader = copy.copy(self.former)
-        sign = 1 if terms[pivot] > 0 else -1
-        equality = self.former.rows and any(
-            item == key and lower == upper for item, _, lower, upper in self.former.rows
-        )
-
-        def bound(at):
-            reader.t, reader._names = at, {}
-            reader.convex, reader.parts, reader.pending = set(), {}, []
-            found = [item for item in _relations(reader.value(node), key[1]) if item[2] == key[2:-1]]
-            if len(found) <= key[-1]:
-                raise _ChangingRow
-            affine, _, _ = found[key[-1]]
-            coefficient = affine.terms.get(pivot, 0.0)
-            if coefficient * sign <= 0 or any(j < 0 for j in affine.terms):
-                raise _ChangingRow
-            other = -affine.constant
-            if len(affine.terms) > 1:
-                flows, results, *_ = self._at(at, self._state(at))
-                for j, factor in affine.terms.items():
-                    if j != pivot:
-                        kind, name = variables[j][:2]
-                        value = flows[self.row[name]] if kind == 'flow' else results[name]
-                        other -= factor * (value + float(changes.get(j, 0) / duration))
-            return other / coefficient
-
-        primitive = None
-        if isinstance(node, nodes.Compare) and len(node.operands) == 2:
-            for subject, threshold in (node.operands, node.operands[::-1]):
-                if isinstance(subject, nodes.Ref) and reader.cols.get(subject.name) == pivot:
-                    primitive = clock_primitive(threshold, self.plan)
-                    break
-        if primitive is None:
-            try:
-                limit = certified_amount(
-                    bound,
-                    start,
-                    end,
-                    f'{key[1]}: cannot certify the integrated hard relation',
-                    self.breaks(start, end),
-                )
-            except _ChangingRow:
-                return False
-        else:
-            limit = polynomial_amount(primitive, start, end)
-        actual = sum(
-            (
-                self.raw_transferred(self.net.connections[c], end)
-                - self.raw_transferred(self.net.connections[c], start)
-            )
-            * (-1 if self.net.roles[c] == BACKWARD else 1)
-            for c in self.net.conns.of(flow)
-        )
-        proposed = actual + changes[pivot]
-        return proposed == limit if equality else sign * proposed <= sign * limit
-
     def physical_rates(self, flows, requests=None):
         """The nonnegative rate on each directed connection in an actual allocation."""
         requests = self.former.requests if requests is None else requests
@@ -692,8 +491,8 @@ class Segment:
         self.start, self.end, self.solution, self.event = start, end, solution, event
         self.plain = plain
         self.followed = False
-        # The balances of the stores at the start of a held problem's segment, which its history opens
-        # with: read when the segment is made, while the ledger stands there (`MovingDeclared._pieces`).
+        # The levels of the stores at the start of a held problem's segment, which its history opens
+        # with: read when the segment is made, while the run stands there (`MovingDeclared._pieces`).
         self.openings = openings
 
     def due(self, through):
@@ -792,8 +591,6 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             or self.connected.rates
             or not dependencies.leaves.isdisjoint(self.plan.moving)
         )
-        if self.held_problem:
-            self.donor = None
         # The ways that give the rates and results that move which the problem reads, by name: each
         # segment ends by the end of their next steps (`peek`), and reads their rates on them.
         self.following = run.ways.producers(self.connected.rates)

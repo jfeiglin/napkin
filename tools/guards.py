@@ -215,7 +215,7 @@ GUARDS = {
         'tests/model/test_long_expressions.py',
         'tests/engine/test_rate_guard.py',
         'tests/engine/test_radau.py',
-        'tests/engine/test_ledger_roundoff.py',
+        'tests/engine/test_gate_roundoff.py',
     ],
     'napkin/core/units.py': [
         'tests/test_catalogue_units.py',
@@ -535,7 +535,7 @@ GUARDS = {
     ],
     'napkin/engine/timeline/books.py': [
         'tests/engine/test_books.py',
-        'tests/engine/test_ledger_roundoff.py',
+        'tests/engine/test_gate_roundoff.py',
         'tests/engine/test_grouped_contacts.py',
         'tests/engine/test_simultaneous_stock_bounds.py',
         'tests/engine/test_threshold_contacts.py',
@@ -593,7 +593,6 @@ GUARDS = {
     'napkin/engine/timeline/declared.py': [
         *SOLVERS,
         *DECLARED,
-        'tests/engine/test_declared_builder.py',
         'tests/engine/solve/test_ranks.py',
         'tests/engine/test_moving_solver_bounds.py',
         'tests/engine/test_frozen_numerical_prefix.py',
@@ -691,7 +690,7 @@ GUARDS = {
         'tests/engine/test_named_values.py',
         'tests/engine/test_horizon_reads.py',
         'tests/engine/test_accepted_transfers.py',
-        'tests/engine/test_ledger_roundoff.py',
+        'tests/engine/test_gate_roundoff.py',
         'tests/engine/test_vanishing_requests.py',
         'tests/engine/test_allocated_leg_amounts.py',
         'tests/engine/test_valve_allocation.py',
@@ -817,7 +816,7 @@ GUARDS = {
         'tests/engine/test_port_invariance.py',
         'tests/engine/test_resting_stock_incidence.py',
         'tests/engine/test_moving_placement_capacity.py',
-        'tests/engine/test_ledger_roundoff.py',
+        'tests/engine/test_gate_roundoff.py',
         'tests/engine/test_lazy_stock_posting.py',
         'tests/engine/test_stock_posting_boundaries.py',
         'tests/engine/test_finite_stock_boundaries.py',
@@ -828,7 +827,7 @@ GUARDS = {
     'napkin/engine/timeline/triggers.py': [
         'tests/engine/test_watched_reads.py',
         'tests/engine/test_turning_values.py',
-        'tests/engine/test_ledger_roundoff.py',
+        'tests/engine/test_gate_roundoff.py',
         'tests/engine/test_firing_values.py',
         'tests/engine/test_trigger_classes.py',
         'tests/engine/test_solver_guard.py',

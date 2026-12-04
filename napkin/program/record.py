@@ -56,11 +56,8 @@ manifest of what it holds (R-A4a-07, R-A4a-08).
   requested values read under the definitions and occurrences of its trace
   (`engine/timeline/record.requested`). A run past its budget stops where its record ends,
   before any later stop.
-- **The budget** (`Record.within`, R-A4a-07): Count the trajectory pieces and actual stock
-  postings of the requested values that the record keeps, including postings at the cutoff. At an
-  inclusive cutoff, the record can hold one extra point for each stock.
-  Only a point added to show the exact balance is exempt. An exclusive budget stop has no such
-  point.
+- **The budget** (`Record.within`, R-A4a-07): Count every piece of the requested values that the
+  record keeps, a piece at the cutoff too.
   If the complete record exceeds the budget, find the last check time for which the pieces
   strictly before that time fit. The record ends before all rounds at that time. Its failure
   entry names the budget. A read at or after that time gives `Unavailable`. Only requested
@@ -72,11 +69,9 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field, replace
-from fractions import Fraction
 from functools import cached_property
 from typing import Any
 
-from ..core.units import rational
 from .config import Numerics
 from .refs import Number
 
@@ -180,23 +175,9 @@ class Piece:
         """The value of the piece at a time at or after its own."""
         if isinstance(self.value, (bool, str, Unavailable)):
             return self.value
-        if isinstance(self.value, Fraction):
-            # Keep a posted remainder until the public value at the requested time is rounded.
-            if self.curve is not None:
-                increase = rational(self.curve.increase(time - self.t))
-            elif self.rate:
-                increase = rational(self.rate) * (rational(time) - rational(self.t))
-            else:
-                increase = 0
-            return float(self.value + increase)
         if self.curve is not None:
             return self.value + self.curve.increase(time - self.t)
         return self.value if self.rate == 0 else self.value + self.rate * (time - self.t)
-
-
-@dataclass(frozen=True)
-class BalancePoint(Piece):
-    """A held point added to a stock or its direct alias to show the exact balance at an inclusive cutoff."""
 
 
 def _start(piece):
@@ -209,12 +190,6 @@ class History:
 
     key: Key
     pieces: tuple[Piece, ...]
-
-    def charged_pieces(self):
-        """Count trajectory pieces and actual postings. Exclude the final exact-balance point, if present."""
-        if self.pieces and isinstance(self.pieces[-1], BalancePoint):
-            return len(self.pieces) - 1
-        return len(self.pieces)
 
     def at(self, time):
         """The value at a time: the last piece at or before it. A value that did not exist yet is a
@@ -406,7 +381,7 @@ class Record:
         """
         check_times = self.manifest.check_times
         held = [history for history in self.histories if self.manifest.names(history.key)]
-        if sum(history.charged_pieces() for history in held) <= pieces:
+        if sum(len(history.pieces) for history in held) <= pieces:
             # Tightening a previously trimmed budget can select the same boundary.
             # The earlier excess still ends the record, now under the tighter limit.
             prior = self.failure.detail('budget') if self.failure is not None else None
@@ -414,9 +389,7 @@ class Record:
                 return self
             end = self.end
         else:
-            times = sorted(
-                float(piece.t) for history in held for piece in history.pieces[: history.charged_pieces()]
-            )
+            times = sorted(float(piece.t) for history in held for piece in history.pieces)
             end = times[pieces]
         # All openings at end are excluded. Exactly the check times through
         # this first excess can therefore have a completed prefix within budget.

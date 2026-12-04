@@ -93,7 +93,7 @@ from .plan import (
 from .reads import lazily
 from .record import HistoryFull, Recorder
 from .saved import restore
-from .stocks import Stocks, probed
+from .stocks import Stocks
 from .triggers import Triggers
 from .ways import Ways
 
@@ -586,7 +586,7 @@ class Run:
         if name == 't':
             return t
         if kind == STATE and name in plan.stocks:
-            return self.level(name, t, probe=True)
+            return self.level(name, t)
         if name in self.written:
             return self.written[name]
         if kind is None and name in plan.draws:
@@ -616,7 +616,7 @@ class Run:
         except KeyError:
             raise ExpressionError(f'{name} has no value yet') from None
 
-    def level(self, name, t=None, probe=False):
+    def level(self, name, t=None):
         """The level of the stock `name` at time t, now by default: every read of the level of a stock
         comes here (`value`, `present`). A stock has one level, the float of its method
         (docs/design/decisions.md, change 37; `books.py`). Its sources, in this order: the write of a
@@ -625,9 +625,7 @@ class Run:
         time that the timeline accepted, the incoming step of the method of its set, continued to the
         moment that it joins (`Way.incoming_level`), unless a declared solver tries its step there or
         the moment settles; else the trajectory of that method (`Way.level_at`); else the value that
-        it holds between moments (`env`). A read that a decision makes (`probe`, from `value`) of a
-        stock of a set at the time that the timeline accepted moves by the probe of its last places
-        (`stocks.LEDGER_PROBE`); a published value does not."""
+        it holds between moments (`env`)."""
         t = self.now if t is None else float(t)
         if name in self.written:
             return self.written[name]
@@ -651,7 +649,7 @@ class Run:
                 return self.env[name]
             except KeyError:
                 raise ExpressionError(f'{name} has no value yet') from None
-        return probed(level) if probe and accepted else level
+        return level
 
     def _is_derived(self, name, tx):
         """Whether a value is computed from others where it is read: a formula (not frozen), a
@@ -1031,12 +1029,10 @@ class Run:
             if self.arriving and self.moment.phase == 'stages':
                 self.finish_arrival()
             found = getattr(problem, 'details', {})
-            details = {
-                field: found[field] for field in ('violations', 'attempts', 'placements') if field in found
-            }
-            if 'attempts' in details or 'placements' in details:
-                # An inadmissible placement rejects the entire batch. Publish
-                # the accepted incoming balances and keep any outgoing stage unrun.
+            details = {field: found[field] for field in ('violations', 'placements') if field in found}
+            if 'placements' in details:
+                # A contact that misses its targets (`contact_residue`) rejects the entire batch. Publish
+                # the accepted incoming levels and keep any outgoing stage unrun.
                 self.bound_at.clear()
                 self.accepted = self.now
                 self.ways.cut(self.now)

@@ -855,7 +855,7 @@ class Triggers:
             if levels is None:
                 actual = self.run.ways.instance_of(name).incoming_level(name, t)
                 return abs(value - actual) <= self.run.comparison_band(name, value, actual)
-            levels.add(name, value, at=located)
+            levels.add(name, value)
             tx.writes[name] = value
             a, b = side(left), side(right)
         gap, band = self.plan.units.comparisons.gap_band(left, right, a, b)

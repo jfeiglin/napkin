@@ -40,8 +40,8 @@ def test_a_declared_face_with_balanced_through_flow_keeps_its_stock(moving):
         assert isinstance(run.ways.instance_of('t1.water'), MovingDeclared) == moving
         # t0 rests on its empty face, and the contact of t1 puts it on its own, whatever the capacity
         # of its outlet: each keeps its level there. What its legs move apart from that level, a few last
-        # places when the integrated amounts round differently (another platform, or
-        # `stocks.LEDGER_PROBE`), is its residue, inside its band (docs/design/decisions.md, change 37).
+        # places when the integrated amounts round differently (another platform), is its residue,
+        # inside its band (docs/design/decisions.md, change 37).
         for name in ('t0.water', 't1.water'):
             assert run.level(name, 6) == 0
             residue = run.books.residues.get(name, 0.0)

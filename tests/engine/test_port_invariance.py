@@ -5,11 +5,10 @@ from dataclasses import dataclass, replace
 from fractions import Fraction
 from functools import lru_cache
 from itertools import zip_longest
-from unittest.mock import patch
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, read, resume, stocks
+from napkin.engine.timeline import Plan, Run, read, resume
 from napkin.program.artifact import loads as load_artifact
 from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
 from napkin.program.config import Configuration, Request
@@ -43,10 +42,9 @@ from tests.engine.switch_selection_cases import check_switch_selection
 from tests.engine.switch_side_cases import check_switch_side
 from tests.reference.evaluate import label
 from tests.reference.from_program import run_of, scale_at, value_at, values_at
+from tools.verify import invariants
 
 CONFIG = Configuration(Request(HORIZON))
-# `roundoff` moves every ledger read that a decision makes two places each way
-# (`stocks.LEDGER_PROBE`): a decision that changes under it depends on the platform.
 OWNER_CHECKS = {
     'path_selection': check_path_selection,
     'study_request': check_study_request,
@@ -75,7 +73,7 @@ TRANSFORMS = (
     'artifact',
     'checkpoint',
     'sparse',
-    'roundoff',
+    'invariants',
     'stage_scalar',
     'stage_selection',
     'stage_ordering',
@@ -393,9 +391,12 @@ def check_transform(seed, name, record_property):
     if name in ('comparison_gap', 'comparison_range'):
         check_comparison_band(seed, name.removeprefix('comparison_'))
         return
+    if name == 'invariants':
+        check_invariants(seed)
+        return
     case, original, expected, original_view, base_tie = plant_baseline(seed)
     spelling = Spelling(**{name: True}) if name in Spelling.__dataclass_fields__ else Spelling()
-    if name in ('sparse', 'roundoff'):
+    if name == 'sparse':
         candidate = original.program
     elif name == 'builder':
         candidate = builder_program(case, spelling)
@@ -405,14 +406,20 @@ def check_transform(seed, name, record_property):
         candidate = original.program
     else:
         candidate = text_program(case, spelling).program
-    for probe in (-2, 2) if name == 'roundoff' else (0,):
-        label = f'{name} {probe:+d}' if probe else name
-        with patch.object(stocks, 'LEDGER_PROBE', probe):
-            changed = engine_view(case, candidate, checkpoint=name == 'checkpoint', sparse=name == 'sparse')
-        oracle_tie = compare(changed, expected, seed, label + ' vs reference')
-        pair_tie = compare(changed, original_view, seed, label + ' vs original')
-        if base_tie or oracle_tie or pair_tie:
-            record_property(f'near-tie-{label}', repr((seed, base_tie, oracle_tie, pair_tie)))
+    changed = engine_view(case, candidate, checkpoint=name == 'checkpoint', sparse=name == 'sparse')
+    oracle_tie = compare(changed, expected, seed, name + ' vs reference')
+    pair_tie = compare(changed, original_view, seed, name + ' vs original')
+    if base_tie or oracle_tie or pair_tie:
+        record_property(f'near-tie-{name}', repr((seed, base_tie, oracle_tie, pair_tie)))
+
+
+def check_invariants(seed):
+    """The record of the plant keeps the rules of every record (`tools.verify.invariants`): each stock
+    inside its bounds and conserved to roundoff, each actual rate inside its capacity, and each served
+    fraction in [0, 1]."""
+    original = text_program(Case.of(seed), Spelling())
+    record = Run(Plan.of(original.program, CONFIG)).run()
+    assert invariants(original, record, CONFIG.numerics) == []
 
 
 @pytest.mark.parametrize('seed', range(300))

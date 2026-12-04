@@ -45,8 +45,6 @@ from napkin.program.build import (
 from napkin.program.checkpoint import Breakpoint, Checkpoint, Edit, dumps, loads
 from napkin.program.config import Configuration, Request
 from napkin.program.record import (
-    BalancePoint,
-    Curve,
     Entry,
     History,
     Key,
@@ -402,7 +400,6 @@ def charged_starts(record):
         for history in record.histories
         if record.manifest.names(history.key)
         for piece in history.pieces
-        if not isinstance(piece, BalancePoint)
     )
 
 
@@ -524,18 +521,6 @@ def test_an_inclusive_stage_failure_keeps_the_stock_line():
     assert record.value(WATER, 2) == 6
     assert charged_starts(record) == [0, 0]
     assert record.within(2) == record
-
-
-def test_an_exact_fitted_line_ends_with_the_physical_balance_point():
-    engine = Run(Plan.of(tank(), Configuration(Request(4, everything=False, keys=(WATER,)))))
-    record = engine.run()
-    # This degree-one Chebyshev series reads exactly 10 L at 0 h and 2 L at 4 h.
-    line = Piece(0, 10.0, curve=Curve(4.0, (6.0, -4.0)))
-    assert line.at(4) == record.value(WATER, 4) == 2
-    incoming = replace(record, histories=(History(WATER, (line,)),))
-    projected = engine.stock_state.project(incoming)
-    assert projected.history(WATER).pieces == (line, BalancePoint(4, 2.0))
-    assert projected.within(1) == projected
 
 
 def test_a_stock_posting_at_the_horizon_still_uses_a_piece():

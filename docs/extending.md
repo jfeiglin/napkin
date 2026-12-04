@@ -76,7 +76,7 @@ Do these steps in order:
 9. Run the statement in the engine: `Moment.execute` in `engine/timeline/moment.py` runs the
    statements of a stage in order, and `engine/timeline/plan.py` resolves the targets of a stage.
    A statement that writes a stock commits it with `Run.write` (`engine/timeline/run.py`), and
-   `engine/timeline/stocks.py` keeps the balance of the stock.
+   the books of the stocks (`engine/timeline/books.py`) note the jump, which no leg moved.
 10. Keep checkpoints exact: `engine/timeline/checkpoints.py` stops before a statement, and
     `engine/timeline/saved.py` saves the state of a run. A statement that holds state across a
     stop needs both.

@@ -100,10 +100,6 @@ KINDS = {
     'transfer_uncertified': 'The engine cannot certify the amount that a curved rate moves over an interval.',
     'contact_uncertified': 'The engine cannot certify the first instant at which a comparison holds.',
     'strict_threshold': 'A strict threshold on a value that changes continuously has no first instant.',
-    'placement_refused': (
-        'The engine cannot put a store on the level that it reaches within the capacities, the '
-        'fractions and the ranges of its flows.'
-    ),
     'contact_residue': (
         'A contact puts a store on its bound or on a threshold, and the level of its method misses '
         'that level by more than the comparison band of the store.'

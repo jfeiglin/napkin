@@ -95,7 +95,7 @@ def assert_same_manifest_settings(*records):
         assert times and times[0] == 0 and times[-1] == record.end
         assert all(earlier < later for earlier, later in pairwise(times))
         if record.failure is not None and (budget := record.failure.detail('budget')) is not None:
-            charged = sum(h.charged_pieces() for h in record.histories if record.manifest.names(h.key))
+            charged = sum(len(h.pieces) for h in record.histories if record.manifest.names(h.key))
             assert charged <= budget and record.failure.round == 0
             assert all(p.t < record.end for h in record.histories for p in h.pieces)
 
