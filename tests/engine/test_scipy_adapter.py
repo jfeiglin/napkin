@@ -1,0 +1,349 @@
+"""The contract of each private part of SciPy that the engine uses (`napkin/engine/continuous/scipy_adapter.py`).
+
+The project allows `scipy>=1.18,<2`. Each test here pins one function of the adapter, or one fact of
+SciPy that the engine reads outside it, against the installed SciPy: a release of SciPy that breaks a
+private part fails the test of that part, not a model. The oracles are the published coefficients of
+Radau, closed forms, and the solver itself before and after a change: a step taken again, a state
+copied before a step, the evaluations that the solver counts.
+"""
+
+import itertools
+import math
+from decimal import Decimal, localcontext
+
+import numpy as np
+import pytest
+import scipy.sparse as sp
+from scipy.integrate import DOP853, Radau
+
+from napkin.engine.continuous.scipy_adapter import (
+    C,
+    end_at,
+    error_estimate,
+    next_step,
+    retry_shorter,
+    shortest_step,
+    snapshot,
+    watch_rates,
+)
+
+
+def stiff(t, y):
+    """A stiff field of three values: a fast relaxation to cos(t), a slow one, and a cubic term."""
+    return np.array([-1000.0 * (y[0] - math.cos(t)), y[0] - y[1], 0.5 * (y[1] - y[2]) ** 3 - y[2]])
+
+
+# A dense Jacobian of finite differences, and the sparse pattern that the engine gives (`loop.solver`).
+JACOBIANS = pytest.mark.parametrize(
+    'sparsity', [None, sp.csc_array(np.tril(np.ones((3, 3))))], ids=['dense', 'sparse']
+)
+
+
+def stiff_solver(sparsity, end=10.0):
+    return Radau(stiff, 0.0, [0.0, 1.0, 0.5], end, rtol=1e-8, atol=1e-10, jac_sparsity=sparsity)
+
+
+# ---- the nodes of Radau ------------------------------------------------------------------------------
+
+
+def test_the_nodes_are_the_published_nodes_of_radau_and_those_of_scipy():
+    """`C` is (4 - √6)/10, (4 + √6)/10, 1 to the last place of a float, and the same floats as the nodes
+    of SciPy's Radau."""
+    from scipy.integrate._ivp import radau  # the one private name that a test reads: the pinned value
+
+    with localcontext() as context:
+        context.prec = 40
+        root = Decimal(6).sqrt()
+        published = ((4 - root) / 10, (4 + root) / 10, Decimal(1))
+        for node, exact in zip(C.tolist(), published, strict=True):
+            assert abs(Decimal(node) - exact) <= Decimal(math.ulp(node)) * 2
+    assert C.dtype == radau.C.dtype and C.shape == (3,)
+    assert C.tobytes() == radau.C.tobytes()
+
+
+@JACOBIANS
+def test_a_step_evaluates_the_rates_at_its_nodes_and_at_its_end(sparsity):
+    """Each step of length `h` from `t_old` evaluates the rates at the floats `t_old + h * C[0]` and
+    `t_old + h * C[1]`, and at its end `t` (`CollocationRates`, the rate guard and Sparse read the rates
+    there)."""
+    times = []
+
+    def field(t, y):
+        times.append(t)
+        return stiff(t, y)
+
+    solver = Radau(field, 0.0, [0.0, 1.0, 0.5], 2.0, rtol=1e-8, atol=1e-10, jac_sparsity=sparsity)
+    steps = 0
+    while solver.status == 'running':
+        first = len(times)
+        solver.step()
+        dense = solver.dense_output()
+        assert dense.h == solver.t - solver.t_old
+        taken = set(times[first:])
+        assert {solver.t_old + dense.h * C[0], solver.t_old + dense.h * C[1], solver.t} <= taken
+        steps += 1
+    assert steps > 5
+
+
+# ---- a snapshot, and a step taken again ----------------------------------------------------------------
+
+
+@JACOBIANS
+def test_a_step_changes_no_value_that_the_solver_held(sparsity):
+    """A step gives the solver new values and changes none of the values of its snapshot in place, so a
+    copy of its attributes is all of its state (`snapshot`)."""
+
+    def frozen(value):
+        if isinstance(value, np.ndarray):
+            return value.dtype.str, value.shape, value.tobytes()
+        if sp.issparse(value):
+            value = value.tocsc()
+            return value.shape, value.data.tobytes(), value.indices.tobytes(), value.indptr.tobytes()
+        if isinstance(value, tuple | list):
+            return tuple(frozen(each) for each in value)
+        if hasattr(value, 'Q'):  # the solution of the last step
+            return frozen(value.Q), frozen(value.y_old), value.t_old, value.t
+        if value is None or isinstance(value, float | int | str | np.generic):
+            return value
+        return id(value)
+
+    solver = stiff_solver(sparsity)
+    for _ in range(30):
+        held = snapshot(solver)
+        before = {name: frozen(value) for name, value in held.attributes.items()}
+        solver.step()
+        assert {name: frozen(value) for name, value in held.attributes.items()} == before
+
+
+@JACOBIANS
+def test_a_snapshot_gives_the_start_of_the_next_step(sparsity):
+    """`snapshot` gives the time, the state and the end of the interval of the solver, and the rates at
+    that state, which the solver evaluated there: the same floats as an evaluation of the field."""
+    solver = stiff_solver(sparsity)
+    for _ in range(5):
+        held = snapshot(solver)
+        assert held.t == solver.t and held.t_bound == solver.t_bound
+        np.testing.assert_array_equal(held.y, solver.y)
+        np.testing.assert_array_equal(held.rate, stiff(solver.t, solver.y))
+        solver.step()
+
+
+@JACOBIANS
+def test_a_step_taken_again_from_its_snapshot_is_the_same_step(sparsity):
+    """After `retry_shorter` with a limit that does not cut it, the solver takes the step again bit for
+    bit: the same end, state, solution and next step, also where the step before kept its Newton
+    factors. The counts keep the work of the forgotten step."""
+    solver = stiff_solver(sparsity)
+    kept_factors = 0
+    for _ in range(40):
+        held = snapshot(solver)
+        kept_factors += solver.LU_real is not None
+        solver.step()
+        first = (solver.t, solver.y.tobytes(), solver.dense_output().Q.tobytes(), next_step(solver))
+        counts = (solver.nfev, solver.njev, solver.nlu)
+        retry_shorter(solver, held, math.inf)
+        assert (solver.nfev, solver.njev, solver.nlu) == counts
+        assert solver.t == held.t and solver.status == 'running'
+        solver.step()
+        assert (solver.t, solver.y.tobytes(), solver.dense_output().Q.tobytes(), next_step(solver)) == first
+        assert solver.nfev > counts[0]
+    assert kept_factors > 10
+
+
+def test_a_step_taken_again_is_no_longer_than_its_limit():
+    """`retry_shorter` limits the step taken again (`max_step`), and the solver goes on from the same
+    state."""
+    solver = stiff_solver(None)
+    for _ in range(5):
+        solver.step()
+    held = snapshot(solver)
+    solver.step()
+    limit = (solver.t - solver.t_old) / 4
+    retry_shorter(solver, held, limit)
+    solver.step()
+    assert solver.t_old == held.t and solver.t - solver.t_old <= limit
+    np.testing.assert_array_equal(solver.dense_output()(held.t), held.y)
+
+
+# ---- the length of a step ------------------------------------------------------------------------------
+
+
+def test_the_next_step_is_the_length_that_the_solver_tries_next():
+    """With a field that Radau integrates with no error, each step is accepted at once: its length is
+    `next_step` of the solver before it, cut by `max_step` and by the end of the interval."""
+    solver = Radau(lambda t, y: np.ones(2), 0.0, [0.0, 1.0], 1000.0, first_step=0.01)
+    solver.step()
+    lengths = []
+    while solver.status == 'running':
+        tried = next_step(solver)
+        assert 0 < tried < math.inf
+        expected = min(tried, solver.max_step, solver.t_bound - solver.t)
+        if len(lengths) == 3:
+            solver.max_step = expected = tried / 3
+        solver.step()
+        assert solver.t - solver.t_old == pytest.approx(expected, rel=1e-15)
+        lengths.append(solver.t - solver.t_old)
+    assert len(lengths) > 4 and solver.t == 1000.0
+
+
+def test_the_shortest_step_is_ten_spaces_of_the_floats():
+    """A step that its control makes shorter than `shortest_step` is made that long, exactly; a solver
+    whose limit is shorter fails (`_shorter_step` of the rate guard reads this)."""
+    start = 1e8
+    shortest = shortest_step(start, start + 1)
+    assert shortest == 10 * np.spacing(start)
+    solver = Radau(lambda t, y: np.ones(1), start, [0.0], start + 1, first_step=1e-300)
+    solver.step()
+    assert solver.status == 'running' and solver.t == start + shortest
+    limited = Radau(lambda t, y: np.ones(1), start, [0.0], start + 1, first_step=1e-3)
+    limited.max_step = shortest * 0.9
+    limited.step()
+    assert limited.status == 'failed' and limited.t == start
+
+
+# ---- the end of the interval ------------------------------------------------------------------------------
+
+
+@JACOBIANS
+def test_a_solver_ends_exactly_at_the_end_of_its_interval_and_goes_on_past_it(sparsity):
+    """`end_at` ends the interval: the step that gets there ends exactly there, and the solver
+    finishes. Moved later, the end lets the finished solver go on from its accepted state and step size,
+    to the new end exactly. Moved earlier, the next step ends there."""
+    solver = stiff_solver(sparsity, end=10.0)
+    end_at(solver, 0.7)
+    while solver.status == 'running':
+        solver.step()
+    assert solver.status == 'finished' and solver.t == 0.7
+    state, counts, tried = solver.y.copy(), solver.nfev, next_step(solver)
+    end_at(solver, 1.9)
+    assert solver.status == 'running'
+    solver.step()
+    assert solver.t_old == 0.7 and solver.nfev > counts
+    np.testing.assert_array_equal(solver.dense_output()(0.7), state)
+    assert solver.t - solver.t_old <= min(tried, 1.9 - 0.7) + 4 * np.spacing(1.9)
+    # As the loop does at an event inside a step that failed: the step again, to the event.
+    held = snapshot(solver)
+    solver.step()
+    cut = held.t + (solver.t - held.t) / 3
+    retry_shorter(solver, held, math.inf)
+    end_at(solver, cut)
+    solver.step()
+    assert solver.t_old == held.t and solver.t == cut
+    end_at(solver, 1.9)
+    while solver.status == 'running':
+        solver.step()
+    assert solver.t == 1.9
+
+
+# ---- the evaluations of the rates ---------------------------------------------------------------------
+
+
+@JACOBIANS
+def test_each_evaluation_that_a_step_uses_is_watched_and_none_of_the_jacobian(sparsity):
+    """`watch_rates` calls its function after each evaluation of the rates that the solver counts, with
+    the time of the evaluation, at the nodes and at the end of each step. The evaluations of the
+    finite-difference Jacobian are not watched. The steps are those of a solver that nobody watches."""
+    calls, watched = [], []
+
+    def field(t, y):
+        calls.append(('field', t))
+        return stiff(t, y)
+
+    def after(t):
+        calls.append(('after', t))
+        watched.append(t)
+
+    solver = Radau(field, 0.0, [0.0, 1.0, 0.5], 3.0, rtol=1e-8, atol=1e-10, jac_sparsity=sparsity)
+    plain = stiff_solver(sparsity, end=3.0)
+    watch_rates(solver, after)
+    counted, first, jacobians = solver.nfev, len(calls), solver.njev
+    while solver.status == 'running':
+        start = len(watched)
+        solver.step()
+        plain.step()
+        assert (solver.t, solver.y.tobytes()) == (plain.t, plain.y.tobytes())
+        dense = solver.dense_output()
+        nodes = {solver.t_old + dense.h * C[0], solver.t_old + dense.h * C[1], solver.t}
+        assert nodes <= set(watched[start:])
+    assert len(watched) == solver.nfev - counted
+    # Each evaluation of the Jacobian in the steps evaluates the field, and none of these is watched.
+    evaluations = sum(kind == 'field' for kind, _ in calls[first:])
+    assert solver.njev > jacobians and evaluations - len(watched) >= solver.njev - jacobians
+    for before, then in itertools.pairwise(calls):
+        if then[0] == 'after':
+            assert before == ('field', then[1])  # each watch follows its evaluation
+
+
+# ---- the error estimate of DOP853 --------------------------------------------------------------------------
+
+
+def dop853_step(rates, h, n):
+    """One step of DOP853 of length h from 0, with no control of its error."""
+    solver = DOP853(rates, 0.0, np.zeros(n), h, first_step=h, max_step=h, rtol=1.0, atol=np.inf)
+    solver.step()
+    assert solver.t == h
+    return solver
+
+
+@pytest.mark.parametrize('degree', range(5))
+def test_the_error_estimate_of_a_step_that_is_exact_is_roundoff(degree):
+    """The estimate has one value for each value of the state. Where the rates are a polynomial in t of
+    a degree of 4 or less, the error of order 5 is zero, and so is the estimate, to roundoff."""
+    solver = dop853_step(lambda t, y: np.array([t**degree, 2.0]), 0.5, 2)
+    estimate = error_estimate(solver)
+    assert estimate.shape == (2,) and estimate.dtype == float
+    assert np.all(np.abs(estimate) <= 16 * np.finfo(float).eps * 0.5 * 2.0)
+
+
+def test_the_error_estimate_of_a_smooth_step_is_more_than_its_error():
+    """Where the rates are smooth, the estimate is larger than the error of the step, and it falls
+    with the length of the step; a rate of a degree of 5 gives more than roundoff."""
+    assert np.abs(error_estimate(dop853_step(lambda t, y: np.array([t**5]), 0.5, 1)))[0] > 1e-9
+    previous = None
+    for h in (0.8, 0.4, 0.2):
+        solver = dop853_step(lambda t, y: np.array([math.cos(t), y[0]]), h, 2)
+        error = np.abs(solver.y - np.array([math.sin(h), 1 - math.cos(h)]))
+        estimate = np.abs(error_estimate(solver))
+        assert np.all(estimate >= error) and np.all(estimate > 0)
+        if previous is not None:
+            assert np.all(estimate < previous / 16)
+        previous = estimate
+
+
+# ---- what the engine reads outside the adapter ----------------------------------------------------------
+
+
+@JACOBIANS
+def test_the_solution_of_a_step_is_the_polynomial_that_the_engine_reads(sparsity):
+    """The solution of a step of Radau is `y_old + Q @ (x, x², x³)`, with `x` the part of the step of
+    length `h` from `t_old` (`radau_rate`, `dense.py`, `radau_amount`); `y_old` is the state at the start
+    of the step, also on the solver (the rate guard). `dense_output()` gives the same object until the
+    next step, and that object keeps the notes of the engine (the rate guard, `CollocationRates`)."""
+    solver = stiff_solver(sparsity)
+    for _ in range(8):
+        start = solver.y
+        solver.step()
+        dense = solver.dense_output()
+        assert dense is solver.dense_output()
+        dense.rate_warnings = {'a rate': ()}
+        assert solver.dense_output().rate_warnings == {'a rate': ()}
+        assert dense.Q.shape == (3, 3) and dense.order == 2
+        assert (dense.t_old, dense.t, dense.h) == (solver.t_old, solver.t, solver.t - solver.t_old)
+        np.testing.assert_array_equal(dense.y_old, start)
+        np.testing.assert_array_equal(solver.y_old, start)
+        np.testing.assert_array_equal(dense(solver.t_old), start)
+        for x in (0.25, 0.5, 0.9):
+            at = solver.t_old + x * dense.h
+            form = dense.y_old + dense.Q @ np.array([x, x * x, x**3])
+            np.testing.assert_allclose(dense(at), form, rtol=1e-14, atol=1e-14)
+
+
+def test_the_settings_of_the_constructor_are_attributes_that_the_engine_reads():
+    """The loop and the rate guard read and set `max_step` between steps, and the rate guard reads
+    `rtol` and `atol` (an array of one value for each value of the state)."""
+    solver = Radau(stiff, 0.0, [0.0, 1.0, 0.5], 1.0, rtol=1e-7, atol=np.array([1e-9, 1e-10, 1e-11]))
+    assert solver.rtol == 1e-7 and solver.max_step == math.inf
+    np.testing.assert_array_equal(solver.atol, [1e-9, 1e-10, 1e-11])
+    solver.max_step = 1e-3
+    solver.step()
+    assert solver.t - solver.t_old <= 1e-3

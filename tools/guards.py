@@ -452,6 +452,7 @@ GUARDS = {
         'tests/engine/test_continuous_domains.py',
         'tests/engine/test_chattering.py',
         'tests/engine/test_dense_bounds.py',
+        'tests/architecture/test_scipy.py',
         *ENGINE,
     ],
     'napkin/engine/continuous/__init__.py': [
@@ -472,6 +473,15 @@ GUARDS = {
         'tests/engine/test_turning_values.py',
     ],
     'napkin/engine/continuous/rate_guard.py': ['tests/engine/test_rate_guard.py'],
+    # The private parts of SciPy: the contract of each, their one home, and the tests of their readers.
+    'napkin/engine/continuous/scipy_adapter.py': [
+        'tests/engine/test_scipy_adapter.py',
+        'tests/architecture/test_scipy.py',
+        'tests/architecture/test_loop.py',
+        'tests/engine/test_radau_helpers.py',
+        'tests/engine/test_rate_guard.py',
+        'tests/engine/test_sparse_prefix.py',
+    ],
     'napkin/engine/continuous/transfers.py': [
         'tests/engine/test_rate_guard.py',
         'tests/engine/test_accepted_transfers.py',
