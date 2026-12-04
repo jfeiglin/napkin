@@ -19,6 +19,7 @@ The code:
 | `napkin/engine/solve/fair.py` | Fair sharing, tier by tier. |
 | `napkin/engine/solve/distance.py` | The two distance steps. |
 | `napkin/engine/solve/kept.py` | The HiGHS instance that a run keeps, and the QP of HiGHS. |
+| `napkin/engine/solve/highs.py` | The engine's one access to HiGHS (`highspy`), and the linear programs of the allocation at a bound, as linprog solves them. |
 | `napkin/engine/solve/failures.py` | The named failures. |
 
 ## What a solver decides

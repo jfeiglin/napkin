@@ -3,7 +3,7 @@
     min c.x   with   row_lower <= A x <= row_upper,   lower <= x <= upper
 
 This is HiGHS through its public Python interface, `highspy`, read through the names of
-`napkin/engine/continuous/highs.py` (the one module that imports it), on one thread. A `Kept`
+`napkin/engine/solve/highs.py` (the one module that imports it), on one thread. A `Kept`
 instance belongs to one run of the engine and never to a compiled plan, so that its state follows
 from that run's own problems and the same run, repeated, answers bit for bit alike (`solver`, the
 owner's rule of reproducibility). Costs, bounds, columns and rows change in
@@ -52,8 +52,8 @@ from contextlib import contextmanager
 import numpy as np
 import scipy.sparse as sp
 
-from ..continuous import highs
 from ..numerics import HIGHS_MISS, HIGHS_TIGHT
+from . import highs
 from .failures import NUMERICAL, SolveFailure
 
 INF = highs.kHighsInf

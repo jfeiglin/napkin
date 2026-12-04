@@ -1,5 +1,5 @@
 """The boundary allocation's linear programs without linprog's wrapper
-(`napkin/engine/continuous/highs.py`).
+(`napkin/engine/solve/highs.py`).
 
 `solve` must give linprog's result, bit for bit: the same solution and the same success, and on a
 failure linprog's own result. Agreement between two calls of one solver says nothing about the
@@ -13,7 +13,7 @@ import pytest
 from scipy.optimize import linprog
 from scipy.sparse import csc_array
 
-from napkin.engine.continuous import highs
+from napkin.engine.solve import highs
 
 
 def program(rng):

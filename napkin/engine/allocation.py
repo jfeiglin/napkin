@@ -26,8 +26,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .continuous import dense, highs
+from .continuous import dense
 from .failures import SimulationError
+from .solve import highs
 
 
 @dataclass(frozen=True)

@@ -284,8 +284,8 @@ def test_solver_noise_at_the_waterline_does_not_stop_a_proportional_allocation(m
     HiGHS may return a vertex slightly past a bound that it treats as satisfied. That noise must
     neither stop the run nor change the allocation beyond the tolerance: the same split as above,
     0.2 for the first process and 0.3 for the second."""
-    from napkin.engine.continuous import highs
     from napkin.engine.numerics import HIGHS_FEASIBILITY
+    from napkin.engine.solve import highs
 
     original = highs.solve
 

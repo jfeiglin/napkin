@@ -1156,9 +1156,11 @@ Package S1 of [the repair of the engine](../progress.md) applies merge 3 of
 **What it amends.** [Change 2](#change-2) says that the solve library serves only the declared
 solvers. Local sharing now uses it for each part that needs the selection order. Each endpoint still
 shares locally, by rule T (`network.claim_order`), until package E2 applies [change 36](#change-36).
-The units of [change 35](#change-35) go with `selection.py`. Its guard stays, in the library's terms:
-a coefficient of a working row (each row over its largest coefficient, each rate in its own unit
-and each served fraction in [0, 1]) that HiGHS drops, while it is more than the roundoff of its row.
+The units of [change 35](#change-35) go with `selection.py`, and the engine's access to HiGHS
+(`continuous/highs.py` in [change 41](#change-41)) moves into the library as `solve/highs.py`. The
+guard of change 35 stays, in the library's terms: a coefficient of a working row (each row over its
+largest coefficient, each rate in its own unit and each served fraction in [0, 1]) that HiGHS drops,
+while it is more than the roundoff of its row.
 
 **A known limit.** The library holds a row to the tolerance of HiGHS, 10⁻⁷ of its largest
 coefficient, as it does for a declared solver. A term above what HiGHS drops and below that tolerance

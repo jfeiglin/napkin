@@ -1,8 +1,9 @@
 """The contract between the engine and HiGHS (docs/design/decisions.md, change 41).
 
 The engine uses HiGHS through its public Python interface, `highspy`, and only
-`napkin/engine/continuous/highs.py` imports it. The declared solvers (`solve/kept.py`) and the saved
-state of a run (`timeline/saved.py`) read the names of that module. A release of highspy can rename,
+`napkin/engine/solve/highs.py` imports it. The solve library (`solve/kept.py`, `scaled.py`), the
+allocation at the bounds of a component (`allocation.py`) and the saved state of a run
+(`timeline/saved.py`) read the names of that module. A release of highspy can rename,
 move or change a part of the interface. These tests fail first, before a run gives another answer:
 
 - the installed library is the version that `requirements.lock` pins, and `pyproject.toml` admits it;
@@ -26,18 +27,18 @@ import pytest
 from packaging.requirements import Requirement
 from scipy.optimize import linprog
 
-from napkin.engine.continuous import highs
 from napkin.engine.numerics import HIGHS_FEASIBILITY
+from napkin.engine.solve import highs
 from napkin.engine.solve.kept import OPTIMAL, Kept, Status, quadratic
 
 ROOT = Path(__file__).resolve().parents[3]
 # The one module that imports the library; the library, and the copy of HiGHS that SciPy bundles.
-ACCESSOR = 'napkin/engine/continuous/highs.py'
+ACCESSOR = 'napkin/engine/solve/highs.py'
 LIBRARY, BUNDLED = 'highspy', 'scipy.optimize._highspy'
 
 # The parts of HiGHS that the engine uses: the methods of an instance, the fields of the data that it
 # takes and gives, the members of its statuses and formats, and the options that it reads and sets by
-# name (continuous/highs.py; solve/kept.py, ranked.py, fair.py, distance.py; timeline/saved.py).
+# name (solve/highs.py, kept.py, ranked.py, fair.py, distance.py; timeline/saved.py).
 METHODS = (
     'passOptions',
     'passModel',

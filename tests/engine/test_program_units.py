@@ -33,7 +33,7 @@ import pytest
 import scipy.sparse as sp
 
 from napkin.engine import read
-from napkin.engine.continuous import highs
+from napkin.engine.solve import highs
 from napkin.engine.solve.scaled import dropped
 from napkin.engine.timeline import Plan, Run, network
 from napkin.program.build import SINK, SOURCE, Builder, call, flow, formula, legs, q, t, this, value

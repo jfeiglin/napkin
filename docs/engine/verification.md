@@ -107,7 +107,7 @@ that many units in the last place (`stocks.probed`). Each case must still give i
 | `tests/engine/test_random_solvers.py` | Small random programs with a declared solver, against the reference interpreter. |
 | `tests/engine/test_radau_helpers.py` | The helpers of SciPy's Radau that the methods share (`napkin/engine/solvers.py`) against closed forms. |
 | `tests/engine/test_roundoff_properties.py` | Roundoff at the bounds of stocks under local sharing, against exact fractions and conservation. |
-| `tests/engine/test_highs.py` | The fast path to HiGHS (`napkin/engine/continuous/highs.py`) against `linprog`, bit for bit. |
+| `tests/engine/test_highs.py` | The fast path to HiGHS (`napkin/engine/solve/highs.py`) against `linprog`, bit for bit. |
 
 ## Test tiers
 

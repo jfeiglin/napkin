@@ -13,8 +13,8 @@ import copy
 import numpy as np
 import scipy.sparse as sp
 
-from ..continuous import highs
 from ..numerics import SUM_ROUNDOFF
+from . import highs
 from .failures import NUMERICAL, SolveFailure
 from .problem import OTHER
 

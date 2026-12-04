@@ -138,7 +138,7 @@ ANSWER_CHECK = 1e-6
 ANSWER_ROUNDOFF = 64 * np.finfo(float).eps
 """A change of an answer this small, of its reference scales, is roundoff (`solve.solver`)."""
 
-# HiGHS through linprog (`continuous.highs`).
+# HiGHS through linprog (`solve.highs`).
 
 LINPROG_CHECK = np.sqrt(1e-9) * 10
 """linprog's check of a solution (`_check_result`), with its default tolerance of 1e-9."""
