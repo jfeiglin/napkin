@@ -295,21 +295,6 @@ class ComponentWay(Sparse):
             contacts.append((end, i, 'lower bound' if limit == s.lower[i] else 'upper bound'))
         return loop.Step(self.t, end, solution, y, bool(contacts)), contacts
 
-    def observe(self, t, through=None):
-        """As Sparse, and a closed form starts again at each moment: its step is cut at t, and the next
-        segment starts from the state there, as a run resumed from a checkpoint at t starts. So a run
-        resumed at a moment gives the record of the run that never stopped, bit for bit, where its
-        sets are closed forms."""
-        changed = super().observe(t, through)
-        pending = self.pending
-        if (
-            pending is not None
-            and isinstance(pending.solution, (Affine, MatrixExponential))
-            and pending.start < t < pending.end
-        ):
-            self.cut(t)
-        return changed
-
     def _accept(self, solution, start, end):
         if not isinstance(solution, (Affine, MatrixExponential)):
             super()._accept(solution, start, end)

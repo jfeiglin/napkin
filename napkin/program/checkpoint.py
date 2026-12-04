@@ -43,12 +43,11 @@ start (the report says so). A stage that runs again from its start takes the edi
 stops again, in order, at their places, and commits each once.
 
 **Resume.** Use the same platform, program, engine version, numerical settings and seed. If you
-resume without an edit, both runs make the same decisions in the same order, and their values agree
-within the limits in `docs/language/numerics.md`, "Reproducibility". The draws stay the same. The
-engine resumes a run that stopped in its own process in place, and a checkpoint
-in a fresh process from its saved state (`saved`): the state of the engine at the stop, as data,
-from which the run is made again and goes on, with nothing before the stop run twice
-(`napkin/engine/timeline/saved.py` says what it holds). The restored run's logical state must be the
+resume without an edit, the record is the record of the run that did not stop, bit for bit
+(`docs/language/numerics.md`, "Reproducibility"). The engine resumes a run that stopped in its own
+process in place, and a checkpoint in a fresh process from its saved state (`saved`): the state of
+the engine at the stop, as data, from which the run is made again and goes on, with nothing before
+the stop run twice (`napkin/engine/timeline/saved.py` says what it holds). The restored run's logical state must be the
 checkpoint's `state`, and a checkpoint of another program or engine version is refused by name
 (`CheckpointError`).
 

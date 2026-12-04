@@ -12,7 +12,6 @@ from napkin.engine.timeline import Plan, Run, resume
 from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
 from tests.audit.repro import compiled
 
-XFAIL = pytest.mark.xfail(strict=True, reason='audit 3.5; packages D2b and Z1')
 WASHINGTON_DC = Path(__file__).resolve().parents[2] / 'scenarios/water_controls_wipe/variants/washington_dc'
 
 
@@ -38,7 +37,6 @@ def assert_each_stop_resumes(program, configuration, at):
     assert stops
 
 
-@XFAIL
 def test_a_stock_that_rests_on_its_bound_resumes_bit_for_bit():
     """models/resume_rest.scn: a set on Sparse with a stock that rests on its bound, stopped at 3 h."""
     model = compiled('resume_rest')
@@ -46,9 +44,8 @@ def test_a_stock_that_rests_on_its_bound_resumes_bit_for_bit():
 
 
 @pytest.mark.deep
-@XFAIL
 def test_a_catalogue_model_resumes_from_each_stop_bit_for_bit():
-    """resume.py: washington_dc, stopped before each step of `Utility.controls_back`. Today the run
-    restored from the first stop, at 155.4375 h, does not make the state of the checkpoint again."""
+    """resume.py: washington_dc, stopped before each step of `Utility.controls_back`, the first time at
+    155.4375 h."""
     model = napkin.load_scenario(WASHINGTON_DC)
     assert_each_stop_resumes(model.program, model.configuration, 'Utility.controls_back.step[0]')

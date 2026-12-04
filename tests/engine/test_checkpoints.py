@@ -483,10 +483,10 @@ def test_a_stop_after_its_moment_booked_a_resting_component_keeps_its_incoming_r
 
 
 def test_a_restored_group_starts_its_solver_again_with_the_size_of_its_last_step():
-    """The tank's solver takes one step from about 0.38 h to the end, across the stop at 0.75 h. A
-    restore starts it again at the stop with the size of that step, as a restart inside a run does:
-    the restored history has a piece from the stop and one from the moment at 1 h, and no run of small
-    first steps (docs/language/numerics.md)."""
+    """The tank's solver ends its step at the stop at 0.75 h and starts its next one there with the step
+    that it chose after its last whole step (`last_step`, more than 1 h). A restore starts it again at
+    the stop with the same step, so the restored history has a piece from the stop and one from the
+    moment at 1 h, and no run of small first steps (`continuous/loop.py`)."""
     b = Builder(UNITS)
     b.entity(
         'tank',

@@ -444,6 +444,12 @@ class MovingTransfers(Way):
 
     moves = True
     _selected_guard = None  # the guard of the arms that the solver last selected (`guard_for`)
+    # The state of its step, which the integration loop starts each solver from (`continuous/loop.py`;
+    # docs/design/decisions.md, change 39), one for each method that moves: the time `t` at which its
+    # stores stand (their levels are in the arguments of the constructor), the first step of its next
+    # solver (`last_step`, `loop.accept_step`), its evaluations of the rates, the count of the stall
+    # rule (`brief`, `brief_from`) and the held comparisons of its segment.
+    saved = 't last_step evaluations brief brief_from held_comparisons'
     derived = 'pending recorded_through _selected_guard _authored_guard'
 
     @abstractmethod

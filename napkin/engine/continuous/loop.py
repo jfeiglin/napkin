@@ -4,7 +4,12 @@ events (docs/audit/README.md, 3.2).
 A method supplies its field (the rates that the solver integrates), its watches (the sources of the
 events of a step) and its booking. The loop owns what is the same for every method:
 
-- the only construction of a solver (`solver`): SciPy's Radau;
+- the only construction of a solver (`solver`): SciPy's Radau. A solver starts from the state of the
+  step of its way: the time, the levels, and the size of its first step (`last_step`), the next step
+  that a solver of the way chose after its last step that its bound did not cut. At each moment, the
+  step of each way ends, and its next step starts a new solver from that state. A way that a
+  checkpoint makes again starts from the same state, so a run that resumes makes the steps of the run
+  that did not stop (docs/design/decisions.md, change 39);
 - one accepted step (`accept_step`): the rate guard steps the solver (`rate_guard.step`). A trial state
   never stops the run: where the rates fail at a state that the solver tries inside a step, the loop
   takes the step again, shorter (to an event of the method that explains the failure, or half as
@@ -63,15 +68,18 @@ def stall_reason(crossing, first):
     )
 
 
-def solver(field, t, y, until, *, first_step, rtol, atol, sparsity):
+def solver(field, t, y, until, *, step, rtol, atol, sparsity):
     """The solver of a segment from the state `y` at time `t` toward `until`: SciPy's Radau on `field`,
-    with the sparse pattern of its Jacobian."""
+    with the sparse pattern of its Jacobian. Its first step is `step` (`last_step`, see `accept_step`),
+    as far as `until` at most; with no such step, Radau selects its first step."""
+    first_step = None if step is None else min(step, until - t)
     return Radau(field, t, y, until, first_step=first_step, rtol=rtol, atol=atol, jac_sparsity=sparsity)
 
 
 def extend(solver, until):
-    """Let `solver` go on toward `until`. Radau stops exactly at its bound: where only the window of the
-    run ended there, the accepted state, the Jacobian and the control of the step size stay valid."""
+    """Let `solver` go on toward `until`, inside the time between two moments. Radau stops exactly at
+    its bound: where only the window of the run ended there, the accepted state, the Jacobian and the
+    control of the step size stay valid."""
     if solver.t_bound != until:
         solver.t_bound = until
         if solver.status == 'finished' and solver.t < until:
@@ -282,6 +290,10 @@ def accept_step(
     - The stall rule counts the step on `counter` (`stalled`), which a checkpoint keeps: the count
       goes on across the segments and through a resume. A stalled solver stops the run with the
       kind `chattering`, and `failed(t, why)` says what the method did.
+    - After a step that ends before the bound of the solver, the size that the solver chose for its
+      next step goes to `counter.last_step`: the first step of the next solver of the way (`solver`),
+      which a checkpoint keeps. A step that its bound cuts (the end of a window, a moment) does not
+      change it, as the size chosen after it follows the cut.
     - `capture` (a `CollocationRates`, or None) takes the rates of the step from its dense solution.
     - Each watch, `watch(solution, start, end, y)`, gives the events of the step on its dense solution:
       (time, owner, kind). The first ends the step there, and its segment.
@@ -334,6 +346,8 @@ def accept_step(
         solver.max_step = ceiling  # a failed evaluation shortens its own step only
     if stalled(counter, start, end, crossing):
         raise SimulationError(failed(end, stall_reason(crossing, counter.brief_from)), kind='chattering')
+    if end < solver.t_bound:
+        counter.last_step = float(solver.h_abs)
     if capture is not None:
         capture.finish(solution)
     y = solution(end)

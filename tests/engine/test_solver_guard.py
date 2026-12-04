@@ -75,7 +75,7 @@ def test_new_capacity_restarts_its_group_and_revises_the_crossing(model, monkeyp
     assert fires == pytest.approx([2])
 
 
-def test_a_changed_capacity_discards_its_future_step_and_preserves_the_other_group(monkeypatch):
+def test_a_changed_capacity_retires_its_group_and_keeps_the_other_group(monkeypatch):
     # A condition on another moving store, at a time outside the authored calendar.
     source = SOURCE.replace(
         '        after 1 h:',
@@ -93,13 +93,9 @@ def test_a_changed_capacity_discards_its_future_step_and_preserves_the_other_gro
     retire = Sparse.retire
 
     def observe(destination, way):
-        if (
-            way.run.clock.within(way.run.now, 1)
-            and way.pending
-            and way.pending[1] > way.run.clock.apart(way.t)
-        ):
-            # Both collocation polynomials have supplied their paid prefix at 1 h.
-            assert way.amounts.through == way.t == way.run.now and way.pending_evaluations == 0
+        if way.run.clock.within(way.run.now, 1):
+            # Each group ended its step at 1 h, where the books hold it (`Sparse.observe`).
+            assert way.amounts.through == way.t == way.run.now and way.pending is None
             destination.extend(way.stores)
 
     def retiring(way, key):
@@ -114,35 +110,6 @@ def test_a_changed_capacity_discards_its_future_step_and_preserves_the_other_gro
     assert [e.t for e in record.entries('fire')] == pytest.approx([1, 2])
 
 
-def test_scheduled_parent_bounds_only_the_group_its_child_changes():
-    source = SOURCE.replace(
-        '    restrict = event():\n        after 1 h:', '    restrict = event():\n        after 0 h:'
-    ).replace(
-        'yard.restrict.start()',
-        """dispatcher:
-    review = event():
-        after 1 h:
-            yard.restrict.start()
-dispatcher.review.start()""",
-    )
-    model = _model(request='formula(1 L/h + t * 1 L/h/h)', threshold=2, source=source)
-    run = Run(Plan.of(model.program, model.configuration))
-    run.prepare()
-    run.moment.setup()
-    limited = run.ways.instance_of('yard.water')
-    independent = run.ways.instance_of('yard.spare')
-    assert run.ways.deadlines.get(limited) == 1
-    assert independent not in run.ways.deadlines and run.ways.shared_deadline == 3
-    moment = run.next_moment()
-    assert moment[0] == 1
-    assert limited.pending[2].t <= run.clock.apart(1)
-    assert independent.pending[2].t > run.clock.apart(1)
-    run.moment.at(*moment)
-    assert not limited.alive and independent.alive
-    run.loop()
-    assert [entry.t for entry in run.recorder.trace if entry.kind == 'fire'] == pytest.approx([2])
-
-
 def test_guard_detects_a_deliberately_missing_capacity_dependency(model, monkeypatch):
     touched_by = Ways.touched_by
 
@@ -155,11 +122,11 @@ def test_guard_detects_a_deliberately_missing_capacity_dependency(model, monkeyp
     monkeypatch.setattr(Ways, 'touched_by', omit_capacity)
     guard = install()
     try:
-        with pytest.raises(AssertionError, match='Continued Radau derivative'):
+        with pytest.raises(AssertionError, match='The rate of a kept group differs'):
             Run(Plan.of(model.program, model.configuration)).run()
         failed = guard.report()['first_failure']
         assert (failed['time'], failed['store']) == (1, 'yard.water')
-        assert (failed['dense_rate'], failed['fresh_rate']) == pytest.approx((2, 0.5))
+        assert (failed['kept_rate'], failed['fresh_rate']) == pytest.approx((2, 0.5))
     finally:
         guard.close()
 
@@ -313,38 +280,3 @@ tank.clock.start()
         else:
             assert fire.detail('band_entry') is None
     assert ledger == [0.104, 0.104, 0.104]
-
-
-def test_a_newly_scheduled_deadline_keeps_the_prepared_step_to_its_moment():
-    """The stage at 1 h schedules a change of the group at 1.01 h, inside the step that the group
-    prepared. The step stays: it is valid to 1.01 h, where settlement retires the group, and its trial
-    is charged once. The independent group goes on."""
-    source = SOURCE.replace('        after 1 h:', '        after 0.01 h:').replace(
-        'yard.restrict.start()',
-        """dispatcher:
-    review = event():
-        after 1 h:
-            yard.restrict.start()
-dispatcher.review.start()""",
-    )
-    model = _model(request='formula(1 L/h + t * 1 L/h/h)', threshold=2, source=source)
-    run = Run(Plan.of(model.program, model.configuration))
-    run.prepare()
-    run.moment.setup()
-    group = run.ways.instance_of('yard.water')
-    independent = run.ways.instance_of('yard.spare')
-    first = run.next_moment()
-    assert first[0] == 1 and group.pending[2].t > 1.01 and independent.pending[2].t > 1.01
-    earlier, other = group.pending[2], independent.pending[2]
-    run.moment.at(*first)
-    assert group.alive and run.ways.deadlines[group] == 1.01
-    assert float(run.stock_balance('yard.water', 1)) == pytest.approx(earlier(1)[0])
-    paid = group.evaluations
-    assert group.pending_evaluations == 0  # the first prefix paid for the whole trial
-    second = run.next_moment()
-    assert second[0] == 1.01
-    assert group.pending[2] is earlier and independent.pending[2] is other
-    run.moment.at(*second)
-    assert not group.alive and independent.alive
-    assert group.evaluations == paid
-    assert float(run.stock_balance('yard.water', 1.01)) == pytest.approx(earlier(1.01)[0])

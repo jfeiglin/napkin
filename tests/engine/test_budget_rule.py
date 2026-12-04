@@ -211,7 +211,8 @@ clock.tick.start()
         assert whole.failure is None
     starts = charged_starts(whole)
     assert 0.75 in times and 1 in times
-    assert sum(at < 0.75 for at in starts) == sum(at < 1 for at in starts) == 5
+    # The step of the tank ends at the moment at 0.75 h, and its next piece starts there.
+    assert sum(at < 0.75 for at in starts) == 5 and sum(at < 1 for at in starts) == 6 and 0.75 in starts
     cutoff = max(t for t in times if sum(at < t for at in starts) <= 4)
     assert 0 < cutoff < 0.75 and sum(at < cutoff for at in starts) == 4
     limited = run(replace(request, pieces=4))

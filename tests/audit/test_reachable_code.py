@@ -681,10 +681,9 @@ def fast_level(t):
     return whole * (whole + 1) / 2 + (whole + 1) * (t - whole)
 
 
-def test_a_smooth_set_steps_past_the_stages_of_another_set():
-    """The stage of each hour writes only fast.rate, so the prediction leaves the deadline of slow at
-    the horizon, and Sparse tries steps past the hours (its local trials). slow.water =
-    100 e^(-t/10) L."""
+def test_a_smooth_set_starts_again_at_the_stages_of_another_set():
+    """The stage of each hour writes only fast.rate. The step of slow ends at each hour, and its next
+    step starts there from the state of the step (`Sparse.observe`). slow.water = 100 e^(-t/10) L."""
     model, record = ran(HOURLY, forced='sparse')
     assert method(model, 'slow.first', 'sparse') == ('sparse', True)
     times = [1, 5, 10]

@@ -24,14 +24,14 @@ of a run reads is here, or is made again from what is here by the same code:
   path that its class declares saved, with its value; and each declared solver's program and basis
   (`solve.Solver`) with its last problem (a digest) and answer.
 
-An unaffected live Radau solver can continue its step across a moment. At a restart the live
-solver can reuse its last step size. A restored solver selects its first step. The two runs then
-agree as the resume guarantee says (`docs/language/numerics.md`, "Reproducibility"). The engine also
-starts a new moving-solver segment
-(`declared.MovingDeclared.cut`) and calculates trigger predictions again. A declared solver makes a
-fresh HiGHS instance for each solve, from the basis that it holds as data (`solve.Solver`), so a
-restored solver answers as the solver that did not stop. After a restore, the engine processes the sets in the
-same order (`moment.Moment.settle`). A way is made again by its constructor from its arguments and
+At each moment, the step of each way that moves ends, and its next step starts a new solver from the
+state of its step (`way.MovingTransfers`: the time, the levels, the first step of the next solver,
+the evaluations, the count of the stall rule, the held comparisons; `continuous/loop.py`). A
+checkpoint saves that state, and a restored way starts its solver from it, so the live run and the
+restored run make the same steps (change 39). The engine also calculates trigger predictions again.
+A declared solver makes a fresh HiGHS instance for each solve, from the basis that it holds as data
+(`solve.Solver`), so a restored solver answers as the solver that did not stop. After a restore, the
+engine processes the sets in the same order (`moment.Moment.settle`). A way is made again by its constructor from its arguments and
 its saved state (`_made`); what its class declares derived, the constructor and `Way.restored` make
 again from that state. The instances of the family and of the lines hold the rows of sets that left
 them, and a restored instance holds the same rows, so each name in its saved ledger has its row

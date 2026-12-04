@@ -48,7 +48,7 @@ starts there. A reader of a condition that watches the stores reads the form of 
 from __future__ import annotations
 
 import math
-from bisect import bisect_left, bisect_right
+from bisect import bisect_left
 from contextlib import contextmanager, suppress
 from functools import partial
 from itertools import pairwise
@@ -254,10 +254,9 @@ class Vector:
 
     def _scheduled_reads(self, names):
         """The steps of the schedule of `names` (`schedule`), each with what it reads: a formula, its
-        names (`_names`) and what the scales of its comparisons read (`_scale_reads`); a reduction, its
-        entries; a store or a constant, nothing. None for a value that can change at each time: the
-        time, a rate of an earlier level, a value of another way (a trajectory), a keyed or a dynamic
-        read. Found once for the installed branches."""
+        names (`_names`); a reduction, its entries; a store or a constant, nothing. None for a value that
+        can change at each time: the time, a rate of an earlier level, a value of another way (a
+        trajectory), a keyed or a dynamic read. Found once for the installed branches."""
         key = tuple(names)
         found = self._step_reads.get(key)
         if found is None:
@@ -376,23 +375,6 @@ class Vector:
                     stack.extend(part.children)
                 else:
                     stack.extend((part.test, part.body if taken else part.orelse))
-            else:
-                stack.extend(part.children)
-        return found
-
-    def _scale_reads(self, node):
-        """What the scales of the comparisons of a node read (`Comparisons.control_names`), which the
-        node need not name, but in the test of an if that reads only constants (`_fixed`)."""
-        comparisons, found, stack = self.registry.comparisons, set(), [node]
-        while stack:
-            part = stack.pop()
-            if isinstance(part, nodes.Compare):
-                found |= comparisons.control_names(part.operands)
-            elif isinstance(part, nodes.Call) and part.function == 'within':
-                found |= comparisons.control_names(part.args)
-            if isinstance(part, nodes.IfElse):
-                taken = self._fixed(part.test)
-                stack.extend(part.children if taken is None else (part.body if taken else part.orelse,))
             else:
                 stack.extend(part.children)
         return found
@@ -611,8 +593,8 @@ class Sparse(MovingTransfers, Way):
     """Connected sets on the sparse integrator from the time `t` on (see the module), a way of a run
     (`ways.py`): one set, or the sets of `sets` in the order of their levels (the run's levels of
     their ids `keys`), where the settings of a set read the rates of a set of an earlier level that
-    move, so that they integrate together. An independent group can prepare one dense step past a scheduled observation.
-    The run commits its incoming trajectory through each observation. Settlement retires a
+    move, so that they integrate together. At each moment its step ends there, and its next step
+    starts a new solver from the state of its step (`observe`, `loop.solver`). Settlement retires a
     group whose equations changed and retains the others."""
 
     method = SPARSE
@@ -620,19 +602,16 @@ class Sparse(MovingTransfers, Way):
     records_on_arrival = False  # its step is recorded when it ends, or when a reader needs it
     looks_ahead = True  # a step of its solver can end inside the band of a moment (`lookahead`)
     last_carried = None  # the carried rates of the last evaluation of the field (`field`)
-    # Its state (`Way.state`): the state of its stores, its budgets of evaluations and steps, the
-    # constants that it read (`vector.constants`, which the constructor reads again), and the branches
-    # and keyed entries that it selected, which `restored` installs again.
-    saved = (
-        't y brief brief_from evaluations vector.constants switches selected signs selection held_rates '
-        'local_steps last_step held_comparisons amounts'
-    )
+    # Its state (`Way.state`) beyond the state of its step (`MovingTransfers`): the levels of its stores,
+    # the constants that it read (`vector.constants`, which the constructor reads again), and the
+    # branches and keyed entries that it selected, which `restored` installs again.
+    saved = 'y vector.constants switches selected signs selection held_rates amounts'
     derived = (
         'sets keys set_levels key alive solver step_cap _history_end _history_rows _opening_balances _drift '
         'plan run recorder stores place net recorded flows leg_rows capture stepped capped end_settings '
         'following vector outputs measured decided decision_cost unpaid cap_turns setting_names settings '
         'size request_nodes exempt below constant_requests identifiable levels lower upper faces atol '
-        'incidence traffic reads timeless pending_evaluations key_times through_stores held_levels '
+        'incidence traffic reads timeless key_times through_stores held_levels '
         'lower_flags upper_flags kept_stores kept_flows node_moves region surfaces deciding switching labels '
         'rank_switches lookup_flows sided _sides_of switch_layers armed_faces first clock contact_clocks '
         'contacted contacts band_contacts next_clock sides last_carried last_rates held_since held_slopes'
@@ -785,10 +764,6 @@ class Sparse(MovingTransfers, Way):
                 mine |= {k for k in range(len(stores)) if levels[int(self.net.store_sets[k])] < level}
             self.reads.append(sorted(mine))
         self.evaluations = 0
-        # Ways.build integrates all moving rate suppliers of a stateful group in
-        # its own solver. A stateless follower still needs its supplier's window.
-        self.local_steps = bool(stores)
-        self.pending_evaluations = 0
         self.key_times = sorted({float(at) for name in self.stepped for at in run.stepped_of(name).times})
         self.through_stores = (self.net.counts[0] > 0) & (self.net.counts[1] > 0)
         self.held_comparisons = None
@@ -1771,8 +1746,6 @@ class Sparse(MovingTransfers, Way):
         start = max(start, self.t)
         if t <= start:
             return
-        self.evaluations += self.pending_evaluations
-        self.pending_evaluations = 0
         self._accept(solution, start, t)
         self.t = float(t)
         self.y = self.pending[3] if t == end else np.array(solution(t), dtype=float)
@@ -1841,53 +1814,23 @@ class Sparse(MovingTransfers, Way):
         """The end of the next step of the solver, which is made now if it is not yet: a store that
         reaches a bound, or leaves the bound that holds it, ends it there."""
         if self.pending is not None:
-            # A prepared step stays valid to the moment that changes its equations, a moment of the
-            # calendar where the run books it and settlement keeps the group or retires it
-            # (`Ways.restart_at_moment`). A deadline bounds only how far a new step is prepared.
+            # A prepared step stays valid to the next moment, where it ends (`observe`).
             return self.pending[1]
-        ways = self.run.ways
-        boundary = min(ways.shared_deadline, ways.deadlines.get(self, self.plan.horizon))
         required = self.run.limit if limit is None else min(limit, self.run.limit)
-        until = self.smooth_until(self.t, required)
-        # The first trial selects a branch on the ordinary window. On the smooth field,
-        # a longer dense step can serve observations made by other groups.
-        solver = self.solver
-        if (
-            limit is None
-            and self.local_steps
-            and self.t < until == required
-            and solver is not None
-            and self.t + solver.h_abs > required
-        ):
-            if self.next_clock > self.t:
-                boundary = min(boundary, self.next_clock)
-            if self.key_times:
-                place = bisect_right(self.key_times, self.t)
-                if place < len(self.key_times):
-                    boundary = min(boundary, self.key_times[place])
-            # The incoming row and branch may bracket a simultaneous bound in
-            # the same time band as the scheduled clock.
-            local = self.smooth_until(self.t, self.run.clock.apart(boundary))
-            if local > until:
-                return self._local_trial(until, local)
-        return self._prepare_step(until)
+        return self._prepare_step(self.smooth_until(self.t, required))
 
     def _snapshot(self):
-        """What a trial step changes, for `_restore`: the solver's state (Radau replaces its iteration
-        arrays on acceptance) with its LU factors, the rate samples that the transfer sampler collects in
-        a Newton solve, the step with its contacts and history, the run's clock and the evaluations.
+        """What a trial step changes, for `_restore`: the step with its contacts and history, the
+        rate samples of the step, the run's clock, the evaluations and the state of the step.
         Committed transfers, history and positions are not part of a trial."""
-        solver, capture = self.solver, self.capture
         return (
-            solver,
-            None if solver is None else (vars(solver).copy(), vars(self.step_cap.limit).copy()),
-            capture,
-            None if capture is None else (capture.samples.copy(), capture.previous, capture.last),
+            self.capture,
             (
                 self.measured,
                 self.last_carried,
                 self.brief,
                 self.brief_from,
+                self.last_step,
                 self.contacts,
                 self.band_contacts,
                 self.pending,
@@ -1896,21 +1839,21 @@ class Sparse(MovingTransfers, Way):
                 self._opening_balances,
                 self.run.now,
                 self.evaluations,
-                self.pending_evaluations,
                 self.decided,
                 self.decision_cost,
             ),
         )
 
-    def _restore(self, snapshot, *, solver=True):
+    def _restore(self, snapshot):
         """Discard a trial (`_snapshot`): what it changed is as it was, and none of its evaluations is
-        charged. Without `solver`, the way drops its solver: its next step starts a fresh one."""
-        kept, state, capture, samples, fields = snapshot
+        charged. The way drops its solver: its next step starts a new one."""
+        capture, fields = snapshot
         (
             self.measured,
             self.last_carried,
             self.brief,
             self.brief_from,
+            self.last_step,
             self.contacts,
             self.band_contacts,
             self.pending,
@@ -1919,38 +1862,10 @@ class Sparse(MovingTransfers, Way):
             self._opening_balances,
             self.run.now,
             self.evaluations,
-            self.pending_evaluations,
             self.decided,
             self.decision_cost,
         ) = fields
-        if solver and kept is not None:
-            state, limit = state
-            vars(kept).clear()
-            vars(kept).update(state)
-            vars(self.step_cap.limit).update(limit)
-            if capture is not None:
-                capture.samples, capture.previous, capture.last = samples
-        self.solver, self.capture = (kept if solver else None), capture
-
-    def _local_trial(self, required, local):
-        """Try one step beyond the calendar. A discarded trial spends no work allowance."""
-        now = self.run.now
-        spent = self.evaluations
-        snapshot = self._snapshot()
-        try:
-            end = self._prepare_step(local)
-        except (SimulationError, ExpressionError, ArithmeticError, ValueError):
-            self._restore(snapshot)
-            self.local_steps = False
-            end = self._prepare_step(required)
-            self.run.now = now
-            return end
-        self.run.now = now
-        # A stop at the current instant has used none of the trial. Its first
-        # positive prefix uses the entire collocation polynomial and pays once.
-        self.pending_evaluations = self.evaluations - spent
-        self.evaluations = spent
-        return end
+        self.solver, self.capture = None, capture
 
     def _compared(self, field):
         """The stores that the step cap compares at a read, from the field there (`loop.Cap`): each store
@@ -2010,7 +1925,7 @@ class Sparse(MovingTransfers, Way):
                 self.t,
                 self.y.copy(),
                 until,
-                first_step=min(self.last_step, until - self.t) if self.last_step is not None else None,
+                step=self.last_step,
                 rtol=numerics.rtol,
                 atol=self.atol,
                 sparsity=self.pattern(),
@@ -2102,8 +2017,6 @@ class Sparse(MovingTransfers, Way):
 
     def _accept(self, solution, start, end):
         if self.stores and start < end:
-            # Only a committed step supplies a size. A trial beyond a moment does not.
-            self.last_step = solution.h
             if self.amounts.clocks:
                 self.amounts.select_clocks(self.lower_flags.__getitem__, self.upper_flags.__getitem__)
             self.accept_amounts(start, end, self._transfer_amount(solution, start, end))
@@ -2160,7 +2073,7 @@ class Sparse(MovingTransfers, Way):
         finally:
             # A trial charges nothing and leaves nothing. The solver goes: kept, it would stand at the
             # end of the trial while the pending step can snap before its end.
-            self._restore(snapshot, solver=False)
+            self._restore(snapshot)
         self.band_contacts = found
         return found
 
@@ -2228,29 +2141,36 @@ class Sparse(MovingTransfers, Way):
             self.recorder.add(self.recorded[k], t, float(values[k]), 0.0)
 
     def observe(self, t, through=None):
-        """Accept incoming work. At an ordinary arrival also settle a contact due in its band."""
+        """The run stands at a moment at time t. At an ordinary arrival, a contact due in its band
+        settles (`snap`). Then the step ends at t (`cut`): the next step starts a new solver there,
+        from the state of the step, as the run that a checkpoint at t makes again starts. So a run
+        that resumes at a moment gives the record of the run that did not stop, bit for bit."""
+        changed = ()
         if through is not None and self.pending is not None:
             end = self.pending[1]
             contact = any(self.contacts_at(t, through))
             if end <= t or contact:
                 intrinsic = contact or self.pending[4]
-                changed, met = self.snap(t, through)
-                return (*changed, *met) if intrinsic else ()
-        self.commit_through(t)
-        return ()
+                found, met = self.snap(t, through)
+                changed = (*found, *met) if intrinsic else ()
+        self.cut(t)
+        return changed
 
     def cut(self, t):
-        """Accept the incoming work through t and discard the remaining trial.
-        A live solver uses its last accepted step size for the next trial. After a restore,
-        the solver selects its first step. The two runs then agree as the resume guarantee says
-        (`docs/language/numerics.md`, "Reproducibility")."""
+        """The run stands at time t: the step ends there. The work through t is booked and recorded,
+        the rest of the step goes, and so does the solver: the next step starts a new solver from
+        the state of the step at t (`loop.solver`), as a way that a checkpoint at t makes again does
+        (docs/design/decisions.md, change 39)."""
         if self.pending is not None:
             self.advance(min(t, self.pending[1]))
+            if self.constant_requests:
+                # Its stores move on the lines of their held rates (`_record`): the next step starts
+                # on them, not on the sum of the steps of the solver, which differs by round-off.
+                self.y = self.held_levels + self.held_slopes * (self.t - self.held_since)
             self._history_rows = None
             if t > self.pending[0]:
                 self.contacted = ()
             self.pending = None
-            self.pending_evaluations = 0
         self.solver, self._drift, self.band_contacts = None, None, []
         self._undecide()
 

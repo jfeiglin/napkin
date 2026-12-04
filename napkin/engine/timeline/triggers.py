@@ -476,7 +476,6 @@ class Triggers:
         watched = self.watched()
         for key, node in watched:
             self._index(key, node)
-        self.run.ways.schedule_deadlines()
         for key, node in watched:
             self._watch(key, node)
 
