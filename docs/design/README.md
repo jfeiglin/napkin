@@ -162,10 +162,35 @@ The dependencies of the package are `highspy`, `jsonschema`, `numpy`, `qdldl` an
 
 An expression is a tree of typed nodes (`napkin/core/expr.py`). Two nodes that compute the same
 thing are one object. Each operation has one contract in `napkin/core/ops.py`. The contract gives
-its arity, its rule of units, its domain and the points where it is not smooth. It also gives its
-partial derivatives and how it moves with each argument. Each consumer (the evaluation, the units,
-the intervals, the derivatives, the picture) has one handler for each operation. A consumer that has
-no handler for an operation must say so, so no operation is half supported without a word.
+its arity, its rule of units and its domain. It gives how the operation is not smooth (`kinks`) and
+where, as a function of its arguments (`switches`). It gives its partial derivatives, how it moves
+with each argument, and how it is linear in its arguments (`linear`).
+
+Each consumer of an expression has one table from the name of each operation to its handler.
+`ops.handlers` checks each table: a consumer that has no handler for an operation must say so, so no
+operation is half supported without a word. In the core and in the program, a table that
+`ops.handlers` did not check fails a test (`tests/architecture/test_fold.py`).
+
+The core walks an expression with no recursion of Python, because a chain of formulas can be longer
+than the limit of that recursion (`napkin/core/fold.py`):
+
+- `fold` gives the value of a node from the values of its parts, and it folds each part once. These
+  consumers are folds: the derivative (`derivatives.py`), the unit (`units.py`), the linear form
+  (`linear.py`) and the sign (`signs.py`). The linear form and the sign read the contract of each
+  operation. The proofs of the program and the forms of a solver use these two, and no other.
+- `walked` runs a computation over the dependency graph: a computation yields each computation that
+  it needs. The compiler, the proofs and the engine walk the graph with it.
+- Four consumers keep a walk of their own. The value (`evaluation.py`) writes the code of an
+  expression. The values of many instances (`arrays.py`) ask for a part with the instances that need
+  it. The interval of a part (`intervals.py`) depends on the facts of its branch. So, for these two,
+  the value of a part is not one value of its node. The exact value of literals (`literals.py`) also
+  reads the trees of the compiler, which can hold a cycle of reads.
+
+The engine still has its own extractors of a linear form and of a sign (in `napkin/engine`:
+`continuous/affine.py`, `continuous/kernels.py`, and `timeline/triggers.py`, `way.py`, `sparse.py` and
+`declared.py`). It also has two lists of the functions with corners (`continuous/integrate.py` and
+`timeline/record.py`). Until the engine reads the contracts, a test (`tests/core/test_corners.py`)
+holds the two lists to them.
 
 ## Archive
 
