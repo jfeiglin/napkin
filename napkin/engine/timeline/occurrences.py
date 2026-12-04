@@ -107,7 +107,6 @@ class Occurrences:
         self.schedule = []  # (due, number, id, version) of the steps that wait for their time
         self.of_event = {}  # (member, event) -> its occurrences, in order
         self.gates = {}  # id -> an occurrence that waits at a gate
-        self._nodes = {}  # (id of an expression, owner) -> its node over engine names
         self.sources = {}  # the id of such a node -> (its expression, owner, origin), for `saved.py`
         self.awaiting = []  # delays that wait for the round's settling (`delays`)
         self._delays = {}  # a delay's node -> the rates and results that it reads
@@ -117,19 +116,11 @@ class Occurrences:
         self.transferred = {}  # (retired store, direction) -> amounts booked since retirement
 
     def node(self, expression, scope, origin):
-        """The node of an expression of a scope over engine names, made once."""
-        plan = self.plan
-        owner = plan.owner_of(scope)
-        key = (id(expression), owner)
-        found = self._nodes.get(key)
-        if found is None:
-            size = plan.size()
-            # The expression is kept with its node, so that its id names it while the run lasts.
-            found = self._nodes[key] = (plan.node(expression, scope, origin), expression)
-            self.sources[id(found[0])] = (expression, owner, origin)
-            if plan.size() != size:
-                plan.log.append(('node', expression, owner, origin))  # it named values (`saved.py`)
-        return found[0]
+        """The node of an expression of a scope over engine names, which the plan bound once
+        (`Plan.bound`)."""
+        node = self.plan.bound(expression, scope, origin)
+        self.sources[id(node)] = (expression, self.plan.owner_of(scope), origin)
+        return node
 
     # ---- starts -----------------------------------------------------------------------------------
 

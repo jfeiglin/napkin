@@ -98,6 +98,10 @@ continuous engine and the record read these names; nothing reads the spelling of
   its locals and the requests and capacities of its flows are values named under its id
   (`tank.receive#0.remaining`), its flows and their legs take the next creation numbers, and its
   bare names are its `Frame`. `replay` makes the occurrences of a record again, for a reader.
+- **Statements.** Each expression and path of the statements and steps is bound once (`bound`,
+  `resolved`): those of the setup and of the triggers when the plan is made, those of the steps of an
+  occurrence when the plan declares it. So what a statement names (a draw, a reduction, the time of a
+  change) is named before the statement runs, and no read of a run names a value.
 - **Dynamic reads.** A read of a collection whose members change in a run (`Collection.dynamic`): the
   occurrences of an event (`count(this.refill.occurrences)`, `.occurrences.at(t)`, the time of the
   newest start, which `since(e)` reads: `since(e)` is the node `t - ` that time, so it moves as the
@@ -648,9 +652,14 @@ class Plan:
         # the collection (`_keyed`); (ids of those) -> what they read that can change (`_members_part`)
         self._shared, self._members = {}, {}
         self._statements = None  # the statements of the program by their origin (`definitions_of`)
+        # (the id of an expression or a path of a statement or a step, the owner of its scope) -> (its
+        # node over engine names, or what the path names; the expression or the path), bound once
+        # (`bind`): at the end of the plan for the setup and the triggers, at its declaration for an
+        # occurrence (`occurrence`).
+        self._nodes, self._points = {}, {}
         # What a run changes of the plan, in order, which a restored run makes again (`saved.py`): the
-        # occurrences, the values that a first read of an expression names, the definitions and the
-        # allocations that commits give, the flows that join and leave, the stores that start to move.
+        # occurrences, the definitions and the allocations that commits give, the flows that join and
+        # leave, the stores that start to move.
         self.log = []
         self._refuse_parts()
         self._occurrence_settings = _occurrence_settings(program)
@@ -723,6 +732,9 @@ class Plan:
         ]
         self._connect()
         self._classify_asserts()
+        self._bind(program.setup, None)
+        for trigger in self.triggers:
+            self._bind(trigger.body, trigger.scope)
 
     def comparison_quantity(self, name, lookup=None):
         """The value's unit, its floor and the formula that supplies its value now (`lookup(name)` gives
@@ -1854,6 +1866,7 @@ class Plan:
             for setting in self._flow_settings(name):
                 (formulas if self.values[setting].kind == FORMULA else initial).append(setting)
         self.occurrences[(member, event_name)].append(occ, started)
+        self._bind_steps(event, scope)
         flows = tuple(name for name in flows if name in self.flows)
         return Occurrence(
             occ,
@@ -1949,6 +1962,108 @@ class Plan:
         """The node of an expression of a scope, with engine names; `item` is the point of the member
         that the test of a `where` is about (`('member', id)`)."""
         return self._bound(expression, scope, origin, item)[0]
+
+    # ---- the statements and the steps, bound once -------------------------------------------------
+
+    def bound(self, expression, scope, origin):
+        """The node of an expression of a statement or a step in a scope (`node`), which the plan bound
+        once: the setup's and the triggers' when it was made, an occurrence's when it was declared
+        (`_bind`). So no read in a run names a value of the plan: a run's plan is what its program, its
+        configuration and its occurrences make (docs/design/decisions.md, change 39)."""
+        return self._late(self._nodes, expression, scope, origin, self.node)
+
+    def resolved(self, path, scope, origin):
+        """What a path of a statement in a scope names (`resolve`), found once, as `bound`."""
+        return self._late(self._points, path, scope, origin, self.resolve)
+
+    def _late(self, found, part, scope, origin, make):
+        """What `_once` gives, for a read of a run: one that names a value is an error of the engine."""
+        size = self.size()
+        made = self._once(found, part, scope, origin, make)
+        if self.size() != size:
+            what = spelled(part) if isinstance(part, Path) else 'an expression'
+            raise SimulationError(
+                f'{origin}: {what} names a value that the plan did not bind when it was made or when its '
+                'occurrence was declared',
+                kind='internal',
+            )
+        return made
+
+    @staticmethod
+    def _once(found, part, scope, origin, make):
+        key = (id(part), Plan.owner_of(scope))
+        made = found.get(key)
+        if made is None:
+            # The part is kept with what it gives, so that its id names it while the plan lasts.
+            made = found[key] = (make(part, scope, origin), part)
+        return made[0]
+
+    def _node_once(self, expression, scope, origin):
+        return self._once(self._nodes, expression, scope, origin, self.node)
+
+    def _point_once(self, path, scope, origin):
+        return self._once(self._points, path, scope, origin, self.resolve)
+
+    def _bind(self, statements, scope):
+        """Bind each expression and path of statements in a scope, in the order in which a stage reads
+        them (`moment.py`): the target of an assignment, then its value; the amount of a move, then its
+        ends; the event of a start, then its arguments; the test of an `if`, then its bodies; the guards
+        of a switch, its selector, then its bodies."""
+        for statement in statements:
+            origin = statement.origin
+            if isinstance(statement, p.Assign):
+                self._bind_point(statement.target, scope, origin)
+                value = statement.value
+                if isinstance(value, p.Priority):
+                    for item in value.items:
+                        self._bind_point(item, scope, origin)
+                elif isinstance(value, Formula):
+                    self._node_once(value.expr, scope, origin)
+                elif isinstance(value, Expr):
+                    self._node_once(value, scope, origin)
+            elif isinstance(statement, p.Move):
+                self._node_once(statement.amount, scope, origin)
+                self._bind_point(statement.source, scope, origin)
+                self._bind_point(statement.destination, scope, origin)
+            elif isinstance(statement, p.Start):
+                self._point_once(statement.event, scope, origin)
+                for expression in statement.args:
+                    self._node_once(expression, scope, origin)
+            elif isinstance(statement, p.If):
+                self._node_once(statement.test, scope, origin)
+                self._bind(statement.then, scope)
+                self._bind(statement.orelse, scope)
+            elif isinstance(statement, p.Switch):
+                for case in statement.cases:
+                    if case.guard is not None:
+                        self._node_once(case.guard, scope, case.origin)
+                self._node_once(statement.selector, scope, origin)
+                for case in statement.cases:
+                    self._bind(case.body, scope)
+                self._bind(statement.orelse, scope)
+
+    def _bind_point(self, path, scope, origin):
+        """Bind a path that a statement writes or names (`moment.Moment.statement_point`): through a
+        keyed read of a collection whose members change in a run, its source and its key, from whose
+        member the run steps; else the path."""
+        if isinstance(path.start, Lookup):
+            source = self._point_once(path.start.source, scope, origin)
+            if source[0] == 'dynamic' and not source[2]:
+                self._node_once(path.start.key, scope, origin)
+                return
+        self._point_once(path, scope, origin)
+
+    def _bind_steps(self, event, scope):
+        """Bind the steps of an occurrence of an event: the delay, the guard and the statements of each
+        stage, and the test of each gate."""
+        for step in event.steps:
+            if isinstance(step, p.Until):
+                self._node_once(step.test, scope, step.origin)
+                continue
+            self._node_once(step.delay, scope, step.origin)
+            if step.guard is not None:
+                self._node_once(step.guard, scope, step.origin)
+            self._bind(step.body, scope)
 
     def _bound(self, expression, scope, origin, item=None, answered=()):
         """The node of an expression with engine names, and the engine name of each of its names

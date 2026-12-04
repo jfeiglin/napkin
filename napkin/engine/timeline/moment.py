@@ -387,7 +387,6 @@ class Moment:
         # Where a breakpoint stopped the run: _SETUP, or (the stages of its round, the place of the
         # stopped one).
         self.held = None
-        self._paths = {}
 
     # ---- rounds -----------------------------------------------------------------------------------
 
@@ -595,16 +594,8 @@ class Moment:
         tx.mark = len(self.run.recorder.trace)
 
     def resolved(self, path, scope, origin):
-        """What a path of a scope names, found once."""
-        plan = self.plan
-        key = (id(path), plan.owner_of(scope))
-        found = self._paths.get(key)
-        if found is None:
-            size = plan.size()
-            found = self._paths[key] = (plan.resolve(path, scope, origin), path)
-            if plan.size() != size:
-                plan.log.append(('resolve', path, key[1], origin))  # it named values (`saved.py`)
-        return found[0]
+        """What a path of a scope names, which the plan found once (`Plan.resolved`)."""
+        return self.plan.resolved(path, scope, origin)
 
     def statement_point(self, path, scope, origin, tx):
         """Resolve a dynamic target using the state at this statement, including prior writes."""
