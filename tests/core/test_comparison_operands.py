@@ -98,7 +98,7 @@ def test_a_floor_is_found_once_from_its_bindings(monkeypatch):
     assert policy.floor(left, right) == 5 and len(walks) == 1
 
 
-def test_a_row_keeps_its_policy_and_what_it_learned_until_the_floors_are_cleared():
+def test_a_row_keeps_its_policy_and_what_it_learned_until_a_definition_clears_the_literals():
     from types import SimpleNamespace
 
     from napkin.core.arrays import _Pass
@@ -110,5 +110,7 @@ def test_a_row_keeps_its_policy_and_what_it_learned_until_the_floors_are_cleared
     first = run.row_policy(0, key)
     assert run.row_policy(0, key) is first and run.row_policy(1, key) is not first
     assert run.row_policy(0) is not first  # without a key, a row's policy is made for that read only
-    policy.floors.clear()
+    policy.floors.clear()  # no floor changes it
+    assert run.row_policy(0, key) is first
+    policy.literals.clear()  # a new definition
     assert run.row_policy(0, key) is not first

@@ -89,14 +89,18 @@ unit of the result.
 | `a if C else b` | The larger floor of its two arms, whichever arm the condition selects. An arm of literals counts with the size of its value. Nothing cancels through the choice. |
 | `c.at(k).x` | The largest floor of the members that the key can select |
 | `sum`, `min` and `max` of `c.where(...).x` | The largest floor of the members of `c`, whichever the test keeps |
-| `sum`, `min`, `max` and `.at(k)` of a collection that grows during the run: the occurrences of an event, the flows of an endpoint | The largest floor of the members that it has had so far |
-| A value that a stage defines again | The largest floor of its definitions so far, the first included |
-| A frozen formula of a finished occurrence | Its floor at the finish |
+| `sum`, `min`, `max` and `.at(k)` of a collection that grows during the run: the occurrences of an event, the flows of an endpoint | The largest floor of every member that the program can make, before the first one starts as after the last one ends |
+| A value that a stage can define again | The largest floor of every definition that the program can make, the declared one included. A number that a stage puts in place of a formula counts with the size of the value's unit. |
+| A parameter or a local of an event, a flow of an event and what it holds | Its declared `scale`, else the size of its declared unit, the same for each occurrence of the event: also a formula of an occurrence, while it runs and after it freezes |
 
-No floor reads a value of the run: a floor follows from the program and the declared scales. A
-read that can select among arms, members or definitions takes the largest of their floors,
-whichever one the run selects. A declared `scale` that reads an input is evaluated once, before
-the run starts. The `scale` of a value of an occurrence is evaluated when the occurrence starts.
+No floor depends on the state of a run: a floor follows from the program and the declared scales,
+once for each run. A read that can select among arms, members or definitions takes the largest of
+their floors, whichever one the run selects: of every member and every definition that the program
+can make, not of those that the run has made so far. A declared `scale` that reads an input is
+evaluated once, before the run starts. A declared `scale` of a parameter or a local of an event
+counts as the largest value that the program gives it, as `2 L if C else 3 L` gives 3 L, and with
+the size of its unit where the run gives it. The `scale` of a value of an occurrence, evaluated
+when the occurrence starts, is the value's own scale for its range and its stock: never its floor.
 
 In a comparison:
 

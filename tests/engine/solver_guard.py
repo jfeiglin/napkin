@@ -53,7 +53,7 @@ class _MomentState(Run):
         self.plan.units.comparisons = Comparisons(
             units,
             live.plan.units.comparisons.factor,
-            lambda name: self.plan.comparison_quantity(name, self.plan.comparison_scales),
+            self.plan.comparison_quantity,
         )
         units.comparisons.concrete_definitions = True
         self._kept, self._stepped, self._indexes, self._known = {}, {}, {}, {}

@@ -595,7 +595,7 @@ class Former(Sharing):
         lower = -math.inf if low is None else low
         upper = math.inf if high is None else high
         if lower > upper:
-            own = abs(scale) if scale is not None else plan.comparison_quantity(name, {})[0]
+            own = abs(scale) if scale is not None else plan.comparison_quantity(name).unit
             point = collapsed_interval(plan.units.comparisons.factor, own, lower, upper)
             if point is not None:
                 lower = upper = point[0]

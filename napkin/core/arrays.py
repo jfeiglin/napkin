@@ -175,9 +175,9 @@ class _Pass:
         """Exact values or gaps of a template expression on rows that take this branch."""
         policy = self.registry.comparisons
         key = 'literal rows', nodes, policy.factor, bound
-        if key not in policy.floors:
-            policy.floors[key] = set(), {}
-        checked, values = policy.floors[key]
+        if key not in policy.literals:
+            policy.literals[key] = set(), {}
+        checked, values = policy.literals[key]
         if checked is not None:
             for i in range(self.count) if places is None else places:
                 if i not in checked:
@@ -186,7 +186,7 @@ class _Pass:
                         values[i] = found
                     checked.add(i)
             if len(checked) == self.count:
-                policy.floors[key] = None, values
+                policy.literals[key] = None, values
         return values
 
     def literal_sum(self, node, rounded, places):
@@ -242,13 +242,14 @@ class _Pass:
 
     def row_policy(self, i, key=None):
         """The comparison policy of row i. With `key` (a comparison and the bindings of its names, as
-        `band` keys its floors of all rows), the row's policy is kept with the floors, so that what it
-        learns about its floors (`Comparisons.floor`) lasts until the floors are cleared."""
+        `band` keys its floors of all rows), the row's policy is kept, so that what it learns about its
+        floors (`Comparisons.floor`) lasts, until a new definition clears the literal values that it
+        holds too (`Comparisons.literals`)."""
         policy = self.registry.comparisons
         if not self.bindings or policy.named is None:
             return policy
         if key is not None:
-            kept = policy.floors.get(('row policy', key, i))
+            kept = policy.literals.get(('row policy', key, i))
             if kept is not None:
                 return kept
 
@@ -257,7 +258,7 @@ class _Pass:
 
         row = policy.for_row(self.registry, concrete)
         if key is not None:
-            policy.floors['row policy', key, i] = row
+            policy.literals['row policy', key, i] = row
         return row
 
     def spread(self, value, chosen):

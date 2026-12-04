@@ -85,7 +85,8 @@ box.change.start()
         'selected': chosen,
         'indirect': qualifies,
         'difference': new + 0.5 - threshold,
-        'within_floor': new_floor == 'wide',
+        # The probe has the larger floor of its two definitions, wide's, whichever the stage gives it.
+        'within_floor': True,
         'stock': 32 - chosen,
         'moved': chosen,
         'captured': chosen,

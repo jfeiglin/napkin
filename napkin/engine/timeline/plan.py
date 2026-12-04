@@ -173,6 +173,7 @@ from ..continuous.walk import walked
 from ..failures import Outside, SimulationError
 from ..numerics import COMPONENT_MOST_STORES
 from .collections import Collection, Entries, Keys, MemberFilter, OccurrenceHistory, member_at
+from .floors import Floors
 from .pools import pools_of
 
 # The kinds of the values of a plan.
@@ -598,10 +599,13 @@ class Plan:
         self.units = UnitSystem(
             {unit.name: {'dimensions': dict(unit.dimension), 'scale': unit.scale} for unit in program.units}
         )
+        # Each declared scale that the run evaluates: at its start, of each value of a member or of the
+        # root (the floors read these), and at an occurrence's start, of its values (`Run.own_scale`).
         self.comparison_scales = {}
-        self.frozen_scales = {}
+        self.comparison_scale = None  # how the start of a run evaluates a declared scale (`Run.start`)
+        self.floors = Floors(self)  # the floor of each value, from the program alone
         self.units.comparisons.factor = self.numerics.comparison_factor
-        self.units.comparisons.named = lambda name: self.comparison_quantity(name, self.comparison_scales)
+        self.units.comparisons.named = self.comparison_quantity
         self.units.comparisons.concrete_definitions = True
         self.pools = pools_of(program)
         self.values, self.draws, self.flows, self.distributions = {}, {}, {}, {}
@@ -723,38 +727,16 @@ class Plan:
         self._connect()
         self._classify_asserts()
 
-    def comparison_quantity(
-        self, name, scales, lookup=None, resolve=None, visible=None, *, units=None, given=None
-    ):
-        """The value's unit, its floor and the formula that supplies its live value. A formula that
-        commits gave other formulas (`given(name)`, else those of the plan so far) has the largest
-        floor of them; `visible` gives the members of a dynamic collection at the time of a reader
-        (`Collection.binding`)."""
-        units = self.units if units is None else units
+    def comparison_quantity(self, name, lookup=None):
+        """The value's unit, its floor and the formula that supplies its value now (`lookup(name)` gives
+        the value as a transaction or a reader sees it). The floor follows from the program alone
+        (`floors.Floors`): no floor depends on the state of a run."""
+        unit, floor = self.floors.of(name)
         value = self.values.get(name) if lookup is None else lookup(name)
-        unit = units.scale(value.unit) if value is not None and value.unit else 1.0
-        if visible is None and name in self.frozen_scales:
-            return Binding(unit, self.frozen_scales[name])
         definition = value.node if value is not None and value.kind == FORMULA else None
-        if name in scales:
-            return Binding(unit, scales[name], definition)
-        if value is not None:
-            if value.scale is not None:
-                if resolve is not None:
-                    return Binding(unit, resolve(name, value.scale), definition)
-                if not nodes.names(value.scale):
-                    return Binding(unit, abs(float(evaluate(value.scale, {}, units))), definition)
-            elif value.kind == FORMULA:
-                found = given(name) if given is not None else [made for _, made in self.defined.get(name, ())]
-                sides = tuple(
-                    dict.fromkeys([*(made.node for made in found if made.kind == FORMULA), definition])
-                )
-                return Binding(unit, sides if len(sides) > 1 else definition, definition)
-            elif name in self.collections:
-                found = self.collections[name].binding(self, unit, units, visible)
-                if found is not None:
-                    return found
-        return Binding(unit, unit, definition)
+        if definition is None and name in self.collections:
+            definition = self.collections[name].definition(self)
+        return Binding(unit, floor, definition)
 
     @classmethod
     def of(cls, program, configuration):
@@ -1543,7 +1525,7 @@ class Plan:
         found.append((t, made))
         self._expanded.clear()
         self._expansions.clear()
-        self.units.comparisons.floors.clear()
+        self.units.comparisons.literals.clear()  # a literal operand can name it; no floor changes
         self._fixed_lookups.clear()
         self._members.clear()  # what the members of a keyed read read is found again too
         self.version += 1
@@ -1735,7 +1717,6 @@ class Plan:
         `index`-th start of that event on it: its parameters take the arguments (an entity's id for
         an entity parameter), `started` the time of its start, `done` false and `active` true."""
         template, row, receiver, event = self.events[(member, event_name)]
-        self.units.comparisons.floors.clear()
         occ = f'{member}.{event_name}#{index}'
         frame = Frame(occ, {}, Scope(template, event))
         scope = (template, row, receiver, frame)

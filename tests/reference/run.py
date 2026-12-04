@@ -74,9 +74,25 @@ from .evaluate import (
     Scope,
     View,
     label,
+    largest,
 )
 from .exact import solve_affine
-from .model import Assign, Branch, Config, E, Flow, Move, Start, Switch, Until, lit, number, scale_of, show
+from .model import (
+    After,
+    Assign,
+    Branch,
+    Config,
+    E,
+    Flow,
+    Move,
+    Start,
+    Switch,
+    Until,
+    lit,
+    number,
+    scale_of,
+    show,
+)
 from .poly import Irrational, Poly, plain
 from .stocks import planned_stocks
 
@@ -184,6 +200,12 @@ class Run:
         self.flow_at = {}  # (owner, name) -> FlowRT, for every flow ever made
         self.fields = {}  # Cell -> its declaration
         self.transferred, self.own_scales = {}, {}
+        # What the floors read (docs/language/numerics.md): what the program can make, never the
+        # state of the run. Any occurrence of an event and its parts (`any_occurrence`), numbered
+        # apart from the run's; the formula that each value is declared with, once the setup has
+        # made them all; each definition that a stage can make (`definitions_of`).
+        self.anyone, self.any_numbers = {}, itertools.count(-1, -1)
+        self.declared_formulas, self.made_definitions = None, None
         self.stores = set()  # cells that hold stock: an end of a flow or of a move
         self.triggers, self.scheduled, self.awaiting = [], [], []
         self.ledger, self.trace, self.frames, self.draws = [], [], [], []
@@ -242,6 +264,7 @@ class Run:
         for cell in sorted(stores, key=label):
             if isinstance(self.view.cells[cell], Fraction):
                 self._open_store(cell)
+        self.declared_formulas = {c: v for c, v in self.view.cells.items() if isinstance(v, FormulaV)}
 
     def _start_value(self, ent, inst, f):
         scope = Scope(ent)
@@ -1346,8 +1369,6 @@ class Run:
                 self.ledger.append(
                     ('write', t, cell, value - old - moved[cell])
                 )  # a direct write: from or to outside
-            if isinstance(old, FormulaV) and old is not value:
-                view.definitions[cell] = (*view.definitions.get(cell, ()), old)
             view.cells[cell] = value
             if old != value:  # `elapsed` restarts only when the committed value differs
                 view.entered[cell] = t
@@ -1484,11 +1505,7 @@ class Run:
         retiring = [
             cell for cell, v in view.cells.items() if isinstance(v, FormulaV) and _holder(cell.owner) is occ
         ]
-        frozen = {cell: self._frozen(cell, occ) for cell in retiring}
-        for cell, (value, floor) in frozen.items():
-            view.cells[cell] = value
-            if floor is not None:
-                view.frozen_scales[cell] = floor
+        view.cells.update({cell: self._frozen(cell, occ) for cell in retiring})
         for (owner, _), f in list(self.flow_at.items()):
             if owner is occ and f in view.live:
                 view.live.remove(f)
@@ -1498,20 +1515,14 @@ class Run:
             self.again = True
 
     def _frozen(self, cell, occ):
-        """The result that a formula of a finishing occurrence keeps, or the recorded reason."""
+        """The result that a formula of a finishing occurrence keeps, or the recorded reason. Its floor
+        stays its event's (`declared`)."""
         try:
-            evaluator = Ev(self, self.view, Scope())
-            value = plain(evaluator.cell(cell))
-            field = self.fields.get(cell)
-            floor = None
-            if type(value) in (int, Fraction) and (field is None or field.scale is None):
-                formula = self.view.cells[cell]
-                floor = evaluator.formula_scopes[cell].operand(formula.expr)[0]
-            return value, floor
+            return plain(Ev(self, self.view, Scope()).cell(cell))
         except RunFailed as e:
             return Failed(
                 f'{label(cell)} was not available when {occ.label} finished at t = {self.view.t} h: {e}'
-            ), None
+            )
 
     # --- step 4: conditions ------------------------------------------------------------------------
 
@@ -1624,6 +1635,177 @@ class Run:
     def incident(self, flows, end):
         """The connections of an endpoint among the given flows."""
         return network.incident(flows, end)
+
+    # --- floors: what the program can make (docs/language/numerics.md) -----------------------------
+
+    def declared(self, ref, unit):
+        """(floor, unit size) of what an occurrence holds, the same for each occurrence of its event:
+        of a parameter or a local, its declared scale (its value where the program fixes it, else
+        the largest value that it can take, else the size of its unit), else the size of its declared
+        unit; of a flow, a leg, an endpoint or a built-in value, `unit`, the size of its unit. None
+        for what no occurrence holds."""
+        target = ref.var[1] if isinstance(ref, Res) else ref.owner if isinstance(ref, Cell) else None
+        if not isinstance(_holder(target), Occ):
+            return None
+        decl = None
+        if isinstance(ref, Cell) and isinstance(ref.owner, Occ):
+            event = ref.owner.event
+            decl = event.declared.get(ref.name) or next(
+                (d for d in event.locals if not isinstance(d, Flow) and d.name == ref.name), None
+            )
+        if decl is None:
+            return unit, unit
+        size = self.model.units.get(decl.unit) or (scale_of(decl.unit) if decl.unit else Fraction(1))
+        if decl.scale is None:
+            return size, size
+        values = _Fixed(self, self.view, Scope()).sides(decl.scale)
+        return (size if values is None else largest(values)), size
+
+    def any_occurrence(self, ent, event):
+        """An occurrence that stands for each occurrence of an event of a member: the run never starts
+        it, and what it holds has the floors that its event declares (`declared`)."""
+        key = ent, event.name
+        if key not in self.anyone:
+            self.anyone[key] = Occ(next(self.any_numbers), ent, event, -1, ())
+        return self.anyone[key]
+
+    def any_part(self, occ, name):
+        """What a name of an occurrence of `any_occurrence` names: a parameter, a local or a built-in
+        value as a cell, a flow as one that the run never makes; None for any other name. A parameter
+        or a local that names a member or an occurrence is not covered."""
+        event = occ.event
+        decl = next((d for d in event.locals if d.name == name), None)
+        if name in event.entity_params or (decl is not None and getattr(decl, 'refers_to', ())):
+            raise NotCovered(f'{occ.ent.id}.{event.name}.{name}: what it names, for any occurrence')
+        if name in BUILTIN or name in event.params or (decl is not None and not isinstance(decl, Flow)):
+            return Cell(occ, name)
+        if decl is None:
+            return None
+        if (occ, name) not in self.anyone:
+            self.anyone[occ, name] = self._any_flow(decl, occ, Scope(occ.ent, occ), strict=False)
+        return self.anyone[occ, name]
+
+    def _any_scopes(self, occ):
+        """The scopes of an occurrence of `any_occurrence`: one for each member that each parameter of
+        its event that names a member can name."""
+        params = sorted(occ.event.entity_params)
+        members = [
+            [e for e in self.ents.values() if e.template.name == occ.event.entity_params[p]] for p in params
+        ]
+        return [Scope(occ.ent, occ, dict(zip(params, chosen))) for chosen in itertools.product(*members)]
+
+    def _any_flows(self, occ):
+        """Every flow of an occurrence of `any_occurrence`, with its ends, in each of its scopes."""
+        if (occ, None) not in self.anyone:
+            self.anyone[occ, None] = [
+                self._any_flow(decl, occ, scope)
+                for scope in self._any_scopes(occ)
+                for decl in occ.event.locals
+                if isinstance(decl, Flow)
+            ]
+        return self.anyone[occ, None]
+
+    def _any_flow(self, decl, occ, scope, strict=True):
+        """A flow of an occurrence of `any_occurrence`, with its ends: its settings and its rates have
+        its unit's size as their floor (`declared`). An end that the run chooses is not covered, or,
+        not `strict`, none."""
+        ev = Ev(self, self.view, scope)
+
+        def end(path):
+            try:
+                found = ev.ref(path)
+            except (RunFailed, NotCovered) as e:
+                if strict:
+                    raise NotCovered(f'{occ.label}.{decl.name}: an end that the run chooses ({e})') from None
+                return None
+            return found if isinstance(found, Cell) else None
+
+        f = FlowRT(next(self.any_numbers), decl, occ, ev.scope, 'directed', label=f'{occ.label}.{decl.name}')
+        if decl.legs:
+            f.kind = 'legs'
+            for spec in decl.legs:
+                leg = LegRT(next(self.any_numbers), f, spec.name, end(spec.source), end(spec.sink), spec)
+                f.legs[spec.name] = leg
+        else:
+            f.src, f.dst = end(decl.source), end(decl.sink)
+            if decl.reversible:
+                f.kind = 'reversible'
+                f.legs['forward'] = LegRT(next(self.any_numbers), f, 'forward', f.src, f.dst)
+                f.legs['backward'] = LegRT(next(self.any_numbers), f, 'backward', f.dst, f.src)
+        return f
+
+    def flows_ever(self, end):
+        """Every flow that the program can make that can meet an endpoint: of an occurrence's store,
+        the occurrence's own flows; else each flow of a member and each flow of any occurrence of an
+        event of a member (`_any_flows`)."""
+        holder = _holder(end.cell.owner)
+        if isinstance(holder, Occ):
+            if holder.ordinal < 0:
+                return self._any_flows(holder)
+            return [f for (owner, _), f in self.flow_at.items() if owner is holder]
+        found = [f for (owner, _), f in self.flow_at.items() if not isinstance(_holder(owner), Occ)]
+        for ent in self.ents.values():
+            for event in ent.template.events:
+                found += self._any_flows(self.any_occurrence(ent, event))
+        return found
+
+    def definitions_of(self, cell):
+        """Every definition that the program can make of a value of a member or of the root: the
+        formula that it is declared with, then each that a stage can give it (`definitions_ever`),
+        None for a number in place of a formula, each once; none for a value that never holds a
+        formula. While the setup makes the members, no stage has run: a value has the formula that it
+        holds."""
+        if self.declared_formulas is None:
+            present = self.view.cells.get(cell)
+            return (present,) if isinstance(present, FormulaV) else ()
+        if self.made_definitions is None:
+            self.made_definitions = False  # a target that reads a floor would loop
+            self.made_definitions = self.definitions_ever()
+        if self.made_definitions is False:
+            raise NotCovered('a target of a definition that the run chooses by a comparison')
+        made = self.made_definitions.get(cell, ())
+        declared = self.declared_formulas.get(cell)
+        if declared is None and all(f is None for f in made):
+            return ()
+        found = {}
+        for f in (declared, *made):
+            if f is None:
+                found.setdefault(None, f)
+                continue
+            names = tuple(sorted((name, id(value)) for name, value in f.scope.extra.items()))
+            found.setdefault((show(f.expr), id(f.scope.this), id(f.scope.occ), names), f)
+        return tuple(found.values())
+
+    def definitions_ever(self):
+        """{cell: [FormulaV or None, ...]}: each definition that a stage of the program can make of a
+        value of a member or of the root, a formula or a number in place of a request's or a
+        capacity's formula. A stage of the setup in its scope; a stage of an event on each member
+        that has the event, in each scope of any of its occurrences (`_any_scopes`); a trigger only
+        starts. A keyed target names each member that its key can select (`Ev.selection`). A
+        definition of what an occurrence holds counts nowhere: its event declares its floor."""
+        bodies = [(self.model.setup, Scope())]
+        for ent in self.ents.values():
+            for event in ent.template.events:
+                for scope in self._any_scopes(self.any_occurrence(ent, event)):
+                    bodies += [(step.body, scope) for step in event.steps if isinstance(step, After)]
+        found = {}
+        for body, scope in bodies:
+            for s in _statements(body):
+                if not isinstance(s, Assign) or not isinstance(s.value, E):
+                    continue
+                formula = s.value._k == 'formula'
+                if not formula and not (s.target._k == 'attr' and s.target._a[1] in ('request', 'capacity')):
+                    continue
+                ev = Ev(self, self.view, scope)
+                try:
+                    cells = ev.selection(s.target)
+                    cells = [ev.ref(s.target)] if cells is None else cells
+                except RunFailed as e:
+                    raise NotCovered(f'{show(s.target)}: a target that the run chooses ({e})') from None
+                for cell in cells:
+                    if isinstance(cell, Cell) and not isinstance(_holder(cell.owner), Occ):
+                        found.setdefault(cell, []).append(FormulaV(s.value._a[0], scope) if formula else None)
+        return found
 
     def key_of(self, member, view):
         """The natural key of a member: its occurrence's start time, or its zero-based creation number."""
@@ -1792,6 +1974,29 @@ class Run:
 def _in_unit(x, size):
     """A canonical number in the unit of the given size; anything that is not a number unchanged."""
     return x / size if isinstance(x, Fraction) else x
+
+
+class _Fixed(Ev):
+    """An evaluator for which the run gives each value that a name reads: the values that a declared
+    scale can take where the program fixes them (`Run.declared`)."""
+
+    def ref(self, e):
+        if e._k in ('name', 'attr'):
+            raise RunFailed('the run gives it')
+        return super().ref(e)
+
+
+def _statements(body):
+    """Each statement of a body, and of the bodies inside it."""
+    for s in body:
+        yield s
+        if isinstance(s, Branch):
+            yield from _statements(s.then)
+            yield from _statements(s.other)
+        elif isinstance(s, Switch):
+            for case in s.cases:
+                yield from _statements(case.body)
+            yield from _statements(s.default or ())
 
 
 def _holder(owner):

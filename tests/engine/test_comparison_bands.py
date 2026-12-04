@@ -306,11 +306,14 @@ def test_a_solver_locals_inverted_domain_uses_its_own_band(reader):
 
 
 @pytest.mark.parametrize('reader', ['engine', 'reference'])
-def test_a_redefined_alias_has_the_largest_floor_of_its_definitions_so_far(reader):
-    """At 1 h the alias of a coarse value becomes an alias of a fine one. Its floor is the larger of its
-    two definitions, the coarse 1 L, after the change as before: a sample inside the coarse band and
-    outside the fine one is zero at both times, a sample outside both bands at neither."""
+@pytest.mark.parametrize('declared', ['coarse', 'fine'])
+def test_a_redefined_alias_has_the_largest_floor_of_every_definition(reader, declared):
+    """At 1 h the alias of one value becomes an alias of the other, of a coarse value and a fine one in
+    either order. Its floor is the larger of every definition that the program can make, the coarse
+    1 L, before the change as after: a sample inside the coarse band and outside the fine one is zero
+    at both times, a sample outside both bands at neither."""
     cfg = Configuration(Request(1))
+    later = 'fine' if declared == 'coarse' else 'coarse'
 
     def zero(sample_l):
         b = Builder(UNITS)
@@ -318,9 +321,9 @@ def test_a_redefined_alias_has_the_largest_floor_of_its_definitions_so_far(reade
             'tank',
             value('coarse', 'L', sample_l, scale=1),
             value('fine', 'L', sample_l, scale=0.001),
-            value('alias', 'L', formula(this.coarse)),
+            value('alias', 'L', formula(getattr(this, declared))),
             value('zero', BOOL, formula(this.alias == q(0, 'L'))),
-            event('change', after(q(1, 'h'), assign(this.alias, formula(this.fine)))),
+            event('change', after(q(1, 'h'), assign(this.alias, formula(getattr(this, later))))),
         )
         b.setup(start(named('tank').change))
         program = b.finish()
@@ -337,6 +340,43 @@ def test_a_redefined_alias_has_the_largest_floor_of_its_definitions_so_far(reade
     _, outside = band_samples(cfg, 1)
     assert zero(inside) == (True, True)
     assert zero(outside) == (False, False)
+
+
+@pytest.mark.parametrize('reader', ['engine', 'reference'])
+def test_a_request_that_a_stage_can_capture_has_the_floor_of_its_unit(reader):
+    """At 1 h a stage puts the number that the fine formula of a request gives in place of it. The
+    number counts with the size of its unit, 1 L/h, and the request has the larger floor of its two
+    definitions, before the capture as after: a sample inside that band and outside the fine one is
+    zero at each time, a sample outside it at none."""
+    from napkin.program.build import SINK, flow
+
+    cfg = Configuration(Request(2))
+
+    def zero(sample):
+        b = Builder(UNITS)
+        b.entity(
+            'tank',
+            value('stock', 'L', 1, lower=0),
+            value('fine', 'L/h', sample, scale=1e-12),
+            flow('pipe', this.stock, SINK, request=formula(this.fine)),
+            value('zero', BOOL, formula(this.pipe.request == q(0, 'L/h'))),
+            event('capture', after(q(1, 'h'), assign(this.pipe.request, this.fine))),
+        )
+        b.setup(start(named('tank').capture))
+        program = b.finish()
+        key, times = Key('tank', ('zero',)), (1, 0, 2)
+        if reader == 'reference':
+            oracle, failure = run_of(program, cfg)
+            assert failure is None
+            return tuple(value_at(oracle, program, key, at) for at in times)
+        record = run(program, cfg)
+        assert record.failure is None
+        return read(record, program, [key], list(times))[0].values
+
+    _, inside = band_samples(cfg, 0.001)
+    _, outside = band_samples(cfg, 1)
+    assert zero(inside) == (True, True, True)
+    assert zero(outside) == (False, False, False)
 
 
 @pytest.mark.parametrize('reader', ['engine', 'reference'])
@@ -543,10 +583,13 @@ def test_a_power_transforms_the_floor_in_the_results_units(power):
 
 
 @pytest.mark.parametrize('reader', ['engine', 'checkpoint', 'reference'])
-def test_an_indexed_occurrence_keeps_the_floor_of_its_choice_when_its_formula_freezes(reader):
-    """The sample is a choice of a fine and a coarse value: its floor is the larger, 1 L, when it
-    finishes at hour one, and after the source changes sides at hour two, also through a checkpoint. A
-    sample of 1e-12 L lies inside that band at each time, and a sample outside both bands is positive."""
+@pytest.mark.parametrize('other', [1, 1e-12], ids=['coarse', 'fine'])
+def test_an_occurrence_formula_has_the_floor_of_its_declared_unit(reader, other):
+    """The sample, a formula of an occurrence, chooses a value of scale 1e-12 L or one of scale
+    `other`: its floor is the size of its declared unit, 1 L, as for each occurrence of its event,
+    whatever it can choose, while it runs, when it finishes at hour one and after the source changes
+    sides at hour two, also through a checkpoint. A sample of 1e-12 L lies inside that band at each
+    time, and a sample outside it is positive."""
     from napkin.engine.timeline import Plan, Run
     from napkin.program.build import ifelse, t
     from napkin.program.checkpoint import Breakpoint, dumps, loads
@@ -556,7 +599,7 @@ def test_an_indexed_occurrence_keeps_the_floor_of_its_choice_when_its_formula_fr
         tank = b.entity(
             'tank',
             value('fine', 'L', amount, scale=1e-12),
-            value('coarse', 'L', amount, scale=1),
+            value('coarse', 'L', amount, scale=other),
             value('pick', BOOL, True),
             event(
                 'job',
@@ -686,14 +729,18 @@ def test_a_large_floor_gives_a_finite_band_before_comparing():
     assert list(arrays.values(n, env, units, 2, {'x': ('x0', 'x1')})) == [False, True]
 
 
-def test_a_frozen_formula_keeps_a_large_intermediate_floor_through_checkpoint():
-    """After restore, dividing the frozen scale of 1e400 gives a finite band smaller than the offset."""
+@pytest.mark.parametrize('multiple', [0.1, 10])
+def test_an_occurrence_formula_without_a_unit_counts_as_one_through_a_checkpoint(multiple):
+    """The square of a value of scale 1e200 is a formula of an occurrence with no unit: its floor is
+    one, as for each occurrence of its event, while it runs and after it finishes, also through a
+    checkpoint. Divided by 1e200 its floor is 1e-200, so the band follows the offset: an offset of a
+    tenth of the band at 1e200 is positive, as one of ten such bands."""
     from napkin.engine.timeline import Plan, Run
     from napkin.program.build import t
     from napkin.program.checkpoint import Breakpoint, dumps, loads
 
     cfg = Configuration(Request(3))
-    _, offset = band_samples(cfg, 1e200)
+    (offset,) = band_samples(cfg, 1e200, multiples=(multiple,))
     b = Builder(UNITS)
     tank = b.entity(
         'tank',
@@ -707,8 +754,9 @@ def test_a_frozen_formula_keeps_a_large_intermediate_floor_through_checkpoint():
     machine = Run(Plan.of(program, cfg), (Breakpoint('tank.read_later.step[0]'),))
     stopped = loads(dumps(machine.run()))
     restored = Run.restored(Plan.of(program, cfg), stopped).resume()
-    assert restored.failure is None
-    assert read(restored, program, [Key('tank', ('positive',))], [3])[0].values == (True,)
+    for record in (run(program, cfg), restored):
+        assert record.failure is None
+        assert read(record, program, [Key('tank', ('positive',))], [3, 0])[0].values == (True, True)
 
 
 @pytest.mark.parametrize(('scale', 'separate'), [(2e158, True), (4e158, False)])
