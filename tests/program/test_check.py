@@ -183,6 +183,7 @@ CASES = [
     ('duplicate_name', lambda b: (b.entity('a'), b.member('a', 'a')), 'members'),
     ('unknown_unit', lambda b: b.entity('tank', value('water', 'gal', 8)), 'tank.water'),
     ('kind', lambda b: b.entity('gate', value('open', BOOL, True, lower=0)), 'gate.open'),
+    ('kind', lambda b: tank(b, value('pick', 'L', 0, lower=0, upper=formula(this.water))), 'tank.pick'),
     (
         'kind',
         lambda b: tank(b, value('ready', BOOL, False, outflow=endpoint(capacity=q(1, 'L/h')))),

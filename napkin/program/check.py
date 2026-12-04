@@ -1296,7 +1296,7 @@ class _Checker(Resolver):
             return  # The type checker reports the unknown unit.
 
         def exact(expr):
-            if expr is None:
+            if not isinstance(expr, Expr):  # none, or a record that `check_expr` refuses
                 return None
             try:
                 result = self.literals.value(expr.node)
