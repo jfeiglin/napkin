@@ -194,7 +194,7 @@ def held(record, program=None, ledgers=True):
     else:
         from ..engine.timeline.record import Reader, stock_ledgers
 
-        keys = Reader(record, program).keys()
+        keys = Reader.of(record, program).keys()
         if ledgers:
             keys = [*keys, *stock_ledgers(program, record)]
     return [name_of(key) for key in dict.fromkeys(keys)]
@@ -206,7 +206,6 @@ class Offered:
 
     def __init__(self, record, program):
         self.record, self.program, self.held = record, program, held(record, program)
-        self._reader = None
 
     def refused(self, path):
         """Why a path names no value that the record reads, or None for one that it does: a path that
@@ -218,11 +217,9 @@ class Offered:
             return None
         from ..engine.timeline.record import Reader, absent, declaration, key_of
 
-        if self._reader is None:
-            self._reader = Reader(self.record, self.program)
         try:
             key = key_of(self.program, path)
-            self._reader.checked(key)
+            Reader.of(self.record, self.program).checked(key)
             if absent(key, declaration(self.program, key)) is not None:
                 return None
         except KeyError as error:

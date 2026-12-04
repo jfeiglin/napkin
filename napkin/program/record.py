@@ -67,14 +67,16 @@ manifest of what it holds (R-A4a-07, R-A4a-08).
 
 from __future__ import annotations
 
+import math
 from bisect import bisect_left, bisect_right
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from functools import cached_property
 from typing import Any
 
 from .config import Numerics
 from .refs import Number
 
+# The kinds of an entry of a trace: the recorder writes no other (`engine.timeline.record.Recorder.entry`).
 KINDS = (
     'start',
     'finish',
@@ -182,6 +184,13 @@ class Piece:
 
 def _start(piece):
     return piece.t
+
+
+def charged(histories, before=math.inf):
+    """The pieces of histories that the budget charges (see the module): of each, every piece that
+    starts before a time, all of them by default. The record (`Record.within`) and the run as it goes
+    (`engine.timeline.record.Recorder.check_budget`) count with it."""
+    return sum(bisect_left(history.pieces, before, key=_start) for history in histories)
 
 
 @dataclass(frozen=True)
@@ -294,6 +303,11 @@ class Record:
             object.__setattr__(self, '_index', index)
         return index[key]
 
+    def __getstate__(self):
+        """The fields of the record, which a copy and a pickle take: what it keeps beside them (the
+        index of its histories, the engine's reader of it) is made again where a read needs it."""
+        return {found.name: getattr(self, found.name) for found in fields(self)}
+
     @property
     def stop(self):
         """The entry that ends the record before its horizon: the failure, or the `pause` of a stop
@@ -381,7 +395,7 @@ class Record:
         """
         check_times = self.manifest.check_times
         held = [history for history in self.histories if self.manifest.names(history.key)]
-        if sum(len(history.pieces) for history in held) <= pieces:
+        if charged(held) <= pieces:
             # Tightening a previously trimmed budget can select the same boundary.
             # The earlier excess still ends the record, now under the tighter limit.
             prior = self.failure.detail('budget') if self.failure is not None else None
