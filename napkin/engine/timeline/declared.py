@@ -103,10 +103,11 @@ class _ChangingRow(Exception):
 
 class DeclaredWay(Way):
     """One connected set of a declared solver, as a way of a run (`ways.py`), from the time `t` on
-    (see the module). Its rates hold between its events (`lines`)."""
+    (see the module). Its rates hold between its events, unless its problem moves (`moves`)."""
 
     method = DECLARED
-    lines = True
+    _last_reads = None  # the branch inputs of the last answer that the trace holds (`_trace_answer`)
+    _departure_check = None  # the last recheck of a departure, by its arrays (`_refined_answer`)
 
     def __init__(self, run, sets, values, t, keys, saved=None):
         (connected,) = self.sets = list(sets)
@@ -119,7 +120,7 @@ class DeclaredWay(Way):
         self.net, connections, self.recorded = network_of(run, [connected], stores)
         self.former = Former(run, connected, self.net, connections)
         self.leg_rows = {c.name: k for k, c in enumerate(connections)}
-        if self.lines:
+        if not self.moves:
             self.amounts = HeldAmounts(t, len(connections))
             self.carried = np.zeros(len(connections))
         self.stores, self.flows = stores, list(self.net.flows)
@@ -224,7 +225,7 @@ class DeclaredWay(Way):
         declared = self.declared
         if self.former.conditional:
             reads = tuple(sorted(self.former.consulted))
-            if not solved and not hasattr(self, '_last_reads'):
+            if not solved and self._last_reads is None:
                 # A rebuilt way may reuse a checkpoint's answer at its first instant.
                 self._last_reads = next(
                     (
@@ -416,7 +417,7 @@ class DeclaredWay(Way):
         for key, terms, lower, upper in former.rows:
             if key[0] != 'relation':
                 continue
-            if not rates and not self.lines and any(j in columns for j in terms):
+            if not rates and self.moves and any(j in columns for j in terms):
                 origin = key[1]
                 source = dict(self.declared.constraints)[origin]
                 dependency = self.plan.field_inputs(self.plan.expansion(source))
@@ -552,7 +553,7 @@ class DeclaredWay(Way):
     def _refined_answer(self, arrays, requests):
         """Recheck a cancellation-sensitive rate with a fresh basis and the published rank polish."""
         signature = _signature(arrays)
-        cached = getattr(self, '_departure_check', None)
+        cached = self._departure_check
         if cached is None or cached[0] != signature:
             budget = self.plan.configuration.budgets
             try:
@@ -784,7 +785,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
     (`engine.requests`)."""
 
     method = MOVING_DECLARED
-    lines = False
+    samples_at_opening = True
 
     def __init__(self, run, sets, values, t, keys, saved=None):
         super().__init__(run, sets, values, t, keys, saved)

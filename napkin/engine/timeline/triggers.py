@@ -133,8 +133,6 @@ from ..continuous.integrate import crossing_time, switch_time
 from ..continuous.walk import walked
 from ..failures import SimulationError
 from ..numerics import DIFFERENCE_ROUNDOFF, JUST_AFTER, PREDICTION_HALVINGS
-from .family import Family
-from .lines import Lines
 from .moment import Tx, in_unit, near_ties
 from .plan import FORMULA, LOOKUP, RATE, REDUCE
 from .reads import lazily
@@ -773,10 +771,7 @@ class Triggers:
             return None
         ways = {name: run.ways.instance_of(name) for name in stocks}
         through = run.clock.apart(end)
-        if not any(
-            end in getattr(way, 'cap_turns', ()) or any(way.contacts_at(end, through))
-            for way in ways.values()
-        ):
+        if not any(end in way.cap_turns or any(way.contacts_at(end, through)) for way in ways.values()):
             return None
         tx = Tx('')
 
@@ -1077,16 +1072,14 @@ class Triggers:
                 instance = ways.instance_of(name)
                 if line is not None:
                     lines.append((weight, *line))
-                elif hasattr(instance, 'motion'):
+                elif instance.moves:
                     curved.setdefault(instance, {})[name] = weight
                 else:
                     formless.append(name)
                 continue
             value = plan.values.get(name)
             instance = self._giver(name)
-            held = (
-                instance is None or isinstance(instance, Family | Lines) or getattr(instance, 'lines', False)
-            )
+            held = instance is None or not instance.moves
             if value is not None and value.kind == RATE and held:
                 continue  # a rate of the family or of the lines holds through the window
             raise SimulationError(
@@ -1249,10 +1242,7 @@ class Triggers:
                     return False
                 continue
             instance = self._giver(name)
-            if name in ways.result_of or (
-                instance is not None
-                and not (isinstance(instance, Family | Lines) or getattr(instance, 'lines', False))
-            ):
+            if name in ways.result_of or (instance is not None and instance.moves):
                 return False
         return True
 

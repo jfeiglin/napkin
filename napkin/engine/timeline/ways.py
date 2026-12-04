@@ -126,7 +126,7 @@ class Ways:
     def held_rate(self, name):
         """Whether the active expression for a rate holds through the present segment."""
         way = self.instance_of(name.rsplit('.', 1)[0])
-        return isinstance(way, Family | Lines) or (isinstance(way, Sparse) and name in way.held_rates)
+        return way is not None and (way.holds_rates or name in way.held_rates)
 
     def publish(self, instance, t, incoming=False, flows=None):
         instance.publish(t, incoming, flows)
@@ -210,7 +210,8 @@ class Ways:
         through = run.clock.apart(at)
         pairs = {}
         for instance in self.instances:
-            instance.lookahead(at, through)
+            if instance.looks_ahead:
+                instance.lookahead(at, through)
             pairs.update((pair, located) for located, pair in instance.crossed_operands(at, through))
         clocks = []
         for pair, located in pairs.items():
@@ -245,8 +246,9 @@ class Ways:
                 way.record_through(t)
 
     def unrecorded(self, t):
-        """The ways whose booked history through t has not reached the recorder."""
-        return (way for way in self.cut_order() if way.has_unrecorded(t))
+        """The ways whose booked history through t has not reached the recorder: only a way that does
+        not record on arrival can have such (`Way.records_on_arrival`)."""
+        return (way for way in self.cut_order() if not way.records_on_arrival and way.has_unrecorded(t))
 
     def project(self, recorder, t):
         """Give `recorder` (the terminal or a checkpoint's) the booked history through t that it lacks."""
@@ -254,9 +256,11 @@ class Ways:
             way.record_through(t, recorder)
 
     def record_accepted(self, t):
-        """At a terminal failure, record what each way booked whose history can be read."""
+        """At a terminal failure, record what each way booked whose history can be read: a way that
+        records on arrival has recorded it."""
         for way in self.cut_order():
-            way.record_accepted(t)
+            if not way.records_on_arrival:
+                way.record_accepted(t)
 
     def cut(self, t):
         """Every instance stands at time t. Give the stores brought to a bound by the cut."""
@@ -266,11 +270,18 @@ class Ways:
         return met
 
     def observe(self, t, limits=None, through=None):
-        """Advance the incoming prefixes. Only ordinary arrivals snap the contacts due here."""
+        """Advance the incoming prefixes. Only ordinary arrivals snap the contacts due here: a way that
+        records on arrival snaps them and cuts (`Way.arrive`), and any other observation cuts it; a way
+        that does not books its step (`Sparse.observe`)."""
         changed = set()
         for way in self.cut_order():
             bound = limits.get(way, through) if limits is not None else None
-            changed.update(way.observe(t, bound) or ())
+            if not way.records_on_arrival:
+                changed.update(way.observe(t, bound))
+            elif bound is not None:
+                changed.update(way.arrive(t, bound))
+            else:
+                changed.update(way.cut(t) or ())
         return changed
 
     def switched(self, t):
@@ -296,7 +307,7 @@ class Ways:
         ends there as in one that goes on."""
         self.cut(t)
         for instance in self.instances:
-            if isinstance(instance, Lines) or (moment and isinstance(instance, ComponentWay | Sparse)):
+            if moment or not instance.moves:
                 instance.finish(t)
 
     def touched_by(self, names):
@@ -663,9 +674,9 @@ class Ways:
         for key in keys:
             self.sets[key] = (self.sets[key][0], instance)
         self.instances.append(instance)
-        if isinstance(instance, Sparse) and instance.following:
+        if instance.following:
             self.followers.add(instance.key)
-        if isinstance(instance, MovingDeclared):
+        if instance.samples_at_opening:
             self.moving_solvers[instance.key] = None
         instance.prepare_clock_rates(observe=True)
         instance.begin()

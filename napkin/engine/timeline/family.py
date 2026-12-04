@@ -221,7 +221,7 @@ class Family(Way):
     """Rows of the family of one run, from the time `t` on (see the module). `keys` are the ids that
     the run gives the sets, one for each row."""
 
-    method, gathers = FAMILY, True
+    method, gathers, holds_rates = FAMILY, True, True
 
     def __init__(self, run, sets, values, t, keys, saved=None):
         plan = self.plan = run.plan

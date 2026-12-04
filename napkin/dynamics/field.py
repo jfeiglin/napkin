@@ -35,11 +35,9 @@ import numpy as np
 
 from ..core.errors import ExpressionError
 from ..engine.failures import SimulationError
-from ..engine.timeline.component import ComponentWay
 from ..engine.timeline.plan import COMPONENT, DECLARED, SPARSE, STATE, Plan
 from ..engine.timeline.record import key_of
 from ..engine.timeline.run import Run
-from ..engine.timeline.sparse import Sparse
 from ..program import parts as p
 from ..program.build import X, expr_of, q
 from ..program.config import InputValue, Quantity
@@ -139,7 +137,7 @@ class _Moving:
 
     def __init__(self, instance, rows):
         self.instance, self.rows = instance, rows
-        self.component = isinstance(instance, ComponentWay)
+        self.component = instance.method == COMPONENT
         # A component holds its keyed reads by the time in its store: they change at their key times.
         self.stepped = self.component and bool(instance.connected.stepped)
         self.time = 0.0
@@ -196,7 +194,7 @@ class VectorField:
             # A set whose settings read a moving rate of another set integrates with it, on the
             # sparse integrator (`ways.Ways.build`): its instance says whether it moves.
             instance = run.ways.instance_of(connected.flows[0]) if connected.flows else None
-            if isinstance(instance, ComponentWay | Sparse):
+            if instance is not None and instance.moves:
                 moving.append(connected)
                 instances[id(instance)] = instance
             else:

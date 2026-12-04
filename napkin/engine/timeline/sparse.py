@@ -551,6 +551,10 @@ class Sparse(MovingTransfers, Way):
     group whose equations changed and retains the others."""
 
     method = SPARSE
+    sample_on_read = True
+    records_on_arrival = False  # its step is recorded when it ends, or when a reader needs it
+    looks_ahead = True  # a step of its solver can end inside the band of a moment (`lookahead`)
+    last_carried = None  # the carried rates of the last evaluation of the field (`field`)
 
     def __init__(self, run, sets, values, t, keys, saved=None):
         plan = self.plan = run.plan
@@ -745,7 +749,7 @@ class Sparse(MovingTransfers, Way):
                 if getattr(plan.values.get(name), 'node', None) is not None
             ]
 
-        self.moves = moves
+        self.node_moves = moves
         surfaces = integrate.surfaces_of(nodes_of([*names, *defined]), formulas, moves)
         self.region = Region(surfaces, key_surfaces(plan, plan.expansion_of(names).leaves, moves, formulas))
         self.surfaces = self.region.surfaces
@@ -965,9 +969,6 @@ class Sparse(MovingTransfers, Way):
             self.below = False
             self.asked(*self._held(t, y), accepted=True)
 
-    sample_on_read = True
-    records_on_arrival = False  # its step is recorded when it ends, or when a reader needs it
-
     def answers_at(self, t, incoming, flows):
         pending = self.pending
         y = self.y if pending is None else pending[2](t)
@@ -1107,7 +1108,7 @@ class Sparse(MovingTransfers, Way):
             self.place,
             (self.lower, self.upper),
             self._side,
-            self.moves,
+            self.node_moves,
             self._branch_rates,
             self.choose,
             self.plan.units.comparisons,
@@ -1218,7 +1219,7 @@ class Sparse(MovingTransfers, Way):
                     mode = None if outside(pair)(start) else 'band'
                 elif first * sign > 0:
                     mode = 'open'
-                    exact = integrate.fixed_clock(pair, reader(start), self.moves)
+                    exact = integrate.fixed_clock(pair, reader(start), self.node_moves)
                     if exact is None:
                         exact = self._held_root(pair, first, solution, start, end, reader, ends)
                     if exact is not None and start < exact <= end:
@@ -1324,7 +1325,7 @@ class Sparse(MovingTransfers, Way):
         sides = [
             (self.place[node.name], direction)
             for node, other, direction in ((pair[0], pair[1], 1), (pair[1], pair[0], -1))
-            if isinstance(node, nodes.Ref) and node.name in self.place and not self.moves(other)
+            if isinstance(node, nodes.Ref) and node.name in self.place and not self.node_moves(other)
         ]
         if not sides:
             return None
@@ -1401,7 +1402,7 @@ class Sparse(MovingTransfers, Way):
             self.surfaces,
             self.t,
             self._side(self.t, self.y),
-            self.moves,
+            self.node_moves,
             consumed=self.contact_clocks,
         )
         self.clock, self.next_clock, _ = clocks
@@ -1416,7 +1417,7 @@ class Sparse(MovingTransfers, Way):
                 self._side,
                 self._branch_rates,
                 self.place,
-                self.moves,
+                self.node_moves,
                 self.contacted,
             )
             self.signs.update(ranks)
@@ -1815,7 +1816,7 @@ class Sparse(MovingTransfers, Way):
             None if capture is None else (capture.samples.copy(), capture.previous, capture.last),
             (
                 self.measured,
-                getattr(self, 'last_carried', None),
+                self.last_carried,
                 self.brief,
                 self.brief_from,
                 self.contacts,

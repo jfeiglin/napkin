@@ -200,7 +200,8 @@ def at_stop(run):
     # A later round can stop after the transfers were booked but before the
     # corresponding histories were requested. Only the checkpoint needs those pieces.
     if not run.arriving and not any(
-        isinstance(way, Sparse) and way.pending is not None and way.t < run.now for way in run.ways.instances
+        not way.records_on_arrival and way.pending is not None and way.t < run.now
+        for way in run.ways.instances
     ):
         recorder = run.recorder.projection()
         run.ways.project(recorder, run.now)
@@ -224,19 +225,17 @@ def at_stop(run):
     ways = projected.ways = copy(run.ways)
     ways.run = projected
     for way in run.ways.instances:
-        if isinstance(way, Sparse) and way.solver is not None:
+        if way.solver is not None:
             memo[id(way.solver)] = way.solver  # pending dense output is read; Radau takes no step
-        if not isinstance(way, Sparse | ComponentWay | MovingDeclared) and not any(
-            way.timing_events(run.clock.apart(run.now))
-        ):
+        if not way.moves and not any(way.timing_events(run.clock.apart(run.now))):
             memo[id(way)] = way  # a line with no due bound has no cut
     ways.instances = [deepcopy(way, memo) for way in run.ways.instances]
     ways.sets = {key: (connected, memo[id(way)]) for key, (connected, way) in run.ways.sets.items()}
     projected.arrival_limits = {memo[id(way)]: end for way, end in run.arrival_limits.items()}
     projected.finish_arrival()
     for way in ways.instances:
-        if isinstance(way, Sparse):
-            way.cut(run.now)
+        if not way.records_on_arrival:
+            way.cut(run.now)  # the observation booked its step (`Ways.observe`)
     deltas = []
     levels = {}
     for k, (live, preview) in enumerate(zip(run.ways.instances, projected.ways.instances, strict=True)):
@@ -249,7 +248,7 @@ def at_stop(run):
         delta = tuple((name, value) for name, value in _instance(preview)[2] if before[name] != value)
         if delta:
             deltas.append((k, delta))
-        if isinstance(live, Sparse | ComponentWay | MovingDeclared):
+        if live.moves:
             levels.update((name, live.accepted_level(name, run.now)) for name in live.stores)
     return recorder, (tuple(deltas), tuple(sorted(projected.moved - run.moved)), _pairs(levels))
 
@@ -499,8 +498,8 @@ def _instance(instance):
                 ),
             ),
         )
-    incoming = getattr(instance, 'arrival_rates', None)
-    if instance.resting is not None and getattr(instance, 'pending', None) is not None:
+    incoming = instance.arrival_rates
+    if instance.resting is not None and instance.pending is not None:
         end = instance.run.now
         if instance.holds_incoming(end):
             left = instance.incoming_rates(math.nextafter(end, -math.inf))
@@ -517,9 +516,9 @@ def _instance(instance):
             ),
         ),
         ('resting', _pairs(instance.resting.rows) if instance.resting is not None else ()),
-        ('donor', getattr(instance, 'donor', None)),
-        ('certified', _pairs(getattr(instance, 'certified', {}))),
-        ('adjustments', _pairs(getattr(instance, 'adjustments', {}))),
+        ('donor', instance.donor),
+        ('certified', _pairs(instance.certified or {})),
+        ('adjustments', _pairs(instance.adjustments or {})),
     )
     return kind, keys, fields
 
@@ -853,15 +852,15 @@ def _restore_ways(run, found):
         for key in keys:
             ways.sets[key] = (ways.sets[key][0], instance)
         ways.instances.append(instance)
-        if isinstance(instance, Sparse) and instance.following:
+        if instance.following:
             ways.followers.add(instance.key)
         if instance.sample_on_read:
             ways.sampled[instance.key] = run.now
-        elif isinstance(instance, MovingDeclared):
+        elif instance.samples_at_opening:
             ways.moving_solvers[instance.key] = None
         if k in deltas:
             projected = _made(run, kind, keys, dict((*data, *deltas[k])), observe=False)
-            if isinstance(instance, Sparse | ComponentWay | MovingDeclared):
+            if instance.moves:
                 instance.arrival_amounts = projected.amounts
             run.cut_at_resume.append((k, keys, projected))
     ways.references = dict(found['references'])

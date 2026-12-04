@@ -488,7 +488,8 @@ class ComponentWay(MovingTransfers, Way):
             self.component.field.leg_rates = lambda: self.component.field.delivered
         self._stepped(float(t))
 
-    def held_region(self):
+    @property
+    def region(self):
         """The present segment's branches, which its field holds (`Field.choose`), as a region."""
         branches = self.component.field.branches
         if not branches:
