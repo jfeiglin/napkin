@@ -121,9 +121,7 @@ tank.tune.start()
     program = compile_text(source, UNITS).program
     record = Run(Plan.of(program, CONFIG)).run()
     assert record.failure is not None and record.failure.t == 1
-    assert 'finished' in record.failure.detail('message') and 'tank.drain#0' in record.failure.detail(
-        'message'
-    )
+    assert record.failure.detail('kind') == 'frozen' and 'tank.drain#0' in record.failure.detail('message')
     assert not record.entries('move')
     assert [r.values for r in read(record, program, ['tank.money', 'tank.held'], [1])] == [(2,), (0,)]
 

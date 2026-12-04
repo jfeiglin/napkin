@@ -30,6 +30,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read, run
+from napkin.engine.solve.failures import INFEASIBLE
 from napkin.engine.timeline import Plan
 from napkin.engine.timeline.run import Run
 from napkin.program.build import (
@@ -193,7 +194,8 @@ def test_a_result_read_in_the_setup_is_read_before_its_first_solve():
     b.setup(assign(named('office').note, named('office').staffing.care))
     record = run(b.finish(), Configuration(Request(1)))
     assert record.failure.t == 0
-    assert 'office.staffing.care is read before its first solve' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'read_too_early'
+    assert 'office.staffing.care' in record.failure.detail('message')
 
 
 def test_an_infeasible_solve_stops_the_run_before_a_trigger_reads_it():
@@ -223,9 +225,9 @@ def test_an_infeasible_solve_stops_the_run_before_a_trigger_reads_it():
     program = b.finish()
     record = run(program, Configuration(Request(2)))
     message = record.failure.detail('message')
-    assert record.failure.t == 1
-    assert 'the solver office.staffing cannot answer at t = 1 h' in message
-    assert 'infeasible in the hard constraints' in message
+    assert record.failure.t == 1 and record.failure.detail('kind') == 'solve_failed'
+    # The message names the solver, and the failure of the solve library (`SolveFailure.name`).
+    assert 'office.staffing' in message and INFEASIBLE in message
     assert record.entries('fire') == ()
     assert values(record, program, 'office.staffing.care', (0,)) == pytest.approx((80,))
 
@@ -660,9 +662,9 @@ def test_a_ring_of_empty_tanks_among_the_flows_that_a_solver_does_not_name_stops
     )
     record = run(b.finish(), Configuration(Request(1)))
     assert record.failure.t == 0
+    assert record.failure.detail('kind') == 'sharing_undefined'
     message = record.failure.detail('message')
-    assert 'a ring of stores at their lower bound passes supply around' in message
-    assert 'the solver provider.plan does not name every flow there' in message
+    assert all(name in message for name in ('first.water', 'second.water', 'provider.plan')), message
 
 
 def turning(horizon=7):

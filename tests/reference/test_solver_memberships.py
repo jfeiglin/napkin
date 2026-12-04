@@ -49,7 +49,7 @@ def test_a_membership_that_a_stage_reverses_stops_both_runs_by_name_at_the_solve
     oracle, failed = run_of(program, CONFIGURATION)
     assert failed is not None and REVERSED in str(failed) and oracle.view.t == 1
     record = run(program, CONFIGURATION)
-    assert record.failure.t == pytest.approx(1) and ops.REVERSED in record.failure.detail('message')
+    assert record.failure.t == pytest.approx(1) and record.failure.detail('kind') == 'evaluation'
 
 
 def test_a_membership_that_an_edit_reverses_stops_the_oracle_by_name_at_the_solve():

@@ -216,9 +216,9 @@ def _run(program, config, expectations, times, *, reverse=False, continuous=Fals
                 if continuous:
                     machine = Run(Plan.of(program, replace(config, method='sparse')))
                     result = machine.run()
-                    actual = type(machine.ways.instance_of('yard.fill')).__name__
-                    if actual != 'Sparse':
-                        errors['method'] = actual, 'Sparse'
+                    actual = machine.ways.instance_of('yard.fill').method
+                    if actual != 'sparse':
+                        errors['method'] = actual, 'sparse'
                 else:
                     result = run(program, config)
                 failure = result.failure

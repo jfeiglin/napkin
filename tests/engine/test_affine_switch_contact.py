@@ -8,7 +8,6 @@ import pytest
 
 from napkin.core import expr as nodes
 from napkin.engine import read, run
-from napkin.engine.continuous import integrate, loop
 from napkin.engine.continuous.integrate import consistent_departure
 from napkin.engine.failures import SimulationError
 from napkin.model.compile import compile_text
@@ -113,9 +112,9 @@ def test_feedback_must_support_its_own_outgoing_branch(yes, no, end, method, rto
         assert level() == pytest.approx(end, abs=1e-8)
     else:
         assert record.failure is not None and record.failure.t == 0
-        # Every method gives the same reason; Sparse adds its advice about chattering after it.
-        reason = loop.stopped(0, integrate.reversal_reason('yard.level against yard.target'))
-        assert record.failure.detail('message').startswith(reason)
+        # Every method stops with chattering at the same comparison.
+        assert record.failure.detail('kind') == 'chattering'
+        assert 'yard.target' in record.failure.detail('message')
 
 
 @pytest.mark.parametrize('rtol', [1e-9, 1e-7])
@@ -149,7 +148,7 @@ def test_initially_tangent_feedback_rechecks_equality_after_the_band_exit(rtol):
     # While equality holds the stock stays at 1. The target first leaves the
     # band at u² = rtol/(1-rtol). The other arm then gives stock = 1+2(t²-u²).
     # It meets the target again at sqrt(2)*u, with inward rates on both sides.
-    assert record.failure is not None and 'chattering' in record.failure.detail('message')
+    assert record.failure is not None and record.failure.detail('kind') == 'chattering'
     assert record.failure.t == pytest.approx(sqrt(2 * rtol / (1 - rtol)), abs=Numerics.crossing, rel=0)
 
 
@@ -195,9 +194,11 @@ def test_one_reversing_field_with_many_independent_coincident_surfaces():
     def refuses(reason):
         raise ValueError(reason)
 
-    with pytest.raises(SimulationError, match=r'cannot resolve .*stock0 against target0$'):
+    with pytest.raises(SimulationError) as stopped:
         consistent_departure(pairs, (1,) * len(pairs), motion, refuses, 0)
-    assert len(tested) == 3
+    assert stopped.value.kind == 'departure_unresolved' and len(tested) == 3
+    # The one comparison whose sides disagree, of the thirty.
+    assert 'target0' in str(stopped.value) and 'target1' not in str(stopped.value)
 
 
 def test_joint_departure_checks_both_surfaces_on_the_same_field():
@@ -218,7 +219,8 @@ def test_joint_departure_checks_both_surfaces_on_the_same_field():
 
 def test_unreadable_candidate_cannot_confirm_or_disprove_the_departure():
     pair = (nodes.ref('stock'), nodes.ref('target'))
-    with pytest.raises(SimulationError, match='cannot resolve the departing comparisons'):
+    with pytest.raises(SimulationError) as stopped:
         consistent_departure(
             (pair,), (1,), lambda sides: {(1,): (-1,), (-1,): (1,), (0,): (None,)}[sides], pytest.fail, 0
         )
+    assert stopped.value.kind == 'departure_unresolved'

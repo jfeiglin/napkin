@@ -608,7 +608,7 @@ The kinds (`failures.KINDS`):
 | `no_outcome` | No eligible outcome of a categorical draw has a weight. |
 | `switch_draw` | A switch draws from a distribution that is not categorical. |
 | `frozen` | A write, a move or a flow changes a store of a finished occurrence, which is frozen. |
-| `retirement` | An occurrence finishes while a store of its own holds more than its allowance. |
+| `retirement` | An occurrence finishes while a store of its own holds more than the band of a residue of the store at zero. |
 | `occurrence_limit` | An event starts more occurrences than `max_occurrences` allows, or more active occurrences than `max_active` allows. |
 | `round_limit` | At one time, the run makes more rounds, or more segments of no length, than `max_rounds` allows. |
 | `evaluation_budget` | A method evaluates its rates more times than `max_evaluations` allows. |

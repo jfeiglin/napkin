@@ -26,7 +26,7 @@ def watched(check):
         previous, t = tuple(ways.instances), ways.run.now
         stay = _RESTART(ways, affected, made, changed_names, joined, left)
         for way in previous:
-            if isinstance(way, Sparse) and way.alive and way.stores:
+            if way.method in ('sparse', 'component') and way.alive and way.stores:
                 check(way, t)
         return stay
 

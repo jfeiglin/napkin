@@ -142,5 +142,5 @@ def test_a_strict_presence_of_a_moving_stock_has_no_first_instant(make):
     # The stock falls from 5 people: `stock > 0` holds from the start and becomes false at 5 h, with
     # no last instant at which it holds; a trigger on it is a diagnostic, never polled.
     _, record = service(notice(make()))
-    assert 'strict threshold' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'strict_threshold'
     assert record.failure.t == 0

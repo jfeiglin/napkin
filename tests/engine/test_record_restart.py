@@ -76,7 +76,7 @@ def test_a_value_past_the_cut_limit_is_a_failure_by_its_name(monkeypatch):
     (alone,) = fitted(lambda times: smooth(times)[:, None], 0.0, 2.0, tolerance[:1])
     (again,) = fitted(lambda times: smooth(times)[:, None], 0.0, 2.0, tolerance[:1], ['tank.smooth'])
     assert len(alone) > 1 and repr(again) == repr(alone)
-    with pytest.raises(SimulationError, match=r'the fit of tank\.rough from .* needed more than 8 cuts'):
+    with pytest.raises(SimulationError) as stopped:
         fitted(
             lambda times: np.column_stack((np.sin(1e6 * times), smooth(times))),
             0.0,
@@ -84,6 +84,8 @@ def test_a_value_past_the_cut_limit_is_a_failure_by_its_name(monkeypatch):
             tolerance,
             ['tank.rough', 'tank.smooth'],
         )
+    assert stopped.value.kind == 'fit_limit'
+    assert 'tank.rough' in str(stopped.value) and 'tank.smooth' not in str(stopped.value)
 
 
 def test_a_fast_value_at_a_late_time_is_held_to_the_spacing_of_its_times():

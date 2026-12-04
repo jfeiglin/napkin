@@ -194,8 +194,8 @@ plant_water = named('plant').water
 
 
 def failure(record):
-    """(the time of the failure of a run, its message), or (None, '') for a run that finished."""
-    return (None, '') if record.failure is None else (record.failure.t, record.failure.detail('message'))
+    """(the time of the failure of a run, its kind), or (None, None) for a run that finished."""
+    return (None, None) if record.failure is None else (record.failure.t, record.failure.detail('kind'))
 
 
 def values(program, record, path, times):
@@ -278,10 +278,9 @@ def test_a_switch_whose_far_side_carries_the_store_back_still_stops_with_chatter
         flow('use', this.water, SINK, request=rate(1)),
     )
     record = run(b.finish(), Configuration(Request(4)))
-    at, message = failure(record)
-    assert (
-        at == pytest.approx(1, abs=1e-6) and 'switch back and forth' in message and 'plant.water' in message
-    )
+    at, kind = failure(record)
+    assert at == pytest.approx(1, abs=1e-6) and kind == 'chattering'
+    assert 'plant.water' in record.failure.detail('message')
 
 
 def deliveries(*parts, capacity=2):
@@ -357,11 +356,11 @@ def test_an_assertion_reads_the_settled_state_of_its_round(limit, fails):
     program = b.finish()
     record = run(program, Configuration(Request(3)))
     oracle, failed = run_of(program, Configuration(Request(3)))
-    at, message = failure(record)
+    at, kind = failure(record)
     if not fails:
         assert at is None and failed is None
         return
-    assert at == 1 and 'the assertion does not hold' in message
+    assert at == 1 and kind == 'assertion'
     assert failed is not None and 'assert' in str(failed) and oracle.view.t == 1
 
 

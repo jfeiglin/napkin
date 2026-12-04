@@ -150,13 +150,13 @@ yard.inspect.start()
     assert isinstance(stop, Checkpoint) and stop.stop.t == 1
     restored = Run.restored(Plan.of(program, config), loads(dumps(stop)))
     for run in (machine, restored):
-        method = run.ways.instance_of('yard.stock')
-        assert type(method).__name__ == ('MovingDeclared' if moving else 'DeclaredWay')
+        way = run.ways.instance_of('yard.stock')
+        assert way.method == ('moving_declared' if moving else 'declared')
         assert run.level('yard.stock', 1) == 0
         record = run.resume()
         assert record.end == 2 and record.failure is None
-        incoming = method.transferred('yard.feed', 2)
-        outgoing = method.transferred('yard.drain', 2)
+        incoming = way.transferred('yard.feed', 2)
+        outgoing = way.transferred('yard.drain', 2)
         assert float(incoming) == float(2 * input_rate)
         assert float(outgoing) == float(2 * output_rate)
         # The held stock keeps its level: the net of both legs, which the reference interpreter posts to

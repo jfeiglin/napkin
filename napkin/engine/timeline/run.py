@@ -285,10 +285,9 @@ class Run:
                 if read in env:
                     continue
                 if read in waiting:
-                    # The check of a program refuses starting values that read each other (`cycle`).
-                    raise AssertionError(
-                        f'{read}: a starting value that reads itself, which the check passed'
-                    )
+                    # The check of a program refuses starting values that read each other (`cycle`),
+                    # but not through a key or a collection, whose members only the run knows.
+                    raise SimulationError(f'{read}: a starting value that reads itself', kind='reads_itself')
                 yield self._starting(read, waiting)
         waiting.discard(name)
         return env[name]
@@ -448,21 +447,23 @@ class Run:
         unit = self.plan.values[name].unit
         return self.plan.units.scale(unit) if unit else 1.0
 
-    def amount_tolerance(self, name, *amounts):
-        """`atol_factor` times the larger of the own scale of a quantity and the sizes of `amounts`: the
-        absolute tolerance of a stock in an integrator (`sparse.py`, `declared.py`) and the tolerance of
-        its history in the record (`recorder.tolerance`). It is no band: a value at a bound or a target
-        is tested with the band of the value there (`Books.band`, `numerics.on_bound`;
-        tests/architecture/test_numerics.py)."""
-        return self.plan.numerics.atol_factor * max(self.own_scale(name), max(map(abs, amounts), default=0.0))
+    def amount_tolerance(self, name):
+        """`atol_factor` times the own scale of a quantity: the absolute tolerance of a stock in an
+        integrator (`sparse.py`, `declared.py`) and the tolerance of its history in the record
+        (`recorder.tolerance`). It is no band: a value at a bound or a target is tested with the band of
+        the value there (`Books.band`, `numerics.on_bound`; tests/architecture/test_numerics.py)."""
+        return self.plan.numerics.atol_factor * self.own_scale(name)
 
     def comparison_band(self, name, a, b):
         return band_width(self.plan.units.comparisons.factor, self.own_scale(name), a, b)
 
     def admitted(self, name, low, high, value):
-        """An input or parameter is inside its declared range up to the comparison band."""
+        """An input or parameter is inside its declared range up to the comparison band. A number
+        that is not finite has no band: outside its range, it is past any band (`start_ranged`)."""
         if low <= value <= high:
             return True
+        if not math.isfinite(value):
+            return False
         end = low if value < low else high
         return abs(value - end) <= self.comparison_band(name, value, end)
 
@@ -1286,11 +1287,11 @@ class Run:
 
 
 def refused(configuration, refusal):
-    """The record of a run whose plan refuses a part of the program (`Outside`): it holds no history,
-    and its trace holds only the failure, at 0 h, of the kind `outside`."""
-    return alone(
-        configuration, Entry(0.0, 0, 'failure', '', '', (('message', str(refusal)), ('kind', 'outside')))
-    )
+    """The record of a run whose plan refuses a part of the program (`Outside`) or a formula that reads
+    itself (`Plan.expanded`): it holds no history, and its trace holds only the failure, at 0 h, of the
+    kind of the refusal (`kind_of`)."""
+    details = (('message', str(refusal)), ('kind', kind_of(refusal)))
+    return alone(configuration, Entry(0.0, 0, 'failure', '', '', details))
 
 
 def alone(configuration, failure):

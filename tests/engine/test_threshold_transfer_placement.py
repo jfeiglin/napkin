@@ -72,16 +72,7 @@ yard.clock.start()
     stop = run.run()
     assert isinstance(stop, Checkpoint), stop
     way = run.ways.instance_of('yard.large')
-    assert (
-        type(way).__name__
-        == {
-            'lines': 'Lines',
-            'component': 'ComponentWay',
-            'sparse': 'Sparse',
-            'declared': 'DeclaredWay',
-            'moving_declared': 'MovingDeclared',
-        }[method]
-    )
+    assert way.method == method
     # The engine, as the reference interpreter, puts the tank on it and keeps the amounts of all legs.
     assert run.level('yard.tank', float(at)) == 2
     assert run.books.residues['yard.tank'] == pytest.approx(float(sign * correction), rel=0, abs=1e-13)
@@ -141,16 +132,7 @@ yard.clock.start()
     run = Run(Plan.of(model.program, model.configuration), (Breakpoint('yard.clock.step[0]'),))
     assert isinstance(run.run(), Checkpoint)
     way = run.ways.instance_of('yard.ab')
-    assert (
-        type(way).__name__
-        == {
-            'lines': 'Lines',
-            'component': 'ComponentWay',
-            'sparse': 'Sparse',
-            'declared': 'DeclaredWay',
-            'moving_declared': 'MovingDeclared',
-        }[method]
-    )
+    assert way.method == method
     # The engine, as the reference interpreter, puts b on its threshold and leaves a on its own; both
     # legs keep the amounts of their trajectories.
     assert run.level('yard.a', 1) == (0 if resting else 2)
@@ -205,17 +187,7 @@ yard.launch.start()
     run = Run(Plan.of(model.program, model.configuration))
     record = run.run()
     leg = 'yard.use#0.draw'
-    assert (
-        type(run.ways.instance_of(leg)).__name__
-        == {
-            'family': 'Family',
-            'lines': 'Lines',
-            'component': 'ComponentWay',
-            'sparse': 'Sparse',
-            'declared': 'DeclaredWay',
-            'moving_declared': 'MovingDeclared',
-        }[method]
-    )
+    assert run.ways.instance_of(leg).method == method
     assert oracle.view.t == record.end == 1
     target = Fraction(threshold)
     outside = target > 1 + Fraction(1, 10**9)

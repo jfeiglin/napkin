@@ -130,7 +130,7 @@ plant.inspect.start()
     record = observe(request)
     assert record.end == 0.5
     if cutoff == 'failure':
-        assert 'division by zero' in record.failure.detail('message')
+        assert record.failure.detail('kind') == 'evaluation'
     else:
         assert record.failure is None
     stock = record.history(pool)

@@ -35,13 +35,13 @@ napkin run docs/audit/repro/pulse.scn --value tank.seen --at 19h
 | `goal_plain.scn` | 3.1 | Component | Stops. The failure entry is at 0 h: "Negative flow rates: ['tank.grow']". The record holds no value after 0 h. | Stops at 170.532 h: "Negative flow rates: tank.grow asks -1.13145e-10 at 182.937 h". |
 | `goal_max.scn` | 3.1 | Component | Stops at 295.870 h: "cannot resolve the departing comparisons at 295.87 h: 0 L against 2 L - tank.level". | Stops at 340.641 h with the same text. |
 | `logistic.scn` | 3.1 | Component | Stops. The failure entry is at 0 h: "Negative flow rates: ['pop.grow']". | Stops at 109.033 h: "pop.grow asks -3.98409e-09 at 115.416 h". |
-| `pulse.scn` | 3.2 | Component | `tank.seen` = 2.0 L at 19 h. Right. | `tank.seen` = 0.0 L at 19 h. No failure. `tank.x` reads 10.975 L at 9.5 h, above the mark of 10.9 L. |
+| `pulse.scn` | 3.2 | Component | `tank.seen` = 2.0 L at 19 h. Right. | `tank.seen` = 0.0 L at 19 h. No failure. `tank.x` reads 10.975 L at 9.5 h, above the mark of 10.9 L. Since repair 1: `tank.seen` = 2.0 L, as on Component. |
 | `pulse_plan_picks_sparse.scn` | 3.2 | Sparse; Component since L3 | `tank.seen` = 0.0 L at 19 h in place of 2 L. No failure. Since L3 (2026-12-04): 2.0 L, on Component. | The same. Since repair 1: 2.0 L. |
 | `pulse_resolution.scn` | 3.2 | Sparse; Component since L3 | `tank.seen` = 0.0 L at 19 h in place of 2 L, with `resolution 0.25 h`. Since L3 (2026-12-04): 2.0 L, on Component. | The same. Since repair 1: 2.0 L. |
 | `refuse.scn` | 3.3 | Component | Stops at 0 h: "tank.level: rests on a bound between a flow in and a flow out whose rates move …". | Completes. `tank.fill.actual_rate` = `tank.drain.actual_rate` = 3.0 L/h at 0 h. |
 | `remedy_formula.scn` | 3.3 | Component | Stops at 0 h with the same text. | Completes: 1.0 L/h at 0 h. |
 | `remedy_copy.scn` | 3.3 | Component | Completes: 1.0 L/h at 0 h, 0.60653 L/h at 1 h. | |
-| `pulse_three_answers.scn` | 3.4 | Component | `tank.x` = 7.5 L at 5 h, `tank.seen` = 2.0 L at 19 h. Right. | `tank.x` = 7.5 L, `tank.seen` = 0.0 L. No failure. |
+| `pulse_three_answers.scn` | 3.4 | Component | `tank.x` = 7.5 L at 5 h, `tank.seen` = 2.0 L at 19 h. Right. | `tank.x` = 7.5 L, `tank.seen` = 0.0 L. No failure. Since repair 1: `tank.seen` = 2.0 L, as on Component. |
 | `tier.scn` | 3.7, 4.4 | Lines | `pool.stock` = -3e-17, -3e-16, -3e-15 L at 1, 10, 100 h. `pool.rival.actual_rate` = 0.0909 L/h, `line.ship.actual_rate` = 0.909 L/h. | |
 | `slide.scn` | 4.1 | Lines | Stops at 0 h: "queue.stock: local sharing has no rates that hold just after the moment …". | |
 | `big_legs.scn` | 4.2 | Lines | Stops at 3.3333332555555573 h: "incompatible crossing levels of tank.water at 3.33333 h: tank.water targets 0 from 2.1111098899999999e-09 …". | |

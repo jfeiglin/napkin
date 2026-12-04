@@ -31,7 +31,6 @@ the issue. The rulings that the repair applies are changes 36 to 43 of
 | Defect | Fixed by |
 | --- | --- |
 | Some handlers catch each exception around reads that run method code (`moment.py`, `occurrences.py`, `integrate.py`). They can turn a fault of the engine into an answer of the model. No masked fault is known. | No package of the repair |
-| A starting value that reads itself through a key or a collection passes the check of the program. Then `run()` raises an `AssertionError` (`run.py`, `_starting`), not a failure of the kind `reads_itself`. Z2 found it; `tests/engine/test_refusals.py` holds its strict `xfail`. | The owner of `run.py` (D2) |
 
 ### The notebook
 

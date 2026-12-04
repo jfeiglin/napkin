@@ -34,8 +34,9 @@ ELSEWHERE = {
     'napkin.engine.timeline.record._Pending': 'a signal',
     'napkin.engine.timeline.sparse._RateSample': 'a signal',
     'napkin.engine.continuous.integrate._Exceeded': 'a signal',
-    # The solve library imports nothing of the engine: it has its own failure, with its own names
-    # (solve/failures.py), which a declared solver gives the kind solve_failed, and its own signals.
+    # The solve library imports of the engine only its numbers (`numerics`), not its failures: it has
+    # its own failure, with its own names (solve/failures.py), which a declared solver gives the kind
+    # solve_failed, and its own signals.
     'napkin.engine.solve.failures.SolveFailure': 'the solve library',
     'napkin.engine.solve.distance.Unconverged': 'the solve library',
     'napkin.engine.solve.distance._Inaccurate': 'the solve library',
@@ -56,13 +57,20 @@ def _sources(*folders):
                 yield path, ast.parse(path.read_text(), str(path))
 
 
+def _exception_types(name, namespace):
+    """The exception types that the module `name` defines, by their full names; `namespace` is what it
+    holds."""
+    return {
+        f'{name}.{value.__qualname__}'
+        for value in namespace.values()
+        if isinstance(value, type) and issubclass(value, BaseException) and value.__module__ == name
+    }
+
+
 def test_the_engine_defines_its_exception_types_in_failures():
     found = set()
     for name in _modules():
-        module = importlib.import_module(name)
-        for value in vars(module).values():
-            if isinstance(value, type) and issubclass(value, BaseException) and value.__module__ == name:
-                found.add(f'{name}.{value.__qualname__}')
+        found |= _exception_types(name, vars(importlib.import_module(name)))
     others = {name for name in found if not name.startswith('napkin.engine.failures.')}
     assert sorted(others - set(ELSEWHERE)) == []
     assert sorted(set(ELSEWHERE) - others) == []  # a name that is gone leaves the list too
@@ -119,6 +127,28 @@ def test_each_failure_entry_that_the_code_writes_has_a_kind_of_kinds():
     assert [found for found in written if found[1] not in KINDS] == []
 
 
+def test_the_scan_finds_an_exception_type_outside_failures_and_a_failure_with_no_kind():
+    """A second home of the failures: a module of the engine that defines an exception type of its own,
+    and a failure with no kind or with a kind that `KINDS` does not have."""
+    name = 'napkin.engine.timeline.snippet'
+    namespace = {
+        'Outside': type('Outside', (ValueError,), {'__module__': name}),
+        'Note': type('Note', (), {'__module__': name}),
+        'SimulationError': SimulationError,
+    }
+    found = _exception_types(name, namespace)
+    assert found == {f'{name}.Outside'} and not found & set(ELSEWHERE)
+    snippet = (
+        "SimulationError('a', kind='frozen')\nSimulationError('b')\nSimulationError('c', kind='no such kind')"
+    )
+    calls = [node for node in ast.walk(ast.parse(snippet)) if isinstance(node, ast.Call)]
+    assert [_kind(call, ENGINE / 'snippet.py') for call in calls] == [
+        None,
+        'no kind',
+        "the kind 'no such kind', which KINDS does not have",
+    ]
+
+
 def test_a_failure_needs_a_kind_of_kinds():
     with pytest.raises(TypeError):
         SimulationError('a failure')
@@ -152,3 +182,245 @@ def test_the_engine_docs_give_each_kind_with_its_words():
     section = text.split('\n## When a run stops\n', 1)[1].split('\n## ', 1)[0]
     rows = re.findall(r'^\| `([a-z_]+)` \| (.+) \|$', section, flags=re.MULTILINE)
     assert rows == list(KINDS.items())
+
+
+# The tests that match the words of a failure, each with its reason. Every other test reads the kind
+# of a failure (`failure.detail('kind')`, `error.kind`), and at most the names of the program that its
+# message gives (`'tank.water' in message`): the words change with the text of a message, the rule
+# that stopped the run does not.
+_TEXT = 'the text of the message is what it tests'
+_SOLVE = (
+    'a failure of a declared solver (`solve_failed`) gives the name and the step of the failure of the '
+    'solve library (`SolveFailure`) in its words only'
+)
+_AT_WORK = 'the file of a package at work: the final sweep moves it onto the kinds'
+WORDS = {
+    'tests/core/test_notation.py::test_each_message_that_quotes_an_expression_writes_it_as_the_model_does': (
+        _TEXT
+    ),
+    'tests/model/test_build.py::test_an_error_of_a_stage_stops_the_run_with_its_expression_occurrence_and_time': (
+        _TEXT
+    ),
+    'tests/model/test_analysis.py::test_a_bound_that_cannot_be_a_number_stops_the_run_and_names_its_expression': (
+        _TEXT
+    ),
+    'tests/engine/test_occurrences.py::test_the_limit_of_active_occurrences_names_the_oldest_and_where_it_waits': (
+        _TEXT
+    ),
+    'tests/engine/test_frozen_numerical_prefix.py::test_every_grouped_violation_is_ordered_and_the_text_truncates_at_five': (
+        _TEXT
+    ),
+    'tests/engine/test_record.py::test_a_collection_assigned_in_a_stage_is_refused_with_the_reason_of_the_spec': (
+        _TEXT
+    ),
+    'tests/engine/test_refusals.py::test_a_formula_that_reads_a_capacity_left_out_among_flows_that_change_names_the_member': (
+        _TEXT
+    ),
+    'tests/engine/solver_flow_scale_cases.py::_observation': _SOLVE,
+    'tests/engine/solver_scale_cases.py::_probe': _SOLVE,
+    'tests/engine/test_chattering.py::test_a_tank_that_starts_empty_on_its_condition_stops_with_chattering': (
+        _AT_WORK
+    ),
+    'tests/engine/test_chattering.py::test_a_run_of_steps_too_short_to_tell_apart_stops_the_run_as_stalled': (
+        _AT_WORK
+    ),
+    'tests/engine/test_chattering.py::test_a_segment_whose_first_event_is_at_its_start_stops_with_no_progress_and_names_the_event': (
+        _AT_WORK
+    ),
+    'tests/engine/test_switch_segments.py::test_an_authored_negative_request_on_the_new_side_still_fails': _AT_WORK,
+    'tests/engine/test_sharing_plan.py::test_a_part_that_fails_fails_again_at_the_next_instant_of_its_structure': (
+        _AT_WORK
+    ),
+    'tests/engine/test_stale_rates.py::compare': _AT_WORK,
+    'tests/engine/test_local_sharing_rule.py::compare': _AT_WORK,
+    'tests/engine/test_local_sharing_rule.py::test_a_solver_whose_answer_holds_at_no_state_just_after_a_moment_stops_by_name': (
+        _AT_WORK
+    ),
+    'tests/engine/test_local_sharing_rule.py::test_the_solver_of_seed_40_holds_no_answer_just_after_its_start_and_stops_by_name': (
+        _AT_WORK
+    ),
+}
+
+
+def _simulation_error(node):
+    return node is not None and 'SimulationError' in ast.unparse(node)
+
+
+def _text(node, texts):
+    """Whether an expression gives words: a string, an f-string or a name bound to one, apart from a
+    name of the program (`_path`). The arguments of a call are not looked into: a test may compare a
+    message with what the engine's own text gives (`departure.no_rates`)."""
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, str) and not _path(node.value)
+    if isinstance(node, ast.JoinedStr):
+        return not _path(''.join(each.value for each in node.values if isinstance(each, ast.Constant)))
+    if isinstance(node, ast.Name):
+        return node.id in texts
+    if isinstance(node, ast.BinOp):
+        return _text(node.left, texts) or _text(node.right, texts)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        return _text(node.func.value, texts)
+    return isinstance(node, ast.Tuple | ast.List | ast.Set) and any(_text(each, texts) for each in node.elts)
+
+
+def _path(text):
+    """A name or a path of the program, or nothing: no space, and a dot, a `#`, a `[`, a `_` or a digit
+    (`'tank.water'`, `'target0'`), which a word of a message does not have."""
+    marks = '.#[_0123456789'
+    return text == '' or (not any(each.isspace() for each in text) and any(mark in text for mark in marks))
+
+
+def _texts(tree):
+    """The names of a file bound to words (`REVERSED = '...'`)."""
+    return {
+        node.targets[0].id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and len(node.targets) == 1
+        and isinstance(node.targets[0], ast.Name)
+        and isinstance(node.value, ast.Constant | ast.JoinedStr)
+        and _text(node.value, set())
+    }
+
+
+def _caught(nodes):
+    """The names that a function (or the body of a module) binds to a SimulationError that it catches
+    (`with pytest.raises(SimulationError) as stopped`, `except SimulationError as error`), and to the
+    words of a failure (`message = record.failure.detail('message')`)."""
+    raised, caught, messages = set(), set(), set()
+    walked = [each for node in nodes for each in ast.walk(node)]
+    for node in walked:
+        if isinstance(node, ast.With):
+            for item in node.items:
+                call = item.context_expr
+                if (
+                    isinstance(call, ast.Call)
+                    and getattr(call.func, 'attr', None) == 'raises'
+                    and call.args
+                    and _simulation_error(call.args[0])
+                    and isinstance(item.optional_vars, ast.Name)
+                ):
+                    raised.add(item.optional_vars.id)
+        if isinstance(node, ast.ExceptHandler) and node.name and _simulation_error(node.type):
+            caught.add(node.name)
+    for node in walked:
+        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+            continue
+        pairs = [(node.targets[0], node.value)]
+        if isinstance(node.targets[0], ast.Tuple) and isinstance(node.value, ast.Tuple):
+            pairs = list(zip(node.targets[0].elts, node.value.elts, strict=False))  # a, b = x, y
+        for target, value in pairs:
+            if isinstance(target, ast.Name) and _message(value, (raised, caught, set())):
+                messages.add(target.id)
+    return raised, caught, messages
+
+
+def _message(node, bound):
+    """Whether an expression reads the words of a failure: the message of a failure entry, the text of
+    a SimulationError, or a name bound to one of them (`_caught`)."""
+    raised, caught, messages = bound
+    for each in ast.walk(node):
+        if isinstance(each, ast.Name) and each.id in messages:
+            return True
+        if not isinstance(each, ast.Call):
+            continue
+        if (
+            isinstance(each.func, ast.Attribute)
+            and each.func.attr == 'detail'
+            and each.args
+            and isinstance(each.args[0], ast.Constant)
+            and each.args[0].value == 'message'
+        ):
+            return True
+        if getattr(each.func, 'id', None) == 'str' and each.args:
+            read = each.args[0]
+            if isinstance(read, ast.Name) and read.id in caught:
+                return True
+            if (
+                isinstance(read, ast.Attribute)
+                and isinstance(read.value, ast.Name)
+                and read.value.id in raised
+            ):
+                return True
+    return False
+
+
+def _words(tree):
+    """The places where a test matches the words of a failure: (line, the function, what)."""
+    texts, found = _texts(tree), []
+    functions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+    def visit(node, function, bound):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            if not function:  # a function in a function reads the names of the one around it
+                bound = _caught([node])
+            function = node.name
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            name, owner = node.func.attr, node.func.value
+            if name == 'raises' and node.args and _simulation_error(node.args[0]):
+                if any(keyword.arg == 'match' for keyword in node.keywords):
+                    found.append((node.lineno, function, 'pytest.raises(SimulationError, match=...)'))
+            elif name == 'match' and isinstance(owner, ast.Name) and owner.id in bound[0]:
+                found.append((node.lineno, function, f'{owner.id}.match(...)'))
+            elif name in ('startswith', 'endswith', 'find', 'index', 'count'):
+                if _message(owner, bound) and any(_text(each, texts) for each in node.args):
+                    found.append((node.lineno, function, f'.{name}(...) of a message'))
+            elif name in ('search', 'match', 'fullmatch', 'findall') and any(
+                _message(each, bound) for each in node.args[1:]
+            ):
+                found.append((node.lineno, function, f're.{name}(...) of a message'))
+        if isinstance(node, ast.Compare):
+            sides = [node.left, *node.comparators]
+            read = [_message(each, bound) for each in sides]
+            if any(read) and any(
+                _text(each, texts) for each, reads in zip(sides, read, strict=True) if not reads
+            ):
+                found.append((node.lineno, function, 'a comparison of a message with words'))
+        for child in ast.iter_child_nodes(node):
+            visit(child, function, bound)
+
+    visit(tree, '', _caught([each for each in tree.body if not isinstance(each, functions)]))
+    return found
+
+
+def test_no_test_matches_the_words_of_a_failure():
+    found, allowed = [], set()
+    for path, tree in _sources('tests'):
+        rel = path.relative_to(ROOT).as_posix()
+        for line, function, what in _words(tree):
+            if f'{rel}::{function}' in WORDS:
+                allowed.add(f'{rel}::{function}')
+            else:
+                found.append(f'{rel}:{line} ({function}): {what}')
+    assert found == []
+    assert sorted(set(WORDS) - allowed) == []  # a test that no longer matches words leaves the list
+
+
+@pytest.mark.parametrize(
+    'snippet',
+    [
+        "with pytest.raises(SimulationError, match='a division by zero'):\n    run()",
+        "with pytest.raises(SimulationError) as stopped:\n    run()\nassert 'zero' in str(stopped.value)",
+        "assert record.failure.detail('message').startswith('the method')",
+        "message = record.failure.detail('message')\nassert message == f'{name}: a formula'",
+        "WORDS = 'does not hold'\nassert WORDS in record.failure.detail('message')",
+        "try:\n    run()\nexcept SimulationError as error:\n    assert re.search('zero', str(error))",
+    ],
+)
+def test_the_scan_finds_a_test_that_matches_the_words_of_a_failure(snippet):
+    assert len(_words(ast.parse(snippet))) == 1
+
+
+@pytest.mark.parametrize(
+    'snippet',
+    [
+        "assert record.failure.detail('kind') == 'evaluation'",
+        "assert 'tank.water' in record.failure.detail('message')",
+        "with pytest.raises(SimulationError) as stopped:\n    run()\nassert stopped.value.kind == 'frozen'",
+        "assert str(stopped.value) == departure.no_rates('s', True)",
+        "assert any(name in record.failure.detail('message') for name in names)",
+        "with pytest.raises(ValueError, match='a division by zero'):\n    run()",
+    ],
+)
+def test_the_scan_lets_a_test_read_a_kind_or_a_name(snippet):
+    assert _words(ast.parse(snippet)) == []

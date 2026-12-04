@@ -7,7 +7,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine.timeline import Plan, Run, dumps, loads, read
-from napkin.engine.timeline.declared import DeclaredWay, MovingDeclared
+from napkin.engine.timeline.declared import DeclaredWay
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Configuration, Request
@@ -37,7 +37,7 @@ def test_a_declared_face_with_balanced_through_flow_keeps_its_stock(moving):
     for run in (machine, restored):
         record = run.resume()
         assert record.failure is None
-        assert isinstance(run.ways.instance_of('t1.water'), MovingDeclared) == moving
+        assert (run.ways.instance_of('t1.water').method == 'moving_declared') == moving
         # t0 rests on its empty face, and the contact of t1 puts it on its own, whatever the capacity
         # of its outlet: each keeps its level there. What its legs move apart from that level, a few last
         # places when the integrated amounts round differently (another platform), is its residue,

@@ -8,14 +8,11 @@ import pytest
 from napkin.core import expr
 from napkin.engine import read
 from napkin.engine.timeline import Plan, Run, dumps, loads
-from napkin.engine.timeline.component import ComponentWay
-from napkin.engine.timeline.declared import MovingDeclared
-from napkin.engine.timeline.sparse import Sparse
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from tests.engine.resume_parity import assert_resume_parity
 from tests.engine.test_threshold_transfer_placement import use_method
 
-METHODS = {'component': ComponentWay, 'sparse': Sparse, 'moving_declared': MovingDeclared}
+METHODS = ('component', 'sparse', 'moving_declared')
 
 
 @pytest.mark.parametrize('method', METHODS)
@@ -43,7 +40,7 @@ yard.pause.start()
     pipe = 'yard.fill'
     way = live.ways.instance_of(pipe)
     saved = restored.ways.instance_of(pipe)
-    assert type(way) is type(saved) is METHODS[method]
+    assert way.method == saved.method == method
     accepted = way.amounts.through
     assert accepted <= 0.5
     inside = (accepted + 0.5) / 2
@@ -99,7 +96,7 @@ yard.pause.start()
     stop = run.run()
     assert isinstance(stop, Checkpoint) and run.now == 1.0000000001
     way = run.ways.instance_of('yard.fill')
-    assert type(way) is METHODS[method]
+    assert way.method == method
     ((located, operands),) = way.crossed_operands(run.now, run.now)
     assert located == pytest.approx(1, abs=1e-13, rel=0)
     assert {expr.text(side) for side in operands} == {'yard.stock', "q(1, 'L')"}

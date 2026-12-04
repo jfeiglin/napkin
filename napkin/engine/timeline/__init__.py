@@ -11,8 +11,9 @@ It reads a program (`napkin/program`) under a run configuration and gives the re
   completed record or the next checkpoint. `dumps(checkpoint)` gives the bytes of its file, and
   `loads(data)` the checkpoint again (`checkpoints.py`).
 - `Plan.of(program, configuration)`: what the run reads of the program (`plan.py`). It refuses a part
-  that the engine does not run, with its reason (`napkin.engine.failures.Outside`); `run` gives that
-  refusal as the failure of the run, of the kind `outside` (`run.refused`).
+  that the engine does not run, with its reason (`napkin.engine.failures.Outside`), and a formula that
+  reads itself (a `SimulationError` of the kind `reads_itself`); `run` gives that refusal as the failure
+  of the run, of its kind (`run.refused`).
 - `read(record, program, paths, times)`: the values of named paths at chosen times, each in its
   declared unit (`record.py`).
 - `methods_for(program, configuration)`: the methods that can hold each connected set of a run at its
@@ -71,12 +72,12 @@ def run(program, configuration, breakpoints=()):
     """One run of a program under a configuration, to the horizon of its request: its record. A run
     that fails gives the record to the time at which it stopped, with the failure. A run that one of
     the breakpoints stops gives its checkpoint. A part that this engine does not run stops the run
-    with a failure of the kind `outside`: at 0 h, with no history, where the plan refuses it
-    (`run.refused`). A configuration that the program cannot take is refused
-    (`napkin.program.config.ConfigurationError`)."""
+    with a failure of the kind `outside`, and a formula that reads itself with one of the kind
+    `reads_itself`: at 0 h, with no history, where the plan refuses it (`run.refused`). A
+    configuration that the program cannot take is refused (`napkin.program.config.ConfigurationError`)."""
     try:
         plan = Plan.of(program, configuration)
-    except Outside as refusal:
+    except (Outside, SimulationError) as refusal:
         return refused(configuration, refusal)
     return Run(plan, breakpoints).run()
 

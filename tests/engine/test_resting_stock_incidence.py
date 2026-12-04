@@ -41,10 +41,7 @@ p:
     record = run.run()
     assert record.failure is None, record.failure
     way = run.ways.instance_of('p.ab')
-    assert (
-        type(way).__name__
-        == {'component': 'ComponentWay', 'sparse': 'Sparse', 'moving_declared': 'MovingDeclared'}[method]
-    )
+    assert way.method == method
     delivered = float(way.transferred('p.bc', 1)) - float(way.transferred('p.out', 1))
     # The level is the method's: it moves from the amounts of the legs by the residue of its steps.
     residue = dict(record.manifest.residues).get('p.c', 0.0)
@@ -83,15 +80,7 @@ p:
     record = run.run()
     assert record.failure is None, record.failure
     way = run.ways.instance_of('p.incoming')
-    assert (
-        type(way).__name__
-        == {
-            'lines': 'Lines',
-            'sparse': 'Sparse',
-            'declared': 'DeclaredWay',
-            'moving_declared': 'MovingDeclared',
-        }[method]
-    )
+    assert way.method == method
     assert run.level('p.central', 1) == 0
     small = float(way.transferred('p.small', 1))
     large = float(way.transferred('p.large', 1))

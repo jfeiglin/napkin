@@ -332,6 +332,6 @@ def test_a_state_outside_its_bounds_at_the_start_fails_the_run_and_names_it():
         InputValue('tank', 'initial_spare', Quantity(30, 'L')),
     )
     record = run(b.finish(), Configuration(Request(1), inputs=inputs))
+    assert record.failure.t == 0 and record.failure.detail('kind') == 'outside_range'
     message = record.failure.detail('message')
-    assert record.failure.t == 0 and 'State bounds violated' in message
     assert message.index('tank.water') < message.index('tank.spare')

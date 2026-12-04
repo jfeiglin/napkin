@@ -7,7 +7,6 @@ import pytest
 
 from napkin.engine import read
 from napkin.engine.timeline import Plan, Run, dumps, loads, resume
-from napkin.engine.timeline.declared import MovingDeclared
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -84,7 +83,7 @@ def test_a_moving_solver_drains_at_the_incoming_rate_until_the_tank_reaches_two_
     cfg = Configuration(Request(2, everything=not filtered, keys=keys if filtered else ()))
     work = Run(Plan.of(model, cfg))
     straight = work.run()
-    assert isinstance(work.ways.instance_of('tank.water'), MovingDeclared)
+    assert work.ways.instance_of('tank.water').method == 'moving_declared'
     paused = Run(Plan.of(model, cfg), [Breakpoint('tank.note_rates.step[0]')])
     stop = paused.run()
     expected_stock = 4 - 2 * stage_time
@@ -240,7 +239,7 @@ def test_a_source_to_sink_pipe_follows_the_moving_rate_of_a_declared_solver():
     work = Run(Plan.of(program, Configuration(Request(1))))
     record = work.run()
     assert record.failure is None
-    assert isinstance(work.ways.instance_of('tank.water'), MovingDeclared)
+    assert work.ways.instance_of('tank.water').method == 'moving_declared'
     for reading in read(record, program, ['tank.drain.actual_rate', 'tap.pipe.actual_rate'], [0, 0.5, 1]):
         assert reading.values == pytest.approx((4, 3.5, 3))
 

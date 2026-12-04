@@ -77,7 +77,7 @@ def dropped(A):
     while it is more than the roundoff of its row (`SUM_ROUNDOFF`), or zero. A program with one
     leaves that term out of its answer: a fraction whose leg asks 1e-10 of what its store's row moves
     is served in full where it can have 1%. A solve stops by name there (`solver.Solver.solve`,
-    DROPPED), a declared solver's and local sharing's."""
+    DROPPED)."""
     A = sp.csr_array(A)
     size = np.abs(A.data)
     share = size / np.repeat(row_max(A), np.diff(A.indptr))

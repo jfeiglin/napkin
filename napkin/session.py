@@ -114,8 +114,9 @@ class Session:
     `table` is the program's side table (`napkin.program.artifact.SideTable`), which gives a location
     its place in the source and a value its label. An unknown location, or one in a trigger's body,
     is refused when the session is made (`CheckpointError`), and so is a part that the engine does not
-    run (`Outside`), a configuration that the program cannot take, and a log with an edit after its
-    last stop or at a hit with no recorded stop.
+    run (`Outside`), a formula that reads itself through a key where the plan meets it (a
+    `SimulationError` of the kind `reads_itself`), a configuration that the program cannot take, and a
+    log with an edit after its last stop or at a hit with no recorded stop.
 
     - `checkpoint`: the checkpoint at which the run waits, or None;
     - `record`: the record of the run once it reached its end, else None;

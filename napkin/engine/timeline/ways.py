@@ -319,7 +319,12 @@ class Ways:
     def moving_sources(self, sets):
         """The ids of the sets now whose rates move between moments and that the settings of the
         connected sets `sets` of stores read: they integrate with them (`build`). A pipe and a declared
-        solver's set follow such a set where it is (`integration`)."""
+        solver's set follow such a set where it is (`integration`). A rate names its set by its flow
+        and a result by its solver. In a run whose flows join and leave, the actual rate of an endpoint
+        is a read of the flows there, which names none, but a setting that reads it reads their rates
+        now too (`Plan.settings_reads`): flows of the set of its store, which a moment that changes
+        them builds again. So the settling (`Moment._region`) builds each such set again, and
+        `integration` meets no moving rate of a set that stays."""
         found = set()
         for connected in sets:
             if connected.solver is not None or not connected.stores:
@@ -505,9 +510,9 @@ class Ways:
         a rate of another new set that moves between moments integrates with it, in one instance. A
         pipe with no stock that reads such a rate, of a new set or of a set that stays, integrates
         alone, and follows the steps of that set (`Sparse`). A declared solver's set that reads such a
-        rate moves, and follows those steps too (`MovingDeclared`). A set of stores that reads a moving
-        rate of a set that stays, and one that reads a rate or a result of a declared solver's set that
-        moves, stop the run (`moving_read`)."""
+        rate moves, and follows those steps too (`MovingDeclared`). A set of stores reads no moving rate
+        of a set that stays: the settling builds that set again with it (`moving_sources`). One that
+        reads a rate or a result of a declared solver's set that moves stops the run (`moving_read`)."""
         rate_sets = {}  # the rates and results of the sets that stay, by the set that gives each
         if any(connected.rates for connected in sets):
             for key, (connected, _) in self.sets.items():
@@ -572,10 +577,8 @@ class Ways:
                     integrates[index] = moving[index] = True  # it follows the steps of the producer
                     continue
                 if owner is None:
-                    raise SimulationError(
-                        f'{name}: a rate that moves, read by a set built again without its own set',
-                        kind='moving_read',
-                    )
+                    # The settling built the set that gives it again with this one (`moving_sources`).
+                    raise AssertionError(f'{name}: a moving rate of a set that stays, read by new stores')
                 moving[index] = True
                 if made[owner].way == DECLARED:
                     raise SimulationError(

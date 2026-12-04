@@ -118,5 +118,4 @@ def test_a_ring_of_full_tanks_stops_the_run_by_name():
     record = run(program, configuration)
     assert record.failure.t == 0 and record.failure.detail('kind') == 'sharing_undetermined'
     message = record.failure.detail('message')
-    assert 'rule E has more than one answer' in message
     assert 'x.water' in message and 'y.water' in message

@@ -6,7 +6,6 @@ import pytest
 
 from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.engine.timeline.family import Family
-from napkin.engine.timeline.lines import Lines
 from napkin.engine.timeline.record import Recorder, requested
 from napkin.engine.timeline.saved import at_stop
 from napkin.program.build import (
@@ -219,7 +218,7 @@ def test_summed_held_connections_keep_the_same_budget_failure_and_checkpoint_pro
 
         with patch.object(Recorder, 'boundary', budget):
             result = execute()
-        assert all(isinstance(way, Lines) for way in engine.ways.instances)
+        assert all(way.method == 'lines' for way in engine.ways.instances)
         return result, prefixes
 
     for horizon, restore in ((0, False), (6, False), (6, True)):

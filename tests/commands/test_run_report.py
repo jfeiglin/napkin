@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import textwrap
+from pathlib import Path
 
 import pytest
 
-from tests.commands.call import UNITS, napkin, package
+from tests.commands.call import TANK, UNITS, napkin, package
 from tests.comparison_bands import band_samples
 from tests.language.test_solvers import network
 
@@ -75,6 +77,17 @@ def test_frozen_stock_failure_keeps_every_leg_in_python_and_json(tmp_path, capsy
     for _, _, leg in expected[5:]:
         assert leg not in result.err
     assert '3 more' in result.err
+
+
+def test_the_json_document_of_a_run_has_the_keys_that_the_docs_name(tmp_path, capsys):
+    """docs/cli.md names each key of the document of `napkin run --json`, and the document has those
+    keys and no other."""
+    text = (Path(__file__).resolve().parents[2] / 'docs' / 'cli.md').read_text()
+    section = text.split('\n## napkin run\n', 1)[1].split('\n## ', 1)[0]
+    keys = section.split('prints one document with the keys ', 1)[1].split('Each entry', 1)[0]
+    result = napkin(capsys, 'run', package(tmp_path / 'tank', TANK, UNITS), '--json')
+    assert result.code == 0, result.err
+    assert set(result.doc) == set(re.findall(r'`([a-z_]+)`', keys))
 
 
 # The tank of the spec, with the clinic's pace an input that two options and two runs set.

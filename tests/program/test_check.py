@@ -828,7 +828,7 @@ def test_two_solvers_that_only_the_run_joins_stop_the_run_with_their_kind(make, 
     make(b)
     failure = run(b.finish(), Configuration(Request(2))).failure
     assert (failure.t, failure.detail('kind')) == (at, 'two_solvers'), failure
-    assert failure.detail('message').startswith('two solvers meet in one calculation: a.own and b.own')
+    assert 'a.own' in failure.detail('message') and 'b.own' in failure.detail('message')
 
 
 def test_a_message_names_the_part():

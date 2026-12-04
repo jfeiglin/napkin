@@ -123,12 +123,15 @@ def _number(node, names):
     return False
 
 
-def _numbers():
-    """{module: {name: line}} of the numbers that each module of the engine defines at module level. A
-    name of a number that another module defines counts, so an alias of a number is a number too."""
+def _numbers(texts=None):
+    """{module: {name: line}} of the numbers that each module of the engine (or of `texts`, {path:
+    source}) defines at module level. A name of a number that another module defines counts, so an alias
+    of a number is a number too."""
+    if texts is None:
+        texts = {path: path.read_text() for path in sorted(ENGINE.rglob('*.py'))}
     sources = {}
-    for path in sorted(ENGINE.rglob('*.py')):
-        tree = ast.parse(path.read_text(), str(path))
+    for path, text in texts.items():
+        tree = ast.parse(text, str(path))
         sources[_module(path)] = (tree, _imports(path, tree))
     found = {module: {} for module in sources}
     changed = True
@@ -155,6 +158,30 @@ def test_the_engine_defines_its_numbers_in_numerics():
     }
     assert sorted(found - set(ELSEWHERE)) == []
     assert sorted(set(ELSEWHERE) - found) == []  # a name that is gone leaves the list too
+
+
+def test_the_scan_finds_a_number_outside_numerics():
+    """A second home of a tolerance: a number that another module of the engine defines, also as
+    arithmetic of a number of numerics.py, as a call on numbers or as a constant of the float type."""
+    snippet = ENGINE / 'timeline' / 'snippet.py'
+    found = _numbers(
+        {
+            HOME: 'TIGHT = 1e-9\n',
+            snippet: 'import numpy as np\nfrom ..numerics import TIGHT\nNEAR = 1e-12\nBAND = 10 * TIGHT\n'
+            "EPS = np.finfo(float).eps\nROOT = float(2) ** 0.5\nNAME = 'a code'\nTABLE = {'a': 1}\n",
+        }
+    )
+    assert set(found['napkin.engine.timeline.snippet']) == {'NEAR', 'BAND', 'EPS', 'ROOT'}
+
+
+def test_the_scan_finds_a_second_comparison_factor_and_an_amount_tolerance_as_a_band():
+    assert list(
+        _comparison_factors(ast.parse('band = max(numerics.rtol, numerics.atol_factor) * scale'))
+    ) == [1]
+    held = 'def held(run, store, x):\n    return abs(x) <= run.amount_tolerance(store)\n'
+    assert _amount_bands(ast.parse(held)) == {'held'}
+    integrator = 'def start(self, run, store):\n    self.atol = run.amount_tolerance(store)\n'
+    assert _amount_bands(ast.parse(integrator)) == set()
 
 
 def test_numerics_holds_numbers_each_with_one_line_of_text():
