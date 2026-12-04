@@ -136,7 +136,7 @@ method. When the forced method cannot hold the set, the run stops with the failu
 | --- | --- |
 | Family | One directed flow with no endpoint settings, whose rates read nothing that moves. All such sets run together on arrays. |
 | Lines | Any other set whose rates read nothing that moves. |
-| Component | A set whose rates move, with directed flows only and no keyed read that moves, at any size. Each segment takes a closed form where one holds, and the integration loop of Sparse runs the others. |
+| Component | A set whose rates move, with directed flows only and no keyed read or dynamic read that moves, at any size. Each segment takes a closed form where one holds, and the integration loop of Sparse runs the others. |
 | Sparse | Any other set whose rates move. |
 | Declared | The set of a declared solver whose problem reads nothing that moves. |
 | MovingDeclared | The set of a declared solver whose problem reads a moving stock or the time. |

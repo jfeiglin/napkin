@@ -177,7 +177,9 @@ class Vector:
     def _kind(self, name):
         """How an evaluation gets a name: a leaf (`store`, `rate` of an earlier level, `time`,
         `constant`, read once) or a derived value (`formula`, `member` of a template's shared
-        formula, `reduction`, `stepped` keyed read by the time, `lookup`)."""
+        formula, `reduction`, `stepped` keyed read by the time, `lookup`, `dynamic` read of the
+        members that its collection has now). A dynamic read is never a constant: what its members
+        project can move between moments, as the actual rate of a flow of an earlier level does."""
         found = self._kinds.get(name)
         if found is None:
             value = self.plan.values.get(name)
@@ -194,7 +196,7 @@ class Vector:
             elif kind == FORMULA or (name in self.defined and value is not None and value.node is not None):
                 self.formulas[name] = value
                 found = 'member' if value.shape is not None else 'formula'
-            elif collection is not None and collection.dynamic and self.defined:
+            elif collection is not None and collection.dynamic:
                 members = tuple(self.plan.members(collection.source))
                 self._entries[name] = members  # the installed membership, until the next sharing
                 found = 'dynamic'

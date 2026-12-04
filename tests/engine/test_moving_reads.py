@@ -8,7 +8,9 @@ sparse integrator, which holds the member that the read selects through a segmen
 segment where it selects another, so the rate steps at that time. A key that a stage writes builds
 again the sets that read it. A watched condition on such a read has no first contact that the engine
 can certify: the run stops with a diagnostic. Sets whose settings read a moving rate of another set
-integrate with it, level by level.
+integrate with it, level by level. A read of members that change in a run (the flows of an endpoint,
+where an event owns a flow) reads what its members project at each state, and a watched condition
+reads it through its members, as each reads the plain spelling.
 
 The expected values are worked by hand from lines and exponentials; where the oracle can follow the
 run (what the rates read holds between moments), it agrees.
@@ -38,12 +40,15 @@ from napkin.program.build import (
     fany,
     flow,
     formula,
+    fsum,
     given,
     ifelse,
     input_,
+    item,
     local,
     named,
     q,
+    reset_when,
     solve_for,
     solver,
     start,
@@ -537,3 +542,153 @@ def test_a_moving_rate_that_reads_an_enum_value_runs_on_the_sparse_integrator():
     (water,) = read(record, program, ['tank.water'], [1, 2, 3, 4])
     expected = [100 * math.exp(-0.1), 100 * math.exp(-0.2), 100 * math.exp(-0.2), 100 * math.exp(-0.2)]
     assert water.values == pytest.approx(expected, rel=1e-7)
+
+
+# ---- reads of members that change in a run ------------------------------------------------------------
+
+#: Spellings of a's outflow through the flows of its endpoint: their actual rates (whole, summed, kept
+#: by a where, or one by its key) or their requests, which read a.water. Where an event owns a flow, the
+#: flows of each endpoint change in the run, and each spelling is a read of members that change.
+OUTFLOW = {
+    'endpoint': lambda: named('a').water.outflow.actual_rate,
+    'sum': lambda: fsum(named('a').water.outflow.flows.actual_rate),
+    'where': lambda: fsum(named('a').water.outflow.flows.where(item.source == named('a').water).actual_rate),
+    'key': lambda: named('a').water.outflow.flows.at(0).actual_rate,
+    'request': lambda: fsum(named('a').water.outflow.flows.request),
+    'keyed_request': lambda: named('a').water.outflow.flows.at(0).request,
+}
+
+
+def joined(spelling, joins=True):
+    """a drains 10 L at water / 2 h through `out`, and b's flow `copy` asks a's outflow, spelled
+    `spelling` (`OUTFLOW`). With `joins`, copy is a flow of the event b.watch, which a stage of kick
+    starts at 1 h and which lasts 3 h; without, copy is there from the start, and kick's event owns a
+    flow of its own for its first hour. A stage of look reads b at 2 h."""
+    b = Builder(UNITS)
+    b.entity(
+        'a',
+        value('water', 'L', 10, lower=0),
+        flow('out', this.water, SINK, request=formula(this.water / q(2, 'h'))),
+    )
+    copy = flow('copy', SOURCE, this.count, request=formula(OUTFLOW[spelling]()))
+    if joins:
+        b.entity('b', value('count', 'L', 0), event('watch', copy, after(q(3, 'h'))))
+        b.entity('kick', event('go', after(q(1, 'h'), start(named('b').watch))))
+    else:
+        b.entity('b', value('count', 'L', 0), copy)
+        fill = flow('fill', SOURCE, this.kept, request=q(1, 'L/h'))
+        b.entity('kick', value('kept', 'L', 0), event('go', fill, after(q(1, 'h'))))
+    looked = event('pause', after(q(2, 'h'), assign(this.seen, named('b').count)))
+    b.entity('look', value('seen', 'L', 0), looked)
+    b.setup(start(named('kick').go), start(named('look').pause))
+    return b.finish()
+
+
+def outflow_counted(times, joins=True):
+    """What copy has counted at each time: 10 (e^(-1/2) - e^(-tau/2)), tau = min(t, 4), from the join at
+    1 h, or 10 (1 - e^(-t/2)) from the start."""
+    if not joins:
+        return [10 * (1 - math.exp(-time / 2)) for time in times]
+    return [10 * (math.exp(-0.5) - math.exp(-min(time, 4) / 2)) if time > 1 else 0.0 for time in times]
+
+
+@pytest.mark.parametrize('method', [None, 'sparse'])
+@pytest.mark.parametrize('spelling', list(OUTFLOW))
+def test_a_flow_that_joins_at_a_moment_follows_a_read_of_members_that_change(spelling, method):
+    """From its join at 1 h to 4 h, copy counts what a lets out, by each spelling, on each method that
+    holds it (auto chooses the sparse integrator). The read is evaluated from its members at each state:
+    held at its value where the set was built, it counted nothing through the actual rates and 5 L/h
+    through the requests."""
+    program = joined(spelling)
+    record = run(program, Configuration(Request(5), method=method))
+    assert record.failure is None, record.failure.detail('message')
+    times = [1, 2, 4, 5]
+    assert values(record, program, 'b.count', times) == pytest.approx(outflow_counted(times), rel=1e-7)
+
+
+@pytest.mark.parametrize('spelling', list(OUTFLOW))
+def test_a_flow_there_from_the_start_follows_a_read_of_members_that_change(spelling):
+    """Without the join, copy counts 10 (1 - e^(-t/2)) by each spelling."""
+    program = joined(spelling, joins=False)
+    record = run_for(program, 5)
+    times = [1, 2, 4, 5]
+    counted = outflow_counted(times, joins=False)
+    assert values(record, program, 'b.count', times) == pytest.approx(counted, rel=1e-7)
+
+
+@pytest.mark.parametrize('spelling', ['request', 'keyed_request'])
+def test_no_component_holds_a_set_that_reads_a_read_of_members_that_moves(spelling):
+    """The requests of a's outflows read a.water, so copy is one set with a.out, and what it reads moves
+    between moments. A closed form holds what it reads as one number through its segment: auto runs
+    the set on the sparse integrator, and the configuration cannot force Component on it where copy
+    joins, as on a moving keyed read. Auto chose Component, which counted 5 L/h from 1 h."""
+    program = joined(spelling)
+    stopped = Run(Plan.of(program, Configuration(Request(5))), (Breakpoint('look.pause.step[0]'),))
+    stopped.run()
+    assert stopped.ways.instance_of('b.count').method == 'sparse'
+    forced = run(program, Configuration(Request(5), method='component'))
+    assert (forced.failure.t, forced.failure.detail('kind')) == (1, 'method_cannot_hold')
+
+
+@pytest.mark.parametrize('spelling', ['endpoint', 'request'])
+def test_a_run_resumes_through_the_join_of_a_flow_that_reads_members_that_change(spelling):
+    """The run stopped at the stage that starts b.watch at 1 h, or at look's stage at 2 h inside the
+    occurrence, resumed in this process and from the bytes of its checkpoint, is the record bit for
+    bit."""
+    program = joined(spelling)
+    configuration = Configuration(Request(5))
+    record = run_for(program, 5)
+    assert values(record, program, 'look.seen', [2]) == pytest.approx(outflow_counted([2]), rel=1e-7)
+    for stop, at in (('kick.go.step[0]', 1), ('look.pause.step[0]', 2)):
+        stopped = Run(Plan.of(program, configuration), (Breakpoint(stop),))
+        checkpoint = stopped.run()
+        assert isinstance(checkpoint, Checkpoint) and checkpoint.stop.t == at
+        assert_resume_parity(program, configuration, record, stopped.resume())
+        assert_resume_parity(program, configuration, record, resume(program, loads(dumps(checkpoint))))
+
+
+def leaking(spelling, lasts):
+    """a drains 10 L at water / 2 h through `out`; its event a.more owns a second outflow, `leak`
+    (water / 2 h), from 1 h for `lasts` h, so the flows of a's endpoint change in the run. A trigger
+    writes the time into a.seen where a's outflow, spelled `spelling` (`OUTFLOW`), is 2 L/h or less."""
+    b = Builder(UNITS)
+    leak = flow('leak', this.water, SINK, request=formula(this.water / q(2, 'h')))
+    b.entity(
+        'a',
+        value('water', 'L', 10, lower=0),
+        value('seen', 'h', -1),
+        flow('out', this.water, SINK, request=formula(this.water / q(2, 'h'))),
+        event('more', leak, after(q(lasts, 'h'))),
+        event(
+            'note',
+            when(OUTFLOW[spelling]() <= q(2, 'L/h'), start(this.note), reset=reset_when(False)),
+            after(q(0, 'h'), assign(this.seen, t)),
+        ),
+    )
+    b.entity('kick', event('go', after(q(1, 'h'), start(named('a').more))))
+    b.setup(start(named('kick').go))
+    return b.finish()
+
+
+@pytest.mark.parametrize('method', [None, 'sparse'])
+@pytest.mark.parametrize(('lasts', 'crossing'), [(10, 0.5 + math.log(5)), (0.5, 1.5)])
+def test_a_trigger_on_the_requests_of_flows_that_change_fires_where_their_sum_crosses(
+    lasts, crossing, method
+):
+    """The requests of a's outflows sum to w / 2 h to 1 h, then to w / h while the leak lasts, with
+    w(1) = 10 e^(-1/2): 2 L/h at 0.5 + ln 5 h, or at 1.5 h, where a leak of 0.5 h leaves. The condition
+    is predicted through the members of the sum now, and again where they change. Read as if the sum
+    held between moments, it fired at the next moment: at the end of the run (5 h)."""
+    program = leaking('request', lasts)
+    record = run(program, Configuration(Request(5), method=method))
+    assert record.failure is None, record.failure.detail('message')
+    assert values(record, program, 'a.seen', [5]) == pytest.approx([crossing], abs=1e-9)
+
+
+@pytest.mark.parametrize('spelling', ['endpoint', 'sum', 'where', 'key'])
+def test_a_watched_condition_on_the_actual_rates_of_flows_that_change_stops_the_run_by_name(spelling):
+    """As `a.out.actual_rate <= 2 L/h` does: the engine certifies no first contact of a rate of a set
+    that moves (contact_uncertified). Read as if the rates held between moments, the trigger fired at
+    the end of the run (5 h)."""
+    record = run(leaking(spelling, 10), Configuration(Request(5)))
+    assert (record.failure.t, record.failure.detail('kind')) == (0, 'contact_uncertified')
