@@ -5,11 +5,11 @@ the state of the engine at the stop (`save`). A fresh process makes the run agai
 (`restore`) and goes on from there: nothing before the stop runs twice. Everything that the future
 of a run reads is here, or is made again from what is here by the same code:
 
-- **the plan**: the program's plan, made again (`Plan.of`), then each change that the run made to it,
-  in order (`Plan.log`): the occurrences, the first reads of expressions that named values (so the
-  values are named in the same order), the definitions and allocations of commits, the flows that
-  joined and left, and the stores that started to move. An expression is named by its place in a
-  walk of the program's setup and events (`_expressions`).
+- **the plan**: the program's plan, made again (`Plan.of`); each occurrence that the run declared,
+  declared again in the order of creation from its id, its arguments, its start and its references
+  (`Plan.occurrence`), which binds its statements as the live run bound them; then what else the run
+  changed of the plan, as data (`Plan.run_state`): the definitions and allocations of commits, the
+  connections present at the endpoints whose flows change, and the stores that move.
 - **the run**: the values that it holds, their bounds, sizes and scales, the frozen formulas, the
   books of the stocks (`books.Books`: the residue of each stock, and where the books last read each
   level; the level of a stock is its method's, in the state of its way), the
@@ -54,12 +54,10 @@ from __future__ import annotations
 
 import heapq
 from copy import copy, deepcopy
-from dataclasses import fields, is_dataclass
 
 from ...core.errors import ExpressionError
 from ...program.artifact import RECORDS
 from ...program.canonical import decode, named, value_bytes
-from ...program.refs import Expr, Path
 from ..continuous.transfers import ClockLeg, HeldAmounts, MovingAmounts
 from ..failures import SimulationError
 from ..solve.solver import Basis, Solver
@@ -95,31 +93,6 @@ def _bytes(value):
 def decoded(saved):
     """The state that the bytes of `save` hold, as data (see the module)."""
     return decode(saved, KINDS)
-
-
-# ---- the program's expressions ------------------------------------------------------------------
-
-
-def _expressions(program):
-    """The expressions and paths of the program's setup and events, in the order of a walk of their
-    records: a run names an expression of a log entry by its place here."""
-    found, seen = [], set()
-
-    def walk(value):
-        if isinstance(value, Expr | Path) and id(value) not in seen:
-            seen.add(id(value))
-            found.append(value)
-        if isinstance(value, tuple | list):
-            for item in value:
-                walk(item)
-        elif is_dataclass(value) and not isinstance(value, type):
-            for item in fields(value):
-                walk(getattr(value, item.name))
-
-    walk(program.setup)
-    for template in program.templates:
-        walk(template.events)
-    return found
 
 
 # ---- data of engine records -----------------------------------------------------------------------
@@ -235,24 +208,12 @@ def save(run, recorder, arrival):
 
 def _state(run, recorder, arrival):
     """The state of a run that a breakpoint stopped, as data (see the module)."""
-    plan = run.plan
-    index = {id(found): k for k, found in enumerate(_expressions(plan.program))}
-    log = []
-    for entry in plan.log:
-        if entry[0] in ('node', 'resolve'):
-            log.append((entry[0], index[id(entry[1])], entry[2], entry[3]))
-        elif entry[0] == 'define':
-            _, name, source, t, start = entry
-            source = None if source is None else (index[id(source[0])], source[1], source[2])
-            log.append(('define', name, source, t, start))
-        else:
-            log.append(entry)
     occurrences, moment, breaks = run.occurrences, run.moment, run.breaks
     held = moment.held
     if isinstance(held, tuple):
         held = (tuple(live.id for live in held[0]), held[1])
     return (
-        ('log', tuple(log)),
+        ('plan', run.plan.run_state()),
         (
             'run',
             (
@@ -322,6 +283,8 @@ def _state(run, recorder, arrival):
                     tuple(
                         (
                             live.id,
+                            live.plan.args,
+                            live.plan.references,
                             live.number,
                             live.started,
                             live.step,
@@ -421,57 +384,24 @@ def _at(owner, path):
 # ---- restore ------------------------------------------------------------------------------------------
 
 
-def _scope(plan, owner):
-    """The scope of an owner of a log entry: the root's, a member's or an occurrence's."""
-    if not owner:
-        return None
-    if '#' in owner:
-        return plan.frames[owner]
-    template, row = plan.program.member(owner)
-    return (template, row, template.members[row])
-
-
 def restore(run, saved):
     """Make a fresh run of a plan (`run`, not started) the run whose state the bytes `saved` hold
     (`save`). The edits and the stops of the run are its checkpoint's (`Breaks.restored`)."""
     plan, parts = run.plan, dict(decoded(saved))
-    expressions = _expressions(plan.program)
     plan.started = run.started = True
     # The declared scales that the run evaluated, which the floors read (`floors.Floors`), first.
     plan.comparison_scales.update(
         (name, abs(value)) for name, value in dict(parts['run'])['scales'] if value is not None
     )
-    made, log = {}, []
-    for saved in parts['log']:
-        kind, entry = saved[0], saved
-        if kind == 'occurrence':
-            _, member, event, number, args, started, references = entry
-            found = plan.occurrence(member, event, number, tuple(args), started, references)
-            made[found.id] = found
-        elif kind in ('node', 'resolve'):
-            _, k, owner, origin = entry
-            read = run.occurrences.node if kind == 'node' else run.moment.resolved
-            read(expressions[k], _scope(plan, owner), origin)
-            entry = (kind, expressions[k], owner, origin)
-        elif kind == 'define':
-            _, name, source, t, start = entry
-            node = None
-            if source is not None:
-                source = (expressions[source[0]], source[1], source[2])
-                node = run.occurrences.node(source[0], _scope(plan, source[1]), source[2])
-            plan.define(name, node, t, start)
-            entry = ('define', name, source, t, start)
-        elif kind == 'allocate':
-            _, store, side, ranking = entry
-            plan.allocate(store, side, ranking)
-        elif kind == 'present':
-            run._present(entry[1], entry[2])
-        elif kind == 'moving':
-            plan.moving.add(entry[1])
-        log.append(entry)
-    # The log of the restored plan, which a later checkpoint holds again; the reads above logged
-    # some of its entries a second time.
-    plan.log = log
+    # Each occurrence, in the order in which the run made them, from its id, its arguments, its time of
+    # start and the occurrences that its references name (`Plan.occurrence`); then what the run changed
+    # of the plan besides (`Plan.run_state`).
+    made = {}
+    for name, args, references, _, started, *_ in dict(parts['occurrences'])['live']:
+        head, index = name.rsplit('#', 1)
+        member, event = head.rsplit('.', 1)
+        made[name] = plan.occurrence(member, event, int(index), args, started, references)
+    plan.load_run_state(dict(parts['plan']))
     _run(run, dict(parts['run']))
     _recorder(run.recorder, dict(parts['recorder']))
     run.chance.kept = set(dict(parts['draws'])['kept'])
@@ -548,7 +478,7 @@ def _occurrences(run, found, made):
     occurrences.made = found['made']
     occurrences.transferred = dict(found['transferred'])
     occurrences.live = {}
-    for name, number, started, step, due, version, waiting, active, met in found['live']:
+    for name, _, _, number, started, step, due, version, waiting, active, met in found['live']:
         occurrences.live[name] = Live(
             made[name], number, started, step, due, version, waiting, active, set(met)
         )
@@ -562,7 +492,7 @@ def _occurrences(run, found, made):
     for name, version, k, captured in found['awaiting']:
         live = occurrences.live[name]
         step = live.plan.event.steps[k]
-        node = occurrences.node(step.delay, live.plan.scope, step.origin)
+        node = run.plan.bound(step.delay, live.plan.scope, step.origin)
         values = {leaf: _uncaptured(value) for leaf, value in captured}
         occurrences.awaiting.append((live, version, node, step, values))
 

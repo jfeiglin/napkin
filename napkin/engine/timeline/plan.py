@@ -576,7 +576,9 @@ class Occurrence:
     """An occurrence of an event as a plan holds it: its id, its receiver, its event and its scope;
     the engine names of its values in the order in which its entry gives them a value (D14: its
     parameters, its built-in fields, then its locals and the plain settings of its flows in written
-    order); its stored numbers, its flows and its formulas, which freeze at its finish."""
+    order); its stored numbers, its flows and its formulas, which freeze at its finish; the occurrences
+    that its references name, and its arguments. Its id, its time of start (`started`), its arguments
+    and its references make it again (`Plan.occurrence`)."""
 
     id: str
     member: str
@@ -587,6 +589,7 @@ class Occurrence:
     flows: tuple
     formulas: tuple
     references: tuple = ()
+    args: tuple = ()
 
 
 class Plan:
@@ -657,10 +660,6 @@ class Plan:
         # (`bind`): at the end of the plan for the setup and the triggers, at its declaration for an
         # occurrence (`occurrence`).
         self._nodes, self._points = {}, {}
-        # What a run changes of the plan, in order, which a restored run makes again (`saved.py`): the
-        # occurrences, the definitions and the allocations that commits give, the flows that join and
-        # leave, the stores that start to move.
-        self.log = []
         self._refuse_parts()
         self._occurrence_settings = _occurrence_settings(program)
         self.events = {}  # (member id, event name) -> (template, row, member, Event)
@@ -1549,6 +1548,57 @@ class Plan:
         self._members.clear()  # what the members of a keyed read read is found again too
         self.version += 1
 
+    # ---- what a run changes of the plan, as data ------------------------------------------------
+
+    def run_state(self):
+        """What a run changed of the plan besides its occurrences, which a checkpoint saves
+        (`saved.py`): the definitions that commits gave (`define`: the start of the value, then the
+        time and the node of each), the allocations of the endpoints (`allocate`), the connections
+        present at each endpoint whose flows change in a run and each connection that was ever
+        present there, the flows of each endpoint, and the stores that move."""
+        return (
+            (
+                'definitions',
+                tuple(
+                    (name, found[0][0], tuple((t, made.node) for t, made in found[1:]))
+                    for name, found in self.defined.items()
+                ),
+            ),
+            ('rankings', tuple(self.rankings.items())),
+            ('end_flows', tuple((end, tuple(flows)) for end, flows in self.end_flows.items())),
+            ('end_history', tuple((end, tuple(flows)) for end, flows in self.end_history.items())),
+            ('ends', tuple((end, found.flows) for end, found in self.ends.items())),
+            ('moving', tuple(sorted(self.moving))),
+        )
+
+    def load_run_state(self, found):
+        """Give a plan whose run's occurrences it declared what `run_state` gave. What reads a value
+        that a commit defined again reads its definition: the expansions are found again (`define`)."""
+        for name, start, definitions in found['definitions']:
+            value = self.values[name]
+            made = self.defined[name] = [(start, value)]
+            for t, node in definitions:
+                value = value.redefined(node)
+                made.append((t, value))
+            self.values[name] = value
+        self.version = sum(len(made) - 1 for made in self.defined.values())
+        self._expanded.clear()
+        self._expansions.clear()
+        self.units.comparisons.literals.clear()
+        self._fixed_lookups.clear()
+        self._members.clear()
+        self.rankings.clear()
+        self.rankings.update(found['rankings'])
+        self.end_flows.clear()
+        self.end_flows.update((end, list(flows)) for end, flows in found['end_flows'])
+        self.end_history.clear()
+        self.end_history.update((end, list(flows)) for end, flows in found['end_history'])
+        self._end_points.clear()
+        for end, flows in found['ends']:
+            self.ends[end] = replace(self.end_of(*end, ''), flows=flows)
+        self.moving.clear()
+        self.moving.update(found['moving'])
+
     def original(self, name):
         """A value as the program declares it, before any commit gave it a new definition."""
         found = self.defined.get(name)
@@ -1878,6 +1928,7 @@ class Plan:
             flows,
             tuple(formulas),
             tuple(references.items()),
+            tuple(args),
         )
 
     def _referred(self, value, scope, occ, t, references, read_entry):

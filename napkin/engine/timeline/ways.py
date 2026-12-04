@@ -436,7 +436,6 @@ class Ways:
                         values[store] = float(run.value(store))
                     if store not in self.plan.moving:
                         self.plan.moving.add(store)
-                        self.plan.log.append(('moving', store))
             for store, value in values.items():
                 if store not in stay:
                     run.hold(store, value)

@@ -107,20 +107,12 @@ class Occurrences:
         self.schedule = []  # (due, number, id, version) of the steps that wait for their time
         self.of_event = {}  # (member, event) -> its occurrences, in order
         self.gates = {}  # id -> an occurrence that waits at a gate
-        self.sources = {}  # the id of such a node -> (its expression, owner, origin), for `saved.py`
         self.awaiting = []  # delays that wait for the round's settling (`delays`)
         self._delays = {}  # a delay's node -> the rates and results that it reads
         # The stores of finished occurrences that a present connection may meet (`carried`), found
         # when first asked from the occurrences that the run holds (`watched`).
         self._watched = None
         self.transferred = {}  # (retired store, direction) -> amounts booked since retirement
-
-    def node(self, expression, scope, origin):
-        """The node of an expression of a scope over engine names, which the plan bound once
-        (`Plan.bound`)."""
-        node = self.plan.bound(expression, scope, origin)
-        self.sources[id(node)] = (expression, self.plan.owner_of(scope), origin)
-        return node
 
     # ---- starts -----------------------------------------------------------------------------------
 
@@ -157,7 +149,6 @@ class Occurrences:
             return number
 
         made = plan.occurrence(member, event, len(found), args, t, read_entry=read_entry)
-        plan.log.append(('occurrence', member, event, len(found), tuple(args), t, made.references))
         self.made += 1
         live = Live(made, self.made, t)
         self.live[made.id] = live
@@ -302,7 +293,7 @@ class Occurrences:
             live.waiting = True
             self.gates[live.id] = live  # its condition is watched from the end of the moment
             return
-        node = self.node(step.delay, live.plan.scope, step.origin)
+        node = self.plan.bound(step.delay, live.plan.scope, step.origin)
         computed = self._computed(node)
         if computed and run.moment.phase in ('stages', 'conditions'):
             # The rates and results that it reads settle after the stages of the round (D5), and

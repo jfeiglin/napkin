@@ -298,7 +298,6 @@ class _Savepoint:
             for mapping in (run.env, run.written)
         ]
         self.names = tuple(tx.writes)
-        self.log = len(plan.log)
         self.rankings = {
             (store, side): plan.rankings.get((store, side)) for store, side, *_ in tx.allocations
         }
@@ -324,7 +323,6 @@ class _Savepoint:
                 mapping.pop(name, None)
             mapping.update(previous)
         del recorder.trace[self.trace :]
-        del plan.log[self.log :]
         for end, before in self.rankings.items():
             if before is None:
                 plan.rankings.pop(end, None)
@@ -530,14 +528,14 @@ class Moment:
 
     def truth(self, expression, scope, origin, tx=None):
         """The value of an expression of a scope now, through a stage's own writes."""
-        return self.run.truth(self.run.occurrences.node(expression, scope, origin), tx)
+        return self.run.truth(self.plan.bound(expression, scope, origin), tx)
 
     def test(self, expression, scope, origin, tx):
         """The answer of a test of a stage (a guard, an `if`, the guard of a case), with its near-ties
         added to the stage's (`near_ties`). They are found from the values that the answer
         read, so no draw is made again; a boolean formula's comparisons are read through it."""
         run = self.run
-        node = run.occurrences.node(expression, scope, origin)
+        node = self.plan.bound(expression, scope, origin)
         seen = {}
 
         def read(name):
@@ -602,7 +600,7 @@ class Moment:
         if isinstance(path.start, Lookup):
             source = self.resolved(path.start.source, scope, origin)
             if source[0] == 'dynamic' and not source[2]:
-                key = self.run.occurrences.node(path.start.key, scope, origin)
+                key = self.plan.bound(path.start.key, scope, origin)
 
                 def read(name):
                     return self.run.value(name, tx=tx)
@@ -699,7 +697,7 @@ class Moment:
             return
         if isinstance(statement.value, Formula):
             # The following statements in this stage already see the new calculation.
-            node = run.occurrences.node(statement.value.expr, scope, statement.origin)
+            node = self.plan.bound(statement.value.expr, scope, statement.origin)
             tx.writes[name] = Defined(node)
             tx.define(name, statement.origin)
             return
@@ -737,7 +735,7 @@ class Moment:
         inventory stays as it is. A move of an amount at a store of a finished occurrence writes it,
         and fails; a move of nothing goes on (`Occurrences.writable`)."""
         run, origin, plan = self.run, statement.origin, self.plan
-        node = run.occurrences.node(statement.amount, scope, origin)
+        node = self.plan.bound(statement.amount, scope, origin)
         source = self.target(statement.source, scope, origin, tx)
         destination = self.target(statement.destination, scope, origin, tx)
         amount = self.stage_level(source, tx) if self.stock_read(node, tx) == source else run.truth(node, tx)
@@ -859,7 +857,7 @@ class Moment:
         point = self.resolved(statement.event, scope, statement.origin)
         args, observations = [], []
         for expression in statement.args:
-            node = run.occurrences.node(expression, scope, statement.origin)
+            node = self.plan.bound(expression, scope, statement.origin)
             arg, direct, dependencies = self.argument(node, tx)
             args.append(float(arg) if isinstance(arg, int) and not isinstance(arg, bool) else arg)
             observations.append((tuple(direct), tuple((n, tuple(r)) for n, r in dependencies.items())))
@@ -895,7 +893,7 @@ class Moment:
             case.guard is None or self.test(case.guard, scope, case.origin, tx) for case in statement.cases
         ]
         tx.origin = statement.origin
-        node = run.occurrences.node(statement.selector, scope, statement.origin)
+        node = self.plan.bound(statement.selector, scope, statement.origin)
         producer = node.name if isinstance(node, nodes.Ref) else None
         if producer in plan.draws:
             barred = {case.member for case, ok in zip(statement.cases, eligible) if not ok}
@@ -936,7 +934,6 @@ class Moment:
         for store, side, ranking in tx.allocations:
             # The endpoint shares its flows by its new rule once its set settles again.
             self.plan.allocate(store, side, ranking)
-            self.plan.log.append(('allocate', store, side, ranking))
             run.changed.add(store)
         for name, value in tx.writes.items():
             run.write(name, value)
