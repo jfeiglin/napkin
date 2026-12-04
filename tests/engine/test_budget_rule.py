@@ -3,8 +3,8 @@
 `store.run`).
 
 A limited run returns the latest check boundary whose exclusive prefix fits its piece budget.
-The record can also contain a point that gives a stock's exact balance at its cutoff.
-A store's ledger begins with the edit that changed it. The same request has one outcome and set
+The record of a stock ends with the piece of its method, which gives its level at its cutoff
+(docs/design/decisions.md, change 37). A store's ledger begins with the edit that changed it. The same request has one outcome and set
 of values on a fresh run, on a store hit and on a run resumed from its checkpoint.
 
 The rule test: random plants on lines (two tanks, a fill, a pipe whose request a stage changes, a drain,
@@ -473,7 +473,7 @@ def tank(*before_tick):
 WATER = Key('tank', ('water',))
 
 
-def test_a_two_piece_budget_keeps_the_exact_tank_balance_at_the_checkpoint_and_horizon():
+def test_a_two_piece_budget_keeps_the_tank_line_at_the_checkpoint_and_horizon():
     program = tank()
     configuration = Configuration(Request(4, everything=False, keys=(WATER,), pieces=2))
     straight = Run(Plan.of(program, configuration)).run()
@@ -485,11 +485,10 @@ def test_a_two_piece_budget_keeps_the_exact_tank_balance_at_the_checkpoint_and_h
 
     for record, time, balance in ((saved.record, 2, 6), (straight, 4, 2)):
         assert record.end == time and record.failure is None
-        opening, drain, point = record.history(WATER).pieces
+        # The line of the drain gives the level at the end: the record needs no point of its own.
+        opening, drain = record.history(WATER).pieces
         assert opening.t == drain.t == 0 and opening.value == drain.value == 10
         assert drain.at(time) == balance
-        assert isinstance(point, BalancePoint)
-        assert (point.t, point.value, point.rate, point.curve) == (time, balance, 0, None)
         assert record.value(WATER, time) == balance
         assert record.within(2) == record
         assert record.within(1).failure.t == 0
@@ -515,13 +514,13 @@ def test_a_real_tick_exhausts_the_budget_while_the_tank_drains():
     assert isinstance(bounded.value(WATER, 2), Unavailable)
 
 
-def test_an_inclusive_stage_failure_keeps_the_exact_stock_balance():
+def test_an_inclusive_stage_failure_keeps_the_stock_line():
     program = tank(assign(this.ticks, 1 / this.ticks))
     request = Request(4, everything=False, keys=(WATER,), pieces=2)
     record = Run(Plan.of(program, Configuration(request))).run()
     assert record.end == 2 and 'division by zero' in record.failure.detail('message')
     assert record.failure.detail('budget') is None
-    assert record.history(WATER).pieces[-1] == BalancePoint(2, 6)
+    assert record.history(WATER).pieces[-1] == Piece(0, 10, -2)
     assert record.value(WATER, 2) == 6
     assert charged_starts(record) == [0, 0]
     assert record.within(2) == record
@@ -582,7 +581,7 @@ def test_checkpoint_after_a_child_starts_counts_projected_pieces_separately():
 
 def test_an_edit_after_the_horizon_of_a_request_adds_no_ledger():
     """Row 11: the tank is lowered to 4 L at the stop at 2 h. A request of the water to 1 h within two
-    pieces holds its opening and its drain line. An extra point holds its balance at 1 h.
+    pieces holds its opening and its drain line, which gives its level at 1 h.
     No ledger exists because nothing came from outside by 1 h. The 4 h run holds the ledger
     from its edit at 2 h, -2 L (6 L lowered to 4 L)."""
     program, stops = tank(), (Breakpoint('tank.tick.step[0]'),)
@@ -594,7 +593,7 @@ def test_an_edit_after_the_horizon_of_a_request_adds_no_ledger():
     assert alone.failure is None and alone.end == 1
     assert read(alone, program, ['tank.water', 'tank.water.external'], [1])[0].values == (8,)
     assert read(alone, program, ['tank.water.external'], [1])[0].values == (0,)
-    assert sum(len(history.pieces) for history in alone.histories if alone.manifest.names(history.key)) == 3
+    assert sum(len(history.pieces) for history in alone.histories if alone.manifest.names(history.key)) == 2
     assert alone.within(2) == alone
 
 

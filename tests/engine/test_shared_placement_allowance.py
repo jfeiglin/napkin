@@ -1,4 +1,6 @@
-"""A shared gross constraint couples placements even when the target stocks are distinct."""
+"""A contact puts each stock on its own target, and the legs keep the amounts of their trajectories: a
+shared constraint of the legs, which couples the corrections of the reference interpreter, couples
+nothing (docs/design/decisions.md, change 37)."""
 
 from dataclasses import replace
 from fractions import Fraction
@@ -13,7 +15,7 @@ from tests.reference.from_program import run_of, value_at
 
 
 @pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
-def test_two_in_band_targets_cannot_each_spend_the_same_frozen_allowance(method):
+def test_two_in_band_targets_fed_by_one_frozen_lot_each_take_their_target(method):
     text = """scenario "Two cuts on one frozen book"
     horizon 1 h
 yard:
@@ -58,31 +60,32 @@ yard.launch.start()
         'a': Fraction('0.5'),
         'b': Fraction('0.49999999985'),
     }
-    for name, amount in expected.items():
-        assert value_at(oracle, model.program, Key('yard', (name,)), 1) == amount
-        assert float(machine.stock_balance('yard.' + name, 1)) == pytest.approx(
-            float(amount), rel=0, abs=3e-15
-        )
+    targets = [('yard.a', 0.5000000001), ('yard.b', 0.49999999995)]
+    # The reference interpreter cannot correct both legs within the allowance of the frozen lot, keeps
+    # the trajectories and reports the tie. The engine puts each stock on its target; the lot gives the
+    # amounts of the trajectories, and the residues of the contacts are 1e-10 L each.
     accepted = sum(expected.values())
     assert next(iter(oracle.transferred.values())) == accepted
-    assert abs(float(machine.stock_balance('yard.old#0.lot', 1) - (100 - accepted))) <= 3e-15
-    targets = [('yard.a', 0.5000000001), ('yard.b', 0.49999999995)]
-    (trace,) = [entry for entry in record.entries('settle') if entry.part == 'stock placement']
-    assert [(name, target) for name, _, target in trace.detail('placements')] == targets
     oracle_ties = [
         entry for entry in oracle.trace if entry.kind == 'near-tie' and entry.label == 'stock placement'
     ]
     assert [(name, float(target)) for name, _, target in oracle_ties[0].placements] == targets
-    assert tuple(trace.detail('violations')) == (
+    assert oracle_ties[0].violations == (
         ('yard.old#0.lot', 'outflow', 'yard.use#0.first'),
         ('yard.old#0.lot', 'outflow', 'yard.use#0.second'),
     )
-    assert tuple(trace.detail('violations')) == oracle_ties[0].violations
+    residues = dict(record.manifest.residues)
+    for (name, amount), (stock, target) in zip(expected.items(), targets, strict=True):
+        assert value_at(oracle, model.program, Key('yard', (name,)), 1) == amount
+        assert machine.level(stock, 1) == target
+        assert residues[stock] == pytest.approx(target - float(amount), rel=0, abs=3e-15)
+    assert machine.level('yard.old#0.lot', 1) == pytest.approx(float(100 - accepted), rel=0, abs=3e-14)
+    assert not [entry for entry in record.entries('settle') if entry.part == 'stock placement']
 
 
 @pytest.mark.parametrize('moving', [False, True], ids=['declared', 'moving-declared'])
 @pytest.mark.parametrize('matching', [False, True], ids=['conflicting', 'compatible'])
-def test_grouped_placements_respect_a_hard_equation_between_disjoint_pipes(moving, matching):
+def test_targets_of_disjoint_pipes_in_a_hard_equation_each_hold(moving, matching):
     second = '1.0000000001' if matching else '1.0000000002'
     text = f"""scenario "Physically separate pipes in one hard equation"
     horizon 1 h
@@ -119,13 +122,13 @@ yard:
     run = Run(Plan.of(model.program, model.configuration))
     record = run.run()
     assert record.failure is None and record.end == 1
+    # The reference interpreter cannot correct both legs apart under the equation, keeps the
+    # trajectories and reports the tie. The engine puts each stock on its own target.
     expected = Fraction('1.0000000001') if matching else Fraction(1)
     for name in ('a', 'b'):
         assert value_at(oracle, model.program, Key('yard', (name,)), 1) == expected
-        assert abs(float(run.stock_balance('yard.' + name, 1) - expected)) < 3e-15
-    if not matching:
-        (tie,) = [entry for entry in record.entries('settle') if entry.part == 'stock placement']
-        assert [(name, target) for name, _, target in tie.detail('placements')] == [
-            ('yard.a', 1.0000000001),
-            ('yard.b', float(second)),
-        ]
+    residues = dict(record.manifest.residues)
+    for name, target in [('yard.a', 1.0000000001), ('yard.b', float(second))]:
+        assert run.level(name, 1) == target
+        assert residues[name] == pytest.approx(target - 1, rel=0, abs=3e-15)
+    assert not [entry for entry in record.entries('settle') if entry.part == 'stock placement']

@@ -544,10 +544,6 @@ class DeclaredWay(Way):
         proposed = actual + changes[pivot]
         return proposed == limit if equality else sign * proposed <= sign * limit
 
-    def _physical_face_net(self, s, rates):
-        """Return the physical drift when leveling the books would break a hard flow rule."""
-        return self.run.stock_state.physical_face_net(self, s, rates)
-
     def physical_rates(self, flows, requests=None):
         """The nonnegative rate on each directed connection in an actual allocation."""
         requests = self.former.requests if requests is None else requests
@@ -572,7 +568,6 @@ class DeclaredWay(Way):
             self.amounts.change(row, t, self.carried[row])
         self.carried = rate
         changed = []
-        changed_faces = {}
         for s, store in enumerate(self.stores):
             inflow = float(rate[net.ends[IN].of(s)].sum())
             outflow = float(rate[net.ends[OUT].of(s)].sum())
@@ -591,23 +586,16 @@ class DeclaredWay(Way):
                             f'{store}: the solver {self.declared.id} moves it past its bound at {t:g} h',
                             kind='past_bound',
                         )
-                if inflow and outflow:
-                    slope = self._physical_face_net(s, rate)
-            if (held_low[s] or held_high[s]) and inflow and outflow:
-                changed_faces[s] = OUT if low else IN
-            elif self.resting_rates is not None and s in self.resting_rates.sides:
-                changed_faces[s] = None
+                # A store held on its bound reads its bound: its rate is zero (`books.py`).
+                slope = 0.0
             if slope == lines.slope[s] and s not in forced:
                 continue
-            if t > self.t0 and slope == 0 and s not in forced:
-                value = float(self.run.stock_balance(store, t))
             lines.start(s, value, t, slope)
             self.recorder.add(store, t, value, slope)
             changed.append(store)
             reach = self.faces.contact(s, value, slope, t, self.stores[s])
             if reach <= self.run.clock.apart(self.plan.horizon):
                 lines.reaches(s, reach)
-        self.balance_rates(changed_faces, rate, t)
         return changed
 
     # ---- the interface of a way (`ways.py`) --------------------------------------------------------
@@ -769,7 +757,6 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         self.atol = np.array([run.amount_tolerance(name) for name in self.stores])
         self.amounts = MovingAmounts(len(self.leg_rows), t, None)
         self.amounts.clock_legs(self.leg_rows, self.place, self.plan, run.env)
-        self.single_donor(values)
         leg_scales = self.amounts.tolerances(run, (f'{name}.actual_rate' for name in self.leg_rows))
         self.step_atol = np.concatenate((self.atol, leg_scales))
         self.rtol = numerics.rtol
@@ -880,7 +867,6 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             reversal=reversal,
             contacted=contacted,
             consumed=contacted,
-            stock_at=self.run.stock_state.point,
         )
         if region.lookups:
             rows, ranks = region.rank_members(
@@ -944,21 +930,15 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
     def _moving(self, flows, net, requests):
         """The rate of each store from an answer, as the loop integrates it: a free store moves at its
         net rate; a store held on one bound at the rate that the departure comparison allows it away
-        from that bound (`_face_rates`), or, where the comparison keeps it there and flows pass
-        through it, at its physical drift (`stocks.physical_face_net`); a store held on both of its
-        bounds stays. So a held store leaves the band of its bound (the event `release` of
-        `StockFaces.armed`) only where the rule of every method releases it (`departure.settle`)."""
+        from that bound (`_face_rates`), zero where the comparison keeps it there (`books.py`); a store
+        held on both of its bounds stays. So a held store leaves the band of its bound (the event
+        `release` of `StockFaces.armed`) only where the rule of every method releases it
+        (`departure.settle`)."""
         held = self.low | self.high
         if not held.any():
             return net
         rate = self._face_rates(flows, held, requests)
         rate[self.low & self.high] = 0.0
-        through = (self.net.counts[IN] > 0) & (self.net.counts[OUT] > 0)
-        drifting = np.flatnonzero((self.low ^ self.high) & through & (rate == 0)).tolist()
-        if drifting:
-            carried = self.physical_rates(flows, requests)
-            for s in drifting:
-                rate[s] = self._physical_face_net(s, carried)
         return rate
 
     def _integrated_rates(self, t, y):
@@ -1016,15 +996,6 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         changed = self._publish(t, flows, results)
         if self.held_problem:
             self.amounts.held_solution(self.physical_rates(flows), t)
-        self.set_resting(
-            {
-                self.stores[s]: float(self.y[s])
-                for s in np.flatnonzero(
-                    (self.low | self.high) & (self.net.counts[0] > 0) & (self.net.counts[1] > 0)
-                ).tolist()
-            },
-            t,
-        )
         for s, store in enumerate(self.stores):
             self.recorder.add(store, t, float(self.y[s]), 0.0)
         return changed
@@ -1086,11 +1057,8 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             if step.ended or solver.status == 'finished':
                 break
         self.run.now = self.t
-        openings = (
-            {store: self.run.stock_balance(store, self.t) for store in self.stores}
-            if self.held_problem
-            else None
-        )
+        # The level of each store at the start: a held problem records its line from there.
+        openings = dict(zip(self.stores, self._held(self.y).tolist())) if self.held_problem else None
         if plain:
             return Segment(start, times[-1], OdeSolution(times, outputs), None, True, openings)
         return Segment(start, step.end, OdeSolution(times, outputs), events, False, openings)

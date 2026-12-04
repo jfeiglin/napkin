@@ -67,9 +67,7 @@ the values that the request names and what their formulas read under each defini
 trace's commits gave them (`needed`), the ones that it keeps (`stored`); and the ledgers of the
 books, each history in the order of its key; a piece that starts at the record's end holds its
 value there (`_finished`). The budget counts the trajectory pieces and actual postings of the kept
-values, including postings at the cutoff; a value that the reader calculates uses none. At an
-inclusive cutoff, each stock can have one extra point. The point shows the exact balance. The engine
-excludes only these added points from the count. An exclusive budget stop has no such point.
+values, including postings at the cutoff; a value that the reader calculates uses none.
 If the record exceeds the budget, use the latest check time whose completed prefix fits
 (`Record.within`). The prefix includes only pieces and rounds before that time. A piece from
 a solver that publishes later counts at its own start. The manifest keeps time zero and each
@@ -137,7 +135,6 @@ from .plan import (
     name_of,
 )
 from .reads import Reads, lazily
-from .stocks import exact_posting
 
 # What evaluating a formula can raise: it then holds `Unavailable` with the reason.
 FAILURES = (ExpressionError, ArithmeticError, ValueError, LookupError, SimulationError)
@@ -732,12 +729,6 @@ class Recorder:
                     return True
         return False
 
-    def _posted_value(self, name, t, value):
-        """Keep a physical posting's exact intercept when its public float loses a remainder."""
-        if self.run is None:
-            return value
-        return exact_posting(self.run.stock_state.balances.get(name), t, value)
-
     def saved_pieces(self, end=None):
         """Raw openings through the checkpoint, each in its original polynomial basis."""
         for name in sorted(self.pieces):
@@ -766,7 +757,7 @@ class Recorder:
 
     def add(self, name, t, value, rate):
         """One piece of a value, which a run gives as it goes."""
-        self._writable(name).append((t, self._posted_value(name, t, value), rate))
+        self._writable(name).append((t, value, rate))
         self._raw_due.add(name)
         self._dirty.add(name)
         self._from = min(self._from, t)
@@ -774,8 +765,6 @@ class Recorder:
     def add_pieces(self, name, pieces):
         """Pieces of a value, which a run gives as it goes."""
         if pieces:
-            if self.run is not None and name in self.run.stock_state.balances:
-                pieces = [(t, self._posted_value(name, t, value), rate) for t, value, rate in pieces]
             self._writable(name).extend(pieces)
             self._raw_due.add(name)
             self._dirty.add(name)
@@ -1112,11 +1101,10 @@ class Recorder:
             (*self.fits.ends, end) if end > self.fits.ends[-1] else tuple(self.fits.ends),
             plan.configuration.method,
             plan.numerics,
+            residues=self.run.books.totals() if self.run is not None else (),
         )
         made = Record(manifest, tuple(held), trace, failure)
         if not ongoing:
-            if self.run is not None:
-                made = self.run.stock_state.project(made, self)
             made = _finished(made)
         # At a provisional end the recorded outgoing slopes still count. At a true end
         # they become held points, as do the retained pieces when the budget ends a run.

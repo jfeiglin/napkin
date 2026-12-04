@@ -258,11 +258,11 @@ class VectorField:
         """{store: value in its own unit} of the active values `x`."""
         return {name: float(v) / scale for name, v, scale in zip(self.names, x, self.unit_scales)}
 
-    def at_bound(self, x, tolerance=1e-9):
-        """The active stores within `tolerance` of their size from a bound."""
-        x = np.asarray(x, dtype=float)
-        near = (x - self.lower <= tolerance * self.scales) | (self.upper - x <= tolerance * self.scales)
-        return tuple(name for name, flag in zip(self.names, near) if flag)
+    def at_bound(self, x):
+        """The active stores on a bound at the active values `x`, by the engine's one test of a stock
+        on its bound (`napkin.engine.field.Field.at_bound`), as a run reads them."""
+        found = set(self.engine.at_bound(self.full(x)))
+        return tuple(name for name in self.names if name in found)
 
 
 def vector_field(program, configuration, values=None):

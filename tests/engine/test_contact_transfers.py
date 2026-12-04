@@ -1,4 +1,5 @@
-"""A located contact closes its exact stock balance through the incoming physical rates."""
+"""A located contact puts its stock on its bound, and each leg keeps the amount of its trajectory
+(docs/design/decisions.md, change 37)."""
 
 from dataclasses import replace
 from fractions import Fraction
@@ -67,47 +68,12 @@ def test_contact_preserves_the_unequal_incoming_shares_and_both_ends(method, dir
     machine = touching(method, direction)
     end = 0.5
     parts = [Fraction(1)] if method is Family else [Fraction(1, 3), Fraction(2, 3)]
-    assert machine.stock_balance('plant.stock', end) == (direction == 'inflow')
+    assert machine.level('plant.stock', end) == (direction == 'inflow')
+    residue = machine.books.residues.get('plant.stock', 0.0)
+    assert abs(residue) <= machine.books.band('plant.stock', float(direction == 'inflow'), 0.0)
     for name, store, amount in zip(('first', 'second'), ('one', 'two'), parts):
         way = machine.ways.instance_of('plant.' + name)
         posted = way.transferred('plant.' + name, end)
-        assert float(posted) == pytest.approx(float(amount), rel=0, abs=5e-16)
-        assert machine.stock_balance('plant.' + store, end) == (
-            posted if direction == 'outflow' else 1 - posted
-        )
-
-
-@pytest.mark.parametrize('method', [Lines, ComponentWay, Sparse, DeclaredWay, MovingDeclared])
-def test_the_entire_contact_residual_follows_the_incoming_rates(method):
-    machine = touching(method, 'outflow', horizon=0.2)
-    state, t = machine.stock_state, machine.now
-    way = machine.ways.instance_of('plant.first')
-    names = ('plant.first', 'plant.second')
-    before = [way.transferred(name, t) for name in names]
-    # Create a known sub-ulp contact residual. Both actual rates at the instant
-    # are positive (1 and 2), so the two physical legs must take exact shares of it.
-    residual = Fraction(1, 10**18)
-    state.replace('plant.stock', float(residual), residual)
-    state.faces({'plant.stock': 0}, t)
-    assert machine.stock_balance('plant.stock', t) == 0
-    for k, (name, store) in enumerate(zip(names, ('plant.one', 'plant.two'))):
-        amount = before[k] + (k + 1) * residual / 3
-        assert way.transferred(name, t) == machine.stock_balance(store, t) == amount
-
-
-@pytest.mark.parametrize('method', [Lines, ComponentWay, Sparse, DeclaredWay, MovingDeclared])
-def test_a_residual_stays_on_its_stock_when_both_approaching_legs_are_idle(method):
-    machine = touching(method, 'outflow')
-    # Both pipes are idle after the empty contact. Model a newly located residual on that
-    # same physical face and compare each end before and after the correction.
-    state = machine.stock_state
-    at = machine.now
-    way = machine.ways.instance_of('plant.first')
-    before = [way.transferred('plant.' + name, at) for name in ('first', 'second')]
-    assert [way.rate_at('plant.' + name + '.actual_rate', at) for name in ('first', 'second')] == [0, 0]
-    small = Fraction(1, 10**18)
-    state.replace('plant.stock', float(small), small)
-    state.faces({'plant.stock': 0}, at)
-    assert machine.stock_balance('plant.stock', at) == small
-    assert machine.stock_balance('plant.one', at) == way.transferred('plant.first', at) == before[0]
-    assert machine.stock_balance('plant.two', at) == way.transferred('plant.second', at) == before[1]
+        assert float(posted) == pytest.approx(float(amount), rel=0, abs=2e-15)
+        level = float(posted) if direction == 'outflow' else 1 - float(posted)
+        assert machine.level('plant.' + store, end) == pytest.approx(level, rel=0, abs=2e-15)

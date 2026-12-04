@@ -152,7 +152,7 @@ def test_a_limit_that_still_does_not_bind_replaces_the_group_immediately():
     assert new is not old and not old.alive and run.ways.instance_of('yard.spare') is spare
     assert (before, new.rate_at('yard.fill.actual_rate', 1)) == pytest.approx((2, 2))
     run.loop()
-    assert float(run.stock_balance('yard.water', 5)) == pytest.approx(15.5)
+    assert run.level('yard.water', 5) == pytest.approx(15.5)
     fires = [e.t for e in run.recorder.trace if e.kind == 'fire' and 'arrived' in e.part]
     assert fires == pytest.approx([3.5])
 
@@ -200,7 +200,7 @@ tank:
     if threshold == 0:
         assert placement == {}
         assert band_reads == regions[0] == {'tank.water'}
-        remainder = float(run.stock_balance('tank.water', moment[0]))
+        remainder = run.level('tank.water', moment[0])
         assert 0 < remainder < 1e-6
         (tie,) = firing.detail('band_entry')
         origin, comparison, difference, band = tie
@@ -239,8 +239,12 @@ tank:
 
 
 @pytest.mark.parametrize('change_level', [False, True], ids=['landed', 'stage-changes-threshold'])
-def test_landed_crossing_with_one_ulp_of_ledger_residue_survives_stage_stop(change_level, monkeypatch):
-    # At hour 41.6 the physical watch lands on its threshold. The exact ledger credits 0.104 L.
+def test_a_crossing_that_lands_on_its_threshold_one_ulp_above_the_exact_amount_survives_a_stage_stop(
+    change_level, monkeypatch
+):
+    # At hour 41.6 the physical watch lands on its threshold. The level of the tank is the float of its
+    # line, 0.0025 L/h * 41.6 h, one unit in the last place above the 0.104 L that the fill carried
+    # (docs/design/decisions.md, change 37): it meets the threshold exactly.
     action = ':\n            this.threshold = 0.1040000005 L' if change_level else ''
     source = f"""scenario "Crossing during a scheduled stage"
     horizon 42 h
@@ -259,11 +263,13 @@ tank:
 tank.clock.start()
 """
     model = compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
+    level = 0.0025 * 41.6
+    assert level == 0.10400000000000001
     fire_at = Triggers.fire
-    ledger = []
+    levels = []
 
     def capture(triggers, *args):
-        ledger.append(triggers.run.value('tank.water'))
+        levels.append(triggers.run.value('tank.water'))
         return fire_at(triggers, *args)
 
     monkeypatch.setattr(Triggers, 'fire', capture)
@@ -276,7 +282,7 @@ tank.clock.start()
         assert fire.t == 41.6
         if change_level:
             (tie,) = fire.detail('band_entry')
-            assert tie in fire.detail('near') and tie[2] == 0.104 - 0.1040000005
+            assert tie in fire.detail('near') and tie[2] == level - 0.1040000005
         else:
             assert fire.detail('band_entry') is None
-    assert ledger == [0.104, 0.104, 0.104]
+    assert levels == [level, level, level]

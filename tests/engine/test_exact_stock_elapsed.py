@@ -1,4 +1,5 @@
-"""Elapsed restarts when a stage changes the exact inventory of a stock."""
+"""Elapsed restarts when a stage changes the level of a stock, by as little as a unit in its last
+place (docs/design/decisions.md, change 37)."""
 
 import pytest
 
@@ -8,7 +9,7 @@ from napkin.program.record import Key
 from tests.reference.from_program import run_of, values_at
 
 
-@pytest.mark.parametrize('posting', ['0.0000000001', '0'], ids=['sub-ulp', 'zero'])
+@pytest.mark.parametrize('posting', ['0.0000000004656612873077392578125', '0'], ids=['one-ulp', 'zero'])
 @pytest.mark.parametrize('moving', [False, True], ids=['held', 'linear'])
 def test_an_exact_stock_posting_sets_the_same_clock_in_the_stage_event_and_record(posting, moving):
     inlet = '    flow fill: SOURCE -> this.stock\n        request = 1 L/h\n' if moving else ''

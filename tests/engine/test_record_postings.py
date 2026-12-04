@@ -42,9 +42,13 @@ yard.debit.start()
 
 @pytest.mark.parametrize('selective', (False, True), ids=['full', 'selective'])
 @pytest.mark.parametrize('posting', ('0.0000000003', '0'), ids=['sub-ulp', 'zero'])
-def test_a_sub_ulp_posting_becomes_visible_on_a_drain_below_a_power_of_two(tmp_path, selective, posting):
-    # At 1 h the posted and unposted stocks round to the same float. Once the stock falls below
-    # 2**22 L the spacing halves, and the same withdrawal changes the reported stock by one ULP.
+def test_a_move_below_half_a_unit_in_the_last_place_of_its_source_leaves_its_level(
+    tmp_path, selective, posting
+):
+    # At 1 h the move takes the float 3e-10 L from the float 4194305 L, which rounds back to it: the
+    # level of the stock does not change (docs/design/decisions.md, change 37). Once the stock falls
+    # below 2**22 L the spacing halves, and the exact amounts of the reference interpreter differ from
+    # the level by one unit in the last place.
     compiled = compile_text(
         f"""scenario "A drain crosses a floating point spacing boundary"
     horizon 4 h
@@ -67,7 +71,7 @@ yard.debit.start()
     oracle, failure = run_of(compiled.program, cfg)
     assert failure is None, failure
     assert tuple(values_at(oracle, compiled.program, [key], times)[key]) == amounts
-    expected = tuple(map(float, amounts))
+    expected = tuple(float(4_194_306 - Fraction(t)) for t in times)
     with store.use(tmp_path / 'store'):
         cold = store.run(compiled.program, cfg)
         cached = store.run(compiled.program, cfg)

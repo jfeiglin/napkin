@@ -121,9 +121,8 @@ The piece budget counts the pieces of each requested history that the record kee
 (`record.stored`): a raw value, a source-to-sink rate, the captured spans of a redefined value,
 and the frozen piece of an occurrence's formula. A value that the reader calculates (a formula, a
 reduction, a keyed read, a dynamic read, the time of a change) has no history in the record, so it
-uses no pieces. A stock can have one extra point at an inclusive cutoff. The engine adds this point
-only to show the stock's exact balance. If the record exceeds its budget, use the latest check time
-whose complete prefix fits. Count only pieces that start before that time. A reader can read values
+uses no pieces. If the record exceeds its budget, use the latest check time whose complete prefix
+fits. Count only pieces that start before that time. A reader can read values
 only before the stop. The manifest keeps the check times so that the same limit gives the same
 prefix on a completed record.
 See [the record and its budget](../engine/README.md#the-record).

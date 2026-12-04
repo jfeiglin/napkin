@@ -617,9 +617,13 @@ def test_a_clock_switch_and_an_independent_bound_both_reach_the_same_stage(cappe
     assert record.failure is None
     grouped = upper - 1 <= work.comparison_band('plant.tank', 1, upper)
     assert grouped == (scale == 10000)
-    expected_level = upper if grouped and not pipe_cap else 1
+    # Grouped, the contact puts the tank on its bound, whatever the cap of its pipe: the half crossing
+    # that the pipe has not delivered is the residue of the contact (docs/design/decisions.md, change 37).
+    expected_level = upper if grouped else 1
     stage_level, stage_rate = read(record, program, ['plant.level', 'plant.again'], [1])
     assert stage_level.values[0] == pytest.approx(expected_level, rel=0, abs=4e-15)
+    residue = dict(record.manifest.residues).get('plant.tank', 0.0)
+    assert residue == pytest.approx(upper - 1 if grouped else 0, rel=0, abs=4e-15)
     assert stage_rate.values[0] == int(not grouped)
     expected = {'plant.fill', 'plant.tank'} if grouped else {'plant.fill'}
     assert {entry.part for entry in record.entries('contact') if entry.t == 1} == expected

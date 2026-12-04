@@ -1,4 +1,6 @@
-"""An atomic move of the stock itself can spend the part lost when its balance was rounded."""
+"""A move of the stock itself spends its whole level, a float (docs/design/decisions.md, change 37):
+what the level lost when it was rounded is lost; a move of an ordinary amount moves the number that
+it evaluates."""
 
 from fractions import Fraction
 
@@ -47,22 +49,22 @@ plant.sweep.start()
 
 
 @pytest.mark.parametrize('name', ['this.batch', 'this.alias', 'this.indirect'])
-def test_direct_and_live_formula_chain_spend_the_full_balance_after_a_stage_write(name):
+def test_direct_and_live_formula_chain_spend_the_full_level_after_a_stage_write(name):
     record, final = specimen(name)
     assert record.failure is None, record.failure
     assert final['plant.batch'] == final['plant.bulk'] == 0
-    assert final['plant.receipt'] == float(Fraction(5, 3))
-    assert final['plant.cash'] == float(Fraction(1, 3))
+    # The batch holds the float 4000000 L + 2/3 L, and the receipt what is left of it.
+    assert final['plant.receipt'] == (4_000_000 + 2 / 3) - 3_999_999
+    assert final['plant.cash'] == 1 - 2 / 3
 
 
 @pytest.mark.parametrize('expression', ['this.batch + 0 L', 'this.captured', 'this.batch - 1 L'])
 def test_an_ordinary_amount_uses_its_evaluated_number(expression):
     record, final = specimen(expression)
     assert record.failure is None, record.failure
-    rounded = Fraction(str(float(4_000_000 + Fraction(2, 3))))
-    requested = rounded - (1 if expression.endswith('- 1 L') else 0)
-    assert final['plant.batch'] == float(4_000_000 + Fraction(2, 3) - requested)
-    assert final['plant.receipt'] == float(requested - 3_999_999)
+    requested = (4_000_000 + 2 / 3) - (1 if expression.endswith('- 1 L') else 0)
+    assert final['plant.batch'] == (4_000_000 + 2 / 3) - requested
+    assert final['plant.receipt'] == requested - 3_999_999
 
 
 @pytest.mark.parametrize('floor, upper', [(1, None), (0, 4000000)])

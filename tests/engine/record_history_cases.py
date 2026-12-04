@@ -10,7 +10,7 @@ from napkin.engine import read, run
 from napkin.engine.report import report
 from napkin.model.compile import compile_text
 from napkin.program.record import Key
-from tests.engine.stock_balance_cases import LOWER, _model, _move
+from tests.engine.stock_balance_cases import LOWER, _model, _move, held, plus
 from tests.reference.from_program import run_of, values_at
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}, 'pL': ({'volume': 1}, Fraction(1, 10**12))}
@@ -29,8 +29,10 @@ def postings(seed, returns):
     rng = Random(seed)
     multiple = 1 if not seed else rng.randrange(1, 300)
     initial = Decimal(4_000_000 * multiple)
-    # Scale the small posting along with the principal to exercise different representable neighbors.
-    step = Decimal('3e-10') * multiple
+    # Scale the small posting along with the principal to exercise different representable neighbors:
+    # whole units in the last place of the principal, which the float of the stock holds
+    # (docs/design/decisions.md, change 37).
+    step = held(Decimal('3e-10') * multiple, initial)
     fields = (
         ('stock', initial, f' in [0 L, {initial} L]'),
         ('supply', 4 * step, LOWER),
@@ -46,7 +48,7 @@ def postings(seed, returns):
         source,
         (0, 1, Fraction(3, 2), 2),
         {
-            'stock': (initial, initial - step, initial - step, initial if returns else initial - step),
+            'stock': (initial, *(plus(initial, -step),) * 2, initial if returns else plus(initial, -step)),
             'receipt': (0, step, step, 0 if returns else step),
             'supply': (4 * step,) * 4,
         },

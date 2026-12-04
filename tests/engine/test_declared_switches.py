@@ -115,11 +115,15 @@ def test_a_moving_solver_drains_at_the_incoming_rate_until_the_tank_reaches_two_
         changed, error = run_of(model, cfg, [('tank.note_rates.step[0]', None, [(keys[2], 3)])])
         assert error is None
         assert [value_at(changed, model, key, stage) for key in keys] == [2, 2, 3]
+        # The reference interpreter keeps the amount that the incoming transfer left. The engine puts
+        # the tank on its threshold: the half nanolitre that the drain did not carry is the residue of
+        # the contact, inside its band (docs/design/decisions.md, change 37).
         gross = paused.ways.instance_of('tank.drain').transferred('tank.drain', stage_time)
-        retained = float(4 - gross)
-        assert stop.state.value('tank.water') == retained
-        assert retained == pytest.approx(expected_stock, abs=4e-15, rel=0)
-        assert 0 < retained - 2 <= paused.comparison_band('tank.water', retained, 2)
+        left = float(4 - gross)
+        assert stop.state.value('tank.water') == 2
+        assert left == pytest.approx(expected_stock, abs=4e-15, rel=0)
+        assert 0 < left - 2 <= paused.comparison_band('tank.water', left, 2)
+        assert paused.books.residues['tank.water'] == pytest.approx(2 - left, abs=4e-15, rel=0)
     edited = paused.edit(Key('tank', ('note',)), 1)
     for record in (straight, paused.resume(), resume(model, loads(dumps(edited)))):
         assert record.failure is None
@@ -134,9 +138,11 @@ def test_a_moving_solver_drains_at_the_incoming_rate_until_the_tank_reaches_two_
             assert len(contacts) == 1 and contacts[0].t == stage_time
             assert contacts[0].detail('located') == pytest.approx(1, abs=2e-12)
         assert before.values[0] == first and afterward.values[0] == second
-        assert water.values == pytest.approx((float(exact), float(final)), abs=1e-14, rel=0)
         if fraction == -0.025:
-            assert water.values[0] == retained
+            assert water.values[0] == 2
+            assert water.values[1] == pytest.approx(stage_time, abs=1e-14, rel=0)
+        else:
+            assert water.values == pytest.approx((float(exact), float(final)), abs=1e-14, rel=0)
 
 
 @pytest.mark.smoke

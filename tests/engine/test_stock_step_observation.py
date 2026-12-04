@@ -100,9 +100,9 @@ def test_projected_first_step_has_its_own_raw_and_assembled_history(model):
     assert raw[0] == 0 and raw[2].length == end
 
 
-def test_exact_opening_survives_a_later_physical_post_before_the_first_projection():
-    from fractions import Fraction
-
+def test_the_opening_level_survives_a_later_step_before_the_first_projection():
+    # The level of a stock is a float (docs/design/decisions.md, change 37): its opening is the float of
+    # its literal, which the record keeps through a projection and the step after it.
     model = on_sparse(SOURCE.replace('water: L = 10 L', 'water: L = 10.000000000000000001 L'))
     run = Run(Plan.of(model.program, model.configuration))
     at_start(run)
@@ -110,11 +110,10 @@ def test_exact_opening_survives_a_later_physical_post_before_the_first_projectio
     way.last_step = 1
     end = way.peek()
     t = end / 4
-    opening = Fraction('10.000000000000000001')
-    assert run.stock_state.balances['tank.water'][0] == opening
+    opening = 10.0
+    assert run.level('tank.water') == opening
     way.commit_through(t)
-    assert run.stock_state.post_stock('tank.water', t)
-    assert run.stock_state.balances['tank.water'][0] != opening
+    assert run.level('tank.water', t) != opening
     view = run.recorder.projection()
     way.record_through(t, view)
     assert view.pieces['tank.water'][0][1] == opening
@@ -130,11 +129,10 @@ def test_disk_checkpoint_exposes_only_the_accepted_stock_prefix(model, tmp_path)
     start, _, curve = raw[-1]
     # The incoming step ended at the moment of the stop (`Sparse.observe`).
     assert start < time <= start + curve.length
+    # The step of the method gives the level at the stop: the record needs no point of its own.
     stock = checkpoint.record.history(WATER)
-    assert stock.pieces[-2].curve == curve
-    assert isinstance(stock.pieces[-1], BalancePoint)
-    assert stock.pieces[-1].t == time
-    assert stock.pieces[-1].value == float(live.stock_balance('tank.water', time))
+    assert stock.pieces[-1].curve == curve
+    assert checkpoint.record.value(WATER, time) == pytest.approx(live.level('tank.water', time), rel=1e-15)
     assert isinstance(checkpoint.record.value(WATER, math.nextafter(time, math.inf)), Unavailable)
 
     path = tmp_path / 'inside-step.napkin'

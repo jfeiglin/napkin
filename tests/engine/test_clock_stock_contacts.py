@@ -57,11 +57,16 @@ yard.clock.start()
     )
     for name, expected in [('tank', 3), ('first', 6), ('second', 6)]:
         assert value_at(oracle, model.program, Key('yard', (name,)), Fraction(time)) == expected
-        assert float(run.stock_balance('yard.' + name, run.now)) == pytest.approx(expected, rel=0, abs=1e-13)
-    assert float(way.transferred('yard.link.forward' if route else 'yard.link', run.now)) == pytest.approx(
-        2, abs=1e-13, rel=0
-    )
-    assert float(way.transferred('yard.steady', run.now)) == pytest.approx(1, rel=0, abs=1e-13)
+    # The reference interpreter places the tank through the incoming rates of its legs. The engine puts
+    # it on its threshold, and each leg keeps the amount of its trajectory to the moment: the difference
+    # is the residue of the contact (docs/design/decisions.md, change 37).
+    link = float(way.transferred('yard.link.forward' if route else 'yard.link', run.now))
+    steady = float(way.transferred('yard.steady', run.now))
+    assert link == pytest.approx(2, abs=1e-9, rel=0) and steady == pytest.approx(1, rel=0, abs=1e-9)
+    assert run.level('yard.tank', run.now) == 3
+    assert run.books.residues['yard.tank'] == pytest.approx(3 - link - steady, rel=0, abs=1e-13)
+    assert run.level('yard.first', run.now) == pytest.approx(8 - link, rel=0, abs=1e-13)
+    assert run.level('yard.second', run.now) == pytest.approx(7 - steady, rel=0, abs=1e-13)
     if route:
         assert way.transferred('yard.link.backward', run.now) == 0
     again = Run.restored(Plan.of(model.program, model.configuration), loads(dumps(checkpoint)))

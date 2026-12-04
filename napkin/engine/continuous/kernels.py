@@ -110,10 +110,17 @@ class MatrixExponential:
         return cls(start, state.copy(), constant.copy(), columns, np.searchsorted(columns, moving), block)
 
     def amounts(self, elapsed, single):
-        """Integrate the certified affine leg rates on the same compartment trajectory."""
+        """Integrate the certified affine leg rates on the same compartment trajectory. The integrals
+        of the velocity v of the start are columns of the exponential of an augmented matrix, linear in
+        v: the matrix holds v divided by its largest size, and the integral is multiplied back by it.
+        So the norm of the matrix is that of the linear part, and the scaling and squaring of `expm`
+        squares no more than the linear part needs (a velocity of 10^12 L/h beside a rate of 2/h
+        otherwise costs it 40 squarings and the integral its accuracy)."""
         columns, block = self.columns, self.block
         linear = block[:-1, :-1]
         velocity = linear @ self.initial[columns] + block[:-1, -1]
+        size = float(np.max(np.abs(velocity))) if len(velocity) else 0.0
+        unit = velocity / size if size else velocity
         if single is not None:
             row, sign = single
             k = np.searchsorted(columns, row)
@@ -125,18 +132,18 @@ class MatrixExponential:
                 return sign * velocity[0] * span
             # Integrating y' = exp(A t) v directly avoids subtracting two large inventories.
             shifted = block.copy()
-            shifted[:-1, -1] = velocity
-            return sign * expm(shifted * elapsed)[k, -1]
+            shifted[:-1, -1] = unit
+            return sign * size * expm(shifted * elapsed)[k, -1]
         amounts = self.initial_rates * elapsed
         if self.leg_terms:
             # Integrate displacement from y(0) for r(t) = r(0) + F (y(t) - y(0)).
             # The final column of this exponential is the double integral of exp(A t) v.
             augmented = np.zeros((len(velocity) + 2, len(velocity) + 2))
             augmented[:-2, :-2] = linear
-            augmented[:-2, -2] = velocity
+            augmented[:-2, -2] = unit
             augmented[-2, -1] = 1
             integrated = self.slope * (elapsed * elapsed / 2)
-            integrated[columns] = expm(augmented * elapsed)[:-2, -1]
+            integrated[columns] = size * expm(augmented * elapsed)[:-2, -1]
             for leg, terms in self.leg_terms:
                 amounts[leg] += sum(rate * integrated[k] for k, rate in terms.items())
         return amounts

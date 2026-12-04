@@ -29,7 +29,7 @@ from typing import NamedTuple
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, paused, read, resume, run, saved
+from napkin.engine.timeline import Plan, Run, paused, read, resume, run
 from napkin.engine.timeline.plan import COMPONENT, DECLARED, FAMILY, LINES, SPARSE
 from napkin.program.artifact import Artifact
 from napkin.program.build import (
@@ -418,7 +418,9 @@ def test_a_component_that_rests_on_its_bound_at_a_stop_is_restored_on_it(tmp_pat
     that it restores, at its first step, so each resumed run gives the record of the straight run. Both
     stages see a zero drain. At either tolerance the solver's step ends where the tank reaches its bound, and the trigger fires
     there, at that contact: the tank's difference from zero at the end of the step is a roundoff,
-    whose sign the platform decides, so it is no approach that ends inside the band."""
+    whose sign the platform decides, so it is no approach that ends inside the band. The contact puts
+    the tank on zero, and the roundoff is the residue of the contact (docs/design/decisions.md,
+    change 37)."""
     case = emptying()
     configuration = replace(case.configuration, numerics=numerics)
     made = Run(Plan.of(case.program, configuration), case.breakpoints)
@@ -432,8 +434,9 @@ def test_a_component_that_rests_on_its_bound_at_a_stop_is_restored_on_it(tmp_pat
     time_limit = (level_band + level_atol) / min_drain_rate + numerics.crossing
     emptying_time = pytest.approx(math.log(2), abs=time_limit, rel=0)
     assert stop.stop.t == emptying_time
-    remaining = made.stock_balance('tank.water', stop.stop.t)
-    assert 0 <= remaining <= made.comparison_band('tank.water', float(remaining), 0)
+    remaining = made.level('tank.water', stop.stop.t)
+    assert remaining == 0
+    assert abs(made.books.residues.get('tank.water', 0)) <= level_band
     held = bounds_of(made)
     assert held == [frozenset({(0, 'min')})], held
     again = Run.restored(Plan.of(case.program, configuration), loads(dumps(stop)))
@@ -446,25 +449,22 @@ def test_a_component_that_rests_on_its_bound_at_a_stop_is_restored_on_it(tmp_pat
         0,
         0,
         emptying_time,
-        float(remaining),
+        remaining,
     ]
-    assert made.stock_balance('tank.water', 2) == again.stock_balance('tank.water', 2) == remaining
+    assert made.level('tank.water', 2) == again.level('tank.water', 2) == remaining
     (firing,) = straight.entries('fire', 'tank.check.when[0]')
     contacts = straight.entries('contact', 'tank.water')
-    placements = [entry for entry in straight.entries('settle') if entry.detail('placements')]
     (contact,) = contacts
     assert contact.t == firing.t
     assert not firing.detail('band_entry')
-    if remaining:
-        (decision,) = placements
-        assert decision.detail('placements') == (('tank.water', float(remaining), 0.0),)
-        assert 'tank.drain.capacity' in decision.detail('reason')
+    assert not [entry for entry in straight.entries('settle') if entry.detail('placements')]
 
 
-def test_a_stop_after_its_moment_booked_a_resting_component_keeps_its_incoming_rates():
+def test_a_stop_after_its_moment_booked_a_resting_component_reads_its_bound():
     """The tank empties near 0.7 h and then rests on its bound. The stop at 1.5 h comes after the moment
-    booked the component's segment, which still holds there: the checkpoint keeps the rates that come
-    into the moment, which a restored resting store reads."""
+    booked the component's segment, which still holds there: the tank reads its bound, as its rate is
+    zero there (docs/design/decisions.md, change 37), and the run that resumes there gives the record of
+    the run with no stop."""
     b = Builder(UNITS)
     drain = formula(q(2, 'L/h') + this.water / q(1, 'h'))
     b.entity(
@@ -475,11 +475,15 @@ def test_a_stop_after_its_moment_booked_a_resting_component_keeps_its_incoming_r
         event('look', after(q(1.5, 'h'))),
     )
     b.setup(start(named('tank').look))
-    live = Run(Plan.of(b.finish(), Configuration(Request(2))), (Breakpoint('tank.look.step[0]'),))
+    program, configuration = b.finish(), Configuration(Request(2))
+    live = Run(Plan.of(program, configuration), (Breakpoint('tank.look.step[0]'),))
     stop = live.run()
     (way,) = live.ways.instances
-    assert stop.stop.t == way.amounts.through == 1.5 and way.resting is not None
-    assert saved._state_value(dict(saved._instance(way)[2])['arrival'])[0] == 1.5
+    assert stop.stop.t == way.amounts.through == 1.5
+    assert live.level('tank.water') == 0
+    assert_resume_parity(
+        program, configuration, run(program, configuration), resume(program, loads(dumps(stop)))
+    )
 
 
 def test_a_restored_group_starts_its_solver_again_with_the_size_of_its_last_step():
@@ -505,7 +509,7 @@ def test_a_restored_group_starts_its_solver_again_with_the_size_of_its_last_step
     (restored,) = again.ways.instances
     assert restored.last_step == way.last_step > 1
     (water,) = [history for history in again.resume().histories if str(history.key) == 'tank.water']
-    assert [float(piece.t) for piece in water.pieces if piece.t >= 0.75] == pytest.approx([0.75, 1, 2])
+    assert [float(piece.t) for piece in water.pieces if piece.t >= 0.75] == pytest.approx([0.75, 1])
 
 
 def starts(record, part):

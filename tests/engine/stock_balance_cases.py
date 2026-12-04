@@ -1,7 +1,13 @@
-"""Exact balances and atomic boundary decisions for stocks with and without an idle pipe."""
+"""Exact balances and atomic boundary decisions for stocks with and without an idle pipe.
 
+A stock holds the float of its level (docs/design/decisions.md, change 37). Each small amount of a case
+is a whole number of units in the last place of the large stock that it reaches (`held`): the floats
+hold each balance of the case exactly, as the exact interpreter does.
+"""
+
+import math
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from fractions import Fraction
 from hashlib import sha256
 from random import Random
@@ -41,14 +47,29 @@ def _move(amount, source, destination):
 LOWER = ' in [0 L,]'
 
 
+def held(amount, magnitude):
+    """The whole number of units in the last place of twice `magnitude` nearest `amount`, at least one:
+    an amount that the float of a stock up to twice `magnitude` holds exactly."""
+    unit = Decimal(math.ulp(float(2 * magnitude)))
+    return max(1, round(amount / unit)) * unit
+
+
+def plus(*terms):
+    """The exact sum of Decimals. A large stock and a unit in its last place need more digits than the 28
+    of the default context."""
+    with localcontext() as context:
+        context.prec = 80
+        return sum(terms, Decimal(0))
+
+
 def _inventory(seed):
     rng = Random(seed)
     multiplier = 1 if not seed else rng.randint(1, 250)
     small = Decimal('5e-9') if not seed else Decimal(rng.randint(1, 6)).scaleb(-9)
     for op in ('+=', '=', '-='):
         stock = Decimal(10**16 if op == '=' else 10**8) * multiplier
-        amount = Decimal(1) if op == '=' else small
-        bulk = stock - 2 * amount if op == '-=' else stock
+        amount = held(Decimal(1) if op == '=' else small, stock)
+        bulk = plus(stock, -2 * amount) if op == '-=' else stock
         write = f'this.stock {op} {amount} L' if op != '=' else f'this.stock = this.stock + {amount} L'
         fields = (('stock', stock, LOWER), ('bulk', 0, LOWER), ('receipt', 0, LOWER))
         stages = ((write, _move(bulk, 'stock', 'bulk')), (_move(amount, 'stock', 'receipt'),))
@@ -60,9 +81,9 @@ def _inventory(seed):
                 ((1, 'stock', 'bulk', bulk), (2, 'stock', 'receipt', amount)),
             )
     principal = Decimal(4 * 10**6) * multiplier
-    extra = Decimal('1e-10') if not seed else Decimal(rng.randint(1, 9)).scaleb(-11)
+    extra = held(Decimal('1e-10') if not seed else Decimal(rng.randint(1, 9)).scaleb(-11), principal)
     fields = (
-        ('anchor', principal + extra, LOWER),
+        ('anchor', plus(principal, extra), LOWER),
         ('stock', f'this.anchor + {extra}', LOWER),
         ('bulk', 0, LOWER),
         ('receipt', 0, LOWER),
@@ -82,7 +103,7 @@ def _inventory(seed):
             (2, 'anchor', 'receipt', extra),
         ),
     )
-    upper = principal + extra
+    upper = plus(principal, extra)
     bounded = (('stock', 0, f' in [0 L, {upper} L]'), ('bulk', 0, LOWER), ('receipt', 0, LOWER))
     stages = (
         (f'this.stock = {upper} L', _move(principal, 'stock', 'bulk')),
@@ -99,8 +120,9 @@ def _inventory(seed):
 def _capacity(seed):
     rng = Random(seed)
     replicas = 1 if not seed else rng.randint(1, 250)
-    for magnitude, step in ((10**16, Decimal(1)), (4 * 10**6, Decimal('3e-10'))):
+    for magnitude, small in ((10**16, Decimal(1)), (4 * 10**6, Decimal('3e-10'))):
         base = Decimal(magnitude) * replicas
+        step = held(small, base)
         for shortage in ('destination', 'source'):
             destination_full = shortage == 'destination'
             bounds = f' in [0 L, {base} L]' if destination_full else f' in [{base} L,]'
@@ -117,7 +139,7 @@ def _capacity(seed):
                 f'{shortage}.{magnitude}',
                 _model(fields, stages),
                 (
-                    ('stock', base - step if destination_full else base + step),
+                    ('stock', plus(base, -step) if destination_full else plus(base, step)),
                     ('supply', 4 * step if destination_full else 3 * step),
                     ('receipt', step if destination_full else 0),
                 ),
@@ -125,9 +147,9 @@ def _capacity(seed):
                 refused=True,
             )
     principal = Decimal(4 * 10**6) * replicas
-    leftover = Decimal('1e-10') if not seed else Decimal(rng.randint(1, 9)).scaleb(-11)
+    leftover = held(Decimal('1e-10') if not seed else Decimal(rng.randint(1, 9)).scaleb(-11), principal)
     fields = (
-        ('stock', principal, f' in [0 L, {principal + leftover} L]'),
+        ('stock', principal, f' in [0 L, {plus(principal, leftover)} L]'),
         ('small', leftover, LOWER),
         ('bulk', 0, LOWER),
     )
@@ -139,7 +161,7 @@ def _capacity(seed):
         ((1, 'small', 'stock', leftover), (2, 'stock', 'bulk', principal)),
     )
     for funded in ('opening', 'transfer'):
-        opening = principal + leftover if funded == 'opening' else principal
+        opening = plus(principal, leftover) if funded == 'opening' else principal
         fields = (
             ('stock', opening, LOWER),
             ('bulk', 0, LOWER),

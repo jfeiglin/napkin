@@ -7,6 +7,7 @@ engine must give each answer. Cases with a firing pass the rate as an argument a
 """
 
 import random
+from decimal import Decimal
 from fractions import Fraction as F
 
 import pytest
@@ -44,6 +45,7 @@ from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
 from tests.comparison_bands import band_samples
+from tests.engine.stock_balance_cases import held
 from tests.engine.test_solvers import UNITS, staffing
 from tests.reference.from_program import run_of, value_at
 
@@ -128,15 +130,16 @@ def model(kind, seed, *, mixed_amounts=False):
         builder.entity('stock', value('level', 'L', a, lower=0), value('bucket', 'L', 0, lower=0))
         stock = named('stock')
         if mixed_amounts:
-            # Deposit in a large inventory, remove the principal, then pay back the deposits.
+            # Deposit in a large inventory, remove the principal, then pay back the deposits. A deposit is
+            # an amount that the float of the inventory holds (`held`; docs/design/decisions.md, change 37).
             rng = random.Random(seed + 0x8E422DA)
             bulk = 10 ** rng.randint(3, 7)
-            deposit = F(rng.choice((1, 3, 7, 50)), 1000)
+            deposit = F(held(Decimal(rng.choice((1, 3, 7, 50))) / 1000, bulk))
             count = rng.randint(2, 12)
             bank = builder.entity(
                 'bank',
                 value('principal', 'L', bulk, lower=0),
-                value('deposits', 'L', float(count * deposit), lower=0),
+                value('deposits', 'L', q(count * deposit, 'L'), lower=0),
             )
             changes.extend(
                 [

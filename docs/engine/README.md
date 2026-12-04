@@ -7,7 +7,7 @@ moment, stage, record and the others) have the meanings in
 
 | Page | What it tells |
 | --- | --- |
-| [methods.md](methods.md) | The six methods that calculate the stocks between moments, the bounds, the contacts and the stock ledger. |
+| [methods.md](methods.md) | The six methods that calculate the stocks between moments, the bounds, the contacts and the level of a stock. |
 | [solver.md](solver.md) | How a declared solver selects its answer: its ranks, tolerances, scales, budgets and failures. |
 | [verification.md](verification.md) | The reference interpreter, the generated corpus, the test tiers and the speed benchmarks. |
 | [owners.md](owners.md) | The one owner (file and function) of each decision of the engine, its readers and its tests. |
@@ -29,7 +29,7 @@ contact, near-tie, endpoint, leg and member ([terms](../language/README.md#terms
 | re-share | The step of a round that calculates the rates and the solver results again, after the stages commit. |
 | segment | The calculation of one connected set from one event of its method to the next. |
 | switch | A time at which a rate or a formula changes its branch, because two of its operands change their order. |
-| ledger | The exact balance of a stock, in rational numbers, which only posted transfers change. |
+| residue | What the level of a stock misses: at a contact, its target less the level of its method; over a step, the change of its level less the amounts of its legs (`napkin/engine/timeline/books.py`). |
 | piece | One part of the history of a value in the record. |
 | trace | The list of entries in a record: starts, finishes, commits, firings, draws, moves, solves, edits, pauses and the failure. |
 | crossing tolerance | `Numerics.crossing`, 1e-8 h by default: the shortest time between two moments that the engine tells apart. |
@@ -240,22 +240,27 @@ A contact joins a nearby moment only when its time and its stock both qualify (a
 [change 27](../design/decisions.md#change-27)). [methods.md](methods.md#contacts-and-moments) tells
 the rule.
 
-## The stock ledger
+## The level of a stock
 
-The engine keeps an exact balance for each stock (`napkin/engine/timeline/stocks.py`):
+A stock has one level, the float of its method ([change 37](../design/decisions.md#change-37);
+`napkin/engine/timeline/books.py`):
 
-- The ledger opens when the stock comes into existence. The engine evaluates the opening value in
-  exact arithmetic when its initializer has no draw.
-- Each accepted transfer is posted at both ends of its leg. A stage's `move` debits and credits two
-  stocks together, or fails whole.
-- The method of a connected set gives the amount that each leg carried through an accepted time. The
-  ledger posts the difference from its last post.
-- A read of a balance does not post. Grouping of contacts and the search for a crossing do not move
+- The stock opens when it comes into existence. The engine evaluates the opening value in exact
+  arithmetic when its initializer has no draw, and rounds it once (`Stocks.open`).
+- A stage's `move` subtracts one float from its source and adds the same float to its destination,
+  or fails whole.
+- At a contact, the engine puts the stock exactly on its bound or threshold. The difference from its
+  method's level is the residue of the contact. A residue outside the band of the stock there stops
+  the run (`contact_residue`).
+- At each moment, the change of each level against the amounts of its legs is the residue of the
+  step, which the engine checks. The record holds the total residue of each stock
+  (`Manifest.residues`).
+- A read of a level changes nothing. Grouping of contacts and the search for a crossing do not move
   material.
 - An edit of a stock at a stop is a transfer from or to outside. The record gives it as the
   history `external` of the stock, such as `tank.water.external`.
 
-[methods.md](methods.md#the-exact-stock-ledger) tells how the methods supply the amounts.
+[methods.md](methods.md#the-level-of-a-stock) tells how the methods give the levels and the amounts.
 
 ## The record
 
@@ -287,19 +292,14 @@ A run gives one record (`napkin/program/record.py`). It holds:
   band: the origin, the comparison, the difference and the tolerance. A `contact` entry gives a switch
   or a bound that joined a scheduled moment, with its located time and its signed difference in hours.
 - **The manifest.** The horizon, the values that the record holds, the numerical settings of the run
-  (`numerics`), the comparison settings and the times when the engine checked the piece budget.
+  (`numerics`), the comparison settings, the times when the engine checked the piece budget, and the
+  residue of each stock that has one (`residues`).
 - **The failure,** when the run stopped. A value after the stop is `Unavailable`, with the reason.
 
 **The budget of pieces.** `request.pieces` sets the limit for the requested histories that the
 record keeps. The engine counts committed trajectory pieces and actual stock postings. At an
 inclusive cutoff, a posting at that time also counts. A value that the reader calculates uses no
 pieces. So a request of only such values never stops at its budget.
-
-At an inclusive cutoff, the engine can add a held point to show the exact balance of a stock.
-This applies at the horizon, at a checkpoint, and at a failure that includes the cutoff.
-If a trial step fails, the point shows the last accepted balance. The budget permits this one
-extra point for each stock. This exemption applies only to a point that the engine adds to show the
-balance at the cutoff. If the last piece is a held piece with that balance, the engine keeps it.
 
 If the record exceeds the budget, the engine selects the latest check time whose complete
 history before that time fits the limit. It counts all charged pieces that start strictly
@@ -314,7 +314,7 @@ run checks at 0, 1 and 2 h. If a curve fit uses the first piece over budget at 1
 budget stop is at 1 h.
 
 The failure entry has round zero and gives the cutoff and the budget. The record excludes all
-rounds and pieces at the cutoff. It has no exact-balance point there. You can read values only
+rounds and pieces at the cutoff. You can read values only
 before the cutoff. If the full record fits the limit, it keeps its original end and all its
 readings.
 
@@ -592,6 +592,7 @@ The kinds (`failures.KINDS`):
 | `contact_uncertified` | The engine cannot certify the first instant at which a comparison holds. |
 | `strict_threshold` | A strict threshold on a value that changes continuously has no first instant. |
 | `placement_refused` | The engine cannot put a store on the level that it reaches within the capacities, the fractions and the ranges of its flows. |
+| `contact_residue` | A contact puts a store on its bound or on a threshold, and the level of its method misses that level by more than the comparison band of the store. |
 | `sharing_failed` | Local sharing finds no rates: its rows have no answer, or its calculation does not settle. |
 | `sharing_scale` | A program of local sharing has a term that HiGHS drops. |
 | `sharing_undefined` | Local sharing has no answer that the spec defines: a ring of stores at a bound, or a request at an endpoint that a route meets. |

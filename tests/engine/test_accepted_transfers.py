@@ -168,7 +168,7 @@ def test_a_leg_is_allowed_the_smaller_allowance_of_the_stores_at_its_ends():
     assert allowed.tolist() == pytest.approx([1.1e-8, 1.1e-8, 1.001e-7, 0.0], rel=1e-12)
 
 
-def test_a_signed_route_posts_both_physical_legs_when_it_reverses():
+def test_a_signed_route_carries_both_physical_legs_when_it_reverses():
     from napkin.program.build import Builder, formula, q, route, t, value
 
     builder = Builder(UNITS)
@@ -180,9 +180,12 @@ def test_a_signed_route_posts_both_physical_legs_when_it_reverses():
     assert run.run().failure is None
     way = run.ways.instance_of('ferry.link')
     assert isinstance(way, Sparse)
-    assert [
-        float(way.transferred(f'ferry.link.{side}', 6)) for side in ('forward', 'backward')
-    ] == pytest.approx([4.5, 4.5], abs=1e-9)
+    # The amount of a leg is the collocation of its rates over each step of the method, for the record
+    # (docs/design/decisions.md, change 37). The route turns inside a step, where each leg has a kink:
+    # each leg is near its 4.5 L, and their difference is the change of b, to roundoff.
+    forward, backward = (float(way.transferred(f'ferry.link.{side}', 6)) for side in ('forward', 'backward'))
+    assert (forward, backward) == pytest.approx((4.5, 4.5), rel=0.02)
+    assert forward - backward == pytest.approx(run.level('b.water', 6) - 10, rel=0, abs=1e-12)
 
 
 @pytest.mark.parametrize('family', [True, False], ids=['family', 'lines'])
@@ -239,25 +242,6 @@ def test_held_amounts_follow_rate_changes_through_a_checkpoint(family):
         assert run.ways.instance_of(name).transferred(name, 1) == at_end
 
 
-def test_held_rectangles_keep_finite_decimal_extremes_in_a_bounded_row():
-    from napkin.core.units import rational
-    from napkin.engine.continuous.transfers import HeldAmounts
-
-    amounts = HeldAmounts(0, 3)
-    spans = [(5e-324, 5e-324), (0.05, 0.07), (1e150, 1e175), (2e150, 1e-300)]
-    start = expected = Fraction(0)
-    for t, rate in spans:
-        expected += (rational(t) - start) * rational(rate)
-        start = rational(t)
-        amounts.change(1, t, rate)
-        assert amounts.amount(1, t, 0) == expected
-        assert amounts.rows[0] is amounts.rows[2] is None
-    restored = HeldAmounts(0, 3)
-    for row, through, value in amounts.closed():
-        restored.restore(row, through, value)
-    assert restored.amount(1, spans[-1][0], 0) == expected
-
-
 @pytest.mark.parametrize('family', [True, False], ids=['family', 'lines'])
 def test_departed_held_connection_keeps_its_terminal_amount(family, monkeypatch):
     from napkin.engine.timeline.family import Family
@@ -286,7 +270,7 @@ def test_departed_held_connection_keeps_its_terminal_amount(family, monkeypatch)
     assert run.run().failure is None
     name = 'tank.open#0.tap'
     old = next(way for way in retired if name in way.flows)
-    assert old.transferred(name, 0.25) == old.transferred(name, 1) == Fraction(1, 80)
+    assert old.transferred(name, 0.25) == old.transferred(name, 1) == 0.05 * 0.25
 
 
 @pytest.mark.parametrize('method', [ComponentWay, Sparse])

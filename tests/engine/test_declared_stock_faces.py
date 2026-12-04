@@ -38,26 +38,15 @@ def test_a_declared_face_with_balanced_through_flow_keeps_its_stock(moving):
         record = run.resume()
         assert record.failure is None
         assert isinstance(run.ways.instance_of('t1.water'), MovingDeclared) == moving
-        # t0 rests on its empty face. Its books can keep a crumb of a few last places when the
-        # integrated leg amounts round differently (another platform, or `stocks.LEDGER_PROBE`);
-        # inside its band it is on its face all the same (the owner's ruling on balances, rule 3).
-        held = float(run.stock_balance('t0.water', 6))
-        assert abs(held) <= run.comparison_band('t0.water', held, 0)
-        residue = run.stock_balance('t1.water', 6)
-        # At the located contact, emptying a small positive residue would exceed the
-        # outlet's capacity. Both methods must record that refusal and retain its balance.
-        skipped = [entry for entry in record.entries('settle') if entry.detail('placements')]
-        for entry in skipped:
-            assert 'capacity' in entry.detail('reason')
-            for name, observed, target in entry.detail('placements'):
-                assert abs(observed - target) <= run.comparison_band(name, observed, target)
-        on_t1 = [(entry, p) for entry in skipped for p in entry.detail('placements') if p[0] == 't1.water']
-        if residue == 0:
-            assert not on_t1
-        else:
-            ((placement, (_, observed, target)),) = on_t1
-            assert 't1.f0.capacity' in placement.detail('reason')
-            assert target == 0 and 0 < float(residue) == observed
+        # t0 rests on its empty face, and the contact of t1 puts it on its own, whatever the capacity
+        # of its outlet: each keeps its level there. What its legs move apart from that level, a few last
+        # places when the integrated amounts round differently (another platform, or
+        # `stocks.LEDGER_PROBE`), is its residue, inside its band (docs/design/decisions.md, change 37).
+        for name in ('t0.water', 't1.water'):
+            assert run.level(name, 6) == 0
+            residue = run.books.residues.get(name, 0.0)
+            assert abs(residue) <= run.comparison_band(name, residue, 0)
+        assert not [entry for entry in record.entries('settle') if entry.detail('placements')]
         for key, row in zip(keys, read(record, model, keys, list(map(float, times))), strict=True):
             # A located rate can change on either side of its rounded crossing clock.
             for i in (0, 2) if 'actual_rate' in key.steps else range(3):
@@ -136,10 +125,11 @@ yard:
     record = machine.run()
     assert record.failure is None, record.failure
     way = machine.ways.instance_of('yard.a')
-    assert way.resting_value('yard.a', 1) is not None
-    assert machine.stock_balance('yard.a', 1) == (
-        way.transferred('yard.fill', 1) - way.transferred('yard.drain', 1)
-    )
+    # The stock stays on its face: the net of its legs is the residue of its steps
+    # (docs/design/decisions.md, change 37).
+    assert machine.level('yard.a', 1) == 0
+    net = float(way.transferred('yard.fill', 1)) - float(way.transferred('yard.drain', 1))
+    assert machine.books.residues.get('yard.a', 0.0) == pytest.approx(-net, rel=0, abs=1e-15)
     ((entry, detail),) = record.near_ties()
     assert (entry.t, entry.kind, entry.part) == (0, 'settle', 'yard.a')
     assert detail[:2] == ('yard.a', 'stock departure')

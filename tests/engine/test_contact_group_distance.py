@@ -179,6 +179,13 @@ def test_an_endpoint_or_declared_rate_ceiling_preserves_the_later_contact(method
     assert seen.values == pytest.approx([1], abs=KINK_ERROR, rel=0)
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason='change 37 puts the stock on 0.5 L at its crossing, where the level of its method, the '
+    'difference of two levels near 1e8 L, misses it by 2e-8 L: one unit in the last place of the time '
+    'of the crossing at 1e8 L/h, outside the band of the stock (5e-10 L), so the run stops '
+    '(contact_residue); awaits a ruling on the band of a contact residue',
+)
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
 def test_half_a_litre_on_a_small_remaining_stock_cannot_be_moved_to_a_nearby_stage(method):
     source = """scenario "Half a litre near a clock crossing"

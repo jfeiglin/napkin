@@ -229,7 +229,6 @@ class Tx:
         self.origin = ''
         self.writes = {}
         self.moves = []  # (source, destination, amount, origin)
-        self.balances = {}  # exact physical balances written by this stage
         self.starts = []  # (member, event, arguments, argument evidence)
         self.captures = {}  # actual reads of earlier captures of this firing
         self.argument_writes = {}  # parameters assigned by this stage, including equal-value writes
@@ -275,7 +274,7 @@ class _Savepoint:
             names.update(plan.described_of.get(name, ()))
         self.stock_edits = [
             (mapping, {name: mapping[name] for name in tx.writes if name in mapping})
-            for mapping in (run.stock_state.balances, run.env, run.written)
+            for mapping in (run.env, run.written)
         ]
         self.names = tuple(tx.writes)
         self.log = len(plan.log)
@@ -680,26 +679,19 @@ class Moment:
             tx.writes[name] = Defined(node)
             tx.define(name, statement.origin)
             return
+        value = self.truth(statement.value, scope, statement.origin, tx)
         if name in self.plan.stocks:
-            node = run.occurrences.node(statement.value, scope, statement.origin)
-            amount = self.amount(node, tx, exact_stocks=True)
-            if not finite_number(amount):
+            # A stock has one level, a float (docs/design/decisions.md, change 37): `=`, `+=` and `-=`
+            # calculate on it.
+            if not finite_number(value):
                 raise SimulationError(
-                    f'{statement.origin}: {name} would take the value {amount!r}', kind='not_finite'
+                    f'{statement.origin}: {name} would take the value {value!r}', kind='not_finite'
                 )
-            value = rational(amount)
-            if statement.op != '=':
-                current = self.stage_balance(name, tx)
-                value = current + value if statement.op == '+=' else current - value
-            balance = self.checked(name, value, statement.origin)
-            tx.balances[name] = balance
-            tx.writes[name] = float(balance)
-        else:
-            value = self.truth(statement.value, scope, statement.origin, tx)
-            if statement.op != '=':
-                current = run.value(name, tx=tx)
-                value = current + value if statement.op == '+=' else current - value
-            tx.writes[name] = self.checked(name, value, statement.origin)
+            value = float(value)
+        if statement.op != '=':
+            current = run.value(name, tx=tx)
+            value = current + value if statement.op == '+=' else current - value
+        tx.writes[name] = self.checked(name, value, statement.origin)
         found = self.plan.values.get(name)  # none for a distribution-valued value
         if name in tx.defined or (found is not None and found.kind == FORMULA):
             # A request or a capacity that was a formula now holds the number (spec: "A scalar
@@ -708,7 +700,7 @@ class Moment:
 
     def move(self, statement, tx, scope):
         """`move amount from source to destination`: both inventories are checked before anything
-        changes, and the exact requested amount is debited and credited together. Two ends
+        changes, and the requested amount, a float, is debited and credited together. Two ends
         that name one store (two arguments of an event that name one member) give and take the same
         amount together: the debit and the credit cancel, and its inventory stays as it is. A move of
         an amount at a store of a finished occurrence writes it, and fails; a move of nothing goes on
@@ -717,45 +709,40 @@ class Moment:
         node = run.occurrences.node(statement.amount, scope, origin)
         source = self.target(statement.source, scope, origin, tx)
         destination = self.target(statement.destination, scope, origin, tx)
-        amount = (
-            self.stage_balance(source, tx)
-            if self.stock_read(node, tx) == source
-            else self.amount(node, tx, exact_stocks=False)
-        )
+        amount = self.stage_level(source, tx) if self.stock_read(node, tx) == source else run.truth(node, tx)
         if not finite_number(amount) or amount < 0:
             raise SimulationError(
                 f'{origin}: a move takes a finite amount from 0, not {quantity(plan, source, amount)}',
                 kind='bad_amount',
             )
-        requested = rational(amount)
         amount = float(amount)
         for end in (source, destination):
-            run.occurrences.writable(end, origin, requested)
-        if source == destination or requested == 0:
+            run.occurrences.writable(end, origin, amount)
+        if source == destination or amount == 0:
             tx.moves.append((source, destination, amount, origin))
             return
         endpoints = (
-            (source, self.stage_balance(source, tx) - requested),
-            (destination, self.stage_balance(destination, tx) + requested),
+            (source, self.stage_level(source, tx) - amount),
+            (destination, self.stage_level(destination, tx) + amount),
         )
         for name, after in endpoints:
-            low, high = run.stock_state.bounds(name)
+            low, high = run.bounds.get(name, (-math.inf, math.inf))
             if not low <= after <= high or not finite_number(after):
                 raise SimulationError(
-                    f'{origin}: the move of {quantity(plan, source, requested)} from {source} to {destination} '
+                    f'{origin}: the move of {quantity(plan, source, amount)} from {source} to {destination} '
                     f'fails: {name} would hold {quantity(plan, name, after)}, outside its range '
                     f'{span(plan, name, low, high)}; nothing is moved',
                     kind='outside_range',
                 )
         for name, after in endpoints:
-            tx.balances[name] = after
-            tx.writes[name] = float(after)
+            tx.writes[name] = after
         tx.moves.append((source, destination, amount, origin))
 
-    def stage_balance(self, store, tx):
+    def stage_level(self, store, tx):
+        """The level of a stock in the stage `tx`: what the stage wrote, else its level now."""
         if store in tx.writes:
-            return tx.balances[store] if store in tx.balances else rational(tx.writes[store])
-        return self.run.stock_balance(store, self.run.now)
+            return tx.writes[store]
+        return self.run.level(store)
 
     def stock_read(self, node, tx):
         """Follow only identity reads, using definitions as they stand at this statement."""
@@ -785,22 +772,6 @@ class Moment:
             )
             return nodes.ref(self.plan.project(point, dynamic.steps))
         return None
-
-    def amount(self, node, tx, *, exact_stocks):
-        """Stock assignments use physical balances throughout their arithmetic. An ordinary
-        move expression uses the evaluated stock reading; an identity move spends the balance."""
-        run = self.run
-
-        def balance_of(name):
-            if exact_stocks:
-                if name in self.plan.stocks:
-                    return self.stage_balance(name, tx)
-                return self.stock_definition(name, tx)
-            return None
-
-        return run.stock_state.amount(
-            node, run.units_for(tx), lambda name: run.value(name, tx=tx), balance_of
-        )
 
     def argument(self, node, tx):
         """Read an argument or a trigger capture once, keeping its actual branches and caller."""
@@ -910,7 +881,7 @@ class Moment:
             self.plan.log.append(('allocate', store, side, ranking))
             run.changed.add(store)
         for name, value in tx.writes.items():
-            run.write(name, value, tx.balances.get(name))
+            run.write(name, value)
         for member, event, args, evidence in tx.starts:
             run.occurrences.register(member, event, args, evidence)
         if tx.starts:

@@ -216,12 +216,14 @@ def _rectangle(start, end, rate, previous):
 
 
 class HeldAmounts:
-    """One pending rate rectangle per changed row; untouched rows remain empty.
+    """The amount of each leg of a way whose rates hold between moments, in floats: the rate of each
+    interval times its length, summed. The amounts are for the record and the residues of the books
+    (`timeline/books.py`): they never make a level.
 
-    Closing a row for the first time only retains the rectangle. A later change
-    folds its predecessor into that row's subtotal. A read or checkpoint also
-    evaluates the pending rectangle, without changing it. Work and storage per
-    row remain bounded over arbitrarily many changes.
+    One pending rate rectangle per changed row; untouched rows remain empty. Closing a row for the
+    first time only retains the rectangle. A later change folds its predecessor into that row's
+    subtotal. A read or checkpoint also evaluates the pending rectangle, without changing it. Work and
+    storage per row remain bounded over arbitrarily many changes.
     """
 
     def __init__(self, start, size):
@@ -230,35 +232,32 @@ class HeldAmounts:
 
     def amount(self, row, t, rate):
         held = self.rows[row]
-        start, subtotal = self.start, _ZERO
+        start, subtotal = self.start, 0.0
         if held is not None:
             left, start, old_rate, subtotal = held
-            subtotal = _rectangle(left, start, old_rate, subtotal)
+            subtotal += old_rate * (start - left)
         if t < start:
             raise ValueError('transfer requested before its current held interval')
-        amount = _rectangle(start, t, rate, subtotal)
-        return Fraction(amount) if amount else ZERO_AMOUNT
+        return subtotal + rate * (t - start)
 
     def change(self, row, t, previous_rate):
         held = self.rows[row]
         if held is None:
             if t != self.start:
-                self.rows[row] = self.start, t, previous_rate, _ZERO
+                self.rows[row] = self.start, t, float(previous_rate), 0.0
             return
         left, start, old_rate, subtotal = held
         if t != start:
-            subtotal = _rectangle(left, start, old_rate, subtotal)
-            self.rows[row] = start, t, previous_rate, subtotal
+            self.rows[row] = start, t, float(previous_rate), subtotal + old_rate * (start - left)
 
     def closed(self):
         for row, held in enumerate(self.rows):
             if held is not None:
                 left, right, rate, subtotal = held
-                yield row, right, Fraction(_rectangle(left, right, rate, subtotal))
+                yield row, right, subtotal + rate * (right - left)
 
     def restore(self, row, t, amount):
-        subtotal = _HELD_CONTEXT.divide(Decimal(amount.numerator), Decimal(amount.denominator))
-        self.rows[row] = t, t, 0, subtotal
+        self.rows[row] = t, t, 0.0, float(amount)
 
 
 class CollocationRates:

@@ -93,10 +93,13 @@ def test_a_moving_member_key_selects_its_outgoing_row_at_the_grouped_stage(filte
     )
     assert (before.values[1], afterward.values[1], again.values[1]) == (1, 2, 2)
     assert water.values == pytest.approx([at, at + 2 * (2 - at)], abs=1e-13, rel=0)
-    assert level.values[0] == pytest.approx(3 - at, abs=2e-14, rel=0)
-    ties = [e for e in record.entries('settle') if e.part == 'stock placement']
-    assert len(ties) == 1 and ties[0].t == at
-    assert ties[0].detail('placements') == (('high.level', level.values[0], 2.0),)
+    # The reference interpreter cannot correct the drain past its capacity, keeps the level of the key
+    # and reports the tie. The engine puts the key on the query, whatever the capacity of its drain: the
+    # 2.5e-10 L that the drain did not carry is the residue of the contact (docs/design/decisions.md,
+    # change 37).
+    assert level.values[0] == 2
+    assert dict(record.manifest.residues)['high.level'] == pytest.approx(at - 1, abs=2e-14, rel=0)
+    assert not [e for e in record.entries('settle') if e.part == 'stock placement']
 
 
 @pytest.mark.parametrize('filtered', [False, True], ids=['direct', 'filtered'])

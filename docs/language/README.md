@@ -267,7 +267,7 @@ these meanings, and only these terms for these concepts.
 | **value** | A named quantity, Boolean or enum that a member holds. |
 | **input** | A value that a named run or an edit can set before the run (`input rate = …`). |
 | **formula** | A value that the engine calculates from other values when it reads it (`formula(…)`). |
-| **stock** | A value that a flow or a `move` touches. The engine keeps an exact balance for each stock. |
+| **stock** | A value that a flow or a `move` touches. A stock has one level, the float of the method that moves it, and what moves is conserved to roundoff ([numerics.md](numerics.md#contacts-and-placement)). |
 | **flow** | A transfer of a quantity per time between two stocks, or between a stock and `SOURCE` or `SINK`. |
 | **route** | A flow in both directions (`<->`). A route has two **legs**, one for each direction. |
 | **leg** | One direction of a route (`forward`, `backward`), or one transfer of a flow with legs. |

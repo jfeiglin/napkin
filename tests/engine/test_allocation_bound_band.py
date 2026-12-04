@@ -1,4 +1,4 @@
-"""A stock's physical balance and its eligibility for bound allocation are distinct."""
+"""A stock's level and its eligibility for bound allocation are distinct."""
 
 from fractions import Fraction
 
@@ -22,7 +22,7 @@ SINGLE = ('family', *CONNECTED)
     [('0.9', '0.5999999999', 1), ('4', '2.6666666666666665', 4)],
     ids=['subhour', 'eight-thirds'],
 )
-def test_a_drain_through_a_full_store_moves_past_contact_and_keeps_its_crumb(
+def test_a_drain_through_a_full_store_moves_past_contact_and_puts_the_store_on_its_bound(
     method, opening, contact, horizon
 ):
     source = f"""scenario "Pass through a full stock"
@@ -47,18 +47,16 @@ yard.wake.start()
     assert isinstance(stopped, Checkpoint), stopped
     at = stopped.stop.t
     assert at == float(contact)
-    retained = run.stock_balance('yard.a', at)
-    # The incoming physical prefix of the two held pipes is exact. Radau may
-    # arrive one ULP away, which remains on the books for the rest of the run.
-    if horizon == 1:
-        assert float(retained) == pytest.approx(1.5e-10, rel=0, abs=2e-15)
-    else:
-        assert abs(float(retained)) <= 2e-15
+    # The contact that the stage joins puts the store on its bound (docs/design/decisions.md, change
+    # 37): the crumb of its method there, 1.5e-10 L (or one ULP of Radau), is the residue of the contact.
+    assert run.level('yard.a', at) == 0
     restored = Run.restored(Plan.of(model.program, model.configuration), loads(dumps(stopped)))
     record = run.resume()
     assert_resume_parity(model.program, model.configuration, record, restored.resume())
     assert record.failure is None and record.end == horizon
-    assert run.stock_balance('yard.a', horizon) == retained == restored.stock_balance('yard.a', horizon)
+    assert run.level('yard.a', horizon) == 0 == restored.level('yard.a', horizon)
+    crumb = 1.5e-10 if horizon == 1 else 0
+    assert dict(record.manifest.residues).get('yard.a', 0.0) == pytest.approx(-crumb, rel=0, abs=2e-15)
     paths = ['yard.b', 'yard.ab.actual_rate', 'yard.drain.actual_rate']
     pool, inlet, outlet = read(record, model.program, paths, [0.25, at, horizon])
     assert inlet.values == (1.5, 0, 0)
@@ -89,11 +87,11 @@ yard:
     assert rate.values == pytest.approx((speed,) * 3, abs=1e-15)
     change = (1 if upper else -1) * Fraction(str(speed))
     expected = Fraction(opening) + change
-    physical = run.stock_balance('yard.a', 1)
+    level = run.level('yard.a', 1)
     if inside:
-        assert physical == Fraction(opening)
+        assert level == float(opening)
     else:
-        assert float(physical) == pytest.approx(float(expected), rel=0, abs=1e-14)
+        assert level == pytest.approx(float(expected), rel=0, abs=1e-14)
     oracle, error = run_of(model.program, model.configuration)
     assert error is None, error
     assert value_at(oracle, model.program, Key('yard', ('a',)), 1) == expected
@@ -123,7 +121,7 @@ yard:
     for pipe, reading in zip(('supply', 'use'), read(record, model.program, paths, [0.5, 1]), strict=True):
         assert reading.values == pytest.approx((float(desired),) * 2, rel=0, abs=1e-15)
         assert value_at(oracle, model.program, Key('yard', (pipe, 'actual_rate')), 1) == desired
-    assert run.stock_balance('yard.a', 1) == Fraction('0.001')
+    assert run.level('yard.a', 1) == 0.001
 
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
@@ -180,7 +178,7 @@ yard:
     assert meter.values == pytest.approx(meters, abs=1e-14)
     assert inlet.values == pytest.approx(rates, abs=1e-15)
     assert outlet.values == pytest.approx(rates, abs=1e-15)
-    assert run.stock_balance('yard.a', 1) == Fraction('0.001')
+    assert run.level('yard.a', 1) == 0.001
 
 
 @pytest.mark.parametrize('method', SINGLE)
@@ -202,7 +200,7 @@ yard:
     assert record.failure is None, record.failure
     (rate,) = read(record, model.program, ['yard.pipe.actual_rate'], [0, 0.5, 1])
     assert rate.values == (0, 0, 0)
-    assert run.stock_balance('yard.a', 1) == Fraction(stock)
+    assert run.level('yard.a', 1) == float(stock)
     oracle, error = run_of(model.program, model.configuration)
     assert error is None, error
     assert value_at(oracle, model.program, Key('yard', ('pipe', 'actual_rate')), 1) == 0

@@ -1,4 +1,6 @@
-"""A grouped stock target cannot change a directed amount past an authored capacity."""
+"""A grouped stock target puts its stock on it, and no leg carries more than its capacity gives: the
+level of the method misses the target by the residue of the contact (docs/design/decisions.md,
+change 37)."""
 
 from fractions import Fraction
 
@@ -23,7 +25,7 @@ from tests.reference.from_program import run_of, value_at
 @pytest.mark.parametrize(
     'gap', [Fraction('0.0000000001'), Fraction('0.000000005')], ids=['within', 'outside']
 )
-def test_a_placement_respects_the_integrated_pipe_or_endpoint_capacity(setting, method, gap):
+def test_a_grouped_target_puts_its_stock_on_it_whatever_the_pipe_or_endpoint_capacity(setting, method, gap):
     rising = setting != 'outflow'
     ends = (
         ('this.first -> this.tank', 'this.second -> this.tank')
@@ -64,34 +66,38 @@ yard.clock.start()
     accepted = {name: run.ways.instance_of(name).transferred(name, 1) for name in totals}
     for name, target_amount in totals.items():
         assert float(accepted[name]) == pytest.approx(float(target_amount), rel=0, abs=5e-16)
-    # Both ends of each leg read precisely the same accepted amount, even when an
-    # integration carries a sub-ulp difference from the analytical quarter litre.
-    balances = {
-        'tank': (0 if rising else 2) + sign * sum(accepted.values()),
-        'first': 10 - sign * accepted['yard.small'],
-        'second': 10 - sign * accepted['yard.large'],
-    }
-    for name, actual in balances.items():
-        assert run.stock_balance('yard.' + name, 1) == actual
+    # The legs carry their accepted amounts, and no correction. A threshold inside the band of the tank
+    # puts the tank on it, whatever the capacities: the gap is the residue of the contact.
     outside = gap > Fraction('0.000000001')
+    levels = {
+        'tank': (0 if rising else 2) + sign * float(sum(accepted.values())) if outside else float(target),
+        'first': 10 - sign * float(accepted['yard.small']),
+        'second': 10 - sign * float(accepted['yard.large']),
+    }
+    for name, level in levels.items():
+        assert run.level('yard.' + name, 1) == pytest.approx(level, rel=0, abs=1e-14), name
     assert isinstance(stop, Checkpoint)
     record = run.resume()
     assert record.failure is None and error is None
     assert record.end == oracle.view.t == 1
     assert [entry.t for entry in record.entries('fire')] == ([] if outside else [1])
     assert [entry.t for entry in oracle.trace if entry.kind == 'fire'] == ([] if outside else [1])
+    # The exact interpreter keeps the trajectory of the tank where its pipes have no room for a
+    # correction (change 29, rule 2): it differs from the engine by the residue of the contact.
     for name, expected in [('tank', 1), ('first', 10 - sign / 4), ('second', 10 - 3 * sign / 4)]:
         key = Key('yard', (name,))
         assert value_at(oracle, model.program, key, 1) == expected
-        assert record.history(key).at(1) == float(balances[name])
+        assert record.history(key).at(1) == pytest.approx(levels[name], rel=0, abs=1e-14), name
     assert {row[3]: row[6] for row in oracle.ledger if row[0] == 'flow' and row[2] == 1} == totals
+    residue = dict(record.manifest.residues).get('yard.tank', 0.0)
+    assert residue == pytest.approx(0 if outside else float(target) - 1, rel=0, abs=1e-14)
 
 
 @pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize(
     'target', [Fraction('1.0000000001'), Fraction('1.000000005')], ids=['within', 'outside']
 )
-def test_simultaneous_capped_targets_are_reported_only_within_their_own_band(method, target):
+def test_simultaneous_capped_targets_are_placed_only_within_their_own_band(method, target):
     text = f"""scenario "Two independent hard caps and one cutoff"
     horizon 1 h
 yard:
@@ -122,21 +128,22 @@ yard.clock.start()
     assert record.end == oracle.view.t == 1
     assert record.failure is None and error is None
     names = ('yard.a', 'yard.z')
-    expected = []
+    within = target - 1 <= Fraction(1, 10**9)
+    residues = dict(record.manifest.residues)
     for stock in names:
-        leg = stock + '_pipe'
-        total = run.ways.instance_of(leg).transferred(leg, 1)
-        assert run.stock_balance(stock, 1) == total
-        assert float(total) == pytest.approx(1, abs=2e-15, rel=0)
-        expected.append((stock, float(total), float(target)))
-    if target - 1 <= Fraction(1, 10**9):
+        # Each pipe moves 1 L by 1 h. Inside its band, each stock takes its own target, whatever its
+        # cap: the difference is the residue of its contact. Outside it, the stock keeps its level.
+        assert run.level(stock, 1) == pytest.approx(float(target) if within else 1, rel=0, abs=2e-15)
+        assert residues.get(stock, 0.0) == pytest.approx(float(target) - 1 if within else 0, abs=2e-15)
+    if within:
         assert [e.part for e in record.entries('fire')] == ['yard.watch_z.when[0]', 'yard.watch_a.when[0]']
         assert [e.label for e in oracle.trace if e.kind == 'fire'] == [
             'yard.watch_z.when[0]',
             'yard.watch_a.when[0]',
         ]
-        ties = [e for e in record.entries('settle') if e.part == 'stock placement']
-        assert [tuple(p) for e in ties for p in e.detail('placements')] == expected
+        # The exact interpreter keeps both trajectories as a tie (change 29, rule 2); the engine has no
+        # tie to report, each stock is on its target.
+        assert not [e for e in record.entries('settle') if e.part == 'stock placement']
         assert [p for e in oracle.trace if e.kind == 'near-tie' for p in e.placements] == [
             (name, 1, target) for name in names
         ]
