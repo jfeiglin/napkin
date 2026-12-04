@@ -31,16 +31,15 @@ integrator, in a set of any size (change 3). Each evaluation of the rates that t
 counts against the budget of evaluations of the run (`Numerics.max_evaluations`), as an evaluation
 of the rates of Component and Sparse does.
 
-The answer is polished (`polished`): put exactly on the bounds and rows that it holds to the
-library's tolerance, so that at a vertex its numbers are the vertex's, as exact arithmetic gives.
-The polish, and the clip to the bounds, are candidates (`published`): one takes the solver's answer's
-place only where it passes the solve's end checks and is no worse on any rank
-(`solve.Answer.admits`), and the solver's checked answer is published otherwise.
+The answer is the library's, as it is: each number that a basis or an active set gives is exact
+(`solve.exact`), so at a vertex the answer has the numbers of the vertex, as exact arithmetic gives,
+and it holds each row and bound that it rests on to the roundoff of its terms.
 
-One `solve.Solver` serves each declared solver for the whole run (`Ways.kept`): its HiGHS instance
-follows the problem by the keys of its unknowns and rows, so members that join and leave the set add
-and delete columns and rows. Keys are engine names: `('flow', name)`, `('value', name)`, a positive
-part by the text of its node, a row by its store, endpoint, leg or relation.
+One `solve.Solver` serves each declared solver for the whole run (`Ways.kept`): each solve makes a
+fresh HiGHS instance from the problem, and starts from the basis of the last solve, which the solver
+holds by the keys of the unknowns and rows, so members that join and leave the set join and leave the
+basis. Keys are engine names: `('flow', name)`, `('value', name)`, a positive part by the text of its
+node, a row by its store, endpoint, leg or relation.
 
 A solve that cannot give the answer of the selection order (`SolveFailure`: infeasible, unbounded,
 a budget exceeded, a numerical failure) stops the run there, naming the solver, the step and the
@@ -55,16 +54,14 @@ import hashlib
 import math
 
 import numpy as np
-import scipy.sparse as sp
 from scipy.integrate import OdeSolution, Radau
-from scipy.sparse.linalg import lsmr, splu
 
 from ...core import expr as nodes
 from ...core.errors import ExpressionError
 from ...core.units import rational
 from .. import departure
 from ..allocation import StockFaces
-from ..continuous import dense, integrate, rate_guard
+from ..continuous import dense, integrate, loop, rate_guard
 from ..continuous.transfers import (
     HeldAmounts,
     MovingAmounts,
@@ -73,9 +70,8 @@ from ..continuous.transfers import (
     polynomial_amount,
 )
 from ..failures import SimulationError
-from ..numerics import ANSWER_CHECK, HIGHS_FEASIBILITY, POLISH_ON_BOUND
-from ..solve import FLOW, SolveFailure, Solver
-from ..solve.scaled import served_rows
+from ..numerics import HIGHS_FEASIBILITY
+from ..solve import SolveFailure, Solver
 from .contacts import continued_lines, put_bounds, put_lines
 from .former import Former, _relations
 from .lines import LineState
@@ -87,7 +83,6 @@ from .network import (
     LEGS,
     OUT,
     network_of,
-    paired_rates,
 )
 from .plan import DECLARED, FORMULA, MOVING_DECLARED, RATE
 from .reads import lazily
@@ -106,7 +101,6 @@ class DeclaredWay(Way):
 
     method = DECLARED
     _last_reads = None  # the branch inputs of the last answer that the trace holds (`_trace_answer`)
-    _departure_check = None  # the last recheck of a departure, by its arrays (`_refined_answer`)
     lines = None  # the lines of its stores, while its problem holds (`LineState`)
     # Its state (`Way.state`): the lines of its stores (`LineState`, whose values where they start are
     # the values of the arguments), its answer and the requests of its problem; `restored` makes the
@@ -114,7 +108,7 @@ class DeclaredWay(Way):
     saved = 'lines.since lines.slope lines.version lines.due value results former.requests alive amounts'
     derived = (
         't0 sets keys key connected plan run recorder declared stores net recorded former leg_rows flows '
-        'y lines place row lower upper faces carried _last_reads _departure_check'
+        'y lines place row lower upper faces carried _last_reads'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -190,7 +184,7 @@ class DeclaredWay(Way):
             ) from None
 
     def _solved(self, t, problem, arrays):
-        """The polished answer of a problem by the selection order, on the solver that the run keeps."""
+        """The answer of a problem by the selection order, on the solver that the run keeps."""
         run, declared = self.run, self.declared
         kept = run.ways.kept.get(declared.id)
         if kept is None:
@@ -201,7 +195,7 @@ class DeclaredWay(Way):
             raise SimulationError(
                 f'the solver {declared.id} cannot answer at t = {t:g} h: {failure}', kind='solve_failed'
             ) from None
-        return published(arrays, found)
+        return found.x
 
     def _values(self, arrays, x):
         """(the value of each flow, {result: value}) of an answer. The unknowns of a problem do not
@@ -340,32 +334,22 @@ class DeclaredWay(Way):
         candidates = (
             held & (self.lower != self.upper) & (traffic > 0) & (np.abs(delta) <= HIGHS_FEASIBILITY * traffic)
         )
-        compared = None
         for i in np.flatnonzero(candidates).tolist():
             legs = np.concatenate((ends[IN].of(i), ends[OUT].of(i)))
             if (self.net.roles[legs] == DIRECT).all() and np.array_equal(carried[legs], requests[legs]):
                 continue
             arrays = self.former.problem_.arrays()
             positions = [self.former.cols[self.recorded[self.net.of[c]]] for c in legs]
-            if (
-                all(
-                    self.net.roles[c] == DIRECT
-                    and carried[c] in (arrays.target[j], arrays.lower[j], arrays.upper[j])
-                    for c, j in zip(legs, positions)
-                )
-                or _paired_answer(arrays) is not None
+            if all(
+                self.net.roles[c] == DIRECT
+                and carried[c] in (arrays.target[j], arrays.lower[j], arrays.upper[j])
+                for c, j in zip(legs, positions)
             ):
                 continue
-            if compared is None:
-                compared = self._refined_answer(arrays, requests)
             incoming, outgoing = terms(i)
-            # Disagreement between the installed solve and the independent, polished
-            # solve measures the local error. Each measured coordinate still rounds once.
-            error = (
-                sum(max(abs(carried[c] - compared[c]), math.ulp(float(carried[c]))) for c in legs)
-                if compared is not None
-                else float(traffic[i])
-            )
+            # The answer is exact where a basis or an active set gives it (`solve.exact`): each rate
+            # is known to its own roundoff.
+            error = sum(math.ulp(float(carried[c])) for c in legs)
             result[i], unresolved = departure.refined(incoming, outgoing, error)
             if unresolved and publish:
                 departure.record_tie(
@@ -562,39 +546,6 @@ class DeclaredWay(Way):
     def _physical_face_net(self, s, rates):
         """Return the physical drift when leveling the books would break a hard flow rule."""
         return self.run.stock_state.physical_face_net(self, s, rates)
-
-    def _refined_answer(self, arrays, requests):
-        """Recheck a cancellation-sensitive rate with a fresh basis and the published rank polish."""
-        signature = _signature(arrays)
-        cached = self._departure_check
-        if cached is None or cached[0] != signature:
-            try:
-                found = Solver(self.plan.configuration.budgets).solve(self.former.problem_)
-            except SolveFailure:
-                rates = None
-            else:
-                x = published(arrays, found)
-                value = arrays.A @ x
-                error = HIGHS_FEASIBILITY * (abs(arrays.A) @ np.abs(x))
-                equal = arrays.row_lower == arrays.row_upper
-                authored = np.array([key[0] == 'relation' for key in arrays.row_keys], dtype=bool)
-                low = authored & (np.abs(value - arrays.row_lower) <= error)
-                high = authored & (np.abs(value - arrays.row_upper) <= error)
-                active = equal | low | high
-                if active.any():
-                    # Refine the equalities and near-active authored constraints. A
-                    # candidate is usable only if it also preserves every ranked optimum.
-                    hard = arrays.A[active]
-                    target = np.where(equal | high, arrays.row_upper, arrays.row_lower)
-                    residual = target[active] - hard @ x
-                    correction = lsmr(hard, residual, atol=np.finfo(float).eps, btol=np.finfo(float).eps)[0]
-                    candidate = x + correction
-                    if found.admits(candidate):
-                        x = candidate
-                flows, _ = self._values(arrays, x)
-                rates = self.physical_rates(flows, requests)
-            self._departure_check = signature, rates
-        return self._departure_check[1]
 
     def physical_rates(self, flows, requests=None):
         """The nonnegative rate on each directed connection in an actual allocation."""
@@ -911,7 +862,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             self._cache.clear()
 
         def reversal(name):
-            raise SimulationError(integrate.stopped(t, integrate.reversal_reason(name)), kind='chattering')
+            raise SimulationError(loop.stopped(t, integrate.reversal_reason(name)), kind='chattering')
 
         _, _, _, self.held_comparisons = integrate.far_sides(
             region.surfaces,
@@ -1465,210 +1416,6 @@ class _Asked:
 
     def __init__(self, request):
         self.request = request
-
-
-def published(arrays, found, within=ANSWER_CHECK):
-    """The answer that a solve publishes: its polish (`polished`) within the bounds, else the
-    library's answer within the bounds, else the library's answer as it is. Each change of the
-    answer after the solve is a candidate that takes its place only if it passes the solve's own end
-    checks and is no worse on any rank (`solve.Answer.admits`: each kept optimum and each objective
-    against the answer's, each claim's served fraction against its fair level and the answer's,
-    every row and bound, to `within`), and a candidate that fails is dropped. Local sharing publishes
-    to SHARING_ROW (`network.Instant._general`)."""
-    # A singleton authored equality fixes that unknown independently of any rank
-    # or active face. Restore its specified value before testing the polished vector.
-    fixed = {}
-    for i, key in enumerate(arrays.row_keys):
-        if key[0] == 'relation' and arrays.row_lower[i] == arrays.row_upper[i]:
-            row = arrays.A[i : i + 1].tocoo()
-            if len(row.col) == 1:
-                fixed[row.col[0]] = float(rational(arrays.row_upper[i]) / rational(row.data[0]))
-    pair = _paired_answer(arrays)
-    if pair is not None and found.admits(pair, within):
-        return pair
-    for answer in (polished(arrays, found.x, found.levels), found.x):
-        candidate = np.clip(answer, arrays.lower, arrays.upper)
-        for column, value in fixed.items():
-            candidate[column] = value
-        if found.admits(candidate, within):
-            return candidate
-    return found.x
-
-
-def _paired_answer(arrays):
-    """Recognize exactly the two individual flow claims and single store incidence of paired_rates.
-    Any further relation, objective, aggregate claim or signed unknown uses the general solver."""
-    if (
-        arrays.n != 2
-        or arrays.m != 1
-        or arrays.row_keys[0][0] != 'store'
-        or arrays.objectives
-        or arrays.positive
-        or len(arrays.request) != 2
-        or any(key[0] != 'flow' for key in arrays.keys)
-        or np.any(arrays.lower != 0)
-        or arrays.row_upper[0] != 0
-        or arrays.row_lower[0] not in (-math.inf, 0)
-    ):
-        return None
-    row = arrays.A.toarray()[0]
-    inlet, outlet = (0, 1) if row[0] < 0 else (1, 0)
-    if row[inlet] != -1 or row[outlet] != 1:
-        return None
-    claims = arrays.F.toarray()
-    for k in range(2):
-        if not any(
-            c[k] == 1 and c[1 - k] == 0 and wanted == arrays.target[k]
-            for c, wanted in zip(claims, arrays.request, strict=True)
-        ):
-            return None
-    answer = np.empty(2)
-    answer[inlet], answer[outlet] = paired_rates(
-        arrays.target[inlet],
-        arrays.target[outlet],
-        arrays.upper[inlet],
-        arrays.upper[outlet],
-        True,
-        arrays.row_lower[0] == 0,
-    )
-    return answer
-
-
-def polished(arrays, x, levels):
-    """The answer put exactly on the bounds and rows that it holds to within `POLISH_ON_BOUND` of their own
-    size, a route that it leaves near zero at zero, its claims that fair sharing held together at
-    one level on one fraction, and its claims served in full that it leaves at most at their requests
-    on them, by the least change of the other unknowns in the metric of the distance step, each over
-    its reference scale, so that an answer that the distance step projected stays its projection (the
-    least-norm solution of those rows, by one sparse factorization).
-
-    The library meets its rows to 1e-9 of their size, keeps an optimum to 1e-7 of its size, which
-    the later ranks may take, and holds a claim at its level, or where the later ranks have no
-    answer so, at its level less 1e-7 (`solve/fair.py`, HIGHS_FEASIBILITY), which the distance step
-    may take. In exact arithmetic the claims that one program of fair sharing holds rest on one
-    level, which the rows that bind them give, and a claim served in full that is served no more
-    rests on its request. So at a vertex the polished answer has the numbers of the vertex, and an
-    event time that follows from its rates is what exact arithmetic gives. The polished answer is a
-    candidate: `published` gives it only where it passes the solve's end checks.
-
-    Each unknown is near a bound by its own size (`_sizes`, at most the width of its interval), so
-    that an idle pipe whose capacity is 1e-7 L/h stays at zero, not at its capacity; and a flow that
-    the library serves in full keeps its request, which its claim's row then holds exactly, rather
-    than a bound near it (`_served`): a requested delivery of 1e-7 L/h is no rounding of zero. So too
-    the terms of a claim served in full that its terms on their bounds would serve short keep their
-    values (`_starved`): a delivery of 5e-7 L/h split between two pipes is none either. A route is
-    near zero by its own size too, and idle there: zero is where the rates of its legs turn, and a
-    junction that a route at -6e-12 L/h meets moves off its bound (seed 168 with routes of
-    `tests/engine/test_local_sharing.py`). A row is near its side by the sizes of its own terms, and
-    a row that is an equality, such as the books of a store held at both bounds, always holds
-    exactly."""
-    x = np.array(x, dtype=float)
-    lower, upper = arrays.lower, arrays.upper
-    size = _sizes(arrays)
-    levels = np.asarray(levels, dtype=float)
-    kept = _served(arrays, x, levels)
-    low = np.isfinite(lower) & (np.abs(x - lower) <= POLISH_ON_BOUND * size) & ~kept
-    high = np.isfinite(upper) & (np.abs(x - upper) <= POLISH_ON_BOUND * size) & ~low & ~kept
-    kept = _starved(arrays, x, levels, low, high)
-    low, high = low & ~kept, high & ~kept
-    # A flow near zero inside its bounds (a route) is idle: zero is where its legs' rates turn.
-    idle = (arrays.kind == FLOW) & (lower < 0) & (upper > 0) & (np.abs(x) <= POLISH_ON_BOUND * size)
-    idle &= ~(low | high | kept)
-    found = x.copy()
-    found[low], found[high], found[idle] = lower[low], upper[high], 0.0
-    low = low | idle
-    blocks, sides = [], []
-    A = arrays.A
-    if A.shape[0]:
-        value = A @ found
-        own = abs(A) @ size
-        equal = arrays.row_lower == arrays.row_upper
-        left = np.isfinite(arrays.row_lower) & (
-            equal | (np.abs(value - arrays.row_lower) <= POLISH_ON_BOUND * own)
-        )
-        right = (
-            np.isfinite(arrays.row_upper)
-            & ~left
-            & (np.abs(value - arrays.row_upper) <= POLISH_ON_BOUND * own)
-        )
-        rows = np.flatnonzero(left | right)
-        blocks.append(A[rows])
-        sides.append(np.where(left, arrays.row_lower, arrays.row_upper)[rows])
-    if len(levels):
-        fraction = served_rows(arrays.F, arrays.request)
-        served = fraction @ found
-        full = np.flatnonzero((levels >= 1.0) & (served <= 1.0 + POLISH_ON_BOUND))
-        blocks.append(fraction[full])
-        sides.append(np.ones(len(full)))
-        groups = {}
-        for i, level in enumerate(levels.tolist()):
-            # A claim at level zero that its answer serves below zero (a route against its request,
-            # `solve/fair.py`) is held only from above: it is on no fraction of a level.
-            if level < 1.0 and not (level <= 0.0 and served[i] < 0.0):
-                groups.setdefault(level, []).append(i)
-        for members in groups.values():
-            if len(members) > 1:
-                # One program held them at one level: their fractions are equal.
-                first = fraction[[members[0]] * (len(members) - 1)]
-                blocks.append(sp.csr_array(fraction[members[1:]] - first))
-                sides.append(np.zeros(len(members) - 1))
-    free = np.flatnonzero(~(low | high))
-    if blocks and len(free):
-        B = sp.csr_array(sp.vstack(blocks))
-        residual = np.concatenate(sides) - B @ found
-        if len(residual) and np.abs(residual).max() > 0:
-            # The least change in the metric of the distance step, each unknown over its reference
-            # scale S, so that a projection of the distance step stays one: d = S e with B S e = r,
-            # [[I, (BS)'], [BS, -eps I]] [e; m] = [0; r], which a dependent row leaves nonsingular.
-            scale = arrays.scale[free]
-            B = sp.csc_array(B[:, free] @ sp.diags_array(scale))
-            m, n = B.shape
-            K = sp.block_array([[sp.eye_array(n), B.T], [B, -1e-12 * sp.eye_array(m)]], format='csc')
-            try:
-                move = splu(K).solve(np.r_[np.zeros(n), residual])[:n]
-            except RuntimeError:  # a singular system: the answer stays as the library gave it
-                return x
-            found[free] += scale * move
-    return arrays.positive_parts(found)
-
-
-def _starved(arrays, x, levels, low, high):
-    """The unknowns that are terms of a claim that the library serves in full, all of whose terms
-    the polish would put on a bound (`low`, `high`) where they would serve it short: the polish
-    leaves them off their bounds, and the claim's row holds them on its request."""
-    found = np.zeros(arrays.n, dtype=bool)
-    if not len(levels):
-        return found
-    F = sp.csr_array(arrays.F)
-    served = (F @ x) / arrays.request
-    on = np.where(low, arrays.lower, np.where(high, arrays.upper, x))
-    short = (F @ on) / arrays.request < 1.0 - POLISH_ON_BOUND
-    snapped = low | high
-    for i in np.flatnonzero((levels >= 1.0) & (served <= 1.0 + POLISH_ON_BOUND) & short).tolist():
-        terms = F.indices[F.indptr[i] : F.indptr[i + 1]]
-        if snapped[terms].all():
-            found[terms] = True
-    return found
-
-
-def _sizes(arrays):
-    """The own size of each unknown of a problem, by which its answer is near a bound or a row: its
-    reference scale (one canonical unit for a flow, in which the library keeps its answer), at most
-    the width of its interval, where that is finite and positive."""
-    width = arrays.upper - arrays.lower
-    return np.where(np.isfinite(width) & (width > 0), np.minimum(arrays.scale, width), arrays.scale)
-
-
-def _served(arrays, x, levels):
-    """The unknowns that are the one term of a claim that the library serves in full, and no more
-    than in full: the polish holds each on its request, not on a bound."""
-    found = np.zeros(arrays.n, dtype=bool)
-    if len(levels):
-        F = sp.csr_array(arrays.F)
-        served = (F @ x) / arrays.request
-        alone = np.flatnonzero((np.diff(F.indptr) == 1) & (levels >= 1.0) & (served <= 1.0 + POLISH_ON_BOUND))
-        found[F.indices[F.indptr[alone]]] = True
-    return found
 
 
 def _signature(arrays):

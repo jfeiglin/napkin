@@ -146,6 +146,33 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   through one path; the saved state in a checkpoint has a new form. `Plan.expansion` is found once for
   each node, and `Plan.connect` joins each set of moving stores once: the plan of 1,600 tanks that read
   one sum takes 1.1 s in place of 2.5 s (audit 3.10 and 5.1) (L1).
+- The rules of a declared solver have one definition, `napkin/program/solvers.py` (it was
+  `napkin/model/solvers.py`): `Builder` and the compiler run it, and it reads the paths that the
+  checker resolves. The checks of a solver now refuse, at the constraint (`solver_form`), a `where`
+  test, the keys of a lookup and `count(...)` that read what the solver determines, also through its
+  inputs. Before, the run refused these at its start, with other words, and let them pass where a
+  selection had no member. The run asserts each form that the checks refuse (audit 5.1) (F7).
+- Sparse steps on one integration loop, `napkin/engine/continuous/loop.py`, which makes the solver and
+  accepts each step: the rate guard, the failure of the solver, the stall rule, the events of the
+  watches and the progress rule. The helpers of the step cap move there from `integrate.py`, and
+  `tests/architecture/test_loop.py` guards who makes and who steps a solver. The tests of the loops
+  read answers, failure kinds and the pieces of the record in place of stubs (audit 5.1) (L2).
+- Fixed: Sparse jumped over a pulse of a rate that reads a level that moves: the cell got none of its
+  area, and now gets it to 1e-6. The step cap has one meaning on Component and on Sparse
+  (`loop.Cap`): inside a step longer than the cap, the loop compares the field with the rate of the
+  dense solution at each half of the cap, and makes the step again, shorter, where they differ. More
+  steps move a few decisions of water_controls_wipe by at most 5e-8 h, and the record of the step
+  cap counts its reads. The timing cases take 6% more time; the long runs of water_controls_wipe
+  take up to three times as long, which the rest of the package works on (audit 3.2) (L2).
+- Changed: each solve of a declared solver makes a fresh HiGHS instance from the problem of the
+  moment, starting from the basis of the last solve, which a checkpoint holds as data. The edits of
+  one kept instance and their retries go (S2).
+- Changed: the solve library reads no number of a linear program from HiGHS. One LU solve with the
+  final basis, refined in extended precision, gives the values and the duals, so the engine publishes
+  each answer as it is: the polish, the paired closed form, the clip, `Answer.admits` and the repair
+  of change 44 go. `order_one_tank.scn` gives `src.f1` the float nearest 5/6, and in the three
+  prototype cases each answer of local sharing is the float nearest its exact value. The timing cases
+  take 9% less time ([change 45](docs/design/decisions.md#change-45)) (audit 5.1) (S2).
 - `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
   `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
   heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).

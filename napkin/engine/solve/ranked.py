@@ -1,21 +1,23 @@
-"""Hard constraints and ranked objectives on one kept instance, each attained optimum kept by pinning.
+"""Hard constraints and ranked objectives on the instance of a solve, each attained optimum kept by
+pinning, and the face that the ranks narrow.
 
 After objective k, a column whose reduced cost is not zero goes to the bound it rests on, and a row
 whose dual is not zero becomes an equality on the side it rests on. By complementary slackness, the
 answers that meet these conditions with an optimal dual are exactly the optimal answers, whichever
 optimal dual HiGHS gives, so this is the optimal face itself, and it adds no row (prototype A3,
 R-A3-01: pinning lost 0 of an optimum where an added row `c.x <= optimum + tol` lost 3.1e-7, and the
-row would be dense in the distance step). The end of the solve checks each optimum on the answer.
+row would be dense in the distance step). A pin is an equality at a bound, which is a number of the
+problem, so the face holds no number that a run rounded. The side that a column or a row rests on is
+its status in the final basis, and its dual is that of the basis (`kept.Kept._vertex`).
 
-Pinning is exact only with an optimal dual. HiGHS stops when every dual has the right sign to within
-its tolerance (1e-7), so a dual that it gives can have the wrong sign by less than that. A pin read
-from such a dual could cut optimal answers away and change the later ranks silently. So `exact` runs
-HiGHS once more, with its tightest tolerances, when a dual has the wrong sign by more than RANKED_DUAL; a
-column or row is pinned only where its dual has the sign of the bound it rests on. (A3 pinned by the
-sign of the dual alone, which sends a column with a dual of the wrong sign to its other bound.) It
-does so too where the answer misses a row by more than the tightest tolerance: two rows of one
-unknown that nearly tie (a moving solver whose two bounds meet) were answered on the looser, the
-other missed by less than 1e-7, and the pin of the looser left the later ranks an empty face.
+Pinning is exact only with an optimal basis. HiGHS stops when every dual has the right sign, and
+every basic value is within its bounds, to within its tolerance (1e-7). A pin read from a dual of the
+wrong sign could cut optimal answers away and change the later ranks silently, and a basis whose
+values miss a row makes a face that the later ranks find empty: two rows of one unknown that nearly
+tie (a moving solver whose two bounds meet) were answered on the looser, and the other was missed by
+less than 1e-7. So `exact` runs HiGHS once more, from that basis, with its tightest tolerances, when a
+dual has the wrong sign by more than RANKED_DUAL or a basic value misses its program by more than
+HIGHS_TIGHT; a column or a row is pinned only where its dual has the sign of the bound it rests on.
 
 All values are in working units (`scaled.Scaled`), where each objective has a largest coefficient of
 one.
@@ -26,73 +28,99 @@ from __future__ import annotations
 import numpy as np
 import scipy.sparse as sp
 
-from ..numerics import HIGHS_FEASIBILITY, HIGHS_TIGHT, RANKED_DUAL, RANKED_ON_BOUND
+from ..numerics import HIGHS_FEASIBILITY, HIGHS_TIGHT, RANKED_DUAL
 from .failures import INFEASIBLE, NUMERICAL, UNBOUNDED, SolveFailure
-from .kept import OPTIMAL, Status
+from .kept import AT_LOWER, AT_UPPER, AT_ZERO, BASIC, OPTIMAL, Kept, Status
 
 
 class Face:
-    """The feasible set as the ranks narrow it: the bounds of the columns and the rows of the
-    problem, and the rows that fair sharing adds (sparse rows over the columns, with their bounds);
-    `held` tells whether fair sharing holds a claim at a level above zero on it (`fair._hold`)."""
+    """The feasible set as the ranks narrow it: the bounds of the columns, and the rows over them
+    with their bounds, the problem's first and then those that fair sharing adds (`fair`)."""
 
     def __init__(self, w):
         self.lower, self.upper = w.lower.copy(), w.upper.copy()
+        self.A = w.A
         self.row_lower, self.row_upper = w.row_lower.copy(), w.row_upper.copy()
-        self.extra = []
-        self.held = False
+
+    @property
+    def m(self):
+        return self.A.shape[0]
 
     def add(self, rows, lower, upper):
-        self.extra.append((sp.csr_array(rows), np.asarray(lower, float), np.asarray(upper, float)))
+        """New rows at the end, each a sparse row over the columns, with their bounds."""
+        self.A = sp.csr_array(sp.vstack([self.A, sp.csr_array(rows)]))
+        self.row_lower = np.r_[self.row_lower, lower]
+        self.row_upper = np.r_[self.row_upper, upper]
 
-    def arrays(self, A):
-        """(rows, row_lower, row_upper) of the face: the problem's rows `A` and the added ones."""
-        if not self.extra:
-            return A, self.row_lower, self.row_upper
-        width = A.shape[1]
-        extra = [sp.csr_array(rows[:, :width]) for rows, _, _ in self.extra]
-        return (
-            sp.vstack([A, *extra]).tocsr(),
-            np.concatenate([self.row_lower, *(lower for _, lower, _ in self.extra)]),
-            np.concatenate([self.row_upper, *(upper for _, _, upper in self.extra)]),
-        )
+    def instance(self, start):
+        """A fresh instance of the face's program, with no cost, that starts where `start` says."""
+        return Kept(self.A, self.row_lower, self.row_upper, self.lower, self.upper, start.of(self))
+
+
+class Start:
+    """Where the next program of a solve starts: the status of each column and row of the face in the
+    basis of the last program (none: `basis` None), and whether a program of the solve has run (the
+    infeasibility of the first is that of the hard constraints)."""
+
+    def __init__(self, basis):
+        self.basis, self.ran = basis, False
+
+    def of(self, face):
+        """The statuses for the face's program: a row that the face added since the last program
+        starts basic."""
+        if self.basis is None:
+            return None
+        columns, rows = self.basis
+        return list(columns), [*rows, *([BASIC] * (face.m - len(rows)))]
+
+    def keep(self, run, n, m):
+        """The basis of `run` over the face's first n columns and m rows, for the next program (none
+        after a program with no column, of which HiGHS holds no basis)."""
+        self.ran = True
+        self.basis = None if run.columns is None else (run.columns[:n].tolist(), run.rows[:m].tolist())
 
 
 def solve(kept, step, first=False):
-    """One run of the kept instance, or the named failure of its status. `first` marks the first
-    program of a solve, whose infeasibility is that of the hard constraints; a later program runs
-    on a face that an earlier one found feasible, so its infeasibility is numerical. A run that is no
-    answer (a status that says nothing of the program, or an optimum whose values miss it) is the last
-    of three: the kept instance, then two fresh ones (`kept.Kept.run`)."""
+    """One run of the instance, or the named failure of its status. `first` marks the first program
+    of a solve, whose infeasibility is that of the hard constraints; a later program runs on a face
+    that an earlier one found feasible, so its infeasibility is numerical. A run that is no answer (a
+    status that says nothing of the program, a singular basis, or basic values that miss it,
+    `kept.Kept.run`) stops the solve by name."""
     run = kept.run()
     if run.status == OPTIMAL and run.answered:
         return run
     status = run.status
-    reached = {'status': str(status).split('.')[-1]}
+    reached = {'status': str(status).split('.')[-1], 'rows': kept.m, 'columns': kept.n}
+    if run.singular:
+        raise SolveFailure(
+            NUMERICAL,
+            step,
+            f'the basis of HiGHS is singular on a program of {kept.m} rows and {kept.n} columns',
+            reached,
+        )
     if status == OPTIMAL:
-        reached.update(missed=run.missed, rows=kept.m, columns=kept.n)
+        reached = {'status': reached['status'], 'missed': run.missed, 'rows': kept.m, 'columns': kept.n}
         raise SolveFailure(
             NUMERICAL,
             step,
             f'the optimum of HiGHS misses the program by {run.missed:.1e} of the size of its terms on a '
-            f'program of {kept.m} rows and {kept.n} columns, and so did two fresh instances of it',
+            f'program of {kept.m} rows and {kept.n} columns',
             reached,
         )
+    stated = {'status': reached['status']}
     if status == Status.kUnboundedOrInfeasible:
         # the presolve of HiGHS can tell only that one of the two holds; a run with no cost decides
         status = Status.kUnbounded if not first or _feasible(kept) else Status.kInfeasible
     if status == Status.kInfeasible and first:
-        raise SolveFailure(INFEASIBLE, 'the hard constraints', 'no answer meets them', reached)
+        raise SolveFailure(INFEASIBLE, 'the hard constraints', 'no answer meets them', stated)
     if status == Status.kInfeasible:
-        raise SolveFailure(NUMERICAL, step, 'no answer on the face that the earlier ranks left', reached)
+        raise SolveFailure(NUMERICAL, step, 'no answer on the face that the earlier ranks left', stated)
     if status == Status.kUnbounded:
-        raise SolveFailure(UNBOUNDED, step, 'the objective has no finite optimum', reached)
-    reached.update(rows=kept.m, columns=kept.n)
+        raise SolveFailure(UNBOUNDED, step, 'the objective has no finite optimum', stated)
     raise SolveFailure(
         NUMERICAL,
         step,
-        f'HiGHS ended with the status {reached["status"]} on a program of {kept.m} rows and {kept.n} '
-        'columns, and so did two fresh instances of it, one with its basis and one with none',
+        f'HiGHS ended with the status {reached["status"]} on a program of {kept.m} rows and {kept.n} columns',
         reached,
     )
 
@@ -104,16 +132,10 @@ def _feasible(kept):
 
 
 def exact(kept, run, step):
-    """`run`, or a second run with tight tolerances when a dual of `run` has the wrong sign by more
-    than RANKED_DUAL, or when its answer misses a row or a bound of the program by more than the tight
-    tolerance (`Kept._missed`): HiGHS holds a row to its own tolerance, so where two rows nearly tie
-    it can answer on one and miss the other, and a pin of that answer would make an equality that
-    the other row cuts away, a face that the ranks after it, which hold their rows to the tight
-    tolerance, find empty. The miss is measured as those ranks measure it, in the program's working
-    units (`missed_by`). Measured relative to the size of the terms, a miss of 2.1e-10 on a row of
-    size 3 read 7e-11, passed, and left the next rank an empty face (a moving solver whose two
-    bounds meet, on one platform's arithmetic)."""
-    if _wrong_sign(kept, run) > RANKED_DUAL or (run.missed_by is not None and run.missed_by > HIGHS_TIGHT):
+    """`run`, or a second run from its basis with tight tolerances when a dual of `run` has the
+    wrong sign by more than RANKED_DUAL, or when its basic values miss a row or a bound of the program
+    by more than HIGHS_TIGHT in the program's working units (`missed_by`; see the module text)."""
+    if _wrong_sign(kept, run) > RANKED_DUAL or run.missed_by > HIGHS_TIGHT:
         run = kept.tight()
         if run.status != OPTIMAL or not run.answered:
             reached = {'status': str(run.status).split('.')[-1]}
@@ -123,81 +145,70 @@ def exact(kept, run, step):
     return run
 
 
-def _sides(value, lower, upper):
-    """Whether each value rests on its lower and on its upper bound. HiGHS gives a column that is
-    not basic exactly its bound; a row's value is its activity, so it is near its bound."""
-    low = np.isfinite(lower) & (np.abs(value - lower) <= RANKED_ON_BOUND * (1.0 + np.abs(lower)))
-    high = np.isfinite(upper) & (np.abs(value - upper) <= RANKED_ON_BOUND * (1.0 + np.abs(upper)))
-    # Tolerance neighborhoods can overlap even when the physical bounds are distinct.
-    # A dual on the nearer bound must still pin it for the following ranks.
-    overlap = low & high & (lower != upper)
-    if overlap.any():
-        lo_gap = np.abs(value[overlap] - lower[overlap])
-        hi_gap = np.abs(value[overlap] - upper[overlap])
-        low[overlap], high[overlap] = lo_gap < hi_gap, hi_gap < lo_gap
-    return low, high
-
-
 def _wrong_sign(kept, run):
     """The largest dual of the wrong sign for the side that its column or row rests on."""
     return max(
-        _wrong(run.x, run.d, kept.lower, kept.upper),
-        _wrong(run.row_value, run.y, kept.row_lower, kept.row_upper),
+        _wrong(run.columns, run.d, kept.lower, kept.upper),
+        _wrong(run.rows, run.y, kept.row_lower, kept.row_upper),
     )
 
 
-def _wrong(value, dual, lower, upper):
+def _wrong(status, dual, lower, upper):
     if not len(dual):
         return 0.0
-    low, high = _sides(value, lower, upper)
-    bad = np.where(low, -dual, np.where(high, dual, np.abs(dual)))
-    bad[low & high] = 0.0  # a fixed column or an equality row takes a dual of either sign
+    # a fixed column or an equality row takes a dual of either sign; a basic one has none
+    open_ = lower < upper
+    bad = np.where(
+        (status == AT_LOWER) & open_,
+        -dual,
+        np.where((status == AT_UPPER) & open_, dual, np.where(status == AT_ZERO, np.abs(dual), 0.0)),
+    )
     return float(bad.max(initial=0.0))
 
 
-def pin(kept, face, run):
-    """Narrow `face` and the kept instance to the optimal face of `run`: (columns, rows) pinned."""
-    lower, upper = face.lower, face.upper
-    width = len(lower)
-    low, high = _sides(run.x[:width], lower, upper)
-    d = run.d[:width]
-    up = low & ~high & (d > RANKED_DUAL)
-    down = high & ~low & (d < -RANKED_DUAL)
-    upper[up] = lower[up]
-    lower[down] = upper[down]
-    changed = np.flatnonzero(up | down)
-    kept.set_bounds(changed, lower[changed], upper[changed])
-    m = len(face.row_lower)
-    row_lower, row_upper = face.row_lower, face.row_upper
-    low, high = _sides(run.row_value[:m], row_lower, row_upper)
-    y = run.y[:m]
-    rising = low & ~high & (y > RANKED_DUAL)
-    falling = high & ~low & (y < -RANKED_DUAL)
-    row_upper[rising] = row_lower[rising]
-    row_lower[falling] = row_upper[falling]
-    pinned = np.flatnonzero(rising | falling)
-    kept.set_row_bounds(pinned, row_lower[pinned], row_upper[pinned])
-    return len(changed), len(pinned)
+def pin(face, run):
+    """Narrow `face` to the optimal face of `run`, a program over the face's columns and rows (and
+    columns and rows of its own after them): each column and row of the face that rests on a bound
+    with a dual of that bound's sign above RANKED_DUAL becomes an equality there. Gives the columns
+    and the rows pinned."""
+    n, m = len(face.lower), face.m
+    status, d = run.columns[:n], run.d[:n]
+    up = (status == AT_LOWER) & (d > RANKED_DUAL) & (face.lower < face.upper)
+    down = (status == AT_UPPER) & (d < -RANKED_DUAL) & (face.lower < face.upper)
+    face.upper[up] = face.lower[up]
+    face.lower[down] = face.upper[down]
+    status, y = run.rows[:m], run.y[:m]
+    rising = (status == AT_LOWER) & (y > RANKED_DUAL) & (face.row_lower < face.row_upper)
+    falling = (status == AT_UPPER) & (y < -RANKED_DUAL) & (face.row_lower < face.row_upper)
+    face.row_upper[rising] = face.row_lower[rising]
+    face.row_lower[falling] = face.row_upper[falling]
+    return np.flatnonzero(up | down), np.flatnonzero(rising | falling)
 
 
-def optimize(kept, face, w):
-    """The hard constraints, then each objective in written order, each optimum pinned. Gives the
-    optima in working units; with no objective, one run with no cost finds the hard constraints
-    feasible."""
+def optimize(face, w, start):
+    """Each objective in written order on one instance of the face, each optimum pinned (`pin`).
+    Gives the optima in working units; `start` keeps the basis of the last program."""
     optima = []
     if not w.costs:
-        kept.set_cost(np.zeros(kept.n))
-        solve(kept, 'the hard constraints', first=True)
         return optima
+    kept = face.instance(start)
     for k, cost in enumerate(w.costs):
-        kept.set_cost(np.r_[cost, np.zeros(kept.n - len(cost))])
+        kept.set_cost(cost)
         step = f'objective {k + 1}'
-        run = solve(kept, step, first=k == 0)
+        run = solve(kept, step, first=not start.ran and k == 0)
         run = exact(kept, run, step)
         optima.append(float(run.objective))
-        pin(kept, face, run)
-    kept.set_cost(np.zeros(kept.n))
+        columns, rows = pin(face, run)
+        kept.set_bounds(columns, face.lower[columns], face.upper[columns])
+        kept.set_row_bounds(rows, face.row_lower[rows], face.row_upper[rows])
+    start.keep(run, len(face.lower), face.m)
     return optima
+
+
+def feasible(face, start):
+    """The hard constraints of a solve whose ranks ran no program: one run with no cost."""
+    run = solve(face.instance(start), 'the hard constraints', first=True)
+    start.keep(run, len(face.lower), face.m)
 
 
 def lost(w, optima, xi):

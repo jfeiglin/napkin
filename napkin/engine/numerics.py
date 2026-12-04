@@ -93,43 +93,35 @@ JUST_AFTER = 1e-6
 # Local sharing (`timeline.network`).
 
 SHARING_ROW = 1e-9
-"""A row of local sharing holds to this part of the size of its terms (`network.Instant._general`)."""
+"""A rate of local sharing is known to this part of its size at best (`network.Instant._general`)."""
 # No float holds the served fraction of a smaller request (one over it overflows), and only underflow
 # makes one, such as the request of a rate that decays toward zero over a long run (9 e^-t L/h at
 # 708 h). Nor does it size a part.
 CLAIM_FLOOR = float(np.finfo(float).tiny)
 """A request at or below this, the smallest normal float, is no claim (`network.is_claim`)."""
 
-# A declared solver (`timeline.declared`).
-
-# The library keeps each optimum to about 1e-7 (HIGHS_FEASIBILITY), which the distance step may take,
-# and each fair level to that at most (`solve.fair`), and checks its answer to this (ANSWER_CHECK).
-POLISH_ON_BOUND = 1e-6
-"""An answer this near a bound or a row's side, relative to their size, holds it exactly (`polished`)."""
-
 # The solve library (`solve`).
 
+EXACT_REFINEMENTS = 2
+"""The steps of refinement, against residuals in extended precision, of one exact solve (`solve.exact`)."""
+EXACT_DENSE = 64
+"""A system of at most this many unknowns is factorized dense, where SuperLU costs more (`solve.exact`)."""
 HIGHS_MISS = 10.0
 """An optimum that misses its program by more than this many primal tolerances is no answer (`Kept.run`)."""
 HIGHS_TIGHT = 1e-10
-"""The tightest tolerances that HiGHS takes, for a second run whose duals must be exact (`Kept.tight`)."""
-# The precision of an answer of the solve library: an optimum is kept to it (`solve.ranked`), a held
-# claim that the later ranks cannot hold at its level keeps it to it (`solve.fair`, the repair), a
-# distance step that stalls meets the rows to it (`solve.distance`), a declared solver reads its
-# answers to it (`timeline.declared`), and a net rate within it of its store's traffic may be the
-# roundoff of local sharing (`network.Instant.face_rate`, `sparse.Sparse._net`).
+"""The tightest tolerances of HiGHS (`Kept.tight`), and the most that a basis may miss by (`ranked.exact`)."""
+# The precision of an answer of the solve library: an optimum is kept to it (`solve.ranked`), a
+# declared solver reads its answers to it (`timeline.declared`), and a net rate within it of its
+# store's traffic may be the roundoff of local sharing (`network.Instant.face_rate`,
+# `sparse.Sparse._net`).
 HIGHS_FEASIBILITY = 1e-7
 """HiGHS's primal feasibility tolerance (its default), relative to the size of the terms."""
 RANKED_DUAL = 1e-9
 """A reduced cost or a dual above this is not zero (`solve.ranked`)."""
-RANKED_ON_BOUND = 1e-9
-"""A value this near its bound, relative to the bound's size, rests on it (`solve.ranked`)."""
 FAIR_DUAL = 1e-9
 """A dual above this holds its claim (`solve.fair`)."""
 FAIR_FULL = 1e-9
 """A t* within this of one serves every pending claim in full (`solve.fair`)."""
-FAIR_BASIS_UPDATES = 100
-"""The updates of a factorization of the basis before HiGHS factorizes it again (`solve.fair`)."""
 FAIR_SMALL_GAIN = np.sqrt(HIGHS_TIGHT)
 """Below this, a tight fractional tolerance loses over half its digits in a rate (`solve.fair`)."""
 DISTANCE_FIRST_WEIGHT = 1.0
@@ -140,8 +132,6 @@ DISTANCE_SETTLED_STEPS = 3
 """A proximal problem solved in this many Newton steps lowers the weight tenfold (`solve.distance`)."""
 DISTANCE_MET = 1e-9
 """A row is met when its residual is below this times (1 + the size of its terms) (`solve.distance`)."""
-DISTANCE_STALL_STEPS = 10
-"""Newton steps that do not halve the largest residual make a stall (`solve.distance`)."""
 DISTANCE_FIXED_MET = 1e-6
 """A row of fixed columns alone holds to this times (1 + its size): the ranks met it (`solve.distance`)."""
 DISTANCE_BOUND_WEIGHT = 1e8
@@ -154,8 +144,6 @@ DISTANCE_LDL_ERROR = 1e-10
 """A solve by LDL' whose backward error is above this goes to SuperLU for the stage (`solve.distance`)."""
 ANSWER_CHECK = 1e-6
 """The end checks of a row, a bound and a fair level, relative to the size of the terms (`solve.solver`)."""
-ANSWER_ROUNDOFF = 64 * np.finfo(float).eps
-"""A change of an answer this small, of its reference scales, is roundoff (`solve.solver`)."""
 
 # HiGHS through linprog (`solve.highs`).
 

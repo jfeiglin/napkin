@@ -100,8 +100,7 @@ import numpy as np
 from .. import departure
 from ..failures import SimulationError
 from ..numerics import CLAIM_FLOOR, HIGHS_FEASIBILITY, SHARING_ROW
-from ..solve import SolveFailure, Solver
-from ..solve.scaled import Scaled, dropped
+from ..solve import DROPPED, SolveFailure, Solver
 from . import plan as plans
 from .pools import Csr
 
@@ -1151,16 +1150,12 @@ class Instant:
         """The values of a part by the selection order: the program of the declared solvers' builder
         without constraints and objectives (`former.Sharing`) on the part's flows, the endpoints whose
         connections are all in it and the stores that couple their connections, solved by the solve
-        library on a solver of its own and published as a declared solver's answer is
-        (`declared.published`), each row to SHARING_ROW: a change of the library's answer holds each
-        row and bound to that part of its terms, as the departures from a bound read the rates (a
-        served fraction 5.2e-7 below one, where a store's row holds it, is no rounding of one:
-        `timing:prototype_0.5y` of `tools/verify.py`). So the answer is a function of the numbers of
-        the program alone, and the network keeps the answers of the programs that it met by their
-        numbers (`_numbers`), whatever the names of their flows and stores: the parts of a large
-        network repeat. A program with a term that HiGHS would drop stops the run by name
-        (`solve.scaled.dropped`)."""
-        from .declared import published  # declared.py and former.py read this module
+        library on a solver of its own and published as it is, as a declared solver's answer is: it
+        holds each row that it rests on to the roundoff of its terms (`solve.exact`). So the answer is
+        a function of the numbers of the program alone, and the network keeps the answers of the
+        programs that it met by their numbers (`_numbers`), whatever the names of their flows and
+        stores: the parts of a large network repeat. A program with a term that HiGHS would drop stops
+        the run by name (`solve.scaled.dropped`, the kind `sharing_scale`)."""
         from .former import Sharing
 
         self.selected += 1
@@ -1204,18 +1199,17 @@ class Instant:
             key = _numbers(arrays)
             found = net.answers.get(key)
             if found is None:
-                share = dropped(Scaled(arrays).A)
-                if share:
-                    raise SimulationError(
-                        f'local sharing: a program with a term of {share:g} of its row, which HiGHS drops',
-                        kind='sharing_scale',
-                    )
-                answer = Solver().solve(problem)
-                found = answer.x, published(arrays, answer, SHARING_ROW)
+                found = Solver().solve(problem).x
                 if len(net.answers) > 4096:
                     net.answers.clear()
                 net.answers[key] = found
         except (SolveFailure, ValueError) as failure:
+            if isinstance(failure, SolveFailure) and failure.name == DROPPED:
+                share = failure.reached['term']
+                raise SimulationError(
+                    f'local sharing: a program with a term of {share:g} of its row, which HiGHS drops',
+                    kind='sharing_scale',
+                ) from None
             raise SimulationError(
                 f'local sharing cannot answer: {failure}; {self._described(part)}',
                 kind='sharing_failed',
@@ -1225,19 +1219,16 @@ class Instant:
                 f'{problem}; {self._described(part)}', kind=problem.kind, details=problem.details
             ) from None
         n = len(part)
-        raw, values = found[0][:n], found[1][:n]
+        values = found[:n]
         low, high, target = arrays.lower[:n], arrays.upper[:n], arrays.target[:n]
-        # A rate of local sharing is known to SHARING_ROW of itself at best (a change of its
-        # publication holds each row to that part of its terms, and the library's answer each row
-        # to its own tolerance), whatever its publication moved: a net rate at a store within the
-        # sum of these is no departure (`face_rate`).
+        # A rate of local sharing is known to SHARING_ROW of itself at best: a net rate at a store
+        # within the sum of these is no departure (`face_rate`).
         for k, flow in enumerate(part):
             for c in mine[flow]:
                 self.rate_errors.pop(c, None)
                 if values[k] in (low[k], high[k], target[k]):
                     continue
                 uncertainty = max(
-                    abs(values[k] - raw[k]),
                     math.ulp(float(values[k])),
                     SHARING_ROW * max(abs(float(values[k])), abs(float(target[k]))),
                 )

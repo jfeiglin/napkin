@@ -273,14 +273,14 @@ def test_a_store_held_at_both_bounds_is_one_equality_of_its_solvers_problem():
     assert record.failure is None
     for path, rate in (('hub.feed', 3), ('hub.east', 1.5), ('hub.west', 1.5)):
         assert values(record, program, f'{path}.actual_rate', (0.5,)) == pytest.approx((rate,), abs=1e-6)
-    rows = [key for key in made.ways.kept['provider.supply']._rows if key[:2] == ('store', 'hub.water')]
+    rows = [key for key in made.ways.kept['provider.supply'].basis.rows if key[:2] == ('store', 'hub.water')]
     assert rows == [('store', 'hub.water', 'held')]
 
 
 def test_flows_that_join_and_leave_a_solvers_store_join_and_leave_its_problem():
     """A alone gets 2 L/h; A and B share the fill's 3 L/h, 1.5 each, as the depot's outflow shares
     what reaches it (the solver names the fill, not the pipes); B alone 2; then nothing: the fill,
-    which has no request, is the least that serves them. The solver keeps one instance of HiGHS:
+    which has no request, is the least that serves them. The solver's basis follows the problem:
     B's pipe is a column that joins it at 1 h, and A's leaves at 2 h."""
     program = deliveries()
     configuration = Configuration(Request(4))
@@ -293,9 +293,9 @@ def test_flows_that_join_and_leave_a_solvers_store_join_and_leave_its_problem():
     assert values(record, program, b, times[1:]) == pytest.approx((1.5, 2, 0))
     assert values(record, program, 'depot.fill.actual_rate', times) == pytest.approx((2, 3, 2, 0))
     assert values(record, program, 'depot.water', (4,)) == pytest.approx((0,))
-    kept = made.ways.kept['provider.supply']
-    assert ('flow', a.rsplit('.', 1)[0]) not in kept._columns
-    assert ('flow', 'depot.fill') in kept._columns
+    basis = made.ways.kept['provider.supply'].basis
+    assert ('flow', a.rsplit('.', 1)[0]) not in basis.columns
+    assert ('flow', 'depot.fill') in basis.columns
     assert [entry.t for entry in record.entries('solve', 'provider.supply')] == [0, 1, 2, 3]
 
 

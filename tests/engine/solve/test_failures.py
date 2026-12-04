@@ -2,13 +2,12 @@
 
 A solve that cannot give the answer of the selection order raises `SolveFailure` with a name, the
 step that stopped and what it reached, and never gives another answer in its place (G0, D0). A
-later rank that has no answer on the fair levels held exactly is solved once more with the levels
-held HIGHS_FEASIBILITY below them first (`fair`); such a rank is forced here. A budget is forced
-small here where a budget is meant. A run of HiGHS whose status says nothing of
-the program, or whose optimum misses it, is run again on fresh instances first (`kept.Kept.run`);
-such a status and such an optimum are forced here. Parts of a tier that share no row share its
-programs, so the budget counts the rounds; a distance stage whose solve by LDL' misses its accuracy
-(forced) goes on by SuperLU.
+budget is forced small here where a budget is meant. A run of HiGHS whose status says nothing of the
+program, whose basis is singular, or whose optimum misses the program, stops the solve by name
+(`kept.Kept.run`); such a status, such a basis and such an optimum are forced here. A term that
+HiGHS would drop stops the solve by name before any program (`scaled.dropped`). Parts of a tier that
+share no row share its programs, so the budget counts the rounds; a distance stage whose solve by
+LDL' misses its accuracy (forced) goes on by SuperLU.
 """
 
 import itertools
@@ -20,6 +19,7 @@ import pytest
 
 from napkin.engine.solve import (
     DISTANCE_BUDGET,
+    DROPPED,
     FAIR_BUDGET,
     FLOW,
     INFEASIBLE,
@@ -31,6 +31,7 @@ from napkin.engine.solve import (
     SolveFailure,
     Solver,
     distance,
+    exact,
 )
 from napkin.engine.solve.kept import Kept, Status
 from napkin.program.config import Budgets
@@ -167,23 +168,19 @@ def test_a_row_missed_by_a_step_is_a_numerical_failure(monkeypatch):
     assert (stopped.name, stopped.step) == (NUMERICAL, 'the end check')
 
 
-def test_a_later_rank_with_no_answer_on_the_levels_held_exactly_solves_once_more(monkeypatch):
-    # the first distance step has no answer on the levels that fair sharing held exactly (forced): the
-    # solve runs once more, with each level held HIGHS_FEASIBILITY below it (`fair`), and answers
-    select, steps = distance.select, []
-
-    def once(face, w, budgets):
-        steps.append(w)
-        if len(steps) == 1:
-            raise SolveFailure(NUMERICAL, 'distance of the flows', 'forced')
-        return select(face, w, budgets)
-
-    monkeypatch.setattr(distance, 'select', once)
-    bottlenecks_answered(Solver().solve(cases.bottlenecks(objective=False)))
-    assert len(steps) == 2
+def test_a_term_that_highs_would_drop_stops_the_solve_by_name():
+    """A term 1e-10 of its row, which HiGHS drops without a word: the program that it would solve is
+    not the problem, so the solve stops before any program, by name and with the term's share."""
+    p = Problem()
+    a, b = p.unknown('a', 0.0, 1.0, FLOW, 1.0), p.unknown('b', 0.0, 1.0, FLOW, 1.0)
+    at_most(p, 'books', {a: 1.0, b: 1e-10}, 0.5)
+    stopped = failure(p)
+    assert (stopped.name, stopped.step) == (DROPPED, 'the working units')
+    assert stopped.reached == {'term': 1e-10}
+    assert 'a term of 1e-10 of its row, which HiGHS drops' in str(stopped)
 
 
-def test_a_failure_leaves_the_kept_solver_usable():
+def test_a_failure_leaves_the_solver_usable():
     solver = Solver(Budgets(fair_programs=1))
     with pytest.raises(SolveFailure):
         solver.solve(cases.bottlenecks(objective=False))
@@ -193,9 +190,8 @@ def test_a_failure_leaves_the_kept_solver_usable():
 
 def unknown(monkeypatch, failing):
     """Make the runs of HiGHS numbered `failing` (from one, over every instance) end with the status
-    kUnknown after the run itself, so that HiGHS holds the basis that the run reached, as a kept
-    instance did at 30,000 places (`kept`)."""
-    once, count = Kept._once, itertools.count(1)
+    kUnknown after the run itself."""
+    once, count = Kept.run, itertools.count(1)
 
     def run(self):
         found = once(self)
@@ -203,7 +199,7 @@ def unknown(monkeypatch, failing):
             found.status = Status.kUnknown
         return found
 
-    monkeypatch.setattr(Kept, '_once', run)
+    monkeypatch.setattr(Kept, 'run', run)
 
 
 def bottlenecks_answered(answer):
@@ -213,28 +209,9 @@ def bottlenecks_answered(answer):
     assert answer.x == pytest.approx([2, 2, 3], abs=6e-6)
 
 
-def test_a_fair_program_that_says_nothing_is_run_again_on_a_fresh_instance(monkeypatch):
-    # the first run finds the hard constraints feasible; the second is the first fair program
-    unknown(monkeypatch, {2})
-    bottlenecks_answered(Solver().solve(cases.bottlenecks(objective=False)))
-
-
-def test_a_fresh_instance_with_no_basis_comes_next(monkeypatch):
-    # two runs in a row say nothing: the second fresh instance answers (a third stops by name, below)
-    unknown(monkeypatch, {2, 3})
-    bottlenecks_answered(Solver().solve(cases.bottlenecks(objective=False)))
-
-
-def test_an_objective_program_that_says_nothing_is_run_again(monkeypatch):
+def test_a_status_that_says_nothing_of_the_program_stops_by_name_with_the_size(monkeypatch):
+    # with no objective, the first run is the first fair program
     unknown(monkeypatch, {1})
-    answer = Solver().solve(cases.bottlenecks(objective=True))
-    # a + b <= 4 and b + c <= 5 serve at most 9 - b W of 18 W: the least unmet is 9 W, at b = 0
-    assert sum(answer[('unmet', k)] for k in 'abc') == pytest.approx(9.0, abs=6e-6)
-    assert answer['b'] == pytest.approx(0.0, abs=6e-6)
-
-
-def test_a_status_that_fresh_instances_meet_too_stops_by_name_with_the_size(monkeypatch):
-    unknown(monkeypatch, {2, 3, 4})
     solver = Solver()
     with pytest.raises(SolveFailure) as caught:
         solver.solve(cases.bottlenecks(objective=False))
@@ -242,34 +219,46 @@ def test_a_status_that_fresh_instances_meet_too_stops_by_name_with_the_size(monk
     assert (stopped.name, stopped.step) == (NUMERICAL, 'fair sharing, tier 0')
     # the program of the tier: a, b, c and the level t; the two limits and the three claim rows
     assert stopped.reached == {'status': 'kUnknown', 'rows': 5, 'columns': 4}
-    assert 'kUnknown on a program of 5 rows and 4 columns, and so did two fresh instances' in str(stopped)
-    # the solver holds the last fresh instance, and it answers the next solve
+    assert str(stopped).endswith('kUnknown on a program of 5 rows and 4 columns')
+    # the solver answers the next solve
     monkeypatch.undo()
     bottlenecks_answered(solver.solve(cases.bottlenecks(objective=False)))
 
 
 def drifted(monkeypatch, failing):
-    """Make the runs of HiGHS numbered `failing` give values that miss their program, the first value
-    one unit high, as the values of a kept instance drifted from its rows at 30,000 places (`kept`)."""
-    once, count = Kept._once, itertools.count(1)
+    """Make the numbers of the bases of the runs numbered `failing` (`kept.Kept._vertex`) miss their
+    program, the first value one unit high."""
+    vertex, count = Kept._vertex, itertools.count(1)
 
-    def run(self):
-        found = once(self)
+    def numbers(self, run, columns, rows):
+        vertex(self, run, columns, rows)
         if next(count) in failing:
-            found.x = found.x.copy()
-            found.x[0] += 1.0
-        return found
+            run.x = run.x.copy()
+            run.x[0] += 1.0
+            run.row_value = self.A @ run.x
 
-    monkeypatch.setattr(Kept, '_once', run)
+    monkeypatch.setattr(Kept, '_vertex', numbers)
 
 
-def test_an_optimum_whose_values_miss_the_program_is_run_again(monkeypatch):
-    drifted(monkeypatch, {2})
+def test_a_singular_basis_stops_the_solve_by_name(monkeypatch):
+    """A basis whose matrix is singular has no numbers (`exact.Singular`, forced at the first program):
+    the solve stops by name, with the size of the program."""
+    vertex = Kept._vertex
+
+    def singular(self, run, columns, rows):
+        raise exact.Singular('forced')
+
+    monkeypatch.setattr(Kept, '_vertex', singular)
+    stopped = failure(cases.bottlenecks(objective=False))
+    assert (stopped.name, stopped.step) == (NUMERICAL, 'fair sharing, tier 0')
+    assert stopped.reached == {'status': 'kOptimal', 'rows': 5, 'columns': 4}
+    assert str(stopped).endswith('the basis of HiGHS is singular on a program of 5 rows and 4 columns')
+    monkeypatch.setattr(Kept, '_vertex', vertex)
     bottlenecks_answered(Solver().solve(cases.bottlenecks(objective=False)))
 
 
-def test_an_optimum_that_misses_on_fresh_instances_too_stops_by_name(monkeypatch):
-    drifted(monkeypatch, {2, 3, 4})
+def test_an_optimum_whose_values_miss_the_program_stops_by_name(monkeypatch):
+    drifted(monkeypatch, {1})
     stopped = failure(cases.bottlenecks(objective=False))
     assert (stopped.name, stopped.step) == (NUMERICAL, 'fair sharing, tier 0')
     # at t* = 1/3, a = b = 2 W; a read as 3 W misses a + b <= 4 W by 1 W of 1 + 3 + 2, its size

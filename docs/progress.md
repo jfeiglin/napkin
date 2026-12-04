@@ -27,10 +27,10 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 | 1 | R1, E1, F1 | Sparse sees each change. The reference of rule E and its census. Removal of dead code | A, tests, R | Merged: R1 (b3ca6a0), F1 (9ebce38), E1 (a06d5a0). [The census of rule E](audit/rule-e-census.md): no case of `tools/verify.py` changes, and each problem has one fixed point |
 | 2 | N1, N2, P1, F2 | One module of tolerances. One band for a bound. Commands and store. One program checker | R, A | Merged: N1 (b87e85c), P1 (cf9a6b0), F2 (a77bac5), N2 (3296993) |
 | 3 | L1, S1, F3 | One interface of a method. One builder of selections. One resolver of paths | R, A | Merged: F3 (75c5f29), S1 (9c08ee2), L1 (d3743ca) |
-| 4 | L2, S2, F4 | One integration loop. A new HiGHS instance for each solve. One fold of the core | A, R | Merged: F4 (762caf2). L2 and S2 run |
-| 5 | L3, A1, F5 | Component as a closed form. One adapter of SciPy. One collection | A, R | Waits |
+| 4 | L2, S2, F4 | One integration loop. A new HiGHS instance for each solve. One fold of the core | A, R | Merged: F4 (762caf2), L2 in part (e19cfe7: Sparse on the loop, the step cap), S2 (bb41436). L2 continues: Component and MovingDeclared on the loop, one step state, the cost of the cap |
+| 5 | L3, A1, F5 | Component as a closed form. One adapter of SciPy. One collection | A, R | F5 runs early: it needs only F4. L3 and A1 wait for L2 |
 | 6 | D2, DY1, F6 | One level of a stock. `napkin.dynamics` on public interfaces. Bands at compile time | R, A | Waits |
-| 7 | E2, D2c, F7 | Rule E of sharing. Removal of the ledger. Rules of declared solvers once | R, A | F7 runs early: it needs only F3. E2 and D2c wait |
+| 7 | E2, D2c, F7 | Rule E of sharing. Removal of the ledger. Rules of declared solvers once | R, A | Merged: F7 (475b434), early: it needs only F3. E2 and D2c wait |
 | 8 | C1, X1 | One locator of crossings. One serializer and checkpoint | A, R | Waits |
 | 9 | C2, M1 | Surfaces and the rest on a switch. Moments touch only what changed | A, R | Waits |
 | 10 | Z1, Z2, F8 | An immutable plan and resume without replay. Kinds, guards and documents | R | Waits |
@@ -49,7 +49,7 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 | Defect of the audit | Package |
 | --- | --- |
 | 3.1 A stock that approaches its goal stops the run | R1 (fixed: the plain goal and the logistic complete), C2 |
-| 3.2 Sparse gives a wrong answer and reports no failure | R1 (fixed) |
+| 3.2 Sparse gives a wrong answer and reports no failure | R1 (fixed), L2 (fixed: a pulse of a rate that reads a level that moves) |
 | 3.3 The method decides whether a model has an answer | L3 |
 | 3.4 The reference interpreter gives a wrong answer | V3 (fixed) |
 | 3.5 A checkpoint does not resume from its saved state | D2, Z1 |
