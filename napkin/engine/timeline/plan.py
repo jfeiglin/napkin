@@ -182,7 +182,7 @@ FORMULA = 'formula'  # evaluated at each read
 RATE = 'rate'  # the actual rate of a flow, which the continuous engine gives
 LINK = 'link'  # fixed: the id of the member that a link names, a text
 # A read of a collection (`Plan.collections`), evaluated at each read, has one of three kinds, which
-# sparse.py, component.py and former.py read until they read `Plan.collections` (F5 follow-up).
+# sparse.py and component.py read until they read `Plan.collections` (F5 follow-up).
 REDUCE = 'reduce'  # a reduction of resolved entries (`Plan.reductions`)
 LOOKUP = 'lookup'  # a keyed read `.at(x)` of resolved entries (`Plan.keyed`)
 DYNAMIC = 'dynamic'  # a read of a collection whose members change in a run (`Plan.dynamic`)
@@ -606,8 +606,8 @@ class Plan:
         self.described = {}  # `d.mean` or `d.std` -> (the distribution-valued value, `mean` or `std`)
         self.described_of = {}  # a distribution-valued value -> the engine names of its `.mean`, `.std`
         # The engine name of each read of a collection -> its `collections.Collection`, in the order in
-        # which the plan names them (`_collect`). Until sparse.py, component.py and former.py read it
-        # (F5 follow-up), they read the same objects by kind: reductions and keyed reads of resolved
+        # which the plan names them (`_collect`). Until sparse.py and component.py read it (F5
+        # follow-up), they read the same objects by kind: reductions and keyed reads of resolved
         # entries, and reads of a collection whose members change in a run.
         self.collections = {}
         self.reductions, self.keyed, self.dynamic = {}, {}, {}

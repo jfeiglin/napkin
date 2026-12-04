@@ -19,7 +19,7 @@ So no module of `napkin` outside the collection object:
   a later entry replaces the one found so far.
 
 The modules in NOT_YET_MOVED still read the reads of collections by kind. The follow-up of package F5
-moves them once the packages that own them now (L2 and S2) are merged, then deletes the set.
+moves them once the package that owns them now (L2) is merged, then deletes the set.
 """
 
 import ast
@@ -37,7 +37,7 @@ HOME = TIMELINE / 'collections.py'
 PLAN = TIMELINE / 'plan.py'
 
 # The modules that still read the reads of collections by kind, until the follow-up of package F5.
-NOT_YET_MOVED = {TIMELINE / 'sparse.py', TIMELINE / 'component.py', TIMELINE / 'former.py'}
+NOT_YET_MOVED = {TIMELINE / 'sparse.py', TIMELINE / 'component.py'}
 
 KINDS = {'REDUCE', 'LOOKUP', 'DYNAMIC'}
 VIEWS = {'reductions', 'keyed', 'dynamic'}
