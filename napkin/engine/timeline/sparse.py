@@ -82,7 +82,7 @@ from .collections import combined, dynamic_value, looked_up, selected
 from .contacts import put_bounds
 from .lines import asked_of, exempt_of
 from .network import IN, OUT, SIDES, Asked, Instant, network_of
-from .plan import DYNAMIC, FORMULA, LOOKUP, REDUCE
+from .plan import DYNAMIC, FORMULA, LOOKUP, REDUCE, SPARSE
 from .reads import lazily
 from .record import collocated, fitted
 from .region import Region, key_surfaces
@@ -544,18 +544,42 @@ def identifiable_network(net, connections, plan):
 
 class Sparse(MovingTransfers, Way):
     """Connected sets on the sparse integrator from the time `t` on (see the module), a way of a run
-    (`ways.py`): one set, or the sets of `sets` in the order of their levels (`levels`), where the
-    settings of a set read the rates of a set of an earlier level that move, so that they integrate
-    together. An independent group can prepare one dense step past a scheduled observation.
+    (`ways.py`): one set, or the sets of `sets` in the order of their levels (the run's levels of
+    their ids `keys`), where the settings of a set read the rates of a set of an earlier level that
+    move, so that they integrate together. An independent group can prepare one dense step past a scheduled observation.
     The run commits its incoming trajectory through each observation. Settlement retires a
     group whose equations changed and retains the others."""
 
-    def __init__(self, run, sets, values, t, key, levels=None, given=None):
+    method = SPARSE
+    sample_on_read = True
+    records_on_arrival = False  # its step is recorded when it ends, or when a reader needs it
+    looks_ahead = True  # a step of its solver can end inside the band of a moment (`lookahead`)
+    last_carried = None  # the carried rates of the last evaluation of the field (`field`)
+    # Its state (`Way.state`): the state of its stores, its budgets of evaluations and steps, the
+    # constants that it read (`vector.constants`, which the constructor reads again), and the branches
+    # and keyed entries that it selected, which `restored` installs again.
+    saved = (
+        't y brief brief_from evaluations vector.constants switches selected signs selection held_rates '
+        'local_steps last_step held_comparisons amounts'
+    )
+    derived = (
+        'sets keys set_levels key alive solver _history_end _history_rows _opening_balances _drift plan run '
+        'recorder stores place net recorded flows leg_rows capture stepped capped end_settings following '
+        'vector outputs measured decided decision_cost unpaid cap_turns setting_names settings size '
+        'request_nodes exempt below constant_requests identifiable levels lower upper faces atol incidence '
+        'traffic reads pending_evaluations key_times through_stores held_levels lower_flags upper_flags '
+        'kept_stores kept_flows node_moves region surfaces deciding switching labels rank_switches '
+        'lookup_flows sided _sides_of switch_layers armed_faces first clock contact_clocks contacted '
+        'contacts band_contacts next_clock sides last_carried last_rates held_since held_slopes'
+    )
+
+    def __init__(self, run, sets, values, t, keys, saved=None):
         plan = self.plan = run.plan
-        sets = list(sets)
-        levels = [0] * len(sets) if levels is None else list(levels)
-        self.sets, self.set_levels = sets, levels  # which a checkpoint names (`saved.py`)
-        self.key, self.alive = key, True
+        sets, keys = list(sets), list(keys)
+        # The level of each set, from the lowest (`ways.Ways.levels`).
+        levels = [run.ways.levels[key] - run.ways.levels[keys[0]] for key in keys]
+        self.sets, self.keys, self.set_levels = sets, keys, levels  # which a checkpoint names (`saved.py`)
+        self.key, self.alive = keys[0], True
         self.solver, self.pending = None, None
         self._history_end = None
         self._history_rows = None
@@ -615,7 +639,7 @@ class Sparse(MovingTransfers, Way):
             stores,
             self.selection,
             earlier,
-            given,
+            None if saved is None else saved['vector.constants'],
             self.following,
             {name for name in formulas if plan._is_rate(name)} | set(defined),
         )
@@ -742,7 +766,7 @@ class Sparse(MovingTransfers, Way):
                 if getattr(plan.values.get(name), 'node', None) is not None
             ]
 
-        self.moves = moves
+        self.node_moves = moves
         surfaces = integrate.surfaces_of(nodes_of([*names, *defined]), formulas, moves)
         self.region = Region(surfaces, key_surfaces(plan, plan.expansion_of(names).leaves, moves, formulas))
         self.surfaces = self.region.surfaces
@@ -962,8 +986,17 @@ class Sparse(MovingTransfers, Way):
             self.below = False
             self.asked(*self._held(t, y), accepted=True)
 
-    sample_on_read = True
-    records_on_arrival = False  # its step is recorded when it ends, or when a reader needs it
+    @property
+    def arguments(self):
+        return self.sets, self.keys, self.t, dict(zip(self.stores, self.y.tolist(), strict=True))
+
+    def restored(self):
+        """A group that had selected its branches installs them again (`choose`); its keyed reads keep
+        the entries that they had selected."""
+        if self.selected:
+            selection = dict(self.selection)
+            self.choose(self.signs)
+            self.selection.update(selection)
 
     def answers_at(self, t, incoming, flows):
         pending = self.pending
@@ -1106,7 +1139,7 @@ class Sparse(MovingTransfers, Way):
             self.place,
             (self.lower, self.upper),
             self._side,
-            self.moves,
+            self.node_moves,
             self._branch_rates,
             self.choose,
             self.plan.units.comparisons,
@@ -1217,7 +1250,7 @@ class Sparse(MovingTransfers, Way):
                     mode = None if outside(pair)(start) else 'band'
                 elif first * sign > 0:
                     mode = 'open'
-                    exact = integrate.fixed_clock(pair, reader(start), self.moves)
+                    exact = integrate.fixed_clock(pair, reader(start), self.node_moves)
                     if exact is None:
                         exact = self._held_root(pair, first, solution, start, end, reader, ends)
                     if exact is not None and start < exact <= end:
@@ -1323,7 +1356,7 @@ class Sparse(MovingTransfers, Way):
         sides = [
             (self.place[node.name], direction)
             for node, other, direction in ((pair[0], pair[1], 1), (pair[1], pair[0], -1))
-            if isinstance(node, nodes.Ref) and node.name in self.place and not self.moves(other)
+            if isinstance(node, nodes.Ref) and node.name in self.place and not self.node_moves(other)
         ]
         if not sides:
             return None
@@ -1400,7 +1433,7 @@ class Sparse(MovingTransfers, Way):
             self.surfaces,
             self.t,
             self._side(self.t, self.y),
-            self.moves,
+            self.node_moves,
             consumed=self.contact_clocks,
         )
         self.clock, self.next_clock, _ = clocks
@@ -1415,7 +1448,7 @@ class Sparse(MovingTransfers, Way):
                 self._side,
                 self._branch_rates,
                 self.place,
-                self.moves,
+                self.node_moves,
                 self.contacted,
             )
             self.signs.update(ranks)
@@ -1814,7 +1847,7 @@ class Sparse(MovingTransfers, Way):
             None if capture is None else (capture.samples.copy(), capture.previous, capture.last),
             (
                 self.measured,
-                getattr(self, 'last_carried', None),
+                self.last_carried,
                 self.brief,
                 self.brief_from,
                 self.contacts,

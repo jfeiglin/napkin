@@ -162,7 +162,7 @@ def engine_rows(model, keys, times):
     method = type(way).__name__
     levels = {
         flow: level
-        for group, level in zip(getattr(way, 'sets', ()), getattr(way, 'set_levels', ()), strict=True)
+        for group, level in (zip(way.sets, way.set_levels, strict=True) if method == 'Sparse' else ())
         for flow in group.flows
     }
     path = method, levels

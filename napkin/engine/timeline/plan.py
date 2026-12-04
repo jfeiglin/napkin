@@ -130,6 +130,7 @@ import functools
 import math
 from bisect import bisect_right
 from dataclasses import dataclass, replace
+from itertools import pairwise
 
 from ...core import expr as nodes
 from ...core.comparisons import Binding, SelectedScale
@@ -632,6 +633,7 @@ class Plan:
         self._fixed_filters = {}  # test tuple identity -> (tuple, whether all operands are immutable)
         self._fixed_lookups = {}  # the keyed reads that the inputs were found to fix (`_fixed`)
         self._expanded = {}
+        self._expansions = {}  # a node -> what it reads (`expansion`), until a definition changes
         self._expanding = False  # while an expansion is found: a read of one not found yet asks for it
         self._places = {}  # the place of each value in `values`, for `ordered`
         self._given = {(item.member, item.name): item for item in configuration.inputs}
@@ -1574,6 +1576,7 @@ class Plan:
         self.values[name] = made
         found.append((t, made))
         self._expanded.clear()
+        self._expansions.clear()
         self.units.comparisons.floors.clear()
         self._fixed_lookups.clear()
         self._members.clear()  # what the members of a keyed read read is found again too
@@ -2817,10 +2820,16 @@ class Plan:
         return found
 
     def expansion(self, node):
-        """What a node reads through formulas and reductions (`Expanded`)."""
-        names = nodes.names(node)
-        parts = [self.expanded(name) for name in sorted(set(names) - {'t'})]
-        return Expanded.union([Expanded(time='t' in names), *parts])
+        """What a node reads through formulas and reductions (`Expanded`). It is found once for a node
+        whose names all have their values, until a commit defines a value again (`define`)."""
+        found = self._expansions.get(node)
+        if found is None:
+            names = nodes.names(node)
+            parts = [self.expanded(name) for name in sorted(set(names) - {'t'})]
+            found = Expanded.union([Expanded(time='t' in names), *parts])
+            if all(name == 't' or name in self.values for name in names):
+                self._expansions[node] = found
+        return found
 
     def expansion_of(self, names):
         """What several values read through formulas and reductions (`Expanded`)."""
@@ -2970,7 +2979,20 @@ class Plan:
         def join(a, b):
             parent[root(a)] = root(b)
 
-        reads = {}
+        joined = {}  # the stores of `moving` that some leaves read -> the same, joined once
+
+        def moving_of(leaves):
+            """The stores of `moving` among some leaves. The first time that a set of such stores
+            comes, they are joined together: what reads them joins the first of them."""
+            stores = frozenset(filter(moving.__contains__, leaves))
+            found = joined.get(stores)
+            if found is None:
+                found = joined[stores] = tuple(stores)
+                for a, b in pairwise(found):
+                    join(('store', a), ('store', b))
+            return found
+
+        reads, near = {}, {}  # near: the stores of `moving` that a flow's settings or a problem read
         storeless = set()
         for name in flows:
             flow = self.flows[name]
@@ -2982,10 +3004,8 @@ class Plan:
             found = reads[name] = self.settings_reads(flow)
             if flow.kind == DIRECTED and flow.source is None and flow.sink is None:
                 storeless.add(name)
-            else:
-                for leaf in found.leaves:
-                    if leaf in moving:
-                        join(('store', leaf), name)
+            elif stores := near.setdefault(name, moving_of(found.leaves)):
+                join(('store', stores[0]), name)
             if name in self.solved_flows:
                 join(('solver', self.solved_flows[name]), name)
         problems = {}  # what the problem of each solver reads beyond the settings of its flows
@@ -2995,9 +3015,8 @@ class Plan:
             found = problems[sid] = self.field_inputs(
                 self.reads_now(Expanded.union(self.expansion(node) for node in self.solvers[sid].nodes(self)))
             )
-            for leaf in found.leaves:
-                if leaf in moving:
-                    join(('store', leaf), ('solver', sid))
+            if stores := near.setdefault(('solver', sid), moving_of(found.leaves)):
+                join(('store', stores[0]), ('solver', sid))
         sets, stores_of, owner = {}, {}, {}
         for item in list(parent):
             if isinstance(item, tuple) and item[0] == 'solver':
@@ -3012,10 +3031,15 @@ class Plan:
                         )
                     )
                 owner[key] = item[1]
-        for sid, found in problems.items():
-            for leaf in found.leaves:
-                if leaf in moving:
-                    stores_of.setdefault(root(('solver', sid)), set()).add(leaf)
+        added = set()  # (a set, the id of some stores that `moving_of` joined): added once
+
+        def add(key, stores):
+            if stores and (key, id(stores)) not in added:
+                added.add((key, id(stores)))
+                stores_of.setdefault(key, set()).update(stores)
+
+        for sid in problems:
+            add(root(('solver', sid)), near[('solver', sid)])
         for name in flows:
             sets.setdefault(root(name), ([], []))[1].append(name)
             for connection in self.flows[name].connections:
@@ -3023,9 +3047,7 @@ class Plan:
                     if end is not None:
                         stores_of.setdefault(root(name), set()).add(end)
             if name not in storeless:
-                for leaf in reads[name].leaves:
-                    if leaf in moving:
-                        stores_of.setdefault(root(name), set()).add(leaf)
+                add(root(name), near[name])
         place = self._place_of()
         for key, (stores, _) in sets.items():
             stores.extend(sorted(stores_of.get(key, ()), key=place))

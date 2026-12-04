@@ -483,7 +483,7 @@ def test_a_stop_after_its_moment_booked_a_resting_component_keeps_its_incoming_r
     stop = live.run()
     (way,) = live.ways.instances
     assert stop.stop.t == way.amounts.through == 1.5 and way.resting is not None
-    assert dict(saved._instance(way)[2])['arrival_rates'][0] == 1.5
+    assert saved._state_value(dict(saved._instance(way)[2])['arrival'])[0] == 1.5
 
 
 def test_a_restored_group_starts_its_solver_again_with_the_size_of_its_last_step():

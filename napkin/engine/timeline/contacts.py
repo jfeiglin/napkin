@@ -1,6 +1,5 @@
 """The bound values reached by the contacts of an installed segment."""
 
-import heapq
 from operator import itemgetter
 
 
@@ -60,27 +59,14 @@ def put_bounds(way, state, events):
 
 
 def continued_lines(way, levels, t):
-    """Restart just the held lines whose grouped placement kept the incoming level."""
-    rows = []
-    for name in levels:
-        if name in way.place:
-            row = way.place[name]
-            way.y[row], way.since[row] = levels[name], t
-            rows.append(row)
-    return rows
+    """Restart just the held lines whose grouped placement kept the incoming level
+    (`lines.LineState.restart`)."""
+    return way.lines.restart({way.place[name]: levels[name] for name in levels if name in way.place}, t)
 
 
 def put_lines(way, t=None, through=None, invalidate=True):
-    """Anchor each due line on its face and retire its old prediction. With no cutoff,
-    take one row, so a Lines step can re-share before the next row is consumed."""
-    events = []
-    while way.due and (through is None or way.peek() <= through):
-        at, row, _ = heapq.heappop(way.due)
-        kind = 'lower bound' if way.slope[row] < 0 else 'upper bound'
-        events.append((at, way.stores[row], kind))
-        way.since[row], way.slope[row] = at if t is None else t, 0.0
-        if invalidate:
-            way.version[row] += 1
-        if through is None:
-            break
-    return put_bounds(way, way.y, events)
+    """Anchor each due line on its face and retire its old prediction (`lines.LineState.meet`). With
+    no cutoff, take one row, so a Lines step can re-share before the next row is consumed."""
+    lines = way.lines
+    events = [(at, way.stores[s], kind) for at, s, kind in lines.meet(t, through, invalidate)]
+    return put_bounds(way, lines.y, events)

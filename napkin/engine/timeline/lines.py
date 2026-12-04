@@ -49,19 +49,112 @@ from ..requests import requests, within_band
 from .contacts import continued_lines, put_lines
 from .family import Columns, due_through
 from .network import BACKWARD, FORWARD, IN, OUT, SIDES, Asked, Instant, network_of
+from .plan import LINES
 from .way import Way
+
+
+class LineState:
+    """The line of each store of a way whose values hold between moments (Lines, and a declared
+    solver whose problem holds): from its value `y` at the time `since`, the store moves at the rate
+    `slope`. `y` is the array that the way holds as its own `y`, which the stocks read. A new line or a
+    contact changes the `version` of the line; `due` is the heap of (time, store, version) of the lines
+    that reach a bound. Only the operations here change a line: the way's own, and the contacts of the
+    way (`contacts.py`)."""
+
+    def __init__(self, y, since):
+        self.y, self.since = y, since
+        self.slope = np.zeros(len(y))
+        self.version = np.zeros(len(y), dtype=np.int64)
+        self.due = []
+
+    def value(self, s, t):
+        """The value of store s at time t, on its line."""
+        return self.y[s] + self.slope[s] * (t - self.since[s])
+
+    def values(self, t):
+        """The value of each store at time t, on its line."""
+        return self.y + self.slope * (t - self.since)
+
+    def line(self, s):
+        """The line of store s: (value, rate, since)."""
+        return float(self.y[s]), float(self.slope[s]), float(self.since[s])
+
+    def start(self, s, value, t, slope):
+        """Store s starts a new line at time t, from `value` at the rate `slope`."""
+        self.y[s], self.since[s], self.slope[s] = value, t, slope
+        self.version[s] += 1
+
+    def reaches(self, s, reach):
+        """The present line of store s reaches a bound at the time `reach`."""
+        heapq.heappush(self.due, (reach, s, int(self.version[s])))
+
+    def drop(self, s):
+        """The present line of store s has no event from now on."""
+        self.version[s] += 1
+
+    def end(self):
+        """No line has an event from now on."""
+        self.due = []
+
+    def peek(self):
+        """The time at which the next line reaches its bound, or inf."""
+        due = self.due
+        while due and due[0][2] != self.version[due[0][1]]:
+            heapq.heappop(due)
+        return due[0][0] if due else math.inf
+
+    def contacts(self, through):
+        """(time, store, kind) of each present line that reaches a bound through `through`."""
+        for reach, s, version in due_through(self.due, through):
+            if version == self.version[s]:
+                yield reach, s, 'lower bound' if self.slope[s] < 0 else 'upper bound'
+
+    def meet(self, t=None, through=None, invalidate=True):
+        """Each line that is due through `through` (with no cutoff, the next one) meets its bound,
+        and holds there from time t (or from the time at which it meets it); unless `invalidate` is
+        false, its old prediction goes. Gives (time, store, kind) of each."""
+        met = []
+        while self.due and (through is None or self.peek() <= through):
+            at, s, _ = heapq.heappop(self.due)
+            met.append((at, s, 'lower bound' if self.slope[s] < 0 else 'upper bound'))
+            self.since[s], self.slope[s] = at if t is None else t, 0.0
+            if invalidate:
+                self.version[s] += 1
+            if through is None:
+                break
+        return met
+
+    def restart(self, levels, t):
+        """The stores of `levels` ({store: value}) start their lines again at time t from their
+        values, at their rates. Gives the stores."""
+        for s, level in levels.items():
+            self.y[s], self.since[s] = level, t
+        return list(levels)
 
 
 class Lines(Way):
     """Sets of one run that run on lines, from the time `t` on (see the module). `keys` are the
     ids that the run gives the sets."""
 
-    def __init__(self, run, sets, values, t=0.0, keys=None):
+    method, gathers, holds_rates = LINES, True, True
+    # Its state (`Way.state`): the lines of its stores (`LineState`, whose values where they start are
+    # the values of the arguments), what it asked and its rates, the flags of its stores (`instant`),
+    # and its members, those of the sets that left it too, as they are; the constructor makes the rest
+    # from its arguments, and the instant from the saved flags.
+    saved = (
+        'lines.since lines.slope lines.version lines.due value rate asked instant.lower instant.upper '
+        'instant.selected stale selected closed members flows_of dead dead_flows alive amounts'
+    )
+    derived = (
+        't0 sets keys plan recorder columns net recorded flows stores requests request_nodes capped '
+        'capacities end_settings stepped y lines lower upper faces instant place row leg_rows'
+    )
+
+    def __init__(self, run, sets, values, t, keys, saved=None):
         plan = self.plan = run.plan
         self.t0 = float(t)
         self.sets = list(sets)  # its sets, which a checkpoint names (`saved.py`)
-        keys = list(keys if keys is not None else range(len(sets)))
-        self.keys = keys
+        keys = self.keys = list(keys)
         self.run, self.recorder, self.columns = run, run.recorder, Columns(run)
         stores = [name for connected in sets for name in connected.stores]
         place = {name: k for k, name in enumerate(stores)}
@@ -79,19 +172,19 @@ class Lines(Way):
                     self.end_settings.append((SIDES.index(side), place[store], 'capacity', end.capacity))
         self.stepped = frozenset(name for connected in sets for name in connected.stepped)
         self.y = np.array([float(values[name]) for name in stores])
-        self.since = np.zeros(len(stores))
-        self.slope = np.zeros(len(stores))
+        self.lines = LineState(self.y, np.zeros(len(stores)))
         self.lower = np.array([run.bounds[name][0] for name in stores])
         self.upper = np.array([run.bounds[name][1] for name in stores])
         self.faces = StockFaces.of(run, stores, self.lower, self.upper)
         self.value = np.zeros(len(self.flows))  # what the network gives of each flow
         self.amounts = HeldAmounts(t, len(connections))
         self.rate = np.zeros(len(connections))  # the rate of each connection
-        self.version = np.zeros(len(stores), dtype=np.int64)
-        self.due = []  # (time, store, version): a line that reaches a bound
         self.stale = set()  # the stores that left a bound since their part was solved
-        self.asked = None
+        # What the lines asked, and the instant of their flags, which a restored instance has (`saved`).
+        self.asked = None if saved is None else saved['asked']
         self.instant = None
+        if self.asked is not None:
+            self.instant = Instant(self.net, self.asked, saved['instant.lower'], saved['instant.upper'])
         # Whether a moment may solve downstream only (see the module).
         self.closed = (
             self.net.plain
@@ -158,13 +251,10 @@ class Lines(Way):
 
     # ---- lines ------------------------------------------------------------------------------------
 
-    def _value(self, s, t):
-        return self.y[s] + self.slope[s] * (t - self.since[s])
-
     def _flags(self, stores, t):
         """Set the flags of stores from their values at time t."""
         for s in stores:
-            value = self._value(s, t)
+            value = self.lines.value(s, t)
             self.instant.lower[s] = self.faces.at_lower(s, value)
             self.instant.upper[s] = self.faces.at_upper(s, value)
 
@@ -220,13 +310,13 @@ class Lines(Way):
     def _lines(self, t, stores, forced=()):
         """Start again the line of each store whose rate changed (or that is `forced`), from its
         value at t."""
-        net, instant = self.net, self.instant
+        net, instant, lines = self.net, self.instant, self.lines
         changed_faces = {}
         for s in sorted(set(stores) | set(forced)):
             incoming, outgoing = self.rate[net.ends[IN].of(s)], self.rate[net.ends[OUT].of(s)]
             inflow, outflow = float(incoming.sum()), float(outgoing.sum())
             slope = inflow - outflow
-            value = self._value(s, t)
+            value = lines.value(s, t)
             low, high = self.faces.at_lower(s, value), self.faces.at_upper(s, value)
             if low or high:
                 # A store at its bound, held or released (`Instant.settle`): a rate within the
@@ -250,23 +340,22 @@ class Lines(Way):
                 changed_faces[s] = OUT if low else IN
             elif self.resting_rates is not None and s in self.resting_rates.sides:
                 changed_faces[s] = None
-            if slope == self.slope[s] and s not in forced:
+            if slope == lines.slope[s] and s not in forced:
                 continue
             if t > self.t0 and slope == 0 and s not in forced:
                 value = float(self.run.stock_balance(self.stores[s], t))
-            self.y[s], self.since[s], self.slope[s] = value, t, slope
-            self.version[s] += 1
+            lines.start(s, value, t, slope)
             self.recorder.add(self.stores[s], t, float(value), float(slope))
             reach = self.faces.contact(s, value, slope, t, self.stores[s])
             if reach <= self.run.clock.apart(self.plan.horizon):
-                heapq.heappush(self.due, (reach, s, int(self.version[s])))
+                lines.reaches(s, reach)
         self.balance_rates(changed_faces, self.rate, t)
 
     # ---- moments ----------------------------------------------------------------------------------
 
-    def begin(self, t=None):
-        """Every set from its start (or from time t)."""
-        t = self.t0 if t is None else t
+    def begin(self):
+        """Every set from its start."""
+        t = self.t0
         self.asked = self._asked(t)
         count = len(self.stores)
         self.instant = Instant(self.net, self.asked, np.zeros(count, dtype=bool), np.zeros(count, dtype=bool))
@@ -277,23 +366,6 @@ class Lines(Way):
         for k, name in enumerate(self.recorded):
             self.recorder.add(name, t, float(self.value[k]), 0.0)
         self._lines(t, (), forced=range(count))
-
-    def refresh(self, t):
-        """At a key time: the parts of the flows and endpoints whose settings changed are solved again,
-        whole."""
-        asked = self._asked(t)
-        old = self.asked
-        net = self.net
-        changed = set(
-            net.of[np.flatnonzero((asked.request != old.request) | (asked.capacity != old.capacity))].tolist()
-        )
-        ends = np.argwhere((asked.end_request != old.end_request) | (asked.end_capacity != old.end_capacity))
-        for side, s in ends.tolist():
-            changed.update(net.of[net.ends[side].of(s)].tolist())
-        changed = {f for f in changed if not self.dead_flows[f]}
-        self.asked = asked
-        self.instant = Instant(net, asked, self.instant.lower, self.instant.upper)
-        self._moment(t, changed)
 
     def _moment(self, t, seeds, forced=()):
         """Solve again the parts of the flows `seeds` and of the stores that left a bound, or, where
@@ -372,7 +444,7 @@ class Lines(Way):
         """The set `key` leaves the lines: its stores have no event from now on."""
         for s in self.members.pop(key):
             self.dead[s] = True
-            self.version[s] += 1
+            self.lines.drop(s)
             self.stale.discard(s)
         for f in self.flows_of.pop(key):
             for c in (f,) if self.net.plain else self.net.conns.of(f):
@@ -392,7 +464,7 @@ class Lines(Way):
 
     def level_at(self, store, t):
         """The value of a store at time t, on its present line."""
-        return float(self._value(self.place[store], t))
+        return float(self.lines.value(self.place[store], t))
 
     def rate_at(self, name, t):
         """What the network gives of a flow: its actual rate, a route's signed rate, or a served
@@ -401,15 +473,11 @@ class Lines(Way):
 
     def linear(self, store):
         """The line of a store: (value, rate, since)."""
-        s = self.place[store]
-        return float(self.y[s]), float(self.slope[s]), float(self.since[s])
+        return self.lines.line(self.place[store])
 
     def peek(self):
         """The time at which the next line reaches its bound, or inf."""
-        due = self.due
-        while due and due[0][2] != self.version[due[0][1]]:
-            heapq.heappop(due)
-        return due[0][0] if due else math.inf
+        return self.lines.peek()
 
     def step(self, levels=()):
         """The next line that reaches its bound: the store is put on its bound, and the parts of its
@@ -419,16 +487,15 @@ class Lines(Way):
         s = self.place[store]
         self.run.now = reach
         before = self.value.copy()
-        versions = self.version.copy()
+        versions = self.lines.version.copy()
         self._moment(reach, (), forced=(s, *continued_lines(self, levels, reach)) if levels else (s,))
-        stores = [self.stores[k] for k in np.flatnonzero(self.version != versions).tolist()]
+        stores = [self.stores[k] for k in np.flatnonzero(self.lines.version != versions).tolist()]
         rates = [self.recorded[g] for g in np.flatnonzero(self.value != before).tolist()]
         return stores, rates, True
 
     def timing_events(self, through):
-        for reach, s, version in due_through(self.due, through):
-            if version == self.version[s]:
-                yield reach, self.stores[s], 'lower bound' if self.slope[s] < 0 else 'upper bound'
+        for reach, s, kind in self.lines.contacts(through):
+            yield reach, self.stores[s], kind
 
     def snap(self, t=None, through=None):
         """Put each due store on its bound at the time of the moment."""

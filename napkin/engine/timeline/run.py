@@ -621,7 +621,7 @@ class Run:
             return self.written[name]
         if kind == STATE and t == self.now == self.accepted and name in self.ways.set_of:
             way = self.ways.instance_of(name)
-            if getattr(way, 'trial', None) is None and self.moment.phase != 'settle':
+            if way.trial is None and self.moment.phase != 'settle':
                 return probed(float(self.stock_balance(name, t)))
         if t == self.now and name in self.bound_at:
             return self.bound_at[name]
@@ -1216,7 +1216,8 @@ class Run:
                 earlier = [at for at in self.triggers.separate_contacts(moment, threshold) if at < moment]
                 if independent:
                     for way in self.ways.instances:
-                        way.lookahead(moment, threshold)
+                        if way.looks_ahead:
+                            way.lookahead(moment, threshold)
                         first = min(way.separate_contacts(moment, threshold), default=math.inf)
                         if first < moment:
                             earlier.append(first)

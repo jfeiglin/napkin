@@ -1,13 +1,24 @@
 # The six methods
 
-Between two moments, each connected set runs on one method. A method is a `Way` in the code
-(`napkin/engine/timeline/way.py`). `Ways` (`napkin/engine/timeline/ways.py`) holds the instances of
-a run and gives the timeline the same operations for every method:
+Between two moments, each connected set runs on one method. A method is a class of the abstract
+`Way` (`napkin/engine/timeline/way.py`). `Way` declares the operations that each method does, and
+one constructor, `(run, sets, values, t, keys, saved)`, for every method:
 
-- the value of a stock and the rate of a flow at a time inside the present window of an instance;
-- `peek()`, the time of the next event inside an instance, and `step()`, which commits it;
+- `begin()`, which starts the instance at its time;
+- `level_at`, `rate_at` and `answers_at`: the value of a stock, the rate of a flow and the answers of
+  the flows at a time inside the present window of the instance; `linear`, the line of a stock;
+- `peek()`, the time of the next event inside the instance, and `step()`, which commits it;
+- `timing_events`, the contacts that the instance located, and `snap`, which puts them on their
+  bounds;
 - `cut(t)`, which commits a segment that went past a moment up to that moment;
-- `build(sets, values, t)` and `retire(ids)`.
+- `retire(key)`, when a set leaves the instance.
+
+`Ways` (`napkin/engine/timeline/ways.py`) holds the instances of a run. It builds each instance
+through the registry of the methods (`ways.WAYS`), which maps the name of a method to its class. A
+caller asks an instance what its method can do (for example `moves`, `records_on_arrival` or
+`looks_ahead`), not which class it is. Each class declares its state (`Way.state`): what a
+checkpoint saves of an instance, and what the constructor and `Way.restored` make again from it
+(`napkin/engine/timeline/saved.py`).
 
 The engine terms on this page (connected set, segment, ledger, switch) are defined in
 [README.md](README.md#engine-terms). The other terms are in
@@ -131,10 +142,9 @@ The `found.way` of a MovingDeclared set is `declared` with `found.moves` true.
 together, as rows of arrays. Such a flow asks `min(request, capacity)` from moment to moment, so its
 stocks are straight lines.
 
-- `begin(t)` evaluates the rates of every row as columns and starts their lines.
-- `advance(until)` takes, in time order, each row whose stock reaches its bound before `until`. The
-  stock is put exactly on the bound, and the flow stops.
-- `refresh(t)` evaluates the rates again at a key time and starts again the lines whose rate changed.
+- `begin()` evaluates the rates of every row as columns and starts their lines.
+- `peek()` and `step()` take, in time order, each row whose stock reaches its bound. The stock is put
+  exactly on the bound, and the flow stops.
 
 A formula that the members of a template share is evaluated once over the rows. The recorder takes
 exact pieces at each change of a line.
