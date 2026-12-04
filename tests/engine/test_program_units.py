@@ -1,4 +1,10 @@
-"""The linear programs of local sharing in the working units of the solve library (`solve/scaled.py`).
+"""Local sharing at every scale, and the linear programs of the solve library in its working units
+(`solve/scaled.py`).
+
+Local sharing is rule E (`sharing.general`): each point shares in closed form, and no linear program
+reads its rates, so a small claim beside large flows and a small term in a row of large ones get their
+shares as the oracle gives them. The linear programs of local sharing that rule E replaced failed
+there, and the declared solvers still use the solve library.
 
 HiGHS refuses a program with a coefficient of 1e15 or more, and linprog then reports it as a program
 with no answer; it drops a coefficient of 1e-9 or less without a word; and it holds each row only to
@@ -21,8 +27,8 @@ either end (change 35):
 - a term that HiGHS drops from a program stops the run by name (`solve.scaled.dropped`); one above
   that and below its tolerance on the row is a known limit (change 44).
 
-The models take the general solver (`sharing.general`) where the closed forms of local
-sharing would take them, as `test_bound_release.py` does.
+The models take the general path of rule E (`sharing.general`) where the closed forms of local
+sharing would take them.
 """
 
 from __future__ import annotations
@@ -195,38 +201,11 @@ def test_a_term_that_highs_drops_is_its_share_of_its_row():
     assert dropped(sp.csr_array([[1.0, 1e-16]])) == 0
 
 
-@pytest.mark.parametrize('leg', [1e-10, 1e-12])
-def test_a_term_that_highs_drops_from_a_program_of_local_sharing_stops_the_run_by_name(leg, monkeypatch):
-    """Buy's term in the items' row is `leg` of the supply's (its fraction is in [0, 1], the rates in
-    L/h), which HiGHS drops: the answer would serve buy in full, and pay 1 L/h, where it can have 1%.
-    The run stops by name (`solve.scaled.dropped`)."""
-    general(monkeypatch)
-    record = Run(Plan.of(items(leg), Configuration(Request(1)))).run()
-    assert record.failure.detail('kind') == 'sharing_scale'
-    assert f'a term of {leg:g} of its row, which HiGHS drops' in record.failure.detail('message')
-
-
-@pytest.mark.parametrize(
-    'leg',
-    [
-        1e-6,
-        1e-4,
-        *[
-            pytest.param(
-                leg,
-                marks=pytest.mark.xfail(
-                    strict=True,
-                    reason='a claim whose dual is FAIR_DUAL (1e-9) or less is not held at its level '
-                    '(change 45): buy, whose dual is its share of the row, is served 1.0 at 2e-9 and at '
-                    '1e-7, and use gets less than its share by what buy takes more',
-                ),
-            )
-            for leg in (2e-9, 1e-7)
-        ],
-    ],
-)
+@pytest.mark.parametrize('leg', [1e-12, 1e-10, 2e-9, 1e-7, 1e-6, 1e-4])
 def test_a_small_term_holds_its_claim_at_the_level_of_its_row(leg, monkeypatch):
-    """Buy, whose leg takes `leg` L/h of the items, shares them with use at 1 / (100 + leg)."""
+    """Buy, whose leg takes `leg` L/h of the items, shares them with use at 1 / (100 + leg). Rule E
+    has no program: the linear programs that it replaced dropped buy's term at 1e-10 and 1e-12 (and the
+    run stopped by name), and did not hold buy's claim at its level at 2e-9 and 1e-7 (change 45)."""
     general(monkeypatch)
     program = items(leg)
     record = Run(Plan.of(program, Configuration(Request(1)))).run()

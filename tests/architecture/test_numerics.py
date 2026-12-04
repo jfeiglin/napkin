@@ -61,11 +61,7 @@ CONSTANTS = {'math.pi', 'math.e', 'math.tau', 'math.inf', 'np.pi', 'np.e', 'np.i
 
 # The functions that still test a value at a bound with the amount tolerance of a run, and the band
 # that each goes onto. An entry leaves the list once its function reads the amount tolerance no more.
-AMOUNT_BANDS = {
-    'napkin/engine/timeline/moment.py split_ties': (
-        'a store at its bound in the split classes of an endpoint: it goes onto `numerics.on_bound`'
-    ),
-}
+AMOUNT_BANDS = {}
 
 
 def _module(path):

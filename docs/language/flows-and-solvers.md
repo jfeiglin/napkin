@@ -398,6 +398,34 @@ solver that names the four outgoing rates gives each of A, B and C 1/3 L/h. A so
 The engine honors the stock bounds, the junctions and the local rules also when several rates depend
 on one another. An empty or a full stock alone needs no solver.
 
+### Rates that depend on one another
+
+The engine finds such rates by one rule (rule E, [change 36](../design/decisions.md#change-36)).
+Each limit and each request is a point that some flows meet:
+
+- a capacity, of a flow or of an endpoint;
+- the empty face of a stock at its lower bound: the stock sends out at most what comes in;
+- the full face of a stock at its upper bound: the stock takes in at most what goes out;
+- a request, of a flow or of an endpoint;
+- the pull of an empty stock and the push of a full stock: each raises the flows on the other side
+  of the stock until the stock balances. Such a flow can go above its request, but never above a
+  capacity.
+
+Each point shares by the allocation of its endpoint. A flow carries the most that its requests, pulls
+and pushes ask, but not more than the least that its limits offer. The rates are the state where all
+points agree.
+
+- If there is one such state, the engine uses it. Thus a ring of stocks at their bounds can carry a
+  rate around it: a flow that asks for it moves it.
+- If there are several, the engine uses the state that one class at each endpoint gives, if it is
+  one of them. The trace shows a note.
+- If not, the run stops with the kind `sharing_undetermined`. The message names the stocks and the
+  flows. A ring of two empty stocks with nothing else is such a case: any rate can go around it.
+
+A stock on a bound stays there while its rates keep it there. At a moment, the engine finds the
+rates with each stock held on its bounds. A stock whose net rate moves it off its bound, by more
+than 10⁻¹² of the rates at the stock, is free after the moment. The rates are the same.
+
 ## Declared solvers
 
 A **solver** is a declared solver that an entity owns. It sets the rates and the values that it

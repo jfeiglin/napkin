@@ -420,8 +420,9 @@ This run stops at 40 h, before the stage of `operator.decide`.
 
 **Resume.** Use the same platform, program, engine version, numerical settings and seed. If you
 resume without an edit, the record is the record of the uninterrupted run, bit for bit
-([Reproducibility](../language/numerics.md#reproducibility)): at each moment, every solver starts
-again from the state of its step, which a checkpoint saves (`continuous/loop.py`). A stage that
+([Reproducibility](../language/numerics.md#reproducibility)): every solver starts again at the
+same points, from the state of its step, which a checkpoint saves with the rest of a step that a
+moment kept (`continuous/loop.py`, `Sparse.cut`). A stage that
 stopped runs again from its start. Its draws use the same keys, so they are the same. A checkpoint of another program or another engine version is
 refused with `CheckpointError`.
 
@@ -605,7 +606,8 @@ The kinds (`failures.KINDS`):
 | `contact_residue` | A contact puts a store on its bound or on a threshold, and the level of its method misses that level by more than the comparison band of the store. |
 | `sharing_failed` | Local sharing finds no rates: its rows have no answer, or its calculation does not settle. |
 | `sharing_scale` | A program of local sharing has a term that HiGHS drops. |
-| `sharing_undefined` | Local sharing has no answer that the spec defines: a ring of stores at a bound, or a request at an endpoint that a route meets. |
+| `sharing_undefined` | Local sharing has no answer that the spec defines: a request at an endpoint that a route meets, or a ring of stores at a bound among the flows that a declared solver does not name. |
+| `sharing_undetermined` | Rule E of local sharing has more than one answer, or none that the engine finds, and one class at each endpoint gives none. |
 | `solver_language` | The problem of a declared solver has a form that its constraint language does not have. |
 | `solve_refused` | The solve library refuses the problem of a declared solver as the run makes it. |
 | `solve_failed` | A declared solver cannot give the answer of its selection order. |

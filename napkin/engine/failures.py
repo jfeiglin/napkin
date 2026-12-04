@@ -108,8 +108,12 @@ KINDS = {
     'sharing_failed': 'Local sharing finds no rates: its rows have no answer, or its calculation does not settle.',
     'sharing_scale': 'A program of local sharing has a term that HiGHS drops.',
     'sharing_undefined': (
-        'Local sharing has no answer that the spec defines: a ring of stores at a bound, or a request '
-        'at an endpoint that a route meets.'
+        'Local sharing has no answer that the spec defines: a request at an endpoint that a route meets, '
+        'or a ring of stores at a bound among the flows that a declared solver does not name.'
+    ),
+    'sharing_undetermined': (
+        'Rule E of local sharing has more than one answer, or none that the engine finds, and one class '
+        'at each endpoint gives none.'
     ),
     'solver_language': 'The problem of a declared solver has a form that its constraint language does not have.',
     'solve_refused': 'The solve library refuses the problem of a declared solver as the run makes it.',

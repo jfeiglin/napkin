@@ -107,8 +107,8 @@ SMALL = {
 # The everyday networks: the cheapest seeds of 0-199 that agree with the reference and that, together,
 # have each method that a network can have (158: family, lines, component and sparse) and each kind of
 # request (158: constant; 141: keyed; 159: least; 157: time; 150: store), and two seeds of the local
-# sharing on Component (38: a store on its bound between moving flows; 105: a ring of stores on a
-# bound, which has no sharing).
+# sharing on Component (38: a store on its bound between moving flows; 105: a ring of two empty stores,
+# where rule E has more than one answer, so that every method stops with `sharing_undetermined`).
 EVERYDAY_SEEDS = (158, 141, 159, 157, 150, 38, 105)
 # The deep profile: all the networks of 0-2199 (about 6 min with 2 workers).
 DEEP_SEEDS = range(2200)
@@ -140,7 +140,7 @@ KNOWN = {
 }
 # The cases that the reference interpreter does not cover today.
 UNCOVERED = {
-    *('slide', 'refuse', 'remedy_formula', 'remedy_copy', 'goal_plain', 'goal_max', 'logistic', 'relay'),
+    *('refuse', 'remedy_formula', 'remedy_copy', 'goal_plain', 'goal_max', 'logistic', 'relay'),
     *('pulse_plan_picks_sparse', 'pulse_resolution', 'resume_rest'),
     *(f'network-{seed}' for seed in SEEDS_UNCOVERED),
 }

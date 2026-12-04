@@ -270,6 +270,16 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   the general path. The instants of local sharing, Family and Lines call it, where eight copies of the
   rule were, and `tests/architecture/test_sharing.py` guards that no other module defines a closed form
   of sharing. No answer changes (audit 5.1) (E2).
+- Changed: local sharing follows rule E ([change 36](docs/design/decisions.md#change-36)): each
+  endpoint shares by its own allocation, and a flow gets the least offer of its points. Where rates
+  depend on one another, the engine finds the fixed point of the points by sweeps. Where rule E has
+  more than one answer, the answer of one class at each endpoint is used if it holds, with a note in
+  the trace; else the run stops with the new kind `sharing_undetermined`. A store on a bound stays
+  there unless one solve with it held moves it off (a test of the sign) (E2).
+- Fixed: `slide.scn` runs, and each flow gets 1 L/h (audit 4.1). `tier.scn` gives `rival` and
+  `ship` 1/2 L/h each, and `order_one_tank.scn` and `order_two_tanks.scn` give `f1` 5/6 L/h and `f2`
+  1/6 L/h (audit 4.4). A ring of stores at a bound runs where rule E has one answer. The other cases of
+  `tools/verify.py` keep their answers (E2).
 - Fixed: a checkpoint resumes bit for bit. Each moving way declares the state of its step (the time,
   the last step, the count of evaluations), and its solver starts again at each moment from that
   state, in the run with no stop as in a resumed run. A catalogue model (washington_dc) resumes from

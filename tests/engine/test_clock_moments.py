@@ -104,7 +104,8 @@ def compare(seed, edit=False, method=None):
 
 
 # The reference interpreter covers 199 of the seeds 0-199, straight through and after the edit (not
-# seed 105: a ring of stores).
+# seed 105: a ring of two empty stores, where rule E has more than one answer; every method stops with
+# `sharing_undetermined`).
 COVERED = 199
 
 

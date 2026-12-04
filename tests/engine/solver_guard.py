@@ -112,8 +112,11 @@ class Guard:
         )
 
     def check_continuation(self, way, t):
-        # Each group ends its step at the moment and starts the next one there (`Sparse.observe`).
-        assert way.t == t and way.pending is None and way.solver is None, (t, way.t, way.stores)
+        # Each group stands at the moment with no solver: it ended its step there, or it keeps the rest
+        # of a step that goes on past the band of the moment (`Sparse.cut`).
+        pending = way.pending
+        assert way.t == t and way.solver is None, (t, way.t, way.stores)
+        assert pending is None or pending.end > way.run.clock.apart(t), (t, pending[:2], way.stores)
         self.groups += 1
         kept = _kept_field(way, t)
         fresh = _current_field(way, t)

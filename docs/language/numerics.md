@@ -315,10 +315,13 @@ The engine chooses its own steps. A run that needs finer steps on Component or M
 - A threshold at the edge of its band can fire differently across those settings. The near-ties in
   the trace show where.
 - If you resume from a checkpoint without an edit, the record is the record of the uninterrupted run,
-  bit for bit ([change 39](../design/decisions.md#change-39)). At each moment, the solver of each set
-  whose rates move ends its step. Its next step starts a new solver from the state of the step: the
-  time, the levels of the stores and the size of the first step. A checkpoint saves that state, so a
-  restored solver makes the same steps as the solver of the uninterrupted run.
+  bit for bit ([change 39](../design/decisions.md#change-39)). At each moment, each set whose rates
+  move books its step through the moment, and its solver stops. If the step continues past the band
+  of the moment, the set keeps the rest of the step, and the next step starts a new solver at the end
+  of that step. Else the step ends at the moment, and the next step starts a new solver there. The new
+  solver starts from the state of the step: the time, the levels of the stores and the size of the
+  first step. A checkpoint saves that state and the step that the set keeps, so a restored run starts
+  its solvers at the same points and makes the same steps as the uninterrupted run.
   [Breakpoints, checkpoints and edits](events.md#breakpoints-checkpoints-and-edits).
 - The file of a checkpoint holds that state in canonical bytes (`napkin/program/canonical.py`), each
   number bit for bit, so a run resumed from the file in another process gives the same record.

@@ -13,7 +13,8 @@ part of SciPy. This module holds each of them, behind a function whose text is i
   step that Radau can take;
 - `end_at`: the end of the interval of a solver;
 - `watch_rates`: each evaluation of the rates that the steps of a solver use;
-- `error_estimate`: the error estimate of a step of DOP853.
+- `error_estimate`: the error estimate of a step of DOP853;
+- `step_solution`: the solution of a step of Radau, made again from its parts with no solver.
 
 The project allows `scipy>=1.18,<2`, and a minor release of SciPy can change each of these parts.
 `tests/engine/test_scipy_adapter.py` pins each contract on the installed SciPy, so a release that breaks
@@ -36,6 +37,7 @@ import math
 from typing import Any, NamedTuple
 
 import numpy as np
+from scipy.integrate._ivp.radau import RadauDenseOutput
 
 C = np.array([(4 - 6**0.5) / 10, (4 + 6**0.5) / 10, 1])
 """The nodes of a step of Radau IIA of order 5, as parts of the step: (4 - √6)/10, (4 + √6)/10 and 1
@@ -132,3 +134,12 @@ def error_estimate(solver):
     corrected by the error of order 3). Where the rates are smooth, the estimate is larger than the
     error of the step."""
     return solver._estimate_error(solver.K, solver.t - solver.t_old)
+
+
+def step_solution(t_old, t, y_old, q):
+    """The solution of a step of SciPy's Radau from `t_old` to `t`, made again from the parts that the
+    engine reads of it (`RadauDenseOutput`): the state `y_old` at the start of the step and the matrix
+    `q` (`Q`) of its polynomial. No solver makes it, and it has none of the notes of the engine. At
+    each time, it gives the same floats as the solution that the parts came from: a way keeps the rest
+    of its step past a moment as data, and a checkpoint saves that data (`Sparse.kept`)."""
+    return RadauDenseOutput(t_old, t, y_old, q)

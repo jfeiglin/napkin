@@ -1,6 +1,8 @@
 # A store that slides on its bound
 
-**Status:** draft. The owner, 2026-12-01: a known shortcoming, noted and not scheduled. A
+**Status:** closed. The patch is not merged; rule E replaces it
+([change 36](../design/decisions.md#change-36), package E2). Under rule E, `slide.scn` runs and
+gives each flow 1 L/h. The owner, 2026-12-01: a known shortcoming, noted and not scheduled. A
 prototype of the fix, checked but not merged, is [sliding-bound.patch](sliding-bound.patch), against
 commit 0c79831.
 

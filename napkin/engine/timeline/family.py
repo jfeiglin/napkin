@@ -313,7 +313,7 @@ class Family(Way):
             self.y[end], self.since[end] = self._value(end, t), t
         empty = source >= 0 and self.faces.at_lower(source, self.y[source])
         full = sink >= 0 and self.faces.at_upper(sink, self.y[sink])
-        rate = sharing.share(sharing.Single(asked, empty, full))
+        rate = sharing.share(sharing.Single(asked, empty, full, source == sink))
         if t > self.t0 and rate != self.rate[k]:
             self.amounts.change(k, t, self.rate[k])
         self.rate[k] = rate
