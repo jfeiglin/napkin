@@ -33,6 +33,7 @@ VARS = {
     'napkin/engine/timeline/saved.py': 'the state of a way, of the kinds that it lists (`_LEDGER`)',
     'napkin/engine/timeline/way.py': 'the classes of a way (`Way.state`)',
     'napkin/program/artifact.py': 'the modules of the program, for their records',
+    'napkin/program/canonical.py': 'an object of a class that its caller lists (`saved.OBJECTS`)',
     'napkin/program/record.py': 'a `Record`, for the index of its histories',
 }
 
