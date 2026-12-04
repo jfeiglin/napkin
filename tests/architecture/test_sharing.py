@@ -134,14 +134,34 @@ def test_the_interface_and_the_closed_forms_are_those_of_sharing():
     assert not COPIES & defined
 
 
-def test_no_module_of_the_engine_but_sharing_defines_a_closed_form_of_sharing():
-    found = {
-        (name, node.name)
-        for name, _, tree in _modules('napkin/engine')
+def _closed_forms(tree):
+    """The functions of a module that have the name of a closed form of sharing or of a copy of one."""
+    return {
+        node.name
         for node in ast.walk(tree)
         if isinstance(node, ast.FunctionDef) and node.name in CLOSED_FORMS | COPIES
     }
+
+
+def test_no_module_of_the_engine_but_sharing_defines_a_closed_form_of_sharing():
+    found = {(name, form) for name, _, tree in _modules('napkin/engine') for form in _closed_forms(tree)}
     assert not found, 'a closed form of sharing outside sharing.py'
+
+
+def test_the_scan_finds_a_second_rule_of_sharing():
+    """A module that reaches a closed form around `share`, defines one, or held a copy and no longer calls
+    `share`."""
+    name, dotted = 'napkin/engine/timeline/snippet.py', 'napkin.engine.timeline.snippet'
+    assert _used(name, dotted, ast.parse('from ..sharing import share, water')) == {'share', 'water'}
+    assert _used(name, dotted, ast.parse('from napkin.engine import sharing\nsharing.paired(a)')) == {
+        'paired'
+    }
+    assert _closed_forms(ast.parse('class Instant:\n    def _general(self):\n        return self')) == {
+        '_general'
+    }
+    start = 'def _start(self, part):\n    return {}\n'
+    assert not _calls_share(ast.parse(start).body[0])
+    assert _calls_share(ast.parse('def _start(self, part):\n    return sharing.share(part)').body[0])
 
 
 def test_each_function_that_held_a_copy_of_sharing_calls_share():

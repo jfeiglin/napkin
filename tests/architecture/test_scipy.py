@@ -23,6 +23,7 @@ import ast
 from pathlib import Path
 
 import numpy as np
+import pytest
 import scipy.integrate as integrate
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -221,6 +222,31 @@ def test_only_the_adapter_writes_a_solver():
     assert ADAPTER in writing, 'the scan finds the writes of the adapter (`end_at`, `retry_shorter`)'
     others = {name: found for name, found in writing.items() if name != ADAPTER}
     assert not others, f'attributes of a solver written outside the adapter: {others}'
+
+
+@pytest.mark.parametrize(
+    ('snippet', 'scan'),
+    [
+        ('from scipy.integrate._ivp.radau import C', 'imports'),
+        ("radau = importlib.import_module('scipy.integrate._ivp.radau')", 'imports'),
+        ('error = solver._estimate_error(K, h)', 'reads'),
+        ("step = getattr(solver, '_step_impl')", 'reads'),
+        ('state = vars(solver).copy()', 'state'),
+        ('solver.t_bound = end', 'writes'),
+        ('way.solver.h_abs = h', 'writes'),
+    ],
+)
+def test_the_scan_finds_a_second_home_of_a_private_part_of_scipy(snippet, scan):
+    """A module that imports a private part of SciPy, reads one, reads the state of a solver or writes
+    it: each scan finds its own."""
+    tree = ast.parse(snippet)
+    found = {
+        'imports': bool(_imported(tree)),
+        'reads': bool(_attributes(tree, _private_attributes())),
+        'state': _reads_state(tree),
+        'writes': bool(_writes(tree)),
+    }
+    assert {name for name, hit in found.items() if hit} == {scan}
 
 
 def test_the_adapter_makes_no_solver_and_steps_none():

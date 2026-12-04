@@ -81,22 +81,26 @@ def _plan(node, path):
     return isinstance(node, ast.Attribute) and node.attr == 'plan'
 
 
-def test_no_module_dispatches_on_the_kind_of_a_read_of_a_collection():
+def _dispatches(path, tree):
+    """Where a module names a kind of a read of a collection, or reads the reads of a plan by kind."""
     found = []
-    for path in _modules(NAPKIN):
-        tree = _tree(path)
-        skipped = _skipped(path, tree)
-        for node in ast.walk(tree):
-            if node in skipped:
-                continue
-            if isinstance(node, ast.Name) and node.id in KINDS:
-                found.append(f'{_where(path, node)}: {node.id}')
-            elif isinstance(node, ast.Attribute) and node.attr in KINDS:
-                found.append(f'{_where(path, node)}: .{node.attr}')
-            elif isinstance(node, ast.ImportFrom):
-                found += [f'{_where(path, node)}: imports {a.name}' for a in node.names if a.name in KINDS]
-            elif isinstance(node, ast.Attribute) and node.attr in VIEWS and _plan(node.value, path):
-                found.append(f'{_where(path, node)}: plan.{node.attr}')
+    skipped = _skipped(path, tree)
+    for node in ast.walk(tree):
+        if node in skipped:
+            continue
+        if isinstance(node, ast.Name) and node.id in KINDS:
+            found.append(f'{_where(path, node)}: {node.id}')
+        elif isinstance(node, ast.Attribute) and node.attr in KINDS:
+            found.append(f'{_where(path, node)}: .{node.attr}')
+        elif isinstance(node, ast.ImportFrom):
+            found += [f'{_where(path, node)}: imports {a.name}' for a in node.names if a.name in KINDS]
+        elif isinstance(node, ast.Attribute) and node.attr in VIEWS and _plan(node.value, path):
+            found.append(f'{_where(path, node)}: plan.{node.attr}')
+    return found
+
+
+def test_no_module_dispatches_on_the_kind_of_a_read_of_a_collection():
+    found = [where for path in _modules(NAPKIN) for where in _dispatches(path, _tree(path))]
     assert not found, 'read through `Plan.collections` and the `Collection`:\n' + '\n'.join(found)
 
 
@@ -193,28 +197,52 @@ def _tournament(loop):
     return False
 
 
-def test_no_module_of_the_timeline_writes_a_rule_of_collections_again():
+def _rules(path, tree):
+    """Where a module of the timeline writes a rule of collections again."""
     found = []
-    for path in _modules(TIMELINE):
-        tree = _tree(path)
-        keyed = _keyed_names(tree)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and _searches_keys(node, keyed):
-                found.append(f'{_where(path, node)}: a search of keys (`collections.at_or_below`)')
-            elif isinstance(node, ast.Call) and _tail(node.func) == 'keeps':
-                found.append(f'{_where(path, node)}: a where over flows (`MemberFilter.kept`)')
-            elif (
-                isinstance(node, ast.comprehension)
-                and _tests(node.iter)
-                and any(map(_keeps_untested, node.ifs))
-            ):
-                found.append(f'{_where(path, node.iter)}: a where over tests (`collections.where`)')
-            elif isinstance(node, ast.For) and _tests(node.iter):
-                if any(isinstance(n, ast.If) and _keeps_untested(n.test) for n in ast.walk(node)):
-                    found.append(f'{_where(path, node)}: a where over tests (`collections.where`)')
-            elif isinstance(node, ast.For) and _tournament(node):
-                found.append(f'{_where(path, node)}: a tournament of keys (`collections.greatest`)')
+    keyed = _keyed_names(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _searches_keys(node, keyed):
+            found.append(f'{_where(path, node)}: a search of keys (`collections.at_or_below`)')
+        elif isinstance(node, ast.Call) and _tail(node.func) == 'keeps':
+            found.append(f'{_where(path, node)}: a where over flows (`MemberFilter.kept`)')
+        elif (
+            isinstance(node, ast.comprehension) and _tests(node.iter) and any(map(_keeps_untested, node.ifs))
+        ):
+            found.append(f'{_where(path, node.iter)}: a where over tests (`collections.where`)')
+        elif isinstance(node, ast.For) and _tests(node.iter):
+            if any(isinstance(n, ast.If) and _keeps_untested(n.test) for n in ast.walk(node)):
+                found.append(f'{_where(path, node)}: a where over tests (`collections.where`)')
+        elif isinstance(node, ast.For) and _tournament(node):
+            found.append(f'{_where(path, node)}: a tournament of keys (`collections.greatest`)')
+    return found
+
+
+def test_no_module_of_the_timeline_writes_a_rule_of_collections_again():
+    found = [where for path in _modules(TIMELINE) for where in _rules(path, _tree(path))]
     assert not found, 'use the rules of `timeline/collections.py`:\n' + '\n'.join(found)
+
+
+@pytest.mark.parametrize(
+    ('snippet', 'scan'),
+    [
+        ('if read.kind == REDUCE:\n    total = sum(values)', _dispatches),
+        ('for read in plan.keyed:\n    found.append(read)', _dispatches),
+        ('at = bisect_right(entry.keys, key) - 1', _rules),
+        ('kept = [i for i, test in enumerate(read.tests) if test is None or holds(test)]', _rules),
+        (
+            'for challenger in entries:\n    if compare(challenger, best) >= 0:\n        best = challenger',
+            _rules,
+        ),
+    ],
+)
+def test_the_scan_finds_a_second_rule_of_collections(snippet, scan):
+    """A module that dispatches on the kind of a read of a collection, or writes a rule of collections
+    again: each scan finds its own."""
+    path = TIMELINE / 'snippet.py'
+    tree = ast.parse(snippet)
+    assert len(scan(path, tree)) == 1
+    assert [_dispatches, _rules][scan is _dispatches](path, tree) == []
 
 
 @pytest.mark.parametrize('seed', range(20))

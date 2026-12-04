@@ -15,6 +15,8 @@ import inspect
 import textwrap
 from pathlib import Path
 
+import pytest
+
 from napkin.engine.timeline.ways import WAYS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -91,3 +93,19 @@ def test_no_class_of_a_method_steps_a_solver_itself():
 
 def test_the_loop_steps_the_solver():
     assert _steps(ast.parse((ROOT / LOOP).read_text()))
+
+
+@pytest.mark.parametrize(
+    ('snippet', 'made', 'steps'),
+    [
+        ('from scipy.integrate import Radau\nsolver = Radau(field, 0.0, y, 1.0)', {'Radau'}, False),
+        ('answer = integrate.solve_ivp(field, (0.0, 1.0), y)', {'solve_ivp'}, False),
+        ('while solver.t < end:\n    solver.step()', set(), True),
+        ('rate_guard.step(way, solver, watches)', set(), True),
+        ('way.step(levels)', set(), False),
+    ],
+)
+def test_the_scan_finds_a_second_loop(snippet, made, steps):
+    """A second integration loop: a module that makes a solver, or a method that steps one."""
+    tree = ast.parse(snippet)
+    assert (_made(tree), _steps(tree)) == (made, steps)

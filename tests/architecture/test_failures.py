@@ -57,13 +57,20 @@ def _sources(*folders):
                 yield path, ast.parse(path.read_text(), str(path))
 
 
+def _exception_types(name, namespace):
+    """The exception types that the module `name` defines, by their full names; `namespace` is what it
+    holds."""
+    return {
+        f'{name}.{value.__qualname__}'
+        for value in namespace.values()
+        if isinstance(value, type) and issubclass(value, BaseException) and value.__module__ == name
+    }
+
+
 def test_the_engine_defines_its_exception_types_in_failures():
     found = set()
     for name in _modules():
-        module = importlib.import_module(name)
-        for value in vars(module).values():
-            if isinstance(value, type) and issubclass(value, BaseException) and value.__module__ == name:
-                found.add(f'{name}.{value.__qualname__}')
+        found |= _exception_types(name, vars(importlib.import_module(name)))
     others = {name for name in found if not name.startswith('napkin.engine.failures.')}
     assert sorted(others - set(ELSEWHERE)) == []
     assert sorted(set(ELSEWHERE) - others) == []  # a name that is gone leaves the list too
@@ -118,6 +125,28 @@ def test_each_failure_entry_that_the_code_writes_has_a_kind_of_kinds():
                 written.append((path.relative_to(ROOT).as_posix(), node.elts[1].value))
     assert ('napkin/program/record.py', 'record_budget') in written
     assert [found for found in written if found[1] not in KINDS] == []
+
+
+def test_the_scan_finds_an_exception_type_outside_failures_and_a_failure_with_no_kind():
+    """A second home of the failures: a module of the engine that defines an exception type of its own,
+    and a failure with no kind or with a kind that `KINDS` does not have."""
+    name = 'napkin.engine.timeline.snippet'
+    namespace = {
+        'Outside': type('Outside', (ValueError,), {'__module__': name}),
+        'Note': type('Note', (), {'__module__': name}),
+        'SimulationError': SimulationError,
+    }
+    found = _exception_types(name, namespace)
+    assert found == {f'{name}.Outside'} and not found & set(ELSEWHERE)
+    snippet = (
+        "SimulationError('a', kind='frozen')\nSimulationError('b')\nSimulationError('c', kind='no such kind')"
+    )
+    calls = [node for node in ast.walk(ast.parse(snippet)) if isinstance(node, ast.Call)]
+    assert [_kind(call, ENGINE / 'snippet.py') for call in calls] == [
+        None,
+        'no kind',
+        "the kind 'no such kind', which KINDS does not have",
+    ]
 
 
 def test_a_failure_needs_a_kind_of_kinds():
