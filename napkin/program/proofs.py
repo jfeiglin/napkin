@@ -84,6 +84,7 @@ from ..core import expr as nodes
 from ..core.comparisons import Comparisons
 from ..core.errors import ExpressionError
 from ..core.evaluation import checked_value
+from ..core.fold import walked
 from ..core.units import UnitSystem, rational
 from . import parts as p
 from .check import FIXED_PROPERTIES, Found, Scope, resolved
@@ -203,33 +204,6 @@ class _Pending(Exception):
     def __init__(self, jobs):
         super().__init__(len(jobs))
         self.jobs = jobs
-
-
-def _walked(computation):
-    """The result of a computation on a stack of its own, with no recursion of Python (re-audit 15):
-    a computation is a generator that yields each computation that it needs and is sent its result,
-    and returns its own; an exception that a needed one raises is thrown into the one that waits for
-    it, where a call would have raised it. It is the driver of the engine's walks
-    (`napkin/engine/continuous/walk.py`) for the program, which the engine imports."""
-    stack, sent, thrown = [computation], None, None
-    while True:
-        top = stack[-1]
-        try:
-            asked = top.send(sent) if thrown is None else top.throw(thrown)
-        except StopIteration as done:
-            stack.pop()
-            if not stack:
-                return done.value
-            sent, thrown = done.value, None
-            continue
-        except Exception as problem:
-            stack.pop()
-            if not stack:
-                raise
-            sent, thrown = None, problem
-            continue
-        stack.append(asked)
-        sent, thrown = None, None
 
 
 def _formula(point):
@@ -392,12 +366,12 @@ class Proofs:
         its members. A named collection is the collection that it names (spec, "Collections, keys
         and projections"), of a member, of the root or a local of an event: a path that steps into it
         reads its init, so a read over it is the read over the collection written in its place. The
-        walk goes on a stack of its own (`_walked`): a chain of named collections, each read through
+        walk goes on a stack of its own (`walked`): a chain of named collections, each read through
         the one before, of any length needs no recursion of Python."""
-        return _walked(self._points(path, at, moving))
+        return walked(self._points(path, at, moving))
 
     def _points(self, path, at, moving, selection=None):
-        """The computation of `points` (`_walked`). When building an evidence trail, keep the
+        """The computation of `points` (`walked`). When building an evidence trail, keep the
         reads that select these points as well as the projected fields."""
         chain = self.paths.of(path, at.scope).chain
         found = yield self._start(path.start, chain[0], at, moving, selection)
@@ -601,10 +575,10 @@ class Proofs:
 
     def fixed(self, node, reads, at):
         """Whether an expression reads only what is fixed for the run: constants, inputs and links."""
-        return _walked(self._fixed(node, reads, at))
+        return walked(self._fixed(node, reads, at))
 
     def _fixed(self, node, reads, at):
-        """The computation of `fixed` (`_walked`): each read is fixed for the run by the checker's
+        """The computation of `fixed` (`walked`): each read is fixed for the run by the checker's
         rule (`check.Resolved.fixed`), and names one point on this member that the proof follows (a
         lookup whose key moves here names none); the points are found on the stack."""
         for name in nodes.names(node):
@@ -863,7 +837,7 @@ class Proofs:
                 ('capacity',),
             ):
                 # Keep the assigned setting distinct from the other setting of the same connection.
-                for point, _ in _walked(self._points(statement.target, at, True, _Selection([]))):
+                for point, _ in walked(self._points(statement.target, at, True, _Selection([]))):
                     if point[0] in ('rate', 'network field'):
                         for setting in self._point_parts(point, {}):
                             found.settings.setdefault(setting, []).append(stage)
@@ -1372,7 +1346,7 @@ class Proofs:
             chain = self.paths.of(Path(start, steps), Scope()).chain
         if points and points[0][0][0] == 'flow':
             for step, found in zip(steps[1:], chain[2:], strict=True):
-                points = [entry for point, _ in points for entry in _walked(self._step(point, step, found))]
+                points = [entry for point, _ in points for entry in walked(self._step(point, step, found))]
         parts = [part for point, _ in points for part in self._point_parts(point, places)]
         if not parts:
             raise KeyError(f'{key}: no value of the program')
@@ -1437,7 +1411,7 @@ class Proofs:
                         # A field of a flow, or of the leg of a route in its direction.
                         direction = incident[4] if incident[0] == 'leg' else ''
                         named = self.paths.step(Found(incident[0], incident[2], name=direction), name)
-                        for rate, _ in _walked(self._step(incident, name, named)):
+                        for rate, _ in walked(self._step(incident, name, named)):
                             parts = self._point_parts(rate, places)
                             edges.extend(parts)
                             if definite:
@@ -1533,7 +1507,7 @@ class Proofs:
                 read = read.value
             if isinstance(read, Path):
                 selection = _Selection([])
-                for point, one in _walked(self._points(read, scope, True, selection)):
+                for point, one in walked(self._points(read, scope, True, selection)):
                     for part in self._point_parts(point, places):
                         yield part, certain and one
                 pending.extend(

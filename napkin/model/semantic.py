@@ -179,6 +179,7 @@ from functools import cached_property
 
 from ..core.comparisons import DEFAULT_FACTOR, outside_authored_range
 from ..core.expr import DEEPEST
+from ..core.fold import walked
 from ..core.literals import Literals
 from ..core.units import authored_decimal, dimension_power, rational, scale_of, support_fits
 from ..program.check import DISTRIBUTION_PARAMETERS, distribution_rule
@@ -5181,22 +5182,6 @@ class Order:
             line, file = self.parts[self.template[member]][name].line, ''
         chain = ' reads '.join([*names, names[0]])
         return Problem('cycle', f'{chain}: the values on a cycle have no order', line, 0, file)
-
-
-def walked(walk):
-    """The answer of a walk that is a generator (`Order`): it yields each walk that it needs, which
-    runs on an explicit stack, and is sent that walk's answer; its own answer is what it returns."""
-    stack, answer = [walk], None
-    while stack:
-        try:
-            needed = stack[-1].send(answer)
-        except StopIteration as done:
-            stack.pop()
-            answer = done.value
-            continue
-        stack.append(needed)
-        answer = None
-    return answer
 
 
 def select(keys, at):
