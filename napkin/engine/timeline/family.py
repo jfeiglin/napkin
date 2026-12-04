@@ -36,6 +36,7 @@ import numpy as np
 
 from ...core import arrays
 from ...core.errors import ExpressionError
+from .. import sharing
 from ..allocation import StockFaces
 from ..continuous.transfers import HeldAmounts
 from ..continuous.walk import walked
@@ -304,16 +305,16 @@ class Family(Way):
         return self.y[store] + self.slope[store] * (t - self.since[store])
 
     def _start(self, k, t):
-        """Row k delivers what it asks from time t, unless a bound holds it back: its stores start
-        their lines there, and the time at which one reaches its bound is due."""
+        """Row k delivers what it asks from time t, unless a bound holds it back (`sharing.Single`):
+        its stores start their lines there, and the time at which one reaches its bound is due."""
         source, sink, asked = self.source[k], self.sink[k], self.asked[k]
         ends = [end for end in (source, sink) if end >= 0]
         for end in ends:
             self.y[end], self.since[end] = self._value(end, t), t
-        held = (source >= 0 and self.faces.at_lower(source, self.y[source])) or (
-            sink >= 0 and self.faces.at_upper(sink, self.y[sink])
-        )
-        rate = 0.0 if held else float(asked)
+        empty = source >= 0 and self.faces.at_lower(source, self.y[source])
+        full = sink >= 0 and self.faces.at_upper(sink, self.y[sink])
+        held = empty or full
+        rate = sharing.share(sharing.Single(asked, empty, full))
         if t > self.t0 and rate != self.rate[k]:
             self.amounts.change(k, t, self.rate[k])
         self.rate[k] = rate

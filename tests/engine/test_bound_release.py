@@ -7,7 +7,7 @@ name. A net rate within the accuracy of the rates is no departure.
 
 The model: a tank of 1 L that empties at 1 h, whose inflow and outflow are flows with legs. Local
 sharing at the empty tank has a closed form (groups in supply order); the test takes it from the
-general solver instead (`network.Instant._general`, the solve library), whose answers the rule must
+general solver instead (`sharing.general`, the solve library), whose answers the rule must
 hold too. Its inflow reads a moving clock (the sparse integrator) or nothing that moves (lines). Held
 at its lower bound, the tank gives its outflow what comes in: 1 L/h of the 2 L/h that it asks.
 
@@ -28,9 +28,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from napkin.engine import departure
+from napkin.engine import departure, sharing
 from napkin.engine.failures import SimulationError
-from napkin.engine.timeline import Plan, Run, network
+from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
@@ -71,19 +71,19 @@ def with_slack(monkeypatch, slack):
     """The general solver, giving each served fraction inside its bounds (0 and 1, its target 1)
     short by `slack` of itself after the solver has measured its answer. Gives the number of such
     fractions of each call."""
-    monkeypatch.setattr(network.Instant, '_groups', lambda self, part: None)  # the general solver
-    real = network.Instant._general
+    monkeypatch.setattr(sharing, 'groups', lambda part: None)  # the general solver
+    real = sharing.general
     calls = []
 
-    def general(self, part):
-        found = real(self, part)
+    def general(part):
+        found = real(part)
         inside = (found != 0) & (found != 1)
         calls.append(int(inside.sum()))
         found = found.copy()
         found[inside] *= 1 - slack
         return found
 
-    monkeypatch.setattr(network.Instant, '_general', general)
+    monkeypatch.setattr(sharing, 'general', general)
     return calls
 
 

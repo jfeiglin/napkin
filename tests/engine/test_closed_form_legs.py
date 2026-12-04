@@ -1,9 +1,9 @@
-"""The closed form of local sharing holds flows with legs (`network.Instant._groups`).
+"""The closed form of local sharing holds flows with legs (`sharing.groups`).
 
 A flow with legs meets a group in supply order through its one leg there: an empty store shares what
 flows in among the legs that drain it, each leg within its flow's fraction of its request, as far as
-the flow's legs allow (`_fraction`). Its other legs carry the same fraction of their requests. The
-closed form must give what the selection order gives (`network.Instant._general`), as for directed flows
+the flow's legs allow (`sharing._fraction`). Its other legs carry the same fraction of their requests. The
+closed form must give what the selection order gives (`sharing.general`), as for directed flows
 (`test_closed_form_short.py`).
 
 The networks are lines of tasks drawn from a seed: each task takes from the store before it and
@@ -18,6 +18,7 @@ import math
 import numpy as np
 import pytest
 
+from napkin.engine import sharing
 from napkin.engine.timeline.network import DIRECT, DIRECTED, LEG, LEGS, Asked, Instant, Network
 
 INF = math.inf
@@ -87,7 +88,7 @@ def line(seed):
 def values(seed, general=False, monkeypatch=None):
     network, asked, lower = line(seed)
     if general:
-        monkeypatch.setattr(Instant, '_groups', lambda self, part: None)
+        monkeypatch.setattr(sharing, 'groups', lambda part: None)
     instant = Instant(network, asked, lower, np.zeros(len(lower), dtype=bool))
     found = instant.values()
     if general:

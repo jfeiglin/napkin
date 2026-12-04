@@ -1,4 +1,4 @@
-"""Sharing at an endpoint under the rules of local sharing (`engine/timeline/network.py`).
+"""Sharing at an endpoint under the rules of local sharing (`engine/sharing.py`).
 
 An endpoint with a capacity shares it among its flows by its allocation: `proportional()` gives equal
 served fractions within the flows' own capacities (water-filling, the exact max-min of one sum row
@@ -17,7 +17,8 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from napkin.engine.timeline.network import IN, OUT, Asked, Instant, Network, water
+from napkin.engine.sharing import water
+from napkin.engine.timeline.network import IN, OUT, Asked, Instant, Network
 
 INF = math.inf
 

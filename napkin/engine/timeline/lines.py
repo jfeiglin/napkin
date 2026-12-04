@@ -19,13 +19,13 @@ at the next moment of the lines (the horizon is one), from where it is then.
 
 **Downstream only.** Where every flow of the sets is directed and rigid (it never carries more than
 its request: `Plan.rigid`) and no endpoint has a capacity or a request, every part has the closed
-form of groups in supply order (`network.Instant._groups`) while no store rests on its upper bound
-with inflows: the outflows of a store at its lower bound share what flows in, every other flow
-carries its request within its capacity. A flow's rate then depends only on what is upstream of it.
-So when a store meets or leaves its bound, only the outflows of that store, and of the stores at
-their lower bound downstream of it, change; a moment solves those groups alone, upstream first,
-with the same arithmetic (`Instant.fill`), and every other rate is the one that the whole part would
-give again. This holds while every solve of the sets has been of a closed form: once the selection
+form of groups in supply order (`sharing.groups`) while no store rests on its upper bound with
+inflows: the outflows of a store at its lower bound share what flows in, every other flow carries
+its request within its capacity. A flow's rate then depends only on what is upstream of it. So when
+a store meets or leaves its bound, only the outflows of that store, and of the stores at their lower
+bound downstream of it, change; a moment solves those groups alone, upstream first, with the same
+arithmetic (`sharing.Downstream`), and every other rate is the one that the whole part would give
+again. This holds while every solve of the sets has been of a closed form: once the selection
 order solves a part, or a store rests on its upper bound with inflows, moments solve whole parts.
 
 The recorder takes a piece of each store at each change of its line, and a piece of what the network
@@ -41,7 +41,7 @@ import math
 import numpy as np
 
 from ...core import expr as nodes
-from .. import departure
+from .. import departure, sharing
 from ..allocation import StockFaces
 from ..continuous.transfers import HeldAmounts
 from ..failures import SimulationError
@@ -385,11 +385,11 @@ class Lines(Way):
 
     def _downstream(self, t, changed):
         """The groups downstream of the stores `changed`, whose flags are set again at t, upstream
-        first (see the module); gives the stores whose flows changed. The stores that the groups
-        reach are flagged at t as a part's stores are. None, with no rate changed, where a store rests
-        on its upper bound with inflows: the whole parts are solved then."""
-        instant, net, asked = self.instant, self.net, self.asked
-        lower, upper, request = instant.lower, instant.upper, asked.request
+        first (see the module, and `sharing.Downstream`); gives the stores whose flows changed. The
+        stores that the groups reach are flagged at t as a part's stores are. None, with no rate
+        changed, where a store rests on its upper bound with inflows: the whole parts are solved then."""
+        instant, net = self.instant, self.net
+        lower, upper = instant.lower, instant.upper
         self._flags(changed, t)
         flagged = set(changed)
         region = set(changed)
@@ -404,25 +404,14 @@ class Lines(Way):
                         stack.append(d)
         if (upper & (net.counts[IN] > 0)).any():
             return None
-        depth = instant.depths()
-        order = []
-        for s in region:
-            outs = net.ends[OUT].of(s)
-            claimed = bool(lower[s] and len(outs) and (request[outs] > 0).any())
-            order.append((depth(s) if claimed else 0, s))
+        part = sharing.Downstream(instant, sorted(region), self.value)
         touched = set()
-        for _, s in sorted(order):
-            outs = net.ends[OUT].of(s).tolist()
-            if lower[s]:
-                found = instant.fill(outs, OUT, s, self.value.__getitem__, net.ends[IN].of(s).tolist())
-            else:
-                found = {f: float(min(request[f], instant.capacity[f])) for f in outs}
-            for f, rate in found.items():
-                if rate != self.value[f]:
-                    self.amounts.change(f, t, self.rate[f])
-                    self.value[f] = self.rate[f] = rate
-                    self.recorder.add(self.recorded[f], t, rate, 0.0)
-                    touched.update(int(e) for e in (net.source[f], net.sink[f]) if e >= 0)
+        for f, rate in zip(part.flows, sharing.share(part).tolist()):
+            if rate != self.value[f]:
+                self.amounts.change(f, t, self.rate[f])
+                self.value[f] = self.rate[f] = rate
+                self.recorder.add(self.recorded[f], t, rate, 0.0)
+                touched.update(int(e) for e in (net.source[f], net.sink[f]) if e >= 0)
         self.stale -= flagged
         return touched
 
