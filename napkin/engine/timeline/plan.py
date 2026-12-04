@@ -182,11 +182,11 @@ CAPTURE = 'capture'  # a request or a capacity captured once, at the start
 FORMULA = 'formula'  # evaluated at each read
 RATE = 'rate'  # the actual rate of a flow, which the continuous engine gives
 LINK = 'link'  # fixed: the id of the member that a link names, a text
-# A read of a collection (`Plan.collections`), evaluated at each read, has one of three kinds, which
-# sparse.py and component.py read until they read `Plan.collections` (F5 follow-up).
-REDUCE = 'reduce'  # a reduction of resolved entries (`Plan.reductions`)
-LOOKUP = 'lookup'  # a keyed read `.at(x)` of resolved entries (`Plan.keyed`)
-DYNAMIC = 'dynamic'  # a read of a collection whose members change in a run (`Plan.dynamic`)
+# A read of a collection, evaluated at each read, has one of three kinds. An evaluator reads it through
+# its `collections.Collection` (`Plan.collections`), not by its kind.
+REDUCE = 'reduce'  # a reduction of resolved entries
+LOOKUP = 'lookup'  # a keyed read `.at(x)` of resolved entries
+DYNAMIC = 'dynamic'  # a read of a collection whose members change in a run
 CHANGED = 'changed'  # the time at which a stored value last changed at a commit (`elapsed`)
 DESCRIBED = 'described'  # `.mean` or `.std` of a distribution-valued value (`Plan.described`)
 RESULT = 'result'  # a value that a declared solver determines (`Plan.results`): its answer
@@ -610,11 +610,8 @@ class Plan:
         self.described = {}  # `d.mean` or `d.std` -> (the distribution-valued value, `mean` or `std`)
         self.described_of = {}  # a distribution-valued value -> the engine names of its `.mean`, `.std`
         # The engine name of each read of a collection -> its `collections.Collection`, in the order in
-        # which the plan names them (`_collect`). Until sparse.py and component.py read it (F5
-        # follow-up), they read the same objects by kind: reductions and keyed reads of resolved
-        # entries, and reads of a collection whose members change in a run.
+        # which the plan names them (`_collect`).
         self.collections = {}
-        self.reductions, self.keyed, self.dynamic = {}, {}, {}
         self.ends, self.rankings = {}, {}  # (store, side) -> End; -> the items of a priority(...)
         self.connections = {}  # the engine name of each connection -> its `Connection`
         # The engine name of each flow and of each connection -> (what it is, its Flow or
@@ -2529,12 +2526,11 @@ class Plan:
         """Hold a read of a collection (`collections.Collection`) in `collections`, with its value."""
         self.collections[collection.name] = collection
         if collection.dynamic:
-            view, kind = self.dynamic, DYNAMIC
+            kind = DYNAMIC
         elif collection.selects:
-            view, kind = self.keyed, LOOKUP
+            kind = LOOKUP
         else:
-            view, kind = self.reductions, REDUCE
-        view[collection.name] = collection  # read by kind until the F5 follow-up
+            kind = REDUCE
         self._add(Value(collection.name, key, kind, None, unit, boolean))
 
     def _projected_type(self, source, steps):
