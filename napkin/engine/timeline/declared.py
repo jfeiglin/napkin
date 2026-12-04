@@ -64,7 +64,7 @@ from ...core.errors import ExpressionError
 from ...core.units import rational
 from .. import departure
 from ..allocation import StockFaces
-from ..continuous import dense, integrate, rate_guard
+from ..continuous import dense, integrate, loop, rate_guard
 from ..continuous.transfers import (
     HeldAmounts,
     MovingAmounts,
@@ -911,7 +911,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             self._cache.clear()
 
         def reversal(name):
-            raise SimulationError(integrate.stopped(t, integrate.reversal_reason(name)), kind='chattering')
+            raise SimulationError(loop.stopped(t, integrate.reversal_reason(name)), kind='chattering')
 
         _, _, _, self.held_comparisons = integrate.far_sides(
             region.surfaces,

@@ -1,6 +1,6 @@
 """A run whose rates switch back and forth at a condition stops with `chattering`
-(`napkin/engine/timeline/sparse.py`, `Sparse._failed` and `Sparse._count`; for a component of the
-continuous engine, `napkin/engine/continuous/integrate.py`, `Limit.accepted`).
+(`napkin/engine/continuous/loop.py`, `stalled`, and the message of the method: for Sparse,
+`Sparse._failed`; for a component, `integrate.chattering`).
 
 The model: a tank whose two outflows are cut off when it is empty (`... if tank > 0 else 0`), with
 an inflow that is less than what they ask. Above zero the tank falls; at zero the outflows stop and
@@ -12,12 +12,13 @@ message of `Sparse._failed` names that event.
 """
 
 import math
+from types import SimpleNamespace
 
 import pytest
 
 from napkin.engine import read, run
 from napkin.engine.continuous import dense
-from napkin.engine.continuous.integrate import Limit
+from napkin.engine.continuous.loop import stalled
 from napkin.engine.numerics import STALLED_STEPS
 from napkin.program.build import (
     SOURCE,
@@ -41,7 +42,7 @@ DEMAND = 1e5  # people/h
 SHARES = (1 / 3, 2 / 7)
 FILL = 0.9  # the inflow, as a part of what the outflows ask
 HORIZON = 40.0
-METHODS = ['component', 'sparse', 'declared']  # the ids of the methods of a moving set
+METHODS = ['component', 'sparse']  # the ids of the methods of a moving set without a solver
 UNITS = {'h': {'time': 1}, 'people': {'people': 1}}
 
 
@@ -113,7 +114,7 @@ def test_the_tank_without_the_condition_gives_its_outflows_what_comes_in_when_it
         assert end[1 + k] == pytest.approx(expected, rel=1e-9)
 
 
-def stalled(method):
+def stalled_run(method):
     """The failure of a run whose steps are each too short to tell apart: a stock grows as exp(t), and
     with a relative tolerance of 1e-12 each step of the solver is a few hundredths of an hour, shorter
     than a crossing tolerance of a whole hour; there are more than `STALLED_STEPS` of them in 40 h."""
@@ -123,11 +124,11 @@ def stalled(method):
     return stopped(b.finish(), Numerics(rtol=1e-12, crossing=1.0), method=method)
 
 
-@pytest.mark.parametrize('method', [None, 'sparse', 'moving_declared'], ids=METHODS)
+@pytest.mark.parametrize('method', [None, 'sparse'], ids=METHODS)
 def test_a_run_of_steps_too_short_to_tell_apart_stops_the_run_as_stalled(method):
     """After `STALLED_STEPS` steps in a row that are each shorter than the time between two moments
     that the run tells apart, the run stops with `chattering`, from the start of the first of them."""
-    failure = stalled(method)
+    failure = stalled_run(method)
     assert failure.detail('kind') == 'chattering'
     assert f'shorter than 1 h for {STALLED_STEPS} steps in a row, from t = 0 h' in failure.detail('message')
 
@@ -135,19 +136,11 @@ def test_a_run_of_steps_too_short_to_tell_apart_stops_the_run_as_stalled(method)
 AT_THE_START = pytest.mark.xfail(strict=True, reason='the failure is at the start of the segment (R1)')
 
 
-@pytest.mark.parametrize(
-    'method',
-    [
-        pytest.param(None, marks=AT_THE_START),
-        'sparse',
-        pytest.param('moving_declared', marks=AT_THE_START),
-    ],
-    ids=METHODS,
-)
+@pytest.mark.parametrize('method', [pytest.param(None, marks=AT_THE_START), 'sparse'], ids=METHODS)
 def test_a_stalled_run_stops_where_it_stalls(method):
     """The failure of a stalled run is where its message says that the run stops, at its last accepted
     steps, and not at the start of its segment."""
-    failure = stalled(method)
+    failure = stalled_run(method)
     stop = float(failure.detail('message').removeprefix('The run stops at t = ').split(' h: ')[0])
     assert 0 < stop < HORIZON
     assert failure.t == pytest.approx(stop, abs=0.01)
@@ -156,24 +149,24 @@ def test_a_stalled_run_stops_where_it_stalls(method):
 def test_a_segment_is_stalled_after_so_many_accepted_steps_in_a_row_that_are_too_short():
     moment = Numerics().crossing
     short = moment / 2
-    limit = Limit(1.0, 8.0, moment)
+    counter = SimpleNamespace(brief=0, brief_from=None)
     t = 3.0
     for _ in range(STALLED_STEPS - 1):
-        assert not limit.accepted(t, t + short)
+        assert not stalled(counter, t, t + short, moment)
         t += short
-    assert limit.accepted(t, t + short)
-    assert limit.brief_from == 3.0
+    assert stalled(counter, t, t + short, moment)
+    assert counter.brief_from == 3.0
     # A longer step starts the count again.
-    limit = Limit(1.0, 8.0, moment)
+    counter = SimpleNamespace(brief=0, brief_from=None)
     for _ in range(STALLED_STEPS - 1):
-        limit.accepted(t, t + short)
+        stalled(counter, t, t + short, moment)
         t += short
-    assert not limit.accepted(t, t + 2 * moment)
+    assert not stalled(counter, t, t + 2 * moment, moment)
     t += 2 * moment
     for _ in range(STALLED_STEPS - 1):
-        assert not limit.accepted(t, t + short)
+        assert not stalled(counter, t, t + short, moment)
         t += short
-    assert limit.accepted(t, t + short)
+    assert stalled(counter, t, t + short, moment)
 
 
 def test_a_segment_whose_first_event_is_at_its_start_stops_with_no_progress_and_names_the_event(monkeypatch):

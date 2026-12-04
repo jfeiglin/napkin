@@ -20,7 +20,6 @@ from ..numerics import (
     CURVED_FINEST_STEPS,
     CURVED_REFINED_EVALUATIONS,
     ROOT_TOLERANCE,
-    STALLED_STEPS,
     STEP_AIM,
     STEP_LONGEST_WAIT,
     STEP_WORTH,
@@ -28,6 +27,7 @@ from ..numerics import (
 from ..solvers import radau_rate, retry_shorter
 from . import affine, dense, rate_guard
 from .bounds import state_limits
+from .loop import stall_reason, stalled, stopped
 from .transfers import CollocationRates
 from .walk import walked
 
@@ -431,16 +431,9 @@ class Limit:
         self.brief, self.brief_from = 0, None
 
     def accepted(self, start, end):
-        """The solver accepted a step from `start` to `end`. True when the segment is stalled: this
-        step and the `STALLED_STEPS - 1` accepted steps before it are each shorter than `moment`. A
-        step that is not used does not change the count; a longer step starts it again."""
-        if end - start < self.moment:
-            if self.brief == 0:
-                self.brief_from = float(start)
-            self.brief += 1
-        else:
-            self.brief, self.brief_from = 0, None
-        return self.brief >= STALLED_STEPS
+        """The solver accepted a step from `start` to `end`. True when the segment is stalled
+        (`loop.stalled`)."""
+        return stalled(self, start, end, self.moment)
 
     def short(self):
         """A step of the check interval at most was taken."""
@@ -1092,11 +1085,6 @@ def departing_branches(
     return signs
 
 
-def stopped(t, why):
-    """How a method says that the run stops at time t, and why."""
-    return f'The run stops at t = {t:g} h: {why}'
-
-
 def reversal_reason(name):
     """Why a departure is refused when neither side of a switch holds: the rates on each side take the
     state back across it (chattering). Every method gives this reason when its `reversal` is called
@@ -1670,12 +1658,7 @@ def chattering(system, field, solution, diagnostics, failed=None):
             near.append(f'{nodes.notation(a)} against {nodes.notation(b)}')
             read |= (s.expanded_names(a) | s.expanded_names(b)) & dynamic
     where = '; '.join(near) if near else 'a condition of the rates'
-    steps = (
-        f'the solver failed ({failed})'
-        if failed is not None
-        else f'the steps of the solver stayed shorter than {s.cfg.crossing:g} h for '
-        f'{STALLED_STEPS} steps in a row, from t = {first:g} h'
-    )
+    steps = f'the solver failed ({failed})' if failed is not None else stall_reason(s.cfg.crossing, first)
     message = (
         f'The run stops at t = {last:g} h: {steps}. The rates switch back and forth at {where}: '
         'each branch takes the state back across the switch. '

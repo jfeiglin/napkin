@@ -57,7 +57,6 @@ from operator import itemgetter
 
 import numpy as np
 import scipy.sparse as sp
-from scipy.integrate import Radau
 from scipy.integrate._ivp.radau import C
 
 from ...core import expr as nodes
@@ -68,7 +67,7 @@ from ...core.units import UnitRegistry, UnitSystem
 from ...program.record import Unavailable
 from .. import departure
 from ..allocation import StockFaces
-from ..continuous import dense, integrate, rate_guard
+from ..continuous import dense, integrate, loop
 from ..continuous.transfers import (
     CollocationRates,
     MovingAmounts,
@@ -76,7 +75,7 @@ from ..continuous.transfers import (
     radau_amount,
 )
 from ..failures import SimulationError
-from ..numerics import HIGHS_FEASIBILITY, STALLED_STEPS, bound_band
+from ..numerics import HIGHS_FEASIBILITY, bound_band
 from ..requests import within_band
 from .collections import combined, dynamic_value, looked_up, selected
 from .contacts import put_bounds
@@ -209,10 +208,6 @@ class Vector:
                     self.constant(name)
             self._kinds[name] = found
         return found
-
-    def derived(self, name):
-        """Whether an evaluation computes a name from others."""
-        return self._kind(name) in ('formula', 'member', 'reduction', 'stepped', 'lookup', 'dynamic')
 
     def compiled(self, names):
         """A function (t, y, rates) -> the array of the values of `names`, in their order. Each value
@@ -1667,11 +1662,6 @@ class Sparse(MovingTransfers, Way):
                     group = [(at, exact, shape), *group[1:]]
             yield name, group
 
-    @property
-    def booked_through(self):
-        """`self.t`: a group with no stores books no ledger, so its `amounts.through` stays put."""
-        return self.t
-
     def record_through(self, t, recorder=None):
         """Write a pending prefix, to the booked position at most. A detached recorder leaves the live
         history frontier unchanged."""
@@ -1721,33 +1711,13 @@ class Sparse(MovingTransfers, Way):
         self._drift = None
         self._undecide()
 
-    def _count(self, start, end):
-        """A step of the solver from start to end: after `numerics.STALLED_STEPS` steps in a row
-        that are each shorter than the shortest time between two moments that the run tells apart
-        (`Numerics.crossing`), across the segments, the run stops: it has stalled."""
-        if end - start >= self.plan.numerics.crossing:
-            self.brief, self.brief_from = 0, None
-            return
-        if not self.brief:
-            self.brief_from = float(start)
-        self.brief += 1
-        if self.brief >= STALLED_STEPS:
-            raise SimulationError(
-                self._failed(
-                    end,
-                    f'the steps of the solver stayed shorter than {self.plan.numerics.crossing:g} h for '
-                    f'{STALLED_STEPS} steps in a row, from t = {self.brief_from:g} h',
-                ),
-                kind='chattering',
-            )
-
     def _failed(self, t, why, events=None):
         """What a failure of the solver at time t says: why, and what the solver did. With `events`, the
         segment ends at its start (it makes no progress): each event there, by its kind, and for a store,
         its level against the band of its bound (`numerics.bound_band`). Without, the rates switch back
         and forth (a reversal or a stall): where a setting reads a store through a condition, the stores
         and the flows."""
-        found = integrate.stopped(t, why)
+        found = loop.stopped(t, why)
         if events is not None:
             said = []
             for _, name, kind in events:
@@ -1926,7 +1896,7 @@ class Sparse(MovingTransfers, Way):
             self.run.now = self.t
             self.contacts, self.band_contacts = list(self._turns(lambda at: self.y, self.t, until)), []
             end = min((at for at, _, _ in self.contacts), default=until)
-            self.pending = self.t, end, lambda at: self.y, self.y, bool(self.contacts)
+            self.pending = loop.Step(self.t, end, lambda at: self.y, self.y, bool(self.contacts))
             self._history_span()
             return end
         if self.solver is None:
@@ -1944,7 +1914,7 @@ class Sparse(MovingTransfers, Way):
             # Time-keyed rows remain selected until the scheduled key. The incoming trial
             # may extend through its time band to bracket a simultaneous store bound.
             self.below = False
-            self.solver = Radau(
+            self.solver = loop.solver(
                 field,
                 self.t,
                 self.y.copy(),
@@ -1952,7 +1922,7 @@ class Sparse(MovingTransfers, Way):
                 first_step=min(self.last_step, until - self.t) if self.last_step is not None else None,
                 rtol=numerics.rtol,
                 atol=self.atol,
-                jac_sparsity=self.pattern(),
+                sparsity=self.pattern(),
             )
             self._test_requests(self.t, self.y)  # the start of the segment, which Radau evaluated
             self.capture = CollocationRates(
@@ -1960,60 +1930,49 @@ class Sparse(MovingTransfers, Way):
             )
             self.first = self.t
         solver = self.solver
-        # Radau stops exactly at t_bound. If only the run's observation window ended,
-        # the accepted state, Jacobian and step-size controller remain valid. Extend
-        # that solver when the timeline opens its next window.
-        if solver.t_bound != until:
-            solver.t_bound = until
-            if solver.status == 'finished' and solver.t < until:
-                solver.status = 'running'
+        # The timeline opens its next window: the solver goes on.
+        loop.extend(solver, until)
         self.run.now = solver.t
         self.below = False
-        try:
-            message = rate_guard.step(solver, self.guard_for(self.region.signs))
-        except (ExpressionError, ArithmeticError, ValueError) as problem:
-            raise SimulationError(
-                f'Rate evaluation failed at {solver.t:g} h: {problem}', kind='evaluation'
-            ) from None
-        if solver.status == 'failed':
-            raise SimulationError(
-                integrate.stopped(solver.t, f'the solver failed ({message})'), kind='integration_failed'
-            )
-        start, end = solver.t_old, solver.t
-        self._count(start, end)
-        solution = solver.dense_output()
-        if self.capture is not None:
-            self.capture.finish(solution)
-        y = solution(end)
-        events = list(self.armed_faces.crossings(solution, start, end, y))
+        # A step that an event cuts ends at another state than the one that the solver accepted: the
+        # next segment starts there and tests it (`_test_requests`).
+        self.pending, self.contacts = loop.accept_step(
+            solver,
+            (self.armed_faces.crossings, self._keys, self._releases, self._switches),
+            guard=self.guard_for(self.region.signs),
+            counter=self,
+            crossing=self.plan.numerics.crossing,
+            failed=self._failed,
+            first=self.first,
+            capture=self.capture,
+            turns=self.cap_turns,
+            accepted=self._test_requests,
+        )
+        self.band_contacts = []
+        self._history_span()
+        return self.pending.end
+
+    # The watches of a step (`loop.accept_step`), after the stores that reach or leave a bound
+    # (`armed_faces`): each gives (time, owner, kind) on the dense solution of the step.
+
+    def _keys(self, solution, start, end, y):
+        """The keys of the keyed reads that change on the step."""
         for name, select in self.switching:
             at = self._switch(solution, start, end, name, select)
             if at is not None:
-                events.append((at, name, 'key'))
+                yield at, name, 'key'
+
+    def _releases(self, solution, start, end, y):
+        """The held comparisons that the state leaves on the step: each releases its store."""
         if self.held_comparisons:
             for at, row in integrate.exits_of_held_comparisons(
                 self.held_comparisons, self.faces.factor, solution, start, end
             ):
-                events.append((at, row, 'release'))
-        events.extend(self._turns(solution, start, end))
-        self.contacts, self.band_contacts = events, []
-        if not events:
-            # The state that Radau accepted at the end of the step, where it evaluated the rates. A
-            # step that an event cuts ends at another state: the next segment starts there and
-            # tests it (`_test_requests`).
-            self._test_requests(end, solver.y)
-        ended = bool(events) or (solver.status == 'finished' and end in self.cap_turns)
-        if events:
-            end = min(at for at, _, _ in events)
-            y = solution(end)
-        if ended and end <= self.first:
-            at_start = [event for event in events if event[0] <= end]
-            raise SimulationError(
-                self._failed(end, 'Integration made no progress', at_start), kind='no_progress'
-            )
-        self.pending = (start, end, solution, np.array(y, dtype=float), ended)
-        self._history_span()
-        return end
+                yield at, row, 'release'
+
+    def _switches(self, solution, start, end, y):
+        """The switches that change on the step (`_turns`)."""
+        return self._turns(solution, start, end)
 
     def _transfer_amount(self, solution, start, end):
         if self.amounts.single is not None:
@@ -2143,7 +2102,7 @@ class Sparse(MovingTransfers, Way):
             y = np.array(solution(at), dtype=float)
         met = self._on_contacts(through, y)
         located = self._located()
-        self.pending = start, at, solution, y, ended
+        self.pending = loop.Step(start, at, solution, y, ended)
         stores, rates, _ = self.step()
         self.contacted = tuple(pair for when, pair, kind in located if when <= through and kind == 'switch')
         return stores + rates, met

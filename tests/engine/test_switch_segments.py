@@ -178,7 +178,7 @@ def test_a_trial_keeps_the_branch_of_its_segment(method):
     where the closed form puts it: the water reaches 3 L at log(3) h, and the tank holds
     3 + 7*(2 - log(3)) litres at 2 h."""
     builder = Builder(UNITS)
-    builder.entity(
+    tank = builder.entity(
         'tank',
         value('water', 'L', 1, lower=0),
         flow(
@@ -188,6 +188,10 @@ def test_a_trial_keeps_the_branch_of_its_segment(method):
             request=formula(ifelse(this.water < q(3, 'L'), this.water / q(1, 'h'), rate(7))),
         ),
     )
+    if method == 'moving_declared':  # a solver of its own solves for the rate of the fill
+        builder.entity(
+            'provider', solver('dispatch', given('fill', tank.fill), solve_for(local.fill.actual_rate))
+        )
     program = builder.finish()
     record = run(program, Configuration(Request(2), method=method))
     assert record.failure is None
