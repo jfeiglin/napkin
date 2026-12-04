@@ -610,9 +610,7 @@ class Moment:
                     )
                 except ExpressionError as problem:
                     raise SimulationError(f'{origin}: {problem}', kind='evaluation') from problem
-                for step in path.steps:
-                    point = self.plan._step(point, step, origin)
-                return point
+                return self.plan.steps(point, path.steps, origin)
         return self.resolved(path, scope, origin)
 
     def target(self, path, scope, origin, tx):

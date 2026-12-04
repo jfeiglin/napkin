@@ -207,6 +207,15 @@ def fixed(found):
     return found.kind == 'value' and found.part.kind in (p.INPUT, p.LINK)
 
 
+def _categorical(found):
+    """Whether a path names a value that holds a distribution of members of an enum."""
+    return (
+        found.kind == 'value'
+        and isinstance(found.part.type, p.DistributionType)
+        and not isinstance(found.part.type.of, p.Number)
+    )
+
+
 def _outside_end(found):
     """Whether a property names an end of a flow, or of a leg of a route, that is SOURCE or SINK."""
     parent, side = found.of, found.name
@@ -332,6 +341,12 @@ class Resolver:
                 where,
                 f'`{spelled(path)}`: {found.part.name} is no stored number: a store has an outflow and an '
                 'inflow',
+            )
+        elif following.kind == 'property' and following.name in ('mean', 'std') and _categorical(found):
+            self.fail(
+                'type',
+                where,
+                f'`{spelled(path)}`: a categorical has no {following.name}: its outcomes are no numbers',
             )
         elif following.kind == 'property' and _outside_end(following):
             self.fail('type', where, f'`{spelled(path)}` is SOURCE or SINK, which holds no value')

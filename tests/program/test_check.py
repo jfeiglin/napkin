@@ -156,6 +156,12 @@ STATIONS = builders.TemplateHandle('Station').instances
 PUMPS = builders.TemplateHandle('Pump').instances
 
 
+def with_categorical(b):
+    """A categorical distribution `d` over a new enum."""
+    kind = b.enum('Kind', 'A', 'B')
+    return (value('d', builders.dist_of(kind), categorical(kind, A=1, B=1)),)
+
+
 def pumps(b, *parts):
     """Two members of `Pump`, a station of each, and the root's parts given."""
     pump = b.template('Pump', input_('rate', 'L/h', 1))
@@ -411,6 +417,7 @@ CASES = [
     ('collection', lambda b: pumps(b, value('s', 'L/h', formula(fsum(STATIONS.pumps.rate)))), 's'),
     ('kind', lambda b: pumps(b, value('e', ref_to('Pump'), named('p1'))), 'e'),
     ('kind', lambda b: tank(b, value('d', builders.dist_of('L'), this.water)), 'tank.d'),
+    ('type', lambda b: b.entity('m', *with_categorical(b), value('s', '', formula(this.d.mean == 0))), 'm.s'),
 ]
 
 

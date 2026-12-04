@@ -61,8 +61,9 @@ continuous engine and the record read these names; nothing reads the spelling of
   legs are its connections, each with its own request, capacity and unit, and the actual rate
   `served_fraction * request`, a formula. `.source` and `.sink` of a directed flow, a leg of a
   route or a leg of a flow with legs name the store at that end (at SOURCE or SINK they hold no
-  value: a type error). A route ends at stores only; a store is a tally only by its use, when no
-  flow takes from it, and the route takes from both of its ends, so no end of a route is one.
+  value, and the check of the program refuses a read of one). A route ends at stores only; a store
+  is a tally only by its use, when no flow takes from it, and the route takes from both of its
+  ends, so no end of a route is one.
 - **Endpoints.** A stored number that supplies a connection has `outflow`, one that receives has
   `inflow` (`End`): a request (zero when left out), a capacity (none when left out), the actual rate
   (the sum of its connections' actual rates, a formula) and `flows`, the collection of its
@@ -142,7 +143,7 @@ from ...core.errors import ExpressionError
 from ...core.units import rational
 from ...expressions import UnitSystem, evaluate
 from ...program import parts as p
-from ...program.check import Scope, resolved
+from ...program.check import Found, Scope, resolved
 from ...program.config import METHODS, ConfigurationError, Quantity
 from ...program.record import Key, occurrence_owner
 from ...program.refs import (
@@ -508,12 +509,14 @@ def _uses(item, start):
 
 @dataclass(frozen=True)
 class Frame:
-    """The bare names of an occurrence or of a trigger: its id (`tank.receive#0`,
-    `grinder.refill.when[0]`) and the point that each name stands for (`('value', engine name)`,
-    `('flow', engine name)` or `('member', id)` of an entity parameter)."""
+    """The bare names of an occurrence, of a trigger or of a solver: its id (`tank.receive#0`,
+    `grinder.refill.when[0]`), the point that each name stands for (`('value', engine name)`,
+    `('flow', engine name)` or `('member', id)` of an entity parameter), and the scope of the check
+    (`check.Scope`) in which its expressions resolve."""
 
     owner: str
     names: dict
+    scope: Scope
 
 
 @dataclass(frozen=True)
@@ -587,6 +590,7 @@ class Plan:
 
     def __init__(self, program, configuration):
         self.program, self.configuration = program, configuration
+        self.paths = resolved(program)  # what each path names, as the check of the program resolves it
         self.horizon = float(configuration.request.horizon)
         self.numerics = configuration.numerics
         # Each unit at the exact scale of the program, so that a quantity converts once, rounded once
@@ -701,7 +705,7 @@ class Plan:
         for name, found in list(self.distributions.items()):
             # The `.mean` and `.std` of a distribution of a member or of the root, which a caller may read.
             for which in ('mean', 'std') if found.family != 'categorical' else ():
-                self._described(name, which, '')
+                self._described(name, which)
         for make in self._declared:
             make()
         self._planned = True  # what is declared from now on is made at once (`end_of`)
@@ -968,7 +972,9 @@ class Plan:
             self._declare_distribution(value, scope, name, init)
             return
         if not isinstance(value.type, (p.Number, p.Bool, p.EnumType, p.Text)):
-            raise Outside(f'{value.origin}: a value of type {type(value.type).__name__} (a type error)')
+            raise AssertionError(
+                f'{value.origin}: a value of type {type(value.type).__name__}, which the check passed'
+            )
         unit = value.type.unit if isinstance(value.type, p.Number) else ''
         boolean = isinstance(value.type, p.Bool)
         given = self._given.pop((key.owner, value.name), None)
@@ -1027,14 +1033,10 @@ class Plan:
             init = given.value
         if isinstance(init, Path):
             point = self.resolve(init, scope, value.origin)
-            if point[0] != 'value':
-                raise Outside(f'{value.origin}: {spelled(init)} holds no distribution (a type error)')
             self._copies.append((name, point[1], value.origin))
             return
         if not isinstance(init, Distribution):
-            raise Outside(
-                f'{value.origin}: a distribution-valued value that is no distribution (a type error)'
-            )
+            raise AssertionError(f'{value.origin}: a distribution-valued value that is no distribution')
         self.distributions[name] = init
 
     def _copied(self):
@@ -1046,7 +1048,9 @@ class Plan:
                 if target in self.distributions:
                     self.distributions[name] = self.distributions[target]
             if len(left) == len(pending):
-                raise Outside(f'{left[0][2]}: {left[0][1]} holds no distribution (a type error)')
+                raise AssertionError(
+                    f'{left[0][2]}: {left[0][1]} holds no distribution, and the check passed it'
+                )
             pending = left
 
     def _given_node(self, given, name, unit, boolean, value_type=None):
@@ -1126,7 +1130,7 @@ class Plan:
         rate = Key(owner, (flow.name, 'actual_rate'))
         if flow.kind == p.REVERSIBLE:
             if None in ends:
-                raise Outside(f'{flow.origin}: a reversible route that ends at SOURCE or SINK (a type error)')
+                raise AssertionError(f'{flow.origin}: a reversible route that ends at SOURCE or SINK')
             made = Flow(name, *ends, request, capacity, flow.unit, ROUTE)
             self._add(Value(name_of(rate), rate, RATE, None, flow.unit))
             for leg in made.connections:
@@ -1301,7 +1305,7 @@ class Plan:
         statements, or an event) name, resolved in each scope of `scopes` that runs them: the paths
         from `this`, a member, the root or the instances of a template (`local` false), or from the
         bare names of an occurrence (`local`). A path from anything else (a where, a keyed read), and
-        one that does not resolve here or names no endpoint (a type error), is resolved when it runs,
+        one that does not resolve here or names no endpoint, is resolved when it runs,
         as before."""
         starts = (Local,) if local else (This, Named, Root, Instances)
         for path, side, origin, sets in _named_ends(part):
@@ -1407,10 +1411,12 @@ class Plan:
         flows = tuple(self._incident.get((store, side), ()))
         setting = getattr(value, side)
         if setting is None and not flows and not self.dynamic_ends:
-            raise Outside(f'{origin}: {store}.{side}, which no flow meets (a type error)')
+            # The check refuses a side that no flow of the template meets (`check.Resolver.met`); a
+            # flow that meets one member of a template meets no other.
+            raise Outside(f'{origin}: {store}.{side}: no flow meets it, and it has no settings')
         found = self.values.get(store)
         if found is None or found.kind != STATE or found.boolean:
-            raise Outside(f'{value.origin}: {side} of a value that is no stored number (a type error)')
+            raise AssertionError(f'{value.origin}: {side} of a value that is no stored number')
         first = len(self._declared)
         self._declare_end(store, value, scope, side, setting or p.Endpoint(), flows, late=self._planned)
         if self._planned:
@@ -1488,7 +1494,9 @@ class Plan:
                 entries = point[1]
                 items.append(('keyed', tuple(zip(entries.keys, (each[1] for each in entries.points)))))
             else:
-                raise Outside(f'{origin}: priority({spelled(path)}), which names no flow (a type error)')
+                raise AssertionError(
+                    f'{origin}: priority({spelled(path)}) names no flow, and the check passed it'
+                )
         mine = set(self.ends[(store, side)].flows)
         mine.update(self.end_flows.get((store, side), ()))
         for item in items:
@@ -1599,7 +1607,7 @@ class Plan:
         becomes a value of kind RESULT whose initializer is its reference in every solve."""
         template, row, member = scope
         sid = f'{member.id}.{solver.name}'
-        frame = Frame(sid, {})
+        frame = Frame(sid, {}, Scope(template, solver=solver))
         inner = (template, row, member, frame)
         own = []
         for unknown in solver.unknowns:
@@ -1661,9 +1669,8 @@ class Plan:
                         self.results[each[1]] = sid
                         values.append(each[1])
                     else:
-                        raise Outside(
-                            f'{solver.origin}: a solver cannot determine {spelled(entry)}: name a stored '
-                            "number, a flow's actual_rate, or a served_fraction (a type error)"
+                        raise AssertionError(
+                            f'{solver.origin}: a solver cannot determine {spelled(entry)}, and the check passed it'
                         )
             constraints = tuple(
                 (
@@ -1698,7 +1705,7 @@ class Plan:
         template, row, member = scope
         trigger = event.triggers[index]
         key = f'{member.id}.{event.name}.when[{index}]'
-        frame = Frame(key, {})
+        frame = Frame(key, {}, Scope(template, trigger=trigger))
         inner = (template, row, member, frame)
         captures = []
         for capture in trigger.captures:
@@ -1721,7 +1728,7 @@ class Plan:
         template, row, receiver, event = self.events[(member, event_name)]
         self.units.comparisons.floors.clear()
         occ = f'{member}.{event_name}#{index}'
-        frame = Frame(occ, {})
+        frame = Frame(occ, {}, Scope(template, event))
         scope = (template, row, receiver, frame)
         initial = []
         for param, arg in zip(event.params, args):
@@ -1797,9 +1804,7 @@ class Plan:
                 part.outflow is not None or part.inflow is not None or any(met.values())
             ):
                 if found is None or found.kind != STATE or found.boolean:
-                    raise Outside(
-                        f'{part.origin}: an endpoint of a value that is no stored number (a type error)'
-                    )
+                    raise AssertionError(f'{part.origin}: an endpoint of a value that is no stored number')
                 for side in SIDES:
                     if getattr(part, side) is not None or met[side]:
                         self._declare_end(
@@ -1839,7 +1844,7 @@ class Plan:
                     # A distribution, then its `.mean` and `.std`, which a caller may read, from the start.
                     found = self.distributions[name]
                     for which in ('mean', 'std') if found.family != 'categorical' else ():
-                        initial.append(self._described(name, which, part.origin))
+                        initial.append(self._described(name, which))
                     continue
                 if value.kind == STATE and isinstance(part.type, p.Number):
                     stores.append(name)
@@ -1906,7 +1911,7 @@ class Plan:
             return point
         found = self.resolve(path, scope, origin)
         if found[0] != 'occurrence':
-            raise Outside(f'{origin}: {value.name} refers to no occurrence (a type error)')
+            raise AssertionError(f'{origin}: {value.name} refers to no occurrence, and the check passed it')
         return found
 
     def replay(self, trace):
@@ -1953,10 +1958,7 @@ class Plan:
         (None when it reads an entity, whose name becomes a text). The names `answered` have no read
         and stay as they are (`_ends`)."""
         if not isinstance(expression, Expr):
-            raise Outside(
-                f'{origin}: an initializer of kind {type(expression).__name__} where a value is expected '
-                '(a type error)'
-            )
+            raise AssertionError(f'{origin}: an initializer of kind {type(expression).__name__} for a value')
         names, binding = {name: nodes.ref(name) for name in answered}, {}
         for name, read in expression.reads:
             if isinstance(read, Time):
@@ -1972,10 +1974,7 @@ class Plan:
                 elif point[0] in ('member', 'occurrence'):
                     names[name], binding = nodes.const(point[1]), None
                 else:
-                    raise Outside(
-                        f'{origin}: {spelled(read)} where a value is expected: an expression gives a '
-                        'number, a yes/no or a text (a type error)'
-                    )
+                    raise AssertionError(f'{origin}: {spelled(read)} gives no value, and the check passed it')
             elif isinstance(read, Reduce):
                 found = self._reduction(read, scope, origin, item)
                 names[name] = nodes.ref(found)
@@ -1995,16 +1994,14 @@ class Plan:
             elif isinstance(read, Since):
                 point = self.resolve(read.event, scope, origin, item)
                 if point[0] != 'event':
-                    raise Outside(f'{origin}: {spelled(read)} of what is no event (a type error)')
+                    raise AssertionError(
+                        f'{origin}: {spelled(read)} of what is no event, and the check passed it'
+                    )
                 # The time since the newest start moves as the time does: the time less that start.
                 found = self._dynamic(read, 'latest', ('occurrences', point[1], point[2]), (), scope, item)
                 names[name], binding = nodes.binary('sub', nodes.ref('t'), nodes.ref(found)), None
             else:
-                raise Outside(
-                    f'{origin}: the read {spelled(read)}, which no expression of the language has (a type '
-                    'error; `choose(...)` left it with change 15: store the value in a field and branch on '
-                    'it, and a breakpoint stops the run before the branch)'
-                )
+                raise AssertionError(f'{origin}: the read {spelled(read)}, which the check passed')
         node = _renamed(expression.node, names)
         return node, (None if binding is None else tuple(sorted(binding.items())))
 
@@ -2013,33 +2010,69 @@ class Plan:
     def resolve(self, path, scope, origin, item=None):
         """What a path names, for a member's (`scope` = (template, row, member)) or the root's
         expression: `('value', engine name)`, `('member', id)`, `('flow', engine name)` of a flow or
-        a connection, or `('many', Entries)`."""
+        a connection, or `('many', Entries)`. What its start and each of its steps name is the
+        check's (`check.resolved`): the plan follows it on the members."""
         if isinstance(path.start, Lookup):
             return ('value', self._keyed(path, scope, origin, item))
-        point = self._start(path.start, scope, origin, item)
-        for step in path.steps:
-            point = self._step(point, step, origin)
+        chain = self.paths.of(path, self._checked(scope, item)).chain
+        if chain[-1] is None:
+            raise AssertionError(f'{origin}: {spelled(path)} names nothing, and the check passed it')
+        point = self._start(path.start, chain[0], scope, origin, item)
+        for step, found in zip(path.steps, chain[1:], strict=True):
+            point = self._step(point, step, found, origin)
         return point
 
-    def _start(self, start, scope, origin, item):
+    def steps(self, point, steps, origin):
+        """The point that steps from a member of a collection name (`_step`), each step as the check
+        names it from what that member is (`_found_of`)."""
+        found = self._found_of(point)
+        for step in steps:
+            found = self.paths.step(found, step)
+            if found is None:
+                raise AssertionError(f'{origin}: the step {step} of {point} names nothing')
+            point = self._step(point, step, found, origin)
+        return point
+
+    def _checked(self, scope, item=None):
+        """The scope of the check (`check.Scope`) of an expression of a scope of the plan, with what
+        the member of a where (`item`, a point) is."""
+        if scope is None:
+            checked = Scope()
+        elif len(scope) > 3:
+            checked = scope[3].scope
+        else:
+            checked = Scope(scope[0])
+        return checked if item is None else replace(checked, item=self._found_of(item))
+
+    def _found_of(self, point):
+        """What a member of a collection is, as the check names it (`check.Found`): a member of its
+        template, an occurrence of its event, or a flow of an endpoint."""
+        if point[0] == 'member':
+            return Found('member', self.program.member(point[1])[0])
+        if point[0] == 'occurrence':
+            checked = self.frames[point[1]][3].scope
+            return Found('occurrence', checked.event, checked.template)
+        if point[0] == 'flow':
+            return Found('flow')
+        raise AssertionError(f'{point}: no member of a collection')
+
+    def _start(self, start, found, scope, origin, item):
+        """The point of the start of a path, which names `found` (`check.Found`)."""
         if isinstance(start, This):
-            if scope is None:
-                raise Outside(f'{origin}: `this` at the root')
             return ('member', scope[2].id)
         if isinstance(start, Root):
             return ('root',)
         if isinstance(start, Named):
-            self.program.member(start.id)
             return ('member', start.id)
         if isinstance(start, Item):
-            if item is None:
-                raise Outside(f'{origin}: a member of a where, read outside its where')
             return item
         if isinstance(start, Instances):
-            template = self.program.template(start.template)
-            ids = [member.id for member in template.members]
+            ids = [member.id for member in found.part.members]
             points = tuple(('member', id) for id in ids)
-            return ('many', Entries(template.name, points, (None,) * len(ids), tuple(range(len(ids))), True))
+            return (
+                'many',
+                Entries(found.part.name, points, (None,) * len(ids), tuple(range(len(ids))), True),
+            )
         if isinstance(start, Literal):
             return ('many', self._literal(start, scope, origin, item))
         if isinstance(start, Where):
@@ -2055,7 +2088,7 @@ class Plan:
                 return (*source[:4], start.key)
             if source[0] != 'many':
                 raise Outside(f'{origin}: {spelled(start.source)} is no collection')
-            entries = source[1]
+            entries, key = source[1], self.paths.step(replace(found, many=False), start.key)
             # A projection preserves the previous keys and their tie order. A new key
             # belongs to the member at this point, which may be reached through a link.
             indexed = zip(entries.points, entries.tests)
@@ -2063,19 +2096,16 @@ class Plan:
                 indexed = sorted(indexed, key=lambda entry: self.creation_number(entry[0]))
             points, tests, keys = [], [], []
             for point, test in indexed:
-                found = self._step(point, start.key, origin)
-                if found[0] != 'value':
+                keyed = self._step(point, start.key, key, origin)
+                if keyed[0] != 'value':
                     raise Outside(f'{origin}: `by({start.key})`, which names no value')
                 points.append(point)
                 tests.append(test)
-                keys.append(found[1])
+                keys.append(keyed[1])
             return ('many', Entries(entries.template, tuple(points), tuple(tests), tuple(keys)))
         if isinstance(start, Local):
-            frame = scope[3] if scope is not None and len(scope) > 3 else None
-            if frame is None or start.name not in frame.names:
-                raise Outside(f'{origin}: no bare name {start.name} in this scope (a type error)')
-            return self._bare(frame.names[start.name], scope, origin)
-        raise Outside(f'{origin}: the start of a path {type(start).__name__} (a type error)')
+            return self._bare(scope[3].names[start.name], scope, origin)
+        raise AssertionError(f'{origin}: the start of a path {type(start).__name__}, which the check passed')
 
     def _bare(self, point, scope, origin):
         """The point that a bare name of a scope stands for: what it names, or, for a named
@@ -2112,123 +2142,86 @@ class Plan:
             self._naming = False
         return self._collection_points[key]
 
-    def _step(self, point, name, origin):
-        """The point that a step from a point names."""
-        kind = point[0]
+    def _step(self, point, name, found, origin):
+        """The point that a step from a point names: what the check names (`found`, a `check.Found`)
+        on the point's member."""
+        kind, named = point[0], found.kind
         if kind == 'root':
-            part = self.program.root_value(name)
-            if part is None:
-                raise Outside(f'{origin}: no value {name} of the root')
-            if part.kind == p.COLLECTION:
-                return self._named(part.init, None, origin)
+            if found.part.kind == p.COLLECTION:
+                return self._named(found.part.init, None, origin)
             return ('value', name)
-        if kind == 'member':
-            template, row = self.program.member(point[1])
-            part = template.part(name)
-            if isinstance(part, p.Value):
-                if part.kind == p.LINK:
-                    target = self.program.template(part.type.template)
-                    return ('member', target.members[template.members[row].link(name)].id)
+        if kind == 'member' and named == 'value':
+            part = found.part
+            if part.kind in (p.LINK, p.COLLECTION):
+                template, row = self.program.member(point[1])
+                member = template.members[row]
                 if part.kind == p.COLLECTION:
-                    member = template.members[row]
                     return self._named(member.value(name) or part.init, (template, row, member), origin)
-                return ('value', f'{point[1]}.{name}')
-            if isinstance(part, p.Flow):
-                return ('flow', f'{point[1]}.{name}')
-            if isinstance(part, p.Event):
-                return ('event', point[1], name)
-            if isinstance(part, p.Solver):
-                return ('solver', point[1], name)
-            raise Outside(f'{origin}: {point[1]} has no {name} (a type error)')
-        if kind == 'solver':
-            found = f'{point[1]}.{point[2]}.{name}'
-            if self.results.get(found) != f'{point[1]}.{point[2]}':
-                raise Outside(
-                    f'{origin}: the solver {point[1]}.{point[2]} has no unknown {name} (a type error)'
-                )
-            return ('value', found)
-        if kind == 'event':
-            if name != 'occurrences':
-                raise Outside(f'{origin}: the {name} of the event {point[1]}.{point[2]} (a type error)')
+                target = self.program.template(part.type.template)
+                return ('member', target.members[member.link(name)].id)
+            return ('value', f'{point[1]}.{name}')
+        if kind == 'member' and named in ('flow', 'event', 'solver'):
+            return ('flow', f'{point[1]}.{name}') if named == 'flow' else (named, point[1], name)
+        if kind == 'solver' and named == 'unknown':
+            return ('value', f'{point[1]}.{point[2]}.{name}')
+        if kind == 'event' and named == 'occurrence':
             return ('dynamic', ('occurrences', point[1], point[2]), (), None, None)
         if kind == 'dynamic':
             return ('dynamic', point[1], point[2] + (name,), *point[3:])
+        if kind == 'occurrence' and named == 'property':
+            return ('value', f'{point[1]}.{name}')  # a built-in field
         if kind == 'occurrence':
-            names = self.frames[point[1]][3].names
-            if name in names:
-                return self._bare(names[name], self.frames[point[1]], origin)
-            if name in BUILTINS:
-                return ('value', f'{point[1]}.{name}')
-            raise Outside(f'{origin}: {point[1]} has no {name} (a type error)')
+            return self._bare(self.frames[point[1]][3].names[name], self.frames[point[1]], origin)
         if kind == 'flow':
-            return self._flow_step(point[1], name, origin)
+            return self._flow_step(point[1], name, found, origin)
         if kind == 'many':
             entries = point[1]
-            points = tuple(self._step(each, name, origin) for each in entries.points)
-            if any(each[0] == 'many' for each in points):
-                raise Outside(
-                    f'{origin}: a projection of collections, which is no collection: reduce it on the '
-                    'member, then reduce that value (a type error)'
-                )
+            points = tuple(self._step(each, name, found, origin) for each in entries.points)
             return ('many', replace(entries, points=points, whole=False))
-        if kind == 'value' and name in SIDES and point[1] in self._stores:
+        if kind == 'value' and named == 'endpoint':
             self.end_of(point[1], name, origin)
             return ('end', point[1], name)
-        if kind == 'value' and name in ('mean', 'std') and point[1] in self.distributions:
-            return ('value', self._described(point[1], name, origin))
+        if kind == 'value' and named == 'property':
+            return ('value', self._described(point[1], name))  # its mean or its standard deviation
+        if kind == 'end' and named == 'flow':
+            end = self.ends[(point[1], point[2])]
+            if self.dynamic_ends:
+                return ('dynamic', ('flows', point[1], point[2]), (), None, None)
+            points = tuple(('flow', flow) for flow in end.flows)
+            keys = tuple(self.number(flow) for flow in end.flows)
+            return ('many', Entries(None, points, (None,) * len(points), keys))
+        if kind == 'end' and name == 'allocation':
+            return ('allocation', point[1], point[2])
         if kind == 'end':
             end = self.ends[(point[1], point[2])]
-            if name == 'flows' and self.dynamic_ends:
-                return ('dynamic', ('flows', point[1], point[2]), (), None, None)
-            if name == 'flows':
-                points = tuple(('flow', flow) for flow in end.flows)
-                keys = tuple(self.number(flow) for flow in end.flows)
-                return ('many', Entries(None, points, (None,) * len(points), keys))
-            if name == 'allocation':
-                return ('allocation', point[1], point[2])
-            found = {'request': end.request, 'capacity': end.capacity, 'actual_rate': end.actual_rate}
-            if name not in found:
-                raise Outside(
-                    f'{origin}: the {name} of {point[1]}.{point[2]}, which is no value (a type error)'
-                )
-            if found[name] is None:
+            value = {'request': end.request, 'capacity': end.capacity, 'actual_rate': end.actual_rate}[name]
+            if value is None:
                 raise Outside(f'{origin}: {point[1]}.{point[2]}.capacity, a capacity left out, has no value')
-            return ('value', found[name])
-        raise Outside(f'{origin}: the step {name} of a value, which names nothing of it (a type error)')
+            return ('value', value)
+        raise AssertionError(
+            f'{origin}: the step {name} of a {kind} names a {named}, and the check passed it'
+        )
 
-    def _flow_step(self, name, step, origin):
-        """The point that a step from a flow or a connection names: a leg of a route or of a flow with
-        legs, a value of it, or the store at one of its ends (`.source`, `.sink`)."""
-        what, found = self._parts[name]
-        if what == ROUTE and step in (FORWARD, BACKWARD):
+    def _flow_step(self, name, step, found, origin):
+        """The point that a step from a flow or a connection names (`found`, the check's): a leg of a
+        route or of a flow with legs, a value of it, or the store at one of its ends (`.source`,
+        `.sink`)."""
+        what, made = self._parts[name]
+        if found.kind in ('leg', 'flow'):
             return ('flow', f'{name}.{step}')
-        if what == LEGS:
-            if step == 'served_fraction':
-                return ('value', f'{name}.served_fraction')
-            if f'{name}.{step}' in self._parts:
-                return ('flow', f'{name}.{step}')
-            raise Outside(
-                f'{origin}: {name} is a flow with legs, which has no {step}: read a leg (a type error)'
-            )
-        steps = {
-            DIRECTED: ('actual_rate', 'request', 'capacity', 'source', 'sink'),
-            LEG: ('actual_rate', 'request', 'capacity', 'source', 'sink'),
-            ROUTE: ('actual_rate', 'request', 'capacity'),
-            FORWARD: ('actual_rate', 'request', 'source', 'sink'),
-            BACKWARD: ('actual_rate', 'request', 'source', 'sink'),
-        }[what]
-        if step not in steps:
-            raise Outside(f'{origin}: the {step} of {name}, which it does not have (a type error)')
+        if step == 'served_fraction':
+            return ('value', f'{name}.served_fraction')
         if step in ('source', 'sink'):
-            end = found.source if step == 'source' else found.sink
-            if end is None:
-                outside = 'SOURCE' if step == 'source' else 'SINK'
-                raise Outside(f'{origin}: {name}.{step} is {outside}, which holds no value (a type error)')
-            return ('value', end)
+            return ('value', made.source if step == 'source' else made.sink)
+        if step == 'capacity' and what in (FORWARD, BACKWARD):
+            # A flow of an endpoint can be a leg of a route, whose capacity is the route's.
+            raise Outside(
+                f'{origin}: {name}.capacity: a leg of a route has no capacity of its own: read the route'
+            )
         if step == 'capacity':
-            if found.capacity is None:
+            if made.capacity is None:
                 raise Outside(f'{origin}: {name}.capacity, a capacity left out, has no value')
-            return ('value', found.capacity)
+            return ('value', made.capacity)
         return ('value', f'{name}.{step}')
 
     def _many(self, path, scope, origin, item):
@@ -2279,7 +2272,9 @@ class Plan:
             elif point[0] == 'member':
                 node = self.node(test, scope, origin, item=point)
             else:
-                raise Outside(f'{origin}: a where over a collection of {point[0]}s (a type error)')
+                raise AssertionError(
+                    f'{origin}: a where over a collection of {point[0]}s, which the check passed'
+                )
             if not nodes.names(node):
                 if not evaluate(node, {}, self.units):
                     continue
@@ -2351,17 +2346,15 @@ class Plan:
             read = test.read(part.name)
             if end(part):
                 if read.steps not in (('source',), ('sink',)):
-                    raise Outside(
-                        f'{origin}: {spelled(read)} in a where over flows, which tests their ends, '
-                        'item.source and item.sink (a type error)'
+                    raise AssertionError(
+                        f'{origin}: {spelled(read)} in a where over flows, which the check passed'
                     )
                 return ('end', read.steps[0])
             point = self.resolve(read, scope, origin) if isinstance(read, Path) else None
             found = self.values.get(point[1]) if point is not None and point[0] == 'value' else None
             if found is None or found.kind != STATE or found.boolean:
-                raise Outside(
-                    f'{origin}: {spelled(read)} beside an end of a flow, which compares with a stored '
-                    'number, by identity (a type error)'
+                raise AssertionError(
+                    f'{origin}: {spelled(read)} beside an end of a flow, which the check passed'
                 )
             return ('store', point[1])
 
@@ -2370,17 +2363,15 @@ class Plan:
                 if list(node.ops) not in (['eq'], ['ne']) or not all(
                     isinstance(part, nodes.Ref) for part in node.operands
                 ):
-                    raise Outside(
-                        f'{origin}: {nodes.notation(node)}: an end of a flow compares with == or != to a '
-                        'stored number (a type error)'
+                    raise AssertionError(
+                        f'{origin}: {nodes.notation(node)} of an end of a flow, which the check passed'
                     )
                 atoms.append((node.ops[0], *(side(part) for part in node.operands)))
                 return nodes.ref(f'?{len(atoms) - 1}')
             if isinstance(node, nodes.Ref):
                 if end(node):
-                    raise Outside(
-                        f'{origin}: {spelled(test.read(node.name))} outside a comparison: an end of a '
-                        'flow compares with == or != to a stored number (a type error)'
+                    raise AssertionError(
+                        f'{origin}: an end of a flow alone in a where, which the check passed'
                     )
                 return node
             if isinstance(node, nodes.Const):
@@ -2449,7 +2440,7 @@ class Plan:
         if names is None and (
             read.op != 'count' or any(point[0] not in ('member', 'flow') for point in entries.points)
         ):
-            raise Outside(f'{origin}: {spelled(read)} of members or flows (a type error)')
+            raise AssertionError(f'{origin}: {spelled(read)} of members or flows, which the check passed')
         if names is not None and not entries.points and read.op == 'count':
             names = None
         self._derived[key] = name
@@ -2504,12 +2495,12 @@ class Plan:
                 )
             entries = self._many(lookup.source, scope, origin, item)
             points = entries.points
-            for step in path.steps:
-                points = tuple(self._step(point, step, origin) for point in points)
+            chain = self.paths.of(path, self._checked(scope, item)).chain
+            for step, stepped in zip(path.steps, chain[1:], strict=True):
+                points = tuple(self._step(point, step, stepped, origin) for point in points)
             if any(point[0] != 'value' for point in points):
-                raise Outside(
-                    f'{origin}: {spelled(path)}, a member or a flow read whole through `.at(...)`: an '
-                    'expression gives a number, a yes/no or a text (a type error)'
+                raise AssertionError(
+                    f'{origin}: {spelled(path)} reads a member or a flow whole, and the check passed it'
                 )
             found = (entries.tests, entries.keys, tuple(point[1] for point in points), lookup.source)
             if shared:
@@ -2581,10 +2572,9 @@ class Plan:
 
     def project(self, point, steps):
         """The engine name that the steps from a member of a dynamic collection name."""
-        for step in steps:
-            point = self._step(point, step, '')
+        point = self.steps(point, steps, '')
         if point[0] != 'value':
-            raise Outside(': a member of a collection read whole, not one of its values')
+            raise AssertionError(f'{point}: a member of a collection read whole, and the check passed it')
         return point[1]
 
     def _unit_of(self, name):
@@ -2598,9 +2588,7 @@ class Plan:
             return source
         point = self.resolve(source, scope, origin)
         if point[0] != 'value' or point[1] not in self.distributions:
-            raise Outside(
-                f'{origin}: a draw of {spelled(source)}, which holds no distribution (a type error)'
-            )
+            raise AssertionError(f'{origin}: a draw of {spelled(source)}, which holds no distribution')
         return point[1]
 
     def _draw(self, read, scope, origin):
@@ -2639,7 +2627,7 @@ class Plan:
             self.changed[name], self.changed_of[stored] = stored, name
         return name
 
-    def _described(self, distribution, which, origin):
+    def _described(self, distribution, which):
         """The engine name of the mean or the standard deviation of a distribution-valued value (a
         value of kind DESCRIBED, recorded under its path: it reads no draw, and changes when a stage
         replaces the distribution)."""
@@ -2647,7 +2635,7 @@ class Plan:
         if name not in self.values:
             found = self.distributions[distribution]
             if found.family == 'categorical':
-                raise Outside(f'{origin}: the {which} of a categorical distribution (a type error)')
+                raise AssertionError(f'{distribution}: the {which} of a categorical, which the check passed')
             owner, _, field = distribution.rpartition('.') if '.' in distribution else ('', '', distribution)
             self._add(Value(name, Key(owner, (field, which)), DESCRIBED, None, found.unit))
             self.described[name] = (distribution, which)
