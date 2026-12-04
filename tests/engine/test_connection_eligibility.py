@@ -1,4 +1,9 @@
-"""Only connections that can carry flow contribute to the order of claims."""
+"""Only connections that can carry flow contribute to the order of claims of a declared solver.
+
+Local sharing (rule E, docs/design/decisions.md, change 36) orders the classes of an endpoint only at a
+point that limits or raises: the ranked endpoints here have no capacity and no request, so without a
+solver the flows share the capacities that they meet, and a connection that asks for nothing carries
+nothing."""
 
 from fractions import Fraction
 
@@ -100,7 +105,11 @@ def test_a_closed_connection_drops_out_of_the_priority_order(closed_at, declared
     if declared:
         limit_named_pipe(b, yard)
     b.setup(start(yard.open))
-    check(b.finish(), {'pipe.actual_rate': (1, 0), 'rival.actual_rate': (1, 2), 'valve.actual_rate': (0, 0)})
+    expected = {'pipe.actual_rate': (1, 0), 'rival.actual_rate': (1, 2), 'valve.actual_rate': (0, 0)}
+    if not declared:
+        # The pipe and the rival share the capacity of 2 L/h that they meet; the valve asks for nothing.
+        expected = {'pipe.actual_rate': (1, 1), 'rival.actual_rate': (1, 1), 'valve.actual_rate': (0, 0)}
+    check(b.finish(), expected)
 
 
 @pytest.mark.parametrize('declared', [False, True], ids=['local', 'one-named-unknown'])
@@ -121,13 +130,21 @@ def test_a_proportional_leg_enters_priority_when_it_first_asks_for_flow(declared
     if declared:
         limit_named_pipe(b, yard)
     b.setup(start(yard.open))
-    served = Fraction(1, 4) if declared else 0
-    check(
-        b.finish(),
-        {
-            'pipe.actual_rate': (1, 2 * (1 - served)),
-            'work.served_fraction': (Fraction(1, 2), served),
-            'work.first.actual_rate': (1, 2 * served),
-            'work.second.actual_rate': (0, 2 * served),
-        },
-    )
+    served = Fraction(1, 4)
+    expected = {
+        'pipe.actual_rate': (1, 2 * (1 - served)),
+        'work.served_fraction': (Fraction(1, 2), served),
+        'work.first.actual_rate': (1, 2 * served),
+        'work.second.actual_rate': (0, 2 * served),
+    }
+    if not declared:
+        # The pipe and the first leg share the capacity of the stock's outflow, at one half each, before
+        # and after the second leg asks; the second leg carries the fraction of its flow.
+        half = Fraction(1, 2)
+        expected = {
+            'pipe.actual_rate': (1, 1),
+            'work.served_fraction': (half, half),
+            'work.first.actual_rate': (1, 1),
+            'work.second.actual_rate': (0, 1),
+        }
+    check(b.finish(), expected)
