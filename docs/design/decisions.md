@@ -946,6 +946,27 @@ longer order the claims, so the test of a release (`settle`) becomes a test of a
 change where a claim meets two points. Package E1 lists these cases in the catalogue and in the cases
 of `tools/verify.py`.
 
+**Rulings of the repair, 2026-12-04.** The owner sees them in the final report.
+
+- **R1, the least raise.** "The pull of an empty stock and the push of a full stock: each raises the
+  flows on the other side of the stock until the stock balances" means the least raise that balances
+  it. The push raises the flows that take out only by what comes in beyond what they ask. The pull
+  raises the flows that bring in only by what the flows that take out ask beyond what comes in. So at
+  a stock on both bounds (a junction), at most one of the two is active: the side that asks less is
+  raised to the other side. Example: 1 L/h comes into a junction. Of its two outflows, one asks for
+  nothing and one asks for 3/2 L/h. The outflows ask more than what comes in, so the push raises
+  nothing: they get 0 L/h and 1 L/h (seed 46 of `tests/engine/test_local_sharing.py`). Without R1,
+  the push could raise the first outflow to any rate from 0 L/h to 1/4 L/h.
+- **R2, the greatest state.** The spec says "a ring of stocks at their bounds can carry a rate around
+  it: a flow that asks for it moves it", and "a flow carries the most that its requests, pulls and
+  pushes ask". So where several states agree and one of them is the greatest, the engine uses it,
+  with a note in the trace. In the greatest state, each flow carries at least as much as in every
+  other state, and no flow changes its direction between the states. Only then does the rule of one
+  class at each endpoint apply, and then `sharing_undetermined`. Example: a ring of an empty stock
+  and two junctions can carry any rate from 0 to 1, and the engine uses 1 (seed 147 of
+  `tests/engine/test_stale_rates.py`). A ring of two empty stocks with nothing else can carry any
+  rate, so no state is the greatest, and the run stops.
+
 ### Change 37
 
 **One float level for each stock.** The owner, 2026-12-03, on decision 2 of the audit. Package D2

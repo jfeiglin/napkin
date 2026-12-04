@@ -76,6 +76,7 @@ from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
 from tests.engine.test_claim_order import chosen
 from tests.engine.test_claim_order import network as claim_network
+from tests.engine.test_local_sharing import GREATEST, seeds
 from tests.reference.errors import NotCovered, RunFailed
 from tests.reference.from_program import config_of, model_of, scale_at, value_at, values_at
 from tests.reference.run import Run as Oracle
@@ -348,12 +349,18 @@ def compare(seed, edit=False, method=None):
                 )
 
 
-@pytest.mark.parametrize('seed', range(150))
+# The networks where the test of the sweeps of rule E is not a proof (`tests/engine/test_local_sharing.py`),
+# straight and with an edit at the stop.
+SWEEP_LIMITS = {16: GREATEST, 141: GREATEST, 142: GREATEST}
+EDIT_SWEEP_LIMITS = {**SWEEP_LIMITS, 69: GREATEST}
+
+
+@pytest.mark.parametrize('seed', seeds(150, SWEEP_LIMITS))
 def test_local_sharing_at_every_moment_is_the_oracles(seed):
     compare(seed)
 
 
-@pytest.mark.parametrize('seed', range(150))
+@pytest.mark.parametrize('seed', seeds(150, EDIT_SWEEP_LIMITS))
 def test_an_edit_at_a_stop_before_a_read_shares_as_the_oracle_does(seed):
     compare(seed, edit=True)
 

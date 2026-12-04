@@ -281,12 +281,13 @@ def test_equal_constant_caps_have_one_outcome_across_forms_and_methods(method, k
 
 @pytest.mark.parametrize('kind', ['pipe', 'inflow', 'outflow', 'equation'])
 @pytest.mark.parametrize('rate', ['1.001', '2'], ids=['insufficient-room', 'enough-room'])
-def test_the_reference_keeps_constant_capacity_room_independent_of_its_spelling_or_an_empty_stage(kind, rate):
+def test_the_reference_puts_the_tank_on_its_target_whatever_the_room_of_its_capacity(kind, rate):
+    """The reference puts the tank on its target at the contact, as the engine does: the 1e-10 L that the
+    pipe did not carry is the residue of the contact (change 37), whatever room the capacity leaves."""
     from napkin.program.record import Key
     from tests.reference.from_program import run_of, value_at
 
     cut = Fraction('0.99999995')
-    expected = Fraction(1) if rate == '1.001' else TARGET
     method = 'declared' if kind == 'equation' else 'component'
     for expr, as_literal in ((f'{rate} L/h', True), (f'({rate} + 0 * t / (1 h)) * (1 L/h)', False)):
         for mode in ('direct', 'empty'):
@@ -294,11 +295,12 @@ def test_the_reference_keeps_constant_capacity_room_independent_of_its_spelling_
             run, failure = run_of(case.program, case.configuration)
             assert failure is None and run.conservation()['balanced'], (expr, mode, failure)
             level = Key('yard', ('tank',))
-            assert value_at(run, case.program, level, 1) == expected, (expr, mode)
-            assert value_at(run, case.program, Key('yard', ('donor',)), 1) == 2 - expected
+            assert value_at(run, case.program, level, 1) == TARGET, (expr, mode)
+            assert run.residues() == {'yard.tank': TARGET - 1}
+            assert value_at(run, case.program, Key('yard', ('donor',)), 1) == 1
             assert [(e.label, e.t) for e in run.trace if e.kind == 'fire'] == [('yard.watch.when[0]', 1)]
             if mode == 'empty':
-                assert expected - value_at(run, case.program, level, cut) <= Fraction(rate) * (1 - cut)
+                assert value_at(run, case.program, level, cut) == cut
 
 
 @pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
@@ -345,6 +347,9 @@ def test_a_separate_horizon_preserves_the_last_reading_and_puts_the_tank_on_its_
 @pytest.mark.parametrize('kind', ['pipe', 'equation'])
 @pytest.mark.parametrize('rate', ['1.02', '2'], ids=['limited', 'open'])
 def test_the_exact_horizon_respects_a_stock_read_just_before_it(kind, rate):
+    """The reference reads the tank at the cut, and puts it on its target at the horizon, as the engine
+    does, whatever the room of its ceiling: the 1e-10 L that the pipe did not carry is the residue of
+    the contact (change 37)."""
     from napkin.program.record import Key
     from tests.reference.from_program import run_of, value_at
 
@@ -354,11 +359,10 @@ def test_the_exact_horizon_respects_a_stock_read_just_before_it(kind, rate):
         case = model(method, kind, mode, f'{rate} L/h', float(cut), written=False, literal=True)
         run, error = run_of(case.program, case.configuration)
         assert error is None
-        expected = 1 if rate == '1.02' else TARGET
         level = Key('yard', ('tank',))
-        assert value_at(run, case.program, level, 1) == expected
-        assert value_at(run, case.program, Key('yard', ('donor',)), 1) == 2 - expected
+        assert value_at(run, case.program, level, 1) == TARGET
+        assert run.residues() == {'yard.tank': TARGET - 1}
+        assert value_at(run, case.program, Key('yard', ('donor',)), 1) == 1
         assert [(x.t, x.label) for x in run.trace if x.kind == 'fire'] == [(1, 'yard.watch.when[0]')]
         if mode == 'empty':
             assert value_at(run, case.program, level, cut) == cut
-            assert expected - cut <= Fraction(rate) * (1 - cut)

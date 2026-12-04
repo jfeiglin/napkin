@@ -105,8 +105,6 @@ KINDS = {
         'that level by more than the comparison band of the store.'
     ),
     # Local sharing and declared solvers.
-    'sharing_failed': 'Local sharing finds no rates: its rows have no answer, or its calculation does not settle.',
-    'sharing_scale': 'A program of local sharing has a term that HiGHS drops.',
     'sharing_undefined': (
         'Local sharing has no answer that the spec defines: a request at an endpoint that a route meets, '
         'or a ring of stores at a bound among the flows that a declared solver does not name.'

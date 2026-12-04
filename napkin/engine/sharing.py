@@ -37,17 +37,16 @@ values that it reads, a point gives one response in closed form: progressive fil
 to its supply or its target (`_level`). A store gives the responses of its points as one
 (`_Model._stock`): its pull comes before the share of its outflows, so that its inflows bring what its
 outflows want, within their limits. For a store on both bounds, the side that wants more decides, and
-the raising point of the other side is inactive. The points respond in sweeps until no response moves
-(`_Model.run`). Where the points and the flows that they share make no cycle, one fixed point holds,
-and the sweeps reach it. Else the sweeps from the least and from the greatest responses must reach one
+the raising point of the other side is inactive: the least raise that balances the store (the ruling
+R1 under change 36). The points respond in sweeps until no response moves (`_Model.run`). Where the
+points and the flows that they share make no cycle, one fixed point holds, and the sweeps reach it. Else the sweeps from the least and from the greatest responses must reach one
 answer. Where they do not, the part has more than one fixed point, or none that the sweeps reach. Then,
 where the part with one class at each point has one fixed point by the same test, and it is a fixed
 point of the part, it is the answer, with a note (`Instant.notes`, which the trace shows); else the
 run stops by name (`sharing_undetermined`). Each direction of each route of a part is solved
 (`_solved`). The test is no proof where a ring of stores at their bounds, or a route, has fixed points
-that no sweep reaches: there the two starts can agree on one of several fixed points. Nor is it where
-the inactive raising point of a store on both bounds could move a share between the flows of the side
-that wants more: there rule E has more fixed points than the one of the sweeps (`docs/known-issues.md`).
+that no sweep reaches: there the two starts can agree on one of several fixed points
+(`docs/known-issues.md`).
 
 Where the structure of a part proves a closed form, a **fast path** gives the values of the general
 path without its sweeps. With `NAPKIN_VERIFY_FAST_PATHS=1` in the environment, `share` finds each fast

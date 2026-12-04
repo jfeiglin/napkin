@@ -66,9 +66,11 @@ def test_reference_uses_the_member_whose_key_crosses_the_query(filtered):
     assert error is None and oracle.view.t == 2
     at = Fraction('0.99999999975')
     stock = 3 - at
-    ties = [entry for entry in oracle.trace if entry.kind == 'near-tie']
-    assert [(entry.t, entry.placements) for entry in ties] == [(at, (('high.level', stock, 2),))]
-    assert value_at(oracle, model.program, Key('high', ('level',)), at) == stock
+    # The contact puts the key on the query: the 2.5e-10 L that the drain did not carry is the residue
+    # of the contact (docs/design/decisions.md, change 37).
+    assert not [entry for entry in oracle.trace if entry.kind == 'near-tie']
+    assert value_at(oracle, model.program, Key('high', ('level',)), at) == 2
+    assert oracle.residues() == {'high.level': 2 - stock}
     expected = {'before': 1, 'afterward': 2, 'again': 2, 'water': at + 2 * (2 - at)}
     for name, amount in expected.items():
         assert value_at(oracle, model.program, Key('yard', (name,)), 2) == amount
@@ -93,10 +95,9 @@ def test_a_moving_member_key_selects_its_outgoing_row_at_the_grouped_stage(filte
     )
     assert (before.values[1], afterward.values[1], again.values[1]) == (1, 2, 2)
     assert water.values == pytest.approx([at, at + 2 * (2 - at)], abs=1e-13, rel=0)
-    # The reference interpreter cannot correct the drain past its capacity, keeps the level of the key
-    # and reports the tie. The engine puts the key on the query, whatever the capacity of its drain: the
-    # 2.5e-10 L that the drain did not carry is the residue of the contact (docs/design/decisions.md,
-    # change 37).
+    # The engine, as the reference interpreter, puts the key on the query, whatever the capacity of its
+    # drain: the 2.5e-10 L that the drain did not carry is the residue of the contact
+    # (docs/design/decisions.md, change 37).
     assert level.values[0] == 2
     assert dict(record.manifest.residues)['high.level'] == pytest.approx(at - 1, abs=2e-14, rel=0)
     assert not [e for e in record.entries('settle') if e.part == 'stock placement']

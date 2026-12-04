@@ -151,10 +151,9 @@ HIGHS_MISS = 10.0
 """An optimum that misses its program by more than this many primal tolerances is no answer (`Kept.run`)."""
 HIGHS_TIGHT = 1e-10
 """The tightest tolerances of HiGHS (`Kept.tight`), and the most that a basis may miss by (`ranked.exact`)."""
-# The precision of an answer of the solve library: an optimum is kept to it (`solve.ranked`), a
-# declared solver reads its answers to it (`timeline.declared`), and a net rate within it of its
-# store's traffic may be the roundoff of local sharing (`network.Instant.face_rate`,
-# `sparse.Sparse._net`).
+# The precision of an answer of the solve library: an optimum is kept to it (`solve.ranked`), and a
+# declared solver reads its answers to it (`timeline.declared`): a net rate within it of its store's
+# traffic may be the roundoff of the solver.
 HIGHS_FEASIBILITY = 1e-7
 """HiGHS's primal feasibility tolerance (its default), relative to the size of the terms."""
 RANKED_DUAL = 1e-9

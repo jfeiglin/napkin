@@ -108,7 +108,8 @@ SMALL = {
 # have each method that a network can have (158: family, lines, component and sparse) and each kind of
 # request (158: constant; 141: keyed; 159: least; 157: time; 150: store), and two seeds of the local
 # sharing on Component (38: a store on its bound between moving flows; 105: a ring of two empty stores,
-# where rule E has more than one answer, so that every method stops with `sharing_undetermined`).
+# where rule E has more than one answer and none is the greatest: the pulls raise each other without
+# end, so that every method stops with `sharing_undetermined`).
 EVERYDAY_SEEDS = (158, 141, 159, 157, 150, 38, 105)
 # The deep profile: all the networks of 0-2199 (about 6 min with 2 workers).
 DEEP_SEEDS = range(2200)

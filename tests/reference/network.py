@@ -388,12 +388,15 @@ def _select(run, comp, problem):
 
 def _shared(comp, made):
     """The values of local sharing by rule E (`sharing.py` of this folder): the one fixed point of the
-    problem. Where it has more than one, the fixed point of the problem with one class at each endpoint,
-    where that problem has exactly one and it is a fixed point of the problem (the engine notes it);
-    else no answer, as the engine stops (`sharing_undetermined`)."""
+    problem. Where it has more than one, the greatest of them, where one is (the ruling R2 under change
+    36: each flow carries at least as much as in every other); else the fixed point of the problem with
+    one class at each endpoint, where that problem has exactly one and it is a fixed point of the
+    problem (the engine notes each); else no answer, as the engine stops (`sharing_undetermined`)."""
     try:
         solution = rule_e.solve(made)
         found = solution.unique
+        if found is None:
+            found = solution.greatest
         if found is None:
             one = rule_e.Problem(
                 made.flows, made.stocks, tuple(replace(e, priority=()) for e in made.endpoints)
@@ -414,7 +417,8 @@ def _shared(comp, made):
         raise NotCovered(
             f'local sharing: rule E has {"more than one answer" if many else "no answer"} for the flows '
             + ', '.join(f.label for f in comp.flows)
-            + ', and one class at each endpoint gives none'
+            + (', none of them the greatest,' if many else ',')
+            + ' and one class at each endpoint gives none'
         )
     return {var_of(f): found[f.label] for f in comp.flows}
 
@@ -455,78 +459,6 @@ def _moved(problem, answer, bounds, inward):
         if _departs(change, gross):
             found.add((cell, which))
     return found
-
-
-def placement_problems(run, candidates):
-    """Incoming hard rows and affected component legs for a candidate physical correction."""
-    problems = []
-    shared = []
-    for comp in run.components:
-        relevant = {
-            var_of(flow): {leg.label for leg in (flow.legs.values() if flow.kind == 'legs' else (flow,))}
-            & candidates
-            for flow in comp.flows
-        }
-        if not any(relevant.values()):
-            continue
-        problem = _after(run, comp)
-        problems.append((comp, problem, set.union(*relevant.values())))
-        shared.extend(legs for legs in relevant.values() if len(legs) > 1)
-        for row in problem['rows']:
-            variables = set(row.lin.c)
-            for part in row.lin.parts:
-                variables.update(part.c)
-            legs = set().union(*(relevant.get(v, ()) for v in variables))
-            if len(legs) > 1:
-                shared.append(legs)
-    return problems, shared
-
-
-def check_placement(run, problems, end, moving, corrections, *, start=0):
-    """Integrate the incoming hard rows over the whole interval or its stock-contact suffix."""
-    duration = end - start
-    accepted = {}
-    for _, _, poly, name in moving:
-        primitive = poly.integral()
-        accepted[name] = primitive(end) - primitive(start)
-
-    def integrated(lin, values):
-        # Unknowns are integrals of the rate or served fraction. Constants accrue
-        # only over the admitted duration, including a zero-width contact at its edge.
-        return (
-            lin.k * duration
-            + sum(c * values[v] for v, c in lin.c.items())
-            + sum(max(integrated(part, values), 0) for part in lin.parts)
-        )
-
-    for comp, problem, candidates in problems:
-        affected = candidates & corrections.keys()
-        if not affected:
-            continue
-        answer = {v: x * duration for v, x in run.view.results.items()}
-        for flow in comp.flows:
-            if flow.kind == 'legs':
-                fractions = set()
-                for leg in flow.legs.values():
-                    amount = accepted.get(leg.label, 0) + corrections.get(leg.label, 0)
-                    request = problem['leg_request'][leg]
-                    if request:
-                        fractions.add(amount / request)
-                    elif amount:
-                        return RunFailed(f'placement would put flow through closed leg {leg.label}')
-                if len(fractions) > 1:
-                    return RunFailed(f'placement would split the common served fraction of {flow.label}')
-                answer[var_of(flow)] = next(iter(fractions), Fraction(0))
-            else:
-                answer[var_of(flow)] = accepted.get(flow.label, 0) + corrections.get(flow.label, 0)
-        for row in problem['rows']:
-            residual = integrated(row.lin, answer)
-            if residual > 0 or (row.op == '==' and residual):
-                return RunFailed(
-                    f'placement at {run.view.t + end} h would break a hard flow condition on '
-                    + ', '.join(sorted(affected))
-                )
-    return None
 
 
 # --- one calculation as a problem ----------------------------------------------------------------------

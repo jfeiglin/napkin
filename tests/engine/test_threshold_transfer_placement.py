@@ -1,6 +1,6 @@
 """A grouped stock threshold puts its stock on it, and each leg keeps the amount of its trajectory: what
 the stock misses there is the residue of its contact (docs/design/decisions.md, change 37). The
-reference interpreter still places that difference on the approaching legs."""
+reference interpreter does the same, in exact numbers."""
 
 from dataclasses import replace
 from fractions import Fraction
@@ -61,14 +61,13 @@ yard.clock.start()
     model = use_method(text, method, 'large')
     sign = 1 if rising else -1
     correction = 1 - at
-    small = at / 2 + correction / 4
-    large = 3 * at / 2 + 3 * correction / 4
-    expected = {'tank': 2, 'first': 7 - sign * small, 'second': 7 - sign * large, 'other': 7 + sign * at}
+    levels = {'tank': 2, 'first': 7 - sign * at / 2, 'second': 7 - sign * 3 * at / 2, 'other': 7 + sign * at}
     oracle, error = run_of(model.program, model.configuration)
     assert error is None, error
     assert oracle.conservation()['balanced']
-    for name, value in expected.items():
+    for name, value in levels.items():
         assert value_at(oracle, model.program, Key('yard', (name,)), at) == value, name
+    assert oracle.residues() == {'yard.tank': sign * correction}
     run = Run(Plan.of(model.program, model.configuration), (Breakpoint('yard.clock.step[0]'),))
     stop = run.run()
     assert isinstance(stop, Checkpoint), stop
@@ -83,11 +82,9 @@ yard.clock.start()
             'moving_declared': 'MovingDeclared',
         }[method]
     )
-    # The reference interpreter places the difference on the legs that approach the threshold
-    # (`expected`); the engine puts the tank on it and keeps the amounts of all legs.
+    # The engine, as the reference interpreter, puts the tank on it and keeps the amounts of all legs.
     assert run.level('yard.tank', float(at)) == 2
     assert run.books.residues['yard.tank'] == pytest.approx(float(sign * correction), rel=0, abs=1e-13)
-    levels = {'first': 7 - sign * at / 2, 'second': 7 - sign * 3 * at / 2, 'other': 7 + sign * at}
     for name, value in levels.items():
         assert run.level('yard.' + name, float(at)) == pytest.approx(float(value), rel=0, abs=1e-13), name
     for name, value in [('small', at / 2), ('large', 3 * at / 2), ('opposed', at)]:
@@ -134,10 +131,11 @@ yard.clock.start()
     approaching = Fraction('0.9999999999')
     for name, value in [('a', 0 if resting else 2), ('b', approaching)]:
         assert value_at(oracle, model.program, Key('yard', (name,)), Fraction(1)) == value
-    amounts = {'yard.ab': approaching, 'yard.elsewhere': 2 - approaching}
+    amounts = {'yard.ab': 1, 'yard.elsewhere': 1}
     if resting:
         amounts['yard.refill'] = 2
     assert {row[3]: row[6] for row in oracle.ledger if row[0] == 'flow' and row[2] == 1} == amounts
+    assert oracle.residues() == {'yard.b': approaching - 1}
     firings = [1] if resting else [1, 1]
     assert [entry.t for entry in oracle.trace if entry.kind == 'fire'] == firings
     run = Run(Plan.of(model.program, model.configuration), (Breakpoint('yard.clock.step[0]'),))
@@ -153,8 +151,8 @@ yard.clock.start()
             'moving_declared': 'MovingDeclared',
         }[method]
     )
-    # The reference interpreter places the difference on the legs (`amounts`). The engine puts b on
-    # its threshold and leaves a on its own; both legs keep the amounts of their trajectories.
+    # The engine, as the reference interpreter, puts b on its threshold and leaves a on its own; both
+    # legs keep the amounts of their trajectories.
     assert run.level('yard.a', 1) == (0 if resting else 2)
     assert run.level('yard.b', 1) == float(approaching)
     assert run.books.residues['yard.b'] == pytest.approx(float(approaching - 1), abs=1e-14, rel=0)
@@ -221,23 +219,28 @@ yard.launch.start()
     assert oracle.view.t == record.end == 1
     target = Fraction(threshold)
     outside = target > 1 + Fraction(1, 10**9)
-    retained = min(target, 1)
     separate = Fraction('1.9999999999')
     actions = [] if outside else ['yard.watch.when[0]']
     actions += ['yard.other.when[0]']
     assert error is None and record.failure is None
-    # The reference interpreter places the difference on the leg, within the allowance of the frozen
-    # lot (`retained`). The engine puts the basin on its threshold, and the leg keeps the litre of its
-    # trajectory, the whole allowance of the lot: the difference is the residue of the contact.
-    assert next(iter(oracle.transferred.values())) == retained
+    # The engine, as the reference interpreter, puts the basin on its threshold, and the leg keeps the
+    # litre of its trajectory, the whole allowance of the lot: the difference is the residue of the
+    # contact.
+    assert next(iter(oracle.transferred.values())) == 1
     assert sum(run.occurrences.transferred[('yard.old#0.saved', 'outflow')]) == 1
     if outside:
         assert run.ways.instance_of(leg).transferred(leg, 1) == 1
     assert run.level('yard.old#0.saved', 1) == 99
     # Outside its band, the basin keeps the level of its method.
-    levels = {'basin': 1 if outside else float(target), 'separate': float(separate)}
+    exact = {'basin': 1 if outside else target, 'separate': separate}
+    assert oracle.residues() == {
+        name: amount
+        for name, amount in [('yard.basin', exact['basin'] - 1), ('yard.separate', separate - 2)]
+        if amount
+    }
+    levels = {name: float(amount) for name, amount in exact.items()}
     residues = {'basin': levels['basin'] - 1, 'separate': float(separate - 2)}
-    for name, amount in [('basin', retained), ('separate', separate)]:
+    for name, amount in exact.items():
         key = Key('yard', (name,))
         assert value_at(oracle, model.program, key, 1) == amount
         assert run.level('yard.' + name, 1) == pytest.approx(levels[name], rel=0, abs=2e-15)
@@ -299,16 +302,16 @@ yard.clock.start()
     run = Run(Plan.of(model.program, model.configuration))
     record = run.run()
     assert record.end == oracle.view.t == 1
-    expected = tuple(sorted((('yard.a', 3, 3), ('yard.a' if same else 'yard.b', 3 if same else 1, second))))
+    expected = (('yard.a', 3, 3), ('yard.a', 3, second))
     assert problem is None and record.failure is None
     reference_ties = [e for e in oracle.trace if e.kind == 'near-tie' and e.label == 'stock placement']
     ties = [e for e in record.entries('settle') if e.part == 'stock placement']
     if within:
-        # The reference interpreter cannot place the two ends of the pipe apart; the engine puts each
-        # stock on its own target. Only a stock with two targets keeps its level, a tie that both report.
-        (oracle_tie,) = reference_ties
-        assert tuple(oracle_tie.placements) == expected and oracle_tie.t == 1
+        # The engine, as the reference interpreter, puts each stock on its own target. Only a stock with
+        # two targets keeps its level, a tie that both report.
         if same:
+            (oracle_tie,) = reference_ties
+            assert tuple(oracle_tie.placements) == expected and oracle_tie.t == 1
             # The tie keeps the level of the method of a, within roundoff of 3 L.
             (tie,) = ties
             placements = tie.detail('placements')
@@ -318,7 +321,7 @@ yard.clock.start()
             assert [level for _, level, _ in placements] == pytest.approx([3, 3], rel=0, abs=2e-15)
             assert tie.t == 1 and tie.detail('near')
         else:
-            assert not ties
+            assert not reference_ties and not ties
     else:
         assert not reference_ties and not ties
         firings = [
@@ -333,15 +336,19 @@ yard.clock.start()
     # A stock that a contact puts on its target is exactly there; any other keeps the level of its
     # method, within roundoff.
     separate = Fraction('1.9999999999')
-    levels = {'a': 3, 'b': float(second) if within and not same else 1, 'separate': float(separate)}
-    for name, amount in [('a', 3), ('b', 1), ('separate', separate)]:
+    exact = {'a': 3, 'b': second if within and not same else 1, 'separate': separate}
+    for name, amount in exact.items():
         key = Key('yard', (name,))
         assert value_at(oracle, model.program, key, 1) == amount
         level = run.level('yard.' + name, 1)
-        assert level == pytest.approx(levels[name], rel=0, abs=2e-15)
-        assert record.history(key).at(1) == pytest.approx(levels[name], rel=0, abs=2e-15)
+        assert level == pytest.approx(float(amount), rel=0, abs=2e-15)
+        assert record.history(key).at(1) == pytest.approx(float(amount), rel=0, abs=2e-15)
     residues = dict(record.manifest.residues)
     assert residues['yard.separate'] == pytest.approx(float(separate - 2), rel=0, abs=2e-15)
+    assert oracle.residues() == {
+        'yard.separate': separate - 2,
+        **({'yard.b': -late} if within and not same else {}),
+    }
     if within and same:
         assert run.ways.instance_of('yard.ab').transferred('yard.ab', 1) == pytest.approx(1, rel=0, abs=2e-15)
     elif within:
@@ -400,25 +407,20 @@ yard.clock.start()
     )
     for actual, expected in [(through, 1), (steady, 1), (additional, 2)]:
         assert float(actual) == pytest.approx(float(expected), rel=0, abs=2e-15)
-    # The reference interpreter cannot place the basin past the room of the other endpoint, and keeps
-    # it on its trajectory. The engine puts the basin on its threshold when the contact groups, and the
-    # other endpoint keeps its level: no leg moves (docs/design/decisions.md, change 37).
+    # The engine, as the reference interpreter, puts the basin on its threshold when the contact groups,
+    # and the other endpoint keeps its level: no leg moves (docs/design/decisions.md, change 37).
     sign = -1 if upper else 1
-    levels = {
-        'basin': float(1 + sign * offset) if within else 1,
-        'other': float(initial),
-        'separate': float(separate),
-    }
-    for name, level in levels.items():
-        assert run.level('yard.' + name, 1) == pytest.approx(level, rel=0, abs=2e-15), name
+    exact = {'basin': 1 + sign * offset if within else 1, 'other': initial, 'separate': separate}
+    for name, level in exact.items():
+        assert run.level('yard.' + name, 1) == pytest.approx(float(level), rel=0, abs=2e-15), name
     assert isinstance(stop, Checkpoint)
     record = run.resume()
     assert error is None and record.failure is None
     assert record.end == oracle.view.t == 1
-    for name, expected in [('basin', 1), ('other', initial), ('separate', separate)]:
+    for name, expected in exact.items():
         key = Key('yard', (name,))
         assert value_at(oracle, model.program, key, 1) == expected
-        assert record.history(key).at(1) == pytest.approx(levels[name], rel=0, abs=2e-15)
+        assert record.history(key).at(1) == pytest.approx(float(expected), rel=0, abs=2e-15)
     actions = (['yard.watch.when[0]'] if within else []) + ['yard.separate_watch.when[0]']
     assert [e.part for e in record.entries('fire') if e.t == 1] == actions
     assert [e.label for e in oracle.trace if e.kind == 'fire' and e.t == 1] == actions
@@ -453,11 +455,13 @@ yard.collect.start()
     run = Run(Plan.of(model.program, model.configuration), (Breakpoint('yard.collect.step[1]'),))
     stopped = run.run()
     assert isinstance(stopped, Checkpoint) and stopped.stop.t == float(at)
-    for name, balance in [('b', pool), ('receipt', gap), ('a', gap)]:
+    for name, balance in [('b', pool), ('receipt', gap), ('a', 0)]:
         assert value_at(oracle, model.program, Key('yard', (name,)), at) == balance
+    assert oracle.residues() == {'yard.a': -gap}
     # The move takes one float from b, which rounds to its level, and gives it to the receipt. The stage
     # joins the contact of a with its floor, which puts a on it: the room of 1e-10 L that its method
-    # leaves there is the residue of the contact (docs/design/decisions.md, change 37).
+    # leaves there is the residue of the contact (docs/design/decisions.md, change 37), in the engine as
+    # in the reference interpreter.
     assert run.level('yard.b', float(at)) == float(pool)
     assert run.level('yard.receipt', float(at)) == float(gap)
     assert run.level('yard.a', float(at)) == 0

@@ -69,7 +69,7 @@ from ..continuous import dense, integrate, loop
 from ..continuous.scipy_adapter import C, step_solution
 from ..continuous.transfers import CollocationRates, MovingAmounts, radau_amount
 from ..failures import SimulationError
-from ..numerics import HIGHS_FEASIBILITY, bound_band
+from ..numerics import bound_band
 from ..requests import within_band
 from .collections import Members, combined, selected
 from .contacts import put_bounds
@@ -615,7 +615,7 @@ class Sparse(MovingTransfers, Way):
     derived = (
         'sets keys set_levels key alive solver step_cap _history_end _history_rows _drift '
         'plan run recorder stores place net recorded flows leg_rows capture stepped capped end_settings '
-        'following vector outputs measured decided decision_cost unpaid cap_turns setting_names settings '
+        'following vector outputs decided decision_cost unpaid cap_turns setting_names settings '
         'size request_nodes exempt below constant_requests identifiable levels lower upper faces atol '
         'incidence traffic reads timeless key_times through_stores held_levels '
         'lower_flags upper_flags kept_stores kept_flows node_moves region surfaces deciding switching labels '
@@ -693,7 +693,6 @@ class Sparse(MovingTransfers, Way):
             {name for name in formulas if plan._is_rate(name)} | set(defined),
         )
         self.outputs = vector.compiled(defined) if defined else None
-        self.measured = None
         self.held_rates = set()
         self.selected = False
         # A stateful way decides its start once for each start state (`_start`): an observation can
@@ -1205,9 +1204,7 @@ class Sparse(MovingTransfers, Way):
             values = self.outputs(t, trial)
             return values, values
         asked = self.asked(t, trial, steady=steady)
-        instant = Instant(self.net, asked, self.lower_flags, self.upper_flags)
-        values = instant.values()
-        self.measured = instant if instant.rate_errors else None
+        values = Instant(self.net, asked, self.lower_flags, self.upper_flags).values()
         return values, self.net.carried(values, asked)
 
     def field(self, t, y, *, allocation=False, watched=None, steady=None):
@@ -1235,18 +1232,6 @@ class Sparse(MovingTransfers, Way):
         if compared.any():
             # On a held face, proportional shares can sum a last bit above the inflow.
             # Use the same flow-balance roundoff as Lines; an interior level keeps its headroom.
-            if self.measured is not None:
-                candidates = np.flatnonzero(
-                    compared & (gross > 0) & (np.abs(change) <= HIGHS_FEASIBILITY * gross)
-                )
-                for i in candidates.tolist():
-                    change[i] = self.measured.face_rate(
-                        i,
-                        carried[self.net.ends[IN].of(i)],
-                        carried[self.net.ends[OUT].of(i)],
-                        change[i],
-                        gross[i],
-                    )
             change = departure.rates(
                 change,
                 gross,
@@ -1686,9 +1671,6 @@ class Sparse(MovingTransfers, Way):
         self.lower_flags, self.upper_flags = departure.settle(
             at_lower, at_upper, nets, lambda i: self.stores[i]
         )
-        if self.measured is not None:
-            for i, data in self.measured.uncertain.items():
-                departure.record_tie(self.recorder, self.t, self.stores[i], *data)
 
         self.armed_faces = self.faces.armed(self.lower_flags, self.upper_flags, releases=self.held_levels)
         if self.constant_requests:
@@ -1744,14 +1726,10 @@ class Sparse(MovingTransfers, Way):
                         raise _RateSample(float(at), problem) from problem
                 return np.array(rows)
 
-            measured = self.measured
-            try:
-                with self._reading_rates():
-                    columns = fitted(
-                        delivered, start, end, tolerance, [self.recorded[k] for k in self.kept_flows]
-                    )
-            finally:
-                self.measured = measured
+            with self._reading_rates():
+                columns = fitted(
+                    delivered, start, end, tolerance, [self.recorded[k] for k in self.kept_flows]
+                )
             for k, rows in zip(self.kept_flows, columns, strict=True):
                 yield self.recorded[k], rows
 
@@ -1926,7 +1904,6 @@ class Sparse(MovingTransfers, Way):
         return (
             self.capture,
             (
-                self.measured,
                 self.last_carried,
                 self.brief,
                 self.brief_from,
@@ -1948,7 +1925,6 @@ class Sparse(MovingTransfers, Way):
         charged. The way drops its solver: its next step starts a new one."""
         capture, fields = snapshot
         (
-            self.measured,
             self.last_carried,
             self.brief,
             self.brief_from,

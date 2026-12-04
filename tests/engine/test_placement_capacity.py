@@ -82,13 +82,14 @@ yard.clock.start()
     assert record.end == oracle.view.t == 1
     assert [entry.t for entry in record.entries('fire')] == ([] if outside else [1])
     assert [entry.t for entry in oracle.trace if entry.kind == 'fire'] == ([] if outside else [1])
-    # The exact interpreter keeps the trajectory of the tank where its pipes have no room for a
-    # correction (change 29, rule 2): it differs from the engine by the residue of the contact.
-    for name, expected in [('tank', 1), ('first', 10 - sign / 4), ('second', 10 - 3 * sign / 4)]:
+    # The exact interpreter puts the tank on its target too, and the legs carry their accepted amounts.
+    exact = {'tank': 1 if outside else target, 'first': 10 - sign / 4, 'second': 10 - 3 * sign / 4}
+    for name, expected in exact.items():
         key = Key('yard', (name,))
         assert value_at(oracle, model.program, key, 1) == expected
         assert record.history(key).at(1) == pytest.approx(levels[name], rel=0, abs=1e-14), name
     assert {row[3]: row[6] for row in oracle.ledger if row[0] == 'flow' and row[2] == 1} == totals
+    assert oracle.residues() == ({} if outside else {'yard.tank': target - 1})
     residue = dict(record.manifest.residues).get('yard.tank', 0.0)
     assert residue == pytest.approx(0 if outside else float(target) - 1, rel=0, abs=1e-14)
 
@@ -141,12 +142,12 @@ yard.clock.start()
             'yard.watch_z.when[0]',
             'yard.watch_a.when[0]',
         ]
-        # The exact interpreter keeps both trajectories as a tie (change 29, rule 2); the engine has no
-        # tie to report, each stock is on its target.
+        # Neither the engine nor the exact interpreter has a tie to report: each stock is on its target.
         assert not [e for e in record.entries('settle') if e.part == 'stock placement']
-        assert [p for e in oracle.trace if e.kind == 'near-tie' for p in e.placements] == [
-            (name, 1, target) for name in names
-        ]
+        assert not [e for e in oracle.trace if e.kind == 'near-tie']
+        assert oracle.residues() == {name: target - 1 for name in names}
+        for name in names:
+            assert value_at(oracle, model.program, Key('yard', (name.split('.')[1],)), 1) == target
     else:
         assert not record.entries('fire') and not [e for e in oracle.trace if e.kind == 'fire']
         assert not [e for e in record.entries('settle') if e.part == 'stock placement']

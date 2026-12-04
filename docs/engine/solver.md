@@ -2,15 +2,14 @@
 
 A declared solver is a `solver` that an entity owns. It sets the rates and values that it names in
 `solve_for`. This page tells how the engine forms its problem, how the solve library selects the
-answer, and how a solve fails. Local sharing uses the same builder and the same library for a coupled
-part that no closed form answers ([local sharing](#local-sharing)). The
-[flows and solvers page](../language/flows-and-solvers.md) tells how a model writes a solver.
+answer, and how a solve fails. The [flows and solvers page](../language/flows-and-solvers.md) tells
+how a model writes a solver.
 
 The code:
 
 | File | What it does |
 | --- | --- |
-| `napkin/engine/timeline/former.py` | Forms the problem of the set at an instant (`Former.problem`), and that of a coupled part of local sharing (`Sharing.program`). |
+| `napkin/engine/timeline/former.py` | Forms the problem of the set at an instant (`Former.problem`). |
 | `napkin/engine/timeline/declared.py` | Runs the set between moments (`DeclaredWay`, `MovingDeclared`) and publishes the answer. |
 | `napkin/engine/solve/problem.py` | The problem: unknowns, affine rows, ranked objectives and claims, in the author's units. |
 | `napkin/engine/solve/solver.py` | The selection order on a fresh HiGHS instance for each program, from the basis of the last solve (`Basis`), the guard of a dropped term, and the end checks of the answer. |
@@ -127,22 +126,6 @@ the route (`network.no_request`, the kind `solver_language`). Its claim would ma
 part of the route's signed rate, which is not convex: `nonlinear` in
 [the language of a solver](../language/flows-and-solvers.md#the-language-of-a-solver).
 
-## Local sharing
-
-Local sharing answers a coupled part that no closed form answers by the same selection order, without
-constraints and objectives ([change 44](../design/decisions.md#change-44)). `Sharing.program`
-(`napkin/engine/timeline/former.py`), the builder that `Former` extends, forms the part's problem:
-its flows, the endpoints whose connections are all in the part, and the stores that couple them.
-`network.Instant._general` solves it on a `Solver` of its own and publishes the answer as it is, as
-a declared solver does ([exact numbers](#exact-numbers)). The answer depends only on the numbers of
-the problem, so the network keeps the answers by those numbers (`_numbers`): the parts of a large
-network repeat. A request at an endpoint that a route meets stops the run as above, with the kind
-`sharing_undefined`. A program with a coefficient that HiGHS drops (10⁻⁹ or less of the largest of its
-working row, and more than the roundoff of the row) stops the solve with `dropped term`
-(`solve.scaled.dropped`), and local sharing stops the run with the kind `sharing_scale`: its answer
-would leave that term out. A term above that and below the tolerance of HiGHS on its row can leave
-its claim above the level of the row (change 44, "A known limit").
-
 ## The ranks
 
 The solve library selects the answer by the selection order of the language (`napkin/engine/solve/solver.py`;
@@ -250,7 +233,7 @@ engine.
 
 | Constant | Value | Used in | What it decides |
 | --- | --- | --- | --- |
-| `HIGHS_FEASIBILITY` | 1e-7 | `solve/ranked.py`, `solve/fair.py`, `timeline/declared.py`, `timeline/network.py`, `timeline/sparse.py` | The primal feasibility tolerance of HiGHS (its default), relative to the magnitude of the terms: the precision of an answer. An optimum is kept to this, and a net rate at a store within this of its traffic may be the roundoff of local sharing. |
+| `HIGHS_FEASIBILITY` | 1e-7 | `solve/ranked.py`, `solve/fair.py`, `timeline/declared.py` | The primal feasibility tolerance of HiGHS (its default), relative to the magnitude of the terms: the precision of an answer. An optimum is kept to this, and a net rate at a store within this of its traffic may be the roundoff of a declared solver. |
 | `RANKED_DUAL` | 1e-9 | `solve/ranked.py` | A reduced cost or a dual above this is not zero. |
 | `HIGHS_TIGHT` | 1e-10 | `solve/kept.py`, `solve/ranked.py` | The tight primal tolerance of HiGHS, and the most by which the numbers of a basis can miss its program before a run with it. |
 | `HIGHS_MISS` | 10 | `solve/kept.py` | A run that misses its program by more than this times the primal tolerance, relative to the magnitude of its terms, is no answer: the solve stops with `numerical`. |
@@ -263,11 +246,9 @@ engine.
 | `EXACT_MET` | 1e-13 | `solve/kept.py`, `solve/distance.py` | An exact answer meets a row or a bound to this of the magnitude of its terms. A basis whose numbers break the program by more goes to one whose numbers meet it, and an active set of the distance step changes. |
 | `EXACT_PIVOTS` | 16 | `solve/kept.py` | The most pivots from a basis whose numbers break the program to one whose numbers meet it. |
 | `ANSWER_CHECK` | 1e-6 | `solve/solver.py` | The end checks of a row, a bound and a fair level, relative to the magnitude of the terms. |
-| `SHARING_ROW` | 1e-9 | `timeline/network.py` | A rate of local sharing is known to this of itself at best. |
 
 **The instance of a program.** One `solve.Solver` serves each declared solver for the whole run
-(`Ways.kept`). Local sharing solves each new problem on a `Solver` of its own. Each program of a
-solve gets a fresh HiGHS instance (`kept.Kept`): the objectives one instance, each fair program its
+(`Ways.kept`). Each program of a solve gets a fresh HiGHS instance (`kept.Kept`): the objectives one instance, each fair program its
 own. The one state of a solver between two solves is data: the basis of its last program, the status
 of each column and row by the key of its unknown or row (`solver.Basis`). The next solve starts from
 that basis where the keys stay. So an answer follows from the problem and that basis alone, and a
@@ -361,9 +342,8 @@ that names the solver:
 ## Reproducibility
 
 The same run, with the same code, configuration, seed and thread settings on one machine, gives the
-same answers bit for bit. One `Solver` for each declared solver of a run, a fresh one for each
-problem of local sharing, and no state outside them, make sure of this. The answers that the network
-keeps (`Instant._general`) are those that a fresh solve of the same numbers gives. The numbers of an
+same answers bit for bit. One `Solver` for each declared solver of a run, and no state outside them,
+make sure of this. The numbers of an
 answer are those of its final basis and active set, not of the path to them: a solver that starts
 from another basis and ends on the same ones gives the same answer bit for bit
 (`tests/engine/solve/test_membership.py`). Anything else agrees within the tolerances of the steps
