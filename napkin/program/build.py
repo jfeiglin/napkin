@@ -24,7 +24,7 @@ constructors (`value`, `flow`, `event`, `after`, `solver`, ...) make the records
 `Builder` puts them into templates, members, the root and the setup.
 
 `finish()` makes the program and checks it as the front end checks a model's (`check.check`, then
-the declared solvers, `napkin.model.solvers`), raising `ProgramError` with each refusal. On the way
+the declared solvers, `solvers.problems`), raising `ProgramError` with each refusal. On the way
 it gives each part its origin from its place (`grinder.refill.step[0].do[1]`), each draw its site
 (`<origin>.draw[0]`, in place of the temporary site that `draw` gives), each name of a node the
 spelling of its read, each flow without a unit the unit of its ends per hour (`1/h` for ends that
@@ -50,6 +50,7 @@ from ..core import expr as nodes
 from ..core.units import dimension_power, finite_number, scale_of
 from . import check as checking
 from . import parts as p
+from . import solvers
 from .parts import BOOL, PROPORTIONAL, TEXT
 from .parts import SINK as SINK
 from .parts import SOURCE as SOURCE
@@ -1034,8 +1035,8 @@ class Builder:
     def finish(self):
         """The program, checked as the front end checks the program of a model text after its
         construction: `ProgramError` with each refusal of `check.check`, else with each refusal of
-        the declared solvers (`napkin.model.solvers.problems`), which read a program that the check
-        passed, with each member that a fixed key selects named in place."""
+        the declared solvers (`solvers.problems`), which read a program that the check passed, with
+        each member that a fixed key selects named in place."""
         program = self.program()
         selected = {}
         found = checking.check(program, selected=selected)
@@ -1044,8 +1045,6 @@ class Builder:
         if selected:
             program = _placed_program(program, selected)
             program = replace(program, units=self._units(program))
-        from ..model import solvers  # the forms of declared decisions, which read a checked program
-
         found = solvers.problems(program)
         if found:
             raise checking.ProgramError(found)

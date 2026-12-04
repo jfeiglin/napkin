@@ -4,9 +4,10 @@ A solver (spec, "An entity owns its solver") determines the fields that its `sol
 numbers, the rates of flows and routes, served fractions) and its new unknowns. Its constraints and
 its objectives are the language of a convex problem: affine `==`, `<=` and `>=` relations, their
 conjunction (`and`, `all(...)`), and objectives that are affine, or that are sums of positive parts
-(`max(0 W, request - actual_rate)`) to minimize. The front end checks this on the program that the
-lowering made, after the program's own checks, because the program says plainly what each read
-reaches (`check.Resolver`). Each refusal is a `check.Diagnostic` at the origin of the part:
+(`max(0 W, request - actual_rate)`) to minimize. `Builder.finish` checks this on every program, of a
+model text or of a test, after the program's own checks (`check.check`), because the program says
+plainly what each read reaches (`check.Resolver`). Each refusal is a `check.Diagnostic` at the origin
+of the part:
 
 - **A form that the language leaves out** (`solver_form`): a strict inequality, `!=`, a
   disjunction, `any(...)` or `not` of a relation, a relation under a condition (`C and rel`, a
@@ -41,9 +42,9 @@ from __future__ import annotations
 from ..core import expr as nodes
 from ..core import ops, signs
 from ..core.fold import PARTS
-from ..program import check
-from ..program import parts as p
-from ..program.refs import (
+from . import check
+from . import parts as p
+from .refs import (
     By,
     Expr,
     Formula,

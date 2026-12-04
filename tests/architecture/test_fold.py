@@ -9,7 +9,7 @@ has one checked table of handlers (docs/design/README.md, "Expressions and opera
   checked by `ops.handlers` (it is an `ops.Handlers`), so a new operation cannot be half supported in
   silence.
 - One linear form and one sign: `core/linear.py` and `core/signs.py`. No other function of the core,
-  of the program or of the forms of a solver (`model/solvers.py`) that gives a linear form, a sign or a
+  of the program or of the forms of a solver (`program/solvers.py`) that gives a linear form, a sign or a
   coefficient reads the operation of a node: each asks the core.
 """
 
@@ -122,7 +122,6 @@ def test_one_linear_form_and_one_sign_in_the_core_and_the_program():
     paths = [
         *sorted(CORE.rglob('*.py')),
         *sorted((NAPKIN / 'program').rglob('*.py')),
-        NAPKIN / 'model' / 'solvers.py',
     ]
     named = set()
     for path, tree in _trees(paths):
@@ -142,5 +141,5 @@ def test_one_linear_form_and_one_sign_in_the_core_and_the_program():
         'napkin/program/proofs.py:linear',
         'napkin/program/proofs.py:sign',
         'napkin/program/proofs.py:_coefficients',
-        'napkin/model/solvers.py:_sign',
+        'napkin/program/solvers.py:_sign',
     } <= named
