@@ -323,7 +323,7 @@ scope. Add `--plan` to see the scope and the stages, and to run nothing.
 | `python -B -m tools.check --scenario ID --skip-summaries` | The same, without the comparison of the summaries |
 | `python -B -m tools.check --all` | Lint, each regular test, the evidence of each package and each committed summary |
 | `python -B -m tools.check --all --deep` | The full check: each test, three stored runs calculated again, and each summary |
-| `python -B -m tools.check --release` | The check of a release, from an empty run store, with the wheel ([Releasing](#releasing)) |
+| `python -B -m tools.check --release` | The check of a release, from an empty run store, with the tests on Python 3.12 and the wheel ([Releasing](#releasing)) |
 | `python -B -m tools.check --touched` | The touched tier: ruff on the changed Python files, the smoke tests, and the tests that guard each changed module ([The tiers](#the-tiers)) |
 
 An ID names a package (`iv_fluid_shortage`), a variant (`water_controls_wipe:juneau`) or a package
@@ -339,12 +339,14 @@ The stages of a check, in order:
    notebooks.
 3. **Python tests**: pytest stops at the first failed test, and lists each test that takes more than
    10 seconds.
-4. **Evidence**: each selected package compiles with no warning `no_record` and no warning `datum`.
-5. **Stored runs** (`--all --deep` and `--release`): three stored runs, calculated again in a
+4. **Python tests on Python 3.12** (`--release` only): the everyday tier on the oldest Python that
+   `pyproject.toml` admits, in a new environment with `requirements.lock`, with the run store off.
+5. **Evidence**: each selected package compiles with no warning `no_record` and no warning `datum`.
+6. **Stored runs** (`--all --deep` and `--release`): three stored runs, calculated again in a
    separate process, must agree with the store bit for bit.
-6. **Committed summaries**: `tools.publish --check` on the selected scenarios, or on the whole
+7. **Committed summaries**: `tools.publish --check` on the selected scenarios, or on the whole
    catalogue.
-7. **Wheel** (`--release` only): the check builds the wheel and tests it outside the checkout.
+8. **Wheel** (`--release` only): the check builds the wheel and tests it outside the checkout.
 
 The full check and the release check take a long time. Do not start them during a focused change. If
 a check needs more time than the user gave you, say so before you start it.
@@ -516,7 +518,10 @@ coverage of each file.
 
 The check of the release checks the notes in `CHANGELOG.md` and the `v*` tag at HEAD, if there is
 one. Then it does the full check with `--deep` from an empty run store, so the release never depends
-on stored runs. Last, it builds the wheel and tests it in a new environment outside the checkout.
+on stored runs. It also runs the everyday tier on Python 3.12, the oldest Python that napkin admits:
+`python3.12` from the PATH, or the interpreter that `--oldest-python PATH` gives. Without one, the
+check fails. Last, it builds the wheel and tests it in a new environment outside the checkout. The
+new environments install their libraries from PyPI, so the check needs the network.
 
 To keep a wheel for a release, build it into `dist/`. A build in the tree leaves `build/` and
 `*.egg-info`, and a `build/` that stays goes into the next wheel. So delete both before and after the
