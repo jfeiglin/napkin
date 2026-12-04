@@ -79,12 +79,12 @@ converge within them, or whose line search finds no maximum of the dual, goes to
 the exact fallback, with a budget of QP iterations; a QP that does not finish within them stops the
 solve with 'distance budget exceeded'. HiGHS holds a bound to its primal tolerance: a coordinate of
 its answer past a bound by roundoff, EXACT_MET of 1 + |x|, goes onto it, and one further past stops
-the solve with 'numerical', where a clip would hide a bound that the answer breaks. (A3: on the face that fair sharing leaves at 3,000 places the
-method did not converge in 1,200 Newton steps; the QP took 38 s and 20,561 iterations.) The fallback
-is not a sure answer: on that face at 3,000 places it now ends with an error of HiGHS (a numerical
-failure), and on the fair face of the spec's worked network, three places, it cycles to its
-iteration limit. At 300 and 1,000 places it finishes and agrees with the method to 6.4e-7
-(`scratch/rewrite/b1/solve/bench.py verify` at af5428b).
+the solve with 'numerical', where a clip would hide a bound that the answer breaks. (A3: on the face
+that fair sharing leaves at 3,000 places the method did not converge in 1,200 Newton steps; the QP
+took 38 s and 20,561 iterations.) The fallback is not a sure answer: on that face at 3,000 places
+it now ends with an error of HiGHS (a numerical failure), and on the fair face of the spec's worked
+network, three places, it cycles to its iteration limit. At 300 and 1,000 places it finishes and
+agrees with the method to 6.4e-7 (`scratch/rewrite/b1/solve/bench.py verify` at af5428b).
 """
 
 from __future__ import annotations
