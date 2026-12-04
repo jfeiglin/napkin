@@ -386,7 +386,7 @@ def _at(owner, path):
 
 def restore(run, saved):
     """Make a fresh run of a plan (`run`, not started) the run whose state the bytes `saved` hold
-    (`save`). The edits and the stops of the run are its checkpoint's (`Breaks.restored`)."""
+    (`save`). The edits of the run are its checkpoint's (`Breaks.restored`)."""
     plan, parts = run.plan, dict(decoded(saved))
     plan.started = run.started = True
     # The declared scales that the run evaluated, which the floors read (`floors.Floors`), first.

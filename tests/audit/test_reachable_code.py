@@ -15,7 +15,6 @@ import mpmath
 import numpy as np
 import pytest
 
-from napkin import store
 from napkin.dynamics import SADDLE, STABLE, equilibria, vector_field
 from napkin.engine import run
 from napkin.engine.timeline import Plan, Run, dumps, loads, resume
@@ -25,9 +24,7 @@ from napkin.program import artifact
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key, Unavailable
-from napkin.session import Session
 from tests.audit.repro import CLOSE, UNITS, message, values
-from tests.store_entries import on_disk
 
 # Rates that local sharing or a solver gives as constants, and sums of them: right to roundoff.
 EXACT = {'rel': 1e-12, 'abs': 1e-12}
@@ -720,41 +717,6 @@ def test_a_record_ends_where_its_budget_of_pieces_ends(budget):
     check(model, record, 'fast.level', before, [fast_level(t) for t in before], EXACT)
     after = values(model.program, record, 'fast.level', [record.end, record.end + 0.5])
     assert all(isinstance(value, Unavailable) for value in after)
-
-
-EDITED = """\
-scenario "A fill whose rate a session edits"
-    horizon 8 h
-
-tank:
-    level: L = 0 L in [0 L,]
-    rate: L/h = 1 L/h
-    marker: L = 0 L
-    flow fill: SOURCE -> this.level
-        request = formula(this.rate)
-    look = event():
-        after 4 h:
-            this.marker = 1 L
-
-tank.look.start()
-"""
-
-
-def test_an_edited_run_through_the_store(tmp_path):
-    """A session stops before the stage at 4 h and sets the rate to 3 L/h. The store runs the log of
-    the session once, and keeps its record: the second request reads it. level = t L to 4 h, then
-    4 + 3 (t - 4) L."""
-    model = compiled(EDITED)
-    session = Session(model.program, model.configuration, (Breakpoint('tank.look.step[0]'),))
-    assert session.advance().stop.t == 4
-    session.edit('tank.rate', 3)
-    assert session.advance() is None
-    with store.use(tmp_path):
-        first, wrote = on_disk(tmp_path, lambda: store.run(model.program, model.configuration, session.log))
-        second, read = on_disk(tmp_path, lambda: store.run(model.program, model.configuration, session.log))
-    assert wrote == {'read': 0, 'written': 1} and read == {'read': 1, 'written': 0}
-    assert first == second == session.record
-    check(model, second, 'tank.level', [2, 4, 6, 8], [2, 4, 10, 16], EXACT)
 
 
 # --- napkin.dynamics -----------------------------------------------------------------------------

@@ -13,15 +13,7 @@ R-A4a-08) is a digest of exactly these:
   `__init__.py`, `expressions.py`, `distributions.py` and `session.py`;
 - the version of Python and of each library that the code of a run imports (`LIBRARIES`: numpy,
   scipy, `highspy` for HiGHS and `qdldl` for its LDL' factorization), the machine, the processor and
-  the numpy CPU features;
-- for a run with edits, its log (`napkin.session.Log`): the breakpoints, each stop at which the
-  session waited and each edit, with the stop of its hit, that a caller made at a checkpoint
-  (docs/design/decisions.md, change 15). Such a run is the program stopped at each hit of the
-  breakpoints, edited there and resumed, to the end (`napkin.session.play`), by the code of
-  `session.py`, which the digest of the engine covers. For a log with no edit, the store uses the key
-  and the record of the uninterrupted run. That record can differ from a live play of the log within
-  the resume guarantee (`docs/language/numerics.md`, "Reproducibility"). The stops of a log are what a
-  session saw, which the run gives again: they are checked as the log plays.
+  the numpy CPU features.
 
 A change to any of these is a miss, never a stale result. The thread settings of the linear algebra
 are not in the key: a run under other thread settings is not the same run bit for bit, and it agrees
@@ -30,12 +22,12 @@ within the tolerances of the run (change 11 of the plan).
 **The reuse rule.** An entry holds the record of its exact request, including a failure or a stop
 at its budget. A permutation of the requested keys uses the same entry and the caller receives its
 manifest in the order requested. A different horizon, choice of values or budget has its own entry.
-A run that raises an exception stores nothing. A session waiting at a breakpoint has no completed
-record. The run of its edit log goes through the store.
+A run that raises an exception stores nothing. A session (`napkin.session`) goes through no entry:
+it goes on from its checkpoints.
 
 Each entry is a file `<directory>/<2 hex>/<key>.run`, written to a temporary file and renamed into
 place: a header line and the compressed canonical bytes (`napkin/program/canonical.py`) of the
-record, with the configuration that it ran, its log (None for none) and the digest of its program.
+record, with the configuration that it ran and the digest of its program.
 The program is kept once, as its file (`napkin/program/artifact.py`), in
 `<directory>/programs/<digest>.program`, so that `verify` can run an entry again. Each key has a lock (`<directory>/locks/<key>.lock`): a process that needs a run
 that another process is running waits for it, then reads it. When the entries pass the size limit
@@ -76,7 +68,7 @@ from .engine.digest import engine_digest
 # The folder of the package.
 PACKAGE = Path(__file__).resolve().parent
 
-FORMAT = 6
+FORMAT = 7
 # The header line of an entry, which also starts the bytes of each key. 3: entries in canonical bytes.
 MAGIC = b'napkin run store 3\n'
 DEFAULT_LIMIT_GB = 4.0
@@ -198,15 +190,10 @@ ENVIRONMENT = _environment()
 _ENVIRONMENT_BYTES = repr(sorted(ENVIRONMENT.items())).encode()
 
 
-def _edited(log):
-    """Whether a log makes another run than the run without it: whether it has an edit."""
-    return log is not None and bool(log.edits)
-
-
-def key(program, configuration, log=None):
+def key(program, configuration):
     """The key of a stored run of a program under a run configuration (see the module): the program's
-    digest, the canonical bytes of the configuration and its request, the digest of the engine and the
-    environment, and for a run with edits its log (`napkin.session.Log`), including each expected stop and its edits. Raises TypeError when a part has no canonical bytes."""
+    digest, the canonical bytes of the configuration and its request, and the digest of the engine and
+    the environment. Raises TypeError when a part has no canonical bytes."""
     from .program.artifact import program_digest
     from .program.canonical import configuration_bytes, value_bytes
 
@@ -219,8 +206,6 @@ def key(program, configuration, log=None):
         configuration_bytes(configuration),
         value_bytes(replace(request, keys=keys)),
     ]
-    if _edited(log):
-        parts.append(value_bytes(log))
     digest = hashlib.sha256(MAGIC)
     # Each part is length-prefixed, so no two keys share their bytes across a boundary.
     for part in parts:
@@ -246,14 +231,11 @@ def _lock_file(directory, run_key):
 
 @functools.cache
 def _kinds():
-    """The classes that an entry holds (`canonical.named`): the records of the program's contract, and
-    a log of edits with its breakpoints, stops and edits."""
+    """The classes that an entry holds (`canonical.named`): the records of the program's contract."""
     from .program.artifact import RECORDS
     from .program.canonical import named
-    from .program.checkpoint import Breakpoint, Edit, Stop
-    from .session import Log
 
-    return named(*RECORDS.values(), Log, Breakpoint, Stop, Edit)
+    return named(*RECORDS.values())
 
 
 def _read(path):
@@ -305,9 +287,8 @@ def _program(directory, digest):
         return None
 
 
-def _save(directory, run_key, program, configuration, record, log=None):
-    """Store the record of a run with the configuration that it ran and its log (None for a run
-    without edits), and its program once."""
+def _save(directory, run_key, program, configuration, record):
+    """Store the record of a run with the configuration that it ran, and its program once."""
     from .program.artifact import Artifact, program_digest
 
     digest = program_digest(program)
@@ -320,7 +301,6 @@ def _save(directory, run_key, program, configuration, record, log=None):
         'environment': ENVIRONMENT,
         'program': digest,
         'configuration': configuration,
-        'log': log if _edited(log) else None,
         'record': record,
     }
     _write(_entry(directory, run_key), entry)
@@ -449,30 +429,23 @@ def _held(directory, run_key, request):
 # --- Running through the store ------------------------------------------------------------------
 
 
-def _fresh(program, configuration, log):
-    """A new run: the engine's (`napkin.engine.run`), or for a run with edits the run of its log,
-    played through the engine's checkpoints and resumed in place past each stop to the end
-    (`napkin.session.play`)."""
-    if not _edited(log):
-        from .engine.timeline import run as fresh
+def _fresh(program, configuration):
+    """A new run (`napkin.engine.run`)."""
+    from .engine.timeline import run as fresh
 
-        return fresh(program, configuration)
-    from .session import play
-
-    return play(program, configuration, log)
+    return fresh(program, configuration)
 
 
-def run(program, configuration, log=None):
-    """The record of a run of a program under a configuration (`napkin.engine.run`), or of the run of
-    a log of its edits at the stops of its breakpoints (`log`, `napkin.session.Log`), through the
-    store of this process when one is on (see the module): the stored record of this request
-    or a new run, which is stored. A part that the engine does not run gives a record with a failure
-    of kind `outside`, which is stored as any failure is. An exception (a configuration that the
-    program cannot take, a log that does not play again) stores nothing and propagates."""
+def run(program, configuration):
+    """The record of a run of a program under a configuration (`napkin.engine.run`), through the
+    store of this process when one is on (see the module): the stored record of this request or a new
+    run, which is stored. A part that the engine does not run gives a record with a failure of kind
+    `outside`, which is stored as any failure is. An exception (a configuration that the program
+    cannot take) stores nothing and propagates."""
     directory = _active['directory']
     if directory is None:
-        return _fresh(program, configuration, log)
-    run_key = key(program, configuration, log)
+        return _fresh(program, configuration)
+    run_key = key(program, configuration)
     request = configuration.request
     record = _held(directory, run_key, request)
     if record is None:
@@ -480,8 +453,8 @@ def run(program, configuration, log=None):
             # Another process may have stored the run while this one waited.
             record = _held(directory, run_key, request)
             if record is None:
-                record = _fresh(program, configuration, log)
-                _save(directory, run_key, program, configuration, record, log)
+                record = _fresh(program, configuration)
+                _save(directory, run_key, program, configuration, record)
     return record
 
 
@@ -490,7 +463,7 @@ def run(program, configuration, log=None):
 
 def verify(directory, number):
     """Run `number` stored runs of this code and environment again, each with the configuration that
-    it ran, its log and its program, and compare each record with its entry, bit for bit
+    it ran and its program, and compare each record with its entry, bit for bit
     (`fingerprint`). Gives the paths of the entries that differ."""
     directory = Path(directory)
     candidates = []
@@ -510,7 +483,7 @@ def verify(directory, number):
     for path in chosen:
         entry = _stored(directory, path.stem)
         program = _program(directory, entry['program'])
-        again = _fresh(program, entry['configuration'], entry['log'])
+        again = _fresh(program, entry['configuration'])
         if fingerprint(again) != fingerprint(entry['record']):
             differ.append(path)
     print(f'{directory}: {len(chosen)} stored runs run again, {len(differ)} differ')

@@ -208,7 +208,7 @@ def test_a_capture_keeps_each_checkpoint_as_the_process_that_loads_its_file_sees
     assert captured['capture'] == verify.CAPTURE
     (checkpoint,) = captured['checkpoints']
     head, _, body = checkpoint.partition('\n')
-    assert head == 'napkin checkpoint 3'
+    assert head == 'napkin checkpoint 4'
     data = json.loads(body)
     assert data['$'] == 'Checkpoint' and data['engine'] == '<engine>' and len(data['program']) == 64
     # The file holds no record and no logical state: the process that loads it makes them again.

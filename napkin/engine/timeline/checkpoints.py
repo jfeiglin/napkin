@@ -30,11 +30,11 @@ state, each in canonical bytes (`napkin/program/canonical.py`), and no copy of a
 header line, a line with the version of the engine, then three sections, each a line with its size
 and its bytes:
 
-    napkin checkpoint 3            the name of the format and its version
+    napkin checkpoint 4            the name of the format and its version
     engine <sha256>                the version of the engine (`napkin/engine/digest.py`)
     program <size>                 the file of the program (`napkin/program/artifact.py`)
     <its bytes>
-    run <size>                     the configuration, the breakpoints, the stops and the edits
+    run <size>                     the configuration, the breakpoints, the stop and the edits
     <their bytes>
     state <size>                   the saved state of the engine (`saved.py`)
     <its bytes>
@@ -75,11 +75,12 @@ from .plan import BUILTINS, STARTS, STATE, _statements, name_of
 from .record import HistoryFull, declared
 from .saved import at_stop, save
 
-# The first line of the file of a checkpoint: its format and version (see the module). Version 3 holds
-# the program's file and the saved state in canonical bytes, and no record and no logical state.
-HEADER = b'napkin checkpoint 3'
+# The first line of the file of a checkpoint: its format and version (see the module). Version 4 holds
+# the program's file and the saved state in canonical bytes, and no record, no logical state and no stop
+# but the checkpoint's own.
+HEADER = b'napkin checkpoint 4'
 # The classes that the run section of the file holds: the records of the program's contract and the
-# breakpoints, the stops and the edits.
+# breakpoints, the stop and the edits.
 _RUN = named(*RECORDS.values(), Breakpoint, Stop, Edit)
 
 
@@ -133,7 +134,6 @@ class Breaks:
                 raise CheckpointError(
                     f'{breakpoint.at}: no event, stage or statement of the program has this origin'
                 )
-        self.stops = []  # actual pauses, including earlier stops of a restored run
         self.hits = 0  # the hits so far
         self.passing = 0
         self.start = 0  # the hits before the stage that runs (or the setup)
@@ -334,7 +334,6 @@ class Breaks:
         run, plan = self.run, self.run.plan
         recorder, arrival = self.prefix
         self.prefix = None
-        self.stops.append(stop)
         return Checkpoint(
             plan.program,
             engine_digest(),
@@ -345,7 +344,6 @@ class Breaks:
             self.recorded,
             tuple(self.edits),
             save(run, recorder, arrival),
-            stops=tuple(self.stops),
         )
 
     def state(self):
@@ -401,7 +399,6 @@ class Breaks:
                 f'({_difference(found, checkpoint.state)})'
             )
         stop = checkpoint.stop
-        self.stops = list(checkpoint.stops)
         self.edits = list(checkpoint.edits)
         for k, edit in enumerate(self.edits):
             if edit.hit == stop.hit and stop.at == stop.next and k not in self.done:
@@ -474,7 +471,7 @@ def dumps(checkpoint):
         (
             ('configuration', checkpoint.configuration),
             ('breakpoints', checkpoint.breakpoints),
-            ('stops', checkpoint.stops),
+            ('stop', checkpoint.stop),
             ('edits', checkpoint.edits),
         )
     )
@@ -530,7 +527,8 @@ def unpacked(data):
         found = decode(run, _RUN)
     except (ArtifactError, Malformed) as problem:
         raise _damaged(str(problem)) from None
-    kinds = (('configuration', None), ('breakpoints', Breakpoint), ('stops', Stop), ('edits', Edit))
+    # (name, the class of its value or of each of the items of its tuple), in order.
+    kinds = (('configuration', Configuration), ('breakpoints', Breakpoint), ('stop', Stop), ('edits', Edit))
     if not (
         isinstance(found, tuple)
         and len(found) == len(kinds)
@@ -539,14 +537,13 @@ def unpacked(data):
             and len(pair) == 2
             and pair[0] == name
             and (
-                isinstance(pair[1], Configuration)
-                if kind is None
+                isinstance(pair[1], kind)
+                if name in ('configuration', 'stop')
                 else isinstance(pair[1], tuple) and all(isinstance(each, kind) for each in pair[1])
             )
             for pair, (name, kind) in zip(found, kinds)
         )
-        and found[2][1]
     ):
-        raise _damaged('its run section holds no configuration, breakpoints, stops and edits')
-    configuration, breakpoints, stops, edits = (value for _, value in found)
-    return Checkpoint(program, engine, configuration, breakpoints, stops[-1], None, None, edits, saved, stops)
+        raise _damaged('its run section holds no configuration, breakpoints, stop and edits')
+    configuration, breakpoints, stop, edits = (value for _, value in found)
+    return Checkpoint(program, engine, configuration, breakpoints, stop, None, None, edits, saved)
