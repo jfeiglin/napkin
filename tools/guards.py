@@ -487,7 +487,10 @@ GUARDS = {
         'tests/engine/test_turning_values.py',
         'tests/engine/test_moving_placement_capacity.py',
     ],
-    'napkin/engine/continuous/integrate.py': ['tests/engine/test_resolution.py'],
+    'napkin/engine/continuous/integrate.py': [
+        'tests/engine/test_resolution.py',
+        'tests/engine/test_switching_surfaces.py',
+    ],
     # The one integration loop: who makes and steps a solver, the step cap, the resumed steps.
     'napkin/engine/continuous/loop.py': [
         'tests/engine/test_checkpoints.py',

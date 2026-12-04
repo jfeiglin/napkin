@@ -247,6 +247,23 @@ def branch_expression(source, signs):
     return changed[root]
 
 
+def branch_keys(source):
+    """The switches whose sides `branch_expression` reads in `source`: for signs that are not empty, what
+    it gives depends on the signs of these alone (an `abs` reads the side of its first argument against
+    zero whatever its arguments)."""
+    found, seen, pending = {}, set(), [source]
+    while pending:
+        node = pending.pop()
+        if node in seen:
+            continue
+        seen.add(node)
+        if isinstance(node, nodes.Call) and node.function == 'abs' and node.args:
+            found[(node.args[0], ZERO)] = None
+        found.update(dict.fromkeys(switch_pairs(node)))
+        pending.extend(node.children)
+    return tuple(found)
+
+
 def fixed_clock(pair, side, moving):
     """The authored clock time of a switch, or None when its threshold moves."""
     for node, other in (pair, pair[::-1]):

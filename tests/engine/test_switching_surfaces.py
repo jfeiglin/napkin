@@ -14,12 +14,14 @@ instant past it; and a contact whose band is below the roundoff of its values ta
 root (audit 4.3).
 """
 
+import itertools
 import math
 
 import pytest
 
 from napkin.core import expr
 from napkin.engine import read, run
+from napkin.engine.continuous import integrate
 from napkin.engine.continuous.dense import Motion
 from napkin.engine.field import at_start
 from napkin.engine.locate import ARRIVAL, CROSSING, EXIT, OUTSIDE, Line, first_change, next_to_root, rule
@@ -92,6 +94,57 @@ def test_the_surfaces_of_a_run_are_those_of_each_form_with_a_side_that_moves():
         ('s.low', 's.level'),
         ('s.mid', 's.level'),
     }
+
+
+class _Asked(dict):
+    """Signs that keep each switch whose side is asked of them."""
+
+    def __init__(self, signs):
+        super().__init__(signs)
+        self.asked = set()
+
+    def get(self, key, default=None):
+        self.asked.add(key)
+        return super().get(key, default)
+
+    def __getitem__(self, key):
+        self.asked.add(key)
+        return super().__getitem__(key)
+
+    def __contains__(self, key):
+        self.asked.add(key)
+        return super().__contains__(key)
+
+
+def test_the_branches_of_a_formula_depend_on_the_sides_of_its_own_switches_alone():
+    """A formula with the branches of some signs (`integrate.branch_expression`) is the same node for any
+    signs that agree on the switches of `integrate.branch_keys`: a comparison of order, each pair of
+    `min` and `max`, each end of `clip`, `abs` against zero, each end of a membership. Each switch
+    whose side it asks is varied (one of equality is asked and changes nothing), and another switch
+    keeps the signs from being empty. The sparse integrator keeps the node of each formula by these
+    signs (`Vector._branch`)."""
+    a, b, c = expr.ref('a'), expr.ref('b'), expr.ref('c')
+    other = (expr.ref('d'), expr.const(0))
+    sources = (
+        expr.if_else(
+            expr.compare(['lt', 'le'], [a, b, c]),
+            expr.call('min', [a, b, c]),
+            expr.binary('add', expr.call('clip', [a, b, c]), expr.call('abs', [expr.binary('sub', a, c)])),
+        ),
+        expr.call('max', [expr.call('within', [a, b, c]), expr.compare(['eq'], [b, c])]),
+    )
+    for source in sources:
+        keys = integrate.branch_keys(source)
+        asked = _Asked({other: 1})
+        integrate.branch_expression(source, asked)
+        varied = sorted(asked.asked - {other}, key=lambda pair: (expr.text(pair[0]), expr.text(pair[1])))
+        assert set(keys) <= set(varied)
+        for signs in itertools.product((-1, 0, 1, None), repeat=len(varied)):
+            chosen = {key: sign for key, sign in zip(varied, signs, strict=True) if sign is not None}
+            mine = {key: chosen[key] for key in keys if key in chosen}
+            assert integrate.branch_expression(source, {**chosen, other: -1}) is integrate.branch_expression(
+                source, {**mine, other: 1}
+            )
 
 
 def test_a_segment_ends_where_the_rate_changes_its_branch():

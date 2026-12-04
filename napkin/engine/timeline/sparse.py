@@ -190,6 +190,10 @@ class Vector:
         self._kinds = {}  # name -> how an evaluation gets it (`_kind`)
         self._schedules = {}  # a tuple of names -> its schedule for the installed branches
         self._step_reads = {}  # a tuple of names -> what each step of its schedule reads (`steady`)
+        # What the installations of every segment share (`_branch`, `_depends`, `_step`): a formula's node
+        # with the sides of its own switches, and what a step of a node reads and computes.
+        self._branch_keys, self._branched, self._node_reads, self._formula_steps = {}, {}, {}, {}
+        self._made = {}  # (names, installed nodes, held entries) -> their schedule, for the segment
         self._entries = {}  # a reduction -> its kept entries
         self._met = set()  # the names whose kinds a compile has found, with what they read
         units = self.plan.units
@@ -354,16 +358,29 @@ class Vector:
             installed = {}
             if signs:
                 for name, definition in self.formulas.items():
-                    node = integrate.branch_expression(definition.node, signs)
+                    node = self._branch(definition.node, signs)
                     if node is not definition.node:
                         installed[name] = node
             found = self._installed[key] = (len(self.formulas), installed, {}, {})
         _, self.nodes, self._schedules, self._step_reads = found
 
+    def _branch(self, node, signs):
+        """A formula's node with the branches of `signs` (not empty: `integrate.branch_expression`), found
+        once for each set of the sides of the switches that it reads (`integrate.branch_keys`), which is
+        all that it depends on: an installation of a probe changes the nodes of a few formulas."""
+        keys = self._branch_keys.get(node)
+        if keys is None:
+            keys = self._branch_keys[node] = integrate.branch_keys(node)
+        key = (node, *(signs.get(pair, _MISSING) for pair in keys))
+        found = self._branched.get(key)
+        if found is None:
+            found = self._branched[key] = integrate.branch_expression(node, signs)
+        return found
+
     def forget(self):
         """A new segment: no branch is installed, and the installations of the last go."""
         self._installed, self.branches = {}, {}
-        self.nodes, self._schedules, self._step_reads = {}, {}, {}
+        self.nodes, self._schedules, self._step_reads, self._made = {}, {}, {}, {}
 
     def node(self, name):
         """A formula's node with the installed branches."""
@@ -373,11 +390,23 @@ class Vector:
         """The steps that compute `names` for the installed branches, made once: each value that they
         may read, after what it reads (a walk, with no recursion), as a step of its kind. A test that
         reads only constants takes its arm here, so the other arm's values are not scheduled. A value
-        on its own path (which the plan refuses for a formula) is a step that fails where it runs."""
+        on its own path (which the plan refuses for a formula) is a step that fails where it runs. The
+        installations of the segment with the same nodes and the same entries of the keyed reads that
+        the instance holds share their steps (`_made`): the sides of other switches can give them, as a
+        comparison `<=` gives the same branch on its threshold and below it."""
         key = tuple(names)
         found = self._schedules.get(key)
         if found is not None:
             return found
+        same = (key, frozenset(self.nodes.items()), frozenset(self.held.items()))
+        found = self._made.get(same)
+        if found is None:
+            found = self._made[same] = self._walk(key)
+        self._schedules[key] = found
+        return found
+
+    def _walk(self, key):
+        """The steps that compute the names of `key` (`schedule`)."""
         steps, done, path = [], set(), set()
         stack = [(name, False) for name in reversed(key)]
         while stack:
@@ -396,8 +425,7 @@ class Vector:
             path.add(name)
             stack.append((name, True))
             stack.extend((read, False) for read in reversed(self._depends(name)) if read not in done)
-        found = self._schedules[key] = tuple(steps)
-        return found
+        return tuple(steps)
 
     def _depends(self, name):
         """What a step reads that a schedule computes before it: for a formula, the names of its
@@ -406,7 +434,11 @@ class Vector:
         only as it runs is computed then (`_Evaluation.value`)."""
         kind = self._kind(name)
         if kind in ('formula', 'member'):
-            return sorted(self._names(self.node(name)) - {'t'})
+            node = self.node(name)
+            found = self._node_reads.get(node)
+            if found is None:
+                found = self._node_reads[node] = tuple(sorted(self._names(node) - {'t'}))
+            return found
         if kind == 'lookup' and name in self.held:
             entry, keyed = self.held[name], self.plan.collections[name]
             return [keyed.names[entry]] if entry is not None else sorted(nodes.names(keyed.key) - {'t'})
@@ -446,7 +478,10 @@ class Vector:
         kind = self._kind(name)
         if kind in ('formula', 'member'):
             node = self.node(name)
-            return (name, _FORMULA, (node, evaluation_function(node)))
+            found = self._formula_steps.get((name, node))
+            if found is None:
+                found = self._formula_steps[name, node] = (name, _FORMULA, (node, evaluation_function(node)))
+            return found
         if kind == 'store':
             return (name, _STORE, self.place[name])
         if kind == 'constant':
@@ -1285,13 +1320,14 @@ class Sparse(MovingTransfers, Way):
     def _slope(self, pair, t, trial, rates, carried, read):
         """(σ, its band) of a switch at time t and the state `trial`, along the rates of the stores
         `rates`, which carry `carried` on the connections (`surfaces.Slope`): by its derivative, read
-        with `read`, or by a difference along the rates (`surfaces.difference`)."""
+        with `read`, or by a difference along the rates (`surfaces.difference`) with the reads of the
+        sides of `read` (`_Reader.side`)."""
         slope = self.slopes.get(pair)
         if slope is None:
             slope = self.slopes[pair] = Slope(pair, self.place, self._meaning)
         factor = self.plan.units.comparisons.factor
         if slope.nodes is None:
-            return difference(pair, self._side, t, trial, rates, factor)
+            return difference(pair, read.side, t, trial, rates, factor)
         return slope.along(read, rates, self.traffic @ np.abs(carried), factor)
 
     def _meaning(self, name):
@@ -1435,10 +1471,10 @@ class Sparse(MovingTransfers, Way):
         found, t, unread = {}, self.t, set()
         threshold = dict.fromkeys(contacts, 0)
 
-        def slope(pair):
+        def slope(pair, side_at):
             def changes(at, y, rates):
                 try:
-                    return self._slope(pair, at, y, rates, self.last_carried, _Reader(self._side, at, y))
+                    return self._slope(pair, at, y, rates, self.last_carried, _Reader(side_at, at, y))
                 except _UNREAD:
                     unread.add(pair)
                     return math.nan, math.inf
@@ -1446,9 +1482,17 @@ class Sparse(MovingTransfers, Way):
             return changes
 
         def along(pairs):
-            ways = leaving(
-                [slope(pair) for pair in pairs], self._branch_rates, t, trial, self._branch_rates(t, trial)
-            )
+            # The switches of one field read the sides at each time and state of it once (`_side`).
+            reads = {}
+
+            def side_at(at, y):
+                key = (at, y.tobytes())
+                if key not in reads:
+                    reads[key] = self._side(at, y)
+                return reads[key]
+
+            slopes = [slope(pair, side_at) for pair in pairs]
+            ways = leaving(slopes, self._branch_rates, t, trial, self._branch_rates(t, trial))
             return dict(zip(pairs, ways, strict=True))
 
         steady = [pair for pair in contacts if pair not in self.jumps]
