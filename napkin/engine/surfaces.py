@@ -1,0 +1,334 @@
+"""The switches of the rates of a moving set: how a segment meets one, and the rest on it
+(docs/language/numerics.md, "Contacts and placement"; docs/design/decisions.md, change 38).
+
+A switch is a pair of operands whose order selects a piece of a rate (`integrate.surfaces_of`), for
+example `3 L/h if this.stock <= 10 L else 0 L/h`: g = left - right, with the comparison band of the two
+(docs/language/numerics.md, "The comparison band"). Off its band, a segment takes the side where g is.
+At a contact, where g is in its band, the rates of change of g decide (`case`): σ− along the field
+with the switch on its lower side (g < 0), σ+ with it on its upper side, each read as the change of g
+over a short time h after the contact (`leaving`). To the second order, that change is h times the mean
+of σ at the contact and h later: σ and h/2 times the second derivative of g. So where σ is in its band,
+or the second derivative turns it within h, the second derivative decides (a tangent).
+
+| Case | σ− and σ+ | What the segment does |
+| --- | --- | --- |
+| crossing | the same sign | takes the side toward which both move |
+| sliding | σ− > 0 > σ+ | rests on the switch (`Rest`) |
+| repelling | σ− < 0 < σ+ | the side rule: the side of the threshold, with a trace entry (`REPEL`) |
+| tangent | σ in its band | the sign of the second derivative of g on that side; where it is zero too, of the first derivative that is not, to the fourth |
+
+The side of the threshold is the side that its comparison takes at equality (the band of the switch,
+sign 0: `this.stock <= 10 L` holds at 10 L). Where one side moves the state away and the other along
+the switch, or where a tangent makes the case a rest or a repelling switch, the segment takes the side
+of the threshold, and the step leaves its band where the first derivatives decide. A switch of `min`,
+`max`, `clip` or `abs` has one rate on its two sides at the surface: a contact takes the side to which
+it moves the state, or its band where it moves to neither (`stepping` names the switches whose rates
+step).
+
+σ is the derivative of g along the field (`Slope`): the chain rule through the formulas that g reads
+(`core/derivatives.py`), or, where g reads a value whose derivative the engine does not have (a rate of
+another set, a keyed read, the level of another way), a one-sided difference along the field
+(`difference`). Its band is the comparison factor of what it adds: each store's part of the traffic of
+the store.
+
+**The rest** (change 38: the solution of Filippov). Where each side moves the state onto the switch, the
+state rests on it. Each rate is α times its rate on the lower side plus 1 - α times its rate on the
+upper side, α = σ+ / (σ+ - σ−), so that g stays at zero; α is found again at each evaluation of the rates.
+Several switches that rest at once: corner 0 of the rest puts every switch on its upper side and corner
+j puts switch j on its lower side, and α solves the equivalent control A α + b = 0, where b_i is σ_i at
+corner 0 and A_ij is σ_i at corner j less b_i (`control`). The answer is unique where A is well
+conditioned and α is in [0, 1]^k; else the run stops (`sliding_undetermined`). The rest ends where an α
+reaches 0, where the upper side no longer moves the state onto its switch and the segment leaves on it,
+or 1, on the lower side.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from ..core import expr as nodes
+from ..core.derivatives import ONE, TABLE, ZERO
+from ..core.fold import PARTS, fold
+from ..expressions import ExpressionError, names_in
+from .continuous.integrate import comparison_side, switch_pairs
+from .continuous.loop import stopped
+from .failures import SimulationError
+from .numerics import EPSILON, SLIDING_CONDITION
+
+# The cases of a switch at a contact that are not a side (`classify`).
+REST, REPEL = 'rest', 'repel'
+# What `meaning` gives for a value whose derivative the engine does not have (`gradient`).
+UNKNOWN = object()
+
+
+def case(lower, upper):
+    """The case of a switch at a contact (see the module) from what `leaving` gives on its lower side and
+    on its upper side: a side (-1, 1, or 0 for the side of the threshold), `REST` or `REPEL`. A rest or a
+    repelling switch where a σ at the contact is in its band or has the other sign (a tangent) is the side
+    of the threshold."""
+    (down, (minus, low)), (up, (plus, high)) = lower, upper
+    found = classify(down, up)
+    if found in (REST, REPEL) and (sign(minus, low), sign(plus, high)) != (down, up):
+        return 0
+    return found
+
+
+def classify(lower, upper):
+    """The case of the signs of σ− and σ+ (see the module)."""
+    if lower == upper:
+        return lower  # crossing, or along the switch on both sides
+    if lower > 0 > upper:
+        return REST
+    if lower < 0 < upper:
+        return REPEL
+    if lower > 0:
+        return 1  # the lower side moves the state onto the switch, the upper side along it
+    if upper < 0:
+        return -1
+    return 0  # one side moves the state away, the other along the switch
+
+
+def sign(value, band):
+    """The sign of a value beyond its band, else 0."""
+    return 1 if value > band else -1 if value < -band else 0
+
+
+def leaving(slopes, rates, t, y, first):
+    """For each switch of `slopes`, the sign of the change of its g over a short time h after time t, from
+    the state y along the field `rates(t, y)` (the rate of each store; `first`, the rates at t and y), and
+    (σ, its band) at t: a slope `slope(t, y, rates)` gives (σ, its band) at a time and a state along the
+    rates there, read right after them. The switches share the evaluations of the field. h is the step
+    of a difference of the time (`difference`). To the second order the change is h times the mean of σ
+    at t and at t + h on the state that a step along `first` reaches. Where that mean is in its band, σ
+    at t + h on the state of a step of the classical Runge-Kutta method decides: the sign of the first
+    derivative of g that is not zero, to the fourth; and where a field is the same at the middle and at
+    the end of the step, the state moves on the line. 0 where that is in its band too."""
+    here = [slope(t, y, first) for slope in slopes]
+    h = math.sqrt(EPSILON) * max(1.0, abs(t))
+    line = y + h * first
+    end = rates(t + h, line)
+    later = [slope(t + h, line, end) for slope in slopes]
+    found = [sign(a[0] + b[0], a[1] + b[1]) for a, b in zip(here, later, strict=True)]
+    if all(found):
+        return list(zip(found, here, strict=True))
+    middle = rates(t + h / 2, y + h / 2 * first)
+    if not (np.array_equal(middle, first) and np.array_equal(end, first)):
+        third = rates(t + h / 2, y + h / 2 * middle)
+        last = rates(t + h, y + h * third)
+        there = y + h / 6 * (first + 2 * middle + 2 * third + last)
+        at = rates(t + h, there)
+        found = [way or sign(*slope(t + h, there, at)) for way, slope in zip(found, slopes, strict=True)]
+    return list(zip(found, here, strict=True))
+
+
+def stepping(sources, formulas, keyed=()):
+    """The switches at which a rate steps: the operand pairs of the comparisons and of the memberships of
+    some expressions and of the formulas that they read (`formulas`: a name -> its node), and the
+    switches of keyed reads (`keyed`: their keys and their filters), where the row that a read selects
+    changes. The switches of `min`, `max`, `clip` and `abs` do not step."""
+    found, seen, pending = set(keyed), set(), list(sources)
+    while pending:
+        source = pending.pop()
+        if source in seen:
+            continue
+        seen.add(source)
+        pending += [formulas[name] for name in names_in(source) if name in formulas]
+        for node in nodes.breadth_first(source):
+            if isinstance(node, nodes.Compare) or nodes.membership(node) is not None:
+                found.update(switch_pairs(node))
+    return frozenset(found)
+
+
+def gradient(pair, place, meaning):
+    """The derivative of g = left - right of a switch by each store that it reads and by the time, as
+    nodes ({the row of the store, or 't': its node}), through the formulas that it reads: `meaning(name)`
+    gives the node of a formula, None for a value that holds through the segment, or `UNKNOWN`. None
+    where g reads a value whose derivative is unknown."""
+    g = nodes.binary('sub', *pair)
+    reads, seen, pending = set(), set(), [g]
+    while pending:
+        for name in nodes.names(pending.pop()):
+            if name in seen:
+                continue
+            seen.add(name)
+            if name == 't' or name in place:
+                reads.add(name)
+                continue
+            found = meaning(name)
+            if found is UNKNOWN:
+                return None
+            if found is not None:
+                pending.append(found)
+
+    def known(by):
+        def value(part):
+            if isinstance(part, nodes.Const):
+                return ZERO
+            if isinstance(part, nodes.Ref):
+                if part.name == by:
+                    return ONE
+                if part.name == 't' or part.name in place:
+                    return ZERO
+                found = meaning(part.name)
+                return ZERO if found is None else _through(found)
+            return PARTS
+
+        return value
+
+    return {
+        ('t' if name == 't' else place[name]): fold(g, TABLE, known(name), name) for name in sorted(reads)
+    }
+
+
+def _through(node):
+    """The derivative of a formula is the derivative of its node (`fold` sends it)."""
+    return (yield node)
+
+
+class Slope:
+    """The rate of change of g = left - right of a switch along a field (`along`), from the derivative of
+    g by the stores and the time (`gradient`); `nodes` is None where it has none, and the rate of change
+    is a difference along the field (`difference`)."""
+
+    def __init__(self, pair, place, meaning):
+        self.pair = pair
+        found = gradient(pair, place, meaning)
+        self.nodes = found
+        if found is not None:
+            self.rows = np.array([key for key in found if key != 't'], dtype=np.int64)
+            self.by_rows = [found[key] for key in found if key != 't']
+            self.by_time = found.get('t')
+
+    def along(self, read, rates, traffic, factor):
+        """(σ, its band) at a time and a state: `read(node)` gives the value of a node there, `rates` the
+        rate of each store along the field, `traffic` the gross traffic at each store (what flows in and
+        out), whose comparison factor is the band of a store's part."""
+        by_rows = np.array([_value(read, node) for node in self.by_rows], dtype=float)
+        by_time = 0.0 if self.by_time is None else _value(read, self.by_time)
+        parts = by_rows * rates[self.rows]
+        sigma = float(np.sum(parts)) + by_time
+        band = factor * (float(np.sum(np.abs(by_rows) * traffic[self.rows])) + abs(by_time))
+        return sigma, band + 4 * EPSILON * (float(np.sum(np.abs(parts))) + abs(by_time))
+
+
+def _value(read, node):
+    if isinstance(node, nodes.Const) and type(node.value) in (int, float):
+        return float(node.value)
+    return float(read(node))
+
+
+def difference(pair, side_at, t, y, rates, factor):
+    """(σ, its band) by a one-sided difference of g along the field `rates` from the state y at time t
+    (`side_at(t, y)`: a reader of the values of nodes), of the second order: g at t, t + h and t + 2h on
+    the line of the field, with h the cube root of ε times the time (at least one hour), where the errors
+    of the difference and of the roundoff of the operands are about the same. Its band is the comparison
+    factor of the change of each operand and the roundoff of the operands."""
+    h = EPSILON ** (1 / 3) * max(1.0, abs(t))
+    reads = [side_at(t + k * h, y + k * h * rates) for k in range(3)]
+    a = [read(pair[0]) for read in reads]
+    b = [read(pair[1]) for read in reads]
+    left = 4 * (a[1] - a[0]) - (a[2] - a[0])
+    right = 4 * (b[1] - b[0]) - (b[2] - b[0])
+    roundoff = 4 * EPSILON * sum(w * (abs(x) + abs(z)) for w, x, z in zip((3, 4, 1), a, b, strict=True))
+    return (left - right) / (2 * h), (factor * (abs(left) + abs(right)) + roundoff) / (2 * h)
+
+
+def departing(pair, t, y, side_at, rates, comparisons):
+    """The side of a comparison of two values that move at time t and the state y: off its band, the side
+    where it is; in its band, the sign of its change over a short time along the field `rates(t, y)`
+    (`leaving`, by differences: `difference`); 0 where that is in its band too, and None where the state
+    cannot read it."""
+    side = side_at(t, y)
+    factor = comparisons.factor
+
+    def slope(at, state, field):
+        return difference(pair, side_at, at, state, field, factor)
+
+    try:
+        values = side(pair[0]), side(pair[1])
+        found = comparison_side(pair, side, comparisons, values)
+        if found:
+            return found
+        ((way, _),) = leaving((slope,), rates, t, y, rates(t, y))
+        return way
+    except (ExpressionError, TypeError, ValueError, ArithmeticError, LookupError):
+        return None
+
+
+class Rest:
+    """The switches `pairs` at rest (see the module) on the other sides `signs`: its corners, the sides
+    of the switches at each (corner 0, every switch on its upper side; corner j, switch j on its lower
+    side), and α at the last state where its equivalent control has an answer (`update`)."""
+
+    def __init__(self, pairs, signs):
+        self.pairs = tuple(pairs)
+        upper = {**signs, **dict.fromkeys(self.pairs, 1)}
+        self.corners = (upper, *({**upper, pair: -1} for pair in self.pairs))
+        self.alpha = np.full(len(self.pairs), 0.5)
+
+    def update(self, sides):
+        """α at a state, each in [0, 1], from σ_i at each corner there (`sides`: switches by corners). A
+        state where the control has no answer (a trial state of the solver) keeps α of the last."""
+        found = control(sides)
+        if found is not None:
+            self.alpha = np.clip(found, 0.0, 1.0)
+        return self.alpha
+
+    def blend(self, values):
+        """The values at rest from their values at each corner (corner 0 first): corner 0 and α_j times
+        the change of each corner j from it, which is α times the lower side and 1 - α times the upper
+        side for one switch."""
+        upper = values[0]
+        return upper + sum(a * (value - upper) for a, value in zip(self.alpha, values[1:], strict=True))
+
+
+def control(sides):
+    """α of the equivalent control A α + b = 0 (see the module) from σ_i at each corner (`sides`:
+    switches by corners), or None where A is singular."""
+    b = sides[:, 0]
+    a = sides[:, 1:] - b[:, None]
+    if not np.all(np.isfinite(a)) or not np.all(np.isfinite(b)):
+        return None
+    try:
+        return np.linalg.solve(a, -b)
+    except np.linalg.LinAlgError:
+        return None
+
+
+def equivalent_control(sides, at, pairs):
+    """α of the rest that starts at time `at` on the switches `pairs` (`control`): the run stops by name
+    where it is not unique, where A is not well conditioned (`numerics.SLIDING_CONDITION`) or α is not in
+    [0, 1]^k (docs/design/decisions.md, change 38)."""
+    b = sides[:, 0]
+    a = sides[:, 1:] - b[:, None]
+    condition = np.linalg.cond(a) if np.all(np.isfinite(a)) and np.all(np.isfinite(b)) else math.inf
+    found = control(sides) if condition <= SLIDING_CONDITION else None
+    if found is None or not np.all((found >= 0) & (found <= 1)):
+        names = ', '.join(map(text, pairs))
+        if found is not None:
+            said = (
+                f'their alphas would be {", ".join(f"{x:.6g}" for x in found)}, and each must be from 0 to 1'
+            )
+        elif condition * EPSILON < 1:
+            said = (
+                f'the condition number of the matrix of their equivalent control is {condition:.3g}, above '
+                f'{SLIDING_CONDITION:g}'
+            )
+        else:
+            said = 'the matrix of their equivalent control is singular'
+        raise SimulationError(
+            stopped(
+                at,
+                f'the state rests on the switches {names} at once, and their average rates have no unique '
+                f'answer ({said}): change the model so that the switches rest one at a time',
+            ),
+            kind='sliding_undetermined',
+        )
+    return found
+
+
+def text(pair):
+    """The name of a switch in the trace and in a failure: its two sides, as the program writes them."""
+    return f'{nodes.notation(pair[0])} against {nodes.notation(pair[1])}'

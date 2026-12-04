@@ -25,10 +25,12 @@ settings of a flow read, joined across each coupled part. The flags of the bound
 segment, and a store held on a bound is read at its bound. A segment ends where a store reaches a
 bound, or where a store held on a bound leaves it; the step is cut at that time, found in the step's
 dense output to within the crossing tolerance of the run, the store is put on its bound, and a new
-segment starts from there with its flags. A failure in an evaluation is timed at the step where it
-happens. A failure of the solver, or `numerics.STALLED_STEPS` steps in a row each shorter than the
-crossing tolerance, stops the run; where a setting reads a store through a condition, the failure
-says that the rates chatter there and names the stores and the flows.
+segment starts from there with its flags. A segment takes a side of each switch of its settings from
+the state at its start, or rests on the switches whose two sides each move the state onto them, at the
+average of their rates that keeps them at zero (`_classify`, `surfaces.py`; docs/design/decisions.md,
+change 38); it ends where a switch changes side or where a rest ends. A failure in an evaluation is
+timed at the step where it happens. A failure of the solver, or `numerics.STALLED_STEPS` steps in a
+row each shorter than the crossing tolerance (`chattering`), stops the run.
 
 The recorder takes the pieces of the stores and of what the network gives of each flow (an actual
 rate, a route's signed rate, a served fraction) that the record keeps: one piece of each for each
@@ -72,6 +74,20 @@ from ..failures import SimulationError
 from ..locate import ARRIVAL, CROSSING, OUTSIDE, Line, first_change, rule
 from ..numerics import bound_band
 from ..requests import within_band
+from ..surfaces import (
+    REPEL,
+    REST,
+    UNKNOWN,
+    Rest,
+    Slope,
+    case,
+    control,
+    difference,
+    equivalent_control,
+    leaving,
+    stepping,
+)
+from ..surfaces import text as switch_text
 from .collections import Members, combined, selected
 from .contacts import put_bounds
 from .lines import asked_of, exempt_of
@@ -92,6 +108,11 @@ def _opening(row):
     return row[0]
 
 
+def _part(alpha, j):
+    """α_j of a rest, or 0 where its equivalent control has no answer (`Sparse._rest_ends`)."""
+    return 0.0 if alpha is None else float(alpha[j])
+
+
 class _RateSample(Exception):
     def __init__(self, at, problem):
         self.at, self.problem = at, problem
@@ -100,6 +121,21 @@ class _RateSample(Exception):
 _MISSING = object()
 # What a read of a side of a switch can raise: the switch reads a branch that the state does not take.
 _UNREAD = (ExpressionError, TypeError, ValueError, ArithmeticError, LookupError)
+
+
+class _Reader:
+    """The values of nodes at one time and state (`Sparse._side`), read the first time that one is asked
+    for."""
+
+    __slots__ = ('read', 'side', 'state', 't')
+
+    def __init__(self, side, t, state):
+        self.side, self.t, self.state, self.read = side, t, state, None
+
+    def __call__(self, node):
+        if self.read is None:
+            self.read = self.side(self.t, self.state)
+        return self.read(node)
 
 
 class _Held:
@@ -147,6 +183,8 @@ class Vector:
         self.following, self.defined = following or {}, defined
         self.constants = {}  # name -> (value, None), or (nan, the reason why it has no value)
         self.branches = {}
+        # The installations of the branches of the segment, which a rest installs in turn (`choose`).
+        self._installed = {}
         self.nodes = {}  # a formula -> its node with the installed branches, where they change it
         self.formulas = {}  # the definitions this installed set shares, until rebuilt
         self._kinds = {}  # name -> how an evaluation gets it (`_kind`)
@@ -303,17 +341,29 @@ class Vector:
         return found
 
     def choose(self, signs):
-        """Install branch choices on the expressions that read their switching operands. The
-        schedules of other choices go: the next evaluation makes them again (`schedule`)."""
+        """Install branch choices on the expressions that read their switching operands, with the
+        schedules that the evaluations make for them (`schedule`). An installation of the segment is kept
+        until the next segment (`forget`): the corners of a rest take turns at each evaluation
+        (`Sparse._rested`)."""
         if signs == self.branches:
             return
         self.branches = signs
+        key = frozenset(signs.items())
+        found = self._installed.get(key)
+        if found is None or found[0] != len(self.formulas):
+            installed = {}
+            if signs:
+                for name, definition in self.formulas.items():
+                    node = integrate.branch_expression(definition.node, signs)
+                    if node is not definition.node:
+                        installed[name] = node
+            found = self._installed[key] = (len(self.formulas), installed, {}, {})
+        _, self.nodes, self._schedules, self._step_reads = found
+
+    def forget(self):
+        """A new segment: no branch is installed, and the installations of the last go."""
+        self._installed, self.branches = {}, {}
         self.nodes, self._schedules, self._step_reads = {}, {}, {}
-        if signs:
-            for name, definition in self.formulas.items():
-                node = integrate.branch_expression(definition.node, signs)
-                if node is not definition.node:
-                    self.nodes[name] = node
 
     def node(self, name):
         """A formula's node with the installed branches."""
@@ -614,7 +664,7 @@ class Sparse(MovingTransfers, Way):
     # the constants that it read (`vector.constants`, which the constructor reads again), the branches
     # and keyed entries that it selected, which `restored` installs again, and the rest of a step that a
     # moment kept, with the decision of its segment (`kept`).
-    saved = 'y vector.constants switches selected signs selection held_rates amounts kept'
+    saved = 'y vector.constants selected signs selection held_rates amounts kept'
     derived = (
         'sets keys set_levels key alive solver step_cap _history_end _history_rows _drift '
         'plan run recorder stores place net recorded flows leg_rows capture stepped capped end_settings '
@@ -622,8 +672,8 @@ class Sparse(MovingTransfers, Way):
         'size request_nodes exempt below constant_requests identifiable levels lower upper faces atol '
         'incidence traffic reads timeless key_times through_stores held_levels '
         'lower_flags upper_flags kept_stores kept_flows node_moves region surfaces deciding switching labels '
-        'rank_switches lookup_flows sided _sides_of switch_layers armed_faces first clock contact_clocks '
-        'contacted contacts band_contacts sides last_carried last_rates held_since held_slopes'
+        'rank_switches lookup_flows sided _sides_of switch_layers armed_faces first contact_clocks '
+        'contacted contacts band_contacts rest noted jumps slopes last_carried last_rates held_since held_slopes'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -779,12 +829,6 @@ class Sparse(MovingTransfers, Way):
         # Every trajectory is recorded whatever the request (`Recorder.refresh_needed`).
         self.kept_stores = list(range(len(stores)))
         self.kept_flows = list(range(len(self.recorded)))
-        # The stores of the set that a setting reads through a condition, with those flows.
-        self.switches = {}
-        for f in self.flows:
-            for store in self._conditioned(plan.settings_of(plan.flows[f])):
-                if store in place:
-                    self.switches.setdefault(store, []).append(f)
         self.brief, self.brief_from = 0, None  # the steps in a row shorter than a moment (`_count`)
         self.switching = [
             (name, self._selector(plan.collections[name]))
@@ -794,10 +838,10 @@ class Sparse(MovingTransfers, Way):
             and not plan.stepped(name)
             and plan.lookup_moves(name, place)
         ]
-        # The switching surfaces of the settings (`integrate.surfaces_of`): a step starts on the far
-        # side of one that its state crosses there (`_sides`), ends where one changes side (`_turns`),
-        # and a moment at the end of a step finds the ones that it reached there (`switched_at`). A
-        # surface's sides are read through their names.
+        # The switching surfaces of the settings (`integrate.surfaces_of`): a segment takes a side of
+        # each, or rests on one, from the state at its start (`_classify`), ends where one changes side
+        # (`_turns`) or where its rest ends (`_rest_ends`), and a moment at the end of a step finds the
+        # ones that it reached there (`switched_at`). A surface's sides are read through their names.
         formulas = {
             name: plan.values[name].node
             for name in formulas
@@ -805,9 +849,12 @@ class Sparse(MovingTransfers, Way):
         }
 
         def moves(node):
+            # What a node reads now: through formulas, and what the members of its dynamic reads project
+            # now (`Plan.reads_now`, as `Triggers.moving_reads` reads them).
             found = plan.expansion(node)
             if stores and vector.defined:
                 found = plan.field_inputs(found)
+            found = plan.reads_now(found)
             return found.time or any(
                 leaf in place or leaf in vector.rates or leaf in self.following for leaf in found.leaves
             )
@@ -822,6 +869,8 @@ class Sparse(MovingTransfers, Way):
         self.node_moves = moves
         surfaces = integrate.surfaces_of(nodes_of([*names, *defined]), formulas, moves)
         self.region = Region(surfaces, key_surfaces(plan, plan.expansion_of(names).leaves, moves, formulas))
+        keyed = (pair for name in self.region.lookups for pair in self.region.lookup_surfaces(name))
+        self.jumps = stepping(nodes_of([*names, *defined]), formulas, keyed)
         self.surfaces = self.region.surfaces
         self.deciding = integrate.flow_switches(
             ((name, nodes_of(plan.settings_of(plan.flows[name]))) for name in self.flows), formulas, moves
@@ -853,8 +902,10 @@ class Sparse(MovingTransfers, Way):
         self.switch_layers = integrate.switch_layers(self.surfaces, formulas)
         self.sided = sorted(sided - {'t'})
         self._sides_of = vector.compiled(self.sided) if self.sided else None
-        self.sides, self.clock = (), None  # the far sides that the present step reads (`_sides`)
         self.signs = {}  # the side of each switch that the present step holds (`_turns`)
+        self.rest = None  # the switches at rest through the present segment (`surfaces.Rest`)
+        self.noted = []  # the entries of the rests and repelling switches of a decision (`_classify`)
+        self.slopes = {}  # the rate of change of each switch along a field (`surfaces.Slope`)
         self.contact_clocks = run.consumed_in(self.surfaces, t)
         self.contacted = tuple(self.contact_clocks)
         self.contacts = []  # located contacts on the pending smooth step
@@ -915,21 +966,6 @@ class Sparse(MovingTransfers, Way):
                     return at
             return changed(before, after)
         return None
-
-    def _conditioned(self, names):
-        """The stores that the settings `names` read through a comparison, a membership or an
-        if/else."""
-        plan, found = self.plan, set()
-        for name in names:
-            for formula in plan.expanded(name).formulas | {name}:
-                node = getattr(plan.values.get(formula), 'node', None)
-                switches = node is not None and any(
-                    isinstance(part, (nodes.IfElse, nodes.Compare)) or nodes.membership(part) is not None
-                    for part in nodes.walk(node)
-                )
-                if switches:
-                    found |= plan.expanded(formula).leaves & plan.moving
-        return found
 
     def _set_of_flow(self, f):
         """The place in `sets` of the set of the flow `f`."""
@@ -1052,10 +1088,10 @@ class Sparse(MovingTransfers, Way):
         """The rest of a step that a moment kept (`cut`), as plain data (numbers, texts, yes/no, None and
         tuples of them), which a checkpoint saves: the step and its dense output (`_solution_data`), its
         contacts and those that a look ahead found after it, the end of its history in the recorder, and
-        the decision of its segment: the flags of the bounds and the levels that they hold, the far
-        sides and the clock that `_held` reads, the lines of the held rates (`_record`), the branches
-        of the field and of the switches, the switches that a keyed read ranks, and the switches that
-        the segment reached. None where no step waits without its solver."""
+        the decision of its segment: the flags of the bounds and the levels that they hold, the switches
+        at rest, the lines of the held rates (`_record`), the branches of the field and of the switches,
+        the switches that a keyed read ranks, and the switches that the segment reached. None where no
+        step waits without its solver."""
         pending = self.pending
         if pending is None or self.solver is not None or not self.stores:
             return None
@@ -1065,7 +1101,6 @@ class Sparse(MovingTransfers, Way):
             line = float(self.held_since), tuple(self.held_slopes.tolist())
         if self.region.lookups:
             ranks = tuple((_texts(pair), tuple(sorted(flows))) for pair, flows in self.rank_switches.items())
-        sides = tuple((int(i), float(low), float(high), float(far)) for i, low, high, far in self.sides)
         return (
             ('step', (float(start), float(end), tuple(y.tolist()), bool(ended))),
             ('solution', self._solution_data(solution)),
@@ -1074,8 +1109,7 @@ class Sparse(MovingTransfers, Way):
             ('recorded', self.recorded_through),
             ('flags', (tuple(self.lower_flags.tolist()), tuple(self.upper_flags.tolist()))),
             ('levels', tuple(self.held_levels.tolist())),
-            ('sides', sides),
-            ('clock', None if self.clock is None else tuple(map(float, self.clock))),
+            ('rest', None if self.rest is None else tuple(map(_texts, self.rest.pairs))),
             ('line', line),
             ('branches', tuple((_texts(pair), int(sign)) for pair, sign in self.vector.branches.items())),
             ('region', tuple((_texts(pair), int(sign)) for pair, sign in self.region.signs.items())),
@@ -1101,12 +1135,13 @@ class Sparse(MovingTransfers, Way):
         self.lower_flags, self.upper_flags = np.array(lower, dtype=bool), np.array(upper, dtype=bool)
         self.held_levels = np.array(found['levels'], dtype=float)
         self.armed_faces = self.faces.armed(self.lower_flags, self.upper_flags, releases=self.held_levels)
-        self.sides, self.clock = found['sides'], found['clock']
         if found['line'] is not None:
             self.held_since, slopes = found['line']
             self.held_slopes = np.array(slopes, dtype=float)
-        self.vector.choose({})
+        self.vector.forget()
         self.vector.choose({pairs[text]: sign for text, sign in found['branches']})
+        rest = found['rest']
+        self.rest = None if rest is None else Rest((pairs[text] for text in rest), self.vector.branches)
         self.region.set({pairs[text]: sign for text, sign in found['region']}, {})
         if found['ranks'] is not None:
             self.rank_switches = {pairs[text]: set(flows) for text, flows in found['ranks']}
@@ -1193,20 +1228,82 @@ class Sparse(MovingTransfers, Way):
 
     def values(self, t, y, steady=None):
         """What the network gives of each flow at time t and state y, with the flags of the segment,
-        and the rate of each connection (`steady`: `asked`)."""
+        and the rate of each connection (`steady`: `asked`). On a rest, what it gives at rest
+        (`_rested`): each corner of the rest is an evaluation."""
+        count = 1 if self.rest is None else len(self.rest.corners)
         if self.evaluations is not None:
-            self.evaluations += 1
+            self.evaluations += count
             if self.evaluations > self.plan.numerics.max_evaluations:
                 raise SimulationError('Numerical evaluation budget exceeded', kind='evaluation_budget')
         elif self.unpaid is not None:
-            self.unpaid += 1
+            self.unpaid += count
         t, trial = self._held(t, y)
         if self.outputs is not None:
             values = self.outputs(t, trial)
             return values, values
+        if self.rest is not None:
+            return self._rested(t, trial)
+        return self._given(t, trial, steady)
+
+    def _given(self, t, trial, steady=None):
+        """What the network gives of each flow at time t and the state `trial`, with the branches that
+        the vector installs, and the rate of each connection."""
         asked = self.asked(t, trial, steady=steady)
         values = Instant(self.net, asked, self.lower_flags, self.upper_flags).values()
         return values, self.net.carried(values, asked)
+
+    def _rested(self, t, trial):
+        """What the network gives at rest (`surfaces.Rest`) at time t and the state `trial`: α of the
+        rest there, from σ of each switch at each corner (`_corners`), and the values and the rates of
+        the connections at each corner, blended with it."""
+        rest = self.rest
+        given, sides = self._corners(t, trial)
+        rest.update(sides)
+        return rest.blend([values for values, _ in given]), rest.blend([carried for _, carried in given])
+
+    def _corners(self, t, trial):
+        """What the network gives at each corner of the rest at time t and the state `trial` (`_given`),
+        and σ of each switch of the rest at each corner (switches by corners), along the rates of the
+        stores there (`_slope`)."""
+        rest, vector = self.rest, self.vector
+        installed = vector.branches
+        given = []
+        try:
+            for corner in rest.corners:
+                vector.choose(corner)
+                given.append(self._given(t, trial))
+        finally:
+            vector.choose(installed)
+        sides = np.empty((len(rest.pairs), len(given)))
+        read = _Reader(self._side, t, trial)
+        for c, (_, carried) in enumerate(given):
+            rates = self._net(carried)
+            for i, pair in enumerate(rest.pairs):
+                sides[i, c] = self._slope(pair, t, trial, rates, carried, read)[0]
+        return given, sides
+
+    def _slope(self, pair, t, trial, rates, carried, read):
+        """(σ, its band) of a switch at time t and the state `trial`, along the rates of the stores
+        `rates`, which carry `carried` on the connections (`surfaces.Slope`): by its derivative, read
+        with `read`, or by a difference along the rates (`surfaces.difference`)."""
+        slope = self.slopes.get(pair)
+        if slope is None:
+            slope = self.slopes[pair] = Slope(pair, self.place, self._meaning)
+        factor = self.plan.units.comparisons.factor
+        if slope.nodes is None:
+            return difference(pair, self._side, t, trial, rates, factor)
+        return slope.along(read, rates, self.traffic @ np.abs(carried), factor)
+
+    def _meaning(self, name):
+        """What a name gives to the derivative of a switch (`surfaces.gradient`): a formula, its node over
+        engine names (a member of a template's formula too); a value that holds through the segment, None;
+        any other value, `surfaces.UNKNOWN`."""
+        kind = self.vector._kind(name)
+        if kind in ('formula', 'member'):
+            return self.vector.formulas[name].node
+        if kind == 'constant':
+            return None
+        return UNKNOWN
 
     def field(self, t, y, *, allocation=False, watched=None, steady=None):
         primary, carried = self.values(t, y, steady)
@@ -1220,7 +1317,9 @@ class Sparse(MovingTransfers, Way):
         of a read. A store whose row of the step's polynomial is zero keeps its value through the step,
         so each setting that reads only such stores and values that hold keeps the value of the first
         read (`Vector.steady`), and a read evaluates only the settings that move."""
-        steady = None if self.levels else self.vector.steady(self.setting_names, np.any(solution.Q, axis=1))
+        steady = None
+        if not self.levels and self.rest is None:
+            steady = self.vector.steady(self.setting_names, np.any(solution.Q, axis=1))
         return partial(self.field, allocation=True, steady=steady)
 
     def _net(self, carried, *, allocation=False, watched=None):
@@ -1243,17 +1342,8 @@ class Sparse(MovingTransfers, Way):
 
     def _held(self, t, y):
         """The time and state that the settings read at time t and state y. A held store
-        keeps its accepted coordinate, including any remainder inside the bound's band.
-        A switch that the state crosses at the
-        start of the step is read on its far side while the state is within its tolerance, as the
-        time is (`_sides`)."""
-        trial = self.faces.trial(y)
-        for i, low, high, number in self.sides if not self.vector.branches else ():
-            if low <= trial[i] <= high:
-                trial[i] = number
-        if not self.vector.branches and self.clock is not None and self.clock[0] <= t <= self.clock[1]:
-            t = self.clock[2]
-        return t, trial
+        keeps its accepted coordinate, including any remainder inside the bound's band."""
+        return t, self.faces.trial(y)
 
     def _side(self, t, y):
         """A function: the value of a side of a switch (a node of `surfaces`) at time t and state y."""
@@ -1283,41 +1373,152 @@ class Sparse(MovingTransfers, Way):
         """An unresolved or held face cannot choose an outgoing branch from its booked roundoff."""
         return self.field(t, y, allocation=True)
 
-    def _sides(self, clocks):
-        """Select the branch of every rate at the segment start. A located contact uses its
-        departing side. The vector uses these branches until the next located root (_turns)."""
-        self.sides, self.signs = (), {}
-        _, trial = self._held(self.t, self.y)
+    def _classify(self, clocks):
+        """The side of each switch that the segment holds (`signs`), and the switches at rest on it
+        (`rest`), from the state at its start (`surfaces.py`), layer by layer: the inner switches first,
+        whose sides the outer ones read (`integrate.switch_layers`). A fixed clock holds the side that it
+        gives (`clocks`). Off its band, a switch takes the side where it is; a contact takes the case of
+        its rates of change on its two sides (`_contacts`), and several at rest take the answer of their
+        equivalent control (`surfaces.equivalent_control`). The entries of the trace of the rests, with α, and of
+        the repelling switches go to `noted`. A switch that the state cannot read is one that the
+        segment does not read."""
+        t, comparisons = self.t, self.plan.units.comparisons
+        trial = self.faces.trial(self.y)
+        signs, resting, self.noted = dict(clocks), [], []
+        self.choose(signs)
+        self.held_comparisons = self._held_comparisons(trial)
+        for layer in self.switch_layers:
+            side = self._side(t, trial)
+            contacts = []
+            for pair in layer:
+                if pair in clocks:
+                    continue
+                try:
+                    values = side(pair[0]), side(pair[1])
+                    if not (math.isfinite(values[0]) and math.isfinite(values[1])):
+                        continue
+                    sign = integrate.comparison_side(pair, side, comparisons, values)
+                except _UNREAD:
+                    continue
+                if sign:
+                    signs[pair] = sign
+                else:
+                    contacts.append(pair)
+            for pair, (found, minus, plus) in self._contacts(contacts, signs, trial).items():
+                if found == REPEL:
+                    self.noted.append((pair, 'repel', {'sides': (minus, plus)}))
+                if found == REST:
+                    resting.append(pair)
+                signs[pair] = 0 if found in (REST, REPEL) else found
+            self.choose(signs)
+        self.signs = signs
+        if resting:
+            self.rest = Rest(resting, signs)
+            _, sides = self._corners(t, trial)
+            self.rest.alpha = equivalent_control(sides, t, self.rest.pairs)
+            for i, pair in enumerate(self.rest.pairs):
+                minus, plus = float(sides[i, i + 1]), float(sides[i, 0])
+                self.noted.append(
+                    (pair, 'rest', {'alpha': float(self.rest.alpha[i]), 'sides': (minus, plus)})
+                )
 
-        def reversal(name):
-            raise SimulationError(self._failed(self.t, integrate.reversal_reason(name)), kind='chattering')
+    def _contacts(self, contacts, signs, trial):
+        """The case of each switch of `contacts` (`surfaces.case`), with its σ− and σ+: its rates of change
+        along the field with it on its lower side and on its upper side, the other contacts on the sides
+        of their thresholds and the other switches on `signs`, each with the change of the switch over a
+        short time along that field (`surfaces.leaving`). A switch whose rates do not step (of `min`,
+        `max`, `clip` or `abs`) gives one rate on its two sides at the switch, so both hold: it takes the
+        side to which the field moves it, or its band where it moves to neither. These switches share one
+        field, with every contact on the side of its threshold. A switch whose change the state cannot
+        read there (a formula with no value at a state of the short time) has no case: the segment reads
+        its comparison at each state."""
+        found, t, unread = {}, self.t, set()
+        threshold = dict.fromkeys(contacts, 0)
 
-        self.sides, self.clock, self.signs, self.held_comparisons = integrate.far_sides(
-            self.surfaces,
-            self.switch_layers,
-            self.t,
-            trial,
-            self.place,
-            (self.lower, self.upper),
-            self._side,
-            self.node_moves,
-            self._branch_rates,
-            self.choose,
-            self.plan.units.comparisons,
-            physical=self.field,
-            held=lambda i: self.lower_flags[i] or self.upper_flags[i],
-            reversal=reversal,
-            contacted=self.contacted,
-            clocks=clocks,
-        )
+        def slope(pair):
+            def changes(at, y, rates):
+                try:
+                    return self._slope(pair, at, y, rates, self.last_carried, _Reader(self._side, at, y))
+                except _UNREAD:
+                    unread.add(pair)
+                    return math.nan, math.inf
+
+            return changes
+
+        def along(pairs):
+            ways = leaving(
+                [slope(pair) for pair in pairs], self._branch_rates, t, trial, self._branch_rates(t, trial)
+            )
+            return dict(zip(pairs, ways, strict=True))
+
+        steady = [pair for pair in contacts if pair not in self.jumps]
+        if steady:
+            self.choose({**signs, **threshold})
+            try:
+                for pair, (way, (sigma, _)) in along(steady).items():
+                    found[pair] = way, sigma, sigma
+            except _UNREAD:
+                pass
+        for pair in contacts:
+            if pair not in self.jumps:
+                continue
+            sides = []
+            try:
+                for side in (-1, 1):
+                    self.choose({**signs, **threshold, pair: side})
+                    sides.append(along([pair])[pair])
+            except _UNREAD:
+                continue
+            (_, (minus, _)), (_, (plus, _)) = sides
+            found[pair] = case(*sides), minus, plus
+        return {pair: value for pair, value in found.items() if pair not in unread}
+
+    def _held_comparisons(self, trial):
+        """The switches of a store that a bound holds against that bound, where the store is in the band
+        of the switch: the segment ends where it leaves that band (`_releases`), as its store leaves
+        the bound."""
+        watched, side, comparisons = set(), None, self.plan.units.comparisons
+        for pair in self.surfaces:
+            for node, other in (pair, pair[::-1]):
+                if not isinstance(node, nodes.Ref) or node.name not in self.place or self.node_moves(other):
+                    continue
+                i = self.place[node.name]
+                if not (self.lower_flags[i] or self.upper_flags[i]):
+                    continue
+                side = side or self._side(self.t, trial)
+                try:
+                    limit = side(other)
+                except _UNREAD:
+                    continue
+                if not math.isfinite(limit) or limit not in (self.lower[i], self.upper[i]):
+                    continue
+                gap, band = comparisons.gap_band(node, other, float(trial[i]), limit)
+                if abs(gap) <= band:
+                    watched.add((i, limit, comparisons.band_floor(node, other)))
+        return watched or None
+
+    def _trace(self, pair, kind, **details):
+        """The entry of the trace of a switch that the segment rests on (`rest`) or leaves by the side rule
+        (`repel`), with the flows that read it: once at its time."""
+        part = switch_text(pair)
+        for entry in reversed(self.recorder.trace):
+            if entry.t != self.t:
+                break
+            if entry.kind == kind and entry.part == part:
+                return
+        self.recorder.entry(self.t, kind, part, flows=tuple(self.deciding.get(pair, ())), **details)
 
     def _turns(self, solution, start, end):
         """The changes of the switches on one accepted step: each (time, pair, kind) at which a switch
         leaves the side that the segment holds (`signs`: an open side, 1 or -1, or its band, 0). A
         switch of a set with no stores has its own search (`Triggers.switching_time`); every other
-        switch is read on the dense solution of the step (`_changes`)."""
+        switch is read on the dense solution of the step (`_changes`). A switch at rest ends where its α
+        reaches 0 or 1 (`_rest_ends`): its difference moves off zero only by the error of the steps."""
         found, watched = [], {}
+        resting = () if self.rest is None else self.rest.pairs
         for pair, sign in self.signs.items():
+            if pair in resting:
+                continue
             if pair in self.labels:
                 moving, affine, _ = self.labels[pair]
                 at = self.run.triggers.switching_time(*pair, moving, sign, affine)
@@ -1350,7 +1551,7 @@ class Sparse(MovingTransfers, Way):
         A switch that the step holds from its start (on its open side, or in its band) is first searched
         on the whole step, as a step with no read between its ends is: that time holds where it is
         between the two reads (`located`). A switch that the start cannot read is one that the step does
-        not read (`integrate.branch_sides`). One that a later read cannot read ends at a band exit at the
+        not read (`_classify`). One that a later read cannot read ends at a band exit at the
         first time at which it cannot be read. A change that cannot be located stops the run by name.
         The reads stop at the first read after a change: a later change does not come first."""
         units = self.plan.units
@@ -1539,7 +1740,7 @@ class Sparse(MovingTransfers, Way):
 
     def _start(self):
         """Where a step starts: the entries that the keyed reads hold, the flags of the bounds, and the
-        far sides of the switches that the state crosses there (`_sides`). A stateful way decides once
+        sides of the switches and the rest on them (`_classify`). A stateful way decides once
         for each start state: an observation (a build, a rate read) can decide before the step does, and
         the step reads that decision and pays for its evaluations then (`_pay_decision`). A way
         without stores reads its producers just after t, and their steps can change between two calls,
@@ -1578,47 +1779,61 @@ class Sparse(MovingTransfers, Way):
         self.decided, self.decision_cost = False, 0
 
     def _decide(self):
+        """The decision of a segment from the state at its start: the entries of the keyed reads, the
+        sides of the fixed clocks, the flags of the bounds, the sides of the switches and the rest on
+        them (`_classify`), and the flags again with those sides. A rest decided with flags that these
+        change is decided again with them: a store that its bound holds at the level of a switch moves
+        at its held rate there, so the switch takes the side that holds, or rests at the α of the held
+        rates. The trace then records the rests and the repelling switches of the segment."""
+        self.vector.forget()
         self.choose({})
+        self.rest = None
         if self.run.consumed:
             self.contact_clocks.update(self.run.consumed_in(self.surfaces, self.t))
             self.contacted = tuple(dict.fromkeys((*self.contacted, *self.contact_clocks)))
-        self.sides, self.clock = (), None
         self.select(self.t, self.y)
         # The clock switches before the new segment decides which stores stay on their bounds.
-        clocks = integrate.clock_sides(
+        _, _, clocks = integrate.clock_sides(
             self.surfaces,
             self.t,
             self._side(self.t, self.y),
             self.node_moves,
             consumed=self.contact_clocks,
         )
-        self.clock = clocks[0]
+        self.choose(clocks)
         self._flags()
-        self._sides(clocks)
-        if self.region.lookups:
-            rows, ranks = self.region.rank_members(
-                self.run,
-                self.signs,
-                self.t,
-                self.y,
-                self._side,
-                self._branch_rates,
-                self.place,
-                self.node_moves,
-                self.contacted,
-            )
-            self.signs.update(ranks)
-            for name, row in rows.items():
-                self.selection[name] = self.plan.collections[name].names.index(row)
-            self.rank_switches = {
-                pair: {flow for name in names for flow in self.lookup_flows.get(name, ())}
-                for pair, names in self.region.rank_owners.items()
-            }
+        self._classify(clocks)
+        self._rank()
         if self.signs and any(mask.any() for mask in self.faces.flags(self.y)):
+            decided = self.lower_flags, self.upper_flags
             self._flags()  # compute bound release with the actual outgoing branches installed
+            if self.rest is not None and not (
+                np.array_equal(decided[0], self.lower_flags) and np.array_equal(decided[1], self.upper_flags)
+            ):
+                self.rest = None
+                self._classify(clocks)
+                self._rank()
+        for pair, kind, details in self.noted:
+            self._trace(pair, kind, **details)
         if self.outputs is not None:
             self.held_rates = {name for name in self.recorded if self._holds(name)}
             self.selected = True
+
+    def _rank(self):
+        """The rows of the moving keyed reads on the sides of the segment, and the key comparisons that
+        certify them (`Region.rank_members`)."""
+        if not self.region.lookups:
+            return
+        rows, ranks = self.region.rank_members(
+            self.run, self.signs, self.t, self.y, self._side, self._branch_rates, self.node_moves
+        )
+        self.signs.update(ranks)
+        for name, row in rows.items():
+            self.selection[name] = self.plan.collections[name].names.index(row)
+        self.rank_switches = {
+            pair: {flow for name in names for flow in self.lookup_flows.get(name, ())}
+            for pair, names in self.region.rank_owners.items()
+        }
 
     def _holds(self, name):
         """Whether the chosen arithmetic reads only values held on this segment."""
@@ -1843,11 +2058,9 @@ class Sparse(MovingTransfers, Way):
         self._undecide()
 
     def _failed(self, t, why, events=None):
-        """What a failure of the solver at time t says: why, and what the solver did. With `events`, the
-        segment ends at its start (it makes no progress): each event there, by its kind, and for a store,
-        its level against the band of its bound (`numerics.bound_band`). Without, the rates switch back
-        and forth (a reversal or a stall): where a setting reads a store through a condition, the stores
-        and the flows."""
+        """What a failure of the solver at time t says: why, and with `events`, where the segment ends at
+        its start (it makes no progress): each event there, by its kind, and for a store, its level
+        against the band of its bound (`numerics.bound_band`)."""
         found = loop.stopped(t, why)
         if events is not None:
             said = []
@@ -1869,17 +2082,7 @@ class Sparse(MovingTransfers, Way):
                     )
             said = '; '.join(said) or 'a time when a request meets a limit'
             return f'{found}: the segment ends at its start, at {said}'
-        if not self.switches:
-            return found
-        stores = ', '.join(sorted(self.switches))
-        flows = ', '.join(sorted({f for named in self.switches.values() for f in named}))
-        return (
-            f'{found}. chattering: the rates of {flows} read {stores} through a condition, and switch '
-            'back and forth there: each branch takes the state back across the switch. A condition that '
-            'turns the outflows of a stock off when it is empty does this when they ask for more than '
-            'comes in: remove the condition, as the engine gives the outflows of an empty stock what '
-            'comes in'
-        )
+        return found
 
     # ---- the interface of a way (`ways.py`) ------------------------------------------------------
 
@@ -2029,7 +2232,7 @@ class Sparse(MovingTransfers, Way):
             self._start()
             self._pay_decision()
             self.below = False
-            closed = self._closed(until)
+            closed = self._closed(until) if self.rest is None else None
             if closed is not None:
                 self._test_requests(self.t, self.y)  # the start of the segment, which it evaluated
                 self.pending, self.contacts = closed
@@ -2048,7 +2251,7 @@ class Sparse(MovingTransfers, Way):
         # next segment starts there and tests it (`_test_requests`).
         self.pending, self.contacts = loop.accept_step(
             solver,
-            (self._faces, self._keys, self._releases, self._switches),
+            (self._faces, self._keys, self._releases, self._switches, self._rest_ends),
             guard=self.guard_for(self.region.signs),
             counter=self,
             crossing=self.plan.numerics.crossing,
@@ -2092,6 +2295,38 @@ class Sparse(MovingTransfers, Way):
     def _switches(self, solution, start, end, y):
         """The switches that change on the step (`_turns`)."""
         return self._turns(solution, start, end)
+
+    def _rest_ends(self, solution, start, end, y):
+        """The end of the rest of the segment on the step (`surfaces.Rest`): the first time at which an α
+        reaches 0 or 1, read at each time of `loop.reads` and located between two reads
+        (`locate.first_change`). The reads are observations: they charge no evaluation."""
+        rest = self.rest
+        if rest is None:
+            return
+        found = {}
+
+        def alpha(t):
+            if t not in found:
+                with self._reading_rates():
+                    found[t] = control(self._corners(t, self.faces.trial(solution(t)))[1])
+            return found[t]
+
+        for before, after in pairwise(loop.reads(start, end, self.run.cap)):
+            ends = []
+            at = alpha(after)
+            for j, pair in enumerate(rest.pairs):
+                if at is None or at[j] <= 0:
+                    ends.append((pair, lambda t, j=j: _part(alpha(t), j)))
+                if at is None or at[j] >= 1:
+                    ends.append((pair, lambda t, j=j: 1 - _part(alpha(t), j)))
+            located = []
+            for pair, part in ends:
+                time = first_change(part, before, after, held=1)
+                if time is not None:
+                    located.append((time, pair, 'rest end'))
+            if located:
+                yield min(located, key=itemgetter(0))
+                return
 
     def _transfer_amount(self, solution, start, end):
         """The amount of each leg over the accepted step from start to end, for the record: the

@@ -40,7 +40,7 @@ from ..failures import SimulationError
 from ..numerics import STALLED_STEPS, STEP_AIM, STEP_LONGEST_WAIT, STEP_WORTH
 from ..solvers import radau_rate
 from . import rate_guard
-from .scipy_adapter import end_at, next_step, retry_shorter, snapshot
+from .scipy_adapter import next_step, retry_shorter, snapshot
 
 # What an evaluation of the rates raises where it fails: a value that cannot be evaluated, a setting that
 # the run refuses (a capacity below zero), a problem with no answer.
@@ -264,22 +264,15 @@ def accept_step(
     capture=None,
     turns=(),
     accepted=None,
-    edge=None,
 ):
     """One accepted step of `solver`, and the `Step` that it makes pending, with its events.
 
     - The rate guard steps the solver with `guard`. The states at which the solver evaluates the rates
       inside a step are trial states, and a trial state never stops the run: where an evaluation fails
-      there (`FAILED`), the step is made again from its start, shorter. `edge(start, y, rate, end)`,
-      when given, gives the first event of the method on the straight path from the state `y` at the
-      start of the step along the field `rate` there, to the end of the step that the solver tried
-      (time, owner, kind), or None: an event that explains the failure (past its switch, a branch that
-      a declared solver holds can have no answer). At the first failure of the step, the step is made
-      again to that event, and when it gets there, it ends there with that event. Else, and at a
-      further failure, the step is made again half as long as the step that the solver tried. A
-      failure in a step that is not longer than `crossing` stops the run at the start of the step, the
-      last state that the solver accepted: a `SimulationError` as it is, another failure with the kind
-      `evaluation`. The budget of evaluations stops the run at once, and a failure of the solver with
+      there (`FAILED`), the step is made again from its start, half as long as the step that the
+      solver tried. A failure in a step that is not longer than `crossing` stops the run at the start of
+      the step, the last state that the solver accepted: a `SimulationError` as it is, another failure
+      with the kind `evaluation`. The budget of evaluations stops the run at once, and a failure of the solver with
       `integration_failed`.
     - `cap` (a `Cap`, or None) checks the field inside a step longer than the step cap. A step that it
       does not use is made again from its start, shorter.
@@ -301,8 +294,6 @@ def accept_step(
       kind `no_progress`, and `failed(t, why, events)` names the events there."""
     ceiling = solver.max_step
     shorter = math.inf  # the longest step after a failed evaluation at a trial state
-    located = None  # the event of `edge` at which the step ends after a failed evaluation
-    explained = edge is None  # whether a failed evaluation of the step has asked `edge`
     while True:
         solver.max_step = min(ceiling if cap is None else cap.limit.allowed, shorter)
         # What the solver holds before the step: a step replaces it and changes nothing in place.
@@ -312,14 +303,6 @@ def accept_step(
         except FAILED as problem:
             tried = min(next_step(solver), solver.max_step)
             budget = getattr(problem, 'kind', None) == 'evaluation_budget'
-            if not explained and not budget:
-                explained, start = True, held.t
-                found = edge(start, held.y, held.rate, min(start + tried, held.t_bound))
-                if found is not None and found[0] > start:
-                    located = found
-                    retry_shorter(solver, held, solver.max_step)
-                    end_at(solver, located[0])  # the step that gets there ends exactly there
-                    continue
             if tried > crossing and not budget:
                 shorter = tried / 2
                 retry_shorter(solver, held, shorter)
@@ -348,8 +331,6 @@ def accept_step(
         capture.finish(solution)
     y = solution(end)
     events = [event for watch in watches for event in watch(solution, start, end, y)]
-    if not events and located is not None and end == located[0]:
-        events = [located]
     if not events and accepted is not None:
         accepted(end, solver.y)
     ended = bool(events) or (solver.status == 'finished' and end in turns)

@@ -67,6 +67,8 @@ from ..continuous.transfers import HeldAmounts, MovingAmounts
 from ..failures import SimulationError
 from ..numerics import HIGHS_FEASIBILITY
 from ..solve import INFEASIBLE, SolveFailure, Solver
+from ..surfaces import REPEL, REST, case, difference, leaving, stepping
+from ..surfaces import text as switch_text
 from .contacts import continued_lines, put_bounds, put_lines
 from .former import Former
 from .lines import LineState
@@ -81,6 +83,9 @@ from .reads import lazily
 from .record import fitted
 from .region import Region, key_surfaces
 from .way import MovingTransfers, Way
+
+# What a probe of a switch meets where the state cannot read it, or where a side has no answer.
+_UNREAD = (ExpressionError, TypeError, ValueError, ArithmeticError, LookupError, SimulationError)
 
 
 class DeclaredWay(Way):
@@ -549,8 +554,8 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
     # and the branches and keyed rows of its region, which `restored` installs again.
     saved = 'low high region.signs region.rows'
     derived = (
-        'region switch_layers switch_origins held_problem atol step_atol rtol cap_turns prefix snapped '
-        'trial armed following'
+        'region switch_layers switch_origins jumps held_problem atol step_atol rtol cap_turns prefix '
+        'snapped trial armed following'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -607,7 +612,8 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         }
 
         def moving(node):
-            expansion = self.plan.field_inputs(self.plan.expansion(node))
+            # What a node reads now (`Plan.reads_now`, as `Triggers.moving_reads` reads it).
+            expansion = self.plan.reads_now(self.plan.field_inputs(self.plan.expansion(node)))
             return (
                 expansion.time
                 or not expansion.leaves.isdisjoint(self.place)
@@ -625,6 +631,8 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         defined = self.former.region.defined if self.former.region is not None else ()
         self.region = Region(surfaces, lookups, defined)
         self.switch_layers = integrate.switch_layers(self.region.surfaces, formulas)
+        keyed = (pair for name in self.region.lookups for pair in self.region.lookup_surfaces(name))
+        self.jumps = stepping(sources, formulas, keyed)
         if defined or self.following:
             # The problem reads what it reads at the time of the trial state, through the region
             # (`Former._reader`): a rate that it follows moves inside a step.
@@ -656,52 +664,132 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         return operand
 
     def _select(self, t, contacted):
-        """Install the shared outgoing branches using the solver's physical velocity."""
+        """Install the sides of the switches of the region from the state at time t (`surfaces.py`),
+        layer by layer (`integrate.switch_layers`): a fixed clock, the side that it gives; off its band,
+        the side where a switch is; a contact, the case of its changes over a short time on its two sides
+        along the solver's answers (`surfaces.case`, `surfaces.leaving`, by differences:
+        `surfaces.difference`). A switch whose rates do not step (of `min`, `max`, `clip` or `abs`) gives
+        one rate on its two sides at the switch: it takes the side to which the answers move it, or its
+        band, all of them along one field. Where the state cannot read a contact over
+        the short time, or a side has no answer there, the segment reads its comparison at each state.
+        The solver's answers do not rest on a switch: where the state would rest on one, the run stops
+        (`method_cannot_hold`)."""
         region = self.region
         self.held_comparisons = None
         if not region.surfaces:
             return
         self.former.region = region
         region.set({}, {})
-        side = self._side(t, self.y)
+        comparisons = self.plan.units.comparisons
+        moving = self.run.triggers.moving_reads
+        _, _, clocks = integrate.clock_sides(region.surfaces, t, self._side(t, self.y), moving, contacted)
 
         def choose(signs):
-            region.set(signs, region.selected_rows(self.run, signs, side))
+            region.set(signs, region.selected_rows(self.run, signs, self._side(t, self.y)))
 
-        def reversal(name):
-            raise SimulationError(loop.stopped(t, integrate.reversal_reason(name)), kind='chattering')
+        signs = dict(clocks)
+        choose(signs)
+        self.held_comparisons = self._held_comparisons(t)
+        for layer in self.switch_layers:
+            side = self._side(t, self.y)
+            contacts = []
+            for pair in layer:
+                if pair in clocks:
+                    continue
+                try:
+                    values = side(pair[0]), side(pair[1])
+                    if not (math.isfinite(values[0]) and math.isfinite(values[1])):
+                        continue
+                    sign = integrate.comparison_side(pair, side, comparisons, values)
+                except (ExpressionError, TypeError, ValueError, ArithmeticError, LookupError):
+                    continue
+                if sign:
+                    signs[pair] = sign
+                else:
+                    contacts.append(pair)
+            threshold, y, missed = dict.fromkeys(contacts, 0), self._held(self.y), set()
 
-        _, _, _, self.held_comparisons = integrate.far_sides(
-            region.surfaces,
-            self.switch_layers,
-            t,
-            self.y,
-            self.place,
-            (self.lower, self.upper),
-            self._side,
-            self.run.triggers.moving_reads,
-            self._branch_rates,
-            choose,
-            self.plan.units.comparisons,
-            physical=self._derivative,
-            held=lambda i: self.low[i] or self.high[i],
-            reversal=reversal,
-            contacted=contacted,
-            consumed=contacted,
-        )
+            def slope(pair):
+                def changes(at, state, rates):
+                    try:
+                        return difference(pair, self._side, at, state, rates, comparisons.factor)
+                    except _UNREAD:
+                        missed.add(pair)
+                        return math.nan, math.inf
+
+                return changes
+
+            def along(pairs):
+                ways = leaving(
+                    [slope(pair) for pair in pairs], self._branch_rates, t, y, self._branch_rates(t, y)
+                )
+                return dict(zip(pairs, ways, strict=True))
+
+            steady = [pair for pair in contacts if pair not in self.jumps]
+            if steady:
+                choose({**signs, **threshold})
+                try:
+                    ways = along(steady)
+                except _UNREAD:
+                    ways = {}
+                signs.update((pair, way) for pair, (way, _) in ways.items() if pair not in missed)
+            for pair in contacts:
+                if pair not in self.jumps:
+                    continue
+                sides = []
+                try:
+                    for way in (-1, 1):
+                        choose({**signs, **threshold, pair: way})
+                        sides.append(along([pair])[pair])
+                except _UNREAD:
+                    continue
+                if pair in missed:
+                    continue
+                (_, (minus, _)), (_, (plus, _)) = sides
+                found = case(*sides)
+                if found == REST:
+                    raise SimulationError(
+                        loop.stopped(
+                            t,
+                            f'the state rests on the switch {switch_text(pair)}, where each side moves it onto '
+                            'the switch (docs/design/decisions.md, change 38), and the solver '
+                            f'{self.declared.id} does not average its answers on a switch',
+                        ),
+                        kind='method_cannot_hold',
+                    )
+                if found == REPEL:
+                    self.recorder.entry(t, 'repel', switch_text(pair), sides=(minus, plus))
+                signs[pair] = 0 if found == REPEL else found
+            choose(signs)
         if region.lookups:
             rows, ranks = region.rank_members(
-                self.run,
-                region.signs,
-                t,
-                self.y,
-                self._side,
-                self._branch_rates,
-                self.place,
-                self.run.triggers.moving_reads,
-                contacted,
+                self.run, region.signs, t, self.y, self._side, self._branch_rates, moving
             )
             region.set(region.signs | ranks, rows)
+
+    def _held_comparisons(self, t):
+        """The switches of a store that a bound holds against that bound, where the store is in the band
+        of the switch: the segment ends where it leaves that band (`_releases`)."""
+        watched, side, comparisons = set(), None, self.plan.units.comparisons
+        moving, y = self.run.triggers.moving_reads, self._held(self.y)
+        for pair in self.region.surfaces:
+            for node, other in (pair, pair[::-1]):
+                if not isinstance(node, nodes.Ref) or node.name not in self.place or moving(other):
+                    continue
+                i = self.place[node.name]
+                if not (self.low[i] or self.high[i]):
+                    continue
+                side = side or self._side(t, self.y)
+                try:
+                    limit = side(other)
+                except (ExpressionError, TypeError, ValueError, ArithmeticError, LookupError):
+                    continue
+                if not math.isfinite(limit) or limit not in (self.lower[i], self.upper[i]):
+                    continue
+                gap, band = comparisons.gap_band(node, other, float(y[i]), limit)
+                if abs(gap) <= band:
+                    watched.add((i, limit, comparisons.band_floor(node, other)))
+        return watched or None
 
     def answers_at(self, t, incoming, flows):
         """Publish every result of one trial answer, including the requests carried by its legs."""
@@ -737,6 +825,27 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         finally:
             self.trial, self.former.accepted = None, True
 
+    def _trial(self, t, y):
+        """The answer at a trial state of a step (`_at`). Past its switch, a branch that the segment holds
+        can have no answer (a limit `<= fmax(0 L/h, x)` held on x, where x falls below zero): the
+        program's own branches answer there, as the request that the program writes does past its switch
+        (`Former.asked`). So the step goes on past the switch, and the segment ends at the switch, which
+        `_switches` finds on the step."""
+        try:
+            return self._at(t, y)
+        except loop.FAILED as problem:
+            region = self.region
+            if getattr(problem, 'kind', None) == 'evaluation_budget' or not (region.signs or region.rows):
+                raise
+            held = region.signs, region.rows
+            region.set({}, {})
+            try:
+                return self._at(t, y)
+            except loop.FAILED:
+                raise problem from None
+            finally:
+                region.set(*held)
+
     def _branch_rates(self, t, y):
         """Use the solved departure decision when picking a side, preserving the physical integrals."""
         flows, _, net, requests = self._at(t, y)
@@ -770,7 +879,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         self.evaluations += 1
         if self.evaluations > self.plan.numerics.max_evaluations:
             raise SimulationError('Numerical evaluation budget exceeded', kind='evaluation_budget')
-        flows, _, net, requests = self._at(t, y)
+        flows, _, net, requests = self._trial(t, y)
         return np.concatenate((self._moving(flows, net, requests), self.physical_rates(flows, requests)))
 
     def _pattern(self):
@@ -866,7 +975,6 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                     cap=cap,
                     turns=self.cap_turns,
                     accepted=self._test_requests,
-                    edge=self._edge,
                 )
             except SimulationError:
                 if not outputs:
@@ -928,14 +1036,6 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                 if at is not None:
                     yield at, pair, 'switch' if sign else 'band exit'
                     break
-
-    def _edge(self, start, y, rate, end):
-        """The first switch (`_switches`) on the straight path from the state y at start along the field
-        `rate` there, to `end`, where an evaluation fails in a step (`loop.accept_step`): past its
-        switch, a branch that the segment holds can have no answer (a limit `<= fmax(0 L/h, x)` held on
-        x, where x falls below zero), and the step then ends at the switch."""
-        found = self._switches(lambda t: y + (t - start) * rate, start, end, None)
-        return min(found, key=lambda event: event[0], default=None)
 
     def _failed(self, t, why, events=None):
         """What a stop of the loop at time t says (`loop.accept_step`): why, for the solver of the set,

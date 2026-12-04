@@ -1,7 +1,8 @@
 """The branches and keyed rows of a smooth segment. The arithmetic on them still moves."""
 
 from ...core import expr as nodes
-from ..continuous.integrate import branch_expression, comparison_side, departing_branches, surfaces_of
+from ..continuous.integrate import branch_expression, comparison_side, surfaces_of
+from ..surfaces import departing
 from .collections import greatest, where
 
 
@@ -46,8 +47,10 @@ class Region:
             run, signs, operand, lambda _, pair: comparison_side(pair, operand, run.plan.units.comparisons)
         )
 
-    def rank_members(self, run, signs, t, y, side_at, rates, places, moving, contacted):
-        """Certify the selected row until its eligibility or its rank changes on this trajectory."""
+    def rank_members(self, run, signs, t, y, side_at, rates, moving):
+        """Certify the selected row until its eligibility or its rank changes on this trajectory: a key
+        comparison of two values that move takes the side that it leaves on along the field `rates`
+        (`surfaces.departing`)."""
         operand = side_at(t, y)
         ranks = {}
         self.rank_owners = {}
@@ -56,17 +59,7 @@ class Region:
             a, b = pair
             if a == b or not (moving(a) or moving(b)):
                 return comparison_side(pair, operand, run.plan.units.comparisons)
-            direction = departing_branches(
-                (pair,),
-                t,
-                y,
-                side_at,
-                rates,
-                places,
-                moving,
-                (pair,) if pair in contacted or run.consumed_in((pair,), t) else (),
-                run.plan.units.comparisons,
-            ).get(pair)
+            direction = departing(pair, t, y, side_at, rates, run.plan.units.comparisons)
             if direction is not None:
                 ranks[pair] = direction
                 self.rank_owners.setdefault(pair, []).append(name)

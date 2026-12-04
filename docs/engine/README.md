@@ -302,7 +302,12 @@ A run gives one record (`napkin/program/record.py`). It holds:
   these conditions, the recorder keeps the earlier fit and fits the new interval separately. A
   jump starts a new piece at the same time.
 - **The trace.** One entry for each start, finish, commit, firing, draw, move, solve, edit, pause and
-  failure, in order. Each entry has its time, its round, its kind, its part and its owner.
+  failure, in order. Each entry has its time, its round, its kind, its part and its owner. A `rest`
+  entry gives a switch on which the state rests, with its α and the rates of change σ− and σ+ of its
+  two sides: each rate is α times its rate on the lower side plus 1 − α times its rate on the upper
+  side ([change 38](../design/decisions.md#change-38)). A `repel` entry gives a switch whose two sides
+  move the state away from it, with σ− and σ+: the run goes on on the side that the comparison takes
+  at equality.
 - **Near-ties.** The detail `near` of an entry gives, for each comparison that decided within its
   band: the origin, the comparison, the difference and the tolerance. A `contact` entry gives a switch
   or a bound that joined a scheduled moment, with its located time and its signed difference in hours.
@@ -614,8 +619,8 @@ The kinds (`failures.KINDS`):
 | `evaluation_budget` | A method evaluates its rates more times than `max_evaluations` allows. |
 | `fit_limit` | The fit of a value over a step needs more cuts than the record allows. |
 | `record_budget` | The history needs more pieces than the budget of pieces: the record stops at the last check that fits. |
-| `chattering` | The rates switch back and forth at a condition or a bound and neither side holds, or the steps of the solver stay shorter than the crossing tolerance. |
-| `departure_unresolved` | The engine cannot find the side of the conditions that the rates take just after an instant. |
+| `chattering` | The rates switch back and forth at a bound: held there, they move the store off, and free, back past it; or the steps of the solver stay shorter than the crossing tolerance. |
+| `sliding_undetermined` | Several switches rest at the same time, and their average rates have no unique answer: the equivalent control is not well conditioned, or one of its alphas is outside 0 to 1. |
 | `integration_failed` | The integrator cannot make its next step. |
 | `no_progress` | The first event of a segment of the integrator is at its start: the run cannot go on. |
 | `transfer_uncertified` | The engine cannot certify the amount that a curved rate moves over an interval. |

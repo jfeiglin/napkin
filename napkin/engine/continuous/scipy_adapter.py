@@ -2,8 +2,7 @@
 
 The integration loop (`continuous/loop.py`) does more with a solver of SciPy than the public interface
 of `scipy.integrate.OdeSolver` gives: it takes a step of Radau again from its start, it moves the end
-of the interval of a solver, and it reads each evaluation of the rates. A cheap trial of
-`continuous/integrate.py` reads the error estimate of a step of DOP853. Each of these uses a private
+of the interval of a solver, and it reads each evaluation of the rates. Each of these uses a private
 part of SciPy. This module holds each of them, behind a function whose text is its contract:
 
 - `C`: the nodes of a step of Radau (the constants of the method);
@@ -13,7 +12,6 @@ part of SciPy. This module holds each of them, behind a function whose text is i
   step that Radau can take;
 - `end_at`: the end of the interval of a solver;
 - `watch_rates`: each evaluation of the rates that the steps of a solver use;
-- `error_estimate`: the error estimate of a step of DOP853;
 - `step_solution`: the solution of a step of Radau, made again from its parts with no solver.
 
 The project allows `scipy>=1.18,<2`, and a minor release of SciPy can change each of these parts.
@@ -126,14 +124,6 @@ def watch_rates(solver, after):
         return rates
 
     solver.fun = watched
-
-
-def error_estimate(solver):
-    """The error estimate of the last step of a DOP853 `solver`: one value with its sign for each value
-    of the state, the embedded estimate that the control of its step size uses (the error of order 5,
-    corrected by the error of order 3). Where the rates are smooth, the estimate is larger than the
-    error of the step."""
-    return solver._estimate_error(solver.K, solver.t - solver.t_old)
 
 
 def step_solution(t_old, t, y_old, q):

@@ -17,10 +17,6 @@ from tests.audit.repro import CLOSE, message, ran, values
 from tests.reference.precise import DIGITS, Flow, Model, Stock, Switch, number, solve
 
 
-def xfail(reason):
-    return pytest.mark.xfail(strict=True, reason=reason)
-
-
 def goal(guard):
     """goal_plain.scn, and goal_max.scn with the guard max(0 L, ...): `grow` asks (2 L - level) / 10 h."""
     switches = (Switch('gap', lambda t, x: 2 - x['level']),) if guard else ()
@@ -114,7 +110,6 @@ def test_a_stock_that_approaches_its_goal_completes_its_horizon(name, owner, sto
     assert found == pytest.approx(rate(name, 'grow', times[:-1]), **CLOSE)
 
 
-@xfail('audit 4.5; package C2')
 def test_a_relay_holds_its_threshold_with_the_rate_of_filippov():
     """D3. The stock falls at 2 L/h to 10 L at 5 h. Below 10 L make asks 3 L/h, above it 0 L/h: both
     sides push into the threshold, so the stock holds 10 L, and make runs at the averaged rate, 2/3 of
