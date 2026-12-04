@@ -336,6 +336,12 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - Fixed: big_legs and goal_max complete. They stopped on a residue of roundoff (`placement_refused`)
   and on an undecided departure (`departure_unresolved`). Both agree with the reference interpreter
   (audit 4.2, 3.1) (D2).
+- The exact ledger is deleted: its reconciliation (`stocks.py` from 1,025 to 116 lines), the decimal
+  amounts and the quadrature of `continuous/transfers.py`, the placement rows of declared solvers, its
+  shapes in the record (`BalancePoint`, `History.charged_pieces`, the `Fraction` pieces) and its fields
+  in the saved state of a checkpoint, and the test hooks `LEDGER_PROBE` and `probed()` (audit 6.4). The
+  budget of a history counts every piece. The tests that probed the ledger test the rules of every
+  record. No record changes (D2c).
 - `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
   `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
   heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).
