@@ -434,7 +434,7 @@ def restore(run, saved):
     (`save`). The edits of the run are its checkpoint's (`Breaks.restored`). Bytes that hold no state
     of the shape that `save` gives are `Malformed`, by name (`_parts`)."""
     plan, parts = run.plan, _parts(saved, len(run.triggers.states))
-    plan.started = run.started = True
+    run.started = True
     # The declared scales that the run evaluated, which the floors read (`floors.Floors`), first.
     plan.comparison_scales.update(
         (name, abs(value)) for name, value in parts['run']['scales'] if value is not None

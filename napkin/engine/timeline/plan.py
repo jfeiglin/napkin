@@ -610,7 +610,6 @@ class Plan:
         # Each declared scale that the run evaluates: at its start, of each value of a member or of the
         # root (the floors read these), and at an occurrence's start, of its values (`Run.own_scale`).
         self.comparison_scales = {}
-        self.comparison_scale = None  # how the start of a run evaluates a declared scale (`Run.start`)
         self.floors = Floors(self)  # the floor of each value, from the program alone
         self.units.comparisons.factor = self.numerics.comparison_factor
         self.units.comparisons.named = self.comparison_quantity
@@ -635,27 +634,28 @@ class Plan:
         # (`checks`), checked after every round and moment and watched between moments.
         self.asserts, self.checks = [], []
         self.failures = []  # the errors of the setup that the plan finds: the run fails with them
-        self.started = False  # once the run has started, an error that the plan finds stops it
+        self._making = True  # until the plan is made: an error that it finds then waits in `failures`
         self._derived = {}  # (owner, read) -> the engine name of a reduction or a keyed read
-        # (the id of a named collection's init, the owner of its scope) -> what it names (`_named`),
-        # and whether a resolution of one is under way, which a nested one waits for.
-        self._collection_points, self._naming = {}, False
+        # (the id of a named collection's init, the owner of its scope) -> what it names (`_named`).
+        self._collection_points = {}
+        # What the plan is finding now, which a nested search of the same kind waits for: `naming`, a
+        # named collection (`_named`); `expanding`, an expansion (`_expansion_of`).
+        self._busy = set()
         self._chosen_of = {}  # a shared key sequence and its predicates -> natural key index
         self._fixed_filters = {}  # test tuple identity -> (tuple, whether all operands are immutable)
         self._fixed_lookups = {}  # the keyed reads that the inputs were found to fix (`_fixed`)
         self._expanded = {}
         self._expansions = {}  # a node -> what it reads (`expansion`), until a definition changes
-        self._expanding = False  # while an expansion is found: a read of one not found yet asks for it
         self._places = {}  # the place of each value in `values`, for `ordered`
         self._given = {(item.member, item.name): item for item in configuration.inputs}
         self._copies = []  # (distribution-valued value, the value whose distribution it copies, origin)
         # A value that a commit gave a new definition -> [(time, its `Value` from then on)], the
-        # first its own from its start (`define`); `version` counts the definitions.
-        self.defined, self.version = {}, 0
+        # first its own from its start (`define`); and the name of each definition (`version`).
+        self.defined, self._definitions = {}, []
         # (a collection that reads no `this`, steps) -> its members' tests, keys, values and
         # the collection (`_keyed`); (ids of those) -> what they read that can change (`_members_part`)
         self._shared, self._members = {}, {}
-        self._statements = None  # the statements of the program by their origin (`definitions_of`)
+        self._statements = dict(_program_statements(program))  # by their origin (`definitions_of`)
         # (the id of an expression or a path of a statement or a step, the owner of its scope) -> (its
         # node over engine names, or what the path names; the expression or the path), bound once
         # (`bind`): at the end of the plan for the setup and the triggers, at its declaration for an
@@ -684,6 +684,12 @@ class Plan:
         # The values of each scope, then the flows, whose ends are values, then the expressions of
         # each: an expression may read a part that comes later.
         self._declared, self._planned = [], False
+        # The stores of the program and of its occurrences -> (their value, their scope); the
+        # connections that meet each endpoint (store, side) from the start; the endpoints whose
+        # request or capacity a statement sets (`_declare_ends`); the stocks, and the locals of events
+        # that are stocks in each occurrence (`_stock_targets`).
+        self._stores, self._incident, self._set_ends = {}, {}, set()
+        self.stocks, self._stock_locals = set(), set()
         members = [
             (template, row, member)
             for template in program.templates
@@ -730,11 +736,13 @@ class Plan:
             for event in scope[0].events
             for index in range(len(event.triggers))
         ]
-        self._connect()
-        self._classify_asserts()
+        self.moving = self._moving()
+        self.sets = tuple(self.connect(list(self.flows), self.moving))
+        self.asserts = self._classify_asserts()
         self._bind(program.setup, None)
         for trigger in self.triggers:
             self._bind(trigger.body, trigger.scope)
+        self._making = False
 
     def comparison_quantity(self, name, lookup=None):
         """The value's unit, its floor and the formula that supplies its value now (`lookup(name)` gives
@@ -777,16 +785,17 @@ class Plan:
         """An error of the setup that the plan finds (a `SimulationError`): the run fails with it at its
         start, or now when the run has started (a part of an occurrence is planned when the occurrence
         starts)."""
-        if self.started:
+        if not self._making:
             raise problem
         self.failures.append(problem)
 
     def _classify_asserts(self):
-        """An assertion that reads what is not fixed by the inputs is over state (`checks`)."""
+        """The assertions over inputs: one that reads what is not fixed by the inputs is over state
+        (`checks`)."""
         fixed = []
         for check in self.asserts:
             (fixed if self._fixed(self.expansion(check[2])) else self.checks).append(check)
-        self.asserts = fixed
+        return fixed
 
     def _fixed(self, found):
         """Whether what an expansion reads is fixed by the inputs: inputs, links, and keyed reads
@@ -1051,7 +1060,8 @@ class Plan:
 
     def _copied(self):
         """The distributions that paths name, once those that they name are known."""
-        pending, self._copies = self._copies, []
+        pending = list(self._copies)
+        self._copies.clear()
         while pending:
             left = [item for item in pending if item[1] not in self.distributions]
             for name, target, _ in pending:
@@ -1211,8 +1221,6 @@ class Plan:
         during a run"). An endpoint that a formula reads is declared when its path is read
         (`end_of`), as the plan is made; one that a path names only through an occurrence, when the
         occurrence starts."""
-        self._incident, self._stores = {}, {}
-        self._set_ends = set()  # (store, side): an endpoint whose request or capacity a statement sets
         self._open_capacities(self.program.setup, [None], local=False)
         for template in self.program.templates:
             for event in template.events:
@@ -1226,8 +1234,8 @@ class Plan:
                     if end is not None:
                         self._incident.setdefault((end, side), []).append(connection.name)
         if self.dynamic_ends:
-            self.end_flows = {pair: list(flows) for pair, flows in self._incident.items()}
-            self.end_history = {pair: list(flows) for pair, flows in self._incident.items()}
+            self.end_flows.update((pair, list(flows)) for pair, flows in self._incident.items())
+            self.end_history.update((pair, list(flows)) for pair, flows in self._incident.items())
         met = set(self._incident) | {
             (point[1], side)
             for scope in members
@@ -1239,7 +1247,7 @@ class Plan:
             for point in self._reached(end, scope, event, flow.origin)
             if point[0] == 'value'
         }
-        self.stocks = {store for store, _ in met}
+        self.stocks.update(store for store, _ in met)
         scopes = [(value, None) for value in self.program.root]
         scopes += [(value, scope) for scope in members for value in scope[0].values]
         for value, scope in scopes:
@@ -1256,7 +1264,6 @@ class Plan:
     def _stock_targets(self, members):
         """A stock is an endpoint of a flow or a move anywhere in the program. Occurrence names
         do not yet exist: retain the slot's role and instantiate it along with each occurrence."""
-        self._stock_locals = set()
         paths = resolved(self.program)
         by_template = {}
         for scope in members:
@@ -1430,7 +1437,8 @@ class Plan:
         first = len(self._declared)
         self._declare_end(store, value, scope, side, setting or p.Endpoint(), flows, late=self._planned)
         if self._planned:
-            makers, self._declared = self._declared[first:], self._declared[:first]
+            makers = self._declared[first:]
+            del self._declared[first:]
             for make in makers:
                 make()
         return self.ends[(store, side)]
@@ -1547,7 +1555,13 @@ class Plan:
         self.units.comparisons.literals.clear()  # a literal operand can name it; no floor changes
         self._fixed_lookups.clear()
         self._members.clear()  # what the members of a keyed read read is found again too
-        self.version += 1
+        self._definitions.append(name)
+
+    @property
+    def version(self):
+        """The count of the definitions that commits gave: what reads a value under its definition keeps
+        it under this count (`occurrences.Occurrences`, `record.Recorder`)."""
+        return len(self._definitions)
 
     # ---- what a run changes of the plan, as data ------------------------------------------------
 
@@ -1582,7 +1596,7 @@ class Plan:
                 value = value.redefined(node)
                 made.append((t, value))
             self.values[name] = value
-        self.version = sum(len(made) - 1 for made in self.defined.values())
+            self._definitions.extend(name for _ in definitions)
         self._expanded.clear()
         self._expansions.clear()
         self.units.comparisons.literals.clear()
@@ -1609,8 +1623,6 @@ class Plan:
         """{engine name: [(time, its `Value` from then on)]} of the values whose definitions the
         commits of a trace changed (the detail `defines` of a commit or a firing): the first is the
         value as declared, from its start. A reader reads each with the definition of the time."""
-        if self._statements is None:
-            self._statements = dict(_program_statements(self.program))
         found = {}
         for entry in trace:
             if entry.kind not in ('commit', 'fire'):
@@ -1879,7 +1891,8 @@ class Plan:
                 if property_name == 'capacity':
                     self._open_end_capacity(store, side)
         self._copied()
-        makers, self._declared = self._declared[first:], self._declared[:first]
+        makers = self._declared[first:]
+        del self._declared[first:]
         for make in makers:
             make()
         stores, formulas = [], []
@@ -2279,9 +2292,10 @@ class Plan:
         found = self._collection_points.get(key)
         if found is not None:
             return found
-        if self._naming:
+        if 'naming' in self._busy:
             raise _Unnamed(key, init, scope, origin)
-        stack, self._naming = [(key, init, scope, origin)], True
+        stack = [(key, init, scope, origin)]
+        self._busy.add('naming')
         try:
             while stack:
                 top = stack[-1]
@@ -2295,7 +2309,7 @@ class Plan:
                 self._collection_points[top[0]] = point
                 stack.pop()
         finally:
-            self._naming = False
+            self._busy.discard('naming')
         return self._collection_points[key]
 
     def _step(self, point, name, found, origin):
@@ -2872,7 +2886,7 @@ class Plan:
         collection = self.collections.get(name)
         if value is None or (value.kind != FORMULA and (collection is None or collection.dynamic)):
             return Expanded(leaves=frozenset({name}))
-        if self._expanding:
+        if 'expanding' in self._busy:
             raise Pending(name)
         return walked(self._expansion_of(name))
 
@@ -2887,7 +2901,7 @@ class Plan:
                 # Keep our place while the walker expands a member of a wide reduction.
                 parts = []
                 for read in self.reads(name):
-                    self._expanding = True
+                    self._busy.add('expanding')
                     try:
                         part = self.expanded(read)
                     except Pending:
@@ -2896,7 +2910,7 @@ class Plan:
                 found = Expanded.union(parts)
             else:
                 while True:
-                    self._expanding = True
+                    self._busy.add('expanding')
                     try:
                         found = (
                             self.expansion(value.node) if value.kind == FORMULA else self.lookup_reads(name)
@@ -2909,7 +2923,7 @@ class Plan:
             self._expanded.pop(name, None)
             raise
         finally:
-            self._expanding = False
+            self._busy.discard('expanding')
         if collection is not None and collection.selects and self.stepped(name):
             found = Expanded(found.leaves, found.formulas, found.stepped | {name}, found.time)
         elif collection is not None and collection.selects:
@@ -2999,16 +3013,16 @@ class Plan:
             or not (isinstance(request.node, nodes.Const) and request.node.value == 0)
         )
 
-    def _connect(self):
-        """The connected sets of the flows of the program, and the way of each (see the module)."""
-        self.moving = {
+    def _moving(self):
+        """The stores that the flows of the program meet, whose levels move: the connected sets of the
+        program (`sets`) connect their flows (see the module)."""
+        return {
             end
             for flow in self.flows.values()
             for connection in flow.connections
             for end in (connection.source, connection.sink)
             if end
         }
-        self.sets = tuple(self.connect(list(self.flows), self.moving))
 
     def incident(self, store, side):
         """The connections present at a side of a store now, in their order of creation."""
@@ -3309,7 +3323,11 @@ class Plan:
                         for side, store in zip(SIDES, (connection.source, connection.sink)):
                             if store is not None:
                                 index.setdefault(setting, []).append((store, side))
-            self._settings_index = (dict(self.connections), index)
+            known, found = self._settings_index
+            known.clear()
+            known.update(self.connections)
+            found.clear()
+            found.update(index)
         return self._settings_index[1].get(name, ())
 
     def rates_of_flow(self, flow):
@@ -3337,7 +3355,7 @@ class Plan:
     def _place_of(self):
         """The place of each value in `values`, as a key of a sort."""
         if len(self._places) != len(self.values):
-            self._places = {name: place for place, name in enumerate(self.values)}
+            self._places.update((name, place) for place, name in enumerate(self.values))
         return self._places.__getitem__
 
     def ordered(self, formulas, ever=False):
