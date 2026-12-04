@@ -59,8 +59,9 @@ class Step(NamedTuple):
 
 
 def stopped(t, why):
-    """How a method says that the run stops at time t, and why."""
-    return f'The run stops at t = {t:g} h: {why}'
+    """How a method says that the run stops at time t, and why. The time has the digits that tell it
+    from every other float (`repr`), with no `.0` after a whole number: `5 h`, `5.000000000000001 h`."""
+    return f'The run stops at t = {repr(float(t)).removesuffix(".0")} h: {why}'
 
 
 def stall_reason(crossing, first):

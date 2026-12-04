@@ -207,6 +207,17 @@ def test_a_step_of_the_cap_whose_end_the_clock_rounds_up_is_used_as_it_is():
     assert cap.used(None, start, end)
 
 
+def test_a_stop_writes_its_time_with_the_digits_that_tell_it_from_every_other_time():
+    """Two times one rounding apart, which `:g` writes alike (`5`), are two times in the message of a
+    stop, and each reads back as itself; a whole number has no `.0`, and a time of NumPy is a number."""
+    times = [5.0, math.nextafter(5.0, 6.0), 1.0000001, 1.0000002, 1e-12, 123456.5]
+    texts = [loop.stopped(np.float64(t), 'why') for t in times]
+    assert len(set(texts)) == len(times)
+    shown = [text.removeprefix('The run stops at t = ').removesuffix(' h: why') for text in texts]
+    assert [float(each) for each in shown] == times
+    assert shown[:2] == ['5', '5.000000000000001']
+
+
 # ---- the band exit of a held comparison ------------------------------------------------------------
 
 
