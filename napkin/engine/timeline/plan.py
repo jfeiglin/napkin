@@ -97,7 +97,8 @@ continuous engine and the record read these names; nothing reads the spelling of
   made in a run (`occurrence`): its parameters, its built-in fields `started`, `done` and `active`,
   its locals and the requests and capacities of its flows are values named under its id
   (`tank.receive#0.remaining`), its flows and their legs take the next creation numbers, and its
-  bare names are its `Frame`. `replay` makes the occurrences of a record again, for a reader.
+  bare names are its `Frame`. A restore and a reader declare the occurrences that a run made from
+  their ids, arguments, starts and references (`declare_occurrence`).
 - **Statements.** Each expression and path of the statements and steps is bound once (`bound`,
   `resolved`): those of the setup and of the triggers when the plan is made, those of the steps of an
   occurrence when the plan declares it. So what a statement names (a draw, a reduction, the time of a
@@ -1975,22 +1976,14 @@ class Plan:
             raise AssertionError(f'{origin}: {value.name} refers to no occurrence, and the check passed it')
         return found
 
-    def replay(self, trace):
-        """The occurrences of a run made again from the starts of its trace, in their order, so
-        that a reader of its record names what the run named."""
-        for entry in trace:
-            if entry.kind != 'start':
-                continue
-            head, number = entry.owner.rsplit('#', 1)
-            member, event = head.rsplit('.', 1)
-            made = self.occurrence(
-                member, event, int(number), entry.detail('args'), entry.t, entry.detail('references') or ()
-            )
-            for flow in made.flows:
-                for connection in self.flows[flow].connections:
-                    for side, store in zip(SIDES, (connection.source, connection.sink)):
-                        if store is not None:
-                            self.end_history.setdefault((store, side), []).append(connection.name)
+    def declare_occurrence(self, occ, args, started, references=()):
+        """The occurrence of an id (`member.event#index`) that a run made, declared from what the run
+        gave it (`occurrence`): its arguments, the time of its start and the occurrences that its
+        references name. A restore declares so the occurrences of a checkpoint (`saved.restore`), and a
+        reader those that the trace of a record starts (`record.Reader`), in their order of creation."""
+        head, index = occ.rsplit('#', 1)
+        member, event = head.rsplit('.', 1)
+        return self.occurrence(member, event, int(index), args, started, references)
 
     def _flow_settings(self, name):
         """The engine names of the requests and capacities of a flow (or of its legs), in order."""

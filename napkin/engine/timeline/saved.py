@@ -394,13 +394,11 @@ def restore(run, saved):
         (name, abs(value)) for name, value in dict(parts['run'])['scales'] if value is not None
     )
     # Each occurrence, in the order in which the run made them, from its id, its arguments, its time of
-    # start and the occurrences that its references name (`Plan.occurrence`); then what the run changed
-    # of the plan besides (`Plan.run_state`).
+    # start and the occurrences that its references name (`Plan.declare_occurrence`); then what the run
+    # changed of the plan besides (`Plan.run_state`).
     made = {}
     for name, args, references, _, started, *_ in dict(parts['occurrences'])['live']:
-        head, index = name.rsplit('#', 1)
-        member, event = head.rsplit('.', 1)
-        made[name] = plan.occurrence(member, event, int(index), args, started, references)
+        made[name] = plan.declare_occurrence(name, args, started, references)
     plan.load_run_state(dict(parts['plan']))
     _run(run, dict(parts['run']))
     _recorder(run.recorder, dict(parts['recorder']))
