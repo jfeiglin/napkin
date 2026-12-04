@@ -1,5 +1,7 @@
-"""A step of Sparse ends at each moment: the books and the record hold it through there, and the next
-step starts there from the state of the step, as the step of a way that a checkpoint makes again does."""
+"""A moment books and records a step of Sparse, or a closed form of Component, through there. A step that
+goes on past the band of the moment keeps the rest, and the next step starts a new solver at its end; any
+other step ends at the moment, and the next step starts there from the state of the step. A way that a
+checkpoint makes again holds the same step, so the run that resumes makes the same steps."""
 
 from dataclasses import replace
 
@@ -12,10 +14,29 @@ from napkin.engine.continuous.transfers import radau_amount
 from napkin.engine.failures import SimulationError
 from napkin.engine.field import at_start
 from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline.plan import COMPONENT, SPARSE
 from napkin.engine.timeline.record import collocated
 from napkin.engine.timeline.sparse import Sparse
 from napkin.model.compile import compile_text
+from napkin.program.build import (
+    SINK,
+    Builder,
+    add,
+    after,
+    event,
+    flow,
+    formula,
+    q,
+    reset_when,
+    sqrt,
+    start,
+    this,
+    value,
+    when,
+)
 from napkin.program.checkpoint import Breakpoint, dumps, loads
+from napkin.program.config import Configuration, Request
+from tests.engine.resume_parity import assert_resume_parity
 
 
 def on_sparse(model):
@@ -47,17 +68,22 @@ tank.tick.start()
     )
 
 
-def test_an_observation_ends_the_step_and_books_and_records_it_once(model):
+def test_an_observation_keeps_the_rest_of_the_step_and_books_and_records_it_once(model):
     run = Run(Plan.of(model.program, model.configuration))
     at_start(run)
     way = run.ways.instance_of('tank.water')
     assert isinstance(way, Sparse)
     way.last_step = 1
     end = way.peek()
+    start, _, solution, y, _ = way.pending
     t = end / 4
     run.now = t
     way.observe(t)
-    assert way.pending is None and way.solver is None
+    # The step goes on past t with no solver: its end, its state there and its dense output stay.
+    kept = way.pending
+    assert way.solver is None and kept[:2] == (start, end) and kept.y.tolist() == y.tolist()
+    times = np.linspace(start, end, 7)
+    assert kept.solution(times).tobytes() == solution(times).tobytes()
     assert way.amounts.through == way.t == way.recorded_through == t
     for pipe, expected in [('tank.fill', t + t * t / 2), ('tank.drain', t / 2 + t * t / 8)]:
         assert float(way.transferred(pipe, t)) == pytest.approx(expected, rel=1e-12)
@@ -65,10 +91,81 @@ def test_an_observation_ends_the_step_and_books_and_records_it_once(model):
     assert way.level_at('tank.water', t) == pytest.approx(10 + t / 2 + 3 * t * t / 8, rel=1e-12)
     pieces = {name: list(rows) for name, rows in run.recorder.pieces.items()}
     assert [row[0] for row in pieces['tank.water']] == [0]
+    data = way.kept
+    assert plain(data)
     way.observe(t)  # a second observation at the same time changes nothing
-    assert run.recorder.pieces == pieces and way.amounts.through == way.t == t
-    # The next step starts at t with a new solver, from the state of the step.
-    assert way.peek() > t and way.pending[0] == t
+    assert run.recorder.pieces == pieces and way.amounts.through == way.t == t and way.kept == data
+    # The next step starts a new solver at the end of the kept step, from the state of the step there.
+    assert way.peek() == end
+    way.step()
+    assert way.peek() > end and way.pending[0] == end and way.solver is not None
+
+
+def plain(data):
+    """Whether `data` is plain: None, a yes/no, a number, a text, or a tuple of plain data."""
+    if isinstance(data, tuple):
+        return all(map(plain, data))
+    return data is None or type(data) in (bool, int, float, str)
+
+
+UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
+
+
+def alarms_beside_a_pond(method=SPARSE, drain='root'):
+    """A tank that drains from 100 L at 2 sqrt(water / 1 L) L/h holds (10 - t)^2 L: its alarms start at
+    90 L and at 70 L, at 10 - sqrt(90) h and 10 - sqrt(70) h, and add one to `alarms`. A pond beside it
+    drains from 50 L on its own: at sqrt(water / 1 L) L/h in long steps of its solver, or on Component at
+    a tenth of its water each hour or at 1 L/h, in one closed form (an exponential, a line)."""
+    requests = {
+        'root': formula(sqrt(this.water / q(1, 'L')) * q(1, 'L/h')),
+        'tenth': formula(this.water * q(0.1, '1/h')),
+        'constant': q(1, 'L/h'),
+    }
+    b = Builder(UNITS)
+    alarms = (
+        event(
+            name,
+            when(this.water <= q(level, 'L'), start(getattr(this, name)), reset=reset_when(False)),
+            after(q(0, 'h'), add(this.alarms, 1)),
+        )
+        for name, level in (('low', 90), ('lower', 70))
+    )
+    b.entity(
+        'tank',
+        value('water', 'L', 100, lower=0),
+        value('alarms', '', 0),
+        flow('drain', this.water, SINK, request=formula(sqrt(this.water / q(1, 'L')) * q(2, 'L/h'))),
+        *alarms,
+    )
+    b.entity(
+        'pond', value('water', 'L', 50, lower=0), flow('drain', this.water, SINK, request=requests[drain])
+    )
+    return b.finish(), Configuration(Request(3), method=method)
+
+
+@pytest.mark.parametrize(
+    ('method', 'drain', 'form'),
+    [(SPARSE, 'root', 'radau'), (COMPONENT, 'tenth', 'exponential'), (COMPONENT, 'constant', 'affine')],
+)
+@pytest.mark.parametrize('alarm', ['low', 'lower'])
+def test_a_moment_that_does_not_change_a_way_keeps_its_step_through_a_checkpoint(alarm, method, drain, form):
+    """The alarms of the tank do not change the pond: its step, a step of its solver or a closed form,
+    goes on through each of them with no solver (`Sparse.cut`), and the checkpoint at the stage of an
+    alarm holds that step as plain data (`Sparse.kept`). The run that resumes there, in place or from
+    the checkpoint, gives the record of the run that did not stop, bit for bit."""
+    program, configuration = alarms_beside_a_pond(method, drain)
+    straight = Run(Plan.of(program, configuration)).run()
+    live = Run(Plan.of(program, configuration), (Breakpoint(f'tank.{alarm}.step[0]'),))
+    stop = live.run()
+    way = live.ways.instance_of('pond.water')
+    assert way.solver is None and way.pending[0] < stop.stop.t < way.pending[1]
+    assert way.amounts.through == way.t == way.recorded_through == stop.stop.t
+    assert plain(way.kept) and dict(way.kept)['solution'][0] == form
+    again = Run.restored(Plan.of(program, configuration), loads(dumps(stop)))
+    assert again.ways.instance_of('pond.water').kept == way.kept
+    for resumed in (live.resume(), again.resume()):
+        assert_resume_parity(program, configuration, straight, resumed)
+        assert resumed == straight
 
 
 def test_a_checkpoint_at_the_second_round_of_a_moment_resumes_bit_for_bit(model):

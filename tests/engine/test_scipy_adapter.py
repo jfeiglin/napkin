@@ -24,6 +24,7 @@ from napkin.engine.continuous.scipy_adapter import (
     retry_shorter,
     shortest_step,
     snapshot,
+    step_solution,
     watch_rates,
 )
 
@@ -336,6 +337,29 @@ def test_the_solution_of_a_step_is_the_polynomial_that_the_engine_reads(sparsity
             at = solver.t_old + x * dense.h
             form = dense.y_old + dense.Q @ np.array([x, x * x, x**3])
             np.testing.assert_allclose(dense(at), form, rtol=1e-14, atol=1e-14)
+
+
+@JACOBIANS
+def test_the_solution_of_a_step_made_again_from_its_parts_gives_the_same_floats(sparsity):
+    """`step_solution` makes the solution of a step of Radau again from its parts as plain numbers (a
+    checkpoint holds a kept step so, `Sparse.kept`), with no solver: it has the parts that the engine
+    reads, and at each time of the step, and past its end, it gives the floats of the solution that the
+    step made."""
+    solver = stiff_solver(sparsity)
+    for _ in range(6):
+        solver.step()
+        dense = solver.dense_output()
+        made = step_solution(
+            float(dense.t_old), float(dense.t), np.array(dense.y_old.tolist()), np.array(dense.Q.tolist())
+        )
+        assert (made.t_old, made.t, made.h, made.order) == (dense.t_old, dense.t, dense.h, dense.order)
+        np.testing.assert_array_equal(made.y_old, dense.y_old)
+        np.testing.assert_array_equal(made.Q, dense.Q)
+        for x in (0.0, 0.1, 0.5, 0.9, 1.0, 1.25):
+            at = dense.t_old + x * dense.h
+            assert made(at).tobytes() == dense(at).tobytes()
+        times = dense.t_old + dense.h * np.array([0.2, 0.7])
+        assert made(times).tobytes() == dense(times).tobytes()
 
 
 def test_a_solution_of_steps_keeps_its_times_and_the_solution_of_each_step():
