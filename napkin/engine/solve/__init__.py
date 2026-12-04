@@ -17,7 +17,7 @@ forms the problems from programs.
 - `SolveFailure` (`failures`): a solve that cannot answer stops by name and never answers otherwise.
 
 Local sharing answers here a coupled part that no closed form answers: the problem of the declared
-solvers' builder without constraints and objectives (`timeline.network.Instant._general`).
+solvers' builder without constraints and objectives (`sharing.general`).
 """
 
 from .failures import (

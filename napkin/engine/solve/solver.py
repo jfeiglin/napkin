@@ -1,4 +1,4 @@
-"""The selection order of a declared solver, and of local sharing (`network.Instant._general`), on
+"""The selection order of a declared solver, and of local sharing (`sharing.general`), on
 a fresh HiGHS instance for each program (spec: "Solver and execution contract"):
 
 1. the hard constraints: the bounds and rows of the problem;

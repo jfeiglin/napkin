@@ -505,7 +505,7 @@ GUARDS = {
         *SOLVERS,
         *DECLARED,
         'tests/reference/test_solver_memberships.py',
-        # Local sharing solves a part that no closed form answers here (`network.Instant._general`).
+        # Local sharing solves a part that no closed form answers here (`sharing.general`).
         'tests/engine/test_sharing_plan.py',
         'tests/engine/test_local_sharing.py',
         'tests/engine/test_local_sharing_rule.py',
