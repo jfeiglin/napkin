@@ -103,7 +103,9 @@ continuous engine and the record read these names; nothing reads the spelling of
   newest start, which `since(e)` reads: `since(e)` is the node `t - ` that time, so it moves as the
   time does) and,
   when events own flows, the flows of an endpoint and its actual rate. `members` gives the members
-  now, `members_at` at a time of a record, and `project` the value that a member projects.
+  now, `members_at` at a time of a record, and `project` the value that a member projects. Its
+  members change only at moments, but what they project can move between them: a set that reads
+  one that moves so runs on no component, which would hold it as one number (`dynamic_moves`).
 - **Assertions** over inputs (`asserts`) are checked once, at the start of the run; an assertion that
   reads anything else is over state (`checks`), and the run checks it after every round, just after
   every moment and between moments (`triggers.py`). Enum members and texts are values that compare
@@ -328,7 +330,8 @@ class Group:
     first flow, or its solver); whether a declared solver owns it; whether it moves (its settings, or
     its solver's problem, read the time or a stock that moves); its number of stocks; whether it is
     one directed flow, and whether all its flows are directed; whether an endpoint of its stocks has
-    a setting (`Plan.settled`); whether a keyed read that it reads moves; and whether it integrates
+    a setting (`Plan.settled`); whether a keyed read or a dynamic read that it reads moves (`looked`:
+    `Plan.lookup_moves`, `Plan.dynamic_moves`); and whether it integrates
     with another set (`Ways.integration`): it reads a rate of another set that moves between moments,
     or another set reads its rates so."""
 
@@ -348,9 +351,10 @@ def holds(method, group):
     solver's set whose problem does not move, and MovingDeclared every declared solver's set. Of the
     other sets: Sparse holds each; Lines each that does not move; Family each that does not move and
     is one directed flow with no endpoint settings; Component each with stocks whose flows are
-    directed and that reads no keyed read that moves, at any size and with any endpoint settings: a
-    closed form holds each keyed read as one number through its segment, and a segment that takes no
-    closed form runs as on Sparse. A set that integrates with another runs with it on Sparse."""
+    directed and that reads no keyed or dynamic read that moves, at any size and with any endpoint
+    settings: a closed form holds each such read as one number through its segment, and a segment
+    that takes no closed form runs as on Sparse. A set that integrates with another runs with it on
+    Sparse."""
     if method in SOLVED:
         return group.solver and (method == MOVING_DECLARED or not group.moves)
     if group.solver:
@@ -893,6 +897,16 @@ class Plan:
         if name not in self.collections or not self.collections[name].indexed:
             return False
         found = self.reads_now(self.lookup_reads(name))
+        return found.time or any(leaf in moving for leaf in found.leaves)
+
+    def dynamic_moves(self, name, moving):
+        """Whether `name` is a read of members that change in a run whose value changes between
+        moments, where `moving` holds the stores that do: what selects and keeps its members now, or
+        what they project, reads one of those stores or the time (`reads_now`). Its members change
+        only at moments."""
+        if not self._changing(name):
+            return False
+        found = self.reads_now(Expanded(leaves=frozenset({name})))
         return found.time or any(leaf in moving for leaf in found.leaves)
 
     def _number_flow(self, name):
@@ -3049,9 +3063,12 @@ class Plan:
             )
             # A route and a flow with legs are unknowns of the network: lines or the sparse integrator.
             directed = all(self.flows[flow].kind == DIRECTED for flow in members)
-            # A keyed read that moves between moments is evaluated at each state: no component holds
-            # it as a number of its segment.
-            looked = any(self.lookup_moves(leaf, moving) for leaf in found.leaves | found.stepped)
+            # A keyed read or a dynamic read that moves between moments is evaluated at each state: no
+            # component holds it as a number of its segment.
+            looked = any(
+                self.lookup_moves(leaf, moving) or self.dynamic_moves(leaf, moving)
+                for leaf in found.leaves | found.stepped
+            )
             if sid is None and not stores and members and members[0] in storeless:
                 # A pipe with no stock of its own follows the changing stores on their installed
                 # segments. Their levels are dependencies in the same order as moving rate reads.

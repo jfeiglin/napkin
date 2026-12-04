@@ -1087,11 +1087,10 @@ class Triggers:
                 and node.name not in self.run.frozen
             ):
                 yield self._weights_of(value.node, moving, t, scale, found)
-            elif (reduction := plan.collections.get(node.name)) is not None and not (
-                reduction.dynamic or reduction.selects
-            ):
-                # A sum of resolved entries, which `_affine` admits: the weights of its kept entries.
-                for name in reduction.asked(reduction.present(self.run)):
+            elif (reduction := plan.collections.get(node.name)) is not None and not reduction.selects:
+                # A sum, which `_affine` admits: the weights of its kept entries, or of what the
+                # members of a read of members that change in a run project now.
+                for name in reduction.asked(reduction.present(self.run), plan):
                     yield self._weights_of(nodes.ref(name), moving, t, scale, found)
         elif isinstance(node, nodes.Unary):
             yield self._weights_of(node.operand, moving, t, -scale if node.op == 'neg' else scale, found)
@@ -1217,12 +1216,17 @@ def _affine_of(node, moving, plan):
     if isinstance(node, nodes.Ref):
         value = plan.values.get(node.name)
         collection = plan.collections.get(node.name)
-        if collection is not None and not collection.dynamic:
-            # A sum of affine values is affine; a count, a least or a greatest value steps or bends,
-            # and a keyed read is a step in what it reads: affine only where nothing that it reads
-            # moves.
-            if collection.op == 'sum' and collection.names is not None:
-                for name in collection.names:
+        if collection is not None:
+            # A sum of affine values is affine: of the entries that the plan resolved, or of what the
+            # members of a read of members that change in a run project now, which change only at
+            # moments. A count, a least or a greatest value steps or bends, a keyed read is a step in
+            # what it reads, and a where keeps such members by their values: affine only where
+            # nothing that it reads now moves.
+            summed = collection.names
+            if collection.dynamic and collection.op == 'sum' and collection.keep is None:
+                summed = [plan.project(point, collection.steps) for point in plan.members(collection.source)]
+            if collection.op == 'sum' and summed is not None:
+                for name in summed:
                     if not (yield _affine_of(nodes.ref(name), moving, plan)):
                         return False
                 return True
@@ -1257,8 +1261,9 @@ def _affine_of(node, moving, plan):
 
 
 def _reads(node, plan):
-    """The names that a node reads, through formulas, with the time."""
-    expanded = plan.field_inputs(plan.expansion(node))
+    """The names that a node reads now, through formulas and what the members of its dynamic reads
+    project now (`Plan.reads_now`, as `Triggers.moving_reads` reads them), with the time."""
+    expanded = plan.reads_now(plan.field_inputs(plan.expansion(node)))
     return set(expanded.leaves) | ({'t'} if expanded.time else set())
 
 
