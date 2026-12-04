@@ -468,6 +468,7 @@ GUARDS = {
         'tests/engine/test_contact_transfers.py',
         'tests/engine/test_refund_prefix.py',
         'tests/engine/test_departure_once.py',
+        'tests/architecture/test_ways.py',
     ],
     'napkin/engine/timeline/contacts.py': [
         'tests/engine/test_grouped_contacts.py',
@@ -493,6 +494,7 @@ GUARDS = {
         'tests/engine/test_moving_method_cutoffs.py',
         'tests/engine/test_valve_allocation.py',
         'tests/engine/test_contact_transfers.py',
+        'tests/architecture/test_ways.py',
     ],
     'napkin/engine/timeline/family.py': [
         'tests/commands/test_run.py',
@@ -504,6 +506,7 @@ GUARDS = {
         'tests/engine/test_lazy_stock_posting.py',
         'tests/engine/test_contact_transfers.py',
         'tests/engine/test_chance.py',
+        'tests/architecture/test_ways.py',
     ],
     # The problem of a declared solver, which every run of declared.py forms.
     'napkin/engine/timeline/former.py': [
@@ -534,6 +537,7 @@ GUARDS = {
         'tests/engine/test_lazy_stock_posting.py',
         'tests/engine/test_contact_transfers.py',
         'tests/engine/test_priority_at_a_face.py',
+        'tests/architecture/test_ways.py',
     ],
     'napkin/engine/timeline/moment.py': [
         'tests/engine/test_clock_moments.py',
@@ -666,6 +670,7 @@ GUARDS = {
         'tests/engine/test_held_history_budgets.py',
         'tests/engine/test_stock_step_observation.py',
         'tests/test_restored_edit_stops.py',
+        'tests/architecture/test_ways.py',
     ],
     'napkin/engine/timeline/selection.py': [
         'tests/engine/test_sharing_plan.py',
@@ -697,6 +702,7 @@ GUARDS = {
         'tests/engine/test_chattering.py',
         'tests/engine/test_sparse_schedule.py',
         'tests/engine/test_sparse_rate_snapshots.py',
+        'tests/architecture/test_ways.py',
     ],
     'napkin/engine/timeline/stocks.py': [
         'tests/engine/test_port_invariance.py',
@@ -725,6 +731,7 @@ GUARDS = {
         'tests/engine/test_contact_batch.py',
         'tests/engine/test_horizon_reads.py',
         'tests/engine/test_round_rate_reads.py',
+        'tests/architecture/test_ways.py',
     ],
     'napkin/engine/timeline/ways.py': [
         'tests/engine/test_methods.py',
@@ -734,6 +741,7 @@ GUARDS = {
         'tests/engine/test_moving_method_cutoffs.py',
         'tests/engine/test_horizon_reads.py',
         'tests/engine/test_round_rate_reads.py',
+        'tests/architecture/test_ways.py',
     ],
     # The tools.
     'tools/__init__.py': ['tests/test_check.py'],
