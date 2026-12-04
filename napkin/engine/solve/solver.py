@@ -18,10 +18,11 @@ and a checkpoint that holds the basis resumes the solver as it was (`timeline/sa
 
 The numbers of the answer are exact where the ranks make them so: each optimum and each fair level
 is the value of a basis (`kept.Kept._vertex`) in working units that are powers of two
-(`scaled.power`), the face holds them by pins and equalities, never as rounded numbers, and the
-distance step gives its answer by one exact solve on its active set (`distance._exact`). So the
-answer holds each row and bound that it rests on to the roundoff of its terms, and at a vertex it has
-the vertex's numbers; the engine publishes it as it is.
+(`scaled.power`), a basis whose vertex breaks the program gives way to one whose vertex meets it
+(`kept.Kept.mend`), the face holds them by pins and equalities, never as rounded numbers, and the
+distance step gives its answer by exact solves on its active set (`distance._exact`). So the answer
+meets each row and bound to the roundoff of its terms, and at a vertex it has the vertex's numbers;
+the engine publishes it as it is.
 
 A term of the working matrix that HiGHS would drop (`scaled.dropped`) stops the solve with DROPPED:
 the program that HiGHS solves would not be the problem. The answer is checked before it is given:
@@ -34,9 +35,9 @@ thread settings on one machine, gives the same answers bit for bit, which one `S
 and no state outside it ensure. Anything else agrees within the tolerances of the steps, not bit
 for bit: a sample alone and in a batch, a solver with another basis to start from, another platform.
 A threshold at a tolerance boundary can fire differently there: a dual against RANKED_DUAL or
-FAIR_DUAL, t* against FAIR_FULL, a miss against HIGHS_MISS, a residual against DISTANCE_MET
-(`distance`); the work then differs, the answers agree within the tolerances, and a solve near a
-budget can pass in one setting and stop by name in another.
+FAIR_DUAL, a miss against HIGHS_MISS, a break of a row or a bound against EXACT_MET (`kept`,
+`distance`), a residual against DISTANCE_MET (`distance`); the work then differs, the answers agree
+within the tolerances, and a solve near a budget can pass in one setting and stop by name in another.
 """
 
 from __future__ import annotations

@@ -106,6 +106,10 @@ EXACT_REFINEMENTS = 2
 """The steps of refinement, against residuals in extended precision, of one exact solve (`solve.exact`)."""
 EXACT_DENSE = 64
 """A system of at most this many unknowns is factorized dense, where SuperLU costs more (`solve.exact`)."""
+EXACT_MET = 1e-13
+"""An exact answer meets a row or a bound to this part of the size of its terms (`Kept.mend`, `distance`)."""
+EXACT_PIVOTS = 16
+"""The most pivots from a basis whose exact vertex breaks its program to one that meets it (`Kept.mend`)."""
 HIGHS_MISS = 10.0
 """An optimum that misses its program by more than this many primal tolerances is no answer (`Kept.run`)."""
 HIGHS_TIGHT = 1e-10
@@ -120,8 +124,6 @@ RANKED_DUAL = 1e-9
 """A reduced cost or a dual above this is not zero (`solve.ranked`)."""
 FAIR_DUAL = 1e-9
 """A dual above this holds its claim (`solve.fair`)."""
-FAIR_FULL = 1e-9
-"""A t* within this of one serves every pending claim in full (`solve.fair`)."""
 FAIR_SMALL_GAIN = np.sqrt(HIGHS_TIGHT)
 """Below this, a tight fractional tolerance loses over half its digits in a rate (`solve.fair`)."""
 DISTANCE_FIRST_WEIGHT = 1.0
@@ -134,6 +136,8 @@ DISTANCE_MET = 1e-9
 """A row is met when its residual is below this times (1 + the size of its terms) (`solve.distance`)."""
 DISTANCE_FIXED_MET = 1e-6
 """A row of fixed columns alone holds to this times (1 + its size): the ranks met it (`solve.distance`)."""
+DISTANCE_EXACT_ROUNDS = 8
+"""The most active sets that the exact answer of a distance stage tries (`solve.distance`)."""
 DISTANCE_BOUND_WEIGHT = 1e8
 """A coordinate at a bound weighs (1 + this) times more in the Newton system (`solve.distance`)."""
 DISTANCE_REGULARIZATION = 1e-14

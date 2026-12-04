@@ -13,9 +13,12 @@ pending claim of the tier and t <= 1. At its optimum t*, a claim whose row has a
 is at t* in every optimal answer, by complementary slackness, and the max-min answer is one of them,
 so that claim is held at t*. The duals of the claim rows times their level coefficients sum to one
 (the cost of the working level), so each program holds at least one claim, and t* rises or stays.
-When t* reaches one, every pending claim is served in full. A claim whose columns the face has fixed
-reads one value in every answer, so it is held at that value without a program (a closed flow that
-keeps its request).
+When t* reaches one (t rests on its upper bound), every pending claim is served in full. A t* below
+one, by however little, holds its claims at its level as any other: two requests 1e-12 apart, held
+in full at a t* of 1 - 1e-11, left a face that no answer meets
+(tests/engine/test_allocation_bound_band.py). A claim whose columns the face has fixed reads one
+value in every answer, so it is held at that value without a program (a closed flow that keeps its
+request).
 
 **The precision of a level**, the one rule of the engine's fair sharing (a declared solver's and
 local sharing's, `network.Instant._general`). The face holds no level as a number: a level is the
@@ -59,7 +62,9 @@ of 174 s, the same levels to 5e-11, prototype P1). A connected face is one part,
 After the first program of a tier only the held claims change, and the last answer stays feasible,
 so the later programs run the primal simplex from the last basis (A3: 5 to 40 iterations each at
 3,000 places). The duals decide which claims are held, so a program whose duals have the wrong sign
-beyond RANKED_DUAL, or whose basis misses its rows, runs again with tight tolerances (`ranked.exact`).
+beyond RANKED_DUAL, or whose basis misses its rows, runs again with tight tolerances, and a basis
+whose vertex breaks a row or a bound in exact terms gives way to one whose vertex meets them
+(`ranked.exact`).
 
 Budget: the linear programs that one solve may run in this step, over all its tiers. A solve that
 reaches it with claims pending stops with 'fair-sharing budget exceeded', naming the levels that it
@@ -74,7 +79,7 @@ import numpy as np
 import scipy.sparse as sp
 from scipy.sparse.csgraph import connected_components
 
-from ..numerics import FAIR_DUAL, FAIR_FULL, FAIR_SMALL_GAIN, HIGHS_FEASIBILITY
+from ..numerics import FAIR_DUAL, FAIR_SMALL_GAIN, HIGHS_FEASIBILITY
 from . import highs, ranked
 from .failures import FAIR_BUDGET, NUMERICAL, UNBOUNDED, SolveFailure
 from .kept import AT_UPPER, BASIC, INF, PRIMAL_SIMPLEX, Kept
@@ -195,7 +200,9 @@ def _tier(face, F, full, tier, spent, start):
                 pending[unserved] = False
                 claims_of.hold_zero(face, unserved)
                 continue
-        full = found >= 1.0 - FAIR_FULL
+        # a part whose t rests on its upper bound (a t* of one) serves each of its claims in full; a
+        # t* below one, by however little, holds its claims at its level (see the module text)
+        full = run.x[n:width] >= kept.upper[n:width]
         for p in np.unique(part[pending]).tolist():
             reached[p].append(1.0 if full[p] else float(found[p]))
         served = pending & full[part]

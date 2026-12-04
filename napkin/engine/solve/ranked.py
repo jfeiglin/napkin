@@ -18,6 +18,10 @@ tie (a moving solver whose two bounds meet) were answered on the looser, and the
 less than 1e-7. So `exact` runs HiGHS once more, from that basis, with its tightest tolerances, when a
 dual has the wrong sign by more than RANKED_DUAL or a basic value misses its program by more than
 HIGHS_TIGHT; a column or a row is pinned only where its dual has the sign of the bound it rests on.
+Its tightest tolerance is 1e-10, and a basis whose vertex breaks a row by less than that ends that
+run too: then `exact` takes the basis that pivots of the dual simplex reach from it, whose vertex
+meets each row and bound of the program to the roundoff of its terms (`kept.Kept.mend`), with the
+duals of their signs.
 
 All values are in working units (`scaled.Scaled`), where each objective has a largest coefficient of
 one.
@@ -134,7 +138,9 @@ def _feasible(kept):
 def exact(kept, run, step):
     """`run`, or a second run from its basis with tight tolerances when a dual of `run` has the
     wrong sign by more than RANKED_DUAL, or when its basic values miss a row or a bound of the program
-    by more than HIGHS_TIGHT in the program's working units (`missed_by`; see the module text)."""
+    by more than HIGHS_TIGHT in the program's working units (`missed_by`); then, where the vertex of
+    that basis breaks a row or a bound of the program in exact terms, the basis that pivots reach
+    from it (`kept.Kept.mend`; see the module text)."""
     if _wrong_sign(kept, run) > RANKED_DUAL or run.missed_by > HIGHS_TIGHT:
         run = kept.tight()
         if run.status != OPTIMAL or not run.answered:
@@ -142,7 +148,17 @@ def exact(kept, run, step):
             raise SolveFailure(
                 NUMERICAL, step, 'a run with tight tolerances ended without an answer', reached
             )
-    return run
+    mended = kept.mend(run)
+    if mended is None:
+        reached = {'rows': kept.m, 'columns': kept.n}
+        raise SolveFailure(
+            NUMERICAL,
+            step,
+            f'the vertex of the basis of HiGHS breaks a program of {kept.m} rows and {kept.n} columns, '
+            'and no pivot of the dual simplex mends it',
+            reached,
+        )
+    return mended
 
 
 def _wrong_sign(kept, run):

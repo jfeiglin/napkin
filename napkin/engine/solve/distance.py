@@ -47,10 +47,16 @@ equality or whose slack rests on a bound holds exactly, and the other coordinate
 of the minimum. The coordinates that the rows fix whatever the minimum come first, by a solve of
 those rows alone (`_fixed`): so a route that a held store holds at zero is zero, where one solve of
 all the conditions together leaves it at the roundoff of the others, -4.4e-43 L/h in seed 168 with
-routes of `tests/engine/test_local_sharing.py`, and the store moves off its bound. So the answer meets
-the rows that it rests on to the roundoff of their terms, and at a vertex it has the numbers of the
-vertex. Where those solves have no one answer, or their answer leaves a bound or a row by more than
-the precision of the method, the answer of the method stays.
+routes of `tests/engine/test_local_sharing.py`, and the store moves off its bound. The method meets
+its rows only to DISTANCE_MET, so its active set need not be the answer's: a target 1e-12 past a row
+meets it at once, with each coordinate left on a bound (two requests 1e-12 apart,
+`tests/engine/test_allocation_bound_band.py`). So where the exact answer breaks a bound or a row by
+more than EXACT_MET of the size of its terms, the set changes and the solves run again, up to
+DISTANCE_EXACT_ROUNDS times: a free coordinate past a bound goes onto it, and each coordinate on a
+bound that can move a broken row toward its value leaves the bound. So the answer meets each row and
+bound to the roundoff of its terms, and at a vertex it has the numbers of the vertex. Where those
+solves have no one answer, where their answer leaves a bound or a row by more than the precision of
+the method, or where the rounds end, the answer of the method stays.
 
 The Newton system [[D, E'], [E, -delta I]] has D > 0 and delta > 0: it is quasi-definite, so it has
 an LDL' factorization in any symmetric order. Its pattern stays over a stage and only its diagonal
@@ -89,6 +95,7 @@ from scipy.sparse.linalg import splu
 
 from ..numerics import (
     DISTANCE_BOUND_WEIGHT,
+    DISTANCE_EXACT_ROUNDS,
     DISTANCE_FIRST_WEIGHT,
     DISTANCE_FIXED_MET,
     DISTANCE_LAST_WEIGHT,
@@ -98,6 +105,7 @@ from ..numerics import (
     DISTANCE_REGULARIZATION,
     DISTANCE_SETTLED_STEPS,
     EXACT_DENSE,
+    EXACT_MET,
 )
 from . import exact
 from .failures import DISTANCE_BUDGET, NUMERICAL, SolveFailure
@@ -257,41 +265,69 @@ def nearest(A, row_lower, row_upper, lower, upper, target, weight, steps, superl
 
 
 def _exact(E, e, zl, zu, w, c, prox, slack_row, z, tolerance):
-    """The answer z of a stage again, by exact solves on its active set: each coordinate that the
-    method left on a bound stays there, and each row that is an equality or whose slack rests on a
-    bound holds exactly. The coordinates that those rows fix whatever the minimum come first
-    (`_fixed`); the others meet the conditions of the stage's minimum on the rows left, w (z - c) +
-    E'y = 0 (a
+    """The answer z of a stage again, by exact solves on an active set: each coordinate of the set
+    stays on its bound, and each row that is an equality or whose slack rests on a bound holds
+    exactly. The coordinates that those rows fix whatever the minimum come first (`_fixed`); the
+    others meet the conditions of the stage's minimum on the rows left, w (z - c) + E'y = 0 (a
     coordinate of no weight on its proximal weight around its last value), by one refined solve
-    (`exact.Factor`). The rows whose slack is free hold no condition; their slacks follow. The method
-    meets its rows to DISTANCE_MET; this answer meets those that it holds to the roundoff of their
-    terms, and gives at a vertex the vertex's numbers. Gives z where the solve has no one answer, or
-    where its answer leaves a bound or a row by more than the method's precision (an active set that
-    was not the answer's)."""
+    (`exact.Factor`). The rows whose slack is free hold no condition; their slacks follow.
+
+    The active set is first the method's, which meets its rows only to DISTANCE_MET. Where the answer
+    breaks a bound or a row by more than EXACT_MET of the size of its terms, the set changes and the
+    solves run again, up to DISTANCE_EXACT_ROUNDS times: a free coordinate past a bound goes onto it,
+    and in a row that the answer breaks, each coordinate on a bound that can move the row toward its
+    value leaves its bound. So the answer meets each row and bound to the roundoff of its terms, and
+    gives at a vertex the vertex's numbers. Gives z where the solves have no one answer, where the
+    answer breaks a bound or a row by more than the method's precision (an active set that was not
+    the answer's), or where the rounds end with no such answer."""
     m, size = E.shape
-    free = (z > zl) & (z < zu)
+    E = sp.csr_array(E)
     slack = slack_row >= 0
-    loose = np.zeros(m, dtype=bool)
-    loose[slack_row[slack & free]] = True  # rows whose slack is free: no condition
-    if not (free & ~slack).any():
-        return z
-    found = z.astype(np.longdouble)
-    try:
-        held, solved = _fixed(E, e, ~loose, free & ~slack, found)
-        if solved.any():
-            found[solved] = _minimum(E, e, held, solved, w, np.where(prox, z, c), found)
-    except exact.Singular:
-        return z
-    out = found.astype(float)
-    # the slacks of the rows that hold no condition follow their rows
-    loose_slack = slack & free
-    if loose_slack.any():
-        out[loose_slack] = (E[slack_row[loose_slack]] @ out) + out[loose_slack]
-    reach = tolerance[np.maximum(slack_row, 0)] if m else np.zeros(size)
-    reach = np.where(slack, reach, DISTANCE_MET * (1.0 + np.abs(z)))
-    if np.any(out < zl - reach) or np.any(out > zu + reach):
-        return z
-    return np.clip(out, zl, zu)
+    row = np.maximum(slack_row, 0)
+    centre = np.where(prox, z, c)
+    reach = np.where(slack, tolerance[row] if m else 0.0, DISTANCE_MET * (1.0 + np.abs(z)))
+    lower, upper = z <= zl, z >= zu  # the coordinates that the method left on a bound
+    for _ in range(DISTANCE_EXACT_ROUNDS):
+        free = ~lower & ~upper
+        loose = np.zeros(m, dtype=bool)
+        loose[slack_row[slack & free]] = True  # rows whose slack is free: no condition
+        found = np.where(lower, zl, np.where(upper, zu, z)).astype(np.longdouble)
+        try:
+            held, solved = _fixed(E, e, ~loose, free & ~slack, found)
+            if solved.any():
+                found[solved] = _minimum(E, e, held, solved, w, centre, found)
+        except exact.Singular:
+            return z
+        out = found.astype(float)
+        follow = slack & free
+        out[follow] = E[slack_row[follow]] @ out + out[follow]  # the slack of a loose row follows it
+        terms = abs(E) @ np.abs(out) + np.abs(e)
+        size_of = np.where(slack, terms[row] if m else 0.0, np.abs(out))
+        below = free & (out < zl - EXACT_MET * size_of)
+        above = free & (out > zu + EXACT_MET * size_of)
+        miss = E @ out - e
+        broken = ~loose & (np.abs(miss) > EXACT_MET * terms)
+        if (
+            np.any(zl[below] - out[below] > reach[below])
+            or np.any(out[above] - zu[above] > reach[above])
+            or np.any(np.abs(miss[broken]) > tolerance[broken])
+        ):
+            return z
+        if not (below.any() or above.any() or broken.any()):
+            return np.clip(out, zl, zu)
+        # a coordinate on its lower bound can only rise, and one on its upper bound only fall
+        part = sp.csr_array(E[np.flatnonzero(broken)]).tocoo()
+        toward = part.data * np.sign(miss[np.flatnonzero(broken)])[part.row]
+        rise = np.zeros(size, dtype=bool)
+        fall = np.zeros(size, dtype=bool)
+        rise[part.col[toward < 0]] = True
+        fall[part.col[toward > 0]] = True
+        leave_lower, leave_upper = lower & rise, upper & fall
+        if not (below.any() or above.any() or leave_lower.any() or leave_upper.any()):
+            return z  # a broken row that no coordinate on a bound can move
+        lower = (lower & ~leave_lower) | below
+        upper = (upper & ~leave_upper) | above
+    return z
 
 
 def _fixed(E, e, held, solved, found):
