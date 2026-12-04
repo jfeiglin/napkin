@@ -95,7 +95,7 @@ def test_consumed_contacts_have_the_same_departure_in_each_engine(case, gap, pat
     ways = ['component', 'sparse', 'moving'] + (['lines', 'family', 'declared'] if bound else [])
     for way in ways:
         program = fill(float(gap), way) if bound else reversal(at, way, simultaneous)
-        config = Configuration(Request(float(horizon)))
+        config = Configuration(Request(float(horizon)), method='sparse' if way == 'sparse' else None)
         who = 'reader' if bound else 'tank'
         work = Run(
             Plan.of(program, config), () if path == 'straight' else (Breakpoint(f'{who}.look.step[0]'),)

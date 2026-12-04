@@ -239,7 +239,7 @@ def test_a_small_inward_rate_releases_an_empty_store_with_a_large_upper_bound(de
     if declared:
         b.entity('provider', solver('dispatch', given('fill', tank.fill), solve_for(local.fill.actual_rate)))
     program = b.finish()
-    record = run(program, Configuration(Request(1)))
+    record = run(program, Configuration(Request(1), method=None if declared else 'sparse'))
     assert record.failure is None
     assert read(record, program, ['tank.water'], [0.5, 1])[0].values == pytest.approx(
         tuple(initial_rate * math.expm1(t) for t in (0.5, 1)), rel=5e-4, abs=0
@@ -330,7 +330,7 @@ def test_small_curved_delivery_keeps_its_shape_beside_a_large_store_bound(sharin
     if sharing == 'declared':
         b.entity('provider', solver('dispatch', given('fill', tank.fill), solve_for(local.fill.actual_rate)))
     program = b.finish()
-    record = run(program, Configuration(Request(1)))
+    record = run(program, Configuration(Request(1), method='sparse' if sharing == 'sparse' else None))
     assert record.failure is None
     fill, stock = read(record, program, ['tank.fill.actual_rate', 'tank.water'], [0.5, 1])
     assert fill.values == pytest.approx((0.00025, 0.001), abs=1e-10, rel=0)

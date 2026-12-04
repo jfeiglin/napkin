@@ -401,9 +401,9 @@ def test_a_set_that_follows_a_moving_solver_stops_the_run_by_name():
 
 
 def test_a_moving_rate_that_reads_an_enum_value_runs_on_the_sparse_integrator():
-    """A tank with an outflow capacity (the sparse integrator) drains at a tenth of its water an hour
-    while its valve, an enum value, is OPEN: 100 e^(-t/10) L to 2 h, when a stage closes it, and from
-    then it holds. The enum is held as it is, not as a number."""
+    """A tank with an outflow capacity, on the sparse integrator (`Configuration.method`), drains at a
+    tenth of its water an hour while its valve, an enum value, is OPEN: 100 e^(-t/10) L to 2 h, when
+    a stage closes it, and from then it holds. The enum is held as it is, not as a number."""
     b = Builder(UNITS)
     valve = b.enum('enum[OPEN, CLOSED]', 'OPEN', 'CLOSED')
     b.entity(
@@ -420,7 +420,7 @@ def test_a_moving_rate_that_reads_an_enum_value_runs_on_the_sparse_integrator():
     )
     b.setup(start(named('tank').shut))
     program = b.finish()
-    record = run(program, Configuration(Request(4)))
+    record = run(program, Configuration(Request(4), method='sparse'))
     assert record.failure is None
     (water,) = read(record, program, ['tank.water'], [1, 2, 3, 4])
     expected = [100 * math.exp(-0.1), 100 * math.exp(-0.2), 100 * math.exp(-0.2), 100 * math.exp(-0.2)]

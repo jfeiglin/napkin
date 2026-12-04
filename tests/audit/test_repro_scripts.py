@@ -102,8 +102,7 @@ def test_the_hours_of_a_level_above_a_mark_are_counted(kind, depth):
     """window.py. The level is above a mark `depth` below its peak for 12.649119 h (2e-6) or 40.000254 h
     (2e-5), and `count` counts these hours. The count is the time between the two roots, to the band
     of the run in time at each root: the comparison band of the level (change 29) over its slope there,
-    and the crossing tolerance. The level comes through one inflow (Component today) or two (Sparse
-    today): the count is the same."""
+    and the crossing tolerance. The level comes through one inflow or two: the count is the same."""
     peak = math.log(LEAVE / ENTER) / (LEAVE - ENTER)
     mark = level(peak) * (1 - depth)
     over = brentq(lambda when: level(when) - mark, 0.0, peak, xtol=1e-12)
@@ -148,7 +147,7 @@ def test_a_chain_on_its_bounds_has_one_answer_at_any_size_of_its_set(pad):
     """boundary_150.py. b and c are empty between two flows whose requests read a.water. Local sharing
     raises each inflow of an empty stock to what its outflow asks (D15), so the three flows of the chain
     run at a.water / 1 h: a = 100 e^(-t) L, b = c = 0 L, d = 100 (1 - e^(-t)) L. 146 or 147 more stocks
-    make a set of 150 stocks (Component today) or 151 (Sparse today): the answer is the same."""
+    make a set of 150 stocks or 151: the answer is the same."""
     program = chain(pad)
     record = run(program, Configuration(Request(0.25)))
     assert record.failure is None, message(record)

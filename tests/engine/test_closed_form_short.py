@@ -6,7 +6,7 @@ share what flows in by their allocation, and groups in supply order give that in
 gives the rates (`network.Instant._general`). The closed form must give what the selection order gives: the
 runs are compared with it and without it, and with what the model says in closed form.
 
-The model is a tank with one inflow and two outflows that share it, on the sparse integrator: the
+The model is a tank with one inflow and two outflows that share it, on the integration loop: the
 rates rise with time, so the solver asks for the rates many times. The inflow is 1.1 times the first
 outflow, or 1.05 times; the outflows together are 1.1 times the first outflow. The inflow carries no
 more than it asks (a capacity at its request), else a claim of the outflows would raise it (D15).

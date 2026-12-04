@@ -76,10 +76,14 @@ CURVED_FINEST_STEPS = 32
 PROOF_HALVINGS = 4
 """The most halvings of a step's proof cell before the rate guard retries the physical step."""
 
-# The method of a connected set (`timeline.plan`).
+# The closed forms of a component (`continuous.kernels`).
 
-COMPONENT_MOST_STORES = 150
-"""The most stores of a set that the engine's own rule gives to Component (`plan.choose`)."""
+# The exponential of n stores costs about n^3, and the record reads it at each point of each fit. Over
+# 24 h on one thread, a chain of linear compartments ran faster on the integration loop than in closed
+# form from about 140 stores, and a fan of stores that all read one from about 100; at 300 stores of
+# the chain the closed form took 28 s and the loop 8 s. The loop runs a segment that would move more.
+EXPONENTIAL_MOST_STORES = 100
+"""The most stores that the exponential of a closed form moves (`kernels.compartment_solution`)."""
 
 # Conditions and their crossings (`timeline.triggers`).
 

@@ -2,7 +2,8 @@
 closed forms (docs/engine/methods.md, "How the plan chooses a method").
 
 - `Network`: what the closed forms read of a set (`continuous/kernels.py`): its stores and their
-  kinds and bounds, its flows with their rates and ends, and the formulas that the rates read.
+  kinds and bounds, its flows with their rates, capacities and ends, the settings of the endpoints
+  that its flows meet, and the formulas that these read.
 - `ComponentWay`: the set as a way of a run. It is Sparse (`sparse.py`), with one difference: at the
   start of each segment, where the structure of the segment proves a closed form, the constant rates
   of `kernels.Affine` or the linear compartments of `kernels.MatrixExponential`, the segment is that
@@ -20,6 +21,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from ...core import expr as nodes
 from ...core.errors import ExpressionError
 from ...expressions import names_in
 from ..continuous import dense, loop
@@ -37,6 +39,7 @@ class NetFlow:
     rate: object
     source: str | None
     target: str | None
+    capacity: object = None
 
 
 @dataclass(frozen=True)
@@ -47,9 +50,10 @@ class NetQuantity:
 class Network:
     """See the module. `kinds` gives each store the kind that the closed forms read: `stock` (a store
     with a lower bound of zero that flows draw on), `cumulative` (a store that flows only fill: it
-    never falls) or `state`."""
+    never falls) or `state`. `ends` gives the request and the capacity (None when it has none) of each
+    endpoint (store, side) that a flow meets and that has a setting (`Plan.settled`)."""
 
-    def __init__(self, names, kinds, lower, upper, flows, computed):
+    def __init__(self, names, kinds, lower, upper, flows, computed, ends=None):
         self.state_ids = tuple(names)
         self.index = {name: i for i, name in enumerate(self.state_ids)}
         self.quantities = {name: NetQuantity(kinds[name]) for name in names}
@@ -58,6 +62,10 @@ class Network:
         self.flows = dict(flows)
         self.flow_ids = tuple(self.flows)
         self.computed = dict(computed)
+        self.ends = dict(ends or {})
+        self.endpoint_settings = tuple(
+            setting for pair in self.ends.values() for setting in pair if setting is not None
+        )
         self.evolving = set(names)
         self.flows_of = {name: [] for name in names}
         for key, flow in self.flows.items():
@@ -175,10 +183,20 @@ class ComponentWay(Sparse):
                 kinds[name] = 'stock'
             else:
                 kinds[name] = 'state'
-        flows = {
-            name: NetFlow(plan.flows[name].rate, plan.flows[name].source, plan.flows[name].sink)
-            for name in connected.flows
-        }
+        flows = {}
+        ends = {}
+        for name in connected.flows:
+            flow = plan.flows[name]
+            capacity = None if flow.capacity is None else nodes.ref(flow.capacity)
+            flows[name] = NetFlow(flow.rate, flow.source, flow.sink, capacity)
+            # The endpoints that it meets with a setting, which local sharing reads (`kernels`).
+            for key in ((flow.source, 'outflow'), (flow.sink, 'inflow')):
+                end = plan.ends.get(key)
+                if end is not None and key not in ends and plan.settled(end):
+                    ends[key] = (
+                        nodes.ref(end.request),
+                        None if end.capacity is None else nodes.ref(end.capacity),
+                    )
         computed = {}
         for name in connected.formulas:
             if name in plan.reductions:
@@ -192,6 +210,8 @@ class ComponentWay(Sparse):
         leaves = set()
         for flow in flows.values():
             leaves |= plan.field_inputs(plan.expansion(flow.rate)).leaves
+        for setting in (node for pair in ends.values() for node in pair if node is not None):
+            leaves |= plan.field_inputs(plan.expansion(setting)).leaves
         stepped = set(connected.stepped)
         captured = None if saved is None else saved['captured']
         if captured is None:
@@ -214,6 +234,7 @@ class ComponentWay(Sparse):
             [run.bounds[name][1] for name in stores],
             flows,
             computed,
+            ends,
         )
         atol = [numerics.atol_factor * run.own_scale(name) for name in stores]
         self.system = network.of(numerics, plan.units, atol)

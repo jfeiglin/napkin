@@ -2,18 +2,17 @@
 several sets that integrate together because the settings of one read the moving rates of another.
 
 A set runs here when a request or a capacity of its flows or endpoints reads a store that moves (or
-the time), and it is no component of the continuous engine (`plan.py`, `Connected.way`): it shares
-stores between flows, has endpoint settings, has a route or a flow with legs, or holds more stores
-than a component may. Its state is the vector of its stores; its rates at a time and a state are
-the local sharing of the network (`network.Instant`) of what its connections and endpoints ask
-there. One evaluation touches only the nonzeros: the settings are computed by a schedule, made once
-for the installed branches, that computes each value after the values that it reads, each formula
-with its compiled code (`Vector`); the sharing of the flows that meet no bound is one array
-operation, and the change of each store is one product with the sparse incidence of the
-connections. A setting reads only the sides that it takes (`reads.py`): a value that fails, or that
-has none now (`since(e)` before the first start), is held, and it fails only an evaluation whose
-taken side reads it. A route's signed request may cross zero: its legs carry the positive parts of
-its rate, which stays continuous.
+the time), and it is no component of the continuous engine (`plan.py`, `Connected.way`): it has a
+route or a flow with legs, or a keyed read that moves. Its state is the vector of its stores; its
+rates at a time and a state are the local sharing of the network (`network.Instant`) of what its
+connections and endpoints ask there. One evaluation touches only the nonzeros: the settings are
+computed by a schedule, made once for the installed branches, that computes each value after the
+values that it reads, each formula with its compiled code (`Vector`); the sharing of the flows that
+meet no bound is one array operation, and the change of each store is one product with the sparse
+incidence of the connections. A setting reads only the sides that it takes (`reads.py`): a value
+that fails, or that has none now (`since(e)` before the first start), is held, and it fails only an
+evaluation whose taken side reads it. A route's signed request may cross zero: its legs carry the
+positive parts of its rate, which stays continuous.
 
 Sets that integrate together are levels: the settings of a level read the rates that the levels
 before it give, and since the sets share no store, local sharing settles them level by level at each

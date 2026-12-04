@@ -139,7 +139,9 @@ def check_switch_side(seed, family):
     model = builder.finish()
     keys = (Key('plant', ('level',)), Key('plant', ('delivery',)), Key('plant', ('meter', 'actual_rate')))
     config = Configuration(
-        Request(1, everything=False, keys=keys, pieces=256), numerics=Numerics(max_evaluations=512)
+        Request(1, everything=False, keys=keys, pieces=256),
+        numerics=Numerics(max_evaluations=512),
+        method='sparse' if family == 'sparse' else None,
     )
     machine = Run(Plan.of(model, config))
     case = (seed, family, variant, op.__name__, start, str(pace), str(origin), str(slope))
