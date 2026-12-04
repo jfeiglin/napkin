@@ -12,6 +12,16 @@ holds it: the receiver's template, an event's parameters and locals, a trigger's
 solver's inputs and unknowns, the member of a `where`. It resolves each step by what precedes it,
 never by the spelling of a name, so it serves the engine and the oracle as it serves the checker.
 
+**The paths of a program, resolved** (`resolved(program)`, a `Paths`), are the one resolution that
+every reader of a program shares, made once for each program and kept. `paths.of(path, scope)`
+gives a path resolved in a scope (`Resolved`): what its start and each of its steps name (`chain`,
+a `Found` each, as `Resolver.chain` finds them), the type and unit of a read of it (`domain`, in
+the algebra of `core.units`), and whether it is fixed for the run (`fixed`: it names a member, an
+input or a link, `fixed`, through no occurrences of an event, and selects it by lookups of fixed
+keys). `paths.bare(name, scope)` gives what a bare name declares, and `paths.step(found, name)` what
+one step names from what a path named. The checker types each read by it (`typed`); `proofs.Proofs`
+follows each step that it names member by member; the setup's reports read it.
+
 The codes:
 
 - `unknown_name`: a path, a member's value, a link or a start that names nothing in its scope.
@@ -66,7 +76,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import sys
-from collections import Counter
+from collections import Counter, OrderedDict
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import cached_property
@@ -137,9 +147,10 @@ class Found:
     """What a path names. `kind` is `member` (a member of the template `part`), `root`, `value`,
     `flow` (`part` None for any flow of an endpoint's `flows`), `leg` (`forward` or `backward` of
     the route `part`), `endpoint` (`name` is `outflow` or `inflow` of the value `part`), `event`,
-    `occurrence` (of the event `part`), `solver`, `unknown` or `property` (`name` of `of`). `owner`
-    is the template, event, trigger or solver that declares `part`, or ROOT_OWNER. `many` says that
-    it is a collection, or a projection over one."""
+    `occurrence` (of the event `part`), `solver`, `unknown` or `property` (`name` of `of`); and
+    `input`, the binding `part` of an input of a solver, which only `Resolver.bare` gives (a path
+    from it names what its source names). `owner` is the template, event, trigger or solver that
+    declares `part`, or ROOT_OWNER. `many` says that it is a collection, or a projection over one."""
 
     kind: str
     part: Any = None
@@ -176,6 +187,16 @@ def entity_template(value_type):
     return None
 
 
+def fixed(found):
+    """Whether what a path names keeps one value for the run: a member (or a collection of members),
+    an input or a link, or a projection of these. The rule of fixedness: a `where` can also read
+    what is fixed for the life of its member (`Resolver.fixed_test`), and a path is fixed when it
+    also selects what it names by what is fixed (`Resolved.fixed`)."""
+    if found.kind == 'member':
+        return True
+    return found.kind == 'value' and found.part.kind in (p.INPUT, p.LINK)
+
+
 FLOW_PROPERTIES = ('actual_rate', 'request', 'capacity', 'source', 'sink')
 ROUTE_PROPERTIES = ('actual_rate', 'request', 'capacity')
 LEG_VIEW_PROPERTIES = ('actual_rate', 'request', 'source', 'sink')
@@ -202,37 +223,47 @@ RULE_WORDS = {
 
 
 class Resolver:
-    """Resolves paths of one program. `fail(code, part, message)` takes each refusal; with none, the
-    resolver only looks."""
+    """Resolves paths of one program. `fail(code, part, message)` takes each refusal, and the
+    resolver checks what a path holds on the way (a `where` test, a `by` key, a lookup's key); with
+    none, the resolver only looks. `paths` is the program's paths resolved (`resolved`), by which
+    the resolver takes a second look at a path."""
 
-    def __init__(self, program, fail=None):
+    def __init__(self, program, fail=None, paths=None):
         self.program = program
         self.fail = fail or _silent
-        self._quiet = None
+        self.checks = fail is not None
+        self._paths = paths
         self.templates = {template.name: template for template in program.templates}
         self.members = {}
         for template in program.templates:
             for member in template.members:
                 self.members.setdefault(member.id, template)
 
-    def quiet(self):
-        """A resolver of the same program that refuses nothing: for a second look at a path."""
-        if self._quiet is None:
-            self._quiet = self if self.fail is _silent else Resolver(self.program, _silent)
-        return self._quiet
+    @property
+    def paths(self):
+        """The paths of the program resolved (`resolved`)."""
+        if self._paths is None:
+            self._paths = resolved(self.program)
+        return self._paths
 
     def resolve(self, path, scope, where, retained=None):
         """What a path names in a scope, or None after a diagnostic. `retained` names the place of a
         condition that is read again, where no draw may be."""
+        return self.chain(path, scope, where, retained)[-1]
+
+    def chain(self, path, scope, where='', retained=None):
+        """What a path names at its start and at each of its steps, a `Found` each: None from the
+        part that names nothing on, after a diagnostic."""
         found = self.start(path.start, scope, where, retained)
+        chain = [found]
         for step in path.steps:
-            if found is None:
-                return None
-            following = self.step(found, step)
-            if following is None:
-                self.fail('unknown_name', where, f'`{spelled(path)}`: {step!r} names nothing')
-            found = following
-        return found
+            if found is not None:
+                following = self.step(found, step)
+                if following is None:
+                    self.fail('unknown_name', where, f'`{spelled(path)}`: {step!r} names nothing')
+                found = following
+            chain.append(found)
+        return tuple(chain)
 
     def start(self, start, scope, where, retained):
         if isinstance(start, This):
@@ -266,17 +297,19 @@ class Resolver:
         if source is None:
             return None
         if isinstance(start, Where):
-            item = dataclasses.replace(source, many=False)
-            inner = dataclasses.replace(scope, item=item)
-            self.check_expr(start.test, inner, where, retained or 'a where test')
-            self.fixed_test(start.test, inner, where)
+            if self.checks:
+                item = dataclasses.replace(source, many=False)
+                inner = dataclasses.replace(scope, item=item)
+                self.check_expr(start.test, inner, where, retained or 'a where test')
+                self.fixed_test(start.test, inner, where)
             return source
         if isinstance(start, By):
-            if self.step(dataclasses.replace(source, many=False), start.key) is None:
+            if self.checks and self.step(dataclasses.replace(source, many=False), start.key) is None:
                 self.fail('unknown_name', where, f'`by({start.key})`: no such field of a member')
             return source
         if isinstance(start, Lookup):
-            self.lookup_key(start, source, scope, where, retained)
+            if self.checks:
+                self.lookup_key(start, source, scope, where, retained)
             return dataclasses.replace(source, many=False)
         raise TypeError(f'no start: {type(start).__name__}')
 
@@ -284,14 +317,20 @@ class Resolver:
         self.check_expr(lookup.key, scope, where, retained)
 
     def collection(self, path, scope, where, retained):
-        """What a path names, which must be a collection: a collection or a projection over one, or
-        a value that holds a collection (`this.pumps`), which names its members."""
+        """What a path names, which must be a collection (`as_collection`)."""
         found = self.resolve(path, scope, where, retained)
+        collection = self.as_collection(found)
+        if found is not None and collection is None:
+            self.fail('collection', where, f'`{spelled(path)}` is no collection')
+        return collection
+
+    def as_collection(self, found):
+        """What a path names as a collection: a collection or a projection over one, or the members
+        that a value holding a collection names (`this.pumps`); None for anything else."""
         if found is None or found.many:
             return found
         if found.kind == 'value' and isinstance(found.part.type, p.CollectionType):
             return Found('member', self.templates.get(found.part.type.template), many=True)
-        self.fail('collection', where, f'`{spelled(path)}` is no collection')
         return None
 
     def literal(self, literal, scope, where, retained):
@@ -314,13 +353,23 @@ class Resolver:
         return Found('member', self.templates[templates.pop()], many=True)
 
     def local(self, name, scope, where):
-        """A bare name: an input or an unknown of the solver, a capture of the trigger, or a
+        """What a bare name names (`bare`): an input of the solver names what its source names."""
+        found = self.bare(name, scope)
+        if found is None:
+            self.fail('unknown_name', where, f'no bare name {name!r} in this scope')
+        elif found.kind == 'input':
+            # The solver's own check refuses a broken source once, at its binding.
+            return self.paths.found(found.part.source, Scope(scope.template))
+        return found
+
+    def bare(self, name, scope):
+        """What a bare name declares in a scope, as a `Found` whose owner declares it, or None: an
+        input (`input`, the binding) or an unknown of the solver, a capture of the trigger, or a
         parameter, a local or a flow of the event."""
         if scope.solver is not None:
             for binding in scope.solver.inputs:
                 if binding.name == name:
-                    # The solver's own check refuses a broken source once, at its binding.
-                    return self.quiet().resolve(binding.source, Scope(scope.template), where)
+                    return Found('input', binding, scope.solver)
             for unknown in scope.solver.unknowns:
                 if unknown.name == name:
                     return Found('unknown', unknown, scope.solver)
@@ -332,7 +381,6 @@ class Resolver:
             for part in (*scope.event.params, *scope.event.locals):
                 if part.name == name:
                     return Found('value' if isinstance(part, p.Value) else 'flow', part, scope.event)
-        self.fail('unknown_name', where, f'no bare name {name!r} in this scope')
         return None
 
     def step(self, found, name):
@@ -418,21 +466,23 @@ class Resolver:
         return (template, event) if isinstance(event, p.Event) else None
 
     def fixed_test(self, test, scope, where):
-        """A member filter can read its inputs, links, flow ends and occurrence start arguments/time."""
+        """A member filter can read what is fixed for the run (`fixed`: a member, its inputs and its
+        links), and what is fixed for the life of its member: a flow's ends, an occurrence's start
+        arguments and its start time."""
         for name, read in test.reads:
             if not isinstance(read, Path) or read.start != ITEM:
                 continue
-            found = self.quiet().resolve(read, scope, where)
-            fixed = found is None or found.kind == 'member'
-            if found is not None and found.kind == 'value':
-                fixed = found.part.kind in (p.INPUT, p.LINK) or (
-                    isinstance(found.owner, p.Event) and found.part in found.owner.params
+            found = self.paths.found(read, scope)
+            if found is None or fixed(found):
+                continue
+            if found.kind == 'value':
+                settled = isinstance(found.owner, p.Event) and found.part in found.owner.params
+            else:
+                settled = found.kind == 'property' and (
+                    found.name in FIXED_PROPERTIES
+                    or (found.name == 'started' and found.of.kind == 'occurrence')
                 )
-            if found is not None and found.kind == 'property':
-                fixed = found.name in FIXED_PROPERTIES or (
-                    found.name == 'started' and found.of.kind == 'occurrence'
-                )
-            if not fixed:
+            if not settled:
                 self.fail(
                     'where_live', where, f'`{name}` in a where is live state: put a formula on the member'
                 )
@@ -547,6 +597,194 @@ class Resolver:
         except KeyError:
             self.fail('unknown_unit', where, f'no unit {name!r} in the program')
             return None
+
+    def domain(self, kind):
+        """A program type in the unit algebra of `core.units`, by which the checker types expressions: a
+        number has the dimension of its unit, and each other type is a kind of its own."""
+        if isinstance(kind, p.Number):
+            return units.Unit(self.program.unit(kind.unit).dimension)
+        if kind == p.BOOL:
+            return units.BOOLEAN
+        if kind == p.TEXT:
+            return units.STRING
+        if isinstance(kind, p.DistributionType):
+            outcome = self.domain(kind.of)
+            return units.Unit(outcome.dimensions, kind=f'distribution of {outcome.kind}')
+        if isinstance(kind, p.EnumType):
+            return units.Unit(kind=f'enum {kind.enum}')
+        if isinstance(kind, p.EntityType):
+            return units.Unit(kind=f'entity of {kind.template}')
+        if isinstance(kind, p.CollectionType):
+            return units.Unit(kind=f'collection of {kind.template}')
+        if isinstance(kind, p.OccurrenceType):
+            return units.Unit(kind=f'occurrence of {kind.template}.{kind.event}')
+        return units.Unit(kind=str(kind))
+
+    def result_domain(self, found):
+        """The type of one resolved path or of one element in a reduction."""
+        if found.kind in ('value', 'unknown'):
+            return self.domain(found.part.type)
+        if found.kind == 'member':
+            return self.domain(p.EntityType(found.part.name))
+        if found.kind == 'occurrence':
+            return self.domain(p.OccurrenceType(found.owner.name, found.part.name))
+        if found.kind == 'property':
+            parent = found.of
+            if found.name in ('lower', 'upper'):
+                return self.domain(parent.part.type)
+            if found.name in ('mean', 'std'):
+                return self.domain(parent.part.type.of)
+            if found.name in ('started', 'done', 'active'):
+                return units.Unit((('time', 1),)) if found.name == 'started' else units.BOOLEAN
+            if found.name == 'served_fraction':
+                return units.NUMBER
+            if found.name in FIXED_PROPERTIES and parent.part is not None:
+                side = found.name
+                if parent.kind == 'leg' and parent.name == 'backward':
+                    side = 'sink' if side == 'source' else 'source'
+                if isinstance(getattr(parent.part, side), Path):
+                    # A flow has the unit of either store per hour (checked by rate_unit).
+                    return self.domain(p.Number(parent.part.unit)).multiply(units.Unit((('time', 1),)))
+            if found.name in ('actual_rate', 'request', 'capacity'):
+                if parent.part is None:
+                    parent = parent.of  # any connection of this endpoint
+                if parent.kind == 'endpoint':
+                    return self.domain(parent.part.type).multiply(units.Unit((('time', 1),)), divide=True)
+                return self.domain(p.Number(parent.part.unit))
+        raise units.ExpressionError(f'{found.name or found.kind!r} gives no value for an argument')
+
+    def named_domain(self, found):
+        """The domain of a read of what a path names: a collection or a projection over one by the kind
+        of its members, and anything else by its type (`result_domain`)."""
+        if found.many and found.kind == 'member':
+            if found.part is None:
+                return units.Unit(kind='untyped collection')
+            return self.domain(p.CollectionType(found.part.name))
+        value = self.result_domain(found)
+        return units.Unit(value.dimensions, kind=f'projection of {value.kind}') if found.many else value
+
+
+# ---- the paths of a program, resolved ---------------------------------------------------------------
+
+
+@dataclass(frozen=True, eq=False)
+class Resolved:
+    """A path resolved in a scope (`Paths.of`). `chain` holds what its start and each of its steps
+    name, a `Found` each, with None from the part that names nothing on; `found` is what the path
+    names. `domain` is the type and unit of a read of it (`Resolver.named_domain`), None for what
+    gives an expression no value (a flow, an event, an endpoint, a solver, a type whose unit the
+    program lacks). `fixed` says that it is fixed for the run: it names what `fixed` says is fixed,
+    through no occurrences of an event (a start adds one), and its start selects it by what is
+    fixed: each lookup by a fixed key, each source of a collection, and an input of a solver by its
+    source, each so."""
+
+    chain: tuple
+    fixed: bool
+    domain: units.Unit | None
+
+    @property
+    def found(self):
+        """What the path names, or None."""
+        return self.chain[-1]
+
+
+class Paths:
+    """The paths of one program resolved (`resolved(program)`): each path in each scope once, by the
+    checker's resolver (`Resolver.chain`), with its domain and its fixedness (`Resolved`). A path is
+    known by its value and a scope by its parts, so equal paths of one scope share one entry."""
+
+    def __init__(self, program):
+        self.program = program
+        self.resolver = Resolver(program, paths=self)
+        self._resolved = {}
+
+    def of(self, path, scope):
+        """A path resolved in a scope (`Resolved`), found once."""
+        key = (path, _scope_key(scope))
+        found = self._resolved.get(key)
+        if found is None:
+            chain = self.resolver.chain(path, scope)
+            last = chain[-1]
+            named = last is not None and fixed(last) and self._steady(path, scope, chain)
+            found = self._resolved[key] = Resolved(chain, named, self._domain(last))
+        return found
+
+    def found(self, path, scope):
+        """What a path names in a scope (`Found`), or None."""
+        return self.of(path, scope).found
+
+    def bare(self, name, scope):
+        """What a bare name declares in a scope (`Resolver.bare`)."""
+        return self.resolver.bare(name, scope)
+
+    def step(self, found, name):
+        """What one step names from what a path named (`Resolver.step`), or None."""
+        return self.resolver.step(found, name)
+
+    def fixed_reads(self, expression, scope):
+        """Whether each read of an expression is fixed for the run: a member of an enum, or a path that
+        is (`Resolved.fixed`)."""
+        return all(
+            isinstance(read, EnumValue) or (isinstance(read, Path) and self.of(read, scope).fixed)
+            for _, read in expression.reads
+        )
+
+    def _domain(self, found):
+        if found is None:
+            return None
+        try:
+            return self.resolver.named_domain(found)
+        except (KeyError, units.ExpressionError):
+            return None
+
+    def _steady(self, path, scope, chain):
+        """Whether a path selects what it names by what is fixed for the run (`Resolved.fixed`)."""
+        if any(each is not None and each.kind == 'occurrence' and each.many for each in chain):
+            return False
+        start, sources = path.start, ()
+        if isinstance(start, Lookup):
+            if not self.fixed_reads(start.key, scope):
+                return False
+            sources = ((start.source, scope),)
+        elif isinstance(start, (Where, By)):
+            sources = ((start.source, scope),)
+        elif isinstance(start, Literal):
+            sources = tuple((item, scope) for item in start.items)
+        elif isinstance(start, Local):
+            bound = self.resolver.bare(start.name, scope)
+            if bound is not None and bound.kind == 'input':
+                sources = ((bound.part.source, Scope(scope.template)),)
+        return all(self._steady(source, inner, self.of(source, inner).chain) for source, inner in sources)
+
+
+def _scope_key(scope):
+    """A scope by the identity of its parts, which its program holds."""
+    return (id(scope.template), id(scope.event), id(scope.trigger), id(scope.solver), _found_key(scope.item))
+
+
+def _found_key(found):
+    if found is None:
+        return None
+    return (found.kind, id(found.part), id(found.owner), found.many, found.name, _found_key(found.of))
+
+
+# The paths resolved of the last programs that asked, by the program itself: the checker, the proofs
+# and the setup's reports of one program read one table. The program is held with its table, so that
+# no other object can take its place in the memory.
+_PROGRAMS = 8
+_programs = OrderedDict()
+
+
+def resolved(program):
+    """The paths of a program resolved (`Paths`), made once for each of the last programs that asked:
+    the one interface by which a reader of a program learns what each of its paths names."""
+    kept = _programs.get(id(program))
+    if kept is None or kept[0] is not program:
+        kept = _programs[id(program)] = (program, Paths(program))
+        while len(_programs) > _PROGRAMS:
+            _programs.popitem(last=False)
+    _programs.move_to_end(id(program))
+    return kept[1]
 
 
 # ---- the rules of distributions ------------------------------------------------------------------
@@ -928,7 +1166,7 @@ class _Checker(Resolver):
         """(owner key, name) of the store that a flow's end names, or None; with no diagnostic."""
         if not isinstance(end, Path):
             return None
-        found = self.quiet().resolve(end, scope, '')
+        found = self.paths.found(end, scope)
         if found is None or found.kind != 'value':
             return None
         return (owner_key(found.owner), found.part.name)
@@ -1169,61 +1407,6 @@ class _Checker(Resolver):
             {u.name: {'dimensions': dict(u.dimension), 'scale': u.scale} for u in self.program.units}
         )
 
-    def domain(self, kind):
-        """A program type in the unit algebra of `core.units`, by which the checker types expressions: a
-        number has the dimension of its unit, and each other type is a kind of its own."""
-        if isinstance(kind, p.Number):
-            return units.Unit(self.program.unit(kind.unit).dimension)
-        if kind == p.BOOL:
-            return units.BOOLEAN
-        if kind == p.TEXT:
-            return units.STRING
-        if isinstance(kind, p.DistributionType):
-            outcome = self.domain(kind.of)
-            return units.Unit(outcome.dimensions, kind=f'distribution of {outcome.kind}')
-        if isinstance(kind, p.EnumType):
-            return units.Unit(kind=f'enum {kind.enum}')
-        if isinstance(kind, p.EntityType):
-            return units.Unit(kind=f'entity of {kind.template}')
-        if isinstance(kind, p.CollectionType):
-            return units.Unit(kind=f'collection of {kind.template}')
-        if isinstance(kind, p.OccurrenceType):
-            return units.Unit(kind=f'occurrence of {kind.template}.{kind.event}')
-        return units.Unit(kind=str(kind))
-
-    def result_domain(self, found):
-        """The type of one resolved path or of one element in a reduction."""
-        if found.kind in ('value', 'unknown'):
-            return self.domain(found.part.type)
-        if found.kind == 'member':
-            return self.domain(p.EntityType(found.part.name))
-        if found.kind == 'occurrence':
-            return self.domain(p.OccurrenceType(found.owner.name, found.part.name))
-        if found.kind == 'property':
-            parent = found.of
-            if found.name in ('lower', 'upper'):
-                return self.domain(parent.part.type)
-            if found.name in ('mean', 'std'):
-                return self.domain(parent.part.type.of)
-            if found.name in ('started', 'done', 'active'):
-                return units.Unit((('time', 1),)) if found.name == 'started' else units.BOOLEAN
-            if found.name == 'served_fraction':
-                return units.NUMBER
-            if found.name in FIXED_PROPERTIES and parent.part is not None:
-                side = found.name
-                if parent.kind == 'leg' and parent.name == 'backward':
-                    side = 'sink' if side == 'source' else 'source'
-                if isinstance(getattr(parent.part, side), Path):
-                    # A flow has the unit of either store per hour (checked by rate_unit).
-                    return self.domain(p.Number(parent.part.unit)).multiply(units.Unit((('time', 1),)))
-            if found.name in ('actual_rate', 'request', 'capacity'):
-                if parent.part is None:
-                    parent = parent.of  # any connection of this endpoint
-                if parent.kind == 'endpoint':
-                    return self.domain(parent.part.type).multiply(units.Unit((('time', 1),)), divide=True)
-                return self.domain(p.Number(parent.part.unit))
-        raise units.ExpressionError(f'{found.name or found.kind!r} gives no value for an argument')
-
     def read_domain(self, read, scope):
         if isinstance(read, Time | Since | Elapsed):
             return units.Unit((('time', 1),))
@@ -1234,7 +1417,7 @@ class _Checker(Resolver):
                 source = read.source
                 kind = p.EnumType(source.enum) if source.family == 'categorical' else p.Number(source.unit)
                 return self.domain(kind)
-            found = self.quiet().resolve(read.source, scope, '')
+            found = self.paths.found(read.source, scope)
             if (
                 found is not None
                 and found.kind == 'value'
@@ -1242,7 +1425,7 @@ class _Checker(Resolver):
             ):
                 return self.domain(found.part.type.of)
         if isinstance(read, Reduce):
-            found = self.quiet().collection(read.source, scope, '', retained=None)
+            found = self.as_collection(self.paths.found(read.source, scope))
             if found is None:
                 return None
             if read.op == 'count' and (
@@ -1259,16 +1442,10 @@ class _Checker(Resolver):
                 raise units.ExpressionError(f'{read.op} needs a projection of numbers')
             return element
         if isinstance(read, Path):
-            found = self.quiet().resolve(read, scope, '')
-            if found is not None:
-                if found.many and found.kind == 'member':
-                    if found.part is None:
-                        return units.Unit(kind='untyped collection')
-                    return self.domain(p.CollectionType(found.part.name))
-                value = self.result_domain(found)
-                return (
-                    units.Unit(value.dimensions, kind=f'projection of {value.kind}') if found.many else value
-                )
+            named = self.paths.of(read, scope)
+            if named.found is not None:
+                # A read that gives no value has none (`Resolved.domain`): its reason is raised again.
+                return named.domain if named.domain is not None else self.named_domain(named.found)
         return None  # the ordinary path check diagnoses this read
 
     def expression_domain(self, expr, scope):
@@ -1617,7 +1794,7 @@ class _Checker(Resolver):
         if isinstance(source, Distribution):
             return source.enum or None
         if isinstance(source, Path):
-            found = self.quiet().resolve(source, scope, '')
+            found = self.paths.found(source, scope)
             if found is not None and found.kind == 'value':
                 value_type = found.part.type
                 if isinstance(value_type, p.DistributionType):
@@ -1736,7 +1913,7 @@ class _Checker(Resolver):
     def refers(self, name, scope):
         """Whether a bare name of an event refers to something else than the occurrence: a parameter
         that names an entity, a local that names another occurrence, a collection."""
-        found = self.quiet().resolve(Path(Local(name), ()), scope, '')
+        found = self.paths.found(Path(Local(name), ()), scope)
         if found is None or found.kind != 'value':
             return False
         return isinstance(found.part.type, (p.EntityType, p.OccurrenceType, p.CollectionType))
@@ -2013,7 +2190,7 @@ class _Reports:
 
     def __init__(self, program):
         self.program = program
-        self.resolver = Resolver(program)
+        self.paths = resolved(program)
         self.done = set()
 
     def run(self):
@@ -2079,7 +2256,7 @@ class _Reports:
         if path.steps:
             return None
         if isinstance(start, Instances):
-            template = self.resolver.templates.get(start.template)
+            template = self.paths.resolver.templates.get(start.template)
             return None if template is None else (template, list(range(len(template.members))))
         if isinstance(start, Literal):
             if not start.items or not all(_named(item) for item in start.items):
@@ -2143,7 +2320,7 @@ class _Reports:
             return Fraction(0)
         if not isinstance(read, Path):
             return None
-        found = self.resolver.resolve(read, scope, '')
+        found = self.paths.found(read, scope)
         if found is None or found.kind != 'value' or found.many:
             return None
         value = found.part
