@@ -438,9 +438,12 @@ and `paths.step(found, name)` what one step names. Its readers:
   member, a collection its members, an entity parameter each member of its template, and a reference
   to an occurrence each occurrence of its event. A read is fixed when the table says so and when it
   names one thing of one member.
+- `program/solvers.py`: the stores and the rates that a solver reads and determines, and the places
+  that each end of a flow and each `solve_for` entry name member by member (`_Rows`, which follows
+  what each step names through links and the members of collections).
 
-`program/reach.py`, `program/solvers.py` and the plan (`engine/timeline/plan.py`) make a `check.Resolver`
-of their own, and the plan also resolves each path again with its own resolver.
+`program/reach.py` and the plan (`engine/timeline/plan.py`) make a `check.Resolver` of their own, and
+the plan also resolves each path again with its own resolver.
 
 ## Diagnostics
 

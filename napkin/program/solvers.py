@@ -6,7 +6,7 @@ its objectives are the language of a convex problem: affine `==`, `<=` and `>=` 
 conjunction (`and`, `all(...)`), and objectives that are affine, or that are sums of positive parts
 (`max(0 W, request - actual_rate)`) to minimize. `Builder.finish` checks this on every program, of a
 model text or of a test, after the program's own checks (`check.check`), because the program says
-plainly what each read reaches (`check.Resolver`). Each refusal is a `check.Diagnostic` at the origin
+plainly what each read reaches (`check.resolved`). Each refusal is a `check.Diagnostic` at the origin
 of the part:
 
 - **A form that the language leaves out** (`solver_form`): a strict inequality, `!=`, a
@@ -90,17 +90,18 @@ def problems(program):
     for template in program.templates:
         for solver in template.solvers:
             found.extend(_Decision(checker, template, solver).problems())
-    found.extend(_connected(program))
+    found.extend(_connected(program, checker.paths))
     return found
 
 
 class _Checker:
-    """What every decision of a program shares: its resolver, the template of each event, and the
-    incidence of each endpoint (the rate of each flow incident there, for an endpoint's total)."""
+    """What every decision of a program shares: its paths resolved (`check.resolved`), the template
+    of each event, and the incidence of each endpoint (the rate of each flow incident there, for an
+    endpoint's total)."""
 
     def __init__(self, program):
         self.program = program
-        self.resolver = check.Resolver(program)
+        self.paths = check.resolved(program)
         self.event_template = {}
         self.incidence = {}  # (store key, side) -> [(rate key, reversible)]
         for template in program.templates:
@@ -124,7 +125,7 @@ class _Checker:
             for side, end in sides:
                 if not isinstance(end, Path):
                     continue
-                store = self.resolver.resolve(end, scope, '')
+                store = self.paths.found(end, scope)
                 if store is not None and store.kind == 'value':
                     key = ('value', check.owner_key(store.owner), store.part.name)
                     self.incidence.setdefault((key, side), []).append((rate, reversible))
@@ -136,11 +137,11 @@ class _Decision:
 
     def __init__(self, checker, template, solver):
         self.checker, self.solver = checker, solver
-        self.resolver = checker.resolver
+        self.paths = checker.paths
         self.scope = check.Scope(template, solver=solver)
         self.rates, self.values = set(), set()
         for entry in solver.solve_for:
-            found = self.resolver.resolve(entry, self.scope, '')
+            found = self.paths.found(entry, self.scope)
             if found is None:
                 continue
             if found.kind == 'value':
@@ -355,11 +356,11 @@ class _Decision:
     def read(self, read, scope):
         if isinstance(read, Path):
             self.keys(read, scope)
-            return self.found(self.resolver.resolve(read, scope, ''), read)
+            return self.found(self.paths.found(read, scope), read)
         if not isinstance(read, Reduce):
             return KNOWN  # the time, a member of an enum, a history read: known for a solve
         self.keys(read.source, scope)
-        element = self.found(self.resolver.resolve(read.source, scope, ''), read.source)
+        element = self.found(self.paths.found(read.source, scope), read.source)
         if read.op == 'count' or element == KNOWN:
             return KNOWN
         if read.op == 'sum':
@@ -483,7 +484,7 @@ class _Decision:
 # ---- one solver for each connected set -----------------------------------------------------------
 
 
-def _connected(program):
+def _connected(program, paths):
     """`two_solvers`: the solvers whose determined rates lie in one connected set of flows and stores,
     member by member. Nothing to do with fewer than two solvers on members."""
     instances = [
@@ -494,7 +495,7 @@ def _connected(program):
     ]
     if len(instances) < 2:
         return []
-    rows = _Rows(program)
+    rows = _Rows(program, paths)
     parent = {}
 
     def find(node):
@@ -505,26 +506,31 @@ def _connected(program):
         return node
 
     for template in program.templates:
+        scope = check.Scope(template)
         for row in range(len(template.members)):
             for flow in template.flows:
-                rows.join(flow, flow.name, (template.name, row), find, parent)
+                rows.join(flow, flow.name, (template.name, row), scope, find, parent)
             for event in template.events:
+                inner = check.Scope(template, event)
                 for local in event.locals:
                     if isinstance(local, p.Flow):
-                        rows.join(local, f'{event.name}.{local.name}', (template.name, row), find, parent)
+                        rows.join(
+                            local, f'{event.name}.{local.name}', (template.name, row), inner, find, parent
+                        )
     owners, out = {}, []
     for template in program.templates:
         for solver in template.solvers:
+            scope = check.Scope(template, solver=solver)
             # An entry that names the same places at every member is walked once.
-            shared = {entry: None for entry in solver.solve_for if not _own(entry, solver)}
+            shared = {entry: None for entry in solver.solve_for if not _own(entry, scope, paths)}
             for row in range(len(template.members)):
                 name, places = f'{template.members[row].id}.{solver.name}', []
                 for entry in solver.solve_for:
                     if entry not in shared:
-                        places += rows.walk(entry, (template.name, row), solver)
+                        places += rows.walk(entry, (template.name, row), scope)
                         continue
                     if shared[entry] is None:
-                        shared[entry] = rows.walk(entry, (template.name, row), solver)
+                        shared[entry] = rows.walk(entry, (template.name, row), scope)
                     places += shared[entry]
                 sets = {find(('flow', *place[1:])) for place in places if place[0] == 'rate'}
                 other = next(
@@ -544,18 +550,22 @@ def _connected(program):
     return out
 
 
-def _own(path, solver):
+def _own(path, scope, paths):
     """Whether what a path names depends on the member that reads it: it starts at `this`, or a
-    collection, a key or an input of the solver on its way does."""
+    collection, a key or an input of the solver on its way does (what a bare name declares is the
+    checker's, `check.Paths.bare`)."""
     start = path.start
     if isinstance(start, This):
         return True
-    if isinstance(start, Local) and solver is not None:
-        return any(_own(item.source, None) for item in solver.inputs if item.name == start.name)
+    if isinstance(start, Local):
+        bound = paths.bare(start.name, scope)
+        if bound is None or bound.kind != 'input':
+            return False
+        return _own(bound.part.source, check.Scope(scope.template), paths)
     if isinstance(start, (Where, By, Lookup)):
-        return _own(start.source, solver)
+        return _own(start.source, scope, paths)
     if isinstance(start, Literal):
-        return any(_own(item, solver) for item in start.items)
+        return any(_own(item, scope, paths) for item in start.items)
     return False
 
 
@@ -563,29 +573,34 @@ class _Rows:
     """The places that a path names at one member: members as ('member', template, row), stored
     values as ('value', template, row, name) (the root's at row 0 of ''), flows as ('flow', template,
     row, name, flow), and their rates as ('rate', template, row, name). A `where`, a `by` and a
-    lookup stand for every member of their source."""
+    lookup stand for every member of their source. What the start and each step of a path name is
+    the checker's (`check.resolved`): the walk follows it on each member, through the member's links
+    and the members of its collections."""
 
-    def __init__(self, program):
-        self.program = program
+    def __init__(self, program, paths):
+        self.program, self.paths = program, paths
         self.templates = {template.name: template for template in program.templates}
 
-    def join(self, flow, name, at, find, parent):
+    def join(self, flow, name, at, scope, find, parent):
         """Join a flow of a member with the stores at its ends."""
         node = find(('flow', *at, name))
         for connection in flow.legs if flow.kind == p.LEGS else (flow,):
             for end in (connection.source, connection.sink):
                 if isinstance(end, Path):
-                    for place in self.walk(end, at):
+                    for place in self.walk(end, at, scope):
                         if place[0] == 'value':
                             parent[find(place)] = node
 
-    def walk(self, path, at, solver=None):
-        current = self.start(path.start, at, solver)
-        for step in path.steps:
-            current = [found for place in current for found in self.step(place, step)]
+    def walk(self, path, at, scope):
+        """The places that a path of a scope names at the member `at` ((template, row), or None)."""
+        chain = self.paths.of(path, scope).chain
+        current = self.start(path.start, chain[0], at, scope)
+        for name, found in zip(path.steps, chain[1:], strict=True):
+            current = [each for place in current for each in self.step(place, name, found)]
         return current
 
-    def start(self, start, at, solver):
+    def start(self, start, found, at, scope):
+        """The places of the start of a path, which names `found` (`check.Found`)."""
         if isinstance(start, This):
             return [('member', *at)] if at is not None else []
         if isinstance(start, Root):
@@ -597,66 +612,66 @@ class _Rows:
                 return []
             return [('member', template.name, row)]
         if isinstance(start, Instances):
-            template = self.templates.get(start.template)
-            return (
-                [('member', template.name, row) for row in range(len(template.members))] if template else []
-            )
+            if found is None:
+                return []
+            return [('member', found.part.name, row) for row in range(len(found.part.members))]
         if isinstance(start, Literal):
-            return [place for item in start.items for place in self.walk(item, at, solver)]
+            return [place for item in start.items for place in self.walk(item, at, scope)]
         if isinstance(start, (Where, By, Lookup)):
-            return self.walk(start.source, at, solver)
-        if isinstance(start, Local) and solver is not None:
-            for binding in solver.inputs:
-                if binding.name == start.name:
-                    return self.walk(binding.source, at)
+            return self.walk(start.source, at, scope)
+        if isinstance(start, Local):
+            bound = self.paths.bare(start.name, scope)
+            if bound is not None and bound.kind == 'input':
+                return self.walk(bound.part.source, at, check.Scope(scope.template))
         # An unknown of a solver, or a parameter or a local of an occurrence: no place of a member.
         return []
 
-    def step(self, place, name):
+    def step(self, place, name, found):
+        """The places that one step names from a place: what the step names (`found`, the checker's
+        `check.Found`, None for nothing) on the place's member."""
+        if found is None:
+            return []
         kind = place[0]
         if kind == 'root':
-            value = self.program.root_value(name)
-            if value is None:
-                return []
+            value = found.part
             if value.kind == p.COLLECTION:
-                return self.walk(value.init, None) if isinstance(value.init, Path) else []
+                return self.walk(value.init, None, check.Scope()) if isinstance(value.init, Path) else []
             return [('value', '', 0, name)]
         if kind == 'member':
             _, template_name, row = place
-            template = self.templates[template_name]
-            part, member = template.part(name), template.members[row]
-            if isinstance(part, p.Value):
+            if found.kind == 'value':
+                part, template = found.part, self.templates[template_name]
+                member = template.members[row]
                 if part.kind == p.LINK:
                     target = member.link(name)
                     return [] if target is None else [('member', part.type.template, target)]
                 if part.kind == p.COLLECTION:
                     init = member.value(name) or part.init
-                    return self.walk(init, (template_name, row)) if isinstance(init, Path) else []
+                    if not isinstance(init, Path):
+                        return []
+                    return self.walk(init, (template_name, row), check.Scope(template))
                 return [('value', template_name, row, name)]
-            if isinstance(part, p.Flow):
-                return [('flow', template_name, row, name, part)]
-            if isinstance(part, p.Event):
-                return [('event', template_name, row, part)]
+            if found.kind == 'flow':
+                return [('flow', template_name, row, name, found.part)]
+            if found.kind == 'event':
+                return [('event', template_name, row, found.part)]
             return []
         if kind == 'flow':
-            _, template_name, row, flow_name, flow = place
-            if name in RATES:
-                return [('rate', template_name, row, flow_name)]
-            legs = [leg.name for leg in flow.legs] if flow.kind == p.LEGS else ['forward', 'backward']
-            if flow.kind != p.DIRECTED and name in legs:
-                return [('leg', template_name, row, flow_name)]
+            if found.kind == 'property' and name in RATES:
+                return [('rate', *place[1:4])]
+            if found.kind in ('leg', 'flow'):  # a leg of a route, or of a flow with legs
+                return [('leg', *place[1:4])]
             return []
         if kind == 'leg':
-            return [('rate', *place[1:])] if name == 'actual_rate' else []
+            return [('rate', *place[1:])] if found.kind == 'property' and name == 'actual_rate' else []
         if kind == 'event':
-            return [('occurrences', *place[1:])] if name == 'occurrences' else []
+            return [('occurrences', *place[1:])] if found.kind == 'occurrence' else []
         if kind == 'occurrences':
             _, template_name, row, event = place
-            for part in (*event.params, *event.locals):
-                if part.name == name:
-                    if isinstance(part, p.Flow):
-                        return [('flow', template_name, row, f'{event.name}.{name}', part)]
-                    return [('value', template_name, row, f'{event.name}.{name}')]
+            if found.kind == 'flow':
+                return [('flow', template_name, row, f'{event.name}.{name}', found.part)]
+            if found.kind == 'value':
+                return [('value', template_name, row, f'{event.name}.{name}')]
         return []
 
 
