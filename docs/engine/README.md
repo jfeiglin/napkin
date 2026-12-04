@@ -569,7 +569,8 @@ The kinds (`failures.KINDS`):
 | `record_budget` | The history needs more pieces than the budget of pieces: the record stops at the last check that fits. |
 | `chattering` | The rates switch back and forth at a condition or a bound and neither side holds, or the steps of the solver stay shorter than the crossing tolerance. |
 | `departure_unresolved` | The engine cannot find the side of the conditions that the rates take just after an instant. |
-| `integration_failed` | The integrator cannot make its next step, or makes no progress. |
+| `integration_failed` | The integrator cannot make its next step. |
+| `no_progress` | The first event of a segment of the integrator is at its start: the run cannot go on. |
 | `transfer_uncertified` | The engine cannot certify the amount that a curved rate moves over an interval. |
 | `contact_uncertified` | The engine cannot certify the first instant at which a comparison holds. |
 | `strict_threshold` | A strict threshold on a value that changes continuously has no first instant. |

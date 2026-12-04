@@ -117,7 +117,6 @@ def test_an_empty_stock_raises_its_inflow_to_what_its_outflow_asks():
     assert values(program, record, 'tank.level', [0, 4]) == pytest.approx([0, 0], **EXACT)
 
 
-@xfail('audit 4.3; package N2')
 def test_a_stock_that_leaves_its_bound_at_a_tangent_completes_its_horizon():
     """tangent.scn. tank.signal = t^2 / 10^6 h^2 reaches 0.5 at t1 = 1000 / sqrt(2) h. Up to t1, tank.level
     rests on its bound of 1 L. After t1, u = level - 1 L follows u' = (g - u) / L, with g = a t^2 - 2 L,

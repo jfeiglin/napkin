@@ -26,7 +26,8 @@ SUM_ROUNDOFF = 32 * np.finfo(float).eps
 """The roundoff of a float sum, as a part of its gross size (of a row: of its largest term)."""
 
 
-# A stock on its bound (`allocation.StockFaces`).
+# A stock on its bound (`allocation.StockFaces`), and the band of a bound that a step leaves
+# (`continuous.dense.bound_crossings`).
 
 
 def bound_band(factor, floor, level):

@@ -125,6 +125,7 @@ class Roots:
         self.bound_starts = column('bound', 2)
         self.bound_directions = np.array([roots[k].direction for k in kinds.get('bound', [])], dtype=float)
         self.bound_atol = s.atol[self.bound_rows]
+        self.bound_bands = s.faces.bands(self.bound_rows, self.bound_directions)
         self.bound_start_value = -self.bound_directions * self.bound_atol
         self.cash_rows, self.debt_rows = column('repayment', 0, int), column('repayment', 1, int)
         self.floors = column('repayment', 2)
@@ -556,6 +557,7 @@ def radau(
                     roots.bound_rows,
                     roots.bound_limits,
                     roots.bound_directions,
+                    roots.bound_bands,
                     accepted_end=y,
                 )
             ]

@@ -90,7 +90,8 @@ KINDS = {
     'departure_unresolved': (
         'The engine cannot find the side of the conditions that the rates take just after an instant.'
     ),
-    'integration_failed': 'The integrator cannot make its next step, or makes no progress.',
+    'integration_failed': 'The integrator cannot make its next step.',
+    'no_progress': 'The first event of a segment of the integrator is at its start: the run cannot go on.',
     'transfer_uncertified': 'The engine cannot certify the amount that a curved rate moves over an interval.',
     'contact_uncertified': 'The engine cannot certify the first instant at which a comparison holds.',
     'strict_threshold': 'A strict threshold on a value that changes continuously has no first instant.',

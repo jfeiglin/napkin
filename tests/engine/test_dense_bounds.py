@@ -83,62 +83,96 @@ def test_touching_from_the_exterior_does_not_arm_a_new_outward_contact():
     assert bound_crossings(output, 2, 6, [0], [0], [1]) == []
 
 
+def band_exit(amplitude, band):
+    """The first x in (0, 2/3) where amplitude x^2 (1 - x) reaches the band."""
+    low, high = 0.0, 2 / 3
+    for _ in range(200):
+        middle = (low + high) / 2
+        low, high = (middle, high) if amplitude * middle * middle * (1 - middle) < band else (low, middle)
+    return high
+
+
 @pytest.mark.parametrize('direction', [-1, 1])
 @pytest.mark.parametrize('accepted', [None, [0.0]])
-def test_subnormal_departure_must_reach_a_distinct_coordinate(direction, accepted):
-    # x²(1-x) peaks at 4/27. Three minimum subnormals give a peak below half
-    # a representable value, while four give a distinguishable excursion.
-    quantum = math.ulp(0.0)
-    for n, expected in ((3, []), (4, [(2, 0)])):
-        amplitude = n * quantum * direction
-        output = step([0.0], [[0.0, amplitude, -amplitude]])
-        assert bound_crossings(output, 2, 6, [0], [0], [direction], accepted_end=accepted) == expected
-        # The opposite face sees the representable inward departure return at the endpoint.
-        assert bound_crossings(output, 2, 6, [0], [0], [-direction], accepted_end=accepted) == (
-            [(6, 0)] if n == 4 else []
-        )
+def test_a_departure_inside_the_band_of_its_face_is_no_event(direction, accepted):
+    # x²(1-x) peaks at 4/27 of its amplitude. A row that starts on its face makes no event at its start:
+    # an outward lobe inside the band is none, and a lobe past the band is an event where it leaves it.
+    band = 1e-9
+    for amplitude in (6e-9, 9e-9):
+        output = step([0.0], [[0.0, amplitude * direction, -amplitude * direction]])
+        got = bound_crossings(output, 2, 6, [0], [0], [direction], [band], accepted_end=accepted)
+        if amplitude * 4 / 27 < band:
+            assert got == []
+        else:
+            assert len(got) == 1 and got[0][1] == 0
+            assert got[0][0] == pytest.approx(2 + 4 * band_exit(amplitude, band), rel=0, abs=1e-12)
+        # The opposite face sees an inward departure. Past the band it returns at the endpoint.
+        got = bound_crossings(output, 2, 6, [0], [0], [-direction], [band], accepted_end=accepted)
+        assert got == ([(6, 0)] if amplitude * 4 / 27 > band else [])
 
 
 @pytest.mark.parametrize('sign', [-1, 1])
-def test_inward_release_has_a_distinct_level_when_allowance_rounds_away(sign):
+def test_inward_release_has_a_distinct_level_when_the_band_rounds_away(sign):
     from napkin.engine.allocation import StockFaces
 
     level = np.array([1230980.1235242249])
     low, high = np.array([sign > 0]), np.array([sign < 0])
     faces = StockFaces(level - 1, level + 1, [1.0], 1e-9)
-    armed = faces.armed(low, high, releases=(level, 1e-12))
+    armed = faces.armed(low, high, releases=level)
     assert armed.kinds == ('release',)
     assert armed.levels[0] == math.nextafter(level[0], sign * math.inf)
 
 
-def test_monotone_departure_without_a_separate_endpoint_requires_a_distinct_coordinate():
-    for coordinate, delta in ((1.5, math.ulp(1.5)), (0.0, math.ulp(0.0))):
-        output = step([coordinate], [[delta, 0.0, 0.0]])
-        assert bound_crossings(output, 2, 3, [0], [coordinate], [1]) == []
-        assert bound_crossings(output, 2, 6, [0], [coordinate], [1]) == [(2, 0)]
+def test_a_held_stock_watches_the_edge_of_the_band_of_its_bound_and_a_free_one_its_bounds():
+    from napkin.engine.allocation import StockFaces
+
+    faces = StockFaces(np.array([1.0, 1.0]), np.array([5.0, 5.0]), [1.0, 1.0], 1e-9)
+    armed = faces.armed(np.array([True, False]), np.array([False, False]), releases=np.array([1.0, 3.0]))
+    assert armed.kinds == ('lower bound', 'upper bound', 'release')
+    assert armed.rows.tolist() == [1, 1, 0]
+    assert armed.levels.tolist() == [1.0, 5.0, 1.0 + 1e-9]
+    assert armed.directions.tolist() == [-1, 1, 1]
+    assert armed.bands.tolist() == [1e-9, 5e-9, 0.0]
+
+
+def test_a_monotone_departure_from_a_face_is_an_event_where_it_leaves_the_band():
+    for coordinate in (1.5, 0.0):
+        band = 1e-9 * max(1.0, coordinate)
+        output = step([coordinate], [[2 * band, 0.0, 0.0]])
+        assert bound_crossings(output, 2, 3, [0], [coordinate], [1], [band]) == []
+        assert bound_crossings(output, 2, 6, [0], [coordinate], [1], [band]) == [(pytest.approx(4.0), 0)]
+        # Without a band, the face is exact: the step leaves it at once.
+        assert bound_crossings(output, 2, 3, [0], [coordinate], [1]) == [(2, 0)]
 
 
 @pytest.mark.parametrize('direction', [-1, 1])
 @pytest.mark.parametrize('accepted_end', [False, True])
 def test_initial_rounding_excursion_does_not_hide_a_later_real_return(direction, accepted_end):
     level = 4.0
+    band = 1e-9 * level
     epsilon = 2.0**-30
     for cubic in (0.0, 2.0):
-        # The first maximum of eps*x - x² + a*x³ is far below half an ULP
-        # at the stock's face. Both cubics then go visibly inward. Only the
-        # cubic with a positive last term returns to the face from the interior.
+        # The first maximum of eps*x - x² + a*x³ is far inside the band of the
+        # stock's face. Both cubics then leave the band inward. Only the cubic
+        # with a positive last term returns to the face from the interior.
         output = step([level], [[direction * epsilon, -direction, direction * cubic]])
         end = [level + direction * (epsilon - 1 + cubic)] if accepted_end else None
-        result = bound_crossings(output, 2, 6, [0], [level], [direction], accepted_end=end)
+        result = bound_crossings(output, 2, 6, [0], [level], [direction], [band], accepted_end=end)
         if cubic == 0:
             assert result == []
         else:
             x = (1 + math.sqrt(1 - 8 * epsilon)) / 4
             assert len(result) == 1 and result[0][1] == 0
             assert result[0][0] == pytest.approx(2 + 4 * x, rel=0, abs=2e-15)
-    # Increase the first slope until the initial outward lobe is representable.
-    output = step([level], [[direction * 2.0**-20, -direction, 0.0]])
-    assert bound_crossings(output, 2, 6, [0], [level], [direction]) == [(2, 0)]
+    # Increase the first slope until the initial outward lobe leaves the band: the event is where
+    # it leaves it, after the start. The edge of the band is a float near the face.
+    slope = 2.0**-10
+    output = step([level], [[direction * slope, -direction, 0.0]])
+    edge = (level + direction * band - level) * direction
+    x = (slope - math.sqrt(slope * slope - 4 * edge)) / 2
+    assert bound_crossings(output, 2, 6, [0], [level], [direction], [band]) == [
+        (pytest.approx(2 + 4 * x, rel=0, abs=1e-15), 0)
+    ]
 
 
 @pytest.mark.parametrize('direction', [-1, 1])

@@ -76,7 +76,7 @@ from ..continuous.transfers import (
     radau_amount,
 )
 from ..failures import SimulationError
-from ..numerics import STALLED_STEPS
+from ..numerics import STALLED_STEPS, bound_band
 from ..requests import within_band
 from .collections import combined, dynamic_value, looked_up, selected
 from .contacts import put_bounds
@@ -1496,9 +1496,7 @@ class Sparse(MovingTransfers, Way):
             for i, data in self.measured.uncertain.items():
                 departure.record_tie(self.recorder, self.t, self.stores[i], *data)
 
-        self.armed_faces = self.faces.armed(
-            self.lower_flags, self.upper_flags, releases=(self.held_levels, self.atol)
-        )
+        self.armed_faces = self.faces.armed(self.lower_flags, self.upper_flags, releases=self.held_levels)
         if self.constant_requests:
             self.amounts.held_solution(self.last_carried, self.t)
             self.held_since = self.t
@@ -1708,11 +1706,33 @@ class Sparse(MovingTransfers, Way):
                 kind='chattering',
             )
 
-    def _failed(self, t, why):
-        """What a failure of the solver at time t says: why, and where a setting reads a store through
-        a condition, that the rates switch back and forth there (chattering), with the stores and the
-        flows."""
+    def _failed(self, t, why, events=None):
+        """What a failure of the solver at time t says: why, and what the solver did. With `events`, the
+        segment ends at its start (it makes no progress): each event there, by its kind, and for a store,
+        its level against the band of its bound (`numerics.bound_band`). Without, the rates switch back
+        and forth (a reversal or a stall): where a setting reads a store through a condition, the stores
+        and the flows."""
         found = integrate.stopped(t, why)
+        if events is not None:
+            said = []
+            for _, name, kind in events:
+                if isinstance(name, tuple):
+                    said.append(f'a {kind} of the switch ({nodes.text(name[0])}, {nodes.text(name[1])})')
+                elif kind == 'key':
+                    said.append(f'a change of the key {name}')
+                else:
+                    lower = kind == 'lower bound' or (kind == 'release' and self.lower_flags[name])
+                    bound = float((self.lower if lower else self.upper)[name])
+                    floor = (self.faces.low_floor if lower else self.faces.high_floor)[name]
+                    level = float(self.y[name])
+                    band = float(bound_band(self.faces.factor, floor, level))
+                    side = 'lower' if lower else 'upper'
+                    said.append(
+                        f'a {kind} event of {self.stores[name]}, whose level {level!r} is '
+                        f'{level - bound!r} from its {side} bound {bound!r}, against a band of {band!r}'
+                    )
+            said = '; '.join(said) or 'a time when a request meets a limit'
+            return f'{found}: the segment ends at its start, at {said}'
         if not self.switches:
             return found
         stores = ', '.join(sorted(self.switches))
@@ -1922,7 +1942,7 @@ class Sparse(MovingTransfers, Way):
             ) from None
         if solver.status == 'failed':
             raise SimulationError(
-                self._failed(solver.t, f'the solver failed ({message})'), kind='integration_failed'
+                integrate.stopped(solver.t, f'the solver failed ({message})'), kind='integration_failed'
             )
         start, end = solver.t_old, solver.t
         self._count(start, end)
@@ -1952,8 +1972,9 @@ class Sparse(MovingTransfers, Way):
             end = min(at for at, _, _ in events)
             y = solution(end)
         if ended and end <= self.first:
+            at_start = [event for event in events if event[0] <= end]
             raise SimulationError(
-                self._failed(end, 'Integration made no progress'), kind='integration_failed'
+                self._failed(end, 'Integration made no progress', at_start), kind='no_progress'
             )
         self.pending = (start, end, solution, np.array(y, dtype=float), ended)
         self._history_span()
