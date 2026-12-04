@@ -182,7 +182,7 @@ from ..core.expr import DEEPEST
 from ..core.fold import walked
 from ..core.literals import Literals
 from ..core.units import authored_decimal, dimension_power, rational, scale_of, support_fits
-from ..program.check import DISTRIBUTION_PARAMETERS, distribution_rule
+from ..program.check import DISTRIBUTION_PARAMETERS, chosen_kind, distribution_rule, solver_part
 from ..program.config import Numerics
 from ..program.refs import MemberOrder, numeric_support
 from .language import nodes as n
@@ -3750,17 +3750,10 @@ class Resolver:
             if not isinstance(node.value, (n.Name, n.Member, n.Collection)) and not (
                 isinstance(node.value, n.Method) and node.value.name in KEYED
             ):
-                self.fail(
-                    'solver_input',
-                    f'the input {node.name} names a value, a flow, a member or a collection by its path: '
-                    'put a calculation in a formula of the entity, and name the formula',
-                    node,
-                )
+                self.fail(*solver_part('calculation', name=node.name), node)
             found = self.path(node.value, Scope(self.scopes[solver].owner))
             if found.start == ('time',):
-                self.fail(
-                    'solver_input', f'the input {node.name} names the time, which a solver reads as t', node
-                )
+                self.fail(*solver_part('time', name=node.name), node)
         except Refused:
             self.done[path] = None
             raise
@@ -3774,17 +3767,10 @@ class Resolver:
         declared, retained = self.declared_type(node.type)
         if declared == BOOL or isinstance(declared, EnumOf):
             self.fail(
-                'nonlinear',
-                f'the unknown {node.name} is {declared}: a solver chooses numbers, and a yes-or-no '
-                'problem is left out of the language',
-                node,
+                *solver_part('chosen', subject=f'the unknown {node.name}', kind=_chosen(declared)), node
             )
         if retained or not isinstance(declared, Num):
-            self.fail(
-                'type',
-                f'the unknown {node.name} is a number, not {"a formula" if retained else declared}',
-                node,
-            )
+            self.fail(*solver_part('number', name=node.name), node)
         init = None
         if node.value is not None:
             init = self.expression(node.value, scope, declared)
@@ -3843,44 +3829,19 @@ class Resolver:
                     else of.flow.rpartition('.')[0].rpartition('.')[2]
                 )
                 if of.view:
-                    self.fail(
-                        'solve_for',
-                        f"{written} follows its route's one signed rate: name {parent}.actual_rate",
-                        node,
-                    )
+                    self.fail(*solver_part('route_leg', entry=written, parent=parent), node)
                 if of.flow and of.flow not in self.syntax:
-                    self.fail(
-                        'solve_for',
-                        f'{written} is a leg, served at the fraction of its flow: name '
-                        f'{parent}.served_fraction',
-                        node,
-                    )
+                    self.fail(*solver_part('leg', entry=written, parent=parent), node)
                 if of.flow:
                     return found
             if isinstance(of, EndOf):
-                self.fail(
-                    'solve_for',
-                    f'{written} is the total of an endpoint, which follows its flows: name the actual_rate '
-                    'of each flow',
-                    node,
-                )
+                self.fail(*solver_part('endpoint', entry=written), node)
         value = self.value(found.part) if found.part in self.syntax else None
         kind = found.type.of if isinstance(found.type, Many) else found.type
         if value is not None and value.kind == STATE and (kind == BOOL or isinstance(kind, EnumOf)):
-            self.fail(
-                'nonlinear',
-                f'{written} is {kind}: a solver chooses numbers, and a yes-or-no problem is left out of '
-                'the language',
-                node,
-            )
+            self.fail(*solver_part('chosen', subject=written, kind=_chosen(kind)), node)
         if value is None or value.kind != STATE or not isinstance(kind, Num):
-            what = 'an unknown of a solver' if value is not None and value.kind == UNKNOWN else kind
-            self.fail(
-                'solve_for',
-                f'a solver cannot determine {written}, which is {what}: name a stored number, the '
-                'actual_rate of a flow or a route, or a served_fraction',
-                node,
-            )
+            self.fail(*solver_part('determined', entry=written), node)
         return found
 
     # ---- members -----------------------------------------------------------------------------------
@@ -5253,6 +5214,12 @@ def _spelled(node):
     if isinstance(node, (n.Member, n.Method)):
         return f'{_spelled(node.base)}.{node.name}' + ('(...)' if isinstance(node, n.Method) else '')
     return 'this expression'
+
+
+def _chosen(kind):
+    """A yes/no or a member of an enum, as the refusal of a solver that would choose it names it
+    (`check.chosen_kind`): `a member of enum[ON, OFF]`."""
+    return chosen_kind(None if kind == BOOL else kind)
 
 
 def _written(value):

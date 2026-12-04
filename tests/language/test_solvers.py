@@ -14,8 +14,10 @@ from napkin.model.compile import compile_text
 from napkin.model.language.format import format_text
 from napkin.model.language.parse import parse
 from napkin.model.language.problems import LanguageError
+from napkin.program import build
 from napkin.program import parts as p
 from napkin.program.canonical import program_bytes
+from napkin.program.check import ProgramError
 from napkin.program.refs import THIS, Instances, Local, Path
 from tests.program.examples import EXAMPLES, UNITS
 
@@ -761,6 +763,123 @@ def test_an_input_and_a_caller_of_a_solver_are_refused_by_their_codes(replace, b
     error = refused(text)
     assert error.codes == [code], error
     assert words in error.problems[0].message, error.problems[0].message
+
+
+PARTS = """
+    tank:
+        water: L = 10 in [0, 20]
+
+    east:
+        crew: crew_h = 4 in [0, 8]
+        flow draw: tank.water -> SINK
+            request = 3 L/h
+
+    west:
+        on: bool = true
+        water: L = 5 in [0, 10]
+
+    channel:
+        flow link: west.water <-> tank.water
+            capacity = 3 L/h
+        flow restore:
+            flow labor: east.crew -> SINK
+                request = 2 crew_h/h
+            flow work: tank.water -> SINK
+                request = 1 L/h
+
+    provider:
+        plan = solver:
+            inputs:
+                e = east.draw
+                leg = channel.link.backward
+                labor = channel.restore.labor
+            solve_for:
+                x: L/h in [0 L/h, 10 L/h]
+                {entry}
+    """
+
+
+def built_refusals(part):
+    """The refusals of the program of `PARTS`, with `part` in place of its entry."""
+    b = build.Builder(UNITS)
+    b.enum('enum[ON, OFF]', 'ON', 'OFF')
+    tank = b.entity('tank', build.value('water', 'L', 10, lower=0, upper=20))
+    east = b.entity(
+        'east',
+        build.value('crew', 'crew_h', 4, lower=0, upper=8),
+        build.flow('draw', tank.water, build.SINK, request=build.q(3, 'L/h')),
+    )
+    west = b.entity(
+        'west', build.value('on', build.BOOL, True), build.value('water', 'L', 5, lower=0, upper=10)
+    )
+    channel = b.entity(
+        'channel',
+        build.route('link', west.water, tank.water, capacity=build.q(3, 'L/h')),
+        build.legs(
+            'restore',
+            build.flow('labor', east.crew, build.SINK, request=build.q(2, 'crew_h/h')),
+            build.flow('work', tank.water, build.SINK, request=build.q(1, 'L/h')),
+        ),
+    )
+    inputs = (
+        build.given('e', east.draw),
+        build.given('leg', channel.link.backward),
+        build.given('labor', channel.restore.labor),
+    )
+    x = build.unknown('x', 'L/h', lower=build.q(0, 'L/h'), upper=build.q(10, 'L/h'))
+    b.entity('provider', build.solver('plan', *inputs, x, part))
+    with pytest.raises(ProgramError) as caught:
+        b.finish()
+    return [(found.code, found.message) for found in caught.value.diagnostics]
+
+
+@pytest.mark.parametrize(
+    ('entry', 'part'),
+    [
+        ('ok: bool', lambda: build.unknown('ok', build.BOOL)),
+        ('state: enum[ON, OFF]', lambda: build.unknown('state', p.EnumType('enum[ON, OFF]'))),
+        ('note: text', lambda: build.unknown('note', build.TEXT)),
+        ('west.on', lambda: build.solve_for(build.named('west').on)),
+        ('e.request', lambda: build.solve_for(build.local.e.request)),
+        ('x', lambda: build.solve_for(build.local.x)),
+        (
+            'tank.water.outflow.actual_rate',
+            lambda: build.solve_for(build.named('tank').water.outflow.actual_rate),
+        ),
+        (
+            'channel.link.forward.actual_rate',
+            lambda: build.solve_for(build.named('channel').link.forward.actual_rate),
+        ),
+        ('leg.actual_rate', lambda: build.solve_for(build.local.leg.actual_rate)),
+        (
+            'channel.restore.labor.actual_rate',
+            lambda: build.solve_for(build.named('channel').restore.labor.actual_rate),
+        ),
+        ('labor.actual_rate', lambda: build.solve_for(build.local.labor.actual_rate)),
+    ],
+)
+def test_a_part_of_a_solver_is_refused_with_one_code_and_one_message_in_both_front_ends(entry, part):
+    """An unknown that is no number, and a `solve_for` entry that a solver cannot determine: the
+    analysis of a model text refuses each where it is declared, and the checker of a program refuses
+    it with the same code and the same message (`check.SOLVER_PARTS`)."""
+    error = refused(PARTS.format(entry=entry))
+    written = [(problem.code, problem.message) for problem in error.problems]
+    assert len(written) == 1 and written == built_refusals(part()), written
+
+
+@pytest.mark.parametrize(
+    ('source', 'made'),
+    [('east.draw.request * 2', lambda: build.named('east').draw.request * 2), ('t', lambda: build.t)],
+    ids=['calculation', 'time'],
+)
+def test_an_input_of_a_solver_that_names_no_path_is_refused_with_one_code_and_one_message(source, made):
+    """The builder refuses at once an input that a program cannot hold, with the code and the
+    message of the analysis of a model text."""
+    error = refused(PARTS.format(entry='').replace('e = east.draw', f'e = {source}'))
+    with pytest.raises(ProgramError) as caught:
+        build.given('e', made())
+    (found,) = caught.value.diagnostics
+    assert [(problem.code, problem.message) for problem in error.problems] == [(found.code, found.message)]
 
 
 def test_a_member_gives_its_template_no_solver():

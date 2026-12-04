@@ -355,6 +355,9 @@ CASES = [
         ),
         'tank.s',
     ),
+    ('nonlinear', lambda b: tank(b, solver('s', unknown('open', BOOL))), 'tank.s.open'),
+    ('type', lambda b: tank(b, solver('s', unknown('note', builders.TEXT))), 'tank.s.note'),
+    ('kind', lambda b: tank(b, solver('s', value('kept', 'L', formula(this.water)))), 'tank.s.kept'),
     ('priority_item', route_bare_in_priority, 'tank.other.outflow'),
     ('priority_item', priority_elsewhere, 'tank.spare.outflow'),
     ('enum_member', enum_outside, 'door.state'),
@@ -436,7 +439,7 @@ def test_each_code_has_a_case():
     for line in checker.__doc__.splitlines():
         if line.startswith('- `'):
             documented.update(re.findall(r'`(\w+)`', line.split(':')[0]))
-    assert len(documented) == 34
+    assert len(documented) == 35
     assert documented - {'unbound_symbol', 'none_value'} == {case[0] for case in CASES}
 
 

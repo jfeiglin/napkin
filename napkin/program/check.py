@@ -34,7 +34,8 @@ The codes:
   yes/no, a flow with legs and ends, a parameter with an initializer, an unknown rating, a reference
   to an occurrence that is no local of an event or starts from no path of an occurrence of its
   event, `parts.OccurrenceType`; a stored value, an input or a formula that holds members, which
-  a link or a collection holds, or a distribution, which a distribution or an input holds).
+  a link or a collection holds, or a distribution, which a distribution or an input holds; an
+  unknown of a solver that is not stored).
 - `link_unset`, `no_value`: a member that leaves a link without a row, or a value with no starting
   value (D4).
 - `two_writers`: a value or a rate that a solver determines and a stage, a second solver or a flow
@@ -54,7 +55,12 @@ The codes:
 - `trigger_start`: a trigger that does anything but start its own event.
 - `local_order`: a plain initializer of an event local, or a plain property of an event's flow,
   that reads a local declared below it (D14).
-- `solve_for`: an entry that a solver cannot determine.
+- `solve_for`, `nonlinear`: an entry of `solve_for` that a solver cannot determine (a leg, which
+  follows its route's rate or its flow's fraction; an endpoint's total, which follows its flows;
+  anything but a stored number, the actual rate of a directed flow or of a route and the served
+  fraction of a flow with legs); a yes/no or a member of an enum that a solver would choose, as an
+  unknown or as an entry of `solve_for` (`nonlinear`, the yes-or-no problem). A model text gives
+  these refusals, and those of an input of a solver, with the same codes and words (`SOLVER_PARTS`).
 - `priority_item`: a `priority(...)` item that is not a flow or a leg at that endpoint.
 - `enum_member`, `distribution`: a member that is not in its enum; a distribution with an unknown
   family or the wrong parameters, or whose parameters break its family's rule
@@ -64,8 +70,9 @@ The codes:
   a bound, a request, a delay, an assignment, a test that is no yes/no); `unit` among numbers and
   `type` otherwise. A bare zero has every unit of a number (`typed`). Also `type`: a read of what
   gives no value (a flow, an endpoint, an event, a solver, an allocation, `SOURCE` or `SINK`), a
-  sum, a min or a max of what are no numbers, and a `where` over flows that reads an end of a flow
-  other than in `==` or `!=` with a stored number or with the other end.
+  sum, a min or a max of what are no numbers, a `where` over flows that reads an end of a flow
+  other than in `==` or `!=` with a stored number or with the other end, and an unknown of a solver
+  that is no number, no yes/no and no member of an enum.
 - `cycle`: starting values that read each other: a value needs what its initializer reads, and a
   formula what it reads, member by member through the links of each row (`cycles`).
 - `collection`, `duplicate_literal`, `where_live`: one thing where a collection is needed or the
@@ -260,6 +267,7 @@ ROUTE_PROPERTIES = ('actual_rate', 'request', 'capacity')
 LEG_VIEW_PROPERTIES = ('actual_rate', 'request', 'source', 'sink')
 ENDPOINT_PROPERTIES = ('actual_rate', 'capacity', 'request', 'allocation')
 FIXED_PROPERTIES = ('source', 'sink')
+RATES = ('actual_rate', 'served_fraction')  # the rates that a `solve_for` entry can name
 SETTABLE_PROPERTIES = ('request', 'capacity', 'allocation')
 TIME = units.Unit((('time', 1),))  # the domain of a time: a delay, `t`, `since(...)`
 
@@ -1008,6 +1016,53 @@ def _mass(low, high):
     if low > 0:
         return (math.erfc(low / root) - math.erfc(high / root)) / 2
     return (math.erfc(-high / root) - math.erfc(-low / root)) / 2
+
+
+# ---- the refusals of the parts of a solver ----------------------------------------------------------
+
+# The code and the words of each refusal of an unknown, a `solve_for` entry or an input of a solver,
+# which both front ends give (`solver_part`): `semantic.py` for a model text, `_Checker.solver` and
+# `build.given` for a program. A solver chooses numbers: a yes/no or a member of an enum (`kind`)
+# that it would choose is a yes-or-no problem. A leg follows its route's rate or its flow's fraction,
+# and an endpoint's total its flows. An input follows a path, so a calculation goes in a formula.
+SOLVER_PARTS = {
+    'chosen': (
+        'nonlinear',
+        '{subject} is {kind}: a solver chooses numbers, and a yes-or-no problem is left out of the language',
+    ),
+    'number': ('type', 'the unknown {name} is a number: declare it with a unit or as a plain number'),
+    'route_leg': ('solve_for', "{entry} follows its route's one signed rate: name {parent}.actual_rate"),
+    'leg': (
+        'solve_for',
+        '{entry} is a leg, served at the fraction of its flow: name {parent}.served_fraction',
+    ),
+    'endpoint': (
+        'solve_for',
+        '{entry} is the total of an endpoint, which follows its flows: name the actual_rate of each flow',
+    ),
+    'determined': (
+        'solve_for',
+        'a solver cannot determine {entry}: name a stored number, the actual_rate of a flow or a route, '
+        'or a served_fraction',
+    ),
+    'calculation': (
+        'solver_input',
+        'the input {name} names a value, a flow, a member or a collection by its path: put a calculation '
+        'in a formula of the entity, and name the formula',
+    ),
+    'time': ('solver_input', 'the input {name} names the time, which a solver reads as t'),
+}
+
+
+def solver_part(rule, **places):
+    """The code and the message of the refusal `rule` of a part of a solver (`SOLVER_PARTS`)."""
+    code, words = SOLVER_PARTS[rule]
+    return code, words.format(**places)
+
+
+def chosen_kind(enum=None):
+    """The `kind` of the refusal `chosen`: a yes/no, or a member of the enum named `enum`."""
+    return 'a yes/no' if enum is None else f'a member of {enum}'
 
 
 class _Checker(Resolver):
@@ -2141,8 +2196,22 @@ class _Checker(Resolver):
             self.resolve(binding.source, Scope(template), binding.origin)
         for unknown in solver.unknowns:
             prior = len(self.diagnostics)
-            if unknown.kind != p.STATE or not isinstance(unknown.type, p.Number):
-                self.fail('kind', unknown.origin, f'the unknown {unknown.name!r} is a number')
+            if unknown.kind != p.STATE:
+                self.fail(
+                    'kind',
+                    unknown.origin,
+                    f'the unknown {unknown.name} is of the kind {p.STATE}, not {unknown.kind}',
+                )
+            elif isinstance(unknown.type, (p.Bool, p.EnumType)):
+                code, message = solver_part(
+                    'chosen',
+                    subject=f'the unknown {unknown.name}',
+                    kind=chosen_kind(getattr(unknown.type, 'enum', None)),
+                )
+                self.fail(code, unknown.origin, message)
+            elif not isinstance(unknown.type, p.Number):
+                code, message = solver_part('number', name=unknown.name)
+                self.fail(code, unknown.origin, message)
             for part in (unknown.init, unknown.lower, unknown.upper, unknown.scale):
                 self.check_expr(part, scope, unknown.origin, 'a solver')
                 self.typed(
@@ -2167,7 +2236,8 @@ class _Checker(Resolver):
                 self.fail('type', objective.origin, f'an objective is a number, not {self.shown(found)}')
 
     def solve_for(self, entry, scope, solver):
-        """An entry of `solve_for`: a stored number, or a flow's actual rate or served fraction."""
+        """An entry of `solve_for`: a stored number, the actual rate of a directed flow or of a route,
+        or the served fraction of a flow with legs."""
         found = self.resolve(entry, scope, solver.origin)
         if found is None:
             return
@@ -2180,17 +2250,34 @@ class _Checker(Resolver):
             if found.name in names and not (parent is not None and parent.kind == 'flow'):
                 key = ('rate', owner_key(found.of.owner), flow.name)
         if key is None:
-            self.fail(
-                'solve_for',
-                solver.origin,
-                f'a solver cannot determine `{spelled(entry)}`: name a stored number, '
-                "a flow's actual_rate, or a served_fraction",
-            )
+            code, message = self.undetermined(entry, found)
+            self.fail(code, solver.origin, message)
             return
         # One solver that names a value twice (by its path and through an input) is its one writer.
         writers = self.solved.setdefault(key, [])
         if solver.origin not in writers:
             writers.append(solver.origin)
+
+    @staticmethod
+    def undetermined(entry, found):
+        """The code and the message of a `solve_for` entry that names what a solver cannot determine
+        (`SOLVER_PARTS`), by the rules of a model text in their order (`semantic.Resolver.determined`).
+        The refusal of a leg names its route or its flow by the path to the leg, or by its name where
+        an input names the leg."""
+        written = spelled(entry)
+        parent = spelled(Path(entry.start, entry.steps[:-2])) if len(entry.steps) > 1 else None
+        of = found.of if found.kind == 'property' and found.name in RATES else None
+        rate = of is not None and found.name == 'actual_rate'
+        if rate and of.kind == 'leg':
+            return solver_part('route_leg', entry=written, parent=parent or of.part.name)
+        if rate and of.kind == 'flow' and of.of is not None and of.of.kind == 'flow':
+            return solver_part('leg', entry=written, parent=parent or of.of.part.name)
+        if of is not None and of.kind == 'endpoint':
+            return solver_part('endpoint', entry=written)
+        value_type = found.part.type if found.kind == 'value' and found.part.kind == p.STATE else None
+        if isinstance(value_type, (p.Bool, p.EnumType)):
+            return solver_part('chosen', subject=written, kind=chosen_kind(getattr(value_type, 'enum', None)))
+        return solver_part('determined', entry=written)
 
     def writers(self):
         """One writer for each value: a solver's result has no other solver, stage or flow."""
