@@ -7,8 +7,10 @@ Its entry gives them values in written order (D14): its parameters take the argu
 caller evaluated (each within its parameter's entry bounds), `started` the time, `done` false and
 `active` true, then each local and each plain setting of its flows its initializer, which reads what
 is above it; a draw there is the occurrence's (`chance.py`), and a local distribution is its own. A
-stored number of an occurrence takes its size there, and its bounds. Its flows join the network at
-the settling of the round (`ways.py`).
+stored number of an occurrence takes its size there, and its bounds. A parameter is admitted within
+the band of its bound (`Run.admitted`); a local starts as a write with no traffic does, on its bound
+within the band of the value there (`Run.start_ranged`). Past the band, the run stops. Its flows join
+the network at the settling of the round (`ways.py`).
 
 Then it goes through its steps in order (spec, "Time, waiting and completion"):
 
@@ -26,11 +28,13 @@ Then it goes through its steps in order (spec, "Time, waiting and completion"):
   (`triggers.py`), and goes on in that round.
 
 At the end of its steps it finishes normally (`complete`). Each of its stores that a flow or a move
-met, its own or another occurrence's, must be empty, within its tolerance, or the run fails and
-names the occurrence, the store, the amount and its unit, and the time (retirement). Each of its
-formulas, the settings of its flows included, keeps the value that it has then, or the reason why it
-has none (D7). Its flows leave the network at the settling of the round, and read zero from then on.
-`done` becomes true and `active` false: the occurrence is a stable record.
+met, its own or another occurrence's, must be empty, within the band of a residue of the store at
+zero: the band of the store there, or the roundoff of the amounts that went through it
+(`Books.band`, `Books.traffic`). Else the run fails and names the occurrence, the store, the amount
+and its unit, and the time (retirement). Each of its formulas, the settings of its flows included,
+keeps the value that it has then, or the reason why it has none (D7). Its flows leave the network at
+the settling of the round, and read zero from then on. `done` becomes true and `active` false: the
+occurrence is a stable record.
 
 **A finished occurrence is frozen** (docs/design/decisions.md, change 24 b, amended at change 29). An assignment
 and an authored move of any nonzero amount fail by name (`writable`). For each physical store of
@@ -172,6 +176,8 @@ class Occurrences:
         for name in made.stores:
             if name in plan.stocks:
                 run.stock_state.open(name, run.env[name], node=plan.values[name].node)
+                # It opens on the exact value of its initializer, which starts within its range too.
+                self._ranged(name, run.env[name])
         for flow in made.flows:
             for connection in plan.flows[flow].connections:
                 for end in (connection.source, connection.sink):
@@ -230,12 +236,7 @@ class Occurrences:
             low, high, number = run.initial_range(name, *bounds, number)
             run.bounds[name] = low, high
             parameter = value.key.steps[0] in (each.name for each in made.event.params)
-            if not low <= number <= high and not (parameter and run.admitted(name, low, high, number)):
-                raise SimulationError(
-                    f'{name} = {quantity(plan, name, number)} is outside its range '
-                    f'{span(plan, name, low, high)} at t = {run.now:g} h',
-                    kind='outside_range',
-                )
+            number = self._ranged(name, number, parameter)
         if name in made.stores:
             unit = plan.units.scale(value.unit) if value.unit else 1.0
             size = max([unit, abs(number)] + [abs(b) for b in bounds if b is not None and math.isfinite(b)])
@@ -243,6 +244,24 @@ class Occurrences:
             run.recorder.tolerance[name] = run.amount_tolerance(name)
         run.env[name] = number
         run.recorder.add(name, run.now, number, 0.0)
+
+    def _ranged(self, name, number, parameter=False):
+        """The number with which a value of an occurrence with a range starts (see the module): a
+        parameter `number` within the band of its bound (`Run.admitted`), a local on its bound within
+        the band of the value there (`Run.start_ranged`). Past the band, the run stops."""
+        run, plan = self.run, self.plan
+        low, high = run.bounds[name]
+        if parameter:
+            kept = number if run.admitted(name, low, high, number) else None
+        else:
+            kept = run.start_ranged(name, number)
+        if kept is None:
+            raise SimulationError(
+                f'{name} = {quantity(plan, name, number)} is outside its range '
+                f'{span(plan, name, low, high)} at t = {run.now:g} h',
+                kind='outside_range',
+            )
+        return kept
 
     def _limits(self, member, event, found):
         """`max_occurrences` and `max_active` (D6), before one more start."""
@@ -531,15 +550,27 @@ class Occurrences:
 
     # ---- the finish ---------------------------------------------------------------------------------
 
+    def _traffic(self, store, t):
+        """The amounts in and out of a store at t (`Books.traffic`): what the legs of its set carried
+        since the books last read it, and its moves so far; for a store that no set holds, its moves."""
+        run = self.run
+        way = run.ways.instance_of(store)
+        return run.books.moved(store) if way is None else run.books.traffic(store, way, t)
+
     def complete(self, live):
         """Normal completion (see the module)."""
         run, plan, t = self.run, self.plan, self.run.now
         made = live.plan
+        books = run.books
         for store in made.stores:
             if store not in live.met:
                 continue
             left = float(run.value(store))
-            if abs(left) > run.amount_tolerance(store, left):
+            # Empty within the band of a residue of the store at zero. Its traffic is read only past
+            # the band of the store there.
+            if abs(left) <= books.band(store, 0.0, left):
+                continue
+            if abs(left) > books.band(store, 0.0, left, self._traffic(store, t)):
                 raise SimulationError(
                     f'{made.id} cannot finish at t = {t:g} h: its store {store} still holds '
                     f'{quantity(plan, store, left)}. Wait for it to drain, move the rest to a named stock, '

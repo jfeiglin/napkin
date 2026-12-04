@@ -7,7 +7,8 @@ numerical method of the engine reads is a constant of numerics.py, with a name t
 for and a line of text. The tests here fail when a module of the engine other than numerics.py defines
 a number at module level that `ELSEWHERE` does not give with its reason, when a number of numerics.py
 has no line of text or no reader, when a module other than config.py computes the comparison
-factor, and when a reader fits by other settings than its run's.
+factor, when a reader fits by other settings than its run's, and when a module reads the amount
+tolerance of a run (`Run.amount_tolerance`) as a band.
 
 A number is a numeric literal, arithmetic of numbers, a value of the float type (`np.finfo(float).eps`,
 `sys.float_info.epsilon`), a mathematical constant (`math.pi`, `math.inf`), a call of `float`, `int`,
@@ -57,6 +58,14 @@ ELSEWHERE = {
 
 CALLS = {'float', 'int', 'Fraction', 'Decimal', 'sqrt', 'log', 'exp'}
 CONSTANTS = {'math.pi', 'math.e', 'math.tau', 'math.inf', 'np.pi', 'np.e', 'np.inf'}
+
+# The functions that still test a value at a bound with the amount tolerance of a run, and the band
+# that each goes onto. An entry leaves the list once its function reads the amount tolerance no more.
+AMOUNT_BANDS = {
+    'napkin/engine/timeline/moment.py split_ties': (
+        'a store at its bound in the split classes of an endpoint: it goes onto `numerics.on_bound`'
+    ),
+}
 
 
 def _module(path):
@@ -209,6 +218,54 @@ def test_only_the_numerical_settings_compute_the_factor_of_the_comparison_band()
             for line in _comparison_factors(ast.parse(path.read_text(), str(path))):
                 found.append(f'{path.relative_to(ROOT).as_posix()}:{line}')
     assert [where.split(':')[0] for where in found] == ['napkin/program/config.py']
+
+
+def _amount_bands(tree):
+    """The functions of a module that read `amount_tolerance` other than as the absolute tolerance of an
+    integrator (an assignment to `atol`) or as the tolerance of a history in the record (to an item of
+    `tolerance`): '' for a read at module level."""
+
+    def tolerance(target):
+        return (isinstance(target, ast.Attribute) and target.attr == 'atol') or (
+            isinstance(target, ast.Subscript) and getattr(target.value, 'attr', None) == 'tolerance'
+        )
+
+    def reads(node):
+        return isinstance(node, ast.Call) and getattr(node.func, 'attr', None) == 'amount_tolerance'
+
+    kept = {
+        id(call)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign) and any(tolerance(each) for each in node.targets)
+        for call in ast.walk(node.value)
+        if reads(call)
+    }
+    found = set()
+
+    def visit(node, function):
+        for child in ast.iter_child_nodes(node):
+            if reads(child) and id(child) not in kept:
+                found.add(function)
+            named = isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef)
+            visit(child, child.name if named else function)
+
+    visit(tree, '')
+    return found
+
+
+def test_the_amount_tolerance_of_a_run_is_no_band():
+    """`Run.amount_tolerance`, `atol_factor` times the scale of a stock, is the absolute tolerance of the
+    stock in an integrator (sparse.py, declared.py) and the tolerance of its history in the record. A
+    value at a bound or a target is tested with the band of the value there (`Books.band`,
+    `numerics.on_bound`): a start value, a write, a contact and the retirement of a store alike. The
+    test fails for a function that reads the amount tolerance otherwise, that `AMOUNT_BANDS` does not
+    list."""
+    found = set()
+    for folder in ('napkin', 'tools'):
+        for path in sorted((ROOT / folder).rglob('*.py')):
+            for function in _amount_bands(ast.parse(path.read_text(), str(path))):
+                found.add(f'{path.relative_to(ROOT).as_posix()} {function}')
+    assert sorted(found) == sorted(AMOUNT_BANDS)
 
 
 def test_a_run_and_its_proofs_compare_by_the_factor_of_their_numerical_settings():

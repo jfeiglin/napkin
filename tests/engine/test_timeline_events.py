@@ -1,6 +1,8 @@
 """The event cases of the old timeline tests (`tests/engine/test_timeline.py`, whose other cases wait
 for their own port): a crossing that its own stage writes back, the order of the instances of a
-template at one time, and writes and moves that miss a bound by roundoff.
+template at one time, and writes and moves that miss a bound by roundoff. A start value, of the run
+or of an occurrence, is a write with no traffic, and a store of an occurrence finishes empty within the
+roundoff of the amounts that went through it (docs/design/decisions.md, change 37).
 
 The expected values are worked by hand from the rules of rounds (D5) and of moves (spec, "Expressions
 and instantaneous transfers").
@@ -13,7 +15,9 @@ import math
 import pytest
 
 from napkin.engine import read, run
+from napkin.engine.timeline import Plan, Run
 from napkin.program.build import (
+    SINK,
     SOURCE,
     Builder,
     add,
@@ -208,3 +212,112 @@ def test_stock_assignment_reads_the_prior_move_through_the_stages_live_formula()
     assert record.failure is None, record.failure
     tank, receipt = read(record, program, ['yard.tank', 'yard.receipt'], [1])
     assert (tank.values, receipt.values) == ((0,), (3,))
+
+
+def tanks(high=10.000000005, low=-5e-10):
+    """A tank that starts at `high` in [0 L, 10 L] and drains at 1 L/h, one that starts at `low` there
+    and fills at 1 L/h, and a mark there, a stored number that no flow or move meets, at 10.000000005 L.
+    Each reads its start from an input that the configuration sets: the check of a program refuses an
+    authored start outside its range."""
+    b = Builder(UNITS)
+    b.entity(
+        'yard',
+        *(input_(f'{name}_start', 'L', 5) for name in ('high', 'low', 'mark')),
+        value('high', 'L', this.high_start, lower=0, upper=10),
+        value('low', 'L', this.low_start, lower=0, upper=10),
+        value('mark', 'L', this.mark_start, lower=0, upper=10),
+        flow('drain', this.high, SINK, request=q(1, 'L/h')),
+        flow('fill', SOURCE, this.low, request=q(1, 'L/h')),
+    )
+    starts = {'high': high, 'low': low, 'mark': 10.000000005}
+    inputs = tuple(InputValue('yard', f'{name}_start', Quantity(each, 'L')) for name, each in starts.items())
+    return b.finish(), Configuration(Request(1), inputs=inputs)
+
+
+def test_a_start_value_within_the_band_of_its_bound_starts_on_it():
+    """A start value is a write with no traffic: 10.000000005 L misses the top of [0 L, 10 L] by 5e-9 L,
+    within the band of the value there (1e-9 times 10 L), and -5e-10 L misses its bottom within the
+    band there (1e-9 times the 1 L of its unit). Each starts on its bound, and a stock opens on it
+    exactly (`Run.start_ranged`)."""
+    program, configuration = tanks()
+    record = run(program, configuration)
+    assert record.failure is None, record.failure
+    found = read(record, program, ['yard.high', 'yard.low', 'yard.mark'], [0.0, 1.0])
+    assert [each.values for each in found] == [(10.0, 9.0), (0.0, 1.0), (10.0, 10.0)]
+    engine = Run(Plan.of(program, configuration))
+    engine.prepare()
+    assert [engine.stock_state.openings[name][0] for name in ('yard.high', 'yard.low')] == [10, 0]
+
+
+@pytest.mark.parametrize('name, start', [('high', 10.00000002), ('low', -2e-9)])
+def test_a_start_value_past_the_band_of_its_bound_stops_the_run(name, start):
+    """10.00000002 L misses the top of [0 L, 10 L] by 2e-8 L, twice the band of the value there, and
+    -2e-9 L misses its bottom by twice the band there: the run stops at its start."""
+    record = run(*tanks(**{name: start}))
+    assert record.failure is not None and record.failure.t == 0
+    assert record.failure.detail('message') == f"State bounds violated: ['yard.{name}']"
+
+
+@pytest.mark.parametrize('batch', [10.000000005, 10.00000002])
+def test_a_local_of_an_occurrence_starts_on_its_bound_within_the_band_of_the_value_there(batch):
+    """A local of an occurrence starts as a start value of the run does. A batch of 10.000000005 L in
+    [0 L, 10 L], from the argument of its start, starts on 10 L, also as the store that a move empties,
+    which opens on its exact initializer: the move of all of it gives the yard 10 L. A batch of
+    10.00000002 L stops the run at the start of its occurrence."""
+    b = Builder(UNITS)
+    b.entity(
+        'yard',
+        value('bulk', 'L', 0, lower=0),
+        event(
+            'job',
+            param('amount', 'L'),
+            value('batch', 'L', local.amount, lower=0, upper=10),
+            after(q(1, 'h'), move(local.batch, local.batch, this.bulk)),
+        ),
+    )
+    b.setup(start(named('yard').job, q(batch, 'L')))
+    program = b.finish()
+    record = run(program, Configuration(Request(2)))
+    if batch > 10.00000001:
+        assert record.failure is not None and record.failure.t == 0
+        assert 'yard.job#0.batch = 10 L is outside its range' in record.failure.detail('message')
+        return
+    assert record.failure is None, record.failure
+    (bulk,) = read(record, program, ['yard.bulk'], [2.0])
+    assert bulk.values == (10.0,)
+
+
+@pytest.mark.parametrize('taken', [0.4, 0.39999])
+def test_a_store_of_an_occurrence_finishes_empty_within_the_roundoff_of_its_traffic(taken):
+    """1e8 L and 0.4 L go into the batch of a job and out again, `taken` of the 0.4 L. With all of it,
+    the float of its level keeps 6e-9 L: past the band of the batch at 0 L (1e-9 L), within the
+    roundoff of the amounts that went through it (32 units of the float epsilon times 2e8 L, 1.4e-6 L):
+    the job finishes, as it does in exact sums. With 1e-5 L left, past that roundoff, it cannot finish
+    (`retirement`)."""
+    b = Builder(UNITS)
+    b.entity(
+        'yard',
+        value('bulk', 'L', 10**8, lower=0),
+        value('small', 'L', 0.4, lower=0),
+        event(
+            'job',
+            value('batch', 'L', 0, lower=0),
+            after(
+                q(1, 'h'),
+                move(q(10**8, 'L'), this.bulk, local.batch),
+                move(q(0.4, 'L'), this.small, local.batch),
+                move(q(10**8, 'L'), local.batch, this.bulk),
+                move(q(taken, 'L'), local.batch, this.small),
+            ),
+        ),
+    )
+    b.setup(start(named('yard').job))
+    program = b.finish()
+    record = run(program, Configuration(Request(2)))
+    if taken < 0.4:
+        assert record.failure is not None and record.failure.t == 1
+        assert record.failure.detail('kind') == 'retirement'
+        return
+    assert record.failure is None, record.failure
+    batch, bulk = read(record, program, ['yard.job#0.batch', 'yard.bulk'], [2.0])
+    assert 1e-9 < batch.values[0] < 1e-8 and bulk.values == (1e8,)

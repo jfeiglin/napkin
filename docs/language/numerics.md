@@ -231,6 +231,10 @@ times. The engine locates it to the crossing tolerance in time.
   moves by the amount, and the difference is a residue of the end. A write that leaves a stock
   outside its range by more stops the run (`outside_range`), and a move then moves nothing. A
   leftover inside the range stays.
+- A start value is a write with no traffic: a stored number at the start of the run, or a local at
+  the start of its occurrence, that is outside its range by no more than the band of the value at
+  that bound starts on the bound. By more, it stops the run (`outside_range`). An input or a
+  parameter outside its range within that band keeps its value.
 - At a contact, the engine puts the stock exactly on its bound or threshold. The difference from the
   level of its method is the **residue** of the contact. A residue passes when it is within the band
   of the stock at its target, within the roundoff of the arithmetic that made the level, or within
