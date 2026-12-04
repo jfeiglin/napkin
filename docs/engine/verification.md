@@ -111,7 +111,8 @@ that many units in the last place (`stocks.probed`). Each case must still give i
 ## Test tiers
 
 The tests have two tiers. `pyproject.toml` gives pytest the option `-m 'not deep'`, so a plain run is
-the regular tier.
+the regular tier. [CONTRIBUTING.md](../../CONTRIBUTING.md#the-tiers) also gives the smaller tiers of a
+change: the touched tier and the gate of a package of work.
 
 | Tier | Command | What it runs |
 | --- | --- | --- |
