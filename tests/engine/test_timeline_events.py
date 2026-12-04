@@ -148,7 +148,7 @@ def test_a_write_can_land_on_its_bound_and_a_move_preserves_the_authored_remaind
 
 def test_a_move_of_more_than_a_store_holds_fails():
     _, record = yard(1.5)
-    assert 'fails' in record.failure.detail('message') and record.failure.t == 0
+    assert record.failure.detail('kind') == 'outside_range' and record.failure.t == 0
 
 
 @pytest.mark.parametrize('write', ['-=', '=', 'move'])
@@ -256,7 +256,10 @@ def test_a_start_value_past_the_band_of_its_bound_stops_the_run(name, start):
     -2e-9 L misses its bottom by twice the band there: the run stops at its start."""
     record = run(*tanks(**{name: start}))
     assert record.failure is not None and record.failure.t == 0
-    assert record.failure.detail('message') == f"State bounds violated: ['yard.{name}']"
+    assert record.failure.detail('kind') == 'outside_range'
+    other = 'low' if name == 'high' else 'high'
+    assert f'yard.{name}' in record.failure.detail('message')
+    assert f'yard.{other}' not in record.failure.detail('message')
 
 
 @pytest.mark.parametrize('batch', [10.000000005, 10.00000002])
@@ -281,7 +284,8 @@ def test_a_local_of_an_occurrence_starts_on_its_bound_within_the_band_of_the_val
     record = run(program, Configuration(Request(2)))
     if batch > 10.00000001:
         assert record.failure is not None and record.failure.t == 0
-        assert 'yard.job#0.batch = 10 L is outside its range' in record.failure.detail('message')
+        assert record.failure.detail('kind') == 'outside_range'
+        assert 'yard.job#0.batch' in record.failure.detail('message')
         return
     assert record.failure is None, record.failure
     (bulk,) = read(record, program, ['yard.bulk'], [2.0])

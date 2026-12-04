@@ -86,7 +86,5 @@ plant:
         threshold = 1 + (duration if held else math.sqrt(duration))
         assert record.failure is not None
         assert record.failure.t == pytest.approx(threshold, abs=5e-9, rel=0)
-        message = record.failure.detail('message')
-        assert f'the flow {connection} carries' in message
-        assert 'into plant.retire#0.batch' in message
-        assert 'belongs to the finished occurrence plant.retire#0, which is frozen' in message
+        assert record.failure.detail('kind') == 'frozen'
+        assert record.failure.detail('violations') == (('plant.retire#0.batch', 'inflow', connection),)

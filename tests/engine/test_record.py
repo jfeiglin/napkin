@@ -255,13 +255,13 @@ def test_a_curved_piece_reads_the_increase_of_its_series():
 def test_a_run_that_fails_keeps_its_failure_in_the_record():
     program = tank(input_('initial', 'L', 8), water=this.initial).finish()
     record = run(program, configured(3, inputs=(InputValue('tank', 'initial', Quantity(-1, 'L')),)))
-    assert 'State bounds violated' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'outside_range'
     assert record.failure.kind == 'failure' and record.trace[-1] == record.failure
 
 
 def test_a_negative_request_stops_the_run():
     program = tank(request=q(-1, 'L/h')).finish()
-    assert 'Negative flow rates' in run(program, configured(3)).failure.detail('message')
+    assert run(program, configured(3)).failure.detail('kind') == 'bad_setting'
 
 
 def test_the_recorder_writes_only_the_kinds_of_an_entry_of_a_record():
@@ -300,13 +300,12 @@ def test_a_collection_assigned_in_a_stage_is_refused_with_the_reason_of_the_spec
 
 def test_a_request_that_reads_an_actual_rate_of_its_own_set_needs_a_declared_solver():
     """A request that reads the rate of a flow that shares its tank is a relation between two
-    unknowns of one calculation, which local sharing does not state: the run fails at its start,
-    naming the rate that it reads, and says that a declared solver states such a relation."""
+    unknowns of one calculation, which local sharing does not state: the run fails at its start
+    (`rate_relation`: a declared solver states such a relation), naming the rate that it reads."""
     echo = flow('echo', SOURCE, this.water, request=formula(named('clinic').delivery.actual_rate))
     record = run(tank(echo).finish(), configured(1))
-    message = record.failure.detail('message')
-    assert record.failure.t == 0
-    assert 'clinic.delivery.actual_rate' in message and 'needs a declared solver' in message
+    assert record.failure.t == 0 and record.failure.detail('kind') == 'rate_relation'
+    assert 'clinic.delivery.actual_rate' in record.failure.detail('message')
 
 
 @pytest.mark.parametrize('selective', [False, True])

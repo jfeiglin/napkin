@@ -56,14 +56,12 @@ def test_a_transient_breach_of_an_assertion_cannot_hide_inside_a_segment():
     record = queue(lambda this: this.waiting <= q(3, 'person'))
     breach = brentq(lambda x: 10 * x * math.exp(-x) - 3, 0, 1, xtol=1e-14)
     assert record.failure.t == pytest.approx(breach, abs=1e-6)
-    assert 'the assertion does not hold' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'assertion'
     # The served count only rises: S(t) = 10 (1 - (1 + t) e^-t) reaches 9 at its one root.
     first = brentq(lambda x: 10 * (1 - (1 + x) * math.exp(-x)) - 9, 1, 12, xtol=1e-14)
     record = queue(lambda this: this.served <= q(9, 'person'))
     assert record.failure.t == pytest.approx(first, abs=1e-6)
-    assert 'service.served' in record.failure.detail('message') or 'assertion' in record.failure.detail(
-        'message'
-    )
+    assert record.failure.detail('kind') == 'assertion'
 
 
 def test_a_guard_keeps_its_undefined_side_unread_and_a_stage_reads_its_expression_when_it_runs():

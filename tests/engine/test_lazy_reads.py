@@ -184,7 +184,8 @@ def test_a_read_on_the_side_that_is_taken_still_fails_the_run():
     )
     record = run(b.finish(), Configuration(Request(6)))
     assert record.failure.t == 0
-    assert 'since(this.go): the event has not started' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'evaluation'
+    assert 'since(this.go)' in record.failure.detail('message')
 
 
 def table(keys=(3, 7), cap=None):

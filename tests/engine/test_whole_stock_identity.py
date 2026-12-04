@@ -71,7 +71,7 @@ def test_an_ordinary_amount_uses_its_evaluated_number(expression):
 def test_whole_balance_must_fit_both_ends_and_rollback_the_entire_stage(floor, upper):
     record, final = specimen('this.indirect', floor, upper)
     assert record.failure is not None and record.failure.t == 1
-    assert 'outside its range' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'outside_range'
     assert record.entries('move') == ()
     assert final == {'plant.batch': 4000000, 'plant.cash': 1, 'plant.bulk': 0, 'plant.receipt': 0}
 

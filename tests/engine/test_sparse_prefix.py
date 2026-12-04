@@ -212,7 +212,7 @@ def test_new_rate_evaluations_after_restore_use_the_remaining_allowance(model):
         if limit == required:
             assert record.failure is None and record.end == config.request.horizon
         else:
-            assert record.failure.detail('message') == 'Numerical evaluation budget exceeded'
+            assert record.failure.detail('kind') == 'evaluation_budget'
 
 
 def test_failure_beyond_an_earlier_stop_waits_until_the_failed_interval(model, monkeypatch):

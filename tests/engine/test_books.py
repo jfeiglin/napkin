@@ -108,7 +108,8 @@ def test_a_contact_outside_its_band_stops_the_run(monkeypatch):
     failure = record.failure
     assert failure is not None and failure.detail('kind') == 'contact_residue'
     assert failure.t == pytest.approx(8)
-    assert 'tank.water misses 0' in failure.detail('message')
+    ((name, target, _),) = failure.detail('placements')
+    assert (name, target) == ('tank.water', 0)
 
 
 def test_a_leg_that_misses_the_change_of_its_level_stops_the_run(monkeypatch):
@@ -119,7 +120,7 @@ def test_a_leg_that_misses_the_change_of_its_level_stops_the_run(monkeypatch):
     record = ran(BIG_LEGS, 5, 'lines')[1]
     failure = record.failure
     assert failure is not None and failure.detail('kind') == 'internal'
-    assert 'outside its band' in failure.detail('message')
+    assert 'tank.water' in failure.detail('message')
 
 
 @pytest.mark.parametrize('method', ['lines', 'sparse'])

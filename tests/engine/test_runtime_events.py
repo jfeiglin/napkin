@@ -128,7 +128,8 @@ def test_moves_of_one_moment_go_one_stage_at_a_time_and_the_one_that_does_not_fi
         setup=(start(named('s').give_a), start(named('s').give_b)),
         horizon=1,
     )
-    assert 'fails' in record.failure.detail('message') and record.failure.t == 0
+    assert record.failure.detail('kind') == 'outside_range' and record.failure.t == 0
+    assert 's.give_b' in record.failure.detail('message')
 
 
 def pool(first, second):
@@ -154,7 +155,8 @@ def test_two_stages_that_move_one_stock_add_up_in_their_order():
 def test_moves_that_together_overdraw_a_stock_stop_the_run():
     # Each move fits on its own; together they would leave the pool at -4: the second finds it empty.
     _, record = pool(move(this.pool, this.pool, this.out), move(people(4), this.pool, this.supply))
-    assert 'pool would hold -4' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'outside_range'
+    assert 's.second' in record.failure.detail('message')
 
 
 def test_a_clock_on_the_time_since_a_start_fires_that_long_after_it():

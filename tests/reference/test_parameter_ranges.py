@@ -81,7 +81,7 @@ def test_an_argument_outside_its_parameter_s_range_fails_both_runs_at_the_start(
         assert record.failure is not None, (seed, str(failed))
         at = 0 if oracle is None else float(oracle.view.t)
         assert record.failure.t == pytest.approx(at), (seed, str(failed), record.failure)
-        assert 'amount' in record.failure.detail('message') and 'amount' in str(failed)
+        assert record.failure.detail('kind') == 'outside_range' and 'amount' in str(failed)
         return
     assert record.failure is None, (seed, record.failure.detail('message'))
     found = read(record, program_, [Key('plant', ('got',))], [0, 1, 2, 3])[0].values

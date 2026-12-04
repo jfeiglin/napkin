@@ -238,7 +238,7 @@ def test_empty_reductions_have_their_meanings_and_min_and_max_fail_when_read():
         ),
     )
     failed = run(b.finish(), configured(1))
-    assert 'empty collection' in failed.failure.detail('message') and failed.failure.t == 0
+    assert failed.failure.detail('kind') == 'evaluation' and failed.failure.t == 0
 
 
 # ---- keys and keyed reads ---------------------------------------------------------------------------
@@ -323,7 +323,7 @@ def test_a_keyed_read_below_its_first_key_has_no_value_and_a_rate_that_reads_it_
     assert isinstance(before, Unavailable) and 'at(t)' in before.reason and after == 1
     failing = readings_program(rows)
     record = run(failing, configured(2))
-    assert 'at(t)' in record.failure.detail('message') and record.failure.t == 0
+    assert record.failure.detail('kind') == 'evaluation' and record.failure.t == 0
 
 
 # ---- literals, assertions, initializers -------------------------------------------------------------
@@ -353,7 +353,7 @@ def test_a_literal_collection_reduces_its_members_and_names_each_once():
     assert at(record, program, 's.running', 0) == (1,)
     agrees_with_the_oracle(program, configured(1), ['s.total'], [0, 1])
     twice = run(stations('p2', 'p2'), configured(1))
-    assert 'names p2 twice' in twice.failure.detail('message') and twice.failure.t == 0
+    assert twice.failure.detail('kind') == 'member_twice' and twice.failure.t == 0
 
 
 def test_an_assertion_over_inputs_is_checked_once_at_the_start():

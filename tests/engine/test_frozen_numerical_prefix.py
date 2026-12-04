@@ -83,8 +83,7 @@ def assert_amount(record, mean, held):
     else:
         assert record.failure is not None
         assert record.end == pytest.approx(2, abs=2e-10, rel=0)
-        message = record.failure.detail('message')
-        assert 'into plant.retire#0.batch' in message
+        assert record.failure.detail('kind') == 'frozen'
         legs = ['curved', 'steady'] if held else ['curved']
         assert record.failure.detail('violations') == tuple(
             ('plant.retire#0.batch', 'inflow', f'plant.watch#0.{leg}') for leg in legs
@@ -204,7 +203,8 @@ def test_an_exact_limit_at_a_stage_commits_only_if_the_incoming_interval_fits(cl
         assert record.failure is None and closed
     else:
         assert record.failure is not None and record.end == 2 and not closed
-        assert 'the flow plant.watch#0.inward carries' in record.failure.detail('message')
+        assert record.failure.detail('kind') == 'frozen'
+        assert [flow for _, _, flow in record.failure.detail('violations')] == ['plant.watch#0.inward']
 
 
 def test_the_offender_can_start_at_zero_while_another_leg_stays_idle():

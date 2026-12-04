@@ -228,9 +228,7 @@ def test_a_watched_condition_on_a_moving_keyed_read_stops_the_run_by_name():
         ),
     )
     record = run(b.finish(), Configuration(Request(8)))
-    message = record.failure.detail('message')
-    assert record.failure.t == 0
-    assert 'cannot be certified' in message and 'a keyed read whose key or members move' in message
+    assert record.failure.t == 0 and record.failure.detail('kind') == 'contact_uncertified'
 
 
 def test_a_trigger_on_any_of_moving_flags_fires_where_a_member_crosses():
