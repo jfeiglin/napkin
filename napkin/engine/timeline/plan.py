@@ -142,7 +142,7 @@ from ...core.errors import ExpressionError
 from ...core.units import rational
 from ...expressions import UnitSystem, evaluate
 from ...program import parts as p
-from ...program.check import Resolver, Scope
+from ...program.check import Scope, resolved
 from ...program.config import METHODS, ConfigurationError, Quantity
 from ...program.record import Key, occurrence_owner
 from ...program.refs import (
@@ -1243,7 +1243,7 @@ class Plan:
         """A stock is an endpoint of a flow or a move anywhere in the program. Occurrence names
         do not yet exist: retain the slot's role and instantiate it along with each occurrence."""
         self._stock_locals = set()
-        resolver = Resolver(self.program)
+        paths = resolved(self.program)
         by_template = {}
         for scope in members:
             by_template.setdefault(scope[0].name, []).append(scope)
@@ -1251,7 +1251,7 @@ class Plan:
         def target(path, context, scopes, origin):
             if not isinstance(path, Path):
                 return
-            found = resolver.resolve(path, context, origin)
+            found = paths.found(path, context)
             if (
                 found is None
                 or found.kind != 'value'
@@ -3263,7 +3263,7 @@ def _program_statements(program):
 def _occurrence_settings(program):
     """Settings written through occurrence references. Declare a slot before installing the
     owner's flows. Each executing statement chooses which instance to write."""
-    found, resolver = {}, None
+    found, paths = {}, resolved(program)
     for body, scope in _statement_bodies(program):
         for statement in _statements(body):
             if not isinstance(statement, p.Assign):
@@ -3271,8 +3271,7 @@ def _occurrence_settings(program):
             path = statement.target
             if len(path.steps) < 2 or path.steps[-1] not in ('capacity', 'request', 'allocation'):
                 continue
-            resolver = resolver or Resolver(program)
-            owner = resolver.resolve(Path(path.start, path.steps[:-1]), scope, statement.origin)
+            owner = paths.found(Path(path.start, path.steps[:-1]), scope)
             if owner is None or not isinstance(owner.owner, p.Event):
                 continue
             if owner.kind == 'flow' and path.steps[-1] == 'capacity' and owner.part is not None:
