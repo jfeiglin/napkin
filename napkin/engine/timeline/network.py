@@ -1217,12 +1217,12 @@ class Instant:
                 net.answers[key] = found
         except (SolveFailure, ValueError) as failure:
             raise SimulationError(
-                f'local sharing cannot answer: {failure}; {self._described(part, stores)}',
+                f'local sharing cannot answer: {failure}; {self._described(part)}',
                 kind='sharing_failed',
             ) from None
         except SimulationError as problem:
             raise SimulationError(
-                f'{problem}; {self._described(part, stores)}', kind=problem.kind, details=problem.details
+                f'{problem}; {self._described(part)}', kind=problem.kind, details=problem.details
             ) from None
         n = len(part)
         raw, values = found[0][:n], found[1][:n]
@@ -1244,11 +1244,27 @@ class Instant:
                 self.rate_errors[c] = uncertainty * (request[c] if net.roles[c] == LEG else 1.0)
         return values.copy()
 
-    def _described(self, part, stores):
-        """The stores and the flows of a part, for a diagnostic."""
+    def _described(self, part):
+        """The stores and the flows of a part that can carry flow at the instant, for a diagnostic.
+        A closed connection is no part of the structure of sharing (`carrying`), so it changes no
+        message either."""
+        net, carries = self.net, self.carries
+        flows = [f for f in part if carries is None or any(carries[c] for c in self._connections(f))]
+        if not flows:  # no flow of the part can carry: name all of them
+            flows, carries = list(part), None
+        stores = sorted(
+            {
+                int(s)
+                for f in flows
+                for c in self._connections(f)
+                if carries is None or carries[c]
+                for s in (net.source[c], net.sink[c])
+                if s >= 0
+            }
+        )
         return (
             f'the part: the stores {", ".join(self._name(s) for s in stores)} and the flows '
-            f'{", ".join(self.net.flows[f] for f in part)}'
+            f'{", ".join(net.flows[f] for f in flows)}'
         )
 
 

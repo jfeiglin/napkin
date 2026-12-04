@@ -559,6 +559,7 @@ GUARDS = {
         'tests/engine/test_clock.py',
     ],
     'napkin/engine/timeline/network.py': [
+        'tests/engine/test_closed_connections.py',
         'tests/engine/test_sharing_plan.py',
         'tests/engine/test_local_sharing.py',
         'tests/engine/test_local_sharing_rule.py',
