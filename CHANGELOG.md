@@ -270,6 +270,18 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   the general path. The instants of local sharing, Family and Lines call it, where eight copies of the
   rule were, and `tests/architecture/test_sharing.py` guards that no other module defines a closed form
   of sharing. No answer changes (audit 5.1) (E2).
+- Fixed: a checkpoint resumes bit for bit. Each moving way declares the state of its step (the time,
+  the last step, the count of evaluations), and its solver starts again at each moment from that
+  state, in the run with no stop as in a resumed run. A catalogue model (washington_dc) resumes from
+  each stop with the record of the run with no stop, and so do the four checkpoints of
+  `tools/verify.py` (audit 3.5) (L2).
+- Changed: each step ends at each moment, so the record has a piece end at each moment for each
+  moving way, and a budget of pieces fills sooner: the fixture of `tools/verify.py` with a budget
+  that is just enough now needs 7 pieces, not 5. The times read move with the steps, and the readings
+  at the times read before agree to 1.7e-7. The timing cases take 6% more time; juneau, whose way
+  decides again after each cut of a step, about twice as long (L2).
+- `napkin`'s prediction of the deadlines of the groups of sets, which nothing read once each step
+  ends at each moment, is deleted with the effects of stages that served it (L2).
 - `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
   `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
   heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).
