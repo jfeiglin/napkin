@@ -313,14 +313,10 @@ class Family(Way):
             self.y[end], self.since[end] = self._value(end, t), t
         empty = source >= 0 and self.faces.at_lower(source, self.y[source])
         full = sink >= 0 and self.faces.at_upper(sink, self.y[sink])
-        held = empty or full
         rate = sharing.share(sharing.Single(asked, empty, full))
         if t > self.t0 and rate != self.rate[k]:
             self.amounts.change(k, t, self.rate[k])
         self.rate[k] = rate
-        if t > self.t0 and held:
-            for end in ends:
-                self.y[end] = float(self.run.stock_balance(self.stores[end], t))
         self.version[k] += 1
         if source >= 0:
             self.slope[source] = -rate

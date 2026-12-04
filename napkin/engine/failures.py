@@ -104,6 +104,10 @@ KINDS = {
         'The engine cannot put a store on the level that it reaches within the capacities, the '
         'fractions and the ranges of its flows.'
     ),
+    'contact_residue': (
+        'A contact puts a store on its bound or on a threshold, and the level of its method misses '
+        'that level by more than the comparison band of the store.'
+    ),
     # Local sharing and declared solvers.
     'sharing_failed': 'Local sharing finds no rates: its rows have no answer, or its calculation does not settle.',
     'sharing_scale': 'A program of local sharing has a term that HiGHS drops.',

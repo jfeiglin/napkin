@@ -1,6 +1,5 @@
 """A physical net on a held face cannot select the outgoing branch of a moving field."""
 
-import math
 from dataclasses import replace
 from fractions import Fraction
 
@@ -17,7 +16,7 @@ from tests.reference.from_program import run_of, value_at
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
 @pytest.mark.parametrize('cut', [False, True], ids=['direct', 'empty-event'])
 @pytest.mark.parametrize('leaves', [False, True], ids=['held', 'released'])
-def test_branch_obeys_the_release_decision_while_the_stock_books_both_legs(method, cut, leaves):
+def test_the_branch_obeys_the_release_decision_and_a_held_stock_keeps_its_level(method, cut, leaves):
     inlet, outlet = ('0.501', '0.499') if leaves else ('0.5000000000005', '0.4999999999995')
     text = f"""scenario "A counter follows a stock"
     horizon 1 h
@@ -74,11 +73,14 @@ yard.inspect.start()
         assert books.values == pytest.approx(stock.values, rel=0, abs=2e-15)
         assert counts.values == pytest.approx(measured.values, rel=0, abs=2e-13)
         assert rates.values == pytest.approx(actual.values)
+    # Held on its face, the stock keeps its level: the net of its legs is the residue of its steps,
+    # which the reference interpreter posts to the stock (docs/design/decisions.md, change 37).
     physical = machine.ways.instance_of('yard.stock')
-    received = physical.transferred('yard.feed', 1) - physical.transferred('yard.drain', 1)
-    assert float(received) == pytest.approx(stock.values[-1], rel=0, abs=2e-15)
+    received = float(physical.transferred('yard.feed', 1)) - float(physical.transferred('yard.drain', 1))
+    residue = dict(record.manifest.residues).get('yard.stock', 0.0)
+    assert stock.values[-1] == pytest.approx(received + residue, rel=0, abs=2e-15)
     for t, level in zip(times[1:], stock.values[1:]):
-        assert 0 < level < float(net * t) + 2e-15
+        assert 0 < level < float(net * t) + 2e-15 if leaves else level == 0
         assert value_at(oracle, model.program, Key('yard', ('stock',)), Fraction(t)) == net * Fraction(t)
         assert value_at(oracle, model.program, Key('yard', ('measured',)), Fraction(t)) == rate * Fraction(t)
 
@@ -132,9 +134,11 @@ yard.inspect.start()
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
 @pytest.mark.parametrize('cut', [False, True], ids=['direct', 'restored'])
-def test_a_retained_net_eventually_exits_the_comparison_band(method, cut):
-    # The two physical leg amounts differ by 1e-12 L/h on a 1 L comparison
-    # scale. At 1,000 h the retained stock reaches the 1e-9 L band edge.
+def test_a_held_stock_keeps_its_bound_while_its_legs_differ(method, cut):
+    # The two physical leg amounts differ by 1e-12 L/h on a 1 L comparison scale. Held on its floor, the
+    # stock keeps it, and the meter its rate: the net of the legs, 2e-9 L by 2,000 h, is the residue of
+    # the steps of the stock (docs/design/decisions.md, change 37). The reference interpreter posts it to
+    # the stock, which reaches the 1e-9 L band edge at 1,000 h, where its meter switches.
     text = """scenario "A counter following an accumulating balance"
     horizon 2000 h
 yard:
@@ -190,22 +194,14 @@ yard.inspect.start()
     level, counted, rates = read(
         record, model.program, ['yard.stock', 'yard.count', 'yard.meter.actual_rate'], times
     )
-    assert (rates.values[0], *rates.values[2:]) == pytest.approx((1, 2, 2))
+    assert level.values == (0,) * len(times)
+    assert rates.values == pytest.approx((1,) * len(times))
+    assert counted.values == pytest.approx(times, rel=2e-9)
     history = record.history(Key('yard', ('meter', 'actual_rate')))
-    (switch,) = (piece.t for piece in history.pieces if 999 < piece.t < 1001 and piece.value == 2)
-    assert abs(switch - 1000) <= plan.numerics.crossing
-    assert history.at(math.nextafter(switch, -math.inf)) == 1
-    assert history.at(switch) == 2
-    # The interval beginning at the located switch owns the rate at that time.
-    # A stock reading clearly on either side of the band confirms it independently. A reading within
-    # a few units in the last place of the edge is the fit's rounding there: it confirms nothing.
-    assert rates.values[1] == (2 if switch <= 1000 else 1)
-    if abs(level.values[1] - 1e-9) > 4 * math.ulp(1e-9):
-        assert rates.values[1] == (2 if level.values[1] > 1e-9 else 1)
-    assert counted.values == pytest.approx(expected, rel=2e-9)
+    assert {piece.value for piece in history.pieces} == {1}
     giver = machine.ways.instance_of('yard.feed')
-    incoming, outgoing = (giver.transferred('yard.' + name, 2000) for name in ('feed', 'drain'))
-    assert incoming - outgoing == machine.stock_balance('yard.stock', 2000)
-    assert level.values[-1] == float(incoming - outgoing)
-    assert float(incoming) == pytest.approx(2000, rel=0, abs=1e-10)
-    assert float(outgoing) == pytest.approx(2000 - 2e-9, rel=0, abs=1e-10)
+    incoming, outgoing = (float(giver.transferred('yard.' + name, 2000)) for name in ('feed', 'drain'))
+    assert incoming == pytest.approx(2000, rel=0, abs=1e-10)
+    assert outgoing == pytest.approx(2000 - 2e-9, rel=0, abs=1e-10)
+    residue = dict(record.manifest.residues)['yard.stock']
+    assert residue == pytest.approx(-(incoming - outgoing), rel=0, abs=1e-12)

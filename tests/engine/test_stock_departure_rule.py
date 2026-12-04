@@ -75,11 +75,14 @@ yard:
     assert gross == 1 and (abs(net) > gross / 10**12) == leaves
     assert rate_in.values[0] == pytest.approx(float(inflow), rel=0, abs=2e-15)
     assert rate_out.values[0] == pytest.approx(float(outflow), rel=0, abs=2e-15)
-    # Holding either face cannot increase the lesser hard-capped flow to
-    # force a flat physical history. Both accepted gross transfers still post.
+    # Holding either face cannot increase the lesser hard-capped flow. Each leg keeps its amount, and a
+    # held stock keeps its level: the net of its legs is the residue of its steps, which the reference
+    # interpreter posts to the stock (docs/design/decisions.md, change 37).
     (stock,) = read(record, model.program, ['yard.stock'], [0.5, 1])
-    expected = (initial + float(net) / 2, initial + float(net))
+    expected = (initial + float(net) / 2, initial + float(net)) if leaves else (initial, initial)
     assert stock.values == pytest.approx(expected, rel=0, abs=2e-15)
+    residue = dict(record.manifest.residues).get('yard.stock', 0.0)
+    assert residue == pytest.approx(0 if leaves else -float(net), rel=0, abs=2e-15)
     assert value_at(oracle, model.program, Key('yard', ('stock',)), 1) == initial + net
 
 
@@ -106,12 +109,12 @@ yard:
     change = Fraction(1, 10**15) * (-1 if upper else 1)
     expected = Fraction(opening) + change
     assert level.values == pytest.approx((float(opening), float(expected)), rel=0, abs=1e-25)
-    assert float(machine.stock_balance('yard.stock', 1)) == pytest.approx(float(expected), rel=0, abs=1e-25)
+    assert machine.level('yard.stock', 1) == pytest.approx(float(expected), rel=0, abs=1e-25)
     assert rate.values == pytest.approx((1e-15, 1e-15), rel=0, abs=1e-25)
 
 
 @pytest.mark.parametrize('moving', [False, True], ids=['declared', 'moving-declared'])
-def test_a_held_allocation_face_keeps_both_hard_transfers_on_its_books(moving):
+def test_a_held_allocation_face_keeps_its_level_while_both_hard_transfers_run(moving):
     text = """scenario "Fixed hard rates at an empty stock"
     horizon 2 h
 yard:
@@ -149,24 +152,28 @@ yard.inspect.start()
     for run in (machine, restored):
         method = run.ways.instance_of('yard.stock')
         assert type(method).__name__ == ('MovingDeclared' if moving else 'DeclaredWay')
-        assert run.stock_balance('yard.stock', 1) == unit
+        assert run.level('yard.stock', 1) == 0
         record = run.resume()
         assert record.end == 2 and record.failure is None
         incoming = method.transferred('yard.feed', 2)
         outgoing = method.transferred('yard.drain', 2)
-        assert incoming == 2 * input_rate
-        assert outgoing == 2 * output_rate
-        assert run.stock_balance('yard.stock', 2) == incoming - outgoing == 2 * unit
+        assert float(incoming) == float(2 * input_rate)
+        assert float(outgoing) == float(2 * output_rate)
+        # The held stock keeps its level: the net of both legs, which the reference interpreter posts to
+        # it, is the residue of its steps (docs/design/decisions.md, change 37).
+        assert run.level('yard.stock', 2) == 0
+        residue = dict(record.manifest.residues)['yard.stock']
+        assert residue == pytest.approx(-float(2 * unit), rel=1e-3, abs=0)
         stock, feed, drain = read(
             record, program, ['yard.stock', 'yard.feed.actual_rate', 'yard.drain.actual_rate'], [0, 1, 2]
         )
-        assert stock.values == (0, float(unit), float(2 * unit))
+        assert stock.values == (0, 0, 0)
         assert feed.values == (1, 1, 1)
         assert drain.values == (float(output_rate),) * 3
 
 
 @pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
-def test_a_held_faces_intermediate_history_tracks_its_posted_legs(method):
+def test_a_held_faces_history_keeps_its_level_while_its_legs_run(method):
     text = """scenario "A capped inlet at a full tank"
     horizon 40 h
 yard:
@@ -187,14 +194,13 @@ yard:
     (history,) = read(record, model.program, ['yard.tank'], at)
     way = machine.ways.instance_of('yard.tank')
     inflow, first, second = [way.transferred('yard.' + name, 40) for name in ('fill', 'first', 'second')]
-    start = Fraction(1, 100)
-    total = inflow - first - second
-    assert start + total == machine.stock_balance('yard.tank', 40)
-    # Each actual rate is constant throughout. The balance at each reading is
-    # its fraction of the very same accepted incidence the run posts at the horizon.
-    for time, observed in zip(at, history.values, strict=True):
-        expected = float(start + total * time / 40)
-        assert observed == pytest.approx(expected, abs=math.ulp(expected), rel=0)
+    total = float(inflow) - float(first) - float(second)
+    # Each actual rate is constant throughout, and the tank stays on its face: the net of its legs is the
+    # residue of its steps (docs/design/decisions.md, change 37).
+    assert machine.level('yard.tank', 40) == 0.01
+    assert history.values == (0.01,) * len(at)
+    residue = dict(record.manifest.residues).get('yard.tank', 0.0)
+    assert residue == pytest.approx(-total, rel=0, abs=math.ulp(0.01))
 
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])

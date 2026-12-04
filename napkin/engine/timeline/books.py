@@ -1,0 +1,203 @@
+"""The books of the stocks: the one level of each stock, and what that level misses
+(docs/design/decisions.md, change 37).
+
+The level of a stock is the float of its method: the state of its integrator, the line of a line
+method, the closed form of Component (`Way.level_at`). An assignment stores a float, and a move takes
+one float from its source and gives the same float to its destination (`moment.py`). The amounts of
+the legs make no level: the books read them to test the levels.
+
+**A contact** (`place`) puts the level of a stock exactly on its bound, or on the threshold that a
+crossing implies. The method's level there misses that target by the residue of the contact. The books
+add it to the residue of the stock and test it with the band of the stock at its target, the one test
+of a stock on its bound (`numerics.bound_band`, with the comparison factor and the floor of the larger
+of the stock's own scale and the size of the target): a residue outside its band stops the run
+(`contact_residue`). A stock that meets distinct targets at once keeps its level, which must be in the
+band of each: a tie, which the record reports (a `settle` entry of the part `stock placement`).
+
+**A step** (`step`, at each moment, before its stages; `retire`, where a set leaves its instance): the
+change of the level of each stock since the books last read it is the amount of its inflows less that
+of its outflows (`Way._transferred`), apart from what a contact or a write put there. The difference is
+the residue of the step. The books add it to the residue of the stock and test it with the band of the
+stock over the step: the comparison factor times the largest of its scale, its two levels and the
+amount that went through it. A residue outside its band is a defect of a method (`internal`).
+
+The record holds the residue of each stock that has one (`Manifest.residues`), and a checkpoint the
+books (`saved.py`).
+"""
+
+from ..failures import SimulationError
+from ..numerics import bound_band
+
+
+class Books:
+    """The residues of the stocks of one run, and where the books last read each level."""
+
+    def __init__(self, run):
+        self.run = run
+        self.residues = {}  # stock -> the sum of the residues of its contacts and its steps
+        # A stock of a set -> [its level, the amounts in and out of its legs from the start of its
+        # instance, its legs in and out] where the books last read it: its level there has the jumps of
+        # its contacts and writes since. A stock whose set leaves its instance (`retire`), or that no
+        # set holds (`held`), has none: the books read the next instance from its start.
+        self.marks = {}
+        # A stock whose set left its instance -> its level there, where the next instance starts it.
+        self.starts = {}
+        self.decided = None  # (time, {stock: level}) of the last contacts placed (`install`)
+
+    # ---- contacts ----------------------------------------------------------------------------------
+
+    def band(self, name, target, level):
+        """The band of a stock at a target (`numerics.bound_band`)."""
+        run = self.run
+        floor = max(run.own_scale(name), abs(target))
+        return float(bound_band(run.plan.units.comparisons.factor, floor, level))
+
+    def place(self, levels, t):
+        """Put the stocks of the targets `levels` (`contacts.Placements`) on them at t. Gives (the level
+        of each stock, the stocks put on a target). A stage's write or a stock outside a set takes its
+        target as it is."""
+        run = self.run
+        others = getattr(levels, 'others', {})
+        decided, placed, outside, ties = {}, set(), [], []
+        for name, target in levels.items():
+            if name in run.written or name not in run.ways.set_of:
+                decided[name] = target
+                placed.add(name)
+                continue
+            level = run.ways.instance_of(name).incoming_level(name, t)
+            targets = (target, *others.get(name, ()))
+            outside += [
+                (name, each, level) for each in targets if abs(each - level) > self.band(name, each, level)
+            ]
+            if len(targets) > 1:
+                decided[name] = level
+                ties.append((name, level, targets))
+                continue
+            decided[name] = target
+            placed.add(name)
+            self.jump(name, target - level)
+            self.residues[name] = self.residues.get(name, 0.0) + (target - level)
+        if outside:
+            outside.sort()
+            readings = ', '.join(
+                f'{name} misses {target:.17g} by {target - level:.3g}, outside its band '
+                f'{self.band(name, target, level):.3g}'
+                for name, target, level in outside
+            )
+            raise SimulationError(
+                f'a contact at {t:g} h cannot put its stocks on their levels: {readings}',
+                kind='contact_residue',
+                details={'placements': tuple(outside)},
+            )
+        for name, level, targets in sorted(ties):
+            # A tie, which the record reports (docs/design/decisions.md, change 29, rule 5).
+            run.recorder.entry(
+                t,
+                'settle',
+                'stock placement',
+                near=tuple(
+                    (name, f'{name} == {each:.17g}', level - each, self.band(name, each, level))
+                    for each in targets
+                ),
+                placements=tuple((name, level, each) for each in targets),
+            )
+        self.decided = t, decided
+        return decided, placed
+
+    def install(self, way, state, names):
+        """Put the stores `names` that a contact due now meets on the levels of the last placement
+        (`place`), in a method's state `state`; gives their names."""
+        run = self.run
+        at, decided = self.decided or (None, {})
+        levels = decided if run.now == at else run.bound_at
+        for name in names:
+            if name in levels:
+                state[way.place[name]] = levels[name]
+        return list(names)
+
+    # ---- writes -------------------------------------------------------------------------------------
+
+    def jump(self, name, change):
+        """The level of a stock of a set moves by `change` at once: a contact or a write, not its
+        legs."""
+        if change:
+            self._mark(name)[0] += change
+
+    def external(self, name, value, tx):
+        """What an edit at a stop moves into a stock (`checkpoints.py`): its new level less its level
+        before, in the stage `tx` or now; 0 for any other value."""
+        run = self.run
+        if name not in run.plan.stocks or isinstance(value, bool) or not isinstance(value, int | float):
+            return 0
+        before = run.moment.stage_level(name, tx) if tx is not None else run.level(name)
+        return float(value) - before
+
+    # ---- steps --------------------------------------------------------------------------------------
+
+    def _amounts(self, way, legs, t):
+        """The amounts that the legs `legs` (in, out) of a stock carried from the start of its instance
+        to t."""
+        return tuple(sum(float(way._transferred(name, t)) for name in side) for side in legs)
+
+    def _mark(self, name):
+        """Where the books last read the level of a stock of a set; for a new instance, the level at
+        which it started the stock (where the last set left it, else its value outside a set), with no
+        amount yet."""
+        mark = self.marks.get(name)
+        if mark is None:
+            start = self.starts.pop(name, None)
+            # The legs of the instance, also while a stage changes the flows of the stock.
+            legs = tuple(tuple(self.run.stock_state.incident(name, side)) for side in ('inflow', 'outflow'))
+            level = self.run.env[name] if start is None else start
+            mark = self.marks[name] = [level, 0.0, 0.0, legs]
+        return mark
+
+    def step(self, t):
+        """At a moment at t, before its stages: the residue of the step of each stock of a set since the
+        books last read it."""
+        run = self.run
+        stocks = run.plan.stocks
+        for name in run.ways.set_of:
+            if name in stocks:
+                way = run.ways.instance_of(name)
+                if way is not None:
+                    self._close(name, way, t, run.level(name, t))
+
+    def retire(self, name, t, level):
+        """The set of a stock leaves its instance at t, where its level is `level`: the residue of its last
+        step; its next instance starts it there."""
+        way = self.run.ways.instance_of(name)
+        if way is not None:
+            self._close(name, way, t, level)
+        self.marks.pop(name, None)
+        self.starts[name] = level
+
+    def held(self, name):
+        """A stock is held between moments, outside any set: none of its instances starts it."""
+        self.marks.pop(name, None)
+        self.starts.pop(name, None)
+
+    def _close(self, name, way, t, level):
+        mark = self._mark(name)
+        before, inflow, outflow, legs = mark
+        into, out = self._amounts(way, legs, t)
+        residue = (level - before) - ((into - inflow) - (out - outflow))
+        if residue:
+            run = self.run
+            floor = max(run.own_scale(name), abs(before), (into - inflow) + (out - outflow))
+            band = float(bound_band(run.plan.units.comparisons.factor, floor, level))
+            if abs(residue) > band:
+                raise SimulationError(
+                    f'{name}: its level moves {level - before:.17g} from {before:.17g} by {t:g} h, while '
+                    f'its legs move {(into - inflow) - (out - outflow):.17g}: the residue {residue:.3g} '
+                    f'is outside its band {band:.3g}',
+                    kind='internal',
+                )
+            self.residues[name] = self.residues.get(name, 0.0) + residue
+        mark[:3] = level, into, out
+
+    # ---- the record ---------------------------------------------------------------------------------
+
+    def totals(self):
+        """The residue of each stock that has one, in the order of their names (`Manifest.residues`)."""
+        return tuple((name, total) for name, total in sorted(self.residues.items()) if total)

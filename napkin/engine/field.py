@@ -16,6 +16,9 @@ of the engine that read the instances of a run at its start.
   a set is the method that the plan chooses for it under `Configuration.method` (`plan.choose`), as in
   a run, so the reader reads the equations that the run integrates.
 - **The ranges** (`ranges`). The bounds of each value, as the start of a run reads them.
+- **A store on its bound** (`Field.at_bound`). The engine's one test of a stock on its bound, as a run
+  applies it to its stores and its books test the level that a contact puts there
+  (`numerics.on_bound`, `allocation.StockFaces`, `timeline/books.py`).
 
 `_rates` is the one place where a reader reads the internals of a way. It waits for a public
 operation of `Way` that gives the same rates.
@@ -26,6 +29,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..core.errors import ExpressionError
+from .allocation import StockFaces
 from .failures import SimulationError
 from .timeline.plan import COMPONENT, DECLARED, MOVING_DECLARED, SPARSE, STATE, Plan, method_of
 from .timeline.run import Run
@@ -163,6 +167,8 @@ class Field:
         self.bounds = {name: run.bounds[name] for name in self.stores}
         self.units = {name: _scale(plan, name) for name in self.stores}
         self.horizon = float(plan.horizon)
+        lower, upper = (np.array([self.bounds[name][k] for name in self.stores], dtype=float) for k in (0, 1))
+        self._faces = StockFaces.of(run, self.stores, lower, upper)
 
     def rates(self, t, y):
         """The rate of each store of `stores` (per hour, in canonical units) at the time t and the state
@@ -173,6 +179,15 @@ class Field:
         for instance, rows in self._parts:
             derivative[rows] = _rates(instance, float(t), y[rows])
         return derivative
+
+    def at_bound(self, y):
+        """The stores of `stores` on one of their bounds at the state `y`, one value for each store of
+        `stores`: by the engine's one test of a stock on its bound (`numerics.on_bound`), in the
+        comparison band of the stock at the bound, or past it. The band is the comparison factor times
+        the largest of the stock's own scale, the size of the bound and the size of its value, as a run
+        reads its stores (`allocation.StockFaces`) and its books test a contact (`timeline/books.py`)."""
+        low, high = self._faces.flags(np.asarray(y, dtype=float))
+        return tuple(name for name, flag in zip(self.stores, (low | high).tolist()) if flag)
 
 
 def ranges(program, configuration):

@@ -76,8 +76,9 @@ The compiler gives each declaration a kind. The kind decides what can change the
 | Link | `origin: Place` | Nothing. A link is fixed for the run. |
 | Collection | `pumps: <Pump> = <this.primary, this.backup>` | Nothing, when its members are fixed |
 
-A stored number that a flow or a `move` touches is a **stock**. The engine keeps an exact balance
-for each stock. A stock that nothing drains is a tally. A tally has no mark of its own.
+A stored number that a flow or a `move` touches is a **stock**. A stock has one level, the float of
+the method that moves it ([numerics.md](numerics.md#contacts-and-placement)). A stock that nothing
+drains is a tally. A tally has no mark of its own.
 
 ### Where a value comes from
 

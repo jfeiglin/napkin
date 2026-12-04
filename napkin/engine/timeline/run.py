@@ -72,6 +72,7 @@ from ...program.record import Entry, Manifest, Record, Unavailable
 from ..continuous.system import step_cap
 from ..continuous.walk import walked
 from ..failures import Outside, SimulationError, kind_of
+from .books import Books
 from .chance import Chance
 from .checkpoints import Breaks, Stopped
 from .collections import Members
@@ -139,6 +140,7 @@ class Run:
         self.started = False  # once true, `value_of` reads the present
         self.written = {}  # a store of a set that a commit of this moment wrote, and its value
         self.stock_state = Stocks(self)
+        self.books = Books(self)  # the residues of the stocks (`books.py`)
         self.frozen = {}  # a formula of a finished occurrence -> its value or `Unavailable` (D7)
         self.limit = plan.horizon  # the next moment that the run knows (`next_moment`)
         # Whether the last moment is the horizon and nothing else, which a longer run does not have
@@ -583,16 +585,10 @@ class Run:
                 return 0.0  # a flow that this round added has not shared yet
         if name == 't':
             return t
+        if kind == STATE and name in plan.stocks:
+            return self.level(name, t, probe=True)
         if name in self.written:
             return self.written[name]
-        if kind == STATE and t == self.now == self.accepted and name in self.ways.set_of:
-            way = self.ways.instance_of(name)
-            if way.trial is None and self.moment.phase != 'settle':
-                return probed(float(self.stock_balance(name, t)))
-        if t == self.now and name in self.bound_at:
-            return self.bound_at[name]
-        if t == self.now and name in self.opening_levels:
-            return self.opening_levels[name]
         if kind is None and name in plan.draws:
             return self.chance.draw(name, tx=tx)
         if kind == RATE:
@@ -619,6 +615,43 @@ class Run:
             return self.env[name]
         except KeyError:
             raise ExpressionError(f'{name} has no value yet') from None
+
+    def level(self, name, t=None, probe=False):
+        """The level of the stock `name` at time t, now by default: every read of the level of a stock
+        comes here (`value`, `present`). A stock has one level, the float of its method
+        (docs/design/decisions.md, change 37; `books.py`). Its sources, in this order: the write of a
+        store of a set in this round (`written`); at the time of the moment, the level that a contact
+        placed (`bound_at`), or the one that the placement of a contact kept (`opening_levels`); at the
+        time that the timeline accepted, the incoming step of the method of its set, continued to the
+        moment that it joins (`Way.incoming_level`), unless a declared solver tries its step there or
+        the moment settles; else the trajectory of that method (`Way.level_at`); else the value that
+        it holds between moments (`env`). A read that a decision makes (`probe`, from `value`) of a
+        stock of a set at the time that the timeline accepted moves by the probe of its last places
+        (`stocks.LEDGER_PROBE`); a published value does not."""
+        t = self.now if t is None else float(t)
+        if name in self.written:
+            return self.written[name]
+        way = self.ways.instance_of(name) if name in self.ways.set_of else None
+        accepted = (
+            way is not None
+            and t == self.now == self.accepted
+            and way.trial is None
+            and self.moment.phase != 'settle'
+        )
+        if t == self.now and name in self.bound_at:
+            level = self.bound_at[name]
+        elif t == self.now and name in self.opening_levels:
+            level = self.opening_levels[name]
+        elif accepted:
+            level = way.incoming_level(name, t)
+        elif way is not None:
+            return way.level_at(name, t)
+        else:
+            try:
+                return self.env[name]
+            except KeyError:
+                raise ExpressionError(f'{name} has no value yet') from None
+        return probed(level) if probe and accepted else level
 
     def _is_derived(self, name, tx):
         """Whether a value is computed from others where it is read: a formula (not frozen), a
@@ -742,13 +775,8 @@ class Run:
         """The time at which a stored value last changed at a commit: of a write of this stage that
         differs from the committed value, now (R-A2-08); else of its last change, or its start."""
         stored = self.plan.changed[name]
-        if tx is not None and stored in tx.writes:
-            if stored in self.plan.stocks:
-                changed = self.moment.stage_balance(stored, tx) != self.stock_balance(stored, self.now)
-            else:
-                changed = tx.writes[stored] != self.value(stored)
-            if changed:
-                return float(self.now)
+        if tx is not None and stored in tx.writes and tx.writes[stored] != self.value(stored):
+            return float(self.now)
         found = self.changes.get(stored)
         return found[-1] if found else self.changed_start(stored)
 
@@ -759,23 +787,17 @@ class Run:
 
     # ---- what a moment changes ---------------------------------------------------------------------
 
-    def stock_balance(self, store, t):
-        return self.stock_state.stock_balance(store, t)
-
-    def post_stock(self, store, t, amounts=None):
-        return self.stock_state.post_stock(store, t, amounts)
-
     def present(self, name):
-        """The published value of a stage or checkpoint, including a stock's accepted prefix."""
+        """The published value of a stage or checkpoint: of a stock, its level now (`level`)."""
+        if name in self.plan.stocks:
+            return self.level(name)
         if name in self.written:
             return self.written[name]
-        if name in self.plan.stocks:
-            return float(self.stock_balance(name, self.now))
         if name in self.published:
             return self.ways.shared_value(name)
         return self.env.get(name)
 
-    def write(self, name, value, balance=None):
+    def write(self, name, value):
         """A commit writes a value: a store of a set waits for the settling, any other value holds
         it from now on. A definition (`Defined`), and a number in place of a request's or a
         capacity's formula, changes what the value is from now on (`define`)."""
@@ -786,7 +808,10 @@ class Run:
             if isinstance(value, Defined):
                 return
         if name in plan.stocks:
-            changed = self.stock_state.replace(name, value, balance)
+            before = self.level(name)
+            changed = before != value
+            if changed and name in self.ways.set_of:
+                self.books.jump(name, value - before)  # a write, which no leg moved
         else:
             changed = self.env.get(name, _MISSING) != value
         if name in self.ways.set_of:
@@ -834,6 +859,7 @@ class Run:
     def hold(self, store, value):
         """A store that no flow meets any more holds its value."""
         self.env[store] = value
+        self.books.held(store)
         self.recorder.add(store, self.now, value, 0.0)
 
     def flow_joins(self, flow):
@@ -1032,6 +1058,7 @@ class Run:
             moment = self.next_moment()
             if self.arriving and self.saved_arrival is None:
                 self.ways.accept_incoming(moment[0])
+                self.books.step(moment[0])
             self.recorder.boundary(moment[0])
             self.moment.at(*moment)
         self.ways.finish(horizon, not self.bare)
@@ -1115,7 +1142,7 @@ class Run:
                 _, faces = contact_batch(self.bounds, instance.contacts_at(at, through))
                 faces.include(levels)
                 if faces:
-                    levels = self.stock_state.place(faces, at)
+                    levels = self.books.place(faces, at)[0]
                 stores, rates, jumped = instance.step(levels) if levels else instance.step()
                 self.recorder.boundary(at, internal=True)
                 changed = set(stores) | set(rates)
@@ -1180,8 +1207,8 @@ class Run:
                         self.consumed[tuple(map(nodes.text, pair))] = located, moment
             self.accepted = moment
             if levels:
-                decided = self.stock_state.place(levels, moment)
-                self.bound_at = {name: decided[name] for name in self.stock_state.changed}
+                decided, placed = self.books.place(levels, moment)
+                self.bound_at = {name: decided[name] for name in placed}
                 self.opening_levels.update(
                     (name, level) for name, level in decided.items() if name not in self.bound_at
                 )

@@ -20,7 +20,7 @@ caller asks an instance what its method can do (for example `moves`, `records_on
 checkpoint saves of an instance, and what the constructor and `Way.restored` make again from it
 (`napkin/engine/timeline/saved.py`).
 
-The engine terms on this page (connected set, segment, ledger, switch) are defined in
+The engine terms on this page (connected set, segment, residue, switch) are defined in
 [README.md](README.md#engine-terms). The other terms are in
 [the terms of the language](../language/README.md#terms).
 
@@ -384,7 +384,8 @@ the sum of its incoming and outgoing rates. Equality keeps the bound.
   the moment, and the run stops by name ([change 10](../design/decisions.md#change-10)). A store on
   both of its bounds leaves only the one that its rate moves it off.
 
-The ledger keeps what the legs carried. In this package an inlet of 1 L/h and an outlet of
+A stock held on its bound reads its bound: its rate of change is zero while it is held
+([change 37](../design/decisions.md#change-37)). In this package an inlet of 1 L/h and an outlet of
 0.999999999999 L/h meet an empty stock:
 
 ```scn
@@ -401,9 +402,10 @@ tank:
         capacity = 0.999999999999 L/h
 ```
 
-The stock reads 1e-12 L at 1 h and 2e-12 L at 2 h. Each leg carries its full rate. The net rate,
-1e-12 L/h, is less than 10⁻¹² of the traffic, about 2e-12 L/h, so the stock keeps its lower bound. The
-balance stays inside its comparison band, 1e-9 L.
+Each leg carries its full rate. The net rate, 1e-12 L/h, is less than 10⁻¹² of the traffic, about
+2e-12 L/h, so the stock keeps its lower bound, and it reads 0 L at 1 h and at 2 h. The 2e-12 L that
+the legs carried apart from the level over the two hours is the residue of the stock (see "The level
+of a stock" below), well inside its comparison band, 1e-9 L.
 
 ## Contacts and moments
 
@@ -459,70 +461,64 @@ The trigger's contact is 5e-9 h after the stage, inside the crossing tolerance. 
 
 ## Placement at a contact
 
-The books always balance. Only a posted transfer changes a balance. At a contact that the engine
-admits, it can put the stock exactly on its bound or threshold. That placement is a preference
-(the owner's ruling on physical balances, [change 29](../design/decisions.md#change-29)):
+At a contact that the engine admits, it puts the stock exactly on its bound or threshold
+([change 37](../design/decisions.md#change-37), which amends rule 2 of
+[change 29](../design/decisions.md#change-29): no correction on the legs puts a stock there):
 
-1. The engine calculates the signed difference between the incoming trajectory and the target.
-2. It posts that correction to the legs that move the stock toward the target, in proportion to their
-   rates just before the contact. Each leg's other end gets the matching post.
-3. When no leg moved toward the target, it keeps the amounts that the legs carried.
-4. It applies a connected placement together, or not at all (`Stocks.faces`).
-5. A correction must keep the hard equations of a solver, the frozen allowances, the capacities and
-   the limits of the other stocks. When it would break one, the engine keeps the delivered amounts.
-   When the affected stocks are inside their bands, it skips the correction and reports the tied
-   targets. A breach beyond a band stops the run.
+1. The level of the stock's method at the contact misses the target by the **residue** of the contact
+   (`Books.place`, `napkin/engine/timeline/books.py`).
+2. The engine tests the residue with the band of the stock at its target, the one test of a stock on
+   its bound (`numerics.bound_band`: the comparison factor times the largest of the stock's own
+   scale, the size of the target and the size of the level). A residue outside it stops the run
+   (`contact_residue`). Grouped contacts separate where a stock is outside that band
+   (`Way.separate_contacts`), so a contact that joins a moment is inside it.
+3. The stock takes its target, and its method continues from there (`contacts.put_bounds`,
+   `Books.install`). The record holds the residue.
+4. A stock that meets two distinct targets at one moment keeps the level of its method, which must be
+   inside the band of each.
 
-Independent placements in the same moment can still commit. The run continues from the outcome that
-the ledger accepted: each method rebases its trajectory there (`Stocks.install`).
+## The level of a stock
 
-## The exact stock ledger
+A stock has one level: the float of its method ([change 37](../design/decisions.md#change-37)). It is
+the state of the integrator (Sparse, MovingDeclared), the line `(t0, level0, rate)` of Family, Lines
+and Declared, or the closed form of Component. Every read of a level passes through `Run.level`: the
+write of the round, the level that a contact placed, the trajectory of the method
+(`Way.level_at`), or, outside a set, the value that the stock holds.
 
-`napkin/engine/timeline/stocks.py` keeps, for each stock, its exact balance, the signed amount already
-posted, and the time of the last post.
-
-- **The method supplies amounts.** Each method gives the cumulative amount that each leg carried from
-  the start of its instance (`Way.transferred`). Family, Lines and Declared use `HeldAmounts`: rate
-  times time. Component, Sparse and MovingDeclared integrate each leg's rate on the accepted dense
-  output (`napkin/engine/continuous/transfers.py`). Trial states of the solver never post.
-- **The accuracy of a leg's amount.** The method checks each leg's amount on a step against two quick
-  estimates. If they do not agree, it integrates the leg's rate again with more points
-  (`checked_amount`). The tolerance of a leg is the larger of two values: its own tolerance (`rtol`
-  times its amount, plus its absolute tolerance), and the solver's error allowance on the levels of
-  the stores at its ends (`atol + rtol × level`, of the smaller end). So a leg's amount is never
-  more accurate than the levels of its stores need.
-- **A read does not post.** `Stocks.stock_balance` calculates a balance at a time without a change.
-  `Stocks.post_stock` posts it once at a time. The engine posts a stock at these events:
-  - a stage reads or writes it
-  - a rate changes
-  - a set is built again
-  - an occurrence finishes
-  - a checkpoint saves
-  - the run ends.
+- **The legs' amounts are for the record.** Each method gives the cumulative amount that each leg
+  carried from the start of its instance (`Way.transferred`): rate times time (`HeldAmounts`, for
+  Family, Lines and Declared), the collocation quadrature of each leg's rate on the accepted steps of
+  the integrator (`transfers.radau_amount`), or the integrals of a closed form
+  (`kernels.MatrixExponential.amounts`). An amount never makes a level.
+- **The residue of a step.** At each moment, before its stages, the books read each stock of a set
+  (`Books.step`; also where a set leaves its instance, `Books.retire`): the change of its level since
+  they last read it, apart from what a contact or a write put there, against the amount of its
+  inflows less that of its outflows. The difference is the residue of the step. Its band is the
+  comparison factor times the largest of the stock's own scale, its two levels and the amount that
+  went through it; a residue outside it is a defect of a method (`internal`). The record holds the
+  total residue of each stock that has one (`Manifest.residues`), and a checkpoint the books.
 - **An accepted prefix only.** A reader sees only the transfers up to the accepted time of the
   method (`MovingTransfers._transferred`). A segment that went past a moment gives no credit for its
   tail.
-- **A stage.** A stage sees its own earlier writes (`Moment.stage_balance`). `=`, `+=` and `-=` on a
-  stock calculate on its exact balance ([change 31](../design/decisions.md#change-31)). An
-  assignment that misses a bound by less than the tolerance of the stock puts the stock on the bound.
-- **A move.** A `move` debits and credits exactly the amount that it writes
-  ([change 32](../design/decisions.md#change-32)). It checks both resulting balances against their
-  exact bounds before it posts either end. When a result is outside a range, the move fails and moves
-  nothing. A move whose amount is the source stock itself moves the full balance of that stock.
-- **A new instance.** When a set is built again, the old instance closes its posts, and the new one
-  starts from the exact balance (`Stocks.release_stock`).
-
-The ledger and a method's trajectory agree to a few units in the last place. The direction of that
-difference depends on the platform. So no decision may change with those last places.
-[verification.md](verification.md#the-roundoff-probe) tells how the tests check it.
+- **A stage.** A stage sees its own earlier writes (`Moment.stage_level`). `=`, `+=` and `-=` on a
+  stock calculate on its level ([change 31](../design/decisions.md#change-31), amended by change 37),
+  and store a float. An assignment that misses a bound by less than the tolerance of the stock puts
+  the stock on the bound.
+- **A move.** A `move` subtracts one float from its source and adds the same float to its destination
+  ([change 32](../design/decisions.md#change-32)). It checks both results against the ranges of the
+  stocks before it writes either. When a result is outside a range, the move fails and moves nothing.
+  A move whose amount is the source stock itself moves the whole level of that stock.
+- **A new instance.** When a set is built again, the new instance starts from the level at which the
+  old one left each stock (`Ways.retire`).
 
 ## External transfers
 
-An edit of a stock at a stop is a transfer from or to outside (`Stocks.external`). The ledger posts
-the signed difference from the stock's balance just before the edit, also after earlier statements of
-the same stage. The record gives the sum of these transfers as the history `external` of the stock
+An edit of a stock at a stop is a transfer from or to outside (`Books.external`): the signed
+difference from the stock's level just before the edit, also after earlier statements of the same
+stage. The record gives the sum of these transfers as the history `external` of the stock
 (`tank.water.external`, in the stock's unit). The history has a piece at each edit, from the first. A
-stock with no edit has no such history, and its ledger reads 0. A request can name the ledger alone.
+stock with no edit has no such history, and its `external` reads 0. A request can name `external`
+alone.
 
 ## Retirement and frozen occurrences
 

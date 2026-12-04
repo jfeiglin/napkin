@@ -456,7 +456,13 @@ yard.clock.start()
         )
         assert [entry.t for entry in record.entries('fire', 'yard.first.when[0]')] == [1]
         assert not public
+    elif not same_end:
+        # Each stock meets one target, and the contact puts it there: what the pipe did not carry is
+        # the residue of b (docs/design/decisions.md, change 37). Neither is a tie.
+        assert not public
+        assert dict(record.manifest.residues)['yard.b'] == pytest.approx(-gap, rel=1e-6, abs=0)
     else:
+        # The one stock meets two targets at once: it keeps its level, in the band of each.
         assert set(public) == {'yard.a == 3', f'{other} == {target:.17g}'}
         for comparison, tie in public.items():
             assert tie.message == cli[comparison]['message']

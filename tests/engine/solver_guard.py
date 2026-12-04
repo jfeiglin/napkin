@@ -34,12 +34,11 @@ def watched(check):
 
 
 class _MomentState(Run):
-    """Read the accepted balances and published external rates without stepping any live solver."""
+    """Read the levels of the stocks and published external rates without stepping any live solver."""
 
     def __init__(self, live, t):
         self.__dict__ = vars(live).copy()
         self.now = t
-        self.balance = live.stock_balance
         # The authored plan is shared, but lazy lookups from this probe must not fill live caches.
         self.plan = copy(live.plan)
         for name, values in vars(self.plan).items():
@@ -66,8 +65,8 @@ class _MomentState(Run):
     def value(self, name, t=None, tx=None, *, observations=None):
         part = self.plan.values.get(name)
         kind = part.kind if part is not None else None
-        if kind == STATE and name in self.stock_state.balances:
-            return self.balance(name, self.now)
+        if kind == STATE and name in self.plan.stocks:
+            return self.level(name, self.now)
         if name in self.plan.shared or kind in (RATE, RESULT):
             # Moving rates within the group are calculated by the fresh Sparse field itself.
             # Other sets supply their settled, published answers at this instant.

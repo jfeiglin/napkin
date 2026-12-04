@@ -11,6 +11,7 @@ from tests.engine import record_history_cases as history
 from tests.engine import record_identity_cases as identity
 from tests.engine import record_numerics_cases as numerics
 from tests.engine.program_parity import check_pairs
+from tests.engine.stock_balance_cases import held
 
 
 def pair(name, source, units, build):
@@ -32,7 +33,8 @@ def written(value):
 
 def postings(seed, returns):
     multiple = Random(seed).randrange(1, 300) if seed else 1
-    opening, delta = 4_000_000 * multiple, Decimal('3e-10') * multiple
+    opening = 4_000_000 * multiple
+    delta = held(Decimal('3e-10') * multiple, opening)
     make = b.Builder(history.UNITS)
 
     def transfer(amount, source, sink):

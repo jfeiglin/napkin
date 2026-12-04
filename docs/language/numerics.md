@@ -184,8 +184,8 @@ A declared scale is part of the model. It can change three things:
 | The accuracy of integration | The absolute tolerance of a stock is `atol_factor` times its size. |
 | The choice among equally optimal answers of a solver | The final distance step divides each unknown that is no flow by its scale ([flows-and-solvers.md](flows-and-solvers.md#the-selection-order)). |
 
-A scale never changes a hard rule. The books of a stock balance, a stock stays inside its range,
-and two equal claims get equal shares, whatever the scale.
+A scale never changes a hard rule. What moves is conserved, a stock stays inside its range, and two
+equal claims get equal shares, whatever the scale.
 
 In the solver below, `x + y == 1 h` has many answers. With no declared scale, each unknown uses the
 width of its domain, 10 h, and the final step selects `x = 0.5 h` and `y = 0.5 h`. With `scale 2 h` on `x` and `scale 1 h` on `y`, it selects `x = 0.8 h`
@@ -220,13 +220,16 @@ times. The engine locates it to the crossing tolerance in time.
   the threshold or the bound. Else the contact is a moment of its own, at its located time.
 - An earlier contact runs before the stages that are due. A later contact waits across those stages
   when their writes keep it.
-- The books always balance. A transfer posts equally at both ends. A read, a group of events or a
-  located crossing moves no material.
-- When the flows can put a stock exactly on its bound or threshold, the engine posts a small
-  correction. It posts it on the legs that move the stock toward that value, in proportion to their
-  rates. This placement is a preference. A placement can break a hard relation of the author, a
-  frozen allowance, a capacity, or the range of another stock. In that case, the engine does not
-  make it.
+- A stock has one level: the float of the method that moves it. A `move` takes one float from its
+  source and gives the same float to its destination. A read, a group of events or a located
+  crossing moves no material.
+- At a contact, the engine puts the stock exactly on its bound or threshold. The difference from the
+  level of its method is the **residue** of the contact. A residue outside the band of the stock at
+  that level stops the run (`contact_residue`). No correction on the legs puts a stock on a bound.
+- A stock held on its bound reads its bound: while it is held, its level does not change.
+- Conservation holds to roundoff, and the engine checks it. At each moment, the change of the level
+  of each stock is the amount of its flows, to the residue of the step. The record holds the total
+  residue of each stock.
 - A run fails only when a hard rule breaks by more than its band.
 
 A contact can reach the threshold of a condition in a rate, for example
@@ -263,7 +266,7 @@ case and marks it.
 - If a trigger fires because a comparison is inside its band, the `fire` entry also has a
   `band_entry` detail. It gives the deciding comparison, its signed difference and its band.
   The firing keeps this evidence even if the value leaves the band immediately after it fires.
-  For example, a draining stock can have a small positive balance when its empty-stock trigger fires.
+  For example, a draining stock can have a small positive level when its empty-stock trigger fires.
 - Sides that cross through the boundary are no near-tie. The time of the crossing decides.
 - `napkin run` gives a summary of the near-ties under its table ([cli.md](../cli.md)).
 

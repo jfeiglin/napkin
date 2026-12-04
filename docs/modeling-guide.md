@@ -211,7 +211,7 @@ asks for, and its `capacity` is its limit. Its `actual_rate` is the rate that it
 
 The tank is empty at 40 h, because 6000 L / 150 L/h = 40 h. After that time, the flow gets 0 L/h,
 but its request and its capacity stay at 150 L/h. The flow touches `tank.water` and `clinic.used`,
-so both are stocks. The engine keeps an exact balance of each stock.
+so both are stocks. Each stock has one level, and the engine checks it against what its flows move.
 
 A request is soft, and a capacity is hard. The clinic cannot take more than it asks for, so its
 capacity has the same formula as its request. `formula(...)` keeps the calculation, and the engine

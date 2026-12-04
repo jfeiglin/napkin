@@ -129,14 +129,12 @@ PLAIN = ('default', 'component', 'sparse')
 # run that disagrees with the default or with a reference, `default` for the default itself.
 KNOWN = {
     **rows(
-        ['goal_max'], PLAIN, '3.1', 'C2', 'no rest on the comparison of max(0 L, ...) (departure_unresolved)'
-    ),
-    **rows(
         ['big_legs'],
-        ['default', 'lines', 'sparse'],
+        ['sparse'],
         '4.2',
-        'D2b',
-        'a residue of roundoff at the contact stops the run (placement_refused)',
+        'a ruling on the band of a contact residue',
+        'the level of Sparse misses 0 L at the contact by 1.1e-8 L, a few units in the last place of the '
+        'legs of the tank, outside its band of 1e-9 L (contact_residue)',
     ),
     **rows(['relay'], PLAIN, '4.5', 'C2', 'the relay stops at 5 h (chattering), where it holds 10 L'),
     **rows(

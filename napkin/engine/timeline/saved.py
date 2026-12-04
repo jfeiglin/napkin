@@ -11,6 +11,8 @@ of a run reads is here, or is made again from what is here by the same code:
   joined and left, and the stores that started to move. An expression is named by its place in a
   walk of the program's setup and events (`_expressions`).
 - **the run**: the values that it holds, their bounds, sizes and scales, the frozen formulas, the
+  books of the stocks (`books.Books`: the residue of each stock, and where the books last read each
+  level; the level of a stock is its method's, in the state of its way), the
   times of the changes that `elapsed` reads, what the round in progress wrote and changed, the next
   moment that it knows and the time; the record so far as the recorder holds it (the pieces of
   each value and the trace); the draws of the stage that stopped, and the hits and edits of the
@@ -234,6 +236,19 @@ def at_stop(run):
     return recorder, (tuple(deltas), tuple(sorted(projected.moved - run.moved)), _pairs(levels))
 
 
+def _books(books):
+    """The books of the stocks as data (`books.Books`): the residue of each stock, where the books
+    last read each level and its legs, the levels at which the next instances start their stocks,
+    and the last contacts placed."""
+    decided = books.decided
+    return (
+        ('residues', _pairs(books.residues)),
+        ('marks', tuple((name, tuple(mark)) for name, mark in books.marks.items())),
+        ('starts', _pairs(books.starts)),
+        ('decided', None if decided is None else (decided[0], _pairs(decided[1]))),
+    )
+
+
 def save(run, recorder, arrival):
     """The state of a run that a breakpoint stopped, as data (see the module)."""
     plan = run.plan
@@ -269,6 +284,7 @@ def save(run, recorder, arrival):
                 ('stocks', _pairs(run.stock_state.balances)),
                 ('stock_ranges', _pairs(run.stock_state.ranges)),
                 ('incoming_ends', _pairs(run.stock_state.ends)),
+                ('books', _books(run.books)),
                 ('published', _pairs(run.published)),
                 ('arrival', arrival),
                 ('contacts', run.contacts),
@@ -599,6 +615,7 @@ def _run(run, found):
     run.stock_state.balances = dict(found['stocks'])
     run.stock_state.ranges = dict(found['stock_ranges'])
     run.stock_state.ends = dict(found['incoming_ends'])
+    _restore_books(run.books, dict(found['books']))
     run.published = dict(found['published'])
     run.saved_arrival = found['arrival']
     if run.saved_arrival is not None:
@@ -611,6 +628,15 @@ def _run(run, found):
     run.unchecked_time_rates = dict(found['unchecked_time_rates'])
     run.joined, run.left = list(found['joined']), list(found['left'])
     run.waiting = [_connected(data) for data in found['waiting']]
+
+
+def _restore_books(books, found):
+    """The books as `_books` gave them."""
+    books.residues = dict(found['residues'])
+    books.marks = {name: list(mark) for name, mark in found['marks']}
+    books.starts = dict(found['starts'])
+    decided = found['decided']
+    books.decided = None if decided is None else (decided[0], dict(decided[1]))
 
 
 def _recorder(recorder, found):

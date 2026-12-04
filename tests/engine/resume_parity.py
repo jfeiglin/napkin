@@ -86,10 +86,11 @@ def assert_trace_prefix(program, configuration, straight, paused):
 
 
 def assert_same_manifest_settings(*records):
-    """A resumed solver can use a different step sequence. Each record keeps its own check times."""
-    expected = replace(records[0].manifest, check_times=None)
+    """A resumed solver can use a different step sequence. Each record keeps its own check times, and
+    the residues of its stocks to where it stopped (`Manifest.residues`)."""
+    expected = replace(records[0].manifest, check_times=None, residues=())
     for record in records:
-        assert replace(record.manifest, check_times=None) == expected
+        assert replace(record.manifest, check_times=None, residues=()) == expected
         times = record.manifest.check_times
         assert times and times[0] == 0 and times[-1] == record.end
         assert all(earlier < later for earlier, later in pairwise(times))

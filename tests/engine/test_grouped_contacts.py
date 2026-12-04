@@ -110,18 +110,20 @@ def test_a_bound_on_either_side_of_a_scheduled_stage(fraction, way):
     observed = [
         r.values[0] for r in read(record, program, ['reader.level', 'reader.incoming', 'reader.shared'], [1])
     ]
-    direct = 1 + gap if gap < 0 or (grouped and not capped) else 1
-    if grouped and capped and gap > 0:
-        # The posted numerical prefix can differ from the analytical litre by a few ulps.
-        assert observed[0] == read(record, program, ['tank.water'], [1])[0].values[0]
-        assert observed[0] == pytest.approx(direct, rel=0, abs=8 * math.ulp(1))
-    elif grouped:
+    # Grouped, the contact puts the tank on its bound, whatever the cap of its pipe: what the pipe did
+    # not carry is the residue of the contact (docs/design/decisions.md, change 37). The reference
+    # interpreter cannot correct a capped pipe, and keeps what it carried.
+    direct = 1 + gap if gap < 0 or grouped else 1
+    if grouped:
         assert observed[0] == direct
     else:
         assert observed[0] == pytest.approx(direct, abs=config.numerics.atol_factor, rel=0)
     assert observed[1:] == [float(grouped or gap > 0), float(not grouped and gap > 0)]
+    reference = 1 + gap if gap < 0 or (grouped and not capped) else 1
+    assert value_at(oracle, program, Key('reader', ('level',)), 1) == pytest.approx(
+        reference, rel=0, abs=1e-15
+    )
     # This gauge is independent of the grouped bound. It follows its exact line on every path.
-    assert value_at(oracle, program, Key('reader', ('level',)), 1) == pytest.approx(direct, rel=0, abs=1e-15)
     key = Key('gauge', ('water',))
     for at, observed_gauge in zip((1, 2), read(record, program, [key], [1, 2])[0].values, strict=True):
         assert observed_gauge == value_at(oracle, program, key, Fraction(at)) == 3 * at
@@ -153,13 +155,9 @@ def test_a_bound_grouped_with_an_edit_keeps_the_edit_and_timing_entry(way):
     stop = made.run()
     assert isinstance(stop, Checkpoint)
     assert made.arriving  # the paused round still owns the incoming segment
-    if way in ('declared', 'moving'):
-        accepted = made.ways.instance_of('tank.fill').transferred('tank.fill', 1)
-        assert made.stock_balance('tank.water', 1) == accepted
-        assert stop.state.value('tank.water') == float(accepted)
-        assert float(accepted) == pytest.approx(1, rel=0, abs=8 * math.ulp(1))
-    else:
-        assert stop.state.value('tank.water') == 1 + gap
+    # The contact puts the tank on its bound, whatever the cap of its pipe (docs/design/decisions.md,
+    # change 37).
+    assert stop.state.value('tank.water') == made.level('tank.water', 1) == 1 + gap
     edited = made.edit(Key('tank', ('water',)), 0.25)
     restored = Run.restored(Plan.of(program, config), loads(dumps(edited)))
     assert restored.arriving

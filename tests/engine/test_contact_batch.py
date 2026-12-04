@@ -1,9 +1,14 @@
-"""A contact batch has one stock-key order for settlement and for the trace."""
+"""A contact batch has one stock-key order for settlement and for the trace.
+
+A contact puts each stock exactly on its bound, whatever its legs carried; what they did not carry is
+the residue of the contact (docs/design/decisions.md, change 37).
+"""
 
 import math
 from decimal import Decimal
-from fractions import Fraction
 from itertools import permutations
+
+import pytest
 
 from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.contacts import contact_batch
@@ -66,28 +71,34 @@ def batch_results(monkeypatch, source, contacts, pipes):
             stopped = machine.run()
         assert seen and isinstance(stopped, Checkpoint) and stopped.stop.t == 1
         assert tuple(entry.part for entry in machine.recorder.trace if entry.kind == 'contact') == contacts
-        levels = tuple(machine.stock_balance(name, 1) for name in contacts)
+        levels = tuple(machine.level(name, 1) for name in contacts)
         amounts = tuple(machine.ways.instance_of(pipe).transferred(pipe, 1) for pipe in pipes)
         reasons = tuple(e.detail('reason') for e in machine.recorder.trace if e.detail('placements'))
-        yield levels, amounts, reasons
+        residues = tuple(machine.books.residues.get(name, 0) for name in contacts)
+        yield levels, amounts, reasons, residues
 
 
 def test_coupled_loop_uses_the_same_split_for_all_six_contact_orders(monkeypatch):
     contacts = ('yard.a', 'yard.b', 'yard.c')
     results = set(batch_results(monkeypatch, SPLIT, contacts, ('yard.ab', 'yard.ac', 'yard.bc')))
-    (((a, b, c), (ab, ac, bc), reasons),) = results
-    unit_delivery = Fraction(CONTACT_LEVEL)
-    assert (a, b, c) == (0, 0, 5 * unit_delivery)
-    assert ab + ac == 4 * unit_delivery
-    assert bc - ab == unit_delivery
+    (((a, b, c), (ab, ac, bc), reasons, residues),) = results
+    assert (a, b, c) == (0, 0, float(5 * CONTACT_LEVEL))
+    # The legs carry their requests to the clock. Each stock misses its bound by the part of an
+    # hour's delivery past the clock, inside its band.
+    assert (ab, ac, bc) == (1, 3, 2)
+    assert residues == pytest.approx((-4 * UNIT_BAND / 100, -UNIT_BAND / 100, 5 * UNIT_BAND / 100), rel=1e-6)
     assert not reasons
 
 
-def test_both_contact_orders_report_the_same_refused_capacity(monkeypatch):
+def test_both_contact_orders_put_the_stocks_of_capped_pipes_on_their_bounds(monkeypatch):
     results = set(batch_results(monkeypatch, CAPPED, ('yard.a', 'yard.b'), ('yard.pipe_a', 'yard.pipe_b')))
-    ((levels, amounts, (reason,)),) = results
-    assert levels == amounts == (1, 1)
-    assert reason == 'the placement on yard.pipe_a at 1 h exceeds yard.pipe_a.capacity'
+    ((levels, amounts, reasons, residues),) = results
+    # No capacity refuses a contact: the pipes carry their capacity to the clock, and the stocks take
+    # their bounds.
+    assert levels == (float(CONTACT_LEVEL),) * 2
+    assert amounts == (1, 1)
+    assert residues == pytest.approx((UNIT_BAND / 100,) * 2, rel=1e-6)
+    assert not reasons
 
 
 def test_coalesced_contacts_use_the_name_before_the_located_time():

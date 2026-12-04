@@ -51,9 +51,11 @@ yard:
         }[method]
     )
     at = float(model.configuration.request.horizon)
+    # The contact puts each stock on its bound, and each leg keeps the amount of its trajectory
+    # (docs/design/decisions.md, change 37).
     for store, amount in [('reserve', 0), ('left', Fraction(2, 5)), ('right', Fraction(4, 5))]:
         name = f'yard.{store}'
-        assert engine.stock_balance(name, at) == amount
+        assert engine.level(name, at) == float(amount)
         assert read(record, model.program, [name], [at])[0].values == (float(amount),)
-    assert way.transferred('yard.small', at) == Fraction(2, 5)
-    assert way.transferred('yard.large', at) == Fraction(4, 5)
+    assert float(way.transferred('yard.small', at)) == pytest.approx(0.4, rel=0, abs=2e-15)
+    assert float(way.transferred('yard.large', at)) == pytest.approx(0.8, rel=0, abs=2e-15)

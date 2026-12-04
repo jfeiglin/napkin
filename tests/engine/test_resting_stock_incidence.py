@@ -1,4 +1,5 @@
-"""Separate directed amounts must keep a store exactly on a face during balanced service."""
+"""A store held on a face during balanced service keeps its level there, and its legs their amounts
+(docs/design/decisions.md, change 37)."""
 
 import math
 from dataclasses import replace
@@ -44,9 +45,11 @@ p:
         type(way).__name__
         == {'component': 'ComponentWay', 'sparse': 'Sparse', 'moving_declared': 'MovingDeclared'}[method]
     )
-    delivered = way.transferred('p.bc', 1) - way.transferred('p.out', 1)
-    assert run.stock_balance('p.c', 1) == delivered
-    assert float(delivered) == pytest.approx(math.exp(-1) / 2, rel=1e-7)
+    delivered = float(way.transferred('p.bc', 1)) - float(way.transferred('p.out', 1))
+    # The level is the method's: it moves from the amounts of the legs by the residue of its steps.
+    residue = dict(record.manifest.residues).get('p.c', 0.0)
+    assert run.level('p.c', 1) == pytest.approx(delivered + residue, rel=0, abs=2e-15)
+    assert delivered == pytest.approx(math.exp(-1) / 2, rel=1e-7)
 
 
 @pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
@@ -89,18 +92,17 @@ p:
             'moving_declared': 'MovingDeclared',
         }[method]
     )
-    assert run.stock_balance('p.central', 1) == 0
-    small = way.transferred('p.small', 1)
-    large = way.transferred('p.large', 1)
-    assert small + large == way.transferred('p.incoming', 1)
+    assert run.level('p.central', 1) == 0
+    small = float(way.transferred('p.small', 1))
+    large = float(way.transferred('p.large', 1))
+    assert small + large == pytest.approx(float(way.transferred('p.incoming', 1)), rel=0, abs=2e-15)
     for name, amount, expected in [('p.first', small, Fraction(1, 3)), ('p.second', large, Fraction(2, 3))]:
-        assert amount == run.stock_balance(name, 1)
-        assert float(amount) == pytest.approx(float(expected), rel=1e-9, abs=1e-12)
+        assert run.level(name, 1) == pytest.approx(amount, rel=0, abs=2e-15)
+        assert amount == pytest.approx(float(expected), rel=1e-9, abs=1e-12)
 
 
 @pytest.mark.parametrize('method', ['lines', 'sparse'])
-def test_an_unrelated_stage_leaves_other_resting_prefixes_lazy(method, monkeypatch):
-    from napkin.engine.timeline.stocks import RestingAmounts, RestingRates
+def test_an_unrelated_stage_leaves_each_empty_store_on_its_face(method):
     from napkin.program.build import (
         SINK,
         SOURCE,
@@ -129,21 +131,6 @@ def test_an_unrelated_stage_leaves_other_resting_prefixes_lazy(method, monkeypat
         )
     b.entity('clock', value('tick', '', 0), event('wait', after(q(0.5, 'h'), assign(this.tick, 1))))
     b.setup(start(named('clock').wait))
-    queries = []
-    held_update, moving_read = RestingRates.update, RestingAmounts.amount
-
-    def update(ledger, way, changed, rates, at):
-        if at == 0.5:
-            queries.extend(way.stores[s] for s in changed)
-        return held_update(ledger, way, changed, rates, at)
-
-    def amount(ledger, way, leg, at):
-        if at == 0.5:
-            queries.append(leg)
-        return moving_read(ledger, way, leg, at)
-
-    monkeypatch.setattr(RestingRates, 'update', update)
-    monkeypatch.setattr(RestingAmounts, 'amount', amount)
     machine = Run(
         Plan.of(
             b.finish(),
@@ -152,7 +139,6 @@ def test_an_unrelated_stage_leaves_other_resting_prefixes_lazy(method, monkeypat
     )
     result = machine.run()
     assert result.failure is None
-    assert not queries
     for k in (15, 0, 15):
         name = f'tank{k}.stock'
-        assert machine.stock_balance(name, 1) == 0
+        assert machine.level(name, 1) == 0

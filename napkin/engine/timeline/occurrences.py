@@ -492,12 +492,6 @@ class Occurrences:
             if not present:
                 self.watched().discard(store)
         cutoff = min((item[0] for item in crossings), default=end)
-        for connection, (way, interval) in watched.items():
-            # Register one physical prefix even when both endpoints are frozen.
-            amount = sum(
-                sum(interval(a, b)) for a, b in pairwise([start, *way.breaks(start, cutoff), cutoff])
-            )
-            way.certify(connection, start, cutoff, amount)
         if not crossings:
             self.transferred.update(windows)
             return

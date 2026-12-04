@@ -81,7 +81,7 @@ def test_a_checkpoint_at_the_second_round_of_a_moment_resumes_bit_for_bit(model)
     assert isinstance(way, Sparse)
     # The step ended at the moment (`Sparse.observe`): the books and the record hold it through there.
     assert way.amounts.through == way.t == stop.stop.t and not way.has_unrecorded(stop.stop.t)
-    assert float(live.stock_balance('tank.water', stop.stop.t)) == pytest.approx(10.875)
+    assert live.level('tank.water', stop.stop.t) == pytest.approx(10.875)
     assert float(way.transferred('tank.fill', stop.stop.t)) == pytest.approx(1.5)
     assert float(way.transferred('tank.drain', stop.stop.t)) == pytest.approx(0.625)
     recovered = Run.restored(Plan.of(model.program, config), loads(dumps(stop)))

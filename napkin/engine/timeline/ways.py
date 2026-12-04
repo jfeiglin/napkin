@@ -423,10 +423,9 @@ class Ways:
             self.sets[key][1].advance(t)
         for key in retiring:
             connected, instance = self.sets[key]
-            # Both ends consume the same accepted physical leg before its installation retires.
-            amounts = {} if len(connected.stores) > 1 else None
             for store in connected.stores:
-                values[store] = self.run.stock_state.release_stock(store, t, amounts)
+                values[store] = level = self.run.level(store, t)
+                self.run.books.retire(store, t, level)  # the books read its last step (`books.py`)
             del self.sets[key]
             instance.retire(key)
             self.sampled.pop(key, None)

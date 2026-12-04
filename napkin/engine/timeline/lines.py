@@ -311,7 +311,6 @@ class Lines(Way):
         """Start again the line of each store whose rate changed (or that is `forced`), from its
         value at t."""
         net, instant, lines = self.net, self.instant, self.lines
-        changed_faces = {}
         for s in sorted(set(stores) | set(forced)):
             incoming, outgoing = self.rate[net.ends[IN].of(s)], self.rate[net.ends[OUT].of(s)]
             inflow, outflow = float(incoming.sum()), float(outgoing.sum())
@@ -320,9 +319,8 @@ class Lines(Way):
             low, high = self.faces.at_lower(s, value), self.faces.at_upper(s, value)
             if low or high:
                 # A store at its bound, held or released (`Instant.settle`): a rate within the
-                # roundoff of its flows holds it there.
+                # roundoff of its flows holds it there, at a rate of zero (`books.py`).
                 slope = instant.face_rate(s, incoming, outgoing, slope, inflow + outflow)
-                on_face = slope == 0
                 if s in instant.uncertain:
                     departure.record_tie(self.recorder, t, self.stores[s], *instant.uncertain[s])
                 if (low and slope < 0) or (high and slope > 0):
@@ -334,22 +332,13 @@ class Lines(Way):
                     # Held by the closed form of groups (`_downstream`), which a release would not
                     # change: it leaves all the same, and its part is solved again at the next moment.
                     self.stale.add(s)
-                if on_face and inflow and outflow and not (low and high):
-                    slope = self.run.stock_state.physical_face_net(self, s, self.rate)
-            if (low or high) and on_face and inflow and outflow:
-                changed_faces[s] = OUT if low else IN
-            elif self.resting_rates is not None and s in self.resting_rates.sides:
-                changed_faces[s] = None
             if slope == lines.slope[s] and s not in forced:
                 continue
-            if t > self.t0 and slope == 0 and s not in forced:
-                value = float(self.run.stock_balance(self.stores[s], t))
             lines.start(s, value, t, slope)
             self.recorder.add(self.stores[s], t, float(value), float(slope))
             reach = self.faces.contact(s, value, slope, t, self.stores[s])
             if reach <= self.run.clock.apart(self.plan.horizon):
                 lines.reaches(s, reach)
-        self.balance_rates(changed_faces, self.rate, t)
 
     # ---- moments ----------------------------------------------------------------------------------
 

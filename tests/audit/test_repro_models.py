@@ -47,7 +47,6 @@ def test_two_flows_share_an_outflow_capacity_by_the_room_of_a_full_tank(name):
     assert values(program, record, 'src.f2.actual_rate', [0, 1]) == pytest.approx([1 / 6, 1 / 6], **EXACT)
 
 
-@xfail('audit 3.7; package D2b')
 def test_a_stock_held_on_its_bound_reads_its_bound():
     """tier.scn. pool.stock is declared in [0 L,] and is empty for the whole run: it reads 0 L, not a
     residue below its bound that grows with time."""
@@ -68,9 +67,7 @@ def test_claims_that_share_no_endpoint_are_served_by_their_own_endpoints():
         assert values(program, record, path, [1, 10, 100]) == pytest.approx([0.5, 0.5, 0.5], **EXACT), path
 
 
-@pytest.mark.parametrize(
-    'name', [pytest.param('big_legs', marks=xfail('audit 4.2; package D2b')), 'big_legs_scaled']
-)
+@pytest.mark.parametrize('name', ['big_legs', 'big_legs_scaled'])
 def test_a_large_stock_that_a_flow_with_two_legs_empties(name):
     """D2: one float level, and a residue of roundoff at the contact does not stop the run. water is
     empty at 1e8 / 30000000.7 h. Then the flow stops, and hours keeps that value. The level is 0 to

@@ -98,7 +98,7 @@ def rate(name, flow, times):
     ('name', 'owner', 'stock'),
     [
         ('goal_plain', 'tank', 'level'),
-        pytest.param('goal_max', 'tank', 'level', marks=xfail('audit 3.1; package C2')),
+        ('goal_max', 'tank', 'level'),
         ('logistic', 'pop', 'x'),
     ],
 )

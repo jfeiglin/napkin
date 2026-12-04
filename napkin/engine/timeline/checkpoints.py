@@ -198,22 +198,17 @@ class Breaks:
         run = self.run
         name, value = self.checked(edit)
         old = run.value(name, tx=tx)
-        balance = value if name in run.plan.stocks else None
-        delta = run.stock_state.external(name, value, tx)
-        if balance is not None:
-            value = float(balance)
+        if name in run.plan.stocks:
+            value = float(value)  # the one level of a stock (`books.py`)
+        delta = run.books.external(name, value, tx)
         details = {'breakpoint': stop.breakpoint.at, 'target': name, 'old': old, 'new': value}
         if tx is not None:
             tx.writes[name] = value
-            if balance is not None:
-                tx.balances[name] = balance
-            else:
-                tx.balances.pop(name, None)
             tx.edits.append((stop.at, stop.owner, details, delta))
             return
         run.recorder.entry(run.now, 'edit', stop.at, stop.owner, **details)
         self.transferred(name, delta)
-        run.write(name, value, balance)
+        run.write(name, value)
         run.occurrences.met(name)
 
     def transferred(self, name, delta):

@@ -54,8 +54,9 @@ def bound_values(bounds, events):
 
 
 def put_bounds(way, state, events):
-    """Snap just the due stores and return their names for the sharing that follows."""
-    return way.run.stock_state.install(way, state, bound_values(way.run.bounds, events))
+    """Snap just the due stores on the levels that the books placed (`books.Books.install`), and return
+    their names for the sharing that follows."""
+    return way.run.books.install(way, state, bound_values(way.run.bounds, events))
 
 
 def continued_lines(way, levels, t):

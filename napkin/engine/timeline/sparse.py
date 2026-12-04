@@ -67,12 +67,7 @@ from .. import departure
 from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop
 from ..continuous.scipy_adapter import C
-from ..continuous.transfers import (
-    CollocationRates,
-    MovingAmounts,
-    checked_amount,
-    radau_amount,
-)
+from ..continuous.transfers import CollocationRates, MovingAmounts, radau_amount
 from ..failures import SimulationError
 from ..numerics import HIGHS_FEASIBILITY, bound_band
 from ..requests import within_band
@@ -84,7 +79,6 @@ from .plan import FORMULA, SPARSE
 from .reads import lazily
 from .record import collocated, fitted
 from .region import Region, key_surfaces
-from .stocks import exact_posting
 from .way import MovingTransfers, Way
 
 
@@ -714,7 +708,6 @@ class Sparse(MovingTransfers, Way):
         self.constant_requests = self.held_settings(plan, names) or (
             self.amounts.all_clock and all(len(leg.polynomial) == 2 for leg in self.amounts.clocks.values())
         )
-        self.single_donor(values)
         self.identifiable = (
             self.amounts.single is None
             and self.net.plain
@@ -1134,10 +1127,6 @@ class Sparse(MovingTransfers, Way):
                 compared,
                 lambda i: (carried[self.net.ends[IN].of(i)], carried[self.net.ends[OUT].of(i)]),
             )
-        if held.any() and not allocation:
-            one_face = self.lower_flags ^ self.upper_flags
-            for row in np.flatnonzero((change == 0) & (gross > 0) & self.through_stores & one_face).tolist():
-                change[row] = self.run.stock_state.physical_face_net(self, row, carried)
         return change
 
     def _held(self, t, y):
@@ -1208,7 +1197,6 @@ class Sparse(MovingTransfers, Way):
             reversal=reversal,
             contacted=self.contacted,
             clocks=clocks,
-            stock_at=self.run.stock_state.point,
         )
 
     def _turns(self, solution, start, end):
@@ -1581,13 +1569,6 @@ class Sparse(MovingTransfers, Way):
             self.amounts.held_solution(self.last_carried, self.t)
             self.held_since = self.t
             self.held_slopes = self._net(self.last_carried)
-        self.set_resting(
-            {
-                self.stores[k]: self.held_levels[k]
-                for k in np.flatnonzero(self.through_stores & (self.lower_flags | self.upper_flags)).tolist()
-            },
-            self.t,
-        )
 
     def _record(self, solution, start, end):
         """Build the incoming history on its original smooth interval using this installation. A
@@ -1704,13 +1685,7 @@ class Sparse(MovingTransfers, Way):
             limit = len(pieces) if t >= end else bisect_left(pieces, t, key=_opening)
             if first == limit:
                 continue
-            group = pieces if first == 0 and limit == len(pieces) else pieces[first:limit]
-            if name in self._opening_balances and group[0][0] == start:
-                at, value, shape = group[0]
-                exact = exact_posting(self._opening_balances[name], start, value)
-                if exact is not value:
-                    group = [(at, exact, shape), *group[1:]]
-            yield name, group
+            yield name, pieces if first == 0 and limit == len(pieces) else pieces[first:limit]
 
     def record_through(self, t, recorder=None):
         """Write a pending prefix, to the booked position at most. A detached recorder leaves the live
@@ -1733,17 +1708,9 @@ class Sparse(MovingTransfers, Way):
             self.record_through(min(t, end) if problem is not None else t)
 
     def _history_span(self):
-        """Capture the postings at the step's start before a later moment can replace them in the
-        ledger: their exact balances open the stores' histories (`exact_posting`)."""
-        start, end = self.pending[:2]
-        self._history_end = end
+        """The end of the pending step, whose rows the recorder makes once (`_incoming_rows`)."""
+        self._history_end = self.pending[1]
         self._history_rows = None
-        balances = self.run.stock_state.balances
-        self._opening_balances = {
-            name: balances[name]
-            for name in (self.stores[k] for k in self.kept_stores)
-            if name in balances and balances[name][2] == start
-        }
 
     def commit_through(self, t):
         """Pay the physical transfer through t once, independent of history observations."""
@@ -1877,9 +1844,8 @@ class Sparse(MovingTransfers, Way):
     def _compared(self, field):
         """The stores that the step cap compares at a read, from the field there (`loop.Cap`): each store
         that no bound holds, and each held store that the field moves off its bound (its net after the
-        departure comparison is not zero). A held store that stays has a net of zero in the field of
-        the cap, and can have a net of roundoff in the field of the solver
-        (`stocks.physical_face_net`): the cap does not compare it."""
+        departure comparison is not zero). A held store that stays has a net of zero: the cap does not
+        compare it."""
         return ~(self.lower_flags | self.upper_flags) | (field != 0)
 
     def _closed(self, until):
@@ -2000,27 +1966,9 @@ class Sparse(MovingTransfers, Way):
         return self._turns(solution, start, end)
 
     def _transfer_amount(self, solution, start, end):
-        if self.amounts.single is not None:
-            return radau_amount(solution, end, self.amounts.single, start=start)
-        if self.amounts.all_clock and not self.lower_flags.any() and not self.upper_flags.any():
-            return radau_amount(solution, end, None, start=start)
-
-        if self.identifiable and not self.upper_flags.any():
-            return radau_amount(solution, end, None, start=start)
-
-        def rate_at(t):
-            return self.values(t, solution(t))[1]
-
-        with self._reading_rates():
-            return checked_amount(
-                solution,
-                end,
-                rate_at,
-                self.plan.numerics.rtol,
-                self.amounts.tolerances(self.run, (f'{name}.actual_rate' for name in self.net.connections)),
-                start=start,
-                ends=(self.atol, self.net.source, self.net.sink),
-            )
+        """The amount of each leg over the accepted step from start to end, for the record: the
+        collocation quadrature of its rates at the nodes of the step (`transfers.radau_amount`)."""
+        return radau_amount(solution, end, self.amounts.single, start=start)
 
     def _accept(self, solution, start, end):
         if self.stores and start < end:

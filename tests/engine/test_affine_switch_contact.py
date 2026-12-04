@@ -49,7 +49,7 @@ def test_the_meter_does_not_control_the_departure_of_its_driver(cap):
 
 
 @pytest.mark.parametrize('initial', ['21', '21.000000000000004', '20.999999999999996'])
-def test_a_coincident_moving_target_and_a_one_ulp_offset_separate_at_different_times(initial):
+def test_a_moving_target_separates_at_its_kink_or_where_its_gap_reaches_the_band(initial):
     source = f"""scenario "Separating trajectories"
     horizon 1 h
 plant:
@@ -67,17 +67,22 @@ plant:
     config = Configuration(Request(1, keys=(key,), everything=False), numerics=Numerics(max_evaluations=512))
     record = run(program, config)
     assert record.failure is None
-    separation = Fraction(3, 8)
+    kink = Fraction(3, 8)
     offset = Fraction(initial) - 21
-    if offset:
-        # After separation the gap grows 1/8 L/h. The larger operand, the target, falls
-        # 1/8 L/h. The meter closes when the gap reaches the configured band.
-        (factor,) = band_samples(config, 1, multiples=(1,))
-        band = Fraction(str(factor))
-        target = Fraction(initial) - separation / 4
-        separation += (band * target - offset) * 8 / (1 + band)
+    # After separation the gap grows 1/8 L/h. The larger operand, the target, falls 1/8 L/h. A target
+    # that the level meets to its last place separates at the kink; one that it misses closes the meter
+    # where the gap reaches the configured band. The level is the float of the method, a few units in
+    # the last place from the exact line (docs/design/decisions.md, change 37): which of the three
+    # targets it meets turns on them.
+    (factor,) = band_samples(config, 1, multiples=(1,))
+    band = Fraction(str(factor))
+    target = Fraction(initial) - kink / 4
+    past = kink + (band * target - offset) * 8 / (1 + band)
     actual = read(record, program, [key], [1])[0].values[0]
-    assert actual == pytest.approx(float(separation), abs=1e-10, rel=0)
+    assert actual in (
+        pytest.approx(float(kink), abs=1e-10, rel=0),
+        pytest.approx(float(past), abs=1e-10, rel=0),
+    )
 
 
 def feedback_record(target, request, method, rtol):

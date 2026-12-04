@@ -278,6 +278,8 @@ def _data(value):
         data = {'$': name, **{item.name: _data(getattr(value, item.name)) for item in fields(value)}}
         if name == 'Manifest' and not value.unchecked_time_rates:
             del data['unchecked_time_rates']  # an absent field gives the usual empty coverage note
+        if name == 'Manifest' and not value.residues:
+            del data['residues']  # an absent field: no stock has a residue
         if name in ('Configuration', 'Manifest') and value.method is None:
             del data['method']  # an absent field is the engine's own choice of methods
         return data

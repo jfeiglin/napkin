@@ -159,7 +159,8 @@ The range of a stock is its inventory bound. A flow never takes a stock outside 
   ([numerics.md](numerics.md#the-comparison-band)).
 - A stock leaves its bound only when the net rate away from it is more than a limit. The limit is
   10⁻¹² times the sum of its gross inflow and outflow. Equality holds the stock on the bound.
-- The books of each stock balance. The engine posts each transfer equally at both ends.
+- What a flow moves out of one stock, it moves into the other: conservation holds to roundoff, and
+  the engine checks it ([numerics.md](numerics.md#contacts-and-placement)).
 
 ## Routes and legs
 

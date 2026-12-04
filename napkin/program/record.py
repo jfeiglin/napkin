@@ -272,6 +272,10 @@ class Manifest:
     check_times: tuple[float, ...] = ()
     method: str | None = None
     numerics: Numerics = field(default_factory=Numerics)
+    # The residue of each stock that has one, by its engine name: what its level gained apart from its
+    # legs, at its contacts and over its steps (docs/design/decisions.md, change 37), to where the run
+    # stopped. A record that a budget cuts (`Record.within`) holds none.
+    residues: tuple[tuple[str, float], ...] = ()
 
     def names(self, key):
         """Whether a record with this manifest holds the value of a key: every value, or a key of its
@@ -445,8 +449,13 @@ class Record:
             for name, scale in self.manifest.comparison_scales
             if (owner := occurrence_owner(name)) is None or owner in started
         )
+        # The residues are the run's to where it stopped, past the end of the prefix: a prefix holds none.
         manifest = replace(
-            self.manifest, unchecked_time_rates=covered, comparison_scales=scales, check_times=check_times
+            self.manifest,
+            unchecked_time_rates=covered,
+            comparison_scales=scales,
+            check_times=check_times,
+            residues=(),
         )
         return Record(manifest, tuple(histories), (*trace, failure), failure)
 

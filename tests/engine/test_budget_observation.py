@@ -1,7 +1,5 @@
 """A budget poll cannot change the physical solution or the record of a run that fits."""
 
-from fractions import Fraction
-
 import pytest
 
 from napkin.engine.timeline import Plan, Run
@@ -33,9 +31,9 @@ tank.tick.start()
         live = Run(Plan.of(model.program, model.configuration))
         record = live.run()
         assert record.failure is None
-        # The 1 L/h inflow stops at the 1.25 L bound. Read the physical balance
-        # and the cumulative transfer directly from the book for this stock.
-        assert live.stock_state.point('tank.water', record.end) == (Fraction(5, 4), Fraction(5, 4))
+        # The 1 L/h inflow stops at the 1.25 L bound, where the contact puts the tank
+        # (docs/design/decisions.md, change 37).
+        assert live.level('tank.water', record.end) == 1.25
         return record
 
     expected = simulate()
