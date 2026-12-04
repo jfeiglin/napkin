@@ -1518,12 +1518,12 @@ class Sparse(MovingTransfers, Way):
                 return False
         return True
 
-    def pattern(self):
-        """The sparse pattern of the Jacobian for the flags of the segment."""
+    def pattern(self, t, y):
+        """The sparse pattern of the Jacobian for the flags of the segment, from the state y at time t."""
         net, count = self.net, len(self.stores)
         instant = Instant(
             net,
-            self.asked(self.t, self.faces.trial(self.y)),
+            self.asked(t, self.faces.trial(y)),
             self.lower_flags,
             self.upper_flags,
         )
@@ -1853,6 +1853,47 @@ class Sparse(MovingTransfers, Way):
         pending step and its contacts: none here (`component.ComponentWay` has closed forms)."""
         return None
 
+    def _new_solver(self, t, y, until):
+        """A new solver of the segment from the state y at time t toward `until` (`loop.solver`), with
+        the first step `last_step`, the rates of its steps (`CollocationRates`) and its step cap
+        (`loop.Cap`)."""
+        numerics = self.plan.numerics
+        opening = []
+
+        def field(at, state):
+            change = self.field(at, state)
+            if not opening:  # Radau's first evaluation, at its start, before any step
+                opening.append((at, self.last_rates))
+            return change
+
+        # Time-keyed rows remain selected until the scheduled key. The incoming trial
+        # may extend through its time band to bracket a simultaneous store bound.
+        self.below = False
+        self.solver = loop.solver(
+            field,
+            t,
+            y.copy(),
+            until,
+            step=self.last_step,
+            rtol=numerics.rtol,
+            atol=self.atol,
+            sparsity=self.pattern(t, y),
+        )
+        self._test_requests(t, y)  # the start of the segment, which Radau evaluated
+        self.capture = CollocationRates(self.solver, lambda: self.last_rates, opening[0], legs=itemgetter(0))
+        # The cap compares the stores that no bound holds, and each held store that the field moves
+        # off its bound (`_compared`), with the field of `_read_field`.
+        self.step_cap = loop.Cap(
+            self.run.cap,
+            self._read_field,
+            numerics.rtol,
+            self.atol,
+            numerics.crossing,
+            rows=self._compared,
+            timeless=self.timeless,
+        )
+        self.first = t
+
     def _prepare_step(self, until):
         if self.t >= until:
             return math.inf
@@ -1881,44 +1922,7 @@ class Sparse(MovingTransfers, Way):
                 self.band_contacts = []
                 self._history_span()
                 return self.pending.end
-            numerics = self.plan.numerics
-            opening = []
-
-            def field(t, y):
-                change = self.field(t, y)
-                if not opening:  # Radau's first evaluation, at its start, before any step
-                    opening.append((t, self.last_rates))
-                return change
-
-            # Time-keyed rows remain selected until the scheduled key. The incoming trial
-            # may extend through its time band to bracket a simultaneous store bound.
-            self.below = False
-            self.solver = loop.solver(
-                field,
-                self.t,
-                self.y.copy(),
-                until,
-                step=self.last_step,
-                rtol=numerics.rtol,
-                atol=self.atol,
-                sparsity=self.pattern(),
-            )
-            self._test_requests(self.t, self.y)  # the start of the segment, which Radau evaluated
-            self.capture = CollocationRates(
-                self.solver, lambda: self.last_rates, opening[0], legs=itemgetter(0)
-            )
-            # The cap compares the stores that no bound holds, and each held store that the field moves
-            # off its bound (`_compared`), with the field of `_read_field`.
-            self.step_cap = loop.Cap(
-                self.run.cap,
-                self._read_field,
-                numerics.rtol,
-                self.atol,
-                numerics.crossing,
-                rows=self._compared,
-                timeless=self.timeless,
-            )
-            self.first = self.t
+            self._new_solver(self.t, self.y, until)
         solver = self.solver
         # The timeline opens its next window: the solver goes on.
         loop.extend(solver, until)
