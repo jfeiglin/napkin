@@ -1227,6 +1227,17 @@ the remedies of review e6 (`docs/audit/reviews/e6-declared-solve.md`, F2 and F6)
   its rows fix whatever the minimum, by a solve of those rows alone (`distance._fixed`), so that a
   route that a held store keeps at zero is zero; then the others. The engine publishes the answer as
   it is.
+- **The numbers of a basis meet the program.** HiGHS ends on a basis whose values meet the program
+  to its tolerance, 10⁻¹⁰ at its tightest, so the numbers of that basis can break a row by less. Two
+  requests that differ by 10⁻¹² (`tests/engine/test_allocation_bound_band.py`) ended on a basis with
+  the fair level on its upper bound and the row of a held store broken by 10⁻¹². Where the numbers
+  of a basis break a row or a bound by more than `EXACT_MET` (10⁻¹³) of the magnitude of their terms,
+  pivots of the dual simplex, each with exact numbers, now go to a basis whose numbers meet the
+  program, and its duals keep their signs (`kept.Kept.mend`). A level serves its claims in full only
+  on its upper bound: `FAIR_FULL` read a level within 10⁻⁹ of one as one, and requests held in full
+  at a level of 1 - 10⁻¹¹ left a face that no answer meets. `FAIR_FULL` goes. The distance step
+  changes its active set where its exact answer breaks a row or a bound by more than `EXACT_MET`
+  (`distance._exact`): its method met a target 10⁻¹² past a row at once, with no coordinate free.
 - **What goes with it.** The tight programs of fair sharing and `FAIR_BASIS_UPDATES`; the second
   solve with each level held `HIGHS_FEASIBILITY` below it (the repair of [change 44](#change-44));
   the publication of a declared solver's answer (`declared.published`: the paired closed form, the

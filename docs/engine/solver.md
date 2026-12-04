@@ -200,9 +200,13 @@ unknowns that the rows fix whatever the minimum (`distance._fixed`, by the decom
 and Mendelsohn). Then one refined solve of the conditions of the minimum gives the other unknowns.
 Thus a route that a held store keeps at zero is zero. (One solve of all the conditions together gave
 it the roundoff of the other numbers, -4.4·10⁻⁴³ L/h, and the store moved off its bound: seed 168
-with routes of `tests/engine/test_local_sharing.py`.) So the answer holds each row and bound that it
-rests on to the roundoff of its terms, and at a vertex it has the numbers of the vertex. The engine
-publishes the answer as it is.
+with routes of `tests/engine/test_local_sharing.py`.) The method meets its rows only to
+`DISTANCE_MET`, so its active set is not always that of the answer: a target 10⁻¹² past a row meets
+the row at once, with no coordinate free. So where the exact answer breaks a bound or a row by more
+than `EXACT_MET` (10⁻¹³) of the magnitude of its terms, the active set changes and the solves run
+again, up to `DISTANCE_EXACT_ROUNDS` (8) times. So the answer meets each row and bound to the
+roundoff of its terms, and at a vertex it has the numbers of the vertex. The engine publishes the
+answer as it is.
 
 Pinning is exact only with an optimal basis. So `ranked.exact` runs the program again from its basis
 at HiGHS's tightest tolerance (`HIGHS_TIGHT`, 1e-10) in two cases:
@@ -211,9 +215,28 @@ at HiGHS's tightest tolerance (`HIGHS_TIGHT`, 1e-10) in two cases:
 - the numbers of the basis miss a row or a bound by more than `HIGHS_TIGHT`, in the working units of
   the program (`missed_by`).
 
-**The fair levels.** A program of fair sharing holds its claims at its level t*. Rows that make their
-fractions equal hold the claims of one level together, and a claim served in full is held at its
-request, F_i · x ≥ 1 (`fair._Claims.hold`). On the optimal face of the program the equal fractions
+A basis whose numbers break a row by less than `HIGHS_TIGHT` ends that run too. Two requests that
+differ by 10⁻¹² (`tests/engine/test_allocation_bound_band.py`) ended on a basis with the fair level
+on its upper bound and the row of a held store broken by 10⁻¹²: the numbers of no answer. So
+`ranked.exact` then compares the numbers of the basis with each row and bound of the program, to
+`EXACT_MET` of the magnitude of their terms (`kept.Kept.mend`). Where a value breaks its bound,
+pivots of the dual simplex, each with the exact numbers of its basis, go to a basis whose numbers meet
+the program:
+
+- the value that breaks its bound by the most leaves the basis, onto that bound;
+- of the columns and rows that rest and can move that value toward its bound, the one whose dual gets
+  to zero first enters (the ratio test, with the tolerance of Harris, `RANKED_DUAL`). So each dual
+  keeps its sign, and the basis stays optimal.
+
+The instance then holds the new basis. After `EXACT_PIVOTS` (16) pivots, or where no column or row can
+move the value toward its bound, the solve stops with `numerical`.
+
+**The fair levels.** A program of fair sharing holds its claims at its level t*. A part whose level
+rests on its upper bound, one, serves each of its claims in full. A level below one, by however
+little, holds its claims at that level: requests held in full at a t* of 1 - 10⁻¹¹ left a face that
+no answer meets. Rows that make their fractions equal hold the claims of one level together, and a
+claim served in full is held at its request, F_i · x ≥ 1 (`fair._Claims.hold`). On the optimal face
+of the program the equal fractions
 are t* (complementary slackness). So each level holds exactly in every later rank, and no rounded
 level enters the face: a level held as a bound at 10/11 + 1.2e-15, the value of HiGHS, left the
 distance step a face that was empty by 1.2e-15. A claim whose dual is `FAIR_DUAL` or less is not
@@ -230,11 +253,13 @@ engine.
 | `HIGHS_TIGHT` | 1e-10 | `solve/kept.py`, `solve/ranked.py` | The tight primal tolerance of HiGHS, and the most by which the numbers of a basis can miss its program before a run with it. |
 | `HIGHS_MISS` | 10 | `solve/kept.py` | A run that misses its program by more than this times the primal tolerance, relative to the magnitude of its terms, is no answer: the solve stops with `numerical`. |
 | `FAIR_DUAL` | 1e-9 | `solve/fair.py` | A claim whose dual is above this is held at its level. |
-| `FAIR_FULL` | 1e-9 | `solve/fair.py` | A level within this of one serves every pending claim in full. |
 | `DISTANCE_MET` | 1e-9 | `solve/distance.py` | A row is met when its residual is below this times one plus the magnitude of its terms. |
+| `DISTANCE_EXACT_ROUNDS` | 8 | `solve/distance.py` | The most active sets that the exact answer of a distance stage tries. |
 | `DISTANCE_LDL_ERROR` | 1e-10 | `solve/distance.py` | An LDL' solve with a backward error above this goes to SuperLU. |
 | `EXACT_REFINEMENTS` | 2 | `solve/exact.py` | The steps of refinement of one exact solve, against residuals in extended precision. |
 | `EXACT_DENSE` | 64 | `solve/exact.py`, `solve/distance.py` | A system of at most this many unknowns is factorized dense, by LAPACK; a larger one by SuperLU. |
+| `EXACT_MET` | 1e-13 | `solve/kept.py`, `solve/distance.py` | An exact answer meets a row or a bound to this of the magnitude of its terms. A basis whose numbers break the program by more goes to one whose numbers meet it, and an active set of the distance step changes. |
+| `EXACT_PIVOTS` | 16 | `solve/kept.py` | The most pivots from a basis whose numbers break the program to one whose numbers meet it. |
 | `ANSWER_CHECK` | 1e-6 | `solve/solver.py` | The end checks of a row, a bound and a fair level, relative to the magnitude of the terms. |
 | `SHARING_ROW` | 1e-9 | `timeline/network.py` | A rate of local sharing is known to this of itself at best. |
 
@@ -344,8 +369,8 @@ from another basis and ends on the same ones gives the same answer bit for bit
 ([change 11](../design/decisions.md#change-11)). Examples are a sample alone or in a batch, a
 problem formed fresh against a kept one, and another platform.
 There a threshold at a tolerance boundary can decide differently. Such a threshold is a dual against
-`RANKED_DUAL` or `FAIR_DUAL`, a level against `FAIR_FULL`, or a miss against `HIGHS_MISS`. Then the
-work differs and the answers agree within the tolerances.
+`RANKED_DUAL` or `FAIR_DUAL`, a miss against `HIGHS_MISS`, or a break of a row or a bound against
+`EXACT_MET`. Then the work differs and the answers agree within the tolerances.
 A solve near a budget can pass in one setting and stop by name in another.
 
 ## Speed

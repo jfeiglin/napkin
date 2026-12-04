@@ -27,6 +27,19 @@ of the run, relative to the size of its terms, is no answer (`Kept.run`), and th
 (`ranked.solve`). A program or a change of it that HiGHS refuses stops the solve with a
 `SolveFailure` (`numerical`) too.
 
+HiGHS ends on a basis whose values meet the program to its tolerance, 1e-10 at its tightest, so the
+vertex of that basis can break a row or a bound by less: with two requests 1e-12 apart
+(`tests/engine/test_allocation_bound_band.py`), a fair level t rested on its upper bound and the row
+of a held store was basic, broken by 1e-12, the numbers of no answer. `Kept.mend` takes a vertex that
+breaks a row or a bound by more than EXACT_MET of the size of its terms (a row's terms and its bound,
+a column's value and its bound) to a basis whose vertex meets the program, by the pivots of the dual
+simplex, each with the exact numbers of its basis. The value that breaks its bound by the most leaves
+the basis, onto that bound. Of the columns and rows that rest and can move it toward the bound, the
+one whose dual reaches zero first enters (the ratio test, with Harris's tolerance RANKED_DUAL), so
+each dual keeps its sign and the basis stays optimal: above, t leaves its bound and the row holds.
+The instance then holds the new basis. A vertex that no pivot can mend, or that EXACT_PIVOTS pivots
+do not mend, is no answer (`ranked.exact`).
+
 `quadratic` solves the convex QP of a distance step on an instance of its own, the exact fallback of
 the distance method.
 """
@@ -38,7 +51,7 @@ from contextlib import contextmanager
 import numpy as np
 import scipy.sparse as sp
 
-from ..numerics import HIGHS_MISS, HIGHS_TIGHT
+from ..numerics import EXACT_MET, EXACT_PIVOTS, HIGHS_MISS, HIGHS_TIGHT, RANKED_DUAL
 from . import exact, highs
 from .failures import NUMERICAL, SolveFailure
 
@@ -218,7 +231,8 @@ class Kept:
     def _vertex(self, run, columns, rows):
         """The numbers of the basis (columns, rows) on `run`: each column and row that is not basic on
         its bound, the basic ones and the duals by one exact solve with the basis matrix, the rows
-        that are not basic over the basic columns (`exact.Factor`)."""
+        that are not basic over the basic columns (`exact.Factor`). Gives the basic columns, the rows
+        that rest, their rows of the program and the factor of the basis matrix."""
         columns, rows = np.array(columns), np.array(rows)
         A, cost = self.A, self.cost
         basic, tight = columns == BASIC, rows != BASIC
@@ -241,6 +255,95 @@ class Kept:
         run.x, run.d, run.row_value, run.y = x, d, value, y
         run.objective = float(cost @ x)
         run.columns, run.rows = columns, rows
+        return B, T, rest, factor
+
+    def mend(self, run):
+        """`run` where the vertex of its basis meets each row and bound of the program to EXACT_MET of
+        the size of its terms, else the run of the basis that dual simplex pivots from its basis reach
+        (see the module text). None where no pivot can move a value that breaks a bound toward it, or
+        where EXACT_PIVOTS pivots reach no such basis."""
+        if run.columns is None:
+            return run  # a program with no column: no basis, and no value to break a bound
+        columns, rows = np.array(run.columns), np.array(run.rows)
+        n, basis = self.n, None
+        for pivots in range(EXACT_PIVOTS + 1):
+            leaving, rise = self._breach(run)
+            if leaving < 0:
+                if pivots:
+                    self._set_basis(columns.tolist(), rows.tolist())
+                    run.missed, run.missed_by = self._missed(run.x, run.row_value)
+                return run
+            if pivots == EXACT_PIVOTS:
+                return None
+            try:
+                if basis is None:
+                    basis = self._vertex(run, columns, rows)
+                entering = self._entering(run, leaving, rise, basis)
+                if entering < 0:
+                    return None
+                for index, status in ((leaving, AT_LOWER if rise else AT_UPPER), (entering, BASIC)):
+                    if index < n:
+                        columns[index] = status
+                    else:
+                        rows[index - n] = status
+                basis = self._vertex(run, columns, rows)
+            except exact.Singular:
+                return None
+
+    def _breach(self, run):
+        """The column or the row (an index over the columns, then the rows) whose value on `run` breaks
+        a bound by the most, relative to the size of its terms (a row's terms and its bound, a column's
+        value and its bound), where that is more than EXACT_MET, and whether it is below its lower
+        bound; -1 where each value meets its bounds."""
+        value = np.r_[run.x, run.row_value]
+        size = np.r_[np.abs(run.x), abs(self.A) @ np.abs(run.x)]
+        lower, upper = np.r_[self.lower, self.row_lower], np.r_[self.upper, self.row_upper]
+        with np.errstate(invalid='ignore'):
+            below = (lower - value) / (size + np.abs(lower))
+            above = (value - upper) / (size + np.abs(upper))
+        below[~(lower - value > EXACT_MET * (size + np.abs(lower)))] = 0.0
+        above[~(value - upper > EXACT_MET * (size + np.abs(upper)))] = 0.0
+        worst = np.maximum(below, above)
+        if not len(worst) or worst.max() <= 0.0:
+            return -1, False
+        index = int(np.argmax(worst))
+        return index, bool(below[index] > 0.0)
+
+    def _entering(self, run, leaving, rise, basis):
+        """The column or the row that enters the basis where the basic value `leaving` goes onto the
+        bound that it breaks (its lower one: `rise`), by the ratio test of the dual simplex with
+        Harris's tolerance, RANKED_DUAL: of the columns and rows that rest and can move the value
+        toward that bound, the one whose dual reaches zero first, so that each dual keeps its sign,
+        and among those within the tolerance of it, the one that moves the value most. -1 where none
+        can move it."""
+        B, T, rest, factor = basis
+        n, A = self.n, self.A
+        if leaving < n:
+            own = np.zeros(n)
+            right = np.zeros(len(B))
+            right[np.searchsorted(B, leaving)] = 1.0
+        else:
+            own = A[[leaving - n]].toarray().ravel()
+            right = own[B]
+        g = factor.solve(right, transposed=True)
+        # the change of the leaving value for one unit of each column, and of each row that rests
+        alpha = np.r_[own - rest.T @ g, np.zeros(self.m)]
+        alpha[n + T] = g
+        size = np.r_[np.abs(own) + abs(rest).T @ np.abs(g), np.full(self.m, np.abs(g).max(initial=0.0))]
+        status = np.r_[run.columns, run.rows]
+        dual = np.r_[run.d, run.y]
+        open_ = np.r_[self.lower < self.upper, self.row_lower < self.row_upper]
+        toward = alpha if rise else -alpha
+        moves = (status != BASIC) & open_ & (np.abs(alpha) > EXACT_MET * size)
+        up = moves & ((status == AT_LOWER) | (status == AT_ZERO)) & (toward > 0.0)
+        down = moves & ((status == AT_UPPER) | (status == AT_ZERO)) & (toward < 0.0)
+        can = up | down
+        if not can.any():
+            return -1
+        slack = np.where(up, np.maximum(dual, 0.0), np.maximum(-dual, 0.0))[can]
+        step = np.abs(alpha[can])
+        within = slack / step <= ((slack + RANKED_DUAL) / step).min()
+        return int(np.flatnonzero(can)[within][np.argmax(step[within])])
 
     def _missed(self, x, value):
         """The most by which the values x miss a row or a bound of the program: relative to the size
