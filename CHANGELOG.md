@@ -173,6 +173,13 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   of change 44 go. `order_one_tank.scn` gives `src.f1` the float nearest 5/6, and in the three
   prototype cases each answer of local sharing is the float nearest its exact value. The timing cases
   take 9% less time ([change 45](docs/design/decisions.md#change-45)) (audit 5.1) (S2).
+- Fixed: since the change above, a declared solver could give an answer that breaks a hard capacity,
+  or the bound of a held store, by about 1e-12, below the feasibility tolerance of HiGHS, or stop the
+  run as `past_bound`. Where the exact vertex of the final basis breaks its program, the solve library
+  now moves to a basis that meets it, by dual simplex pivots in exact numbers (`Kept.mend`). Fair
+  sharing serves a level in full only where the level rests on its upper bound, and the distance step
+  changes its active set where its exact answer breaks a row
+  ([change 45](docs/design/decisions.md#change-45)) (S2).
 - Each read of a collection (a reduction, a keyed read, a dynamic read) is one `Collection` object in
   `Plan.collections`, which every evaluator reads: its members at a time, the values its reduction
   reads, its value and its comparison scale. The two rules of collections, which entries a `where`
