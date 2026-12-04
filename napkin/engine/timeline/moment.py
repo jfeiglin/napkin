@@ -223,6 +223,21 @@ class Defined:
     node: nodes.Node
 
 
+@dataclass(frozen=True)
+class Arrival:
+    """What the ways reach at the next moment (`Run.next_moment`), which `Moment.at` runs: its time;
+    the engine names that changed in the ways there (an event of an instance that a set or a condition
+    outside it reads, a value that reached a comparison band); the switches of rates that the states of
+    the ways reached there (`Ways.switched`); and whether the ways arrive there with incoming steps,
+    which the run books before the stages (`Ways.accept_incoming`) and commits after the opening ones
+    (`Run.finish_arrival`), or an instance settled an event of its own there."""
+
+    at: float
+    changed: set
+    switched: set
+    arrives: bool
+
+
 class Tx:
     """The uncommitted work of one stage: its writes (engine name -> value, in order), its moves, the
     starts that it queued and the edits made at its stops. `stage` says whether a breakpoint may stop
@@ -411,13 +426,13 @@ class Moment:
         else:
             self.rounds(self.run.now, held)
 
-    def at(self, t, changed, switched):
-        """Run the moment at t. Rebuild what changed in the ways, including the flows whose rates
-        switched and the keyed reads that step there."""
-        run = self.run
+    def at(self, arrival):
+        """Run the moment that the ways reached (`Arrival`). Rebuild what changed in the ways, including
+        the flows whose rates switched and the keyed reads that step there."""
+        run, t = self.run, arrival.at
         run.now = t
-        run.moved.update(changed)
-        run.moved.update(switched)
+        run.moved.update(arrival.changed)
+        run.moved.update(arrival.switched)
         run.changed.update(run.keyed_changes(t))
         self._round(0)
         self.rounds(t)

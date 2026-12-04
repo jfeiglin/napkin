@@ -176,6 +176,11 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   runs on Sparse, not on Component (`Plan.dynamic_moves`), and a watched condition reads it through its
   present members: a sum of requests fires at its crossing, and actual rates stop the run with
   `contact_uncertified`, as `a.out.actual_rate` does. No case of `tools/verify.py` changes (RP2).
+- Changed: the run keeps the time of the next event of each instance in a queue (`Ways.peek`): between
+  two moments it asks again only the instance that stepped. `Run.next_moment` gives the next moment as
+  a value (`moment.Arrival`), one function for each job. [engine/README.md](docs/engine/README.md) says
+  how the run finds the next moment and what a moment touches; `occurrences.py` cites change 27, which
+  replaced change 26. No case of `tools/verify.py` changes, bit for bit (audit 5.7, 7.5) (M1).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal

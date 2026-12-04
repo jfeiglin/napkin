@@ -221,6 +221,27 @@ Between two moments each connected set runs on its method. The next moment is th
 - an event of a method (a stock that reaches a bound, the end of a segment) that changes what a
   condition or another set reads.
 
+**How the run finds the next moment** (`Run.next_moment`, which gives a `moment.Arrival`). The run
+keeps the time of the next event of each instance of a method in a queue (`Ways.peek`). After a
+moment it asks each instance once, a set that follows another first (`Ways.cut_order`), and keeps
+the time while it holds (`Way.holds_peek`): a method whose values hold between moments changes its
+next event only by its own steps, and a method that moves holds the step or segment that it has made.
+An event inside an instance before the next known moment changes only that instance: the instance
+steps through it and is asked again, and the predictions of the conditions that read what it changed
+are made again (`Triggers.predict`). The event is a moment of its own when another set or a watched
+condition reads what it changed.
+
+**What a moment touches.** At a moment every instance stands at the moment's time. Each books its
+transfers through it, and a step of a method that moves ends there, or, where the step goes on past
+the band of the moment and the moment does not build its set again, keeps the rest of its span
+(`Sparse.cut`): its next step starts a new solver at its end, as a resumed run does. Every condition
+is read on the settled state of each round, and every prediction is made again from the moment once
+the rounds are done. The settling builds again only the sets that the round touched
+(`Moment._region`). So two parts of a model that read nothing of each other still share their
+moments: a moment of one ends a step of the other and moves its numbers in the last digits, within
+the tolerances, and a model of many independent members pays at each moment of one member for every
+member.
+
 Every surface that a step reads changes by one rule, and one locator finds where
 (`napkin/engine/locate.py`, `first_change`): a stock against its bound, a switch in a rate, a
 trigger's condition, the release of a held stock and the exit of a held comparison. A step that starts

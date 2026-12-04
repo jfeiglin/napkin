@@ -20,10 +20,11 @@ Then it goes through its steps in order (spec, "Time, waiting and completion"):
   then 0.2 h is due at 0.3 h exactly, and the first round of a moment takes each step due within the
   time tolerance after it, as due at it; a step reached during the moment with a delay above zero
   is due later, at its own moment. Stages due together commit in the order in which their
-  occurrences were made (D5). A D that a stage or the conditions of a round reach (a start of a
-  firing, a release) and that reads a rate or a result takes them after the next settling, so a
-  solve that the round affects gives its settled answer and no read of it comes before (docs/design/decisions.md, change
-  26); what else it reads is captured when the step is reached (`delays`);
+  occurrences were made (D5). A D that reads a rate or a result takes them from the next settling
+  (docs/design/decisions.md, change 27): a D that a stage reaches, from the new share of its round,
+  and one that the conditions of a round reach (a start of a firing, a release), from the next new
+  share, so that a solve that the round affects gives its settled answer; what else it reads is
+  captured when the step is reached (`delays`);
 - `until C` is a gate: the occurrence waits there until the conditions of a round find C true
   (`triggers.py`), and goes on in that round.
 

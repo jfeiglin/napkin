@@ -45,7 +45,7 @@ yard.enable.start()
 
     def advance():
         result = next_moment()
-        moments.append(result[0])
+        moments.append(result.at)
         assert len(moments) < 30, moments
         return result
 
