@@ -162,12 +162,6 @@ def test_a_formula_that_reads_itself_through_a_key_stops_the_run_with_the_failur
     assert record.histories == () and record.trace == (failure,)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason='run.py (_starting) raises an AssertionError for a starting value that reads itself '
-    'through a key or a collection, which the check of the program passes (docs/known-issues.md)',
-)
 @pytest.mark.parametrize('through', ['key', 'collection'])
 def test_a_starting_value_that_reads_itself_stops_the_run_at_its_start(through):
     """m0.start reads the start of the entry that the key 0 selects, or the sum of the starts of both
