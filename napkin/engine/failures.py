@@ -109,12 +109,12 @@ KINDS = {
     ),
     # Local sharing and declared solvers.
     'sharing_undefined': (
-        'Local sharing has no answer that the spec defines: a request at an endpoint that a route meets, '
-        'or a ring of stores at a bound among the flows that a declared solver does not name.'
+        'Local sharing has no answer that the spec defines: a request at an endpoint that a route meets.'
     ),
     'sharing_undetermined': (
-        'Rule E of local sharing has more than one answer, or none that the engine finds, and one class '
-        'at each endpoint gives none.'
+        'Rule E of local sharing has more than one answer, none of them the greatest, and one class at each '
+        'endpoint gives none; or it has no answer; or a part is too large for its exact search, and its '
+        'sweeps reach no state of rule E.'
     ),
     'solver_language': 'The problem of a declared solver has a form that its constraint language does not have.',
     'solve_refused': 'The solve library refuses the problem of a declared solver as the run makes it.',
@@ -143,6 +143,11 @@ class SimulationError(RuntimeError):
         """A failure goes through pickle with its kind and the rest of its state (a run in a process
         of a pool, `study._pool`)."""
         return partial(SimulationError, kind=self.kind), (str(self),), self.__dict__
+
+
+class SearchTooLarge(Exception):
+    """A signal of local sharing, which it catches itself: the exact search of a part of rule E takes
+    more steps than SHARING_SEARCH (`sharing._Search`)."""
 
 
 class Outside(Exception):

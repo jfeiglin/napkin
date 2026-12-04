@@ -43,7 +43,6 @@ from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
 from tests.engine.test_checkpoints import in_a_fresh_process
-from tests.engine.test_local_sharing import GREATEST, seeds
 from tests.reference.errors import NotCovered
 from tests.reference.from_program import run_of, values_at
 
@@ -63,9 +62,6 @@ BEFORE_SETUP = 'is read before'  # a result has no value until the setup commits
 # the flows or the endpoint; both find it where the flows first settle, after the setup's commit, from
 # the state that the setup leaves (`run.Run.prepare`).
 NO_ANSWER = ('local sharing: rule E has', 'a request at an endpoint that the route')
-# The networks where the test of the sweeps of rule E is not a proof (`tests/engine/test_local_sharing.py`),
-# with an edit at the stop.
-EDIT_SWEEP_LIMITS = {182: GREATEST}
 
 
 def rate(number):
@@ -314,7 +310,7 @@ def test_rates_through_the_round_agree_with_the_oracle(seed):
     compare(seed)
 
 
-@pytest.mark.parametrize('seed', seeds(200, EDIT_SWEEP_LIMITS))
+@pytest.mark.parametrize('seed', range(200))
 def test_an_edit_at_a_stop_before_the_read_is_a_change_of_the_round_in_place_and_resumed(seed):
     compare(seed, edit=True)
 

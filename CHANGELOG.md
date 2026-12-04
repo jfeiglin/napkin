@@ -352,6 +352,33 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   junction only the side that asks less is raised. Where several states agree and one of them is the
   greatest, that state is used, with a note in the trace; only then the rule of one class at each
   endpoint, and then the stop (E2).
+- Changed: local sharing proves its answer. Where the rates of a set depend on one another through a
+  cycle of points or through a route, the engine finds every state of rule E by an exact search of the
+  states of its points, in exact fractions of the floats of the set (`sharing._Search`). The rules
+  apply in their order: the one state; else the greatest, with a note (the ruling R2); else the state
+  of one class at each endpoint, with a note; else the run stops with `sharing_undetermined`. A set
+  without such a cycle has one state, which the sweeps of its points reach. An endpoint with one
+  connection shares with no other (E2).
+- Changed: the exact search of one set has a limit of 5,000 steps (`SHARING_SEARCH`). A set that needs
+  more takes the state that its sweeps reach, where each point agrees with it, with a note in the
+  trace; else the run stops with `sharing_undetermined` (the ruling R3 under
+  [change 36](docs/design/decisions.md#change-36)) (E2).
+- Fixed: the random networks of the tests where the sweeps of rule E did not prove the answer take the
+  answer of the oracle: 13 everyday cases, which were strict xfails of `test_local_sharing.py`,
+  `test_local_sharing_rule.py` and `test_stale_rates.py`, and 25 of the 27 deep cases of
+  `test_local_sharing.py` and `test_stale_rates.py` that disagreed with the oracle (14 stops where the
+  oracle answers, 5 stops past a bound, 2 other values, and 4 answers where the oracle has none). For
+  the other 2, the search of the oracle is too large, and the test skips them (E2).
+- Changed: a declared solver holds each flow that it does not name at the rate that rule E gives it when
+  no solver names a flow of the set (the ruling R4). The `priority(...)` of the endpoints ranks the
+  flows that it names, and its own junctions pass these ranks downstream. So a ring of empty stores
+  among those flows carries the rate that it asks for. Where those rates leave the rows of the solver
+  no answer, the run stops with `solve_failed`, and the message names the solver, the flows with their
+  rates and the rows that they meet (E2).
+- Removed: rule T, the order of the claims across a coupled part (`network.claim_order`, `Claim`, and
+  the supply and room depths of the stores), from the engine and from the reference interpreter. The
+  row of docs/known-issues.md on the sweeps of rule E goes, and a row on the limit of the exact search
+  replaces it (E2).
 - Fixed: a checkpoint resumes bit for bit. Each moving way declares the state of its step (the time,
   the last step, the count of evaluations), and its solver starts again at each moment from that
   state, in the run with no stop as in a resumed run. A catalogue model (washington_dc) resumes from

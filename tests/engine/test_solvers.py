@@ -644,27 +644,84 @@ def test_an_idle_pipe_with_a_small_capacity_stays_idle(spare):
     assert water == 5
 
 
-def test_a_ring_of_empty_tanks_among_the_flows_that_a_solver_does_not_name_stops_by_name():
-    """Two empty tanks pass water to each other and the solver names only the fill of the first: the
-    pipes between them keep local sharing, which has no answer for a ring of empty stores (each waits
-    for the other's supply). The run stops at once and says how to decide them."""
+def ring_of_empty_tanks(spill):
+    """Two empty tanks that pass water to each other through pipes that ask 1 L/h, and a solver that
+    names only a fill: into the first tank, or, with `spill`, into a third tank that a closed pipe
+    joins to the first."""
     b = Builder(UNITS)
     first = b.entity('first', value('water', 'L', 0, lower=0, upper=10))
     second = b.entity('second', value('water', 'L', 0, lower=0, upper=10))
+    closed = []
+    if spill:
+        third = b.entity('third', value('water', 'L', 5, lower=0, upper=10))
+        closed = [flow('spill', third.water, first.water, capacity=q(0, 'L/h'))]
     b.entity(
         'pipes',
-        flow('fill', SOURCE, first.water, capacity=q(2, 'L/h')),
+        flow('fill', SOURCE, third.water if spill else first.water, capacity=q(2, 'L/h')),
+        *closed,
         flow('there', first.water, second.water, request=q(1, 'L/h')),
         flow('back', second.water, first.water, request=q(1, 'L/h')),
     )
     b.entity(
         'provider', solver('plan', given('fill', named('pipes').fill), solve_for(local.fill.actual_rate))
     )
-    record = run(b.finish(), Configuration(Request(1)))
+    return b.finish(), Configuration(Request(1))
+
+
+def test_a_ring_of_empty_tanks_among_the_flows_that_a_solver_does_not_name_carries_its_request():
+    """The solver names only the fill of the first tank: the pipes of the ring keep local sharing,
+    whose one state carries their request round the ring (rule E, "a ring of stocks at their bounds
+    can carry a rate around it: a flow that asks for it moves it"), as the reference has it. The fill,
+    fixed by nothing else, stays at 0 L/h."""
+    program, configuration = ring_of_empty_tanks(spill=False)
+    record = run(program, configuration)
+    assert record.failure is None
+    oracle, failed = run_of(program, configuration)
+    assert failed is None
+    for name, rate in (('fill', 0), ('there', 1), ('back', 1)):
+        assert values(record, program, f'pipes.{name}.actual_rate', (0, 0.5)) == (rate, rate)
+        assert value_at(oracle, program, Key('pipes', (name, 'actual_rate')), 0) == rate
+
+
+def test_a_ring_that_local_sharing_cannot_decide_among_the_flows_that_a_solver_does_not_name_stops():
+    """The solver names a fill into a third tank, which a closed pipe joins to the ring: alone, the
+    pipes of the ring can carry any rate from their request up round it, and no rate is the greatest
+    (rule E, 4). The run stops at once by name and says how to decide them."""
+    record = run(*ring_of_empty_tanks(spill=True))
     assert record.failure.t == 0
-    assert record.failure.detail('kind') == 'sharing_undefined'
+    assert record.failure.detail('kind') == 'sharing_undetermined'
     message = record.failure.detail('message')
     assert all(name in message for name in ('first.water', 'second.water', 'provider.plan')), message
+
+
+def test_flows_that_a_solver_does_not_name_can_leave_its_rows_no_answer_and_the_run_stops_by_name():
+    """A junction: the feed, which the solver does not name, keeps local sharing and brings 1 L/h, and
+    the solver holds the outflow at most 1/2 L/h. The junction's row and that relation have no answer
+    together, here and in the reference: the run stops at once (`solve_failed`), and the message names
+    the solver, the flow that it does not name (with its rate) and the store of the row that it meets."""
+    b = Builder(UNITS)
+    hub = b.entity('hub', value('water', 'L', 0, lower=0, upper=0))
+    b.entity(
+        'pipes',
+        flow('feed', SOURCE, hub.water, request=q(1, 'L/h')),
+        flow('out', hub.water, SINK, request=q(1, 'L/h')),
+    )
+    b.entity(
+        'provider',
+        solver(
+            'plan',
+            given('out', named('pipes').out),
+            solve_for(local.out.actual_rate),
+            constraint(local.out.actual_rate <= q(0.5, 'L/h')),
+        ),
+    )
+    program, configuration = b.finish(), Configuration(Request(1))
+    record = run(program, configuration)
+    assert (record.failure.t, record.failure.detail('kind')) == (0, 'solve_failed')
+    message = record.failure.detail('message')
+    assert all(name in message for name in ('provider.plan', 'pipes.feed', 'hub.water')), message
+    _, failed = run_of(program, configuration)
+    assert 'the hard conditions of the solve have no answer' in str(failed)
 
 
 def turning(horizon=7):

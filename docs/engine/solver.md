@@ -28,8 +28,16 @@ A solver decides only what it names ([change 19](../design/decisions.md#change-1
 `solve_for`, the stored numbers in its `solve_for`, and its own unknowns.
 
 - A flow that shares a stock with one of its flows is in the same connected set, so that the books
-  of the stock balance. The solver sees that flow only through its bounds and the rows that it meets.
-  Its claim keeps its place in local sharing.
+  of the stock balance. If the solver does not name that flow, the flow keeps the local sharing of
+  its endpoints: its rate is the rate that rule E gives it when no solver names a flow of the set,
+  with the stocks on the bounds that the problem holds (`Former._kept`, `network.Instant.local`).
+  The engine solves only the parts of rule E that hold such a flow. The problem holds that rate
+  fixed.
+- If these fixed rates leave the hard rows of the solver no answer, the run stops with the kind
+  `solve_failed`. The message names the solver, each flow that it does not name with its rate, and
+  the rows that those flows meet (`Former.kept_words`). If local sharing has no rate for such a
+  flow, the run stops with the kind of local sharing, and the message says that the solver does
+  not name every flow there. To decide those rates, the solver names them in its `solve_for`.
 - A relation or an objective that reads a flow that the solver does not name stops the run by name.
   To decide who is served, the solver names those rates.
 - Two solvers that meet in one connected set stop the run, with both names. One solver must own the
@@ -88,7 +96,8 @@ the program:
 
 - **Unknowns.** Each flow of the set. For a directed flow, the unknown is its rate within 0 and its
   capacity. For a route, it is its signed rate within its capacity. For a flow with legs, it is its
-  served fraction within 0 and 1. Each other result within its domain.
+  served fraction within 0 and 1. A flow that the solver does not name is fixed at its rate of local
+  sharing. Each other result within its domain.
 - **Targets.** A flow's target is its request. A served fraction's target is one when a leg asks, else
   zero. Another result's target is its reference: its initializer, or zero without one.
 - **Rows.** Each stock that rests on a bound. What leaves a stock at its lower bound must also
@@ -96,9 +105,16 @@ the program:
   as one held at `[0, 0]`, is one `==` row. Each endpoint's capacity. Each relation of
   `constraints`.
 - **Objectives**, in written order. A `maximize` is a negated minimum.
-- **Claims.** Each positive request of a flow and of an endpoint, in tiers. The endpoints' rules
-  rank every claim (`network.claim_order`). The solver's own sharing acts only among the claims that
-  they leave equal.
+- **Claims.** Each positive request of a flow that the solver names, and of an endpoint where a
+  flow that it names can carry flow, in tiers. The `priority(...)` of the endpoints ranks the flows
+  that the solver names among themselves, in layers (`Network.layers`): a flow is in a later layer
+  than each flow that an endpoint ranks ahead of it. The claims of one layer are one tier. The claim
+  of an endpoint is in the first tier.
+- **The solver's junctions** (`network.passed_layers`). A stock at its lower bound passes the layers
+  downstream if each of its connections that can carry flow is of a flow that the solver names. Each
+  flow that leaves it is then in a layer at least as late as each flow that arrives in it. So in the
+  package above, if the first junction ranks A ahead of the onward pipe, the second junction gives B
+  and C the layer of the onward pipe: they wait for A, and A gets 1 L/h.
 
 The solver reads its unknowns as symbols (`Affine`). The engine accepts these forms:
 

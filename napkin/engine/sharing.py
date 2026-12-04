@@ -30,23 +30,28 @@ that its limits allow. At a store on a bound, a flow with legs counts by its net
 store decides its balance as one: where its face cuts an outflow, each inflow is at a limit other than
 the faces of the store. A route is one connection in the direction of its rate, and a route at rate
 zero holds in both directions. A **fixed point** holds the condition of each point. Rule E gives the
-values of the fixed point where there is exactly one.
+values of the fixed point where there is exactly one; where there are several, the greatest, where each
+flow carries at least as much as in every other and no flow has both signs (the ruling R2 under change
+36); else the fixed point that one class at each endpoint gives, where it is one of them. The trace
+notes each of these two (`Instant.notes`). Else the run stops by name (`sharing_undetermined`).
 
-The **general path** (`general`) finds the fixed point from the responses of the points. From the
-values that it reads, a point gives one response in closed form: progressive filling of its tiers up
-to its supply or its target (`_level`). A store gives the responses of its points as one
-(`_Model._stock`): its pull comes before the share of its outflows, so that its inflows bring what its
-outflows want, within their limits. For a store on both bounds, the side that wants more decides, and
-the raising point of the other side is inactive: the least raise that balances the store (the ruling
-R1 under change 36). The points respond in sweeps until no response moves (`_Model.run`). Where the
-points and the flows that they share make no cycle, one fixed point holds, and the sweeps reach it. Else the sweeps from the least and from the greatest responses must reach one
-answer. Where they do not, the part has more than one fixed point, or none that the sweeps reach. Then,
-where the part with one class at each point has one fixed point by the same test, and it is a fixed
-point of the part, it is the answer, with a note (`Instant.notes`, which the trace shows); else the
-run stops by name (`sharing_undetermined`). Each direction of each route of a part is solved
-(`_solved`). The test is no proof where a ring of stores at their bounds, or a route, has fixed points
-that no sweep reaches: there the two starts can agree on one of several fixed points
-(`docs/known-issues.md`).
+The **general path** (`general`) finds the fixed points of a part in one of two ways. Where the part
+has no route, and its points and the flows that they share make no cycle (`_Model.forest`), one fixed
+point holds, and sweeps of the responses of the points reach it. From the values that it reads, a point
+gives one response in closed form: progressive filling of its tiers up to its supply or its target
+(`_level`). A store gives the responses of its points as one (`_Model._stock`): its pull comes before the
+share of its outflows, so that its inflows bring what its outflows want, within their limits. For a
+store on both bounds, the side that wants more decides, and the raising point of the other side is
+inactive: the least raise that balances the store (the ruling R1 under change 36). The points respond in
+sweeps until no response moves (`_Model.run`).
+
+Each other part goes to the **exact search** (`_Search`, the search of the oracle): each flow takes each
+term that can be its value, and each leaf solves the levels of the tiers in exact fractions of the
+numbers of the instant, and keeps the fixed points of the definition. It searches each direction of each
+route (`_fixed_points`). The search of one part has a limit (SHARING_SEARCH): past it, the part takes the
+state that its sweeps reach, where each point agrees with it within the band (`_swept`), with a note that
+the answer is one state of rule E, not proven to be the only one or the greatest; where the sweeps reach
+none, the run stops by name.
 
 Where the structure of a part proves a closed form, a **fast path** gives the values of the general
 path without its sweeps. With `NAPKIN_VERIFY_FAST_PATHS=1` in the environment, `share` finds each fast
@@ -89,12 +94,13 @@ from __future__ import annotations
 
 import math
 import os
-from itertools import product
+from fractions import Fraction
+from itertools import combinations, product
 
 import numpy as np
 
-from .failures import SimulationError
-from .numerics import SHARING_AGREE, SHARING_SETTLED, SHARING_SWEEPS
+from .failures import SearchTooLarge, SimulationError
+from .numerics import SHARING_AGREE, SHARING_SEARCH, SHARING_SETTLED, SHARING_SWEEPS
 from .timeline import network
 
 # Whether `share` finds each fast answer again by the general path (see the module).
@@ -518,19 +524,35 @@ def downstream(part, stores):
 # The kinds of a point (the names of `tests/reference/sharing.py`): three limiting, three raising.
 CAPACITY, EMPTY, FULL, REQUEST, PULL, PUSH = 'capacity', 'empty', 'full', 'request', 'pull', 'push'
 LIMITING = (CAPACITY, EMPTY, FULL)
-# The responses that the sweeps of a part start from (`_Model.run`): each limiting point without a
-# limit and each raising point inactive; the least responses (each offer zero, each point inactive);
-# and the greatest (no limit, each raising point saturated).
-NATURAL, LEAST, GREATEST = 'natural', 'least', 'greatest'
+# What the general path says of an answer that is not the one fixed point of rule E (a note of the
+# instant, which the trace shows), and why a part has no answer (the message of the stop).
+GREATEST_NOTE = (
+    'rule E has more than one answer: the greatest, where each flow carries at least as much as in every '
+    'other'
+)
+ONE_CLASS_NOTE = (
+    'rule E has more than one answer and none is the greatest: one class at each endpoint chose one'
+)
+LARGE_NOTE = (
+    'rule E has a part too large for its exact search: the answer is the state of rule E that its sweeps '
+    'reach, not proven to be the only one or the greatest'
+)
+MANY = (
+    'rule E has more than one answer here, none of them the greatest, and one class at each endpoint '
+    'gives none'
+)
+NONE = 'rule E has no answer here'
+UNSWEPT = 'rule E has a part too large for its exact search here, and its sweeps reach no state of rule E'
+UNSETTLED = 'rule E has no answer here that the sweeps of the part reach'
 
 
 def general(part):
-    """The values of a part by rule E (see the module), as a fixed point of its points. The answer is a
-    function of the numbers of the part alone, so the network keeps the answers of the parts that it
-    met by their numbers (`_numbers`), whatever the names of their flows and stores: the parts of a
-    large network repeat. A route at an endpoint that makes a request stops the run by name
-    (`network.no_request`); so does a part whose rule E has no one fixed point that the general path
-    can find, and none that one class at each point gives (`sharing_undetermined`)."""
+    """The values of a part by rule E (see the module): its one fixed point; else its greatest, with a
+    note; else the fixed point that one class at each endpoint gives, with a note (`Instant.notes`, which
+    the trace shows). The answer is a function of the numbers of the part alone, so the network keeps the
+    answers of the parts that it met by their numbers (`_numbers`), whatever the names of their flows and
+    stores: the parts of a large network repeat. A route at an endpoint that makes a request stops the run
+    by name (`network.no_request`); so does a part that has none of these answers (`sharing_undetermined`)."""
     instant, flows = part.instant, part.flows
     instant.selected += 1
     net = instant.net
@@ -544,62 +566,158 @@ def general(part):
         if len(net.answers) > 4096:
             net.answers.clear()
         net.answers[key] = found
-    values, chosen = found
+    values, words = found
     if values is None:
         raise SimulationError(
-            f'local sharing: rule E has more than one answer here, or none that it finds, and one class at '
-            f'each endpoint gives none; {_described(instant, flows)}',
-            kind='sharing_undetermined',
+            f'local sharing: {words}; {_described(instant, flows)}', kind='sharing_undetermined'
         )
-    if chosen:
-        instant.notes.append(
-            (
-                int(flows[0]),
-                f'rule E has more than one answer: one class at each endpoint chose one; '
-                f'{_described(instant, flows)}',
-            )
-        )
+    if words is not None:
+        instant.notes.append((int(flows[0]), f'{words}; {_described(instant, flows)}'))
     return values.copy()
 
 
 def _solved(instant, flows, routes):
-    """(the values of a part, whether one class at each point chose them), or (None, False) where rule
-    E gives none (see `general`). Each route takes each direction: the values of a fixed point where a
-    route has rate zero hold with the route in each direction (the fixed point that each direction
-    gives is the same). Directions whose sweeps do not agree give no values, but each of their fixed
-    points that leaves a route at rate zero must hold with the route in the other direction too: where
-    that direction has one fixed point and it moves the route, they have none."""
-    found, undecided, size = {}, {}, 0.0
+    """(the values of a part, the note of the answer or None), or (None, why the part has no answer). A
+    part without a route whose points and flows make no cycle (`_Model.forest`) has one fixed point, which
+    the sweeps from the natural responses reach (`_Model.run`). The exact search finds the fixed points of
+    each other part (`_searched`). Where that search is too large (SHARING_SEARCH), the part takes the
+    values that its sweeps reach, where each point agrees with them (`_swept`), with a note."""
+    if not routes:
+        model = _Model(instant, flows, {})
+        if model.forest:
+            values = model.run()
+            return (None, UNSETTLED) if values is None else (np.array(values, dtype=float), None)
+    try:
+        return _searched(instant, flows, routes)
+    except SearchTooLarge:
+        values = _swept(instant, flows, routes)
+        return (None, UNSWEPT) if values is None else (values, LARGE_NOTE)
+
+
+def _searched(instant, flows, routes):
+    """(values, note) or (None, why) of a part from its fixed points (`_fixed_points`), by the rules in
+    their order: its one fixed point; else its greatest (`_greatest`), with a note; else, where a point has
+    more than one class, the one fixed point of the part with one class at each point, where it is a fixed
+    point of the part, with a note; else none. Each of the two searches has its own limit."""
+    found, continuum, endless, ranked = _fixed_points(instant, flows, routes, False, [0])
+    if len(found) == 1 and not continuum:
+        return _floats(next(iter(found))), None
+    best = _greatest(found, endless)
+    if best is not None:
+        return _floats(best), GREATEST_NOTE
+    many = continuum or len(found) > 1
+    if many and ranked:
+        single, broad, _, _ = _fixed_points(instant, flows, routes, True, [0])
+        if len(single) == 1 and not broad and next(iter(single)) in found:
+            return _floats(next(iter(single))), ONE_CLASS_NOTE
+    return None, MANY if many else NONE
+
+
+def _fixed_points(instant, flows, routes, one, count):
+    """The fixed points of a part, with one class at each point where `one` is set, by the exact search
+    (`_Search`): the set of their values (each a tuple of fractions, a route by its signed rate), whether
+    the search found a continuum of them, whether one continuum has values without end, and whether a
+    point has more than one class. The search takes each direction of each route; a fixed point where a
+    route has rate zero is one only where each direction of that route gives it (2 of the definition).
+    `count` holds the steps of the search of the part."""
+    searched, broad, endless, ranked = {}, set(), False, False
     for directions in product((1, -1), repeat=len(routes)):
-        model = _Model(instant, flows, dict(zip(routes, directions)))
-        values, chosen = model.fixed()
-        if values is None:
-            undecided[directions] = [n for n, k in enumerate(routes) if k in model.zero]
+        model = _Model(instant, flows, dict(zip(routes, directions)), one, exact=True)
+        ranked = ranked or any(point.classes > 1 for point in model.points)
+        search = _Search(model, count)
+        search.run()
+        signed = set()
+        for each in search.found:
+            values = list(each)
+            for k, d in zip(routes, directions):
+                values[k] *= d
+            signed.add(tuple(values))
+        searched[directions] = signed
+        if search.continuum:
+            broad.add(directions)
+        endless = endless or search.endless
+    found, continuum = set(), False
+    for directions, fixed in searched.items():
+        for values in fixed:
+            still = [n for n, k in enumerate(routes) if values[k] == 0]
+            if values not in found and all(values in searched[other] for other in _flips(directions, still)):
+                found.add(values)
+                continuum = continuum or directions in broad
+    return found, continuum, endless, ranked
+
+
+def _flips(directions, still):
+    """Each direction of the routes at the places `still` of `directions`, with the others as they are."""
+    for flips in product((1, -1), repeat=len(still)):
+        other = list(directions)
+        for n, d in zip(still, flips):
+            other[n] = d
+        yield tuple(other)
+
+
+def _greatest(found, endless):
+    """The greatest fixed point (the ruling R2 under change 36): each flow carries at least as much as in
+    every other, and no flow has both signs among them. None where there is none, or where a continuum of
+    them has values without end. The greatest point of a continuum with an end is one of its corners,
+    which the search keeps (`_Search._leaf`)."""
+    if not found or endless:
+        return None
+    points = list(found)
+    for k in range(len(points[0])):
+        if any(each[k] > 0 for each in points) and any(each[k] < 0 for each in points):
+            return None
+    return next(
+        (each for each in points if all(abs(x) >= abs(y) for other in points for x, y in zip(each, other))),
+        None,
+    )
+
+
+def _floats(values):
+    return np.array([float(v) for v in values], dtype=float)
+
+
+def _swept(instant, flows, routes):
+    """The values of a part too large for the exact search: those that the sweeps from the natural
+    responses reach in each direction of the routes, where each point agrees with them
+    (`_Model.agrees`), each made exact where the exact search finds one fixed point near them (`_near`).
+    Values that leave a route at rate zero hold only where the exact search near them finds them with
+    each direction of that route too (2 of the definition). None unless exactly one answer is left."""
+    kept, size = [], 0.0
+    for directions in product((1, -1), repeat=len(routes)):
+        chosen = dict(zip(routes, directions))
+        model = _Model(instant, flows, chosen)
+        values = model.run()
+        if values is None or not model.agrees():
             continue
         size = max(size, model.size)
+        exact = _near(instant, flows, chosen, values)
+        values = values if exact is None else exact
+        still = [n for n, k in enumerate(routes) if values[k] == 0]
+        if any(
+            _near(instant, flows, dict(zip(routes, other)), values) != values
+            for other in _flips(directions, still)
+            if other != directions
+        ):
+            continue
         for k, d in zip(routes, directions):
             values[k] *= d
-        found[directions] = (values, chosen)
-    for directions, still in undecided.items():
-        others = [found.get((*directions[:n], -directions[n], *directions[n + 1 :])) for n in still]
-        if not any(o is not None and not o[1] and o[0][routes[n]] != 0 for n, o in zip(still, others)):
-            return None, False
-    kept = []
-    for directions, (values, chosen) in found.items():
-        still = [n for n, k in enumerate(routes) if values[k] == 0]
-        others = []
-        for flips in product((1, -1), repeat=len(still)):
-            other = list(directions)
-            for n, d in zip(still, flips):
-                other[n] = d
-            others.append(found.get(tuple(other)))
-        # Values that must hold in a direction that has none (above) hold in none.
-        holds = all(other is not None and _agree(values, other[0], SHARING_AGREE, size) for other in others)
-        if holds and not any(_agree(values, each, SHARING_AGREE, size) for each, _ in kept):
-            kept.append((values, chosen))
-    if len(kept) != 1:
-        return None, False
-    return np.array(kept[0][0], dtype=float), kept[0][1]
+        if not any(_agree(values, each, SHARING_AGREE, size) for each in kept):
+            kept.append(values)
+    return np.array(kept[0], dtype=float) if len(kept) == 1 else None
+
+
+def _near(instant, flows, directions, values):
+    """The one fixed point of a part in one direction of its routes that the exact search finds within
+    its tolerance of `values` (`_Search` with `near`), in floats: so a value that the sweeps bring near
+    zero is zero. None where it finds none or more than one."""
+    search = _Search(_Model(instant, flows, directions, exact=True), [0], values)
+    try:
+        search.run()
+    except SearchTooLarge:
+        return None
+    if len(search.found) == 1 and not search.continuum:
+        return [float(v) for v in next(iter(search.found))]
+    return None
 
 
 def _agree(a, b, part, size=0.0):
@@ -646,13 +764,10 @@ class _Point:
         self.shares = list(shares.items())
         self.response = []
 
-    def start(self, start, top=math.inf):
-        """The response from which the sweeps start (`_Model.run`); `top` is the greatest."""
-        if self.limiting:
-            offer = 0.0 if start == LEAST else top
-            self.response = [offer] * len(self.flow)
-        else:
-            self.response = list(self.weight) if start != GREATEST else [top] * len(self.flow)
+    def start(self):
+        """The natural response, from which the sweeps start (`_Model.run`): no limit from a limiting
+        point, and each raising point inactive."""
+        self.response = [math.inf] * len(self.flow) if self.limiting else list(self.weight)
 
     def offers(self, phase, j, level):
         """Set the response of a limiting point that stops in the own tier (`phase` 0) or the excess
@@ -676,33 +791,36 @@ class _Point:
 class _Model:
     """The points of rule E of a part (see the module), with one direction for each route
     (`directions`, by the number of the flow in the part), and their responses. `one` puts the members
-    of each point in one class."""
+    of each point in one class. With `exact`, each number of the instant is the exact fraction of its
+    float (`_exact`), for the exact search (`_Search`); the responses and the sweeps are of floats."""
 
-    def __init__(self, instant, flows, directions, one=False):
+    def __init__(self, instant, flows, directions, one=False, exact=False):
         net, asked = instant.net, instant.asked
         request, capacity, extra = asked.request, instant.capacity, instant.extra
+        number = _exact if exact else float
+        unit, nothing = number(1), number(0)
         size = len(flows)
         self.instant, self.flows, self.directions = instant, flows, directions
-        self.cap, self.want = [0.0] * size, [0.0] * size
+        self.cap, self.want = [nothing] * size, [nothing] * size
         ends = {}  # (side, store): [(flow number, connection, scale, weight)]
         for k, f in enumerate(flows):
             mine = instant._connections(f)
             kind = net.kinds[f]
             if kind == network.LEGS:
-                found = [(c, float(request[c])) for c in mine if request[c] > 0]
+                found = [(c, number(request[c])) for c in mine if request[c] > 0]
                 # The fraction is at most one, and each leg's capacity holds its rate: zero when no leg
                 # asks anything.
-                self.cap[k] = min([1.0, *(float(capacity[c]) / r for c, r in found)]) if found else 0.0
+                self.cap[k] = min([unit, *(number(capacity[c]) / r for c, r in found)]) if found else nothing
                 self.want[k] = None
             else:
                 c = mine[0] if kind == network.DIRECTED or directions[k] > 0 else mine[1]
-                found = [(c, 1.0)]
-                self.cap[k] = float(capacity[c])
-                self.want[k] = max(float(request[c]), float(extra[c]))
+                found = [(c, unit)]
+                self.cap[k] = number(capacity[c])
+                self.want[k] = max(number(request[c]), number(extra[c]))
             for c, sigma in found:
                 for side, s in ((network.OUT, net.source[c]), (network.IN, net.sink[c])):
                     if s >= 0:
-                        ends.setdefault((side, int(s)), []).append((k, int(c), sigma, float(request[c])))
+                        ends.setdefault((side, int(s)), []).append((k, int(c), sigma, number(request[c])))
         points, units = [], []
 
         def rank(side, s, c):
@@ -722,9 +840,9 @@ class _Model:
                 continue  # the settings of an endpoint of one connection are its own (`lone_ends`)
             members = [(k, sigma, w, rank(side, s, c)) for k, c, sigma, w in here]
             if math.isfinite(asked.end_capacity[side][s]):
-                units.append((add(CAPACITY, members, float(asked.end_capacity[side][s])),))
+                units.append((add(CAPACITY, members, number(asked.end_capacity[side][s])),))
             if asked.end_request[side][s] > 0:
-                units.append((add(REQUEST, members, float(asked.end_request[side][s])),))
+                units.append((add(REQUEST, members, number(asked.end_request[side][s])),))
         for s in sorted({s for _, s in ends}):
             if not (instant.lower[s] or instant.upper[s]):
                 continue
@@ -745,11 +863,6 @@ class _Model:
                 self.places[k].append((p, i))
         self.forest = self._forest()
         self.size = 0.0  # the largest finite value of the last sweeps (`run`)
-        self.moved = 0.0  # the most that their last sweep moved one
-        self.noise = 0.0  # their distance from their limit (`run`)
-        self.zero = set()  # the flows at zero at each start of sweeps that do not agree (`unique`)
-        self.unbounded = False  # whether they settled at a value without a limit
-        self.ceiling = math.inf  # a capacity of each flow while the sweeps start from a finite top
 
     @staticmethod
     def _nets(ends, s, rank):
@@ -757,9 +870,9 @@ class _Model:
         its inflows), (flow number, scale, weight, class), as net outflows and net inflows; a flow whose
         connections balance at the store is in neither."""
         found = {}
-        for side, sign in ((network.OUT, 1.0), (network.IN, -1.0)):
+        for side, sign in ((network.OUT, 1), (network.IN, -1)):
             for k, c, sigma, w in ends.get((side, s), ()):
-                at = found.setdefault(k, [0.0, 0.0, {}])
+                at = found.setdefault(k, [0, 0, {}])
                 at[0] += sign * sigma
                 at[1] += sign * w
                 at[2].setdefault(side, c)
@@ -772,7 +885,22 @@ class _Model:
         return outs, ins
 
     def _forest(self):
-        """Whether the units and the flows that they read make no cycle (then one fixed point holds)."""
+        """Whether the units and the flows that they read make no cycle (then one fixed point holds). Two
+        points of one unit that limit and raise the same two flows or more (the full face and the pull of a
+        junction, its empty face and its push) are a cycle too: each stops at its own level on one sum, so
+        a member raised by another point can take what the other members leave."""
+        points = self.points
+        for unit in self.units:
+            held = [p for p in unit if p is not None]
+            for p in held:
+                for q in held:
+                    if (
+                        points[p].limiting
+                        and not points[q].limiting
+                        and len(set(points[p].flow)) > 1
+                        and set(points[p].flow) == set(points[q].flow)
+                    ):
+                        return False
         parent = {}
 
         def root(x):
@@ -795,7 +923,7 @@ class _Model:
     def bounds(self, k, skip=()):
         """L and D of flow k (see the module) from the responses of its points, without the points
         `skip`."""
-        limit = min(self.cap[k], self.ceiling)
+        limit = self.cap[k]
         demand = self.want[k]
         for p, i in self.places[k]:
             if p in skip:
@@ -937,103 +1065,37 @@ class _Model:
     def state(self):
         return [x for point in self.points for x in point.response]
 
-    def unique(self):
-        """The values of the one fixed point of the model, or None where the sweeps do not prove one:
-        a forest has one, which the sweeps from the natural responses reach; else the sweeps from the
-        least and from the greatest responses must reach the same values. Where the fixed point is the
-        limit of the sweeps of one start, which they reach only geometrically (a ring whose fixed point
-        carries nothing gives the greatest responses less at each sweep, and never nothing), the other
-        start may reach it: the answer is that of the start whose last sweep moved less, and a value
-        within the distance of the sweeps from their limit (`noise`) is zero."""
-        if self.forest:
-            return self.run(NATURAL)
-        least = self.run(LEAST)
-        size, moved, noise = self.size, self.moved, self.noise
-        greatest = self.run(GREATEST)
-        if greatest is None and self.unbounded:
-            # The greatest responses without a limit make a ring of flows without a capacity carry
-            # no limit, which no fixed point is: from a finite top, as a capacity of each flow, the
-            # sweeps find the greatest fixed point below it; one that the top limits is none.
-            self.ceiling = top = self._top()
-            greatest = self.run(GREATEST, top)
-            self.ceiling = math.inf
-            if greatest is not None and max(greatest) >= top:
-                greatest = None
-        self.size = max(size, self.size)
-        if least is None or greatest is None:
-            return None
-        if not _agree(least, greatest, SHARING_AGREE, self.size):
-            # Each fixed point is between the two: a flow at zero at each is at zero at each (`_solved`).
-            self.zero = {
-                k for k, (a, b) in enumerate(zip(least, greatest)) if abs(a) <= noise and abs(b) <= self.noise
-            }
-            return None
-        found, noise = (least, noise) if moved < self.moved else (greatest, self.noise)
-        return [0.0 if abs(v) <= noise else v for v in found]
-
-    def _top(self):
-        """A greatest response that is finite: above what a flow of the part carries where its own
-        numbers bound it (`unique`)."""
-        total = 1.0 + sum(c for c in self.cap if c < math.inf)
-        total += sum(w for w in self.want if w is not None and w < math.inf)
+    def run(self):
+        """The values after sweeps of the units from the natural responses (`_Point.start`), in turn
+        forward and backward, until no response and no value moves by more than SHARING_SETTLED of the
+        largest finite value that the sweeps have given (`size`): None where they do not settle in
+        SHARING_SWEEPS sweeps, or settle at a value without a limit. The size is of the values alone: an
+        offer or an ask, and a value at the start, can be as large as a capacity that limits nothing
+        until the points that it reads respond."""
         for point in self.points:
-            total += sum(point.weight) + (point.amount if point.amount is not None else 0.0)
-        return 2.0 * total
-
-    def run(self, start=None, top=math.inf):
-        """The values after sweeps of the units from the responses `start` (`NATURAL`, `LEAST`,
-        `GREATEST` up to `top`; None: from the responses that the points hold), in turn forward and
-        backward, until no response and no value moves by more than SHARING_SETTLED of the largest
-        finite value that the sweeps have given (`size`): None where they do not settle in
-        SHARING_SWEEPS sweeps, or settle at a value without a limit (then `unbounded`). The size is of
-        the values alone: an offer or an ask, and a value at the start, can be as large as a capacity
-        that limits nothing until the points that it reads respond. `moved` is the most that the last
-        sweep moved a finite value, and `noise` the distance of the values from their limit."""
-        self.unbounded = False
-        if start is not None:
-            for point in self.points:
-                point.start(start, top)
+            point.start()
         before = self.state() + self.values()
         count = len(self.flows)
-        size, units, last = 0.0, self.units, math.inf
+        size, units = 0.0, self.units
         for sweep in range(SHARING_SWEEPS):
             for unit in units if sweep % 2 == 0 else units[::-1]:
                 self._respond(unit)
             after = self.state() + self.values()
-            values, earlier = after[len(after) - count :], before[len(before) - count :]
+            values = after[len(after) - count :]
             size = max(size, max((abs(v) for v in values if abs(v) < math.inf), default=0.0))
-            moved = max(
-                (abs(x - y) for x, y in zip(earlier, values) if abs(x) < math.inf and abs(y) < math.inf),
-                default=0.0,
-            )
             if _agree(before, after, SHARING_SETTLED, size):
-                # The sweeps near their limit geometrically, by the ratio of their last two moves: the
-                # distance from it is about the last move over one less that ratio.
-                ratio = min(moved / last, 0.999) if last > 0 else 0.0
-                self.size, self.moved = size, moved
-                self.noise = SHARING_SETTLED * size + moved / (1.0 - ratio)
-                self.unbounded = any(abs(v) == math.inf for v in values)
-                return None if self.unbounded else values
-            before, last = after, moved
+                self.size = size
+                return None if any(abs(v) == math.inf for v in values) else values
+            before = after
         return None
 
-    def fixed(self):
-        """(the values of the fixed point of the model, whether one class at each point chose them), or
-        (None, False) (see the module)."""
-        found = self.unique()
-        if found is not None or all(point.classes == 1 for point in self.points):
-            return found, False
-        one = _Model(self.instant, self.flows, self.directions, one=True)
-        chosen = one.unique()
-        if chosen is None:
-            return None, False
-        for point, mine in zip(self.points, one.points):
-            point.response = list(mine.response)
-        again = self.run()
-        self.size = max(self.size, one.size)
-        if again is None or not _agree(chosen, again, SHARING_AGREE, self.size):
-            return None, False
-        return chosen, True
+    def agrees(self):
+        """Whether each point agrees with the state of the last sweeps (`run`): one more response of
+        each unit moves no response and no value by more than SHARING_AGREE of their size."""
+        before = self.state() + self.values()
+        for unit in self.units:
+            self._respond(unit)
+        return _agree(before, self.state() + self.values(), SHARING_AGREE, self.size)
 
 
 def _level(terms, base, target, top):
@@ -1065,6 +1127,914 @@ def _level(terms, base, target, top):
     if slope <= 0.0:
         return x
     return min(top, x + max(0.0, target - total) / slope)
+
+
+# ---- the exact search of rule E ------------------------------------------------------------------
+
+
+def _exact(x):
+    """A number of the instant as the exact fraction of its float; an infinity stays a float."""
+    x = float(x)
+    return x if math.isinf(x) else Fraction(x)
+
+
+class _State:
+    """A node of the search (`_Search`): the state of each point (None until a flow takes a term of it),
+    the term of each flow as an affine form of the levels in floats and its reason, the bounds of the
+    level of each point that stops in a tier, the constraints of several levels (form ≤ 0), and the
+    flags of the stocks: (`cut_out`, `cut_in`, `pushed` or `pulled`, stock)."""
+
+    __slots__ = ('flags', 'hi', 'lo', 'multi', 'reason', 'regime', 'value')
+
+    def __init__(self, regime, value, reason, lo, hi, multi, flags):
+        self.regime, self.value, self.reason = regime, value, reason
+        self.lo, self.hi, self.multi, self.flags = lo, hi, multi, flags
+
+    def copy(self):
+        return _State(
+            list(self.regime),
+            list(self.value),
+            list(self.reason),
+            dict(self.lo),
+            dict(self.hi),
+            list(self.multi),
+            set(self.flags),
+        )
+
+
+class _Search:
+    """The fixed points of rule E of a model in exact numbers (`_Model` with `exact`), by the search of
+    the oracle (`tests/reference/sharing.py`, `_Search`), which this follows. Each flow in turn takes
+    each term that can be its value: its capacity, its request, the offer of one of its limiting points
+    or the ask of one of its raising points. A point without a state takes the state of the term that a
+    flow takes: a tier, whose level is a variable. The terms of the flows (8), the conditions of the
+    points (9) and the rules of the stocks (10, 11) bound the levels. At a leaf each flow has its term:
+    the leaf solves its levels exactly, and keeps the values where the states are a fixed point by the
+    definition (`_check`). The search prunes in floats, within `tol` of the size of the part: by the
+    bounds of the levels, and by the condition of each point whose flows do not all have a term yet,
+    with each other flow within its bounds (`_partial`). The leaves are exact. `found` holds the values
+    of each fixed point (a tuple of fractions), `continuum` whether a leaf holds more than one, and
+    `endless` whether the values of such a leaf have no end. Each step (a term that a flow tries, a
+    solve of the levels of a leaf) counts in `count`: past SHARING_SEARCH, `SearchTooLarge`. With `near`, a
+    value of each flow, the search keeps each term within `tol` of it (`_swept`)."""
+
+    def __init__(self, model, count, near=None):
+        self.model, self.count, self.near = model, count, near
+        points, size = model.points, len(model.flows)
+        self.legs = [model.want[k] is None for k in range(size)]
+        self.fcap = [float(x) for x in model.cap]
+        self.fwant = [None if x is None else float(x) for x in model.want]
+        self.members = [list(zip(p.flow, p.scale, p.weight, p.cls)) for p in points]
+        self.fmembers = [[(k, float(s), float(w), c) for k, s, w, c in each] for each in self.members]
+        self.fother = [[(k, float(s)) for k, s in p.other] for p in points]
+        self.famount = [None if p.amount is None else float(p.amount) for p in points]
+        # The stock of each point of a store, and the points of each stock: (empty, full, pull, push).
+        self.stocks = [unit for unit in model.units if len(unit) == 4]
+        self.stock = [None] * len(points)
+        for n, unit in enumerate(self.stocks):
+            for p in unit:
+                if p is not None:
+                    self.stock[p] = n
+        numbers = [x for x in (*model.cap, *model.want) if x is not None and x < math.inf]
+        for p in points:
+            numbers += [abs(w) for w in p.weight] + ([p.amount] if p.amount is not None else [])
+        self.tol = 1e-9 * float(1 + sum(numbers))
+        # A flow is limitable when it has a limit of its own or a limiting point; it is raised by its
+        # raising points, and raisable where it can take more than its request: a raising point raises
+        # it, or an endpoint that it alone serves asks more (`lone_ends`). A flow with legs is neither.
+        self.limitable = [model.cap[k] < math.inf for k in range(size)]
+        self.raised = [False] * size
+        self.raisable = [False] * size
+        for k in range(size):
+            for p, i in model.places[k]:
+                if points[p].limiting:
+                    self.limitable[k] = True
+                elif not self.legs[k]:
+                    self.raised[k] = self.raisable[k] = True
+                if not self.legs[k] and points[p].weight[i] < model.want[k]:
+                    self.raisable[k] = True
+        # The bounds of the value of each flow at each fixed point: its request where nothing limits it,
+        # and at most its capacity, and its request where nothing raises it.
+        self.low = [self.fwant[k] if not self.limitable[k] and not self.legs[k] else 0.0 for k in range(size)]
+        self.high = [
+            self.fcap[k] if self.legs[k] or self.raised[k] else min(self.fcap[k], self.fwant[k])
+            for k in range(size)
+        ]
+        self.order = self._order()
+        position = {k: n for n, k in enumerate(self.order)}
+        self.position = position
+        # The points whose flows all have terms once the flow at each place of the order has one (their
+        # conditions hold from there on), and the points that the flow at each place meets before then.
+        self.complete = [[] for _ in self.order]
+        self.touched = [[] for _ in self.order]
+        for p in range(len(points)):
+            places = {position[k] for k in self._flows_of(p)}
+            last = max(places)
+            self.complete[last].append(p)
+            for n in places - {last}:
+                self.touched[n].append(p)
+        self.found = set()
+        self.continuum = False
+        self.endless = False
+
+    def _flows_of(self, p):
+        return {k for k, *_ in self.members[p]} | {k for k, _ in self.model.points[p].other}
+
+    def _order(self):
+        """The flows in the order of the search: from the flow with the most points, through the flows
+        that share a point with one already in it."""
+        model = self.model
+        near = [set() for _ in model.flows]
+        for p in range(len(model.points)):
+            flows = self._flows_of(p)
+            for k in flows:
+                near[k] |= flows - {k}
+        left, found = set(range(len(model.flows))), []
+        while left:
+            start = max(sorted(left), key=lambda k: len(model.places[k]))
+            queue = [start]
+            left.discard(start)
+            while queue:
+                k = queue.pop(0)
+                found.append(k)
+                for g in sorted(near[k]):
+                    if g in left:
+                        left.discard(g)
+                        queue.append(g)
+        return found
+
+    def _step(self, steps=1):
+        self.count[0] += steps
+        if self.count[0] > SHARING_SEARCH:
+            raise SearchTooLarge
+
+    def run(self):
+        points, flows = len(self.model.points), len(self.model.flows)
+        self._visit(0, _State([None] * points, [None] * flows, [None] * flows, {}, {}, [], set()))
+
+    # -- the bounds of the levels, in floats
+
+    def _require(self, state, form):
+        """Add form ≤ 0 (within `tol`); False where no level can hold it."""
+        tol = self.tol
+        variables = [v for v in form if v is not None]
+        if not variables:
+            return form[None] <= tol
+        if len(variables) == 1:
+            v = variables[0]
+            a = form[v]
+            bound = (tol - form[None]) / a
+            if a > 0:
+                if bound < state.hi[v]:
+                    state.hi[v] = bound
+            elif bound > state.lo[v]:
+                state.lo[v] = bound
+            return state.lo[v] <= state.hi[v]
+        state.multi.append(form)
+        return self._propagate(state)
+
+    def _propagate(self, state):
+        """Tighten the bounds of the levels by the constraints of several levels (a few rounds)."""
+        tol, lo, hi = self.tol, state.lo, state.hi
+        for _ in range(3):
+            changed = False
+            for form in state.multi:
+                parts, rest, unbounded = [], form[None], 0
+                for v, a in form.items():
+                    if v is None:
+                        continue
+                    least = a * lo[v] if a > 0 else (-math.inf if hi[v] == math.inf else a * hi[v])
+                    if least == -math.inf:
+                        unbounded += 1
+                    else:
+                        rest += least
+                    parts.append((v, a, least))
+                if unbounded == 0 and rest > tol:
+                    return False
+                for v, a, least in parts:
+                    if unbounded > (1 if least == -math.inf else 0):
+                        continue
+                    bound = (tol - rest + (least if least != -math.inf else 0.0)) / a
+                    if a > 0 and bound < hi[v]:
+                        hi[v], changed = bound, True
+                    elif a < 0 and bound > lo[v]:
+                        lo[v], changed = bound, True
+                    if lo[v] > hi[v]:
+                        return False
+            if not changed:
+                return True
+        return True
+
+    def _at_most(self, state, x, y):
+        """Require x ≤ y for terms (None: no limit)."""
+        if y is None:
+            return True
+        if x is None:
+            return False
+        return self._require(state, _plus(x, y, -1))
+
+    # -- the rules of the stocks (10, 11)
+
+    def _rules(self, state, stock):
+        """Whether the flags of a stock and the states of its raising points hold the rules of the
+        stocks: its two faces do not both cut a flow; a cut face saturates the raising point of the other
+        side, and a flow at the ask of a raising point leaves the other one inactive. A raising point
+        without a state takes one at the leaf (`_settle`): where a face cuts a flow, none of the members
+        of the raising point of the other side is at a term of its D."""
+        flags = state.flags
+        _, _, pull, push = self.stocks[stock]
+        cut_out, cut_in = ('cut_out', stock) in flags, ('cut_in', stock) in flags
+        if cut_out and cut_in:
+            return False
+        for p, cut, other in ((pull, cut_out, 'pushed'), (push, cut_in, 'pulled')):
+            if p is None:
+                continue
+            regime = state.regime[p]
+            if regime is None:
+                if cut and any(self._demanded(state, k) for k, *_ in self.members[p]):
+                    return False
+                continue
+            if cut and regime[0] != 'saturated':
+                return False
+            if (other, stock) in flags and regime[0] != 'inactive':
+                return False
+        return True
+
+    def _demanded(self, state, k):
+        """Whether flow k is at a term of its D."""
+        reason = state.reason[k]
+        return reason is not None and not self.legs[k] and reason[0] in ('request', 'ask')
+
+    # -- the search over the flows
+
+    def _visit(self, n, state):
+        if n == len(self.order):
+            self._leaf(state)
+            return
+        self._reasons(n, self.order[n], state)
+
+    def _set(self, state, p, regime):
+        """Point p takes a state. The flows that have terms hold its offers (each is at most its offer)
+        or its asks (a flow at a term of its D takes at least each ask)."""
+        point = self.model.points[p]
+        state.regime[p] = regime
+        if regime[0] in ('own', 'excess'):
+            state.lo[p] = 0.0
+            state.hi[p] = 1.0 if regime[0] == 'own' else math.inf
+        for k, sigma, w, j in self.fmembers[p]:
+            if state.value[k] is None:
+                continue
+            if point.limiting:
+                if not self._at_most(state, state.value[k], _form(_offer(regime, j, w, True), p, sigma)):
+                    return False
+            elif self._demanded(state, k) and not self._at_most(
+                state, _form(_ask(regime, j, w, True), p, sigma), state.value[k]
+            ):
+                return False
+        return point.kind not in (PULL, PUSH) or self._rules(state, self.stock[p])
+
+    def _terms(self, k, state):
+        """The terms of L and of D of flow k from its own limit and request and from its points that
+        have a state, as forms of the levels (None: no limit). D is None for a flow with legs."""
+        points = self.model.points
+        limits = [] if self.fcap[k] == math.inf else [{None: self.fcap[k]}]
+        demands = None if self.legs[k] else [{None: self.fwant[k]}]
+        for p, i in self.model.places[k]:
+            regime = state.regime[p]
+            if regime is None:
+                continue
+            _, sigma, w, j = self.fmembers[p][i]
+            if points[p].limiting:
+                offer = _offer(regime, j, w, True)
+                if offer is not None:
+                    limits.append(_form(offer, p, sigma))
+            elif demands is not None:
+                demands.append(_form(_ask(regime, j, w, True), p, sigma))
+        return limits, demands
+
+    def _reasons(self, n, k, state):
+        """Flow k takes each term that can be its value: its own limit or request, or the offer or the
+        ask of one of its points, which takes a state for it where it has none."""
+        points = self.model.points
+        raised = self.raised[k]
+        if self.fcap[k] < math.inf:
+            self._try(n, k, ('cap',), {None: self.fcap[k]}, state, None, raised)
+        if not self.legs[k]:
+            self._try(n, k, ('request',), {None: self.fwant[k]}, state, None, raised)
+        for p, i in self.model.places[k]:
+            point, regime = points[p], state.regime[p]
+            _, sigma, w, j = self.fmembers[p][i]
+            if point.limiting:
+                if regime is not None:
+                    options = [regime]
+                else:
+                    options = [('own', m) for m in range(point.classes)]
+                    options += [('excess', m) for m in range(j + 1) if self._excess(p, m)]
+                for option in options:
+                    offer = _offer(option, j, w, True)
+                    if offer is not None:
+                        setting = None if regime else (p, option)
+                        self._try(n, k, ('offer', p, i), _form(offer, p, sigma), state, setting, raised)
+            elif not self.legs[k]:
+                option = ('excess', j)
+                if (regime is not None and regime != option) or (regime is None and not self._raise(p, j)):
+                    continue
+                form = _form(_ask(option, j, w, True), p, sigma)
+                self._try(n, k, ('ask', p, i), form, state, None if regime else (p, option), raised)
+
+    def _excess(self, p, j):
+        """Whether limiting point p can stop in excess(Cj): a member of Cj can take more than its weight
+        (else the point is free or stops in an own tier)."""
+        return any(self.raisable[k] for k, _, _, c in self.members[p] if c == j)
+
+    def _raise(self, p, j):
+        """Whether raising point p can stop in excess(Cj): each member of a class before Cj, which it
+        asks without limit, has a limit."""
+        return all(self.limitable[k] for k, _, _, c in self.members[p] if c < j)
+
+    def _try(self, n, k, label, form, state, setting, raised):
+        """Flow k takes `form`: it is at most each term of its L, and at a term of its D, at least each
+        other one; at a term of its L, at most its request where nothing raises it."""
+        self._step()
+        branch = state.copy()
+        if setting is not None and not self._set(branch, *setting):
+            return
+        limits, demands = self._terms(k, branch)
+        if not all(self._at_most(branch, form, other) for other in limits):
+            return
+        if label[0] in ('request', 'ask'):
+            if not all(self._at_most(branch, other, form) for other in demands):
+                return
+        elif demands is not None and not raised and not self._at_most(branch, form, demands[0]):
+            return
+        if self.near is not None:
+            x = self.near[k]
+            if not (
+                self._require(branch, _plus(form, {None: -x}))
+                and self._require(branch, _plus({None: x}, form, -1))
+            ):
+                return
+        self._chosen(n, k, label, form, branch)
+
+    def _chosen(self, n, k, label, form, state):
+        """Flow k takes the term `form` (its reason `label`); the rules of the stocks and the conditions
+        of the points follow."""
+        points = self.model.points
+        state.value[k], state.reason[k] = form, label
+        if self._demanded(state, k):
+            for p, _ in self.model.places[k]:
+                if points[p].kind in (PULL, PUSH) and not self._rules(state, self.stock[p]):
+                    return
+        if label[0] in ('offer', 'ask'):
+            p = label[1]
+            flag = {EMPTY: 'cut_out', FULL: 'cut_in', PUSH: 'pushed', PULL: 'pulled'}.get(points[p].kind)
+            if flag is not None:
+                state.flags.add((flag, self.stock[p]))
+                if not self._rules(state, self.stock[p]):
+                    return
+        for p in self.complete[n]:
+            condition = self._condition(state, p)
+            if condition is None:
+                continue
+            equal, gap = condition
+            if not self._require(state, gap):
+                return
+            if equal and not self._require(state, _plus({None: 0.0}, gap, -1)):
+                return
+        for p in self.touched[n]:
+            if not self._partial(state, p, n):
+                return
+        self._visit(n + 1, state)
+
+    # -- the conditions of the points (9)
+
+    def _condition(self, state, p, values=None):
+        """The condition of point p in its state: (True, form) for form = 0, (False, form) for form ≤ 0,
+        or None where it adds nothing here (an inactive pull or push: the face of its stock holds it; a
+        saturated one whose stock cuts a flow: the cut holds it; a raising point without a state: the leaf
+        gives it one). A limiting point without a state is free. In floats, or exact with `values`, the
+        exact forms of the terms of the flows."""
+        point = self.model.points[p]
+        regime = state.regime[p]
+        if regime is None and not point.limiting:
+            return None
+        kind = 'free' if regime is None else regime[0]
+        if values is None:
+            values, members, other = state.value, self.fmembers[p], self.fother[p]
+            amount = self.famount[p]
+        else:
+            members, other, amount = self.members[p], point.other, point.amount
+        sigma = {None: 0}
+        for k, s, _, _ in members:
+            sigma = _plus(sigma, values[k], s)
+        if point.kind in (CAPACITY, REQUEST):
+            gap = _plus(sigma, {None: amount}, -1)
+        else:
+            gap = sigma
+            for k, s in other:
+                gap = _plus(gap, values[k], -s)
+        if kind in ('own', 'excess'):
+            return True, gap
+        if kind == 'free':
+            return False, gap
+        if point.kind == REQUEST:
+            return False, (_plus({None: 0}, gap, -1) if kind == 'inactive' else gap)
+        cut = ('cut_out' if point.kind == PULL else 'cut_in', self.stock[p])
+        if kind == 'saturated' and cut not in state.flags:
+            return False, gap
+        return None
+
+    def _partial(self, state, p, n):
+        """The condition of point p while some of its flows have no term yet (after place n of the
+        order): each of those within its bounds (`low`, `_high`)."""
+        point = self.model.points[p]
+        regime = state.regime[p]
+        if regime is None and not point.limiting:
+            return True
+        kind = 'free' if regime is None else regime[0]
+        if kind in ('own', 'excess'):
+            at_most, at_least = True, True
+        elif kind == 'free':
+            at_most, at_least = True, False
+        elif point.kind == REQUEST:
+            at_most, at_least = kind == 'saturated', kind == 'inactive'
+        elif (
+            kind == 'saturated'
+            and ('cut_out' if point.kind == PULL else 'cut_in', self.stock[p]) not in state.flags
+        ):
+            at_most, at_least = True, False
+        else:
+            return True
+        position = self.position
+        # The sum of the members (sigma) less the supply or the target (other), with the flows that have
+        # terms as forms and the others between their bounds.
+        known, least, most = {None: 0.0}, 0.0, 0.0
+        for k, s, _, _ in self.fmembers[p]:
+            if position[k] <= n:
+                known = _plus(known, state.value[k], s)
+            else:
+                least += s * self.low[k]
+                most += s * self._high(state, k)
+        if point.kind in (CAPACITY, REQUEST):
+            known = _plus(known, {None: self.famount[p]}, -1)
+        else:
+            for k, s in self.fother[p]:
+                if position[k] <= n:
+                    known = _plus(known, state.value[k], -s)
+                else:
+                    least -= s * self._high(state, k)
+                    most -= s * self.low[k]
+        if at_most and least > -math.inf and not self._require(state, _plus(known, {None: least})):
+            return False
+        return not (
+            at_least and most < math.inf and not self._require(state, _plus({None: -most}, known, -1))
+        )
+
+    def _high(self, state, k):
+        """A bound of the value of flow k (no term yet) at the states of the points so far: its own bound,
+        and the most that each limiting point with a state offers it within the bounds of its level."""
+        high = self.high[k]
+        points = self.model.points
+        for p, i in self.model.places[k]:
+            regime = state.regime[p]
+            if regime is None or not points[p].limiting:
+                continue
+            _, sigma, w, j = self.fmembers[p][i]
+            offer = _offer(regime, j, w, True)
+            if offer is not None:
+                slope, base = offer
+                high = min(high, (base if not slope else slope * state.hi[p] + base) / sigma)
+        return high
+
+    # -- a leaf, exactly
+
+    def _exact_form(self, state, k):
+        """The term of flow k at a leaf as an exact form of the levels."""
+        label = state.reason[k]
+        if label[0] == 'cap':
+            return {None: self.model.cap[k]}
+        if label[0] == 'request':
+            return {None: self.model.want[k]}
+        p, i = label[1], label[2]
+        _, sigma, w, j = self.members[p][i]
+        return _form((_offer if label[0] == 'offer' else _ask)(state.regime[p], j, w, True), p, sigma)
+
+    def _leaf(self, state):
+        """Each flow has its term: the levels that hold the terms (8) and the conditions (9) exactly, and
+        the fixed points among them (`_fixed`, `_check`). Where the levels can move, the corners of
+        their set, its middle and points out along its open directions are tried (`_points`, `_rays`)."""
+        model = self.model
+        points = model.points
+        forms = [self._exact_form(state, k) for k in range(len(model.flows))]
+        equations, constraints = [], []
+        for k, form in enumerate(forms):
+            demanded = self._demanded(state, k)
+            if model.cap[k] < math.inf:
+                constraints.append(_plus(form, {None: model.cap[k]}, -1))
+            if demanded:
+                constraints.append(_plus({None: model.want[k]}, form, -1))
+            elif not self.legs[k] and not self.raised[k]:
+                constraints.append(_plus(form, {None: model.want[k]}, -1))
+            for p, i in model.places[k]:
+                regime = state.regime[p]
+                if regime is None:
+                    continue
+                _, sigma, w, j = self.members[p][i]
+                if points[p].limiting:
+                    offer = _offer(regime, j, w, True)
+                    if offer is not None:
+                        constraints.append(_plus(form, _form(offer, p, sigma), -1))
+                elif demanded:
+                    ask = _ask(regime, j, w, True)
+                    if ask is None:
+                        return
+                    constraints.append(_plus(_form(ask, p, sigma), form, -1))
+        for p in range(len(points)):
+            condition = self._condition(state, p, forms)
+            if condition is not None:
+                (equations if condition[0] else constraints).append(condition[1])
+        levels = sorted(state.lo)
+        self._step()
+        solved = _solve_linear(equations, levels)
+        if solved is None:
+            return
+        start, basis = solved
+        if not basis and tuple(_value(form, start) for form in forms) in self.found:
+            return  # the one point of the leaf is a fixed point that another leaf holds
+        for v in levels:
+            constraints.append({v: Fraction(-1), None: Fraction(0)})
+            if state.regime[v][0] == 'own':
+                constraints.append({v: Fraction(1), None: Fraction(-1)})
+        rows = _rows(constraints, start, basis)
+        if rows is None:
+            return
+        d = len(basis)
+        self._step(math.comb(len(rows), d) if d > 1 else 1)
+        corners = _points(rows, d)
+        distinct = {}
+        for theta in corners:
+            at = dict(start)
+            for t, direction in zip(theta, basis):
+                for v, c in direction.items():
+                    at[v] += t * c
+            values = tuple(_value(form, at) for form in forms)
+            if values in distinct:
+                continue
+            if values in self.found:  # a fixed point that another leaf holds: no need to test it again
+                distinct[values] = None
+                continue
+            states = self._fixed(state, values, at)
+            if states is not None and not self._check(values, states):
+                distinct[values] = states
+        if len(distinct) > 1:
+            self.continuum = True
+            self._step(math.comb(len(rows), d - 1) if d > 1 else 1)
+            for ray in _rays(rows, d):
+                moved = {
+                    v: sum((t * direction[v] for t, direction in zip(ray, basis)), Fraction(0))
+                    for v in levels
+                }
+                if any(c * moved.get(v, 0) for form in forms for v, c in form.items() if v is not None):
+                    self.endless = True
+        self.found.update(distinct)
+
+    def _fixed(self, state, values, levels):
+        """The states of the points of a leaf at the levels, or None: a raising point that no flow is at
+        the ask of takes the state of its sums (`_settle`)."""
+        points = self.model.points
+        states, unset = [], []
+        for p, point in enumerate(points):
+            regime = state.regime[p]
+            if regime is None:
+                states.append(('free',) if point.limiting else ('inactive',))
+                if not point.limiting:
+                    unset.append(p)
+            else:
+                states.append((*regime, levels[p]))
+        # A target reads the states of the others, so the raising points settle in rounds.
+        for _ in range(len(unset) + 2):
+            changed = False
+            for p in unset:
+                regime = self._settle(state, p, values, states)
+                if regime is None:
+                    return None
+                if regime != states[p]:
+                    states[p], changed = regime, True
+            if not changed:
+                break
+        return tuple(states)
+
+    def _settle(self, state, p, values, states):
+        """The state of a raising point that no flow is at the ask of: inactive where its sum is above its
+        target, saturated where below; at the target, the state that asks the most of the flows at a
+        limit (excess(Cj) at 0, with each class before Cj at a limit) and no more than each other flow
+        takes. The rules of its stock come first (10, 11)."""
+        point = self.model.points[p]
+        held, counts = [0] * point.classes, [0] * point.classes
+        for k, _, _, j in self.members[p]:
+            counts[j] += 1
+            if not self._demanded(state, k):
+                held[j] += 1
+        reach = 0  # the classes before Cj are all at a limit for each j ≤ reach
+        while reach < point.classes and held[reach] == counts[reach]:
+            reach += 1
+        best = ('saturated',) if reach == point.classes else ('excess', reach, Fraction(0))
+        if point.kind in (PULL, PUSH):
+            cut, other = ('cut_out', 'pushed') if point.kind == PULL else ('cut_in', 'pulled')
+            if (cut, self.stock[p]) in state.flags:
+                return ('saturated',) if reach == point.classes else None
+            if (other, self.stock[p]) in state.flags:
+                return ('inactive',)
+        target = self._target(values, states, p)
+        sigma = sum((s * values[k] for k, s, _, _ in self.members[p]), Fraction(0))
+        if sigma > target:
+            return ('inactive',)
+        if sigma < target:
+            return ('saturated',) if reach == point.classes else None
+        return best if reach > 0 else ('inactive',)
+
+    # -- the definition (8 to 11)
+
+    def _bounds(self, states, k, without=()):
+        """L and D of flow k (8) at the states of the points, with their levels, without the points
+        `without`."""
+        model = self.model
+        limit = model.cap[k]
+        demand = math.inf if self.legs[k] else model.want[k]
+        for p, i in model.places[k]:
+            if p in without:
+                continue
+            _, sigma, w, j = self.members[p][i]
+            if model.points[p].limiting:
+                offer = _offer(states[p], j, w, False)
+                if offer is not None:
+                    limit = min(limit, offer[1] / sigma)
+            elif not self.legs[k]:
+                ask = _ask(states[p], j, w, False)
+                demand = max(demand, math.inf if ask is None else ask[1] / sigma)
+        return limit, demand
+
+    def _target(self, values, states, p):
+        """The target T of raising point p (3, 10): its request, or what the other side of its stock wants
+        without the opposite face and the opposite raising point of the same stock."""
+        point = self.model.points[p]
+        if point.kind == REQUEST:
+            return point.amount
+        empty, full, pull, push = self.stocks[self.stock[p]]
+        exclude = (empty, push) if point.kind == PULL else (full, pull)
+        target = Fraction(0)
+        for k, s in point.other:
+            want = min(self._bounds(states, k, exclude))
+            if want == math.inf:
+                return math.inf
+            target += s * want
+        return target
+
+    def _check(self, values, states):
+        """Whether the values and the states break the definition (8 to 11): False for a fixed point."""
+        model = self.model
+        points = model.points
+        for state in states:
+            if state[0] == 'own' and not 0 <= state[2] <= 1:
+                return True
+            if state[0] == 'excess' and state[2] < 0:
+                return True
+        for k in range(len(model.flows)):
+            if values[k] < 0 or min(self._bounds(states, k)) != values[k]:
+                return True
+        for p, point in enumerate(points):
+            sigma = sum((s * values[k] for k, s, _, _ in self.members[p]), Fraction(0))
+            if point.limiting:
+                supply = (
+                    point.amount
+                    if point.kind == CAPACITY
+                    else sum((s * values[k] for k, s in point.other), Fraction(0))
+                )
+                if sigma > supply or (states[p][0] != 'free' and sigma != supply):
+                    return True
+                continue
+            target = self._target(values, states, p)
+            kind = states[p][0]
+            if (kind == 'inactive' and sigma < target) or (kind == 'excess' and sigma != target):
+                return True
+            if kind == 'saturated' and sigma > target:
+                return True
+        # 11: a stock decides its balance as one.
+        for empty, full, pull, push in self.stocks:
+            for face, other_face in ((empty, full), (full, empty)):
+                if face is None:
+                    continue
+                cut = any(values[k] < min(self._bounds(states, k, (face,))) for k, *_ in self.members[face])
+                if not cut:
+                    continue
+                faces = (face,) if other_face is None else (face, other_face)
+                # The flows of the other side of the face: the inflows of an empty face, the outflows of a
+                # full one.
+                for k, _ in points[face].other:
+                    if values[k] != self._bounds(states, k, faces)[0]:
+                        return True
+            if pull is None or push is None:
+                continue
+            idle = push if self._target(values, states, pull) >= self._target(values, states, push) else pull
+            for k, *_ in self.members[idle]:
+                if values[k] != min(self._bounds(states, k, (idle,))):
+                    return True
+        return False
+
+
+def _offer(regime, cls, weight, level):
+    """The offer of a limiting point in `regime` to a member of class `cls` and weight `weight`: None for
+    no limit, else (slope, base) of its level with `level`, or (0, the offer at the level of the regime)."""
+    kind = regime[0]
+    if kind == 'free':
+        return None
+    j, zero = regime[1], weight * 0
+    if kind == 'own':
+        if cls < j:
+            return (zero, weight)
+        if cls == j:
+            return (weight, zero) if level else (zero, weight * regime[2])
+        return (zero, zero)
+    if cls < j:
+        return None
+    if cls == j:
+        return (zero + 1, weight) if level else (zero, weight + regime[2])
+    return (zero, weight)
+
+
+def _ask(regime, cls, weight, level):
+    """The ask of a raising point in `regime` to a member (as `_offer`)."""
+    kind = regime[0]
+    zero = weight * 0
+    if kind == 'inactive':
+        return (zero, weight)
+    if kind == 'saturated':
+        return None
+    j = regime[1]
+    if cls < j:
+        return None
+    if cls == j:
+        return (zero + 1, weight) if level else (zero, weight + regime[2])
+    return (zero, weight)
+
+
+def _plus(a, b, k=1):
+    """The affine form a + k b of the levels ({point: coefficient, None: constant})."""
+    found = dict(a)
+    for v, c in b.items():
+        found[v] = found.get(v, 0) + k * c
+        if v is not None and found[v] == 0:
+            del found[v]
+    return found
+
+
+def _form(term, p, scale):
+    """The form of a term (slope, base) of the level of point p, over `scale`; None (no limit) stays."""
+    if term is None:
+        return None
+    slope, base = term
+    found = {None: base / scale}
+    if slope:
+        found[p] = slope / scale
+    return found
+
+
+def _value(form, levels):
+    return form[None] + sum((c * levels[v] for v, c in form.items() if v is not None), Fraction(0))
+
+
+# ---- linear algebra, exactly (the oracle's) ---------------------------------------------------------
+
+
+def _solve_linear(equations, variables):
+    """The solutions of equations (forms = 0) in `variables`: (one solution, a basis of the directions in
+    which it can move), or None."""
+    rows = [[row.get(v, Fraction(0)) for v in variables] + [-row[None]] for row in equations]
+    pivots, r = [], 0
+    for col in range(len(variables)):
+        pivot = next((i for i in range(r, len(rows)) if rows[i][col] != 0), None)
+        if pivot is None:
+            continue
+        rows[r], rows[pivot] = rows[pivot], rows[r]
+        lead = rows[r][col]
+        rows[r] = [x / lead for x in rows[r]]
+        for i in range(len(rows)):
+            if i != r and rows[i][col] != 0:
+                factor = rows[i][col]
+                rows[i] = [a - factor * b for a, b in zip(rows[i], rows[r])]
+        pivots.append(col)
+        r += 1
+    if any(row[-1] != 0 for row in rows[r:]):
+        return None
+    start = {v: Fraction(0) for v in variables}
+    for i, col in enumerate(pivots):
+        start[variables[col]] = rows[i][-1]
+    basis = []
+    for free in (c for c in range(len(variables)) if c not in pivots):
+        direction = {v: Fraction(0) for v in variables}
+        direction[variables[free]] = Fraction(1)
+        for i, col in enumerate(pivots):
+            direction[variables[col]] = -rows[i][free]
+        basis.append(direction)
+    return start, basis
+
+
+def _rows(constraints, start, basis):
+    """The constraints (forms ≤ 0) on the free directions `basis` from `start`: (slopes, constant) rows,
+    or None where one with no slope does not hold."""
+    rows = set()
+    for form in constraints:
+        constant = _value(form, start)
+        slopes = tuple(
+            sum((form.get(v, 0) * c for v, c in direction.items()), Fraction(0)) for direction in basis
+        )
+        if not any(slopes):
+            if constant > 0:
+                return None
+            continue
+        rows.add((slopes, constant))
+    return sorted(rows)
+
+
+def _points(rows, d):
+    """Points of the set {theta: each row holds} in d dimensions: its corners, their middle, and points
+    out along its open directions; none where it is empty."""
+
+    def holds(theta):
+        return all(
+            sum((s * t for s, t in zip(slopes, theta)), Fraction(0)) + constant <= 0
+            for slopes, constant in rows
+        )
+
+    if d == 0:
+        return [()] if holds(()) else []
+    if d == 1:
+        lo, hi = -math.inf, math.inf
+        for (slope,), constant in rows:
+            if slope > 0:
+                hi = min(hi, -constant / slope)
+            elif slope < 0:
+                lo = max(lo, -constant / slope)
+        if lo > hi:
+            return []
+        if lo == -math.inf and hi == math.inf:
+            return [(Fraction(0),), (Fraction(1),)]
+        if lo == -math.inf:
+            return [(hi,), (hi - 1,)]
+        if hi == math.inf:
+            return [(lo,), (lo + 1,)]
+        return [(lo,), ((lo + hi) / 2,), (hi,)]
+    found = []
+    for chosen in combinations(range(len(rows)), d):
+        equations = [{**{n: rows[c][0][n] for n in range(d)}, None: rows[c][1]} for c in chosen]
+        solved = _solve_linear(equations, list(range(d)))
+        if solved is None or solved[1]:
+            continue
+        theta = tuple(solved[0][n] for n in range(d))
+        if holds(theta) and theta not in found:
+            found.append(theta)
+    if found:
+        middle = tuple(sum(each[n] for each in found) / len(found) for n in range(d))
+        found.append(middle)
+        for n in range(d):
+            for step in (1, -1):
+                moved = tuple(middle[m] + (step * 1000 if m == n else 0) for m in range(d))
+                if holds(moved):
+                    found.append(moved)
+    elif holds(tuple(Fraction(0) for _ in range(d))):
+        found.append(tuple(Fraction(0) for _ in range(d)))
+    return found
+
+
+def _rays(rows, d):
+    """The open directions of the set of `_points` (it holds each point plus any multiple of one)."""
+    if d == 0:
+        return []
+    slopes = [each for each, _ in rows]
+
+    def homogeneous(chosen):
+        return _solve_linear(
+            [{**dict(enumerate(slopes[c])), None: Fraction(0)} for c in chosen], list(range(d))
+        )[1]
+
+    def direction(each):
+        return tuple(each[n] for n in range(d))
+
+    lines = homogeneous(range(len(slopes)))
+    if lines:
+        return [direction(each) for each in lines] + [tuple(-x for x in direction(each)) for each in lines]
+    found = []
+    for chosen in combinations(range(len(slopes)), d - 1):
+        basis = homogeneous(chosen)
+        if len(basis) != 1:
+            continue
+        for sign in (1, -1):
+            ray = tuple(sign * x for x in direction(basis[0]))
+            if ray not in found and all(
+                sum((s * t for s, t in zip(row, ray)), Fraction(0)) <= 0 for row in slopes
+            ):
+                found.append(ray)
+    return found
 
 
 def _described(instant, flows):

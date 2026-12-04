@@ -236,9 +236,6 @@ WORDS = {
     'tests/engine/test_local_sharing_rule.py::test_a_solver_whose_answer_holds_at_no_state_just_after_a_moment_stops_by_name': (
         _AT_WORK
     ),
-    'tests/engine/test_local_sharing_rule.py::test_the_solver_of_seed_40_holds_no_answer_just_after_its_start_and_stops_by_name': (
-        _AT_WORK
-    ),
 }
 
 

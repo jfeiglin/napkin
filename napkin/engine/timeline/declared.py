@@ -44,7 +44,9 @@ node, a row by its store, endpoint, leg or relation.
 A solve that cannot give the answer of the selection order (`SolveFailure`: infeasible, unbounded,
 a budget exceeded, a numerical failure) stops the run there, naming the solver, the step and the
 time, before a trigger or a report can read a partial answer: nothing of the failed solve is
-published.
+published. Where the hard constraints have no answer and the solver does not name every flow of its
+set, the message also names those flows, at the values of local sharing that the problem fixes, and
+the rows that they meet (`Former.kept_words`).
 """
 
 from __future__ import annotations
@@ -64,7 +66,7 @@ from ..continuous import dense, integrate, loop
 from ..continuous.transfers import HeldAmounts, MovingAmounts
 from ..failures import SimulationError
 from ..numerics import HIGHS_FEASIBILITY
-from ..solve import SolveFailure, Solver
+from ..solve import INFEASIBLE, SolveFailure, Solver
 from .contacts import continued_lines, put_bounds, put_lines
 from .former import Former
 from .lines import LineState
@@ -178,8 +180,11 @@ class DeclaredWay(Way):
         try:
             found = kept.solve(problem)
         except SolveFailure as failure:
+            words = self.former.kept_words(arrays) if failure.name == INFEASIBLE else None
             raise SimulationError(
-                f'the solver {declared.id} cannot answer at t = {t:g} h: {failure}', kind='solve_failed'
+                f'the solver {declared.id} cannot answer at t = {t:g} h: {failure}'
+                + (f'; {words}' if words else ''),
+                kind='solve_failed',
             ) from None
         return found.x
 
@@ -242,8 +247,9 @@ class DeclaredWay(Way):
         them there: a store on one bound that the answer moves off is released, and the problem is
         solved again without that bound, until the flags stay. The answer is then the one that holds
         just after t, whatever moments other sets have, as the oracle's (`tests/reference/network.py`,
-        `solve`); it matters where a claim's level reads the bound (`network.supply_depths`). Where the
-        answer with a released store free moves it back past its bound, no answer holds just after t,
+        `solve`); it matters where the local sharing of a flow that it does not name reads the bound.
+        Where the answer with a released store free moves it back past its bound, no answer holds just
+        after t,
         and the run stops by name (docs/design/decisions.md, change 10: a run that cannot answer stops with a named
         failure), as local sharing does (`network.Instant.settle`).
 

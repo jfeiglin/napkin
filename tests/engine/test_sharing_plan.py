@@ -59,7 +59,6 @@ def test_a_part_that_asks_nothing_gets_its_targets_and_counts_as_solved():
     assert instant.parts([0]) == [[0, 1, 2]]
     found = instant.values()
     assert found.tolist() == [0.0, 0.0, 0.0]
-    assert np.signbit(found[0]) and not np.signbit(found[1])  # the pipe's request, -0.0, as it is
     assert instant.selected == 1
 
 
@@ -188,16 +187,33 @@ def test_the_plan_of_a_structure_is_the_plan_of_each_instant_that_has_it(seed):
     assert shared  # the draws give instants of one structure
 
 
+def ring(request, capacity, network=None):
+    """Two empty stores that feed each other through pipes: the network (a new one where none is given),
+    and its instant."""
+    if network is None:
+        network = Network(['to_b', 'to_a'], ['a', 'b'], [0, 1], [1, 0], {}, np.zeros(2), np.zeros(2))
+    asked = Asked(
+        np.array([request, request]), np.array([capacity, capacity]), np.zeros((2, 2)), np.full((2, 2), INF)
+    )
+    return network, Instant(network, asked, np.array([True, True]), np.array([False, False]))
+
+
+def test_a_ring_with_a_capacity_takes_its_greatest_state_with_a_note():
+    """Pipes that ask more than their capacity: each common rate up to the capacity passes round the
+    ring, so rule E has more than one answer, and the greatest is the capacity (the ruling R2)."""
+    _, instant = ring(3.0, 1.0)
+    assert instant.values().tolist() == [1.0, 1.0]
+    ((flow, words),) = instant.notes
+    assert flow == 0 and words.startswith(sharing.GREATEST_NOTE)
+
+
 def test_a_part_that_fails_fails_again_at_the_next_instant_of_its_structure():
-    """Two empty stores that feed each other through pipes that ask more than their capacity: each
-    common rate up to the capacity passes round the ring, so rule E has more than one answer, and each
-    instant says so."""
-    network = Network(['to_b', 'to_a'], ['a', 'b'], [0, 1], [1, 0], {}, np.zeros(2), np.zeros(2))
-    for capacity in (1.0, 2.0):
-        asked = Asked(
-            np.array([3.0, 3.0]), np.array([capacity, capacity]), np.zeros((2, 2)), np.full((2, 2), INF)
-        )
-        instant = Instant(network, asked, np.array([True, True]), np.array([False, False]))
+    """Pipes without a capacity: the pull of each empty store raises the outflow of the other, so any
+    rate passes round the ring, without end. Rule E has more than one answer and none is the greatest,
+    and each instant says so."""
+    network = None
+    for request in (3.0, 4.0):
+        network, instant = ring(request, INF, network)
         with pytest.raises(SimulationError, match='rule E has more than one answer'):
             instant.values()
         assert network.plans == {}

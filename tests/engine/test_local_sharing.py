@@ -9,16 +9,16 @@ endpoints. The oracle runs the same program in exact fractions by the selection 
 independent second reading of the rules. The rates, the fractions and the levels must agree at the
 start and at moments after it; where the oracle has no answer (`NotCovered`: rule E has more than one
 fixed point, none of them the greatest, or a request at an endpoint that a route meets), the engine
-stops with a failure that names the flows or the endpoint. A ring of empty stores or of full stores is no such case: rule E
-answers it where it has one fixed point.
+stops with a failure that names the flows or the endpoint. A ring of empty stores or of full stores is
+no such case: rule E answers it where it has one fixed point.
 
-The test of one answer of rule E by sweeps (`napkin/engine/sharing.py`) is not a proof. With routes
-and legs, the sweeps can find one of several fixed points, or not settle. Where rule E has several
-fixed points and one of them is the greatest, the run uses it (the ruling R2 under change 36), as the
-oracle does; the sweeps of the engine can miss it and stop (`GREATEST`). `SMALL_SWEEP_LIMITS` and
-`ROUTE_SWEEP_LIMITS` hold the networks where the engine and the oracle disagree for these reasons
-(`docs/known-issues.md`). At a junction, only the side that asks less is raised: the least raise (the
-ruling R1 under change 36), which the engine and the oracle follow.
+The engine and the oracle find the fixed points of rule E by an exact search, part by part. Where
+rule E has several fixed points and one of them is the greatest, the run uses it (the ruling R2 under
+change 36). At a junction, only the side that asks less is raised: the least raise (the ruling R1
+under change 36). Where a part is too large for the search of the engine (`SHARING_SEARCH`), the engine
+takes the state of rule E that its sweeps reach and notes it in the trace (`LARGE`): where the oracle
+has no answer for that part, the note is what the test asks. Where the search of the oracle is too
+large, the test has nothing to compare with.
 """
 
 from __future__ import annotations
@@ -159,26 +159,20 @@ NO_ANSWER = (
 )
 
 
-# Where rule E has several fixed points and one of them is the greatest, which the oracle gives (the
-# ruling R2 under change 36), and the sweeps of the engine do not find it (see the module).
-GREATEST = 'rule E has several fixed points and a greatest one, which the oracle gives; the engine stops'
-# The networks where the test of the sweeps is not a proof (see the module).
-SMALL_SWEEP_LIMITS = {51: GREATEST, 249: GREATEST}
-ROUTE_SWEEP_LIMITS = {
-    17: GREATEST,
-    96: 'the sweeps of one direction of the routes do not settle; the oracle has one fixed point',
-    217: 'the sweeps of each direction of the route do not settle; the oracle has one fixed point',
-}
+# What the trace says of a part too large for the exact search of the engine (`sharing.LARGE_NOTE`): its
+# answer is the state of rule E that its sweeps reach, not proven to be the only one or the greatest.
+LARGE = 'too large for its exact search'
+# What the oracle says where its own search is too large (`tests/reference/network.py`).
+ORACLE_TOO_LARGE = 'the search of the oracle of rule E is too large'
 
 
-def seeds(count, limits):
-    """The seeds below `count`, with those of `limits` as strict expected failures."""
-    return [
-        pytest.param(seed, marks=pytest.mark.xfail(strict=True, reason=limits[seed]))
-        if seed in limits
-        else seed
-        for seed in range(count)
-    ]
+def large(record, t=None):
+    """Whether the trace of a record notes a part too large for the exact search of the engine (at
+    time t, where given)."""
+    return any(
+        LARGE in (entry.detail('sharing') or '') and (t is None or entry.t == pytest.approx(float(t)))
+        for entry in record.entries('settle')
+    )
 
 
 def compare(seed, routes=False):
@@ -186,11 +180,15 @@ def compare(seed, routes=False):
     configuration = Configuration(Request(TIMES[-1]))
     try:
         oracle, failed = run_of(program, configuration)
-    except NotCovered:
+    except NotCovered as error:
         record = run(program, configuration)
-        assert record.failure is not None
-        message = record.failure.detail('message')
-        assert any(reason in message for reason in NO_ANSWER), message
+        if record.failure is not None:
+            message = record.failure.detail('message')
+            assert any(reason in message for reason in NO_ANSWER), message
+        if ORACLE_TOO_LARGE in str(error):
+            pytest.skip(f'nothing to compare with: {error}')
+        if record.failure is None:
+            assert large(record), str(error)
         return
     record = run(program, configuration)
     if failed is not None:
@@ -204,7 +202,7 @@ def compare(seed, routes=False):
             assert number == pytest.approx(float(expected), rel=1e-7, abs=1e-7), (seed, str(key), t)
 
 
-@pytest.mark.parametrize('seed', seeds(300, SMALL_SWEEP_LIMITS))
+@pytest.mark.parametrize('seed', range(300))
 def test_a_small_random_network_shares_as_the_oracle_does(seed):
     compare(seed)
 
@@ -215,7 +213,7 @@ def test_more_random_networks_share_as_the_oracle_does(seed):
     compare(seed)
 
 
-@pytest.mark.parametrize('seed', seeds(300, ROUTE_SWEEP_LIMITS))
+@pytest.mark.parametrize('seed', range(300))
 def test_a_random_network_with_routes_and_legs_shares_as_the_oracle_does(seed):
     compare(seed, routes=True)
 
