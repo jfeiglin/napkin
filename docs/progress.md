@@ -25,7 +25,7 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 | 0 | H1 | `highspy` in place of the private parts of SciPy | R | Merged (fe30184) |
 | 0 | V4 | A differential test across the methods | Tests | Merged (0cac95e) |
 | 1 | R1, E1, F1 | Sparse sees each change. The reference of rule E and its census. Removal of dead code | A, tests, R | Merged: R1 (b3ca6a0), F1 (9ebce38), E1 (a06d5a0). [The census of rule E](audit/rule-e-census.md): no case of `tools/verify.py` changes, and each problem has one fixed point |
-| 2 | N1, N2, P1, F2 | One module of tolerances. One band for a bound. Commands and store. One program checker | R, A | Merged: N1 (b87e85c), P1 (cf9a6b0), F2 (a77bac5), N2 (3296993). The gate runs |
+| 2 | N1, N2, P1, F2 | One module of tolerances. One band for a bound. Commands and store. One program checker | R, A | Merged: N1 (b87e85c), P1 (cf9a6b0), F2 (a77bac5), N2 (3296993) |
 | 3 | L1, S1, F3 | One interface of a method. One builder of selections. One resolver of paths | R, A | Merged: F3 (75c5f29). L1 and S1 run |
 | 4 | L2, S2, F4 | One integration loop. A new HiGHS instance for each solve. One fold of the core | A, R | F4 runs |
 | 5 | L3, A1, F5 | Component as a closed form. One adapter of SciPy. One collection | A, R | Waits |
@@ -41,6 +41,7 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 | --- | --- | --- | --- |
 | 0 | 30a2d3b | 13,896 passed, 4 skipped, 49 strict xfails | 258 of 258 cases agree with the start (c7c23b2). No case breaks a rule of a record. |
 | 1 | 0c0aaba | 13,768 passed, 4 skipped, 37 strict xfails | 258 of 258 cases agree with wave 0 (30a2d3b). No case breaks a rule of a record. |
+| 2 | 3296993 | 13,799 passed, 4 skipped, 36 strict xfails | 244 of 258 cases agree with wave 1 (0c0aaba). The other 14, `heat_wave_blackout` and its variants and `prototype@0.5y`, read their values at moved times, as the change of answers of N2 lists. No case breaks a rule of a record. |
 
 ## The defects and their packages
 
