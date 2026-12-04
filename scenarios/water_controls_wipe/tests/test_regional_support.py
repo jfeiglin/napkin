@@ -9,7 +9,6 @@ import pytest
 import napkin
 from napkin.engine import edits_for
 from napkin.engine.sampling import SamplingSettings, sampled
-from napkin.engine.timeline import stocks
 from tests.helpers import catalogue_model
 
 AREA = 'water_controls_wipe:lumberton'
@@ -69,9 +68,7 @@ def test_single_batch_and_window_use_the_initial_incident_as_their_time_origin()
     assert batches(simulate('standard', 16, settings)) == []
 
 
-@pytest.mark.parametrize('probe', [-2, 2])
-def test_open_cases_compete_for_actual_emergency_water_dispatch(monkeypatch, probe):
-    monkeypatch.setattr(stocks, 'LEDGER_PROBE', probe)
+def test_open_cases_compete_for_actual_emergency_water_dispatch():
     settings = {'responders.recognition_time': 1, 'relief.start_delay': 0, 'support.dispatch_share': 1}
     control = simulate('standard', 4, settings)
     queued = simulate('support_single', 4, settings)

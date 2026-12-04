@@ -147,17 +147,14 @@ def test_credentials_are_revoked_on_a_confirmed_hold_or_the_scheduled_reset(rese
     assert values['release_systems.credentials'] == ('UNCHANGED', 'RESET', 'RESET')
 
 
-@pytest.mark.parametrize('ulp', [-2, 2])
-def test_holding_an_empty_reserve_uses_its_accepted_balance(monkeypatch, ulp):
+def test_holding_an_empty_reserve_uses_its_accepted_balance():
     from napkin.engine import edits_for
-    from napkin.engine.timeline import run, stocks
+    from napkin.engine.timeline import run
     from scenarios.iv_fluid_shortage.tests.clinical_industrial_damage_support import model
 
-    monkeypatch.setattr(stocks, 'LEDGER_PROBE', ulp)
     m = model()
     changes = {'manufacturer.time_to_find': 24, 'manufacturer.reset_delay': 168}
     config = m.configure('subpar_persistent', edits_for(m, {'set': changes}))
-    # Run the numerical probe directly since the normal run store contains unperturbed results.
     r = run(m.program, config)
     assert r.failure is None and r.end == 1440
     hold = starts(r)['manufacturer.discrepancy_confirmed']

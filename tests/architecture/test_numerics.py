@@ -54,7 +54,6 @@ ELSEWHERE = {
     'napkin.engine.timeline.network.FORWARD': CODE + ': the role of a connection',
     'napkin.engine.timeline.network.BACKWARD': CODE + ': the role of a connection',
     'napkin.engine.timeline.network.LEG': CODE + ': the role of a connection',
-    'napkin.engine.timeline.stocks.LEDGER_PROBE': 'a hook of a test, zero in every run',
     'napkin.engine.timeline.trees.REBUILD_SHARE': 'speed alone: either way of a change gives the same tree',
 }
 

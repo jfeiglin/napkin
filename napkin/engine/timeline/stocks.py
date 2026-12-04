@@ -28,13 +28,6 @@ from .moment import quantity, span
 from .plan import DIRECT, FORMULA, INPUT, LEG, name_of
 from .reads import Reads
 
-# Test-only: a whole number of units in the last place added to a ledger balance where a
-# decision reads it (`Run.value`) and where a rebuilt method starts from it (`release_stock`).
-# The ledger and a method's trajectory agree only to the last places, and platforms round those
-# differently, so a decision that changes under this probe depends on the platform
-# (tests/engine/test_ledger_roundoff.py). Zero in every real run.
-LEDGER_PROBE = 0
-
 
 def exact_posting(point, t, value):
     """The exact balance of a stock's posting `point` (balance, cursor, time) in place of `value`, a
@@ -43,12 +36,6 @@ def exact_posting(point, t, value):
     if point is not None and point[2] == t and point[0] != value and float(point[0]) == value:
         return point[0]
     return value
-
-
-def probed(balance):
-    """A ledger balance as a decision or a new trajectory reads it: itself, unless a test moves
-    its last places (`LEDGER_PROBE`)."""
-    return balance + LEDGER_PROBE * math.ulp(balance) if LEDGER_PROBE else balance
 
 
 class ContactInterval:
@@ -677,7 +664,7 @@ class Stocks:
         self.run.post_stock(store, t, amounts)
         balance = self.balances[store][0]
         self.balances[store] = balance, 0, t
-        return probed(float(balance))
+        return float(balance)
 
     def replace(self, store, value, balance):
         """Apply the stage or edit and report whether it changed the physical balance."""

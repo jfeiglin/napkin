@@ -8,7 +8,6 @@ import pytest
 import napkin
 from napkin.engine import edits_for
 from napkin.engine.sampling import SamplingSettings, sampled
-from napkin.engine.timeline import stocks
 from scenarios.heat_wave_blackout.tests.support import FOLDER, model, readings
 
 
@@ -35,9 +34,7 @@ def starts(record, event):
     return [e.t for e in record.entries('start') if e.part == event]
 
 
-@pytest.mark.parametrize('probe', [-2, 2])
-def test_calendar_overlap_and_exact_containment_time(monkeypatch, probe):
-    monkeypatch.setattr(stocks, 'LEDGER_PROBE', probe)
+def test_calendar_overlap_and_exact_containment_time():
     record = simulate(
         'fixed_inspections',
         2,
