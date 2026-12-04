@@ -39,6 +39,8 @@ check of participants is conservative: a rate of one member stands for the same 
 from __future__ import annotations
 
 from ..core import expr as nodes
+from ..core import ops, signs
+from ..core.fold import PARTS
 from ..program import check
 from ..program import parts as p
 from ..program.refs import (
@@ -658,17 +660,15 @@ class _Rows:
 
 
 def _sign(node):
-    """The sign of a number written in place (`-2`, `q(-2, 'W')`, `1/2`), or 0 for any other node."""
-    if (
-        isinstance(node, nodes.Const)
-        and isinstance(node.value, (int, float))
-        and not isinstance(node.value, bool)
-    ):
-        return (node.value > 0) - (node.value < 0)
-    if isinstance(node, nodes.Call) and node.function == 'q' and node.args:
-        return _sign(node.args[0])
-    if isinstance(node, nodes.Unary) and node.op == 'neg':
-        return -_sign(node.operand)
-    if isinstance(node, nodes.Binary) and node.op == 'div':
-        return _sign(node.left) * _sign(node.right)
-    return 0
+    """The sign of a number written in place (`-2`, `q(-2, 'W')`, `1/2`) by the sign of the core
+    (`core/signs.py`), or 0 for any other node."""
+    return signs.of(node, _written) or 0
+
+
+def _written(node):
+    """What the sign of a number written in place knows of a node (`signs.of`): the sign of a number,
+    the parts of a negation, a quotient and a quantity, and nothing of any other node."""
+    if isinstance(node, nodes.Const):
+        number = isinstance(node.value, (int, float)) and not isinstance(node.value, bool)
+        return signs.of_number(node.value) if number else None
+    return PARTS if ops.operation_of(node) in ('neg', 'div', 'q') else None
