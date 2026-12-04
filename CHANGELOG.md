@@ -262,6 +262,11 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - Fixed: the field of an analysis read a request below zero beyond its band as zero, where a run stops,
   so the logistic `x(10 - x)` as one flow had a false rest at 12.74 L. The field now has no value there
   (`OutsideDomain`), and its Jacobian differentiates on the side that has a value (DY1).
+- Local sharing has one rule in one module, `napkin/engine/sharing.py`: `share(part)`, with the closed
+  forms as its fast paths (one flow alone, one row of Family, a pair, the grouped fill, downstream) and
+  the general path. The instants of local sharing, Family and Lines call it, where eight copies of the
+  rule were, and `tests/architecture/test_sharing.py` guards that no other module defines a closed form
+  of sharing. No answer changes (audit 5.1) (E2).
 - `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
   `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
   heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).
