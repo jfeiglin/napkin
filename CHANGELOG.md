@@ -368,6 +368,12 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   of a residue at zero, the roundoff of what went through it included. The slack of an integrator
   (`Run.amount_tolerance`) is no longer a band of any test; an architecture test guards it. No case
   of `tools/verify.py` changes (D2g).
+- Changed: a moment that changes no part of a moving way (no contact of its own, no edit of what it
+  reads) keeps the rest of the step that its solver took past the moment, where it threw that rest away
+  since a resumed run became bit for bit. The kept step is part of the saved state of the way, so a
+  resumed run still gives the record of the run with no stop, bit for bit. Pieces and check times move
+  back toward the steps of before; every reading stays within the tolerance of those. Back to back,
+  jackson:early takes 4.1 s, from 11.0 s, and washington_dc:standard 16.5 s, from 21.9 s (SP).
 - `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
   `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
   heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).
