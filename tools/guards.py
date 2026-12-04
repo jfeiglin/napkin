@@ -682,6 +682,7 @@ GUARDS = {
         'tests/engine/test_cross_rate_dependencies.py',
         'tests/engine/test_rate_scope.py',
         'tests/engine/test_coupled_queue_boundaries.py',
+        'tests/program/test_check.py::test_two_solvers_that_only_the_run_joins_stop_the_run_with_their_kind',
     ],
     'napkin/engine/timeline/pools.py': [
         'tests/engine/test_collections.py',

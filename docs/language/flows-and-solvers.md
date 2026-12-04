@@ -475,7 +475,10 @@ A Boolean formula of ordinary model logic can still use `or`, `not` and `!=`.
 
 When two solvers would select rates that compete in one connected set, the model is refused with
 both solvers named. One coordinating solver must own the joint decision. Ordinary flows that share
-an endpoint use its local rule and need no solver.
+an endpoint use its local rule and need no solver. The compiler refuses the joins that it can follow
+exactly. The run refuses the others when it meets them, with the kind `two_solvers`: for example a
+read through a `where` or a lookup, or a flow of an event that connects the two sets when it starts
+([compiler.md](../compiler.md#one-set-of-rules)).
 
 ```scn
 east_site:

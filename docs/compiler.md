@@ -429,16 +429,35 @@ applies them to every program:
   `by(k).at(x).k`), and the values that `count(...)` counts;
 - what makes a problem nonlinear (`nonlinear`);
 - the rates that take part in its decision (`participant`);
-- one solver for each connected set of flows and stores (`two_solvers`).
+- one solver for each connected set of flows and stores (`two_solvers`), as far as the rules follow
+  the reads exactly (below).
 
 The run of a declared solver (`engine/timeline/former.py`) reads only programs that these rules
 accept. When it finds a form that they refuse, it raises an `AssertionError`: a defect of the engine
 or of the rules, not of the program. The run still refuses what only the run knows: a known number
 whose sign at the instant makes a positive part not convex, a request at an endpoint that a route
-meets, two solvers that one calculation joins in the run (`Plan.connect`: the flow of an occurrence
-whose end is a parameter of its event, or a moving store of the other's set that a solver or a live
-request reads), an empty collection, a division by zero, and a lookup that finds no member at its
-key. It also refuses two forms that the rules accept: `sum(...)` and `all(...)` of arguments that
+meets, two solvers that one calculation joins in the run, an empty collection, a division by zero,
+and a lookup that finds no member at its key.
+
+The rules join two sets of flows and stores where a flow of an entity or of an event connects them,
+and where a solver, or a formula of a request or a capacity of a flow of an entity (or of an
+endpoint at its ends), reads a stored number that a flow of an entity moves. They follow only the
+reads that they resolve exactly. The run joins the sets at its start and at each moment that
+connects a flow (`Plan.connect`), and it also follows the reads that the rules do not follow:
+
+- a read through a `where`, a `by` or a lookup;
+- a read through the rate or a setting of a flow (a solver that reads `pipe.out.request`, a request
+  that reads `pipe.out.actual_rate`, where the request of `pipe.out` reads a moving store);
+- a read of the members of a dynamic collection (the occurrences of an event, and the flows of an
+  endpoint where events own flows);
+- a bound of a store that a solver determines;
+- the flow of an occurrence, which connects when the occurrence starts: a flow whose settings read a
+  moving store of another set, or whose end is a parameter of its event.
+
+Where such a join puts two solvers in one set, the run stops at its start, or at the moment that
+connects the flow, with the kind `two_solvers`: "two solvers meet in one calculation"
+(`tests/program/test_check.py` has a model of each join). The run also refuses two forms that the
+rules accept: `sum(...)` and `all(...)` of arguments that
 read an unknown (the analysis of a model text writes a sum of more than 150 operations as
 `sum(...)`), and a sum or an `all(...)` of values that read an unknown over more than one member of
 a `where` whose test is not fixed for the run.

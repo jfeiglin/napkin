@@ -32,11 +32,14 @@ of the part:
   solver for each calculation. The flows of entities and of events count, with ends resolved member
   by member through links; an end through an event's parameter is known only at a start, and the run
   refuses two solvers that such a flow joins. What is read live joins sets too, as the run joins
-  them at its start (`Plan.connect`): a solver, or a formula of a request or a capacity of a flow or
-  of an endpoint at its ends, that reads a stored number which a flow of an entity moves joins that
-  flow's set, and two solvers that such reads join are refused with both named. A read through a
-  `where`, a `by` or a lookup, through a rate or a setting of a flow, or through the members of a
-  dynamic collection joins nothing here: the run refuses the solvers that it joins.
+  them at its start (`Plan.connect`): a solver, or a formula of a request or a capacity of a flow of
+  an entity or of an endpoint at its ends, that reads a stored number which a flow of an entity
+  moves joins that flow's set, and two solvers that such reads join are refused with both named.
+  These rules follow only the reads that they resolve exactly. A read through a `where`, a `by` or
+  a lookup, through a rate or a setting of a flow, or through the members of a dynamic collection,
+  a bound of a store that a solver determines, and the settings of a flow of an event join nothing
+  here: the run refuses, with the kind `two_solvers`, the solvers that they join
+  (docs/compiler.md).
 
 What a read is for a solve: an unknown of the solver, or a stored value or a rate that it determines,
 is affine; anything else is known, a coefficient read at each solve (another solver's results are
