@@ -29,11 +29,14 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import pytest
 import scipy.sparse as sp
 
 from napkin.engine import read
 from napkin.engine.solve import highs
+from napkin.engine.solve.failures import SolveFailure
+from napkin.engine.solve.kept import Kept
 from napkin.engine.solve.scaled import dropped
 from napkin.engine.timeline import Plan, Run, network
 from napkin.program.build import SINK, SOURCE, Builder, call, flow, formula, legs, q, t, this, value
@@ -140,17 +143,24 @@ def test_a_flow_that_moves_dollars_and_a_rare_item_shares_the_items_as_the_oracl
 # ---- the guard of each end ----------------------------------------------------------------------------
 
 
+def most(c):
+    """The instance of HiGHS, as the solve library makes one, of the most y in [0, 1e12] with c * y <= 1."""
+    made = Kept(sp.csr_array([[c]]), np.array([-math.inf]), np.array([1.0]), np.zeros(1), np.array([1e12]))
+    made.set_cost(np.array([-1.0]))
+    return made
+
+
 def test_highs_reads_a_coefficient_out_of_its_range_wrongly():
     """Why the guard: the most y in [0, 1e12] with c * y <= 1. At c = 1e15 HiGHS refuses the program,
-    which has an answer, and linprog reports it as one with none (status 2). At c = 1e-9 or less HiGHS
-    drops the term and gives 1e12, where y can be 1 / c; just above 1e-9 it keeps it."""
-    found = highs.solve([-1.0], [[1e15]], [1.0], None, None, [(0.0, 1e12)])
-    assert not found.success and found.status == 2
+    which has an answer. At c = 1e-9 or less HiGHS drops the term and gives 1e12, where y can be 1 / c
+    (the instance finds that its numbers miss the row); just above 1e-9 it keeps it."""
+    with pytest.raises(SolveFailure, match='HiGHS refused the program'):
+        most(1e15)
     for c in (1e-9, 1e-10):
-        assert highs.solve([-1.0], [[c]], [1.0], None, None, [(0.0, 1e12)]).x[0] == 1e12
-    assert highs.solve([-1.0], [[1.001e-9]], [1.0], None, None, [(0.0, 1e12)]).x[0] == pytest.approx(
-        1 / 1.001e-9
-    )
+        found = most(c).run()
+        assert found.x[0] == 1e12 and not found.answered
+    found = most(1.001e-9).run()
+    assert found.answered and found.x[0] == pytest.approx(1 / 1.001e-9)
     assert highs.SMALLEST == 1e-9
 
 

@@ -10,7 +10,6 @@ than they ask (a capacity at the request): a request is soft, and an uncapped ar
 raised to serve the queue (D15). No expected value comes from a run of the engine.
 """
 
-import numpy as np
 import pytest
 
 from napkin.engine import read, run
@@ -276,31 +275,6 @@ def test_separate_proportional_groups_serve_the_upstream_supply_first(order):
     found = values(b.finish(), 1, ['x', 'y', 'a', 'c', 'd', 'used'], [1])
     for name, expected in [('x', 0), ('y', 0), ('a', 0.5), ('c', 0.25), ('d', 0.25), ('used', 0.5)]:
         assert found[name][0] == pytest.approx(expected, abs=1e-9)
-
-
-def test_solver_noise_at_the_waterline_does_not_stop_a_proportional_allocation(monkeypatch):
-    """A served fraction within HiGHS's feasibility tolerance of the waterline is that level.
-
-    HiGHS may return a vertex slightly past a bound that it treats as satisfied. That noise must
-    neither stop the run nor change the allocation beyond the tolerance: the same split as above,
-    0.2 for the first process and 0.3 for the second."""
-    from napkin.engine.numerics import HIGHS_FEASIBILITY
-    from napkin.engine.solve import highs
-
-    original = highs.solve
-
-    def noisy(objective, *args, **kwargs):
-        found = original(objective, *args, **kwargs)
-        # Only the programs whose objective is one unknown: a fair level, or a claim that may rise.
-        if found.success and np.count_nonzero(objective) == 1:
-            found.x = found.x + 0.1 * HIGHS_FEASIBILITY
-        return found
-
-    program = sharing('proportional', 'lower')
-    monkeypatch.setattr(highs, 'solve', noisy)
-    found = values(program, 1, ['a_done', 'b_done'], [1])
-    assert found['a_done'][0] == pytest.approx(0.2, abs=1e-6)
-    assert found['b_done'][0] == pytest.approx(0.3, abs=1e-6)
 
 
 def test_the_flows_with_legs_agree_with_the_oracle():

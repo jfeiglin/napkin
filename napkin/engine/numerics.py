@@ -149,11 +149,6 @@ DISTANCE_LDL_ERROR = 1e-10
 ANSWER_CHECK = 1e-6
 """The end checks of a row, a bound and a fair level, relative to the size of the terms (`solve.solver`)."""
 
-# HiGHS through linprog (`solve.highs`).
-
-LINPROG_CHECK = np.sqrt(1e-9) * 10
-"""linprog's check of a solution (`_check_result`), with its default tolerance of 1e-9."""
-
 # The record (`timeline.record`).
 
 FIT_DEGREE = 8
