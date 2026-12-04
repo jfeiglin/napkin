@@ -515,6 +515,9 @@ What the module promises:
   integrates in a run.
 - **Inside the bounds.** No bound holds a stock, so the field is the field inside the bounds.
   Capacities, the settings of endpoints and local sharing apply.
+- **Where the field has a value.** A request below zero by more than its comparison band stops a
+  run. At such a state the field has no value: `field(x)` gives `OutsideDomain`, as it does where a
+  formula fails. A derivative next to such a state takes the difference on the side that has a value.
 - **No field.** A connected set of a declared solver whose problem moves has no field. A set whose
   rates read what a declared solver gives has no field too. `vector_field` names the set
   (`ValueError`).

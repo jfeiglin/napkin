@@ -74,20 +74,26 @@ def _rates(instance, t, y):
     canonical units) at the time t and the state `y` of its stores. The rates are those inside the
     bounds: no bound holds a store, and no branch that a segment chose holds, because a reader asks for
     the rates at independent states on each side of a switch. Each keyed read that moves holds the entry
-    that it selects at t and `y`. The evaluations count for no budget of the run, as the evaluations of
-    the record do.
+    that it selects at t and `y`. A reader accepts the state, so the requests follow the rule of their
+    sign at a state that a run accepts (`engine.requests`): a request below zero by more than its band
+    stops the run (`bad_setting`), and the field has no value there. The evaluations count for no
+    budget of the run, as the evaluations of the record do.
 
     This function reads the internals of the instance (`choose`, `sides`, `clock`, the flags of the
-    stores on their bounds, `select`, `field`, `evaluations`). It waits for a public operation of `Way`,
-    `rates(t, y)`, with this meaning, that leaves the state of the instance as it was."""
+    stores on their bounds, `select`, `field`, `below`, `_test_requests`, `evaluations`). It waits for a
+    public operation of `Way`, `rates(t, y)`, with this meaning, that leaves the state of the instance
+    as it was."""
     evaluations = instance.evaluations
     instance.choose({})
     instance.sides, instance.clock = (), None
     instance.lower_flags = np.zeros(len(instance.stores), dtype=bool)
     instance.upper_flags = np.zeros(len(instance.stores), dtype=bool)
+    instance.below = False
     instance.select(t, y)
     try:
-        return instance.field(t, y)
+        rates = instance.field(t, y)
+        instance._test_requests(t, y)
+        return rates
     finally:
         instance.evaluations = evaluations
 

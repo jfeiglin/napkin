@@ -16,6 +16,11 @@ engine runs: one implementation.
   selects its member at the time at which the field is read.
 - **Inside the bounds.** No bound and no stock face holds, so the field is the one inside the bounds,
   where no bound cuts a flow. Capacities, the settings of endpoints and local sharing still apply.
+- **Where the field has a value.** Each state of the field is a state that a run accepts, so each
+  request follows the rule of its sign there (`napkin.engine.requests`): a request below zero by more
+  than its band stops a run, and the field has no value at that state (`OutsideDomain`), as where a
+  formula fails or a rate is not finite. A derivative at the edge of that domain takes the difference
+  on the side that has a value.
 - **Active and passive.** The analysis follows the active stores: those that the requests and the
   capacities of the flows read, through formulas. A store that only fills or drains and that nothing
   reads, such as a tally that counts, is passive: it has no equilibrium and changes nothing of the
@@ -174,29 +179,43 @@ class VectorField:
         """The finite-difference step of each active store at `x`."""
         return DIFFERENCE_STEP * np.maximum(np.abs(np.asarray(x, dtype=float)), self.scales)
 
+    def _beside(self, x, j, step, t=0.0):
+        """The active rates at `x` moved by `step` along the active store j, at the time t. None where
+        the moved state lies outside the bounds, or the field has no value there (`OutsideDomain`)."""
+        y = np.array(x, dtype=float)
+        y[j] += step
+        if y[j] < self.lower[j] or y[j] > self.upper[j]:
+            return None
+        try:
+            return self(y, t)
+        except OutsideDomain:
+            return None
+
     def jacobian(self, x, t=0.0):
         """The derivative of the active rates by the active values at `x`, per hour: central
-        differences, or one-sided ones where a bound lies within one step."""
+        differences, or one-sided ones where a bound lies within one step or the field has no value on
+        one side (`_beside`), as where a request falls below zero. `OutsideDomain` where it has no
+        value on either side."""
         x = np.asarray(x, dtype=float)
         h = self.steps(x)
         columns = []
         for j in range(len(x)):
-            up, down = x.copy(), x.copy()
-            up[j] += h[j]
-            down[j] -= h[j]
-            if down[j] < self.lower[j]:
-                columns.append((self(up, t) - self(x, t)) / h[j])
-            elif up[j] > self.upper[j]:
-                columns.append((self(x, t) - self(down, t)) / h[j])
+            ahead, behind = self._beside(x, j, h[j], t), self._beside(x, j, -h[j], t)
+            if ahead is not None and behind is not None:
+                columns.append((ahead - behind) / (2 * h[j]))
+            elif ahead is not None:
+                columns.append((ahead - self(x, t)) / h[j])
+            elif behind is not None:
+                columns.append((self(x, t) - behind) / h[j])
             else:
-                columns.append((self(up, t) - self(down, t)) / (2 * h[j]))
+                raise OutsideDomain(f'The field has no value on either side of {self.names[j]}')
         return np.array(columns).T if columns else np.zeros((0, 0))
 
     def one_sided(self, x, t=0.0):
         """(forward, backward, kinks): the derivative of the active rates by the active values at `x`,
         per hour, from forward and from backward differences, column by column, and for each column
         whether the field has a kink at `x`. Where a bound lies within one step, or the field has no
-        value on one side, both derivatives take the other side.
+        value on one side (`_beside`), both derivatives take the other side.
 
         At the kink of a min() or a max(), the central difference mixes the two sides. The test of a kink
         compares the second difference at the step and at half the step: on a smooth field it halves
@@ -207,21 +226,10 @@ class VectorField:
             return np.zeros((0, 0)), np.zeros((0, 0)), np.zeros(0, dtype=bool)
         h = self.steps(x)
         f0 = self(x, t)
-
-        def moved(j, step):
-            y = x.copy()
-            y[j] += step
-            if y[j] < self.lower[j] or y[j] > self.upper[j]:
-                return None
-            try:
-                return self(y, t)
-            except OutsideDomain:
-                return None
-
         forward, backward = np.zeros((n, n)), np.zeros((n, n))
         both = []
         for j in range(n):
-            up, down = moved(j, h[j]), moved(j, -h[j])
+            up, down = self._beside(x, j, h[j], t), self._beside(x, j, -h[j], t)
             if up is None and down is None:
                 raise OutsideDomain(f'The field has no value on either side of {self.names[j]}')
             ahead = (up - f0) / h[j] if up is not None else None
@@ -239,7 +247,7 @@ class VectorField:
             rows = jump > floor
             if not rows.any():
                 continue
-            up, down = moved(j, h[j] / 2), moved(j, -h[j] / 2)
+            up, down = self._beside(x, j, h[j] / 2, t), self._beside(x, j, -h[j] / 2, t)
             if up is None or down is None:
                 continue
             half = np.abs((up - 2 * f0 + down) / (h[j] / 2)) * sizes[:, j]

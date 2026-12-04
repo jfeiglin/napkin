@@ -210,15 +210,19 @@ def test_the_default_box_holds_the_states_near_the_start():
     assert found.stability == UNSTABLE
 
 
-def test_a_box_or_a_state_that_the_caller_gives_finds_a_far_rest():
-    # x' = x (K - x) / (K T): the rest 0 has the eigenvalue 1 / T, the rest K the eigenvalue -1 / T.
-    field = vector_field(*logistic())
+@pytest.mark.parametrize(('one_flow', 'rel'), [(False, 1e-5), (True, 1e-3)])
+def test_a_box_or_a_state_that_the_caller_gives_finds_a_far_rest(one_flow, rel):
+    # x' = x (K - x) / (K T): the rest 0 has the eigenvalue 1 / T, the rest K the eigenvalue -1 / T. One
+    # flow asks a request below zero above K, where the field has no value. Its rest lies within the
+    # band of the request above K, where the request counts as zero, so the backward difference there
+    # leaves out at most the band over the step: 5 parts in 10^4 of the eigenvalue.
+    field = vector_field(*logistic(one_flow=one_flow))
     low, high = equilibria(field, box={'pop.x': (0.0, 20.0)})
     assert low.value('pop.x') == pytest.approx(0.0, abs=1e-9)
     assert high.value('pop.x') == pytest.approx(10.0, abs=1e-8)
     assert (low.stability, high.stability) == (UNSTABLE, STABLE)
     assert low.eigenvalues[0].real == pytest.approx(0.2, rel=1e-5)
-    assert high.eigenvalues[0].real == pytest.approx(-0.2, rel=1e-5)
+    assert high.eigenvalues[0].real == pytest.approx(-0.2, rel=rel)
     found = equilibria(field, include=[np.array([9.0])])
     assert [item.value('pop.x') for item in found] == pytest.approx([0.0, 10.0], abs=1e-8)
 
