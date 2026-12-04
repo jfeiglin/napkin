@@ -274,6 +274,7 @@ GUARDS = {
         'tests/language/test_packages.py',
     ],
     'napkin/program/check.py': [
+        'tests/architecture/test_paths.py',
         'tests/engine/test_firing_values.py',
         'tests/language/test_event_local_settings.py',
         'tests/model/test_structure_checks.py',
@@ -616,6 +617,7 @@ GUARDS = {
         'tests/engine/test_selected_stage_writes.py',
     ],
     'napkin/engine/timeline/plan.py': [
+        'tests/architecture/test_paths.py',
         'tests/engine/test_methods.py',
         'tests/engine/test_refusals.py',
         'tests/engine/test_sharing_plan.py',
