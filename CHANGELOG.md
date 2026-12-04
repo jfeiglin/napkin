@@ -173,6 +173,15 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   of change 44 go. `order_one_tank.scn` gives `src.f1` the float nearest 5/6, and in the three
   prototype cases each answer of local sharing is the float nearest its exact value. The timing cases
   take 9% less time ([change 45](docs/design/decisions.md#change-45)) (audit 5.1) (S2).
+- Each read of a collection (a reduction, a keyed read, a dynamic read) is one `Collection` object in
+  `Plan.collections`, which every evaluator reads: its members at a time, the values its reduction
+  reads, its value and its comparison scale. The two rules of collections, which entries a `where`
+  keeps and which entry a key selects, have one copy each in `timeline/collections.py`. The recorder
+  fits each reduction from the histories of its entries, and the second, exact history of a reduction
+  goes: no record changes (audit 5.1) (F5).
+- Changed: the checks of a declared solver refuse a lookup that its solver keys by a field that the
+  solver determines, `by(k).at(x).k` (`solver_form`). The run selected the member before the solve, by
+  the keys from before it, so the constraint could be false at the answer for the whole run (F5).
 - `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
   `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
   heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).
