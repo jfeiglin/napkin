@@ -10,9 +10,10 @@ plainly what each read reaches (`check.resolved`). Each refusal is a `check.Diag
 of the part:
 
 - **A form that the language leaves out** (`solver_form`): a strict inequality, `!=`, a
-  disjunction, `any(...)` or `not` of a relation, a relation under a condition (`C and rel`, a
-  chain with a known pair, `rel if C else ...`), a choice whose test reads an unknown, a lookup keyed
-  by an unknown, and a domain, a preferred value or a scale that reads one.
+  disjunction, `any(...)`, `count(...)` or `not` of a relation, a relation under a condition (`C and
+  rel`, a chain with a known pair, `rel if C else ...`), a choice whose test reads an unknown, a
+  selection of members that reads one (the test of a `where`, the key of a lookup and the keys of
+  the members that it selects from), and a domain, a preferred value or a scale that reads one.
 - **A nonlinear problem** (`nonlinear`): a product of two unknowns, a division by an unknown, a
   power or a function of one other than `max`, `min` of one, and a positive part that is negated,
   subtracted, scaled by a negative number written in place, nested in another, on the large side of
@@ -38,6 +39,8 @@ check of participants is conservative: a rate of one member stands for the same 
 """
 
 from __future__ import annotations
+
+import dataclasses
 
 from ..core import expr as nodes
 from ..core import ops, signs
@@ -361,7 +364,9 @@ class _Decision:
             return KNOWN  # the time, a member of an enum, a history read: known for a solve
         self.keys(read.source, scope)
         element = self.found(self.paths.found(read.source, scope), read.source)
-        if read.op == 'count' or element == KNOWN:
+        if read.op == 'count' and element != KNOWN:
+            raise _Refused('solver_form', 'count(...) of relations is left out: a solver enforces each one')
+        if element == KNOWN:
             return KNOWN
         if read.op == 'sum':
             return element
@@ -374,19 +379,50 @@ class _Decision:
         return element  # all(...): the conjunction of the relations of the members
 
     def keys(self, path, scope):
-        """A lookup on the way of a path is keyed by a known value."""
+        """What selects the members on the way of a path is known: a lookup's key and the keys of the
+        members that it selects from, and the test of each `where` (the run selects them before it
+        solves). An input of the solver selects in the scope of its template."""
         start = path.start
         if isinstance(start, Lookup):
-            if self.expr(start.key, scope) != KNOWN:
+            if self.expr(start.key, scope) != KNOWN or self.member_keys(start.source, scope, path) != KNOWN:
                 raise _Refused(
                     'solver_form', 'a lookup keyed by a value that the solver determines is left out'
                 )
             self.keys(start.source, scope)
-        elif isinstance(start, (Where, By)):
+        elif isinstance(start, Where):
+            found = self.paths.of(path, scope).chain[0]  # the collection that the test selects from
+            item = None if found is None else dataclasses.replace(found, many=False)
+            if self.expr(start.test, dataclasses.replace(scope, item=item)) != KNOWN:
+                raise _Refused(
+                    'solver_form',
+                    'a where whose test reads what the solver determines is left out: the test of a '
+                    'where in a solver is known',
+                )
+            self.keys(start.source, scope)
+        elif isinstance(start, By):
             self.keys(start.source, scope)
         elif isinstance(start, Literal):
             for item in start.items:
                 self.keys(item, scope)
+        elif isinstance(start, Local):
+            bound = self.paths.bare(start.name, scope)
+            if bound is not None and bound.kind == 'input':
+                self.keys(bound.part.source, check.Scope(scope.template))
+
+    def member_keys(self, source, scope, path):
+        """The class of the keys of the members that a lookup selects from: the field that the last
+        `by` on its way names (members without one are keyed by their order, which is known). A
+        lookup over entities that reads the field that keys it (`by(k).at(x).k`) is the run's to
+        select: it reads the keys at the values that they have before the solve."""
+        while isinstance(source.start, Where):
+            source = source.start.source
+        if not isinstance(source.start, By):
+            return KNOWN
+        found = self.paths.of(source, scope).chain[0]  # the collection that the `by` keys
+        if found is None or (found.kind == 'member' and path.steps == (source.start.key,)):
+            return KNOWN
+        member = dataclasses.replace(found, many=False)
+        return self.found(self.paths.step(member, source.start.key), path)
 
     def found(self, found, path):
         """The class of what a path names (one member's, or each member's of a projection)."""
