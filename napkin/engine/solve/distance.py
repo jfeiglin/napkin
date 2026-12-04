@@ -514,7 +514,11 @@ class _Dual:
         g = (self.ET @ step) / self.w
         moving = g != 0
         u, g, w, zl, zu = u[moving], g[moving], self.w[moving], self.zl[moving], self.zu[moving]
-        with np.errstate(divide='ignore', invalid='ignore'):
+        # A coordinate that the step moves by a subnormal amount (the rows of a target of 5e-324, a
+        # request that `tests/engine/test_sharing_plan.py` makes) reaches a bound at a step that no
+        # float holds: the division overflows to the infinity of its sign, the step of an infinite
+        # bound, and its w g^2 is zero, so the event changes no slope. The overflow is that limit.
+        with np.errstate(divide='ignore', invalid='ignore', over='ignore'):
             at_lower = np.where(np.isfinite(zl), (u - zl) / g, np.where(g > 0, np.inf, -np.inf))
             at_upper = np.where(np.isfinite(zu), (u - zu) / g, np.where(g > 0, -np.inf, np.inf))
         enter, leave = np.minimum(at_lower, at_upper), np.maximum(at_lower, at_upper)
