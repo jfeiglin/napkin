@@ -20,6 +20,7 @@ import sys
 from scipy.optimize import brentq
 
 from napkin.engine import read, run
+from napkin.engine.field import at_start
 from napkin.engine.timeline import Plan, Run
 from napkin.program.build import SOURCE, Builder, flow, formula, ifelse, input_, q, this, value
 from napkin.program.config import Configuration, Request
@@ -75,7 +76,7 @@ def main():
 
     made = program(kind, mark)
     configuration = Configuration(Request(HORIZON))
-    _, _, ways = Run(Plan.of(made, configuration)).prepare()
+    _, _, ways = at_start(Run(Plan.of(made, configuration)))
     print('methods that the plan chooses:', sorted({type(way).__name__ for way in ways}))
     record = run(made, configuration)
     print(f'the level is above the mark from {over:.3f} h to {under:.3f} h: exact {under - over:.6f} h')

@@ -19,6 +19,7 @@ from scipy.integrate import Radau
 
 import napkin.engine.continuous.integrate as integrate
 from napkin.engine.continuous import loop
+from napkin.engine.field import at_start
 from napkin.engine.numerics import STEP_AIM, STEP_LONGEST_WAIT
 from napkin.engine.solvers import radau_rate
 from napkin.engine.timeline import Plan, Run
@@ -208,7 +209,7 @@ def a_set():
         b.flow('pass', b.this.a, b.this.b, request=b.q(1, 'person/h')),
         b.flow('pay', b.this.cash, b.this.debt, request=b.formula(b.this.rate + 0 * b.this.a / b.q(1, 'h'))),
     )
-    _, _, (way,) = Run(Plan.of(p.finish(), Configuration(Request(10)))).prepare()
+    _, _, (way,) = at_start(Run(Plan.of(p.finish(), Configuration(Request(10)))))
 
     def environment(at, state):
         return way.context.environment(at, state, {})

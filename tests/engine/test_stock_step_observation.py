@@ -6,6 +6,7 @@ from dataclasses import replace
 
 import pytest
 
+from napkin.engine.field import at_start
 from napkin.engine.timeline import Plan, Run, resume, saved
 from napkin.engine.timeline.moment import Tx, _Savepoint
 from napkin.engine.timeline.record import requested
@@ -49,7 +50,7 @@ def model():
 
 def test_a_projection_shares_the_raw_lists_that_it_does_not_change(model):
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare()
+    at_start(run)
     recorder = run.recorder
     recorder.add_pieces('tank.water', [(0.0, 10.0, 0.0)])
     view = recorder.projection()
@@ -63,7 +64,7 @@ def test_a_projection_shares_the_raw_lists_that_it_does_not_change(model):
 
 def test_projected_first_step_has_its_own_raw_and_assembled_history(model):
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare()
+    at_start(run)
     way = run.ways.instance_of('tank.water')
     way.last_step = 1
     end = way.peek()
@@ -104,7 +105,7 @@ def test_exact_opening_survives_a_later_physical_post_before_the_first_projectio
 
     model = on_sparse(SOURCE.replace('water: L = 10 L', 'water: L = 10.000000000000000001 L'))
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare()
+    at_start(run)
     way = run.ways.instance_of('tank.water')
     way.last_step = 1
     end = way.peek()
@@ -230,7 +231,7 @@ def test_private_prefix_uses_the_same_joint_fit_as_the_completed_step(model):
         start, end, np.array([10.0, 4.0]), np.array([[0.0, 0.0, 0.0], [0.5, 0.25, 0.25]])
     )
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare()
+    at_start(run)
     way = run.ways.instance_of('tank.water')
     way.stores = ('tank.water', 'tank.spare')
     way.kept_stores = [0, 1]

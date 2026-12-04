@@ -10,6 +10,7 @@ from scipy.integrate._ivp.radau import C
 
 from napkin.engine.continuous.transfers import radau_amount
 from napkin.engine.failures import SimulationError
+from napkin.engine.field import at_start
 from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.record import collocated
 from napkin.engine.timeline.sparse import Sparse
@@ -48,7 +49,7 @@ tank.tick.start()
 
 def test_an_observation_ends_the_step_and_books_and_records_it_once(model):
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare()
+    at_start(run)
     way = run.ways.instance_of('tank.water')
     assert isinstance(way, Sparse)
     way.last_step = 1
@@ -144,7 +145,7 @@ def test_a_step_is_recorded_from_what_it_computed_without_reading_a_rate_again(m
     the step's start, passes through the rates at its nodes, and over the whole step moves what the
     books of the step hold."""
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare()
+    at_start(run)
     way = run.ways.instance_of('tank.water')
     way.last_step = 1
     end = way.peek()

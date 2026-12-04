@@ -140,7 +140,7 @@ def test_a_limit_that_still_does_not_bind_replaces_the_group_immediately():
         threshold=9.5,
     )
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare(now=False)
+    run.prepare()
     run.moment.setup()
     old = run.ways.instance_of('yard.water')
     spare = run.ways.instance_of('yard.spare')
@@ -175,7 +175,7 @@ tank:
 """
     model = compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare(now=False)
+    run.prepare()
     run.moment.setup()
 
     arrivals, regions = [], []
