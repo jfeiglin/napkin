@@ -1017,17 +1017,18 @@ def test_a_division_in_an_exponent_is_a_slash_and_elsewhere_a_fraction():
 
 # ---- properties of random nodes -------------------------------------------------------------------
 
+# The units as the language writes them (names joined by `*` and `/`), and texts with special characters,
+# which a unit reads as text: a `^` is no power.
 UNITS = [
     'h',
     'people/h',
-    'm^2/s',
-    's^-1',
-    'person-hours',
+    'person*year',
+    'tunings/tuner/year',
+    '1/h',
     'USD2025_bn',
     'a%b',
     'x{y}',
-    'q^2^3',
-    '^2m',
+    'm^2',
     'k~&#$\\',
 ]
 WORDS = st.text(

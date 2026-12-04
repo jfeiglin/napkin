@@ -408,7 +408,7 @@ def test_a_block_without_lines_says_so_and_a_template_names_its_members(model):
 
 BASES = ('W', 'x', 'S', 'delta', 'tau', 'Omega', 'β', 'q')
 SUBS = (None, 'a', 'jhos,c', '2', 'a,1', 'x,y,z,12')
-UNITS = (None, 'h', 'm^2', 'people/h', 'Mgal/day', 'person-days')
+UNITS = (None, 'h', 'person*year', 'people/h', 'Mgal/day', 'tunings/tuner/year')
 ADDRESSES = (None, 'https://a.example/p?q=1&r=2', 'http://b.example', 'javascript:alert(1)', 'mailto:x@y')
 
 
