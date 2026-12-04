@@ -1,6 +1,6 @@
-"""A contact puts each stock on its own target, and the legs keep the amounts of their trajectories: a
-shared constraint of the legs, which couples the corrections of the reference interpreter, couples
-nothing (docs/design/decisions.md, change 37)."""
+"""A contact puts each stock on its own target, and the legs keep the amounts of their trajectories: no
+correction of the legs puts a stock on a target, so a shared constraint of the legs couples nothing
+(docs/design/decisions.md, change 37), in the engine as in the reference interpreter."""
 
 from dataclasses import replace
 from fractions import Fraction
@@ -60,25 +60,18 @@ yard.launch.start()
         'a': Fraction('0.5'),
         'b': Fraction('0.49999999985'),
     }
-    targets = [('yard.a', 0.5000000001), ('yard.b', 0.49999999995)]
-    # The reference interpreter cannot correct both legs within the allowance of the frozen lot, keeps
-    # the trajectories and reports the tie. The engine puts each stock on its target; the lot gives the
-    # amounts of the trajectories, and the residues of the contacts are 1e-10 L each.
+    targets = {'yard.a': Fraction('0.5000000001'), 'yard.b': Fraction('0.49999999995')}
+    # The engine, as the reference interpreter, puts each stock on its target; the lot gives the amounts
+    # of the trajectories, and the residues of the contacts are 1e-10 L each.
     accepted = sum(expected.values())
     assert next(iter(oracle.transferred.values())) == accepted
-    oracle_ties = [
-        entry for entry in oracle.trace if entry.kind == 'near-tie' and entry.label == 'stock placement'
-    ]
-    assert [(name, float(target)) for name, _, target in oracle_ties[0].placements] == targets
-    assert oracle_ties[0].violations == (
-        ('yard.old#0.lot', 'outflow', 'yard.use#0.first'),
-        ('yard.old#0.lot', 'outflow', 'yard.use#0.second'),
-    )
+    assert not [entry for entry in oracle.trace if entry.kind == 'near-tie']
     residues = dict(record.manifest.residues)
-    for (name, amount), (stock, target) in zip(expected.items(), targets, strict=True):
-        assert value_at(oracle, model.program, Key('yard', (name,)), 1) == amount
-        assert machine.level(stock, 1) == target
-        assert residues[stock] == pytest.approx(target - float(amount), rel=0, abs=3e-15)
+    for (name, amount), (stock, target) in zip(expected.items(), targets.items(), strict=True):
+        assert value_at(oracle, model.program, Key('yard', (name,)), 1) == target
+        assert oracle.residues()[stock] == target - amount == Fraction(1, 10**10)
+        assert machine.level(stock, 1) == float(target)
+        assert residues[stock] == pytest.approx(float(target - amount), rel=0, abs=3e-15)
     assert machine.level('yard.old#0.lot', 1) == pytest.approx(float(100 - accepted), rel=0, abs=3e-14)
     assert not [entry for entry in record.entries('settle') if entry.part == 'stock placement']
 
@@ -122,11 +115,12 @@ yard:
     run = Run(Plan.of(model.program, model.configuration))
     record = run.run()
     assert record.failure is None and record.end == 1
-    # The reference interpreter cannot correct both legs apart under the equation, keeps the
-    # trajectories and reports the tie. The engine puts each stock on its own target.
-    expected = Fraction('1.0000000001') if matching else Fraction(1)
-    for name in ('a', 'b'):
-        assert value_at(oracle, model.program, Key('yard', (name,)), 1) == expected
+    # The engine, as the reference interpreter, puts each stock on its own target, and the legs keep the
+    # equation.
+    exact = {'a': Fraction('1.0000000001'), 'b': Fraction(second)}
+    for name, target in exact.items():
+        assert value_at(oracle, model.program, Key('yard', (name,)), 1) == target
+    assert oracle.residues() == {'yard.' + name: target - 1 for name, target in exact.items()}
     residues = dict(record.manifest.residues)
     for name, target in [('yard.a', 1.0000000001), ('yard.b', float(second))]:
         assert run.level(name, 1) == target
