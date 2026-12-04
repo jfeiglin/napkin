@@ -30,7 +30,10 @@ The definition
    At a stock on a bound, a flow counts by its net connection there: a flow with legs that fills
    and drains the stock is a net inflow or a net outflow (rate and weight the difference of those
    of its legs), or no member where its legs balance. The points of the endpoints (L1, R1) count
-   each connection.
+   each connection. An endpoint of one connection (each leg and each direction of a route counts,
+   even one that asks for nothing) shares with no other, so it is no point: its capacity K is a limit
+   of the connection (K, of a leg K / r), and its request R is a request of the flow (D, 8), not its
+   weight. A flow with legs takes no request of an endpoint.
 3. Points. A point has members (connections) and a rule:
    - capacity (L1): an endpoint with a capacity K. Its connections share S = K.
    - empty (L2): a stock on its lower bound. Its outflows share S = the sum of its inflow rates.
@@ -355,6 +358,26 @@ class _Model:
                 self.net[stock, side].append(len(self.connections))
                 self.connections.append(made)
         ends = {(each.stock, each.side): each for each in problem.endpoints}
+        # An endpoint of one connection is no point (2): its capacity and its request are the
+        # connection's own.
+        count = defaultdict(int)
+        for flow in self.flows:
+            for each in flow.legs or (flow,):
+                pairs = [(each.source, each.sink)] + ([(each.sink, each.source)] if flow.route else [])
+                for source, sink in pairs:
+                    count[source, OUTFLOW] += source is not None
+                    count[sink, INFLOW] += sink is not None
+        lone = {key for key, n in count.items() if n == 1}
+        for (stock, side), each in ends.items():
+            if (stock, side) not in lone:
+                continue
+            for k in at.get((stock, side), ()):
+                connection = self.connections[k]
+                i = connection.flow
+                if each.capacity is not None:
+                    self.caps[i].append((('endpoint', stock, side), each.capacity / connection.scale))
+                if each.request > 0 and self.kinds[i] != 'legs':
+                    self.requests[i] = max(self.requests[i], each.request)
         self.points = []
 
         def add(kind, key, stock, side, amount=None, other=()):
@@ -372,7 +395,7 @@ class _Model:
             self.points.append(_Point(kind, key, stock, ranked, len(used), amount, tuple(other)))
 
         for each in problem.endpoints:
-            if each.capacity is not None:
+            if each.capacity is not None and (each.stock, each.side) not in lone:
                 add('capacity', ('capacity', each.stock, each.side), each.stock, each.side, each.capacity)
         net = self.net
         for each in problem.stocks:
@@ -381,7 +404,7 @@ class _Model:
             if each.upper:
                 add('full', ('full', each.name), each.name, INFLOW, other=net.get((each.name, OUTFLOW), ()))
         for each in problem.endpoints:
-            if each.request > 0:
+            if each.request > 0 and (each.stock, each.side) not in lone:
                 add('request', ('request', each.stock, each.side), each.stock, each.side, each.request)
         for each in problem.stocks:
             if each.lower:
@@ -709,10 +732,15 @@ class _Search:
             flows |= {model.connections[k].flow for k in point.other}
             self.complete[max(position[f] for f in flows)].append(p)
         # A flow is limitable when it has a limit of its own or a limiting point, and raisable when a
-        # raising point can raise it (a flow with legs never goes above its requests).
+        # raising point can raise it, or the request of an endpoint of its one connection is above its
+        # weight (a flow with legs never goes above its requests).
         self.limitable = [bool(model.caps[i]) for i in range(len(model.flows))]
         self.raisable = [False] * len(model.flows)
         for i in range(len(model.flows)):
+            if model.kinds[i] != 'legs' and any(
+                model.requests[i] > model.connections[k].weight for k in model.of_flow[i]
+            ):
+                self.raisable[i] = True
             for p, _, _ in model.places[i]:
                 if model.points[p].limiting:
                     self.limitable[i] = True
@@ -1243,13 +1271,21 @@ class Solution:
     """The fixed points of a problem. Each part of the problem (a set of flows that share a point) has
     its own: `parts` lists, for each, its distinct fixed points (where a part has a continuum, some of
     its points: the corners of each of its sets, their middle, and points out along their open
-    directions), `continuum` says whether any part has a continuum, and `endless` whether each part has
-    one whose values have no end. `fixed` gives the fixed points of the whole problem (at most `limit` of
-    them)."""
+    directions), `continua` whether each part has a continuum, and `endless` whether each part has one
+    whose values have no end. `part(n)` is the solution of part n alone. `fixed` gives the fixed points of
+    the whole problem (at most `limit` of them)."""
 
     parts: list
-    continuum: bool
+    continua: list
     endless: list
+
+    @property
+    def continuum(self):
+        """Whether a part has a continuum of fixed points."""
+        return any(self.continua)
+
+    def part(self, n):
+        return Solution([self.parts[n]], [self.continua[n]], [self.endless[n]])
 
     @property
     def unique(self):
@@ -1307,7 +1343,7 @@ class Solution:
         return found
 
 
-def _parts(problem):
+def split(problem):
     """The problem in parts: sets of flows that share a point, each with its stocks and endpoints."""
     stocks = {each.name: each for each in problem.stocks}
     ends = {(each.stock, each.side): each for each in problem.endpoints}
@@ -1366,8 +1402,8 @@ def solve(problem, budget=200_000):
     Each part is searched with each direction of each of its routes. A fixed point where a route has
     rate zero is kept only where the same values are a fixed point with each direction of each such
     route (2); it carries those as its `alternatives`."""
-    parts, continuum, endless = [], False, []
-    for part in _parts(problem):
+    parts, continua, endless = [], [], []
+    for part in split(problem):
         names = [flow.name for flow in part.flows if flow.route]
         searched = {}  # directions -> {values: Fixed}
         broad = set()  # the directions whose search has a continuum
@@ -1379,7 +1415,7 @@ def solve(problem, budget=200_000):
             if search.continuum:
                 broad.add(chosen)
             endless_part = endless_part or search.endless
-        found = {}
+        found, continuum = {}, False
         for chosen, fixed_points in searched.items():
             for key, each in fixed_points.items():
                 if key in found:
@@ -1397,8 +1433,9 @@ def solve(problem, budget=200_000):
                     found[key] = Fixed(each.values, each.states, each.directions, tuple(others))
                     continuum = continuum or chosen in broad
         parts.append(list(found.values()))
+        continua.append(continuum)
         endless.append(endless_part)
-    return Solution(parts, continuum, endless)
+    return Solution(parts, continua, endless)
 
 
 def fixed_points(problem, budget=200_000):

@@ -24,24 +24,26 @@ def moving(request):
 
 
 def test_a_declared_face_with_balanced_through_flow_keeps_its_stock(moving):
-    # Immediately after 3 h, 31/24 + 1 L/h enters t0 and 55/24 leaves it. Summing
-    # the rounded rates gives a positive drift. Only t1 leaves its trajectory to hit zero.
-    model, keys = program(875)
+    # From 3/2 h, 5/6 L/h enters t0 and 1/2 + 1/3 L/h leaves it (t0.f0, which the solver does not
+    # name, at its rate of local sharing). Summing the rounded rates gives a positive drift. t1 drains
+    # at 1/2 L/h to zero at 6 h. (Seed 875 did the same under rule T; under the ruling R4 of change 36
+    # its solver has no answer at 5/2 h.)
+    model, keys = program(593)
     config = Configuration(Request(6), method=METHOD[moving])
     oracle, failed = run_of(model, config)
     assert failed is None
-    machine = Run(Plan.of(model, config), (Breakpoint('t2.change1.step[0]'),))
+    machine = Run(Plan.of(model, config), (Breakpoint('t1.change0.step[0]'),))
     stopped = machine.run()
     restored = Run.restored(Plan.of(model, config), loads(dumps(stopped)))
-    times = [Fraction(3), Fraction(14471, 4550), Fraction(6)]
+    times = [Fraction(3), Fraction(9, 2), Fraction(6)]
     for run in (machine, restored):
         record = run.resume()
         assert record.failure is None
         assert isinstance(run.ways.instance_of('t1.water'), MovingDeclared) == moving
-        # t0 rests on its empty face, and the contact of t1 puts it on its own, whatever the capacity
-        # of its outlet: each keeps its level there. What its legs move apart from that level, a few last
-        # places when the integrated amounts round differently (another platform), is its residue,
-        # inside its band (docs/design/decisions.md, change 37).
+        # t0 rests on its empty face, and t1 reaches its own at 6 h: each keeps its level there. What
+        # its legs move apart from that level, a few last places when the integrated amounts round
+        # differently (another platform), is its residue, inside its band (docs/design/decisions.md,
+        # change 37).
         for name in ('t0.water', 't1.water'):
             assert run.level(name, 6) == 0
             residue = run.books.residues.get(name, 0.0)

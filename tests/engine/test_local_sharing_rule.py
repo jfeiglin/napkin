@@ -76,7 +76,7 @@ from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
 from tests.engine.test_claim_order import chosen
 from tests.engine.test_claim_order import network as claim_network
-from tests.engine.test_local_sharing import GREATEST, seeds
+from tests.engine.test_local_sharing import large
 from tests.reference.errors import NotCovered, RunFailed
 from tests.reference.from_program import config_of, model_of, scale_at, value_at, values_at
 from tests.reference.run import Run as Oracle
@@ -318,13 +318,16 @@ def compare(seed, edit=False, method=None):
     for record in engine_records(program, configuration, change if edit else None):
         message = None if record.failure is None else record.failure.detail('message')
         if uncovered is not None:
-            # No answer: the engine stops at the same time, naming the stores or the endpoint; what
-            # the oracle cannot settle for want of a method (anything else) is not compared.
+            # No answer: the engine stops at the same time, naming the stores or the endpoint, or notes
+            # a part too large for its exact search there, which takes the state that its sweeps reach;
+            # what the oracle cannot settle for want of a method (anything else) is not compared.
             if not any(reason in str(failed) for reason in (*NO_ANSWER[::2], 'reversible flow at that')):
                 return
-            assert message is not None, (seed, str(failed))
-            assert any(reason in message for reason in NO_ANSWER), (seed, message)
-            assert record.failure.t == pytest.approx(float(uncovered)), (seed, str(failed), message)
+            if message is None:
+                assert large(record, uncovered), (seed, str(failed))
+            else:
+                assert any(reason in message for reason in NO_ANSWER), (seed, message)
+                assert record.failure.t == pytest.approx(float(uncovered)), (seed, str(failed), message)
             horizon = uncovered
         elif failed is not None:
             assert message is not None, (seed, str(failed))
@@ -349,18 +352,12 @@ def compare(seed, edit=False, method=None):
                 )
 
 
-# The networks where the test of the sweeps of rule E is not a proof (`tests/engine/test_local_sharing.py`),
-# straight and with an edit at the stop.
-SWEEP_LIMITS = {16: GREATEST, 141: GREATEST, 142: GREATEST}
-EDIT_SWEEP_LIMITS = {**SWEEP_LIMITS, 69: GREATEST}
-
-
-@pytest.mark.parametrize('seed', seeds(150, SWEEP_LIMITS))
+@pytest.mark.parametrize('seed', range(150))
 def test_local_sharing_at_every_moment_is_the_oracles(seed):
     compare(seed)
 
 
-@pytest.mark.parametrize('seed', seeds(150, EDIT_SWEEP_LIMITS))
+@pytest.mark.parametrize('seed', range(150))
 def test_an_edit_at_a_stop_before_a_read_shares_as_the_oracle_does(seed):
     compare(seed, edit=True)
 
@@ -624,8 +621,8 @@ def test_a_solver_whose_answer_holds_at_no_state_just_after_a_moment_stops_by_na
     """docs/design/decisions.md, change 10: a run that cannot answer stops with a named failure. Where a declared solver's
     answer moves a store held on a bound off it, and its answer with the store free moves it back
     past it, no answer holds just after the moment: the run stops there, naming the store and the
-    solver, in the engine and the oracle alike, as local sharing does (seed 40 with routes: the
-    solver of `test_claim_order`'s networks holds s1 empty and fills it, and with s1 free empties it
+    solver, in the engine and the oracle alike, as local sharing does (seed 8 with routes: the
+    solver of `test_claim_order`'s networks holds s0 full and empties it, and with s0 free fills it
     again; before, both kept the held answer, which held only until the next moment)."""
     for routes in (False, True):
         _, _, _, names = claim_network(seed, routes, solved=True)
@@ -645,18 +642,18 @@ def test_a_solver_whose_answer_holds_at_no_state_just_after_a_moment_stops_by_na
             assert message is None or 'just after the moment' not in message, (seed, message)
 
 
-def test_the_solver_of_seed_40_holds_no_answer_just_after_its_start_and_stops_by_name():
-    """The case that the property above finds (seed 40 of `test_claim_order`, with routes): the run
-    stops at 0 h, naming s1.water and the solver, in the engine and the oracle."""
-    _, _, _, names = claim_network(40, True, solved=True)
-    program = claim_network(40, True, chosen(40, names), solved=True)[0]
+def test_the_solver_of_seed_8_holds_no_answer_just_after_its_start_and_stops_by_name():
+    """The case that the property above finds (seed 8 of `test_claim_order`, with routes): the run
+    stops at 0 h, naming s0.water and the solver, in the engine and the oracle."""
+    _, _, _, names = claim_network(8, True, solved=True)
+    program = claim_network(8, True, chosen(8, names), solved=True)[0]
     configuration = Configuration(Request(HORIZON))
     _, failed, uncovered = oracle_of(program, configuration, [])
     assert uncovered == 0 and 'provider.plan has no answer that holds just after the moment' in str(failed)
     record = run(program, configuration)
+    assert (record.failure.t, record.failure.detail('kind')) == (0, 'chattering')
     message = record.failure.detail('message')
-    assert record.failure.t == 0 and message.startswith('s1.water: the solver provider.plan has no answer')
-    assert 'switch back and forth at its bound' in message
+    assert all(name in message for name in ('s0.water', 'provider.plan')), message
 
 
 @pytest.mark.parametrize('target', ['flow', 'endpoint'])

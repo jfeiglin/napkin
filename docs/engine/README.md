@@ -604,8 +604,8 @@ The kinds (`failures.KINDS`):
 | `contact_uncertified` | The engine cannot certify the first instant at which a comparison holds. |
 | `strict_threshold` | A strict threshold on a value that changes continuously has no first instant. |
 | `contact_residue` | A contact puts a store on its bound or on a threshold, and the level of its method misses that level by more than the comparison band of the store. |
-| `sharing_undefined` | Local sharing has no answer that the spec defines: a request at an endpoint that a route meets, or a ring of stores at a bound among the flows that a declared solver does not name. |
-| `sharing_undetermined` | Rule E of local sharing has more than one answer, or none that the engine finds, and one class at each endpoint gives none. |
+| `sharing_undefined` | Local sharing has no answer that the spec defines: a request at an endpoint that a route meets. |
+| `sharing_undetermined` | Rule E of local sharing has more than one answer, none of them the greatest, and one class at each endpoint gives none; or it has no answer; or a part is too large for its exact search, and its sweeps reach no state of rule E. |
 | `solver_language` | The problem of a declared solver has a form that its constraint language does not have. |
 | `solve_refused` | The solve library refuses the problem of a declared solver as the run makes it. |
 | `solve_failed` | A declared solver cannot give the answer of its selection order. |

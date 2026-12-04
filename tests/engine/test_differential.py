@@ -115,9 +115,8 @@ EVERYDAY_SEEDS = (158, 141, 159, 157, 150, 38, 105)
 DEEP_SEEDS = range(2200)
 
 SEEDS_UNCOVERED = (
-    *(105, 253, 305, 319, 348, 488, 556, 608, 657, 677, 731, 734, 748, 774, 925, 944, 989, 1108, 1136),
-    *(1161, 1171, 1311, 1367, 1465, 1494, 1515, 1531, 1692, 1725, 1760, 1826, 1912, 1954, 1960, 1994),
-    *(2100, 2124),
+    *(105, 253, 305, 319, 348, 488, 556, 608, 657, 677, 731, 748, 925, 944, 989, 1108, 1136, 1161, 1171),
+    *(1465, 1494, 1531, 1692, 1760, 1826, 1912, 1954, 1960, 1994, 2100, 2124),
 )
 
 
@@ -129,6 +128,13 @@ PLAIN = ('default', 'component', 'sparse')
 # Today's disagreements: {(case, method): (section of the audit, package, reason)}. The method is the
 # run that disagrees with the default or with a reference, `default` for the default itself.
 KNOWN = {
+    **rows(
+        ['network-1311'],
+        PLAIN,
+        '4.5',
+        'C2',
+        'the network stops at 3 h (chattering): the rate of f1.pipe reads s0.water through a condition',
+    ),
     **rows(['relay'], PLAIN, '4.5', 'C2', 'the relay stops at 5 h (chattering), where it holds 10 L'),
     **rows(
         ['two_outflows'],

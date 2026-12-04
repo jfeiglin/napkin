@@ -16,21 +16,22 @@ results, the constraints and the objectives of the solver (the way of the set is
   such as one held at [0, 0], balances: one row `==`), each endpoint's capacity, and each relation
   of `constraints`;
 - **objectives**, in written order, maximized ones negated;
-- **claims**: each positive request of a flow (a route's in the direction of its sign, a flow with
-  legs' on its fraction, as a request of one) and of an endpoint, in tiers by one rule with local
-  sharing (`network.claim_order`): the endpoints' rules rank every claim, named or not (an
-  endpoint's `priority(...)` orders its flows' claims, `network.layers`, and its own claim is in the
-  first layer), and the solver's own sharing acts only among the claims that they leave equal. A
-  claim that shares an endpoint with a claim that the solver does not determine, directly or
-  through others, keeps its tier of local sharing: its level (from the supply and the room of its
-  stores, through the connections that can carry flow) and its layer. The solver's own claims share
-  across endpoints: their level passes on across the solver's connections that no endpoint ranks,
-  so a solver of the four requested rates of the spec's junctions gives A, B and C 1/3 each, while
-  B and C, which an onward pipe ranked after A serves, wait for A. The preferred classes of an
-  endpoint that has a request carry it first (spec: "A preferred route has first access to useful
-  requested work, up to the outstanding claim it serves"): after every tier, as much of the request
-  as can be on its first class, then on its first two, and so on, each a claim alone in a tier of
-  its own.
+- **the flows that the solver does not name**: each keeps local sharing (spec, "What a solver
+  decides"): its unknown is fixed at its value by rule E, with every flow of the set as local sharing
+  has it, at the flags of the problem (`network.Instant.local`). A part of local sharing that has no
+  answer stops the run by its kind, with what to name; where these values leave the hard rows no
+  answer, the solve stops by name, with them (`declared.py`);
+- **claims**: each positive request of a flow that the solver names (a route's in the direction of
+  its sign, a flow with legs' on its fraction, as a request of one), and of an endpoint that one of
+  them can serve, in tiers by their layers (`network.passed_layers`): an endpoint's `priority(...)`
+  orders its flows' claims (`network.layers`), its own claim is in the first layer, and a junction of
+  the solver's own passes the layers of its inflows to its outflows. The solver's own sharing acts in
+  each tier across endpoints: a solver of the four requested rates of the spec's junctions gives A,
+  B and C 1/3 each, while B and C, which an onward pipe ranked after A serves, wait for A. The
+  preferred classes of an endpoint that has a request carry it first (spec: "A preferred route has
+  first access to useful requested work, up to the outstanding claim it serves"): after every tier,
+  as much of the request as can be on its first class, then on its first two, and so on, each a
+  claim alone in a tier of its own.
 
 The expressions of the solver read its unknowns as symbols (`Affine`): a formula, a reduction or a
 dynamic read that reads an unknown is expanded where it is read, a keyed read whose key and keys are
@@ -80,11 +81,12 @@ from .network import (
     OUT,
     ROUTE,
     SIDES,
-    Claim,
+    Asked,
+    Instant,
     carrying,
-    claim_order,
     is_claim,
     no_request,
+    passed_layers,
     physical_capacities,
 )
 from .plan import FORMULA
@@ -120,6 +122,11 @@ class Affine:
         )
 
 
+def _row_name(key):
+    """A row of the problem in words: ('store', name, 'lower') is `name lower`."""
+    return ' '.join(str(part) for part in key)
+
+
 def _number(value):
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise SimulationError(f'a solver reads {value!r} where a number is expected', kind='solver_language')
@@ -146,23 +153,35 @@ class Sharing:
         self.problem_, self.cols, self.convex, self.parts = Problem(), {}, set(), {}
         self.pending, self.rows = [], []  # positive parts (key, Affine), rows (key, terms, lower, upper)
 
-    def _instant(self, requests, capacity, carries):
-        """What the program reads of the instant: the request and the capacity of each connection, and
-        the connections that can carry flow (`network.carrying`), whose structure orders the claims."""
-        self.requests, self.capacity, self.carries = requests, capacity, carries
-        self.layer = self.net.layers(carries)  # the priority layers among the connections that carry
+    def _instant(self, requests, capacity, carries, lower, kept):
+        """What the program reads of the instant: the request and the capacity of each connection, the
+        connections that can carry flow (`network.carrying`), whose structure ranks the claims, the
+        stores at their lower bound, and the value of each flow that the solver does not name ({flow
+        number: value}, `kept`)."""
+        net = self.net
+        self.requests, self.capacity, self.carries, self.kept = requests, capacity, carries, kept
+        self.mine = np.array([f not in kept for f in range(len(net.flows))], dtype=bool)
+        # The endpoints rank the flows that the solver names among themselves: the others are fixed.
+        ranked = carries & self.mine[net.of]
+        self.layer = passed_layers(net, net.layers(ranked), self.mine, lower, carries)
         self.classes = None  # the priority classes among them (`_ranked`)
 
     def _flows(self, flows):
         """The unknown of each flow of `flows` (numbers of the network), the rows of its legs and its
-        claim: gives (claims, order), the (terms, request) of each claim and the claim as the order
-        reads it (`network.Claim`)."""
+        claim, in the tier of its layer: gives the (terms, request, layer) of each claim. A flow that
+        the solver does not name has its unknown fixed at its value (`kept`), and no claim."""
         net, problem, requests, capacity = self.net, self.problem_, self.requests, self.capacity
-        claims, order = [], []
+        claims = []
         for f in flows:
             flow = net.flows[f]
             mine = net.conns.of(f).tolist() if not net.plain else [f]
             kind = int(net.kinds[f])
+            name = f'{flow}.served_fraction' if kind == LEGS else f'{flow}.actual_rate'
+            if f in self.kept:
+                value = self.kept[f]
+                self.cols[name] = problem.unknown(('flow', flow), value, value, FLOW, value)
+                continue
+            layer = int(self.layer[f])
             if kind == LEGS:
                 asks = bool(is_claim(requests[mine]).any())
                 column = problem.unknown(
@@ -179,39 +198,31 @@ class Sharing:
                             )
                         )
                 if asks:
-                    claims.append(({column: 1.0}, 1.0))
-                    order.append(self._claim(f, mine))
-                self.cols[f'{flow}.served_fraction'] = column
-                continue
-            if kind == ROUTE:
+                    claims.append(({column: 1.0}, 1.0, layer))
+            elif kind == ROUTE:
                 signed = self._route_request(f, mine)
                 cap = capacity[mine[0]]
                 column = problem.unknown(('flow', flow), -cap, cap, FLOW, signed)
                 if is_claim(abs(signed)):
-                    claims.append(({column: 1.0 if signed > 0 else -1.0}, abs(signed)))
-                    order.append(self._claim(f, mine))
+                    claims.append(({column: 1.0 if signed > 0 else -1.0}, abs(signed), layer))
             else:
                 column = problem.unknown(
                     ('flow', flow), 0.0, capacity[mine[0]], FLOW, float(requests[mine[0]])
                 )
                 if is_claim(requests[mine[0]]):
-                    claims.append(({column: 1.0}, float(requests[mine[0]])))
-                    order.append(self._claim(f, mine))
-            self.cols[f'{flow}.actual_rate'] = column
-        return claims, order
+                    claims.append(({column: 1.0}, float(requests[mine[0]]), layer))
+            self.cols[name] = column
+        return claims
 
     def _route_request(self, f, mine):
         """The signed request of route f: its forward leg's request less its backward leg's."""
         return float(self.requests[mine[0]] - self.requests[mine[1]])
 
-    def _claim(self, f, connections):
-        """A flow's claim as the order reads it (`network.Claim`)."""
-        return Claim(tuple(connections), None, int(self.layer[f]), self.net.flows[f] in self.named)
-
-    def _endpoints(self, ends, claims, order):
+    def _endpoints(self, ends, claims):
         """The capacity row of each endpoint of `ends`, {(side, store): (request, capacity or None)},
-        and its claim, added to `claims` and `order` (`_flows`): gives its preferred classes, each
-        (its place in the order of the preferred classes, terms, amount)."""
+        and its claim, in the first layer, added to `claims` (`_flows`) where a flow that the solver
+        names can serve it: gives its preferred classes, each (its place in the order of the preferred
+        classes, terms, amount)."""
         net, carries = self.net, self.carries
         preferred = []
         for (side, s), (wanted, cap) in ends.items():
@@ -221,14 +232,8 @@ class Sharing:
             if cap is not None and math.isfinite(cap):
                 self._relation(total.plus(cap, -1.0), '<=', ('end', store, SIDES[side]))
             if is_claim(wanted):
-                route = next((c for c in here if int(net.roles[c]) in (FORWARD, BACKWARD)), None)
-                if route is not None:
-                    self._no_request(side, s, int(net.of[route]))
-                # An endpoint's claim is in the first layer; it is the solver's when the solver
-                # determines every connection of the endpoint that can carry flow.
-                claims.append((total.terms, wanted))
-                mine = all(net.flows[int(net.of[c])] in self.named for c in here if carries[c])
-                order.append(Claim(tuple(here), (side, s), 1, mine))
+                if any(carries[c] and self.mine[int(net.of[c])] for c in here):
+                    claims.append((total.terms, wanted, 1))
                 # The preferred routes of the aggregate request carry it first, class after class
                 # (spec: "A preferred route has first access to useful requested work, up to the
                 # outstanding claim it serves"): as much of it as can be on the first class, then on
@@ -238,6 +243,17 @@ class Sharing:
                     carried = carried.plus(self._total(list(members)))
                     preferred.append(((self._place(s), side), dict(carried.terms), wanted))
         return preferred
+
+    def _refuse_requests(self, ends):
+        """A request at an endpoint of `ends` that a route meets: the form that the language of a
+        solver does not have (`_no_request`), found before local sharing reads the flows."""
+        net = self.net
+        for (side, s), (wanted, _) in ends.items():
+            if is_claim(wanted):
+                here = net.ends[side].of(s).tolist()
+                route = next((c for c in here if int(net.roles[c]) in (FORWARD, BACKWARD)), None)
+                if route is not None:
+                    self._no_request(side, s, int(net.of[route]))
 
     def _ranked(self, end):
         """The priority classes of an endpoint among its connections that can carry flow."""
@@ -274,10 +290,10 @@ class Sharing:
             else:
                 self._relation(balance, '<=', ('store', store, 'upper'))
 
-    def _finish(self, lower, upper, claims, order, preferred, objectives=()):
+    def _finish(self, claims, preferred, objectives=()):
         """The program from its steps: the positive parts, the rows, the objectives (terms each, in
-        order), the claims in their tiers (`_order`), and after them each preferred class in a tier of
-        its own, in their order (one claim alone in a tier is served as far as it can be)."""
+        order), the claims in the tiers of their layers, and after them each preferred class in a tier
+        of its own, in their order (one claim alone in a tier is served as far as it can be)."""
         problem = self.problem_
         made = self._parts()
         problem.rows(
@@ -288,17 +304,12 @@ class Sharing:
         )
         for terms in objectives:
             problem.minimize(made(terms))
-        places = self._order(lower, upper, order)
-        tiers = {key: k for k, key in enumerate(sorted(set(places)))}
-        for (terms, wanted), key in zip(claims, places):
-            problem.claim(made(terms), wanted, tiers[key])
+        tiers = {layer: k for k, layer in enumerate(sorted({layer for _, _, layer in claims}))}
+        for terms, wanted, layer in claims:
+            problem.claim(made(terms), wanted, tiers[layer])
         for k, (_, terms, wanted) in enumerate(sorted(preferred, key=lambda item: item[0])):
             problem.claim(made(terms), wanted, len(tiers) + k)
         return problem
-
-    def _order(self, lower, upper, order):
-        """The place of each claim in the selection order (`network.claim_order`)."""
-        return claim_order(self.net, lower, upper, self.carries, order)
 
     def _parts(self):
         """Make the positive parts of the problem, in one block for each depth (a part of an
@@ -475,12 +486,15 @@ class Former(Sharing):
                     end_capacity = np.full((2, len(net.stores)), math.inf)
                 end_capacity[side, s] = cap
         carries = carrying(net, requests, capacity, end_capacity)
-        # Preserve the authored carrying eligibility used to rank claims.
-        self._instant(requests, physical_capacities(net, capacity, slice(None), lower, upper), carries)
-        claims, order = self._flows(range(len(net.flows)))
+        self._refuse_requests(ends)
+        kept = self._kept(requests, capacity, ends, lower, upper)
+        self._instant(
+            requests, physical_capacities(net, capacity, slice(None), lower, upper), carries, lower, kept
+        )
+        claims = self._flows(range(len(net.flows)))
         for name in self.connected.results:
             self.cols[name] = self._result(name)
-        preferred = self._endpoints(ends, claims, order)
+        preferred = self._endpoints(ends, claims)
         self._stores(range(len(net.stores)), lower, upper)
         for origin, node in declared.constraints:
             seen = {}
@@ -502,7 +516,54 @@ class Former(Sharing):
                     kind='solver_language',
                 )
             objectives.append(terms)
-        return self._finish(lower, upper, claims, order, preferred, objectives)
+        return self._finish(claims, preferred, objectives)
+
+    def _kept(self, requests, capacity, ends, lower, upper):
+        """{flow number: value} of each flow of the set that the solver does not name: its value by
+        local sharing (rule E), with every flow of the set as local sharing has it, at the flags of
+        the problem (`network.Instant.local`). Only the coupled parts that hold such a flow are
+        solved. A part with no answer stops the run by its kind, with what to name."""
+        net = self.net
+        unnamed = [f for f, flow in enumerate(net.flows) if flow not in self.named]
+        self.kept_flows = unnamed
+        if not unnamed:
+            return {}
+        end_request = np.zeros((2, len(net.stores)))
+        end_capacity = np.full((2, len(net.stores)), math.inf)
+        for (side, s), (wanted, cap) in ends.items():
+            end_request[side, s] = wanted
+            if cap is not None:
+                end_capacity[side, s] = cap
+        instant = Instant(net, Asked(requests, capacity, end_request, end_capacity), lower, upper)
+        try:
+            found = instant.local(unnamed)
+        except SimulationError as failure:
+            raise SimulationError(
+                f'{failure}; the solver {self.declared.id} does not name every flow there, and a flow that '
+                'it does not name keeps local sharing: name them in its solve_for to decide them',
+                kind=failure.kind,
+                details=failure.details,
+            ) from None
+        return dict(zip(unnamed, found.tolist()))
+
+    def kept_words(self, arrays):
+        """The words that name the flows that the solver does not name, at the values of local sharing
+        that the problem fixes, and the rows of `arrays` (the problem's) that they meet: what a solve
+        that has no answer adds to its message (`declared.py`). None where the solver names every
+        flow."""
+        if not self.kept_flows:
+            return None
+        at = {key: j for j, key in enumerate(arrays.keys)}
+        columns = [at[('flow', self.net.flows[f])] for f in self.kept_flows]
+        met = np.flatnonzero(abs(arrays.A[:, columns]).sum(axis=1) > 0)
+        rows = ', '.join(_row_name(arrays.row_keys[i]) for i in met.tolist()) or 'none'
+        values = ', '.join(
+            f'{self.net.flows[f]} = {arrays.lower[j]:g}' for f, j in zip(self.kept_flows, columns)
+        )
+        return (
+            f'the flows that it does not name keep local sharing ({values}), and meet its rows ({rows}): '
+            'name them in its solve_for to decide them'
+        )
 
     def _route_request(self, f, mine):
         """The signed request of route f, as the program writes it."""
@@ -511,21 +572,6 @@ class Former(Sharing):
         if not math.isfinite(signed):
             raise SimulationError(f'{flow}: a request that is {signed:g} at {self.t:g} h', kind='bad_setting')
         return signed
-
-    def _order(self, lower, upper, order):
-        """The place of each claim in the selection order (`network.claim_order`): the endpoints'
-        rules rank every claim, and the solver's own sharing acts only among the claims that they
-        leave equal. A ring that local sharing reads, among flows that the solver does not name, fails
-        with what to name."""
-        try:
-            return super()._order(lower, upper, order)
-        except SimulationError as ring:
-            raise SimulationError(
-                f'{ring}; the solver {self.declared.id} does not name every flow there, and a flow that '
-                'it does not name keeps local sharing: name them in its solve_for to decide them',
-                kind=ring.kind,
-                details=ring.details,
-            ) from None
 
     def _place(self, s):
         """The place of a store in the order in which the oracle meets the stores of a problem: by

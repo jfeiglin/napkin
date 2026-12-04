@@ -966,6 +966,23 @@ of `tools/verify.py`.
   and two junctions can carry any rate from 0 to 1, and the engine uses 1 (seed 147 of
   `tests/engine/test_stale_rates.py`). A ring of two empty stocks with nothing else can carry any
   rate, so no state is the greatest, and the run stops.
+- **R3, the limit of the exact search.** The engine finds every state of rule E of a set of rates
+  that depend on one another by an exact search, in exact fractions of the floats of the set. A set
+  without a route whose points and flows make no cycle has one state, which the sweeps of its points
+  reach. The search of one set has a limit (`SHARING_SEARCH`, 5,000 steps, at most about a third of
+  a second). A set that needs more steps takes the state that its sweeps reach, if each point
+  agrees with that state within the comparison band. A note in the trace says that this state is not
+  proven to be the only state or the greatest. If the sweeps reach no such state, the run stops with
+  `sharing_undetermined`, and the message says that the set is too large for the search.
+- **R4, the flows that a declared solver does not name.** Rule T goes from the declared solvers too.
+  A flow that the solver does not name has the rate that rule E gives it when no solver names a flow
+  of the set, at the bounds that the problem holds, and the problem holds that rate fixed. The
+  `priority(...)` of the endpoints ranks only the flows that the solver names. A stock at its lower
+  bound whose connections are all of flows that the solver names passes the ranks downstream. So
+  where the first junction of [solver.md](../engine/solver.md#what-a-solver-decides) ranks A ahead of
+  the onward pipe, A gets 1 L/h and B and C get nothing, as before. If the fixed rates leave the hard
+  rows of the solver no answer, the run stops with `solve_failed`, and the message names the solver,
+  those flows with their rates, and the rows that they meet.
 
 ### Change 37
 
