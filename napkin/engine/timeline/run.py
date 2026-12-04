@@ -583,16 +583,10 @@ class Run:
                 return 0.0  # a flow that this round added has not shared yet
         if name == 't':
             return t
+        if kind == STATE and name in plan.stocks:
+            return self.level(name, t)
         if name in self.written:
             return self.written[name]
-        if kind == STATE and t == self.now == self.accepted and name in self.ways.set_of:
-            way = self.ways.instance_of(name)
-            if way.trial is None and self.moment.phase != 'settle':
-                return probed(float(self.stock_balance(name, t)))
-        if t == self.now and name in self.bound_at:
-            return self.bound_at[name]
-        if t == self.now and name in self.opening_levels:
-            return self.opening_levels[name]
         if kind is None and name in plan.draws:
             return self.chance.draw(name, tx=tx)
         if kind == RATE:
@@ -613,6 +607,33 @@ class Run:
                 return frozen
         if kind == FORMULA or name in plan.collections:
             return walked(self._derived(name, t, tx, {}, set(), observations=observations))
+        if name in self.ways.set_of:
+            return self.ways.value(name, t)
+        try:
+            return self.env[name]
+        except KeyError:
+            raise ExpressionError(f'{name} has no value yet') from None
+
+    def level(self, name, t=None):
+        """The level of the stock `name` at time t, now by default: every read of the level of a stock
+        comes here (`value`, `present`). Its sources, in this order: the write of a store of a set in
+        this round (`written`); at the time that the timeline accepted, the balance of the ledger
+        (`stocks.py`), unless a declared solver tries its step there or the moment settles; at the time
+        of the moment, the level that a contact placed (`bound_at`), or the one that the placement of a
+        contact kept (`opening_levels`); the trajectory of the method of its set (`Way.level_at`); else
+        the value that it holds between moments (`env`). Packages D2b and D2c leave the level of its
+        method alone (docs/design/decisions.md, change 37)."""
+        t = self.now if t is None else float(t)
+        if name in self.written:
+            return self.written[name]
+        if t == self.now == self.accepted and name in self.ways.set_of:
+            way = self.ways.instance_of(name)
+            if way.trial is None and self.moment.phase != 'settle':
+                return probed(float(self.stock_balance(name, t)))
+        if t == self.now and name in self.bound_at:
+            return self.bound_at[name]
+        if t == self.now and name in self.opening_levels:
+            return self.opening_levels[name]
         if name in self.ways.set_of:
             return self.ways.value(name, t)
         try:
@@ -766,11 +787,11 @@ class Run:
         return self.stock_state.post_stock(store, t, amounts)
 
     def present(self, name):
-        """The published value of a stage or checkpoint, including a stock's accepted prefix."""
+        """The published value of a stage or checkpoint: of a stock, its level now (`level`)."""
+        if name in self.plan.stocks:
+            return self.level(name)
         if name in self.written:
             return self.written[name]
-        if name in self.plan.stocks:
-            return float(self.stock_balance(name, self.now))
         if name in self.published:
             return self.ways.shared_value(name)
         return self.env.get(name)
