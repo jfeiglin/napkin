@@ -104,25 +104,21 @@ def test_a_bound_on_either_side_of_a_scheduled_stage(fraction, way):
     connected = made.ways.sets[made.ways.set_of['tank.water']][0]
     assert ('moving' if connected.way == 'declared' and connected.moves else connected.way) == way
     oracle, failure = run_of(program, config)
-    capped = way in ('declared', 'moving')
     assert record.failure is None and failure is None
     grouped = abs(fraction) <= 1 and abs(gap) <= made.comparison_band('tank.water', 1, 1 + gap)
     observed = [
         r.values[0] for r in read(record, program, ['reader.level', 'reader.incoming', 'reader.shared'], [1])
     ]
     # Grouped, the contact puts the tank on its bound, whatever the cap of its pipe: what the pipe did
-    # not carry is the residue of the contact (docs/design/decisions.md, change 37). The reference
-    # interpreter cannot correct a capped pipe, and keeps what it carried.
+    # not carry is the residue of the contact (docs/design/decisions.md, change 37), in the engine and in
+    # the reference interpreter.
     direct = 1 + gap if gap < 0 or grouped else 1
     if grouped:
         assert observed[0] == direct
     else:
         assert observed[0] == pytest.approx(direct, abs=config.numerics.atol_factor, rel=0)
     assert observed[1:] == [float(grouped or gap > 0), float(not grouped and gap > 0)]
-    reference = 1 + gap if gap < 0 or (grouped and not capped) else 1
-    assert value_at(oracle, program, Key('reader', ('level',)), 1) == pytest.approx(
-        reference, rel=0, abs=1e-15
-    )
+    assert value_at(oracle, program, Key('reader', ('level',)), 1) == pytest.approx(direct, rel=0, abs=1e-15)
     # This gauge is independent of the grouped bound. It follows its exact line on every path.
     key = Key('gauge', ('water',))
     for at, observed_gauge in zip((1, 2), read(record, program, [key], [1, 2])[0].values, strict=True):

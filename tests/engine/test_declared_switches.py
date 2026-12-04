@@ -100,13 +100,13 @@ def test_a_moving_solver_drains_at_the_incoming_rate_until_the_tank_reaches_two_
     elif separate:
         first, second, exact = 1, 1, 3 - stage
     else:
-        first, second, exact = 2, 1, 4 - 2 * stage if fraction < 0 else 2
+        first, second, exact = 2, 1, 2
     final = 1 if separate else exact - (2 - stage)
     assert [value_at(oracle, model, key, stage) for key in keys] == [first, second, exact]
     assert value_at(oracle, model, keys[2], 2) == final
     if fraction == -0.025:
         # The same hard rule blocks an early landing, but this time the stock is on the
-        # threshold for sharing. Keep precisely the amount its incoming transfer left.
+        # threshold for sharing: the contact puts it there.
         edit = [(Key('tank', ('note',)), 1)]
         restored, error = run_of(model, cfg, [('tank.note_rates.step[0]', None, edit)])
         assert error is None
@@ -115,9 +115,10 @@ def test_a_moving_solver_drains_at_the_incoming_rate_until_the_tank_reaches_two_
         changed, error = run_of(model, cfg, [('tank.note_rates.step[0]', None, [(keys[2], 3)])])
         assert error is None
         assert [value_at(changed, model, key, stage) for key in keys] == [2, 2, 3]
-        # The reference interpreter keeps the amount that the incoming transfer left. The engine puts
-        # the tank on its threshold: the half nanolitre that the drain did not carry is the residue of
-        # the contact, inside its band (docs/design/decisions.md, change 37).
+        # The engine and the reference interpreter put the tank on its threshold: the half nanolitre
+        # that the drain did not carry is the residue of the contact, inside its band
+        # (docs/design/decisions.md, change 37).
+        assert oracle.residues() == {'tank.water': 2 * stage - 2}
         gross = paused.ways.instance_of('tank.drain').transferred('tank.drain', stage_time)
         left = float(4 - gross)
         assert stop.state.value('tank.water') == 2

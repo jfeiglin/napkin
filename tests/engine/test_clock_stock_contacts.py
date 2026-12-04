@@ -23,7 +23,7 @@ from tests.reference.from_program import run_of, value_at
     ],
 )
 @pytest.mark.parametrize('time', ['0.9999999999', '1.0000000001'])
-def test_a_clock_switch_and_a_watch_place_the_tank_using_the_incoming_rates(method, route, time):
+def test_a_clock_switch_and_a_watch_put_the_tank_on_its_threshold(method, route, time):
     ends = '<->' if route else '->'
     later = '-0.3' if route else '0.2'
     source = f"""scenario "A clock switch and a tank watch"
@@ -55,11 +55,13 @@ yard.clock.start()
         type(way).__name__
         == {'component': 'ComponentWay', 'sparse': 'Sparse', 'moving_declared': 'MovingDeclared'}[method]
     )
-    for name, expected in [('tank', 3), ('first', 6), ('second', 6)]:
-        assert value_at(oracle, model.program, Key('yard', (name,)), Fraction(time)) == expected
-    # The reference interpreter places the tank through the incoming rates of its legs. The engine puts
-    # it on its threshold, and each leg keeps the amount of its trajectory to the moment: the difference
-    # is the residue of the contact (docs/design/decisions.md, change 37).
+    # The engine and the reference interpreter put the tank on its threshold, and each leg keeps the
+    # amount of its trajectory to the moment, which groups the switch of the clock: the difference is
+    # the residue of the contact (docs/design/decisions.md, change 37).
+    moment = Fraction(time)
+    for name, expected in [('tank', 3), ('first', 8 - 2 * moment), ('second', 7 - moment)]:
+        assert value_at(oracle, model.program, Key('yard', (name,)), moment) == expected
+    assert oracle.residues() == {'yard.tank': 3 - 3 * moment}
     link = float(way.transferred('yard.link.forward' if route else 'yard.link', run.now))
     steady = float(way.transferred('yard.steady', run.now))
     assert link == pytest.approx(2, abs=1e-9, rel=0) and steady == pytest.approx(1, rel=0, abs=1e-9)
