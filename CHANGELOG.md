@@ -163,7 +163,7 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   dense solution at each half of the cap, and makes the step again, shorter, where they differ. More
   steps move a few decisions of water_controls_wipe by at most 5e-8 h, and the record of the step
   cap counts its reads. The timing cases take 6% more time; the long runs of water_controls_wipe
-  take up to three times as long, which the rest of the package works on (audit 3.2) (L2).
+  take 1.4 to 1.8 times as long, which the rest of the package works on (audit 3.2) (L2).
 - Changed: each solve of a declared solver makes a fresh HiGHS instance from the problem of the
   moment, starting from the basis of the last solve, which a checkpoint holds as data. The edits of
   one kept instance and their retries go (S2).
