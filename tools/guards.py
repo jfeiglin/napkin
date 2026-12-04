@@ -224,7 +224,11 @@ GUARDS = {
         'tests/commands/test_draw.py',
         'tests/program/test_draw_input_support.py',
     ],
-    'napkin/dynamics/*.py': ['tests/dynamics/', 'tests/model/test_continuation.py'],
+    'napkin/dynamics/*.py': [
+        'tests/dynamics/',
+        'tests/architecture/test_dynamics.py',
+        'tests/audit/test_reachable_code.py',
+    ],
     # The compiler.
     'napkin/model/*.py': MODEL,
     'napkin/model/language/*.py': [*MODEL, 'scenarios/tests/test_scenario_files.py'],
@@ -326,6 +330,24 @@ GUARDS = {
         'tests/engine/test_formula_failures.py',
     ],
     'napkin/engine/estimators.py': ['tests/engine/test_estimators.py'],
+    # The facade through which napkin.dynamics and the tests read the field and the start of a run.
+    'napkin/engine/field.py': [
+        'tests/dynamics/',
+        'tests/architecture/test_dynamics.py',
+        'tests/audit/test_reachable_code.py',
+        'tests/engine/test_budget_rule.py',
+        'tests/engine/test_comparison_bands.py',
+        'tests/engine/test_formula_observation.py',
+        'tests/engine/test_radau.py',
+        'tests/engine/test_rate_guard.py',
+        'tests/engine/test_record_restart.py',
+        'tests/engine/test_sizes.py',
+        'tests/engine/test_sparse_prefix.py',
+        'tests/engine/test_stock_step_observation.py',
+        'tests/engine/test_switch_segments.py',
+        'tests/engine/test_switching_surfaces.py',
+        'tests/reference/test_collection_keys.py',
+    ],
     'napkin/engine/expectations.py': ['tests/engine/test_expectations.py'],
     # The tolerances of the engine: the guard of their home and the tests that read them by name.
     'napkin/engine/numerics.py': [

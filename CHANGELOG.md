@@ -251,6 +251,17 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   `comparison_factor`: readers take it from the manifest's numerics. No case of `tools/verify.py`
   changes; a decision on a difference between the old floor and the new, larger one changes in 13
   tests (decision D6; numerics.md; an amendment under change 40) (F6).
+- `napkin.dynamics` reads the engine through one module, `napkin/engine/field.py`: the rates of a run
+  at a state and a time (`Field`) and the start of a run (`at_start`), with the method of
+  `Configuration.method`. A run starts one way (`Run.prepare`): the second start that only the analyses
+  took (`prepare(now=True)`, `Run._now`) is deleted, and `tests/architecture/test_dynamics.py` guards
+  that the package imports only that module and public names (audit 6.4) (DY1).
+- Changed: the searches for equilibria say which box they cover by default (the value of each store at
+  the start, plus or minus three sizes, inside its bounds); pass `box` or `include` to find a far
+  equilibrium. A box that names no active store is refused (DY1).
+- Fixed: the field of an analysis read a request below zero beyond its band as zero, where a run stops,
+  so the logistic `x(10 - x)` as one flow had a false rest at 12.74 L. The field now has no value there
+  (`OutsideDomain`), and its Jacobian differentiates on the side that has a value (DY1).
 - `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
   `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
   heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).
