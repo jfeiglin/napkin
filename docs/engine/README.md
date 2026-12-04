@@ -542,8 +542,9 @@ the stop and the failure as the last trace entry. The engine never gives a diffe
 of one that it cannot calculate.
 
 The failure entry gives the words of the failure (`detail('message')`) and its kind
-(`detail('kind')`): the name of the rule that stopped the run. A failure of a placement or of a
-frozen occurrence also gives what it found (`violations`, `attempts`, `placements`). In the engine,
+(`detail('kind')`): the name of the rule that stopped the run. A contact that misses its targets
+(`contact_residue`) also gives what it found (`placements`), and a frozen occurrence the flows that
+move its stocks (`violations`). In the engine,
 the failure is a `SimulationError` (`napkin/engine/failures.py`) with the same kind (`kind`) and
 with what it found (`details`). A test reads the kind, not the words. The message of a failure of
 the kind `solve_failed` gives the name of the failure of the solve
@@ -598,7 +599,6 @@ The kinds (`failures.KINDS`):
 | `transfer_uncertified` | The engine cannot certify the amount that a curved rate moves over an interval. |
 | `contact_uncertified` | The engine cannot certify the first instant at which a comparison holds. |
 | `strict_threshold` | A strict threshold on a value that changes continuously has no first instant. |
-| `placement_refused` | The engine cannot put a store on the level that it reaches within the capacities, the fractions and the ranges of its flows. |
 | `contact_residue` | A contact puts a store on its bound or on a threshold, and the level of its method misses that level by more than the comparison band of the store. |
 | `sharing_failed` | Local sharing finds no rates: its rows have no answer, or its calculation does not settle. |
 | `sharing_scale` | A program of local sharing has a term that HiGHS drops. |

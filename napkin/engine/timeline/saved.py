@@ -36,7 +36,7 @@ A declared solver makes a fresh HiGHS instance for each solve, from the basis th
 engine processes the sets in the same order (`moment.Moment.settle`). A way is made again by its constructor from its arguments and
 its saved state (`_made`); what its class declares derived, the constructor and `Way.restored` make
 again from that state. The instances of the family and of the lines hold the rows of sets that left
-them, and a restored instance holds the same rows, so each name in its saved ledger has its row
+them, and a restored instance holds the same rows, so each leg in its saved amounts has its row
 again. Caches are made again as the run reads.
 
 The data of each part is a tuple of (name, value) fields: numbers, texts, tuples, and the records of
@@ -64,7 +64,6 @@ from ..solve.solver import Basis, Solver
 from .network import Asked
 from .occurrences import Live
 from .plan import Connected
-from .stocks import RestingAmounts, RestingRates
 from .ways import WAYS
 
 _ERRORS = {
@@ -434,18 +433,9 @@ def _at(owner, path):
 
 # ---- the state of a way as data -------------------------------------------------------------------
 
-# The objects of the ledger in the state of a way, as they are (packages D2 and D2c replace them), by
-# name, each with the attributes that a restored one makes again, and how.
-_LEDGER = {
-    kind.__name__: (kind, again)
-    for kind, again in (
-        (HeldAmounts, {}),
-        (MovingAmounts, {}),
-        (ClockLeg, {}),
-        (RestingAmounts, {'time': lambda: None, 'cache': dict}),
-        (RestingRates, {}),
-    )
-}
+# The objects in the state of a way that hold the amounts of its legs (`continuous/transfers.py`), by
+# name: a restored one has the same attributes.
+_AMOUNTS = {kind.__name__: kind for kind in (HeldAmounts, MovingAmounts, ClockLeg)}
 # The records in the state of a way, by name.
 _RECORDS = {'Asked': Asked}
 _PLAIN = (str, bool, int, float, Fraction)
@@ -476,9 +466,8 @@ def _state_data(value):
     if _RECORDS.get(kind) is type(value):
         parts = tuple((item.name, _state_data(getattr(value, item.name))) for item in fields(value))
         return ('record', kind, parts)
-    if kind in _LEDGER and _LEDGER[kind][0] is type(value):
-        again = _LEDGER[kind][1]
-        parts = tuple((name, _state_data(item)) for name, item in vars(value).items() if name not in again)
+    if _AMOUNTS.get(kind) is type(value):
+        parts = tuple((name, _state_data(item)) for name, item in vars(value).items())
         return ('object', kind, parts)
     raise TypeError(f'the state of a way holds no {kind}')
 
@@ -520,10 +509,9 @@ def _state_value(data):
         return _RECORDS[name](**{key: _state_value(item) for key, item in found})
     if kind == 'object':
         name, found = parts
-        made, again = _LEDGER[name]
+        made = _AMOUNTS[name]
         value = made.__new__(made)
         vars(value).update((key, _state_value(item)) for key, item in found)
-        vars(value).update((key, start()) for key, start in again.items())
         return value
     raise ValueError(f'no value of the state of a way of the kind {kind}')
 

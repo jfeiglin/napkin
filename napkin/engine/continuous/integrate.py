@@ -388,9 +388,10 @@ class CurvedMotion:
         return 0
 
 
-def affine_departure(pair, values, drift, place, contacted, selected, forms_for, physical, factor):
-    """Read the direction of two affine operands on the installed field at a contact.
-    Return zero to keep an observed offset inside its band, or None to use the curved trajectory."""
+def affine_departure(pair, values, drift, place, contacted, selected, forms_for, factor):
+    """Read the direction of two affine operands on the installed field at a contact: the sign of the
+    velocity of their difference where they coincide (equal, or in contact), else None, for the curved
+    trajectory to decide."""
     left, right = values
     forms = forms_for(selected)
     if forms is None:
@@ -398,28 +399,8 @@ def affine_departure(pair, values, drift, place, contacted, selected, forms_for,
     velocity, size = affine.velocity(forms, drift, place)
     if abs(velocity) <= factor * size:
         return None
-
-    coincident = left == right or pair in contacted
-    if (
-        physical is not None
-        and pair not in contacted
-        and abs(left - right) <= math.ulp(left) + math.ulp(right)
-    ):
-        # An integrated stock can miss its physical balance by one rounding at a located
-        # change of an inner branch. If the incoming pieces had equal velocities, compare
-        # their actual stocks before deciding whether this was a coincidence or a near miss.
-        incoming = {key: -sign if key in contacted else sign for key, sign in selected.items()}
-        if incoming != selected:
-            old = forms_for(incoming)
-            stocks = (forms[0].keys() | forms[1].keys()) - {'t'}
-            if stocks and old is not None and affine.velocity(old, drift, place)[0] == 0:
-                booked = physical(stocks)
-                if booked(pair[0]) != booked(pair[1]):
-                    return 0
-                coincident = True
-    if not coincident:
+    if left != right and pair not in contacted:
         return None
-
     return 1 if velocity > 0 else -1
 
 
@@ -722,7 +703,6 @@ def far_sides(
     contacted=(),
     consumed=(),
     clocks=None,
-    stock_at=None,
 ):
     """Select the open segment at the actual state after the round's edits. The outgoing clock
     chooses the velocity used to resolve coincident store and composite switches. All fields
@@ -769,8 +749,8 @@ def far_sides(
                         band_edges = {}
                     band_edges[a, b] = i, gap, 1 if here_node == a else -1
             # At the switch means within its band, as every comparison reads it. An exact float
-            # test here let a ledger balance one place short of the threshold choose the
-            # incoming side by its raw sign.
+            # test here let a level one place short of the threshold choose the incoming side by
+            # its raw sign.
             gap, band = comparisons.gap_band(here_node, other, here, limit)
             if not against('eq', gap, band):
                 continue  # away from the switch, or an edit replaced the stock or its threshold
@@ -823,14 +803,6 @@ def far_sides(
     # crossing its incoming root. Read each layer with all inner departures installed.
     signs = dict(clock_branches)
 
-    def booked_reader(stocks):
-        # Read only the coordinates present in these affine operands. No trial or ledger
-        # cursor is changed, and the ledger is queried at the moment's actual clock.
-        booked = departure.copy()
-        for name in stocks:
-            booked[place[name]] = float(stock_at(name, t)[0])
-        return side_at(t, booked)
-
     def certify(pair, values, drift):
         read = side_at(at, departure)
 
@@ -852,7 +824,6 @@ def far_sides(
             contacted,
             signs,
             forms_for,
-            booked_reader if stock_at is not None else None,
             comparisons.factor,
         )
 

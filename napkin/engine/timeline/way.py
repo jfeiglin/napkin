@@ -12,7 +12,6 @@ from ...core.units import rational
 from ..continuous import rate_guard
 from ..continuous.transfers import ClockLeg, HeldAmounts, certified_amount, clock_primitive, held_elapsed
 from .rate_scope import clock_rates, rate_node
-from .stocks import RestingAmounts, RestingRates
 
 
 class Way(ABC):
@@ -22,7 +21,7 @@ class Way(ABC):
     operations below that are abstract.
 
     A way that moves between moments has two positions, which only its own methods move: the end of
-    the transfers in its ledger (`commit_through`), and `recorded_through`, the end of the history
+    the transfers that it booked (`commit_through`), and `recorded_through`, the end of the history
     that the recorder holds (`record_through`). Each moves only forward, and the recorded one never
     passes the booked one, so an observation can book transfers without a fit of the history, and a
     fit reads only booked transfers. A way that holds its values between moments has neither, and
@@ -90,8 +89,7 @@ class Way(ABC):
 
     @abstractmethod
     def _transferred(self, name, t):
-        """The amount that the connection `name` carried from the instance's start to t, before the
-        corrections of the ledger (`raw_transferred`)."""
+        """The amount that the connection `name` carried from the instance's start to t (`transferred`)."""
 
     # What a method can do. Callers ask these, never the class of an instance.
     # The name of the method (`plan.METHODS`), which the registry of the methods maps to its class and
@@ -170,7 +168,7 @@ class Way(ABC):
     solver = None  # the live integrator of a way that steps it one step at a time (the sparse one)
     trial = None  # the state at which a declared solver tries its step (`MovingDeclared`)
     region = None  # the branches that the present segment runs on (`region.Region`)
-    faces = None  # the faces of its stocks (`stocks.StockFaces`)
+    faces = None  # the faces of its stocks (`allocation.StockFaces`)
     declared = None  # the declared solver of the set (`plan.Solver`)
     held_rates = frozenset()  # the rates of a way that moves that hold through the present segment
     cap_turns = ()  # the times at which a request meets a hard limit (`capacity_turns`)
@@ -218,97 +216,13 @@ class Way(ABC):
         self.clock_rates = clock_rates(self.run, self.flows, self.stores, observe=observe)
 
     def transferred(self, name, t):
-        """Cumulative physical amount on an accepted prefix, including precision-certified legs."""
-        value = self.raw_transferred(name, t)
-        if self.resting is not None:
-            value += self.resting.amount(self, name, t)
-        return value
-
-    def raw_transferred(self, name, t):
-        certified = self.certified
-        if certified is not None:
-            entry = certified.get(name)
-            if entry is not None and t == entry[0] and t <= self.run.now:
-                return entry[1]
-        value = self._transferred(name, t)
-        donor = self.donor
-        if donor is not None and name == donor[0]:
-            # When almost all of a single pipe's source has left, its remaining stock
-            # is better conditioned than subtracting an integral nearly as large as its start.
-            level = self.accepted_level(donor[1], t)
-            if 0 <= level < donor[2] / 2:
-                value = rational(donor[2]) - rational(level)
-        if self.resting_rates is not None and (offset := self.resting_rates.offsets.get(name)) is not None:
-            since, adjustment = offset
-            if since != t:
-                value += adjustment * held_elapsed(since, t)
-        changes = self.adjustments
-        return value + changes.get(name, 0) if changes else value
-
-    def held_value(self, name, t):
-        """A value at t on the branches of the present segment (`integrate.branch_expression`), as
-        this way applied it there (`region`, None for a way that holds none: inside a segment only a
-        located switch changes a branch). A check over the segment's accepted window reads what the
-        segment ran on, never a comparison decided again at each time: near a located switch the raw
-        comparison can flip inside its band before the switch."""
-        region = self.region
-        return self.run.value(name, t) if region is None else self.run.in_region(name, t, region)
-
-    def resting_value(self, name, t):
-        if self.resting_rates is not None:
-            side = self.resting_rates.sides.get(self.place[name])
-            if side is not None:
-                return float(self.y[self.place[name]])
-        if self.resting is not None and name in self.resting.rows:
-            bound = self.resting.rows[name][0]
-            return bound
-        return None
-
-    def set_resting(self, levels, t):
-        if not levels and self.resting is None:
-            return
-        if self.resting is None:
-            self.resting = RestingAmounts()
-        self.resting.update(self, levels, t)
-        if not self.resting.rows:
-            self.resting = None
-
-    def balance_rates(self, changed, rates, t):
-        if changed:
-            if self.resting_rates is None:
-                self.resting_rates = RestingRates()
-            self.resting_rates.update(self, changed, rates, t)
-
-    def single_donor(self, values):
-        if len(self.leg_rows) == 1 and not self.amounts.clocks:
-            name = next(iter(self.leg_rows))
-            leg = self.run.plan.connections[name]
-            if leg.source is not None and leg.source != leg.sink and values[leg.source] > 0:
-                self.donor = name, leg.source, float(values[leg.source])
-
-    def correct(self, name, amount):
-        if self.resting is not None:
-            self.resting.invalidate()
-        if self.adjustments is None:
-            self.adjustments = {}
-        self.adjustments[name] = self.adjustments.get(name, 0) + amount
-        if self.certified is not None and name in self.certified:
-            t, total = self.certified[name]
-            self.certified[name] = t, total + amount
+        """The amount that the connection `name` carried from the instance's start to t, on the accepted
+        prefix (`_transferred`): for the record and the residues of the books, never a level."""
+        return self._transferred(name, t)
 
     def accept_amounts(self, start, end, amounts):
+        """Book the amounts that the legs carried over the accepted interval [start, end]."""
         self.amounts.accept(start, end, amounts)
-        if self.resting is not None:
-            self.resting.invalidate()
-
-    def certify(self, name, start, end, amount):
-        """Retain a higher-precision prefix at the time accepted for both ends of this leg."""
-        base = self.transferred(name, start)
-        if self.certified is None:
-            self.certified = {}
-        self.certified[name] = end, base + amount
-        if self.resting is not None:
-            self.resting.invalidate()
 
     def watch_leg(self, name, start, *, label=None):
         """Integrate the actual directed rate for a boundary-sensitive stock. Separate an exact
@@ -317,11 +231,6 @@ class Way(ABC):
         rate = f'{name}.actual_rate'
         if isinstance(self.amounts, HeldAmounts) or rate in self.held_rates:
             speed = rational(run.value(rate, start))
-            if (
-                self.resting_rates is not None
-                and (offset := self.resting_rates.offsets.get(name)) is not None
-            ):
-                speed += offset[1]
             return lambda a, b: (held_elapsed(a, b) * speed, 0)
         row = self.leg_rows[name]
         leg = self.amounts.clocks.get(row)
@@ -470,7 +379,7 @@ class MovingTransfers(Way):
     @abstractmethod
     def _pending_amount(self, row, t):
         """The amount that the connection of `row` carries on the pending step through t, which the
-        prefix of the ledger reads (`_transferred`)."""
+        accepted prefix reads (`_transferred`)."""
 
     # The hooks of `Way` that only a method that moves fills (a way whose values hold has their
     # defaults there): each moving method does them.

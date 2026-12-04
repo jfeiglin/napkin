@@ -9,7 +9,6 @@ polynomial only to the accepted time. Solver/Jacobian trials never post.
 
 from __future__ import annotations
 
-from decimal import Context, Decimal
 from fractions import Fraction
 from functools import lru_cache
 
@@ -17,7 +16,7 @@ import numpy as np
 from numpy.polynomial import Polynomial
 from numpy.polynomial.legendre import leggauss
 from numpy.polynomial.polynomial import polyval
-from scipy.integrate import quad, quad_vec
+from scipy.integrate import quad
 
 from ...core import expr as nodes
 from ...core.literals import Literals, node_parts
@@ -188,31 +187,10 @@ class ClockLeg:
         self.origin = numerical if mode == self.ALLOCATED else 0
 
 
-# The canonical decimal spelling of a finite binary64 time or rate has no digit
-# below 10**-324. A nonnegative sum of held rectangles is at most max_rate * t,
-# below 10**617. Thus 1,300 decimal places of precision cover even the largest
-# total with the smallest product (10**-648) still present, without rounding.
-_HELD_CONTEXT = Context(prec=1300)
-_ZERO = Decimal(0)
-ZERO_AMOUNT = Fraction(0)
-
-
-@lru_cache(maxsize=128)
-def _decimal_time(t):
-    return Decimal(repr(float(t)))
-
-
 @lru_cache(maxsize=128, typed=True)
 def held_elapsed(start, end):
     """Held legs in a generation use the same exact difference of accepted clock values."""
     return rational(end) - rational(start)
-
-
-def _rectangle(start, end, rate, previous):
-    if not rate or start == end:
-        return previous
-    duration = _HELD_CONTEXT.subtract(_decimal_time(end), _decimal_time(start))
-    return _HELD_CONTEXT.fma(Decimal(repr(float(rate))), duration, previous)
 
 
 class HeldAmounts:
@@ -333,78 +311,6 @@ def radau_amount(step, end, single, *, start=None):
     weights = _FULL if x == 1 else (np.array([x, x * x / 2, x**3 / 3]) @ _WEIGHTS)
     a, b, c = step.leg_rates
     return step.h * (weights[0] * a + weights[1] * b + weights[2] * c)
-
-
-def leg_allowance(ends, rtol, levels):
-    """The solver's error allowance on the levels of the stores at each leg's ends (`atol + rtol ×
-    level`), the smaller of its two; 0 for a leg with no store. `ends` is the solver's absolute
-    tolerance of each store, and the store at each leg's source and at its sink (-1 outside)."""
-    atol, source, sink = ends
-    stores = np.append(atol + rtol * np.abs(levels), np.inf)  # an index of -1 reads the last: outside
-    allowed = np.minimum(stores[source], stores[sink])
-    return np.where(np.isfinite(allowed), allowed, 0.0)
-
-
-def checked_amount(step, end, rate_at, rtol, absolute_rates, *, start=None, ends=None):
-    """Control the error of physical rates hidden in a store's net derivative.
-
-    Six existing nodes on adjacent accepted Radau steps integrate a fifth-degree
-    interpolant. Compare against the present step's third-order dense integral
-    (fifth order for a complete step). On the first step check its omitted start.
-    Refine the actual allocated rates on the accepted trajectory where the two
-    estimates disagree. A tiny leg has its own error budget even beside a large leg,
-    and a leg's amount need not be more accurate than the levels of its stores: with
-    `ends` (`leg_allowance`), its tolerance is the larger of its own and the solver's
-    allowance on its stores at `end`.
-    """
-    start = step.t_old if start is None else start
-    amount = radau_amount(step, end, None, start=start)
-    if end == start:
-        return amount
-    x = (end - step.t_old) / step.h
-    if step.prior_rates is None or not 0.125 <= step.prior_rates[0] / step.h <= 8:
-        # A restart, or two disparate step sizes, cannot support an accurate
-        # two-step interpolant. Check the omitted node on this step alone, with the rate that the
-        # solver evaluated there when it has one.
-        opening = getattr(step, 'start_rates', None)
-        estimated = (end - start) * (
-            (rate_at(step.t_old) if opening is None else opening)
-            - sum(w * r for w, r in zip(_WEIGHTS[0], step.leg_rates))
-        )
-    else:
-        previous_h, previous = step.prior_rates
-        nodes = np.concatenate(((C - 1) * (previous_h / step.h), C))
-        powers = np.arange(1, 7)
-        integrals = (
-            x**powers / powers
-            if start == step.t_old
-            else _interval_moments((start - step.t_old) / step.h, x, (end - start) / step.h, 5)
-        )
-        weights = np.linalg.solve(np.vander(nodes, increasing=True).T, integrals)
-        higher = step.h * sum(weight * rate for weight, rate in zip(weights, (*previous, *step.leg_rates)))
-        estimated = higher - amount
-    tolerance = np.maximum(absolute_rates * (end - start) + rtol * np.abs(amount), np.finfo(float).tiny)
-    if ends is not None:
-        tolerance = np.maximum(tolerance, leg_allowance(ends, rtol, step(end)))
-    if np.all(np.abs(estimated) <= tolerance) and np.all(amount >= -tolerance):
-        return np.maximum(amount, 0)
-    # Normalize each connection separately so a weak circulation never inherits
-    # the numerical budget of a much larger inter-store transfer.
-    result, _, info = quad_vec(
-        lambda t: rate_at(t) / tolerance,
-        start,
-        end,
-        epsabs=0.5,
-        epsrel=0,
-        norm='max',
-        quadrature='gk15',
-        full_output=True,
-    )
-    if not info.success and info.status != 2:
-        raise SimulationError(
-            'Cannot certify the transferred amounts on the accepted interval', kind='transfer_uncertified'
-        )
-    return np.maximum(result * tolerance, 0)
 
 
 class MovingAmounts:

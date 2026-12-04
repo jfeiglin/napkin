@@ -33,8 +33,6 @@ CODE = 'a code, not a quantity'
 ELSEWHERE = {
     'napkin.engine.continuous.kernels._PADE': 'the coefficients of the [13/13] Pade approximant of exp',
     'napkin.engine.continuous.kernels._THETA': 'the largest norm for which that approximant holds (Higham)',
-    'napkin.engine.continuous.transfers.ZERO_AMOUNT': 'zero: the exact amount of an empty ledger',
-    'napkin.engine.continuous.transfers._ZERO': 'zero: the decimal zero of the ledger',
     'napkin.engine.expectations.PERCENTILES': 'the percentiles that a summary shows',
     'napkin.engine.solve.kept.DUAL_SIMPLEX': CODE + ': an option value of HiGHS',
     'napkin.engine.solve.kept.PRIMAL_SIMPLEX': CODE + ': an option value of HiGHS',

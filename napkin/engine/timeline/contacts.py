@@ -4,16 +4,15 @@ from operator import itemgetter
 
 
 class Placements(dict):
-    """Located stock targets, retaining distinct simultaneous targets of the same stock."""
+    """The targets of the stocks that contacts meet at one moment, by stock: the first target of each,
+    and the other distinct targets of a stock that meets several (`others`), which `Books.place`
+    reads."""
 
     def __init__(self):
         super().__init__()
         self.others = {}
-        self.located = {}
 
-    def add(self, name, target, *, at=None):
-        if at is not None:
-            self.located.setdefault(name, set()).add(at)
+    def add(self, name, target):
         if name not in self:
             self[name] = target
         elif self[name] != target:
@@ -22,8 +21,6 @@ class Placements(dict):
                 others.append(target)
 
     def include(self, levels):
-        for name, times in levels.located.items():
-            self.located.setdefault(name, set()).update(times)
         for name, target in levels.items():
             self.add(name, target)
             for other in levels.others.get(name, ()):
@@ -38,9 +35,9 @@ def contact_batch(bounds, events):
     """
     contacts = tuple(sorted(set(events), key=itemgetter(1, 2, 0)))
     levels = Placements()
-    for at, name, kind in contacts:
+    for _, name, kind in contacts:
         if kind in ('lower bound', 'upper bound'):
-            levels.add(name, bounds[name][kind == 'upper bound'], at=at)
+            levels.add(name, bounds[name][kind == 'upper bound'])
     return contacts, levels
 
 
