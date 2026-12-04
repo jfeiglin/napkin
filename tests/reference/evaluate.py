@@ -255,8 +255,6 @@ class View:
     def __init__(self):
         self.t = Fraction(0)
         self.cells = {}  # Cell -> value
-        self.frozen_scales = {}
-        self.definitions = {}  # Cell -> the formulas that it held before its present one
         self.results = None  # var -> value of the last settlement. None before the first one.
         self.occs = {}  # (Ent, event name) -> list of Occ
         self.live = []  # the flows that are connected now, in creation order
@@ -271,8 +269,6 @@ class View:
         """A copy that later changes of this view leave as it is: a frame of the record."""
         v = View()
         v.t, v.cells = self.t, dict(self.cells)
-        v.frozen_scales = self.frozen_scales.copy()
-        v.definitions = dict(self.definitions)
         v.results = None if self.results is None else dict(self.results)
         v.occs = {k: list(o) for k, o in self.occs.items()}
         v.live, v.entered, v.bounds = list(self.live), dict(self.entered), dict(self.bounds)
@@ -487,6 +483,9 @@ class Ev:
         if n in s.extra:
             return s.extra[n]
         if s.occ is not None:
+            part = run.any_part(s.occ, n) if s.occ.ordinal < 0 else None  # `Run.any_occurrence`
+            if part is not None:
+                return part
             c = Cell(s.occ, n)
             if c in self.view.cells or (self.tx is not None and c in self.tx.writes):
                 return c
@@ -564,6 +563,9 @@ class Ev:
             if any(s.name == name for s in obj.template.solvers):
                 return Sol(obj, name)
         elif isinstance(obj, Occ):
+            part = run.any_part(obj, name) if obj.ordinal < 0 else None  # `Run.any_occurrence`
+            if part is not None:
+                return part
             c = Cell(obj, name)
             if c in view.cells or (self.tx is not None and c in self.tx.writes):
                 return c
@@ -721,9 +723,10 @@ class Ev:
         return x, y
 
     def operand(self, expression, member=None):
-        """Own scale and unit size of a compared value, independently of the engine. No floor reads a
-        value of the run: a read that selects among sides, members or definitions has the largest of
-        their floors (docs/language/numerics.md)."""
+        """Own scale and unit size of a compared value, independently of the engine. No floor depends
+        on the state of a run: a read that can select among sides, members or definitions has the
+        largest of their floors, of every member and every definition that the program can make; what
+        an occurrence holds has its event's declared floor (docs/language/numerics.md)."""
         if isinstance(expression, Cell | Res):
             member = expression
             kind, args = 'member', ()
@@ -765,8 +768,9 @@ class Ev:
             if isinstance(target, (FlowRT, LegRT)):
                 decl = target.decl or target.flow.decl
                 unit = Fraction(1) if isinstance(ref, Res) and ref.var[0] == 'frac' else decl.unit_size
-            if ref in self.view.frozen_scales:
-                return quantity(self.view.frozen_scales[ref], unit)
+            declared = self.run.declared(ref, unit)
+            if declared is not None:  # what an occurrence holds
+                return quantity(*declared)
             if field is not None and field.scale is not None:
                 captured = self.run.own_scales.get(ref)
                 owner = self.fork(self.run.scope_of(ref.owner))
@@ -777,9 +781,12 @@ class Ev:
                 evaluator = self.formula_scopes.get(ref) or self.fork(formula.scope)
                 own, _, terms = evaluator.operand(formula.expr)
                 return own, unit, terms
-            if definitions:  # a formula that stages defined again: the largest of its definitions so far
+            if definitions:  # a value that stages can define again: the largest of every definition
                 sizes = []
                 for formula in definitions:
+                    if formula is None:  # a number in place of a formula
+                        sizes.append(unit)
+                        continue
                     evaluator = self.fork(formula.scope)
                     own, _, terms = evaluator.operand(formula.expr)
                     sizes.append(own if terms else largest(evaluator.sides(formula.expr)))
@@ -862,7 +869,7 @@ class Ev:
             definitions = self.definitions(expression)
             if not definitions:
                 return None
-            found = [self.fork(formula.scope).sides(formula.expr) for formula in definitions]
+            found = [None if f is None else self.fork(f.scope).sides(f.expr) for f in definitions]
             return None if None in found else kept(value for values in found for value in values)
         if not isinstance(expression, E):
             return None
@@ -907,16 +914,14 @@ class Ev:
         return None
 
     def definitions(self, cell):
-        """The formulas that a value had so far, the present one last: none for a value that holds no
-        formula."""
-        present = self.raw(cell)
-        if not isinstance(present, FormulaV):
-            return ()
-        return tuple(dict.fromkeys((*self.view.definitions.get(cell, ()), present)))
+        """Every definition that the program can make of a value (`Run.definitions_of`): a formula, or
+        None for a number in place of one; none for a value that never holds a formula."""
+        return self.run.definitions_of(cell)
 
     def selection(self, expression):
         """The members that a keyed read (`c.at(k).x`, `c.at(k)`) can select, whatever its key: of a
-        collection that grows during the run, those that it has so far. None for any other read."""
+        collection that grows during the run, every member that the program can make. None for any
+        other read."""
         steps = []
         while expression._k == 'attr' and expression._a[0]._k != 'call':
             steps.append(expression._a[1])
@@ -950,7 +955,8 @@ class Ev:
     def collection(self, expression):
         """The members that a read of a collection can select, whatever its tests and keys, and whether
         it selects among them: by a test, or as a collection that grows during the run, whose members
-        are those that it has had so far. None for what is no collection."""
+        are every member that the program can make: any occurrence of its event (`Run.any_occurrence`),
+        or each flow that can meet its endpoint (`Run.flows_ever`). None for what is no collection."""
         kind, args = expression._k, expression._a
         if kind == 'where':
             found = self.collection(args[0])
@@ -960,12 +966,15 @@ class Ev:
             return None if found is None else (found[0], found[1] or args[1] == 'where')
         if kind == 'attr':
             if args[1] == 'occurrences':
-                found = self.val(expression)
-                return (found, True) if isinstance(found, Coll) else None
+                bound = self.ref(args[0])
+                if not isinstance(bound, Bound):
+                    return None
+                occ = self.run.any_occurrence(bound.ent, bound.event)
+                return Coll(((0, occ, occ),)), True
             if args[1] == 'flows':
                 end = self.ref(args[0])
                 if isinstance(end, End):
-                    flows = self.run.incident(self.view.made, end)
+                    flows = self.run.incident(self.run.flows_ever(end), end)
                     return self.natural_collection(x for x, _ in flows), True
             found = self.collection(args[0])
             if found is not None:

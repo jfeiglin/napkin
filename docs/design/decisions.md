@@ -1071,10 +1071,13 @@ floor that 12 consumers calculate again.
 **Amendment, 2026-12-04.** "Once" means once for each run, before it starts, and at compile time
 wherever the program fixes the operands: a literal scale, a constant, the size of a unit. Where a
 scale reads an input of the run, the plan evaluates the rule once, from the program and the inputs
-of the run. A read that can select among the arms of a conditional, the members of a keyed read or
-a lookup, or the definitions of a value that a stage defines again, has the largest of their floors.
-No floor reads the selection of the run. The rules are in
-[numerics.md](../language/numerics.md#how-a-floor-goes-through-an-expression).
+of the run. No floor depends on the state of the run. A read that can select among the arms of a
+conditional, the members of a keyed read, a lookup or a `where`, or the definitions of a value that
+a stage defines again, has the largest of their floors: of every member and every definition that
+the program can make, not of those that the run has made so far. A parameter or a local of an
+event, and a flow of an event, has its declared scale, else the size of its declared unit, the same
+for each occurrence: also a formula of an occurrence, while it runs and after it freezes. The rules
+are in [numerics.md](../language/numerics.md#how-a-floor-goes-through-an-expression).
 
 ### Change 41
 

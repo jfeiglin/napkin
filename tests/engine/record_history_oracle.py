@@ -68,7 +68,7 @@ def _fresh(live, observed):
     plan.units = _copy_tables(plan.units)
     comparisons = plan.units.comparisons = _copy_tables(plan.units.comparisons)
     comparisons.units = plan.units
-    comparisons.named = lambda name: plan.comparison_quantity(name, plan.comparison_scales)
+    comparisons.named = plan.comparison_quantity
 
     ref = Recorder(plan, dict(live.constants), dict(live.tolerance))
     ref.pieces = {name: list(pieces) for name, pieces in live.saved_pieces()}

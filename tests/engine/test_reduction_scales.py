@@ -99,10 +99,13 @@ def test_a_reduction_compares_with_the_same_scale_as_its_members(reader, filtere
 
 
 @pytest.mark.parametrize('reader', ['engine', 'reference'])
-def test_occurrence_sum_has_the_largest_floor_of_the_members_so_far(reader):
-    """Each sample is a choice of a fine and a coarse value: its floor is the larger, 1 L, and so is
-    that of their sum, before the second sample starts at hour two, after the first freezes, and
-    after. The samples lie inside that band at each time; samples outside both bands do not."""
+@pytest.mark.parametrize('choice', [True, False], ids=['choice', 'fine'])
+def test_occurrence_sum_has_the_floor_of_every_occurrence_that_the_program_can_make(reader, choice):
+    """Each sample is a formula of an occurrence, a choice of a fine and a coarse value or the fine one
+    alone: its floor is the size of its declared unit, 1 L, as for each occurrence of its event, and so
+    is that of their sum, before the second sample starts at hour two, after the first freezes, and
+    after. The samples lie inside that band at each time; samples outside it do not."""
+    chosen = ifelse(this.selectFine, this.fine, this.coarse) if choice else this.fine
 
     def program(amount):
         b = Builder({'h': {'time': 1}, 'L': {'volume': 1}})
@@ -113,7 +116,7 @@ def test_occurrence_sum_has_the_largest_floor_of_the_members_so_far(reader):
             value('selectFine', BOOL, True),
             event(
                 'sample',
-                value('c', 'L', formula(ifelse(this.selectFine, this.fine, this.coarse))),
+                value('c', 'L', formula(chosen)),
                 after(q(1, 'h')),
             ),
             event('again', after(q(2, 'h'), assign(this.selectFine, False), start(this.sample))),
@@ -138,13 +141,15 @@ def test_subtracting_a_member_cancels_its_scale_in_a_sum(reader):
 
 @pytest.mark.parametrize('reader', ['engine', 'reference'])
 @pytest.mark.parametrize('outside', [False, True], ids=['equal-stores', 'outside-sink'])
-def test_an_endpoint_reduction_has_the_largest_floor_of_its_flows_so_far(reader, outside):
+@pytest.mark.parametrize('coarse', [True, False], ids=['coarse-flow', 'fine-pipe'])
+def test_an_endpoint_reduction_has_the_largest_floor_of_every_flow_that_it_can_have(reader, outside, coarse):
     """The flows of an endpoint are a collection that grows during the run, and a `where` can select
-    any of them: the reduction has the largest floor of the flows that the endpoint had so far, the
-    coarse 1 L/h of the flow that its filter leaves out, at each time. Both destination stores start at
-    zero; the filter tells them apart by identity and keeps a temporary pipe to either the included
-    store or the outside SINK. The fine request lies inside that band; requests outside both bands
-    differ from zero."""
+    any of them: the reduction has the largest floor of every flow that the program can make at the
+    endpoint, at each time: the coarse 1 L/h of the flow that its filter leaves out, or of the pipe of
+    an event, which has the size of its unit whatever its request, before the pipe starts at hour one,
+    while it runs and after it finishes at hour two. Both destination stores start at zero; the filter
+    tells them apart by identity and keeps the pipe to either the included store or the outside SINK.
+    The fine request lies inside that band; requests outside it differ from zero."""
 
     def program(amount):
         b = Builder({'h': {'time': 1}, 'L': {'volume': 1}})
@@ -152,15 +157,18 @@ def test_an_endpoint_reduction_has_the_largest_floor_of_its_flows_so_far(reader,
         sink = b.entity('sink', value('stock', 'L', 0, lower=0))
         destination = SINK if outside else sink.stock
         kept = this.stock.outflow.flows.where(item.source == this.stock).where(other.stock != item.sink)
+        left_out = [flow('other', this.stock, other.stock, request=formula(this.coarse))] if coarse else []
         plant = b.entity(
             'plant',
             value('stock', 'L', 1, lower=0),
             value('fine', 'L/h', amount, scale=FINE_SCALE),
             value('coarse', 'L/h', amount, scale=1),
             flow('base', this.stock, sink.stock, request=formula(this.fine)),
-            flow('other', this.stock, other.stock, request=formula(this.coarse)),
+            *left_out,
             event(
-                'extra', flow('pipe', this.stock, destination, request=formula(this.coarse)), after(q(1, 'h'))
+                'extra',
+                flow('pipe', this.stock, destination, request=formula(this.coarse if coarse else this.fine)),
+                after(q(1, 'h')),
             ),
             event('add', after(q(1, 'h'), start(this.extra))),
             value('near', BOOL, formula(fsum(kept.request) == q(0, 'L/h'))),

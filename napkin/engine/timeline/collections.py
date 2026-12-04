@@ -65,7 +65,6 @@ from itertools import islice
 import numpy as np
 
 from ...core import expr as nodes
-from ...core.comparisons import Binding
 from ...core.errors import ExpressionError
 from ...program.record import Unavailable
 from ...program.refs import REDUCTIONS
@@ -462,35 +461,44 @@ class Collection:
             parts.append(member if condition is None else nodes.if_else(condition, member, fallback))
         return _aggregate(op, parts, self.spelled)
 
-    def binding(self, plan, unit, units, visible=None):
-        """The comparison scale of its value (`core.comparisons.Binding`, `Plan.comparison_quantity`):
-        of a read that selects among members, those members, whose largest floor it has; of a read of
-        members that no test or key selects among, the node of what it reduces or selects; None where
-        its unit gives the scale. The members of a dynamic collection are those that it had so far:
-        `visible(source, members)` gives those that had started at the time of a reader."""
-        if self.source is not None and self.op in ('at', 'sum', 'min', 'max'):
-            members = plan.members_ever(self.source)
-            if visible is not None:
-                members = visible(self.source, members)
-            names = tuple(nodes.ref(plan.project(m, self.steps)) for m in members)
-            newest = self.op == 'at' and self.key is None and self.keep is None and self.by is None
-            return Binding(unit, names, names[-1] if newest and names else None)
+    def floor(self, plan, unit):
+        """The floor source of its value for a comparison (`floors.Floors`): of a read that selects among
+        members, those members, whose largest floor it has, of members that change in a run every member
+        that the program can make (`Floors.members`); of a read of members that no test or key selects
+        among, the node of what it reduces or selects; None where its unit gives the floor."""
         if self.source is not None:
-            return None
+            return (
+                plan.floors.members(self.source, self.steps)
+                if self.op in ('at', 'sum', 'min', 'max')
+                else None
+            )
         if self.op in ('sum', 'min', 'max'):
             if not self.names:
-                return Binding(unit, unit)
+                return unit
             if all(test is None for test in self.tests):
-                selected_node = node_of(self, range(len(self.tests)))
-                return Binding(unit, selected_node, selected_node)
-            return Binding(unit, tuple(map(nodes.ref, self.names)))
+                return node_of(self, range(len(self.tests)))
+            return tuple(map(nodes.ref, self.names))
         if self.op != 'at':
             return None
         fixed = plan.chosen(self.name)
-        if fixed:
-            selected_node = nodes.ref(fixed)
-            return Binding(unit, selected_node, selected_node)
-        return Binding(unit, tuple(map(nodes.ref, self.names)))
+        return nodes.ref(fixed) if fixed else tuple(map(nodes.ref, self.names))
+
+    def definition(self, plan):
+        """The formula that supplies its value now (`Plan.comparison_quantity`), which its literal value
+        follows: of a read of the newest member of members that change in a run, that member's value;
+        of a read of members that no test or key selects among, what it reduces or selects; else
+        None."""
+        if self.source is not None:
+            if self.op != 'at' or self.key is not None or self.keep is not None or self.by is not None:
+                return None
+            members = plan.members_ever(self.source)
+            return nodes.ref(plan.project(members[-1], self.steps)) if members else None
+        if self.op in ('sum', 'min', 'max'):
+            if self.names and all(test is None for test in self.tests):
+                return node_of(self, range(len(self.tests)))
+            return None
+        fixed = plan.chosen(self.name) if self.op == 'at' else None
+        return nodes.ref(fixed) if fixed else None
 
 
 def member_at(members, source, key, read, units, t, spelled, plan, keep=None, by=None, entering=None):

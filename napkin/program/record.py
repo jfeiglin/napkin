@@ -262,6 +262,9 @@ class Manifest:
     everything: bool = True
     keys: tuple[Key, ...] = ()
 
+    # Each declared scale as the run evaluated it: of a value of a member or of the root at the start of
+    # the run, which its floor reads; of a value of an occurrence at its start, its own scale, which a
+    # reader's tolerance reads (its floor is its event's).
     comparison_scales: tuple[tuple[str, float], ...] = ()
     # First committed installation at which each mixed time-dependent rate was outside the pulse guard.
     unchecked_time_rates: tuple[tuple[str, Number], ...] = ()

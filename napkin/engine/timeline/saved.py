@@ -530,6 +530,10 @@ def restore(run, data):
     plan, parts = run.plan, dict(data)
     expressions = _expressions(plan.program)
     plan.started = run.started = True
+    # The declared scales that the run evaluated, which the floors read (`floors.Floors`), first.
+    plan.comparison_scales.update(
+        (name, abs(value)) for name, value in dict(parts['run'])['scales'] if value is not None
+    )
     made, log = {}, []
     for saved in parts['log']:
         kind, entry = saved[0], saved
@@ -563,9 +567,6 @@ def restore(run, data):
     plan.log = log
     _run(run, dict(parts['run']))
     _recorder(run.recorder, dict(parts['recorder']))
-    for entry in run.recorder.trace:
-        if entry.kind == 'finish':
-            plan.frozen_scales.update(entry.detail('scales') or ())
     run.chance.kept = set(dict(parts['draws'])['kept'])
     found = dict(parts['breaks'])
     breaks = run.breaks
@@ -592,9 +593,6 @@ def _run(run, found):
     run.env = {'t': run.now, **dict(found['env'])}
     run.bounds = {name: tuple(bounds) for name, bounds in found['bounds']}
     run.scales, run.sizes = dict(found['scales']), dict(found['sizes'])
-    run.plan.comparison_scales.update(
-        (name, abs(value)) for name, value in run.scales.items() if value is not None
-    )
     run.frozen = dict(found['frozen'])
     run.changes = {name: list(times) for name, times in found['changes']}
     run.written = dict(found['written'])

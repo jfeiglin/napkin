@@ -223,9 +223,9 @@ class Occurrences:
         if not value.boolean and isinstance(number, int | float) and not isinstance(number, bool):
             number = float(number)
         if value.scale is not None:
+            # Its own scale (`Run.own_scale`); its comparison floor is its event's (`floors.Floors`).
             run.scales[name] = float(run.truth(value.scale))
             plan.comparison_scales[name] = abs(run.scales[name])
-            plan.units.comparisons.floors.clear()
         bounds = [None, None]
         for k, bound in enumerate((value.lower, value.upper)):
             if bound is not None:
@@ -698,16 +698,14 @@ class Occurrences:
                     kind='retirement',
                 )
         # What is a formula at the finish freezes: a stage may have given a request or a capacity a
-        # formula, or a number in place of one.
-        observations, floors = {}, {}
+        # formula, or a number in place of one. Its floor stays its event's (`floors.Floors`).
+        observations = {}
         for name in dict.fromkeys((*made.formulas, *made.initial)):
             found = plan.values.get(name)  # none for a distribution-valued local
             if found is None or found.kind != FORMULA:
                 continue
             try:
                 frozen = run.value(name, observations=observations)
-                if type(frozen) in (float, int) and found.scale is None:
-                    floors[name] = plan.units.comparisons.frozen_floor(name)
             except (ExpressionError, ArithmeticError, ValueError, LookupError, SimulationError) as problem:
                 frozen = Unavailable(
                     f'{name} was not available when {made.id} finished at t = {t:g} h: {problem}'
@@ -732,10 +730,6 @@ class Occurrences:
             if observations
             else {}
         )
-        if floors:
-            plan.frozen_scales.update(floors)
-            plan.units.comparisons.floors.clear()
-            details['scales'] = tuple(floors.items())
         run.recorder.entry(t, 'finish', made.event.origin, made.id, **details)
         if run.moment.phase == 'conditions':
             run.moment.again = True

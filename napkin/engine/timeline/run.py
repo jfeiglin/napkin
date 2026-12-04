@@ -390,12 +390,8 @@ class Run:
                     resolving.remove(name)
             return self.scales[name]
 
-        comparisons = plan.units.comparisons
-        declared = comparisons.named
-        comparisons.floors.clear()
-        comparisons.named = lambda name: plan.comparison_quantity(
-            name, plan.comparison_scales, resolve=scale_of
-        )
+        # A floor that reads a declared scale that reads a value evaluates it, once (`floors.Floors`).
+        plan.comparison_scale = scale_of
         try:
             for name, value in plan.values.items():
                 if value.kind == DESCRIBED:
@@ -422,7 +418,7 @@ class Run:
                         f'{span(plan, name, low, high)}'
                     )
         finally:
-            comparisons.named = declared
+            plan.comparison_scale = None
         for name in sorted(plan.stocks):
             self.stock_state.open(name, self.env[name], node=plan.values[name].node)
         return {name: found for name, found in self.env.items() if name != 't'}
@@ -531,8 +527,9 @@ class Run:
         return value
 
     def units_for(self, tx):
-        """Use the stage's definitions for literal operands, inherited floors and selected members.
-        A later redefinition starts a new comparison cache. Committed reads keep the plan's cache."""
+        """Use the stage's definitions for literal operands and selected members. A later redefinition
+        starts a new cache of literal values; the floors, which no definition changes, are the plan's.
+        Committed reads keep the plan's cache."""
         plan = self.plan
         if tx is None or not tx.defined:
             return plan.units
@@ -545,8 +542,9 @@ class Run:
             units.comparisons = Comparisons(
                 units,
                 plan.units.comparisons.factor,
-                lambda name: plan.comparison_quantity(name, plan.comparison_scales, lookup, units=units),
+                lambda name: plan.comparison_quantity(name, lookup),
             )
+            units.comparisons.floors = plan.units.comparisons.floors
             units.comparisons.concrete_definitions = True
             tx.units = units
         return tx.units

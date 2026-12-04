@@ -398,7 +398,7 @@ def test_folding_a_chain_reuses_subtrees_until_its_named_binding_changes(use_arr
     for literal_root in (None, 2):
         if literal_root is not None:
             definitions[root] = expr.const(literal_root)
-            units.comparisons.floors.clear()
+            units.comparisons.literals.clear()  # a new definition
         reads.clear()
         for index in reversed(range(count)):
             node = expr.binary('sub', expr.ref(names[index]), expr.const(index))
@@ -439,7 +439,7 @@ def test_bound_columns_reuse_concrete_literal_chains_only_for_selected_rows_in_t
     for initial in (None, 2, 4):
         if initial is not None:
             definitions['alpha.y0'] = expr.const(initial)
-            policy.floors.clear()
+            policy.literals.clear()  # a new definition
         reads.clear()
         for k in reversed(range(count)):
             slot = f'this.y{k}'
@@ -469,7 +469,7 @@ def test_exact_sum_rounding_tracks_a_change_between_formulas_and_captured_number
     node = texts.read('a + b')
     for captured in (False, True, False):
         definitions['a'] = 1.0 if captured else expr.const(0.1)
-        units.comparisons.floors.clear()
+        units.comparisons.literals.clear()  # a new definition
         for a in (0.1, 0.4) if captured else (0.1,):
             if use_array:
                 result = arrays.values(node, {'a': np.array([a]), 'b': np.array([0.2])}, units, 1)[0]

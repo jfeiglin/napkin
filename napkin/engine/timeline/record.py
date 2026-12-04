@@ -1908,7 +1908,6 @@ class Reader:
         self.plan = _plan_of(program, record)
         self.units = self.plan.units
         self.comparison_scales = dict(record.manifest.comparison_scales)
-        self.frozen_scales = {}
         self.comparison_time = None
         self.units.comparisons = Comparisons(
             self.units,
@@ -1930,9 +1929,6 @@ class Reader:
         for position, entry in enumerate(record.trace):
             if entry.kind == 'finish':
                 self.finish_positions[entry.owner] = (entry.t, position)
-                self.frozen_scales.update(
-                    (name, (entry.t, size)) for name, size in entry.detail('scales') or ()
-                )
                 for name, reads in entry.detail('reads') or ():
                     self.read[name, entry.owner] = reads
             elif entry.kind in ('commit', 'fire'):
@@ -2190,8 +2186,9 @@ class Reader:
         the time of a change from what it reads, in canonical units; a LookupError for a value that
         has none then. Depth first, with no recursion (see the class)."""
         t = float(t)
-        if (self.definitions or self.starts) and self.comparison_time != t:
-            self.units.comparisons.floors.clear()
+        if self.definitions and self.comparison_time != t:
+            # A literal operand reads the definitions of the time; no floor changes.
+            self.units.comparisons.literals.clear()
         self.comparison_time = t
         stack, waiting = [name], set()
         while stack:
@@ -2230,37 +2227,9 @@ class Reader:
         return found
 
     def _comparison_quantity(self, name):
-        binding = self.plan.comparison_quantity(
-            name,
-            self.comparison_scales,
-            self._comparison_value,
-            visible=self._visible,
-            units=self.units,
-            given=self._given,
-        )
-        frozen = self.frozen_scales.get(name)
-        if frozen and frozen[0] <= self.comparison_time:
-            return binding._replace(floor=frozen[1], definition=None)
-        return binding
-
-    def _visible(self, source, members):
-        """The members of a dynamic collection that had started at the time of a comparison."""
-        t = self.comparison_time
-        if source[0] == 'occurrences':
-            return members.through(t)
-        return [
-            point
-            for point in members
-            if (owner := self.plan.occurrence_of(point[1])) is None or self.starts.get(owner, math.inf) <= t
-        ]
-
-    def _given(self, name):
-        """The definitions that a value had up to the time of a comparison, the first included."""
-        found = self.definitions.get(name)
-        if found is None:
-            return [self.plan.original(name)]
-        place = bisect_right([at for at, _ in found], self.comparison_time)
-        return [made for _, made in found[: max(place, 1)]]
+        """The run's floor of a value, which follows from the program alone, with its definition at the
+        time of a comparison."""
+        return self.plan.comparison_quantity(name, self._comparison_value)
 
     def _comparison_value(self, name):
         if name not in self.plan.values:

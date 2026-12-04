@@ -294,14 +294,18 @@ class Comparisons:
     """The scale of a numeric operand in the canonical units of this evaluation.
 
     A binding gives the name's declared unit size and either its own floor, the formula from which
-    it inherits a floor, or the sides that a read selects among. A literal threshold adopts the scale
-    of the quantity it is compared with. No floor reads a value of the run: a read that selects among
-    sides, members or definitions has the largest of their floors (docs/language/numerics.md).
+    it inherits a floor, or the sides that a read selects among, and the formula that supplies its
+    value now. A literal threshold adopts the scale of the quantity it is compared with. No floor
+    depends on the state of a run: a read that can select among sides, members or definitions has
+    the largest of their floors (docs/language/numerics.md). So each floor is found once (`floors`),
+    and only the literal values of operands (`literals`), which a new definition can change, are
+    found again after one.
     """
 
     def __init__(self, units, factor=DEFAULT_FACTOR, named=None):
         self.units, self.factor, self.named = units, factor, named
-        self.floors = {}
+        self.floors = {}  # the floor of each comparison and the values of its numbers, found once
+        self.literals = {}  # the literal values of named operands: a new definition clears them
         self.literal_gaps = {}
         self._operand_walks = {}
         self.concrete_definitions = False
@@ -545,10 +549,6 @@ class Comparisons:
             found = self.floors[key] = max(item.floor for item in contributors)
         return found
 
-    def frozen_floor(self, name):
-        """The formula's floor when retired, in a form that the record can serialize."""
-        return recorded_number(self.floor(expr.ref(name), expr.const(0)))
-
     def band_floor(self, left, right):
         return float(band_width(self.factor, self.floor(left, right), 0, 0))
 
@@ -569,9 +569,9 @@ class Comparisons:
 
     def literal_value(self, node):
         """An operand fixed entirely by authored literals. An explicit floor preserves
-        the formula that supplied the value. A change of definitions clears the binding cache."""
+        the formula that supplied the value. A change of definitions clears `literals`."""
         bound = bool(expr.names(node))
-        cache = self.floors if bound else self.literal_gaps
+        cache = self.literals if bound else self.literal_gaps
         # Neighbouring outputs can traverse the same retained definition chain. Its
         # literal and nonliteral subtrees are valid until the bindings or factor change.
         known = cache.setdefault(('literal operands', self.factor), {})
@@ -599,13 +599,13 @@ class Comparisons:
         """The once-rounded value when all selected operands are authored literals."""
         key = node, self.factor
         try:
-            return self.floors[key]
+            return self.literals[key]
         except KeyError:
             # A solver can evaluate this sum thousands of times against different
             # stock levels. Only a change of definition or policy can make it literal.
             exact = self.literal_value(node) if self.named is not None or not expr.names(node) else None
             replacement = float(exact) if isinstance(exact, Fraction) else None
-            self.floors[key] = replacement
+            self.literals[key] = replacement
             return replacement
 
     def literal_sum(self, node, rounded):
@@ -621,7 +621,7 @@ class Comparisons:
         bound = bool(expr.names(left) or expr.names(right))
         if bound and (bindings or self.named is None):
             return None
-        cache = self.floors if bound else self.literal_gaps
+        cache = self.literals if bound else self.literal_gaps
         key = left, right, self.factor
         if key not in cache:
             a = self.literal_value(left)
