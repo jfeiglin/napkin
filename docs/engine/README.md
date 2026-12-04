@@ -560,7 +560,7 @@ The kinds (`failures.KINDS`):
 | `member_twice` | A literal of a collection names one member two times. |
 | `not_stored` | A read of a stored value (`elapsed`) names a path that is no stored value. |
 | `rate_relation` | A request or a capacity reads a rate or a result that depends on it: a relation between rates needs a declared solver. |
-| `moving_read` | A connected set reads a rate or a result of another set that moves, and the engine cannot integrate the two sets together. |
+| `moving_read` | A connected set of stores reads a rate or a result of a declared solver whose answer moves between moments, and the engine does not integrate the two sets together. |
 | `reversed_range` | The lower end of a range is above its upper end. |
 | `assertion` | An assertion of the program does not hold. |
 | `reads_itself` | A value reads itself: a starting value, a formula or a comparison scale. |

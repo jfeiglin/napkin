@@ -25,11 +25,11 @@ problem is solved once in a round, after the stages commit, in the order of the 
 problem equal to the one that the solver settled on last is not solved again, as the oracle caches
 it; each solve is an entry `solve` of the trace, at its time and round.
 
-A problem that reads what moves (a store of the set through a setting, a relation or a domain, or
-the time) runs on `MovingDeclared`: its rates follow the state, solved at each trial state of the
-integration loop (`continuous/loop.py`), in a set of any size (change 3). Each evaluation of the rates
-counts against the budget of evaluations of the run (`Numerics.max_evaluations`), as an evaluation of
-the rates of Component and Sparse does.
+A problem that reads what moves (a store of the set through a setting, a relation or a domain, the
+time, or a rate or a result of another set that moves between moments) runs on `MovingDeclared`: its
+rates follow the state, solved at each trial state of the integration loop (`continuous/loop.py`), in
+a set of any size (change 3). Each evaluation of the rates counts against the budget of evaluations of
+the run (`Numerics.max_evaluations`), as an evaluation of the rates of Component and Sparse does.
 
 The answer is the library's, as it is: each number that a basis or an active set gives is exact
 (`solve.exact`), so at a vertex the answer has the numbers of the vertex, as exact arithmetic gives,
@@ -695,13 +695,15 @@ class DeclaredWay(Way):
 
 class Segment:
     """A segment of a moving set: from `start` to `end`, its dense output (`state(t)`), the events of
-    its last step (`loop.accept_step`; none at the end of the window), and whether it is plain: one
+    its last step (`loop.accept_step`; none at the end of the window), whether it is plain: one
     that ends at no event before the end of the window, at the last step that the loop accepted
-    before it stopped the run."""
+    before it stopped the run, and whether it ends where the next step of a way that it follows ends
+    (`followed`, `MovingDeclared.following`)."""
 
     def __init__(self, start, end, solution, event, plain=False, openings=None):
         self.start, self.end, self.solution, self.event = start, end, solution, event
         self.plain = plain
+        self.followed = False
         # The balances of the stores at the start of a held problem's segment, which its history opens
         # with: read when the segment is made, while the ledger stands there (`MovingDeclared._pieces`).
         self.openings = openings
@@ -739,7 +741,14 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
 
     A request below zero at a trial state counts as zero, and stops nothing; the loop tests the
     requests at the state that it accepts (`_test_requests`), by the rule of their sign
-    (`engine.requests`)."""
+    (`engine.requests`).
+
+    A problem that reads a rate or a result of another set that moves between moments follows that
+    set (`following`, `ways.Ways.integration`): a segment ends by the end of the next step of each way
+    that it follows, and its trial states read their rates on those steps. Nothing happens where such
+    a step ends: the answer there is untraced, and the next segment starts from the state there (`step`),
+    as after a cut. A set of stores that reads the rates of a moving solver stops the run
+    (`moving_read`)."""
 
     method = MOVING_DECLARED
     samples_at_opening = True
@@ -748,7 +757,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
     saved = 'low high region.signs region.rows'
     derived = (
         'region switch_layers switch_origins held_problem atol step_atol rtol cap_turns prefix snapped '
-        'trial armed'
+        'trial armed following'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -798,6 +807,9 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         )
         if self.held_problem:
             self.donor = None
+        # The ways that give the rates and results that move which the problem reads, by name: each
+        # segment ends by the end of their next steps (`peek`), and reads their rates on them.
+        self.following = run.ways.producers(self.connected.rates)
         formulas = {
             name: value.node
             for name in dependencies.formulas | {node.name for node in fields}
@@ -806,7 +818,11 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
 
         def moving(node):
             expansion = self.plan.field_inputs(self.plan.expansion(node))
-            return expansion.time or not expansion.leaves.isdisjoint(self.place)
+            return (
+                expansion.time
+                or not expansion.leaves.isdisjoint(self.place)
+                or not (expansion.leaves | expansion.formulas).isdisjoint(self.following)
+            )
 
         surfaces = [
             pair
@@ -819,7 +835,9 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         defined = self.former.region.defined if self.former.region is not None else ()
         self.region = Region(surfaces, lookups, defined)
         self.switch_layers = integrate.switch_layers(self.region.surfaces, formulas)
-        if defined:
+        if defined or self.following:
+            # The problem reads what it reads at the time of the trial state, through the region
+            # (`Former._reader`): a rate that it follows moves inside a step.
             self.former.region = self.region
         self.switch_origins = integrate.flow_switches(settings.items(), formulas, moving)
 
@@ -1241,21 +1259,28 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         self._settle(self.t0, self.run.consumed_in(self.region.surfaces, self.t0))
 
     def peek(self):
-        """The end of the next segment, which is made now if it is not yet (`_next`)."""
+        """The end of the next segment, which is made now if it is not yet (`_next`): by the end of the
+        window, and of the next step of each way that it follows (`following`)."""
         if self.snapped:
             return math.inf
         if self.pending is None:
-            until = self.smooth_until(self.t, self.run.limit)
+            window = self.smooth_until(self.t, self.run.limit)
+            until = min((window, *(way.peek() for way in dict.fromkeys(self.following.values()))))
             if self.t >= until:
-                return math.inf
+                return math.inf  # a way that it follows commits its step that ends here first
             self.pending = self._next(until)
+            self.pending.followed = until < window
         return self.pending.end
 
     def step(self, levels=()):
         """Commit the next segment; at an event a store meets or leaves its bound, and the problem
         is solved there. Gives the stores and the rates and results that change, and whether an
-        event ended the segment (a plain segment, which ends before a failure, has none)."""
+        event ended the segment (a plain segment, which ends before a failure, has none). Where the
+        segment ends at no event, at the end of a step of a way that it follows, the answer there is
+        untraced, as at a cut (`cut`)."""
         segment = self.pending
+        passing = segment.followed and not segment.event and not segment.plain
+        answer = self._at(segment.end, self._state(segment.end)) if passing else None
         self._commit(segment.end)
         self.run.now = segment.end
         due = segment.due(self.run.clock.apart(segment.end))
@@ -1264,7 +1289,11 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         for name in levels:
             if name in self.place:
                 self.y[self.place[name]] = levels[name]
-        if segment.plain:
+        if passing:
+            flows, results, _, self.former.requests = answer
+            self.value[:] = flows
+            self.results.update(results)
+        if segment.plain or passing:
             return list(self.stores), sorted(set(self.recorded) | set(self.connected.results)), False
         contacted = {pair: at for at, pair, kind in due if kind == 'switch'}
         departing = [name for _, name, kind in due if kind == 'release']

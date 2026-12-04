@@ -5,8 +5,7 @@ matrix exponential of mpmath.
 Where the code of a row runs only on one method, the test forces that method
 (`Configuration.method`) and checks that the set runs on it, so that a change of the engine's own
 choice of method keeps the test on its code. Every other model runs with the method that the plan
-chooses. A test that fails today is a strict xfail that names the section of the audit and the package
-of the repair that changes its answer.
+chooses.
 """
 
 import math
@@ -32,10 +31,6 @@ from tests.store_entries import on_disk
 
 # Rates that local sharing or a solver gives as constants, and sums of them: right to roundoff.
 EXACT = {'rel': 1e-12, 'abs': 1e-12}
-
-
-def xfail(reason):
-    return pytest.mark.xfail(strict=True, reason=reason)
 
 
 def compiled(text, tables=None):
@@ -634,12 +629,11 @@ provider:
 """
 
 
-@xfail('audit 6.7, found by package V3; package L2')
 def test_a_solver_whose_flow_asks_the_rate_of_a_set_that_moves():
-    """A request can read the rate of another set (docs/language/flows-and-solvers.md). Today the run
-    stops at 0 h: the engine runs no declared solver that follows a set that moves. With
-    r = e^(-t/10), fair sharing of 4 L/h serves both requests by one fraction 4 / (5 + r): east gets
-    4r / (5 + r) L/h, so east.stored = 40 ln(6 / (5 + r)) L, and west.stored = 4t L - east.stored."""
+    """A request can read the rate of another set (docs/language/flows-and-solvers.md). The declared
+    solver follows the set that moves (`MovingDeclared`). With r = e^(-t/10), fair sharing of 4 L/h
+    serves both requests by one fraction 4 / (5 + r): east gets 4r / (5 + r) L/h, so
+    east.stored = 40 ln(6 / (5 + r)) L, and west.stored = 4t L - east.stored."""
     model, record = ran(FOLLOWING_SOLVER)
     times = [1, 5, 10]
     east = [40 * math.log(6 / (5 + math.exp(-t / 10))) for t in times]

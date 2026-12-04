@@ -37,8 +37,8 @@ KINDS = {
         'rates needs a declared solver.'
     ),
     'moving_read': (
-        'A connected set reads a rate or a result of another set that moves, and the engine cannot '
-        'integrate the two sets together.'
+        'A connected set of stores reads a rate or a result of a declared solver whose answer moves '
+        'between moments, and the engine does not integrate the two sets together.'
     ),
     'reversed_range': 'The lower end of a range is above its upper end.',
     'assertion': 'An assertion of the program does not hold.',
