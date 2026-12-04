@@ -126,7 +126,7 @@ def table(n):
 
 def solved(n):
     """A solver whose constraint reads the head of a chain of formulas of the top level, which the
-    check of what a solver may say reads through (`model/solvers.py`)."""
+    check of what a solver may say reads through (`program/solvers.py`)."""
     rows = [f'v{k} = formula(v{k + 1} + 0 L/h)' for k in range(n - 1)] + [f'v{n - 1} = formula(1 L/h)']
     rows += [
         'plant:',

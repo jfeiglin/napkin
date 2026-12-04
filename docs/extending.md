@@ -117,7 +117,7 @@ the tests that a new function needs. Do these steps in order:
      `engine/timeline/record.py`. `tests/core/test_corners.py` fails until they have it.
 5. Write it in the picture: `_FUNCTIONS` in `draw/notation.py` gives its LaTeX. `draw/triggers.py`
    writes any other function by its name.
-6. Check what a solver can say with it: `call` in `model/solvers.py` refuses a function of an
+6. Check what a solver can say with it: `call` in `program/solvers.py` refuses a function of an
    unknown as `nonlinear`, except the functions that it names. Change it only for a function that is
    affine or convex.
 7. Add the function to `tests/reference/evaluate.py` (`_fn`), or let the interpreter refuse it by
@@ -177,7 +177,7 @@ A collection operation is a call after a dot on a collection, such as `.where(..
    the methods Sparse and MovingDeclared.
 7. Add it to the proofs: `program/proofs.py` (`never_falls` reads the members that a view can name)
    and `program/reach.py`.
-8. Add it to `model/solvers.py` when a solver can read it, and to `draw/things.py`,
+8. Add it to `program/solvers.py` when a solver can read it, and to `draw/things.py`,
    `draw/notation.py` and `draw/triggers.py` for the picture and its words.
 9. Run it in the reference interpreter: `tests/reference/from_program.py` and `evaluate.py`.
 10. Raise `LANGUAGE_VERSION`. Describe the operation in

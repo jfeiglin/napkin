@@ -26,11 +26,11 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 | 0 | V4 | A differential test across the methods | Tests | Merged (0cac95e) |
 | 1 | R1, E1, F1 | Sparse sees each change. The reference of rule E and its census. Removal of dead code | A, tests, R | Merged: R1 (b3ca6a0), F1 (9ebce38), E1 (a06d5a0). [The census of rule E](audit/rule-e-census.md): no case of `tools/verify.py` changes, and each problem has one fixed point |
 | 2 | N1, N2, P1, F2 | One module of tolerances. One band for a bound. Commands and store. One program checker | R, A | Merged: N1 (b87e85c), P1 (cf9a6b0), F2 (a77bac5), N2 (3296993) |
-| 3 | L1, S1, F3 | One interface of a method. One builder of selections. One resolver of paths | R, A | Merged: F3 (75c5f29), S1 (9c08ee2). L1 runs |
-| 4 | L2, S2, F4 | One integration loop. A new HiGHS instance for each solve. One fold of the core | A, R | Merged: F4 (762caf2). S2 runs. L2 waits for L1 |
-| 5 | L3, A1, F5 | Component as a closed form. One adapter of SciPy. One collection | A, R | Waits |
+| 3 | L1, S1, F3 | One interface of a method. One builder of selections. One resolver of paths | R, A | Merged: F3 (75c5f29), S1 (9c08ee2), L1 (d3743ca) |
+| 4 | L2, S2, F4 | One integration loop. A new HiGHS instance for each solve. One fold of the core | A, R | Merged: F4 (762caf2). L2 and S2 run |
+| 5 | L3, A1, F5 | Component as a closed form. One adapter of SciPy. One collection | A, R | F5 runs early: it needs only F4. L3 and A1 wait for L2 |
 | 6 | D2, DY1, F6 | One level of a stock. `napkin.dynamics` on public interfaces. Bands at compile time | R, A | Waits |
-| 7 | E2, D2c, F7 | Rule E of sharing. Removal of the ledger. Rules of declared solvers once | R, A | F7 runs early: it needs only F3. E2 and D2c wait |
+| 7 | E2, D2c, F7 | Rule E of sharing. Removal of the ledger. Rules of declared solvers once | R, A | Merged: F7 (475b434), early: it needs only F3. E2 and D2c wait |
 | 8 | C1, X1 | One locator of crossings. One serializer and checkpoint | A, R | Waits |
 | 9 | C2, M1 | Surfaces and the rest on a switch. Moments touch only what changed | A, R | Waits |
 | 10 | Z1, Z2, F8 | An immutable plan and resume without replay. Kinds, guards and documents | R | Waits |
@@ -42,6 +42,7 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 | 0 | 30a2d3b | 13,896 passed, 4 skipped, 49 strict xfails | 258 of 258 cases agree with the start (c7c23b2). No case breaks a rule of a record. |
 | 1 | 0c0aaba | 13,768 passed, 4 skipped, 37 strict xfails | 258 of 258 cases agree with wave 0 (30a2d3b). No case breaks a rule of a record. |
 | 2 | 3296993 | 13,799 passed, 4 skipped, 36 strict xfails | 244 of 258 cases agree with wave 1 (0c0aaba). The other 14, `heat_wave_blackout` and its variants and `prototype@0.5y`, read their values at moved times, as the change of answers of N2 lists. No case breaks a rule of a record. |
+| 3 | d3743ca | 13,892 passed, 4 skipped, 38 strict xfails. Five tests of a closed pipe failed: since S1, the message of a ring named the closed pipe as a flow of its part. Fixed in 35c800f | 257 of 258 cases agree with wave 2 (3296993). The other, `prototype@0.5y`, reads its values at moved times, as the change of answers of S1 lists. Two checkpoints save their state in the new form of L1. No case breaks a rule of a record. |
 
 ## The defects and their packages
 
@@ -56,7 +57,7 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 | 3.7 A stock held on its bound moves through it | D2 |
 | 3.8 MovingDeclared stops a run for its size | R1 (fixed) |
 | 3.9 The two front ends accept different programs | F2 (fixed) |
-| 3.10 Smaller defects | P1, L1, X1 |
+| 3.10 Smaller defects | P1 (fixed: the trails, the read graph, the store, `napkin sample`), L1 (fixed: `Plan.connect` and `Plan.expansion`), X1 |
 | 4.1 A store cannot slide on its bound | E2 |
 | 4.2 A residue of roundoff stops the run | D2 |
 | 4.3 Integration makes no progress | N2 (fixed: the small model completes), C1, F6 |

@@ -198,7 +198,6 @@ GUARDS = {
     'napkin/model/language/evidence.py': [*EVIDENCE, 'scenarios/tests/test_assumption_review.py'],
     'napkin/model/library.py': [*EVIDENCE, 'scenarios/tests/test_library_integrity.py'],
     'napkin/model/load.py': ['tests/evidence/test_evidence_tools.py'],
-    'napkin/model/solvers.py': SOLVERS,
     'napkin/model/support.py': EVIDENCE,
     'napkin/model/views.py': [
         'tests/test_api.py',
@@ -252,6 +251,7 @@ GUARDS = {
         'tests/engine/test_keyed_records.py',
     ],
     'napkin/program/refs.py': ['tests/model/test_deep_chains.py'],
+    'napkin/program/solvers.py': SOLVERS,
     # The engine: its studies, reports and estimators.
     'napkin/engine/*.py': ENGINE,
     'napkin/engine/allocation.py': [
@@ -559,6 +559,7 @@ GUARDS = {
         'tests/engine/test_clock.py',
     ],
     'napkin/engine/timeline/network.py': [
+        'tests/engine/test_closed_connections.py',
         'tests/engine/test_sharing_plan.py',
         'tests/engine/test_local_sharing.py',
         'tests/engine/test_local_sharing_rule.py',

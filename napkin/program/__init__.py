@@ -11,6 +11,9 @@ build them in Python. It imports nothing of napkin but `napkin.core`.
   the request of what to record.
 - `record`: the record of a run: histories of pieces, the trace, the manifest.
 - `check`: the resolver of paths and the invariants that an engine relies on, each with a code.
+- `solvers`: the rules of a declared solver, defined once: the forms that its constraints and its
+  objectives may take, what makes them nonlinear, the rates that take part in its decision, and one
+  solver for each connected set, each refused with a code.
 - `build`: the builders that make programs, with `Builder.finish`, which checks them.
 - `canonical`: the canonical bytes of a program and of a configuration, for the key of a stored run,
   and `decode`, which reads them back.
