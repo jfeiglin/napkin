@@ -351,6 +351,13 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   in the saved state of a checkpoint, and the test hooks `LEDGER_PROBE` and `probed()` (audit 6.4). The
   budget of a history counts every piece. The tests that probed the ledger test the rules of every
   record. No record changes (D2c).
+- A stored number whose start value misses its range only by the band of the value at its bound
+  starts on the bound, as a write does; past the band the run stops, as before. A local of an
+  occurrence takes the same test, where any amount outside its range stopped it. An infinite start
+  value outside its range now stops the run. A store of an occurrence finishes empty within the band
+  of a residue at zero, the roundoff of what went through it included. The slack of an integrator
+  (`Run.amount_tolerance`) is no longer a band of any test; an architecture test guards it. No case
+  of `tools/verify.py` changes (D2g).
 - `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
   `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
   heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).
