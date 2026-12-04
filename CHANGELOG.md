@@ -316,6 +316,9 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   installed SciPy, so a release of SciPy that breaks one fails that test, and
   `tests/architecture/test_scipy.py` fails if another module of the engine uses a private part of SciPy.
   No answer changes (audit 5.11) (A1).
+- Sparse and Component read their collections through the one `Collection` object of the plan, as
+  every other reader does; the plan's views of the reads by kind (`Plan.reductions`, `Plan.keyed`,
+  `Plan.dynamic`) are deleted. No answer changes (audit 5.1) (F5).
 - `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
   `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
   heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).
