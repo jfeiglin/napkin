@@ -65,7 +65,6 @@ from ...core.evaluation import ARITHMETIC, failure
 from ...core.evaluation import function as evaluation_function
 from ...core.units import UnitRegistry, UnitSystem
 from ...program.record import Unavailable
-from .. import departure
 from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop
 from ..continuous.scipy_adapter import C, end_at, step_solution
@@ -84,6 +83,8 @@ from ..surfaces import (
     control,
     difference,
     equivalent_control,
+    held_flags,
+    held_nets,
     leaving,
     stepping,
 )
@@ -1360,7 +1361,7 @@ class Sparse(MovingTransfers, Way):
 
     def _net(self, carried, *, allocation=False, watched=None):
         """The net rate into each store. The departure comparison applies to the held stores, or to
-        `watched` where given (`departure.settle` also compares the stores that it just released)."""
+        `watched` where given (`surfaces.held_flags` also compares the stores that it just released)."""
         change = self.incidence @ carried
         held = self.lower_flags | self.upper_flags
         compared = held if watched is None else watched
@@ -1368,7 +1369,7 @@ class Sparse(MovingTransfers, Way):
         if compared.any():
             # On a held face, proportional shares can sum a last bit above the inflow.
             # Use the same flow-balance roundoff as Lines; an interior level keeps its headroom.
-            change = departure.rates(
+            change = held_nets(
                 change,
                 gross,
                 compared,
@@ -1929,7 +1930,7 @@ class Sparse(MovingTransfers, Way):
 
     def _flags(self):
         """The flags of a new segment: a store on a bound is held there while its sharing keeps it,
-        by the rule of every method (`departure.settle`): where its sharing with it free moves it back
+        by the rule of every method (`surfaces.held_flags`): where its sharing with it free moves it back
         past the bound that it left, no rates hold just after the moment and the run stops by name."""
         y = self.y
         at_lower, at_upper = self.faces.flags(y)
@@ -1939,9 +1940,7 @@ class Sparse(MovingTransfers, Way):
             self.lower_flags, self.upper_flags = low, high
             return self.field(self.t, y, allocation=True, watched=watched)
 
-        self.lower_flags, self.upper_flags = departure.settle(
-            at_lower, at_upper, nets, lambda i: self.stores[i]
-        )
+        self.lower_flags, self.upper_flags = held_flags(at_lower, at_upper, nets, lambda i: self.stores[i])
 
         self.armed_faces = self.faces.armed(self.lower_flags, self.upper_flags, releases=self.held_levels)
         if self.constant_requests:

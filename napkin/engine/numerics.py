@@ -16,12 +16,12 @@ from fractions import Fraction
 
 import numpy as np
 
-# Release from a bound (`departure`).
+# Release from a bound (`surfaces.released`).
 
 RELEASE_FACTOR = 1e-12
 """A stock leaves its bound only by a net rate above this part of the gross traffic at it."""
 RELEASE_EXACT_FACTOR = Fraction(1, 10**12)
-"""RELEASE_FACTOR as an exact fraction, for the test of the individual rates (`departure.refined`)."""
+"""RELEASE_FACTOR as an exact fraction, for the test of the individual rates (`surfaces.released_exactly`)."""
 SUM_ROUNDOFF = 32 * np.finfo(float).eps
 """The roundoff of a float sum, as a part of its gross size (of a row: of its largest term)."""
 
@@ -52,7 +52,7 @@ def residue_band(factor, floor, level, traffic=0.0, rate=0.0, t=0.0):
 
     The sums add to the stock the amounts in and out of it, `traffic` in all. SUM_ROUNDOFF is the
     roundoff of a float sum as a part of its gross size, as for the net rate of a stock at its bound
-    (`departure`): each addition rounds by at most half a unit in the last place of its result, so its
+    (`surfaces.released`): each addition rounds by at most half a unit in the last place of its result, so its
     32 units of the epsilon bound 64 additions of the gross size, more than the terms of a step (the
     twelve stages of an integrator and the level, or the terms of a closed form). The band of the stock
     covers the size of the level, and the roundoff that of the amounts.

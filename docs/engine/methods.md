@@ -370,7 +370,7 @@ its two ends:
   An exact touch from inside counts. A stationary stock on its bound, or an inward departure, does not.
 - **From a bound: the band.** One test tells whether a stock is on its bound: its level is in the
   comparison band of the stock at the bound, or past the bound (`numerics.on_bound`, with
-  `numerics.bound_band`). The flags that `departure.settle` starts from use it
+  `numerics.bound_band`). The flags that `surfaces.held_flags` starts from use it
   (`StockFaces.flags`). A step that starts in the band of a bound, at the bound or past it, makes no
   event at its start. Its event is the first exit from the band past the bound, or, after an exit from
   the band on the inside, the first arrival at the bound (the band rule of `locate.first_change`). So
@@ -388,18 +388,19 @@ its two ends:
 ## Release from a bound
 
 A stock on a bound leaves it only when its net rate away from the bound is strictly more than a
-limit. The limit is 10⁻¹² of its gross traffic (`napkin/engine/departure.py`). The gross traffic is
-the sum of its incoming and outgoing rates. Equality keeps the bound.
+limit. The limit is 10⁻¹² of its gross traffic (`surfaces.released`: the bound of a stock is a surface
+with one side, `napkin/engine/surfaces.py`). The gross traffic is the sum of its incoming and outgoing
+rates. Equality keeps the bound.
 
 - Near that boundary, the engine compares the individual rates in exact arithmetic before they cancel
-  (`departure.refined`).
+  (`surfaces.released_exactly`).
 - When numerical uncertainty still covers the boundary, the stock keeps its bound and the trace gets
-  a `settle` entry with a near-tie (`departure.record_tie`).
+  a `settle` entry with a near-tie (`surfaces.record_tie`).
 - Local sharing decides which stocks stay on their bounds by one solve with each stock held
   (`network.Instant.settle`, rule E): a stock whose net rate moves it off its bound is free just
   after the moment, and the rates stay the same. Sparse and Component (`Sparse._flags`), Declared
   (`DeclaredWay._settled`) and MovingDeclared (`MovingDeclared._settle`) use one loop
-  (`departure.settle`): a store whose rates with it held move it off its bound is released, and the
+  (`surfaces.held_flags`): a store whose rates with it held move it off its bound is released, and the
   rates are found again. Where its rates with it free move it back past the bound that it left, no
   rates hold just after the moment, and the run stops by name
   ([change 10](../design/decisions.md#change-10)). A store on both of its bounds leaves only the one

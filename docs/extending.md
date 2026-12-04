@@ -21,7 +21,7 @@ files and the functions of today's code. The paths are relative to `napkin/`, un
 
 **One owner for each decision.** Each decision of the language or the engine has one owner: one
 function that makes it. Every other part calls that function and does not make the decision again.
-For example, `core/comparisons.py` owns the comparison band. `engine/departure.py` owns the rule
+For example, `core/comparisons.py` owns the comparison band. `engine/surfaces.py` owns the rule
 that releases a stock from a bound, and `program/check.py` owns the invariants of a program. Before
 you add a rule, find its owner. When no owner exists, make one function the owner, and make every
 caller use it.
@@ -196,14 +196,14 @@ a formula takes inside a segment, and how much a full stock can pass.
 | The instances of the methods of a run, and their rebuild at a moment | `engine/timeline/ways.py` |
 | What every method gives the timeline | `Way` in `engine/timeline/way.py` |
 | The methods | `engine/timeline/family.py`, `lines.py`, `component.py`, `sparse.py` and `declared.py` (`DeclaredWay`, `MovingDeclared`) |
-| Shared owners | `engine/allocation.py`, `engine/departure.py`, `engine/continuous/`, `core/comparisons.py` |
+| Shared owners | `engine/allocation.py`, `engine/surfaces.py`, `engine/continuous/`, `core/comparisons.py` |
 | The state at a stop | `engine/timeline/saved.py` |
 
 Do these steps in order:
 
 1. Write the decision as one question, such as "Does a stock leave a bound?".
 2. Find the owner of the decision in [docs/engine/owners.md](engine/owners.md). When it has none,
-   write one function in a shared module, such as `engine/departure.py` or `engine/allocation.py`.
+   write one function in a shared module, such as `engine/surfaces.py` or `engine/allocation.py`.
 3. Make each method call the owner. Remove every copy of the decision from the methods. A method
    still supplies its own operands: its state, its rates and its time.
 4. Keep the rule through a stop: `engine/timeline/saved.py` must save and restore what the rule

@@ -252,7 +252,7 @@ def _simulation_error(node):
 def _text(node, texts):
     """Whether an expression gives words: a string, an f-string or a name bound to one, apart from a
     name of the program (`_path`). The arguments of a call are not looked into: a test may compare a
-    message with what the engine's own text gives (`departure.no_rates`)."""
+    message with what the engine's own text gives (`surfaces.no_rates`)."""
     if isinstance(node, ast.Constant):
         return isinstance(node.value, str) and not _path(node.value)
     if isinstance(node, ast.JoinedStr):
@@ -420,7 +420,7 @@ def test_the_scan_finds_a_test_that_matches_the_words_of_a_failure(snippet):
         "assert record.failure.detail('kind') == 'evaluation'",
         "assert 'tank.water' in record.failure.detail('message')",
         "with pytest.raises(SimulationError) as stopped:\n    run()\nassert stopped.value.kind == 'frozen'",
-        "assert str(stopped.value) == departure.no_rates('s', True)",
+        "assert str(stopped.value) == surfaces.no_rates('s', True)",
         "assert any(name in record.failure.detail('message') for name in names)",
         "with pytest.raises(ValueError, match='a division by zero'):\n    run()",
     ],

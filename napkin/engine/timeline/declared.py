@@ -60,14 +60,24 @@ from scipy.integrate import OdeSolution
 
 from ...core import expr as nodes
 from ...core.errors import ExpressionError
-from .. import departure
 from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop
 from ..continuous.transfers import HeldAmounts, MovingAmounts
 from ..failures import SimulationError
 from ..numerics import HIGHS_FEASIBILITY
 from ..solve import INFEASIBLE, SolveFailure, Solver
-from ..surfaces import REPEL, REST, case, difference, leaving, stepping
+from ..surfaces import (
+    REPEL,
+    REST,
+    case,
+    difference,
+    held_flags,
+    held_nets,
+    leaving,
+    record_tie,
+    released_exactly,
+    stepping,
+)
 from ..surfaces import text as switch_text
 from .contacts import continued_lines, put_bounds, put_lines
 from .former import Former
@@ -276,7 +286,7 @@ class DeclaredWay(Way):
                 self._trace_answer(t, solved=False)
                 return answer, low & ~leaving, high & ~leaving
         x = self._solved(t, problem, arrays)
-        # The release rule of every method (`departure.settle`), with the problem formed and solved
+        # The release rule of every method (`surfaces.held_flags`), with the problem formed and solved
         # again whenever the flags change. A store on both of its bounds stays there.
         pinned = low & high
         solved = {'flags': (low.copy(), high.copy()), 'answer': (signature, x, self._values(arrays, x))}
@@ -291,7 +301,7 @@ class DeclaredWay(Way):
                 solved['answer'] = (again[2], found, self._values(again[1], found))
             return self._face_rates(solved['answer'][2][0], watched, publish=True)
 
-        one_low, one_high = departure.settle(
+        one_low, one_high = held_flags(
             low & ~pinned, high & ~pinned, nets, lambda i: self.stores[i], *self._who()
         )
         low, high = one_low | pinned, one_high | pinned
@@ -301,7 +311,7 @@ class DeclaredWay(Way):
         return (flows, results), low, high
 
     def _who(self):
-        """The words of this solver in the failure of `departure.settle`."""
+        """The words of this solver in the failure of `surfaces.held_flags`."""
         return f'the solver {self.declared.id} has no answer that holds', 'its answer'
 
     def _moved(self, flows, stores, low, inward):
@@ -325,7 +335,7 @@ class DeclaredWay(Way):
         def terms(i):
             return carried[ends[IN].of(i)], carried[ends[OUT].of(i)]
 
-        result = departure.rates(delta, traffic, held, terms)
+        result = held_nets(delta, traffic, held, terms)
         # Only a small difference of opposing measured legs needs a second solve.
         # A value taken directly from an authored request or hard bound is known.
         candidates = (
@@ -347,11 +357,9 @@ class DeclaredWay(Way):
             # The answer is exact where a basis or an active set gives it (`solve.exact`): each rate
             # is known to its own roundoff.
             error = sum(math.ulp(float(carried[c])) for c in legs)
-            result[i], unresolved = departure.refined(incoming, outgoing, error)
+            result[i], unresolved = released_exactly(incoming, outgoing, error)
             if unresolved and publish:
-                departure.record_tie(
-                    self.recorder, self.former.t, self.stores[i], delta[i], traffic[i], error
-                )
+                record_tie(self.recorder, self.former.t, self.stores[i], delta[i], traffic[i], error)
         return result
 
     def physical_rates(self, flows, requests=None):
@@ -863,7 +871,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         from that bound (`_face_rates`), zero where the comparison keeps it there (`books.py`); a store
         held on both of its bounds stays. So a held store leaves the band of its bound (the event
         `release` of `StockFaces.armed`) only where the rule of every method releases it
-        (`departure.settle`)."""
+        (`surfaces.held_flags`)."""
         held = self.low | self.high
         if not held.any():
             return net
@@ -918,9 +926,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             finally:
                 self.trial = None
 
-        self.low, self.high = departure.settle(
-            self.low, self.high, nets, lambda i: self.stores[i], *self._who()
-        )
+        self.low, self.high = held_flags(self.low, self.high, nets, lambda i: self.stores[i], *self._who())
         flows, results = answered['answer']
         self._trace_answer(t, solved=True)
         changed = self._publish(t, flows, results)

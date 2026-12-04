@@ -55,8 +55,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .. import departure, sharing
+from .. import sharing
 from ..numerics import CLAIM_FLOOR
+from ..surfaces import held_net
 from . import plan as plans
 from .pools import Csr
 
@@ -495,7 +496,7 @@ class Instant:
         """The values of the flows of one coupled part as they hold just after the instant (the rule
         of every moment: the rates over the interval after a moment are those of the state just after
         it), and the flags of its stores then. One solve with each store held on its bounds decides (a
-        sign test): a store held on one bound whose net rate moves it off (`departure.rate`: by more than
+        sign test): a store held on one bound whose net rate moves it off (`surfaces.held_net`: by more than
         the roundoff of its flows) is free just after, and its flag is cleared; every other store stays
         held. The values are the same with the store free: under rule E, the face of a store that its
         net rate leaves limits nothing, and its pull or push raises nothing (an empty store whose
@@ -531,9 +532,7 @@ class Instant:
             incoming = net.carried(full, self.asked, net.ends[IN].of(s))
             outgoing = net.carried(full, self.asked, net.ends[OUT].of(s))
             inflow, outflow = float(incoming.sum()), float(outgoing.sum())
-            found.append(
-                (s, departure.rate(inflow - outflow, inflow + outflow, lambda: (incoming, outgoing)))
-            )
+            found.append((s, held_net(inflow - outflow, inflow + outflow, lambda: (incoming, outgoing))))
         full[part] = 0.0
         return found
 

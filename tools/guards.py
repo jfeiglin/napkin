@@ -310,13 +310,6 @@ GUARDS = {
         'tests/engine/test_simultaneous_stock_bounds.py',
         'tests/engine/test_timeline_bounds.py',
     ],
-    'napkin/engine/departure.py': [
-        'tests/engine/test_stock_departure_rule.py',
-        'tests/engine/test_audit_switch_departure.py',
-        'tests/engine/test_contact_departures.py',
-        'tests/engine/test_bound_release.py',
-        'tests/engine/test_departure_once.py',
-    ],
     'napkin/engine/digest.py': [
         'tests/test_store.py',
         'tests/test_api.py',
@@ -448,6 +441,11 @@ GUARDS = {
         'tests/engine/test_moving_key_contact.py',
         'tests/reference/test_switch_band.py',
         'tests/audit/test_repro_feedback.py',
+        # The bound of a stock: its release.
+        'tests/engine/test_stock_departure_rule.py',
+        'tests/engine/test_contact_departures.py',
+        'tests/engine/test_bound_release.py',
+        'tests/engine/test_departure_once.py',
     ],
     'napkin/engine/uncertainty.py': [
         'tests/test_spread.py',
