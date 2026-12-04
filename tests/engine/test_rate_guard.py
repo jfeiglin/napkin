@@ -524,3 +524,29 @@ yard:
         assert not tuple(record.entries('rate_unresolved'))
         counts.append(len(checks))
     assert counts[1] <= 2 * counts[0]
+
+
+@pytest.mark.parametrize('method', ('sparse', 'component', 'moving_declared'))
+def test_a_switch_whose_two_moving_sides_turn_inside_a_step_gives_no_note(method):
+    # Both sides of the switch move with the clock, and their difference turns at 2.95 h, between its
+    # roots (5.9 ∓ √2.81) / 2 h: the step over that time does not hold the switch on one side
+    # (`RateGuard.holds`), so the guard of the authored rate reads the switch. On each cell of the step
+    # away from the roots, the guard decides the switch from its two moving sides together
+    # (`RateGuard._order`), and the rate there is one constant: the step needs no note. The request is
+    # 10 L/h outside the roots and 1 L/h between them.
+    model = use_method(
+        """scenario "A switch whose two sides turn inside a step"
+    horizon 6 h
+yard:
+    water: L = 0 L scale 1 L
+    flow fill: SOURCE -> this.water
+        request = formula(10 L/h if (t - 3 h) * (t - 3 h) / (1 h) > 1 h - t / 10 else 1 L/h)
+""",
+        method,
+        'fill',
+    )
+    record = Run(Plan.of(model.program, model.configuration)).run()
+    assert record.failure is None and record.end == 6
+    water = record.history(Key('yard', ('water',))).at(6)
+    assert water == pytest.approx(60 - 9 * np.sqrt(2.81), rel=1e-12)
+    assert not tuple(record.entries('rate_unresolved'))
