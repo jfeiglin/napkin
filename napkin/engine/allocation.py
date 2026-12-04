@@ -28,6 +28,7 @@ import numpy as np
 
 from .continuous import dense, highs
 from .failures import SimulationError
+from .numerics import bound_band, on_bound
 
 
 @dataclass(frozen=True)
@@ -63,16 +64,10 @@ class StockFaces:
         self.high_floor = np.where(np.isfinite(upper), np.maximum(scales, np.abs(upper)), 0.0)
 
     def at_lower(self, i, value):
-        bound = self.lower[i]
-        return value <= bound or (
-            math.isfinite(bound) and value - bound <= self.factor * max(self.low_floor[i], abs(value))
-        )
+        return bool(on_bound(value, self.lower[i], -1, self.factor, self.low_floor[i]))
 
     def at_upper(self, i, value):
-        bound = self.upper[i]
-        return value >= bound or (
-            math.isfinite(bound) and bound - value <= self.factor * max(self.high_floor[i], abs(value))
-        )
+        return bool(on_bound(value, self.upper[i], 1, self.factor, self.high_floor[i]))
 
     def trial(self, values):
         """Extend the field to an integrator trial outside its physical domain."""
@@ -90,7 +85,7 @@ class StockFaces:
         distance = (target - value) / slope
         if distance <= 0:
             floor = self.low_floor[row] if lower else self.high_floor[row]
-            band = self.factor * max(floor, abs(value))
+            band = float(bound_band(self.factor, floor, value))
             if abs(value - target) > band:
                 raise SimulationError(
                     f'{name}: the accepted transfers move it past its bound at {at:g} h', kind='past_bound'
@@ -126,13 +121,10 @@ class StockFaces:
         )
 
     def flags(self, values, rows=slice(None)):
-        magnitude = np.abs(values)
-        low = np.isfinite(self.lower[rows]) & (
-            values - self.lower[rows] <= self.factor * np.maximum(self.low_floor[rows], magnitude)
-        )
-        high = np.isfinite(self.upper[rows]) & (
-            self.upper[rows] - values <= self.factor * np.maximum(self.high_floor[rows], magnitude)
-        )
+        """Whether each stock of `rows` is on its lower and on its upper bound (`numerics.on_bound`):
+        the flags that `departure.settle` starts from."""
+        low = on_bound(values, self.lower[rows], -1, self.factor, self.low_floor[rows])
+        high = on_bound(values, self.upper[rows], 1, self.factor, self.high_floor[rows])
         return low, high
 
 

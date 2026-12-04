@@ -19,20 +19,36 @@ def refined(incoming, outgoing, uncertainty=0):
     return (float(net) if excess > 0 and not unresolved else 0.0), unresolved
 
 
+def release(away, traffic, precision=0.0):
+    """The one test of a release: whether the net rate `away` from a bound (positive away from it)
+    releases its stock, that is, whether it is above RELEASE_FACTOR of the gross `traffic` at the stock.
+    1 where it is above, -1 where it is not, and 0 where the test cannot tell: the rate is in the
+    roundoff of a sum of the rates (SUM_ROUNDOFF of the traffic) of the edge, or, with `precision`,
+    not below the edge by that roundoff and in `precision` of the traffic of zero (the precision of the
+    rates of a solver). Then the individual rates decide (`refined`), or rates found again. Also for
+    arrays."""
+    gap = away - RELEASE_FACTOR * traffic
+    near = (
+        (traffic != 0)
+        & (gap >= -SUM_ROUNDOFF * traffic)
+        & ((abs(gap) <= SUM_ROUNDOFF * traffic) | (abs(away) <= precision * traffic))
+    )
+    return ((gap > 0) * 2 - 1) * (1 - near)
+
+
 def rate(net, traffic, terms):
     """The net after applying the traffic-relative comparison to one touched store."""
-    band = RELEASE_FACTOR * traffic
-    if traffic and abs(abs(net) - band) <= SUM_ROUNDOFF * traffic:
+    found = release(abs(net), traffic)
+    if not found:
         return refined(*terms())[0]
-    return net if abs(net) > band else 0.0
+    return net if found > 0 else 0.0
 
 
 def rates(net, traffic, held, terms):
     """Vectorized ordinary decision; revisit individual physical legs only at the edge."""
-    difference = np.abs(net) - RELEASE_FACTOR * traffic
-    result = np.where(held & (difference <= 0), 0.0, net)
-    near = held & (traffic > 0) & (np.abs(difference) <= SUM_ROUNDOFF * traffic)
-    for i in np.flatnonzero(near).tolist():
+    found = release(np.abs(net), traffic)
+    result = np.where(held & (found < 0), 0.0, net)
+    for i in np.flatnonzero(held & (found == 0)).tolist():
         result[i] = refined(*terms(i))[0]
     return result
 
@@ -45,7 +61,8 @@ def settle(low, high, nets, name, who='local sharing has no rates that hold', mo
     left, no rates hold just after the instant (held, they move it off; free, back past it), and the
     run stops, naming the store.
 
-    `low` and `high` flag the stores held on their lower and upper bounds. `nets(low, high, watched)`
+    `low` and `high` flag the stores held on their lower and upper bounds: the stores on them by the
+    one test of a stock on its bound (`numerics.on_bound`, `StockFaces.flags`). `nets(low, high, watched)`
     gives the net rate into each store (what flows in less what flows out) with those flags, after
     the departure comparison (`rates`, or `refined` with the measured uncertainty of the rates) for
     each store of `watched`: a net within it is zero. The values of other stores are not read.

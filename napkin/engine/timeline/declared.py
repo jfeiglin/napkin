@@ -74,7 +74,7 @@ from ..continuous.transfers import (
     polynomial_amount,
 )
 from ..failures import SimulationError
-from ..numerics import POLISH_ON_BOUND, RELEASE_FACTOR, SOLVE_PRECISION, SUM_ROUNDOFF
+from ..numerics import POLISH_ON_BOUND, SOLVE_PRECISION
 from ..solve import Budget, SolveFailure, Solver
 from ..solve.scaled import served_rows
 from .contacts import continued_lines, put_bounds, put_lines
@@ -1165,9 +1165,11 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                     carried[self.net.ends[IN].of(row)].sum() + carried[self.net.ends[OUT].of(row)].sum()
                 )
                 direction = 1 if self.low[row] else -1
-                gap = direction * raw[row] - RELEASE_FACTOR * traffic
-                if gap < -SUM_ROUNDOFF * traffic or abs(raw[row]) > SOLVE_PRECISION * traffic or traffic == 0:
-                    return gap > 0
+                # The rates of the solve library hold to SOLVE_PRECISION: in that of zero, the face
+                # rates of the problem formed again decide.
+                found = departure.release(direction * raw[row], traffic, SOLVE_PRECISION)
+                if found:
+                    return found > 0
                 mask = np.zeros(len(self.stores), dtype=bool)
                 mask[row] = True
                 # A state of the dense output between the accepted states: a trial state.
