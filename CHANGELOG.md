@@ -310,6 +310,12 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   benchmark that wrapped eleven methods of the engine by name (audit 6.4). The release check also runs
   the everyday tests on Python 3.12. `^n` is typeset as the model writes it. `CONTRIBUTING.md` lists
   the one module of each mechanism with its guard, the tiers of tests and the tools (Z2).
+- The private parts of SciPy that the engine uses (the nodes of Radau, a snapshot and restore of a
+  solver, the end of its interval, a watch on its evaluations, the error estimate of DOP853) are in one
+  module, `napkin/engine/continuous/scipy_adapter.py`. Its contract test pins what each gives with the
+  installed SciPy, so a release of SciPy that breaks one fails that test, and
+  `tests/architecture/test_scipy.py` fails if another module of the engine uses a private part of SciPy.
+  No answer changes (audit 5.11) (A1).
 - `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
   `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
   heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).
