@@ -149,6 +149,23 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   readings, relative to the converged value and to the scale of its series. The comparison of
   `tools/verify.py`, relative to the scale of a series, cannot see an error that is large only against
   the value (RP).
+- Fixed: an input or a parameter that is not finite and lies outside its range stops the run with
+  `outside_range`; before, it was admitted (Z2b).
+- Fixed: a starting value that reads itself through a key or a collection stops the run at its start
+  with `reads_itself`; before, `run()` raised an `AssertionError`. A formula that reads itself through
+  a key stops with `reads_itself` too, not `outside` (Z2b).
+- Changed: `napkin run --json` and `Report` lose `attempts`, empty since change 37; `docs/cli.md` names
+  `rate_guard_note`. The stop message of the integration loop writes times with the digits that tell
+  them apart (`t = 5.000000000000001 h`, not `t = 5 h`), and the words of `retirement` name the band of
+  a residue of the store at zero (Z2b).
+- The settings that a Python caller sets, `Limits`, `Budgets`, `max_evaluations` and `Request.pieces`,
+  are in [python-api.md](docs/python-api.md); values-and-types.md says which starting value outside
+  its range the check refuses (audit 6.5) (Z2b).
+- Tests read the kind of a failure and the method of a way, not words and class names, and a guard
+  refuses a test that matches the words of a failure. New guards: the test hooks of audit 6.4 stay
+  gone (`tests/architecture/test_hooks.py`), the engine holds levels as floats and reads exact
+  arithmetic only in the functions that `test_levels.py` lists, tests name methods, not classes
+  (`test_ways.py`), and each guard has a test that it finds what it guards against (Z2b).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
