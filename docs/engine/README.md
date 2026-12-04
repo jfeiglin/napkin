@@ -417,8 +417,9 @@ This run stops at 40 h, before the stage of `operator.decide`.
 
 **Resume.** Use the same platform, program, engine version, numerical settings and seed. If you
 resume without an edit, the record is the record of the uninterrupted run, bit for bit
-([Reproducibility](../language/numerics.md#reproducibility)): at each moment, every solver starts
-again from the state of its step, which a checkpoint saves (`continuous/loop.py`). A stage that
+([Reproducibility](../language/numerics.md#reproducibility)): every solver starts again at the
+same points, from the state of its step, which a checkpoint saves with the rest of a step that a
+moment kept (`continuous/loop.py`, `Sparse.cut`). A stage that
 stopped runs again from its start. Its draws use the same keys, so they are the same. A checkpoint of another program or another engine version is
 refused with `CheckpointError`.
 

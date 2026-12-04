@@ -204,9 +204,10 @@ stocks, and a fan of stocks that all read one from about 100. So a segment whose
 move more than 100 stocks runs on the loop. The size of the set does not matter: a segment of a large
 set whose moving stocks are few takes its closed form.
 
-A closed form ends at the horizon or where a stock reaches a bound. At each moment of the run, it
-starts again from the state there, as each step of the loop does, and as a run resumed from that
-moment does (`Sparse.observe`).
+A closed form ends at the horizon or where a stock reaches a bound. A moment of the run that does not
+change the set keeps the rest of the closed form, as it keeps the rest of a step of the loop, and a
+run resumed from that moment does the same (`Sparse.cut`, `Sparse.kept`). The next segment starts
+from the state at the end of the closed form.
 Else the integration loop integrates the segment, as on Sparse: with the field of Sparse, its local
 sharing at the bounds (`network.Instant.settle`), and the rules of the loop (`continuous/loop.py`).
 

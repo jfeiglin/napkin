@@ -94,8 +94,11 @@ def test_a_changed_capacity_retires_its_group_and_keeps_the_other_group(monkeypa
 
     def observe(destination, way):
         if way.run.clock.within(way.run.now, 1):
-            # Each group ended its step at 1 h, where the books hold it (`Sparse.observe`).
-            assert way.amounts.through == way.t == way.run.now and way.pending is None
+            # Each group booked its step through 1 h, where the books hold it. It ended the step there,
+            # or it keeps the rest of a step that goes on past the band of the moment (`Sparse.cut`).
+            pending, now = way.pending, way.run.now
+            assert way.amounts.through == way.t == now and way.solver is None
+            assert pending is None or pending.end > way.run.clock.apart(now)
             destination.extend(way.stores)
 
     def retiring(way, key):
