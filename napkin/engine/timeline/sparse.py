@@ -605,14 +605,14 @@ class Sparse(MovingTransfers, Way):
     # branches and keyed entries that it selected, which `restored` installs again.
     saved = 'y vector.constants switches selected signs selection held_rates amounts'
     derived = (
-        'sets keys set_levels key alive solver step_cap _history_end _history_rows _opening_balances _drift '
+        'sets keys set_levels key alive solver step_cap _history_end _history_rows _drift '
         'plan run recorder stores place net recorded flows leg_rows capture stepped capped end_settings '
         'following vector outputs measured decided decision_cost unpaid cap_turns setting_names settings '
         'size request_nodes exempt below constant_requests identifiable levels lower upper faces atol '
         'incidence traffic reads timeless key_times through_stores held_levels '
         'lower_flags upper_flags kept_stores kept_flows node_moves region surfaces deciding switching labels '
         'rank_switches lookup_flows sided _sides_of switch_layers armed_faces first clock contact_clocks '
-        'contacted contacts band_contacts next_clock sides last_carried last_rates held_since held_slopes'
+        'contacted contacts band_contacts sides last_carried last_rates held_since held_slopes'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -625,7 +625,6 @@ class Sparse(MovingTransfers, Way):
         self.solver = self.step_cap = self.pending = None
         self._history_end = None
         self._history_rows = None
-        self._opening_balances = {}
         self.last_step = None
         self._drift = None  # the rates of the stores at the present state, once read (`drift`)
         self.run, self.recorder = run, run.recorder
@@ -852,7 +851,6 @@ class Sparse(MovingTransfers, Way):
         # Contacts that a look ahead found in the rest of the moment's time band, after the pending
         # step (`lookahead`): read with the step's own until the step goes.
         self.band_contacts = []
-        self.next_clock = math.inf  # the next switch of the time against a fixed value
 
     def _selector(self, keyed):
         """A function (t, y) -> the entry that a keyed read selects there (None below its first
@@ -1469,7 +1467,7 @@ class Sparse(MovingTransfers, Way):
             self.node_moves,
             consumed=self.contact_clocks,
         )
-        self.clock, self.next_clock, _ = clocks
+        self.clock = clocks[0]
         self._flags()
         self._sides(clocks)
         if self.region.lookups:
@@ -1810,7 +1808,6 @@ class Sparse(MovingTransfers, Way):
                 self.pending,
                 self._history_end,
                 self._history_rows,
-                self._opening_balances,
                 self.run.now,
                 self.evaluations,
                 self.decided,
@@ -1833,7 +1830,6 @@ class Sparse(MovingTransfers, Way):
             self.pending,
             self._history_end,
             self._history_rows,
-            self._opening_balances,
             self.run.now,
             self.evaluations,
             self.decided,
@@ -1986,9 +1982,6 @@ class Sparse(MovingTransfers, Way):
 
     def _pending_end(self):
         return self.pending[1]
-
-    def _pending_start(self):
-        return self.pending[0]
 
     def _pending_amount(self, row, t):
         prefix = self._transfer_amount(self.pending[2], self.amounts.through, t)
