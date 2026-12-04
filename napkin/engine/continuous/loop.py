@@ -5,8 +5,11 @@ A method supplies its field (the rates that the solver integrates), its watches 
 events of a step) and its booking. The loop owns what is the same for every method:
 
 - the only construction of a solver (`solver`): SciPy's Radau;
-- one accepted step (`accept_step`): the rate guard steps the solver (`rate_guard.step`), and a failure
-  of the rates or of the solver stops the run;
+- one accepted step (`accept_step`): the rate guard steps the solver (`rate_guard.step`). A trial state
+  never stops the run: where the rates fail at a state that the solver tries inside a step, the loop
+  takes the step again, shorter, and only a failure in a step shorter than the time between two
+  moments stops the run, at the last state that the solver accepted (`FAILED`). A failure of the
+  solver stops the run;
 - the step cap (`Cap`): the field at each half of the cap inside a long step, and the conditions
   at each cap (`reads`);
 - the stall rule (`stalled`): after `STALLED_STEPS` accepted steps in a row, each shorter than the
@@ -30,6 +33,10 @@ from ..failures import SimulationError
 from ..numerics import STALLED_STEPS, STEP_AIM, STEP_LONGEST_WAIT, STEP_WORTH
 from ..solvers import radau_rate, retry_shorter
 from . import rate_guard
+
+# What an evaluation of the rates raises where it fails: a value that cannot be evaluated, a setting that
+# the run refuses (a capacity below zero), a problem with no answer.
+FAILED = (SimulationError, ExpressionError, ArithmeticError, ValueError)
 
 
 class Step(NamedTuple):
@@ -250,8 +257,13 @@ def accept_step(
 ):
     """One accepted step of `solver`, and the `Step` that it makes pending, with its events.
 
-    - The rate guard steps the solver with `guard`. A failure of an evaluation of the rates stops the
-      run with the kind `evaluation`, and a failure of the solver with `integration_failed`.
+    - The rate guard steps the solver with `guard`. The states at which the solver evaluates the rates
+      inside a step are trial states, and a trial state never stops the run: where an evaluation fails
+      there (`FAILED`), the step is made again from its start, half as long as the step that the
+      solver tried. A failure in a step that is not longer than `crossing` stops the run at the start
+      of the step, the last state that the solver accepted: a `SimulationError` as it is, another
+      failure with the kind `evaluation`. The budget of evaluations stops the run at once, and a
+      failure of the solver with `integration_failed`.
     - `cap` (a `Cap`, or None) checks the field inside a step longer than the step cap. A step that it
       does not use is made again from its start, shorter.
     - The stall rule counts the step on `counter` (`stalled`), which a checkpoint keeps: the count
@@ -266,14 +278,22 @@ def accept_step(
       request meets a hard limit.
     - The progress rule: a segment that ends at or before `first`, its start, stops the run with the
       kind `no_progress`, and `failed(t, why, events)` names the events there."""
+    ceiling = solver.max_step
+    shorter = math.inf  # the longest step after a failed evaluation at a trial state
     while True:
-        if cap is not None:
-            solver.max_step = cap.limit.allowed
-            # What the solver holds before the step: a step replaces it and changes nothing in place.
-            held = dict(vars(solver))
+        solver.max_step = min(ceiling if cap is None else cap.limit.allowed, shorter)
+        # What the solver holds before the step: a step replaces it and changes nothing in place.
+        held = dict(vars(solver))
         try:
             message = rate_guard.step(solver, guard)
-        except (ExpressionError, ArithmeticError, ValueError) as problem:
+        except FAILED as problem:
+            tried = min(solver.h_abs, solver.max_step)
+            if tried > crossing and getattr(problem, 'kind', None) != 'evaluation_budget':
+                shorter = tried / 2
+                retry_shorter(solver, held, shorter)
+                continue
+            if isinstance(problem, SimulationError):
+                raise
             raise SimulationError(
                 f'Rate evaluation failed at {solver.t:g} h: {problem}', kind='evaluation'
             ) from None
@@ -286,6 +306,8 @@ def accept_step(
         if cap is None or cap.used(solution, start, end):
             break
         retry_shorter(solver, held, cap.limit.allowed)
+    if cap is None:
+        solver.max_step = ceiling  # a failed evaluation shortens its own step only
     if stalled(counter, start, end, crossing):
         raise SimulationError(failed(end, stall_reason(crossing, counter.brief_from)), kind='chattering')
     if capture is not None:
