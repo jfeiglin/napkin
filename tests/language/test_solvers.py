@@ -558,6 +558,7 @@ def line_of(text, written):
         ('constraints', '(1 L/h if x <= 2 L/h else 0 L/h) <= e.actual_rate', 'solver_form', 'test'),
         ('constraints', 'Reading.instances.by(hour).at(z).factor <= y', 'solver_form', 'lookup'),
         ('constraints', 'Taker.instances.by(drawn).at(1 L).draw.request <= x', 'solver_form', 'lookup'),
+        ('constraints', 'Taker.instances.by(drawn).at(1 L).drawn <= x * 1 h', 'solver_form', 'lookup'),
         ('constraints', 'sum(Reading.instances.where(factor <= y).factor) <= y', 'solver_form', 'where'),
         ('constraints', 'x <= count(takers.low) * 1 L/h', 'solver_form', 'count(...)'),
         ('constraints', 'x * y <= 2 L/h', 'nonlinear', 'product'),
