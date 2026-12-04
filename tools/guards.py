@@ -540,6 +540,10 @@ GUARDS = {
         'tests/engine/test_simultaneous_stock_bounds.py',
         'tests/engine/test_threshold_contacts.py',
         'tests/engine/test_bound_balance.py',
+        # The residues of moves and contacts on stocks whose traffic is far above their scale.
+        'tests/engine/test_mixed_inventory.py',
+        'tests/engine/test_roundoff_properties.py',
+        'tests/engine/test_port_invariance.py',
     ],
     'napkin/engine/timeline/chance.py': [
         'tests/engine/test_chance.py',
@@ -660,6 +664,12 @@ GUARDS = {
         'tests/engine/test_stock_step_observation.py',
         'tests/engine/test_firing_values.py',
         'tests/engine/test_clock.py',
+        # The writes of a stage: assignments and moves, their ranges and their remainders.
+        'tests/engine/test_timeline_events.py',
+        'tests/engine/test_mixed_inventory.py',
+        'tests/engine/test_refund_prefix.py',
+        'tests/engine/test_roundoff_properties.py',
+        'tests/engine/test_port_invariance.py',
     ],
     'napkin/engine/timeline/network.py': [
         'tests/engine/test_closed_connections.py',
