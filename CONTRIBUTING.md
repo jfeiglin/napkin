@@ -108,10 +108,13 @@ fails when another module does the work of the mechanism itself or reaches aroun
 | The methods of the timeline: their interface and their registry | `napkin/engine/timeline/way.py`, `ways.py` | `test_ways.py` |
 | The integration loop of a moving method | `napkin/engine/continuous/loop.py` | `test_loop.py` |
 | The private parts of SciPy (a step taken again, the end of the interval of a solver, the nodes of Radau) | `napkin/engine/continuous/scipy_adapter.py` | `test_scipy.py` |
+| The level of a stock: one float of its method, and the checks of its books | `napkin/engine/timeline/books.py` | `test_levels.py` |
 | The field of a run and the ranges of its values, which the analysis of the dynamics reads | `napkin/engine/field.py` | `test_dynamics.py` |
 
 When you add a mechanism, give it one module and a guard in `tests/architecture/` that fails on a
-second implementation. Put the module and its tests in `tools/guards.py` too.
+second implementation, and a test that shows the scan of the guard finding one in a snippet. Put the
+module and its tests in `tools/guards.py` too. The engine keeps no hook for a test or a benchmark
+(`test_hooks.py`): a test reads the engine through its interfaces.
 
 ### Fix the cause, not the case
 

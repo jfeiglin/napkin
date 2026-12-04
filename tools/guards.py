@@ -165,6 +165,7 @@ GUARDS = {
     ],
     'napkin/spread.py': [
         'tests/test_spread.py',
+        'tests/architecture/test_hooks.py',
         'tests/test_paired_spreads.py',
         'tests/publish/test_brief_spreads.py',
         'scenarios/water_controls_wipe/tests/test_dc_spread.py',
@@ -172,6 +173,7 @@ GUARDS = {
     ],
     'napkin/store.py': [
         'tests/test_store.py',
+        'tests/architecture/test_hooks.py',
         'tests/test_api.py',
         'tests/test_notebooks.py',
         'tests/test_result_cache.py',
@@ -425,6 +427,7 @@ GUARDS = {
     ],
     'napkin/engine/study.py': [
         'tests/test_spread.py',
+        'tests/architecture/test_hooks.py',
         'tests/publish/test_identity.py',
         'tests/engine/test_monte_carlo_study.py',
         'tests/engine/test_study_recording_request.py',
@@ -433,6 +436,7 @@ GUARDS = {
     ],
     'napkin/engine/uncertainty.py': [
         'tests/test_spread.py',
+        'tests/architecture/test_hooks.py',
         'tests/test_paired_spreads.py',
         'tests/engine/test_sampling.py',
         'tests/engine/test_monte_carlo_study.py',
@@ -518,7 +522,10 @@ GUARDS = {
     'napkin/engine/solve/__init__.py': ['tests/engine/test_moving_solver_bounds.py'],
     'napkin/engine/solve/distance.py': ['tests/engine/test_contact_group_distance.py'],
     'napkin/engine/solve/failures.py': ['tests/engine/test_formula_failures.py'],
-    'napkin/engine/solve/solver.py': ['tests/engine/test_moving_solver_bounds.py'],
+    'napkin/engine/solve/solver.py': [
+        'tests/engine/test_moving_solver_bounds.py',
+        'tests/architecture/test_hooks.py',
+    ],
     # The timeline. `ENGINE` runs every method; each module adds the tests of its own rules.
     'napkin/engine/timeline/*.py': ENGINE,
     'napkin/engine/timeline/__init__.py': [
@@ -535,6 +542,7 @@ GUARDS = {
     ],
     'napkin/engine/timeline/books.py': [
         'tests/engine/test_books.py',
+        'tests/architecture/test_levels.py',
         'tests/engine/test_gate_roundoff.py',
         'tests/engine/test_grouped_contacts.py',
         'tests/engine/test_simultaneous_stock_bounds.py',
@@ -862,7 +870,7 @@ GUARDS = {
     ],
     # The tools.
     'tools/__init__.py': ['tests/test_check.py'],
-    'tools/bench/*.py': ['tests/test_bench.py'],
+    'tools/bench/*.py': ['tests/test_bench.py', 'tests/architecture/test_hooks.py'],
     'tools/bench/paired.py': ['tests/tools/test_paired_benchmark.py'],
     'tools/catalogue.py': [
         'tests/test_check.py',
