@@ -33,7 +33,7 @@ contact, near-tie, endpoint, leg and member ([terms](../language/README.md#terms
 | piece | One part of the history of a value in the record. |
 | trace | The list of entries in a record: starts, finishes, commits, firings, draws, moves, solves, edits, pauses and the failure. |
 | crossing tolerance | `Numerics.crossing`, 1e-8 h by default: the shortest time between two moments that the engine tells apart. |
-| integration size | The number that sets the absolute tolerance of a stock in Component: its declared `scale`, or else the largest of 1 in its unit, its start value, its finite bounds and the start values of the stocks that flows connect it to, directly or through other stocks. |
+| integration size | The size of a stock in the analysis of dynamics (`napkin/dynamics`): its declared `scale`, or else the largest of 1 in its unit, its start value, its finite bounds and the start values of the stocks that flows connect it to, directly or through other stocks. |
 
 ## From a program to a record
 
@@ -471,7 +471,7 @@ factor is `Numerics.comparison_factor`, the larger of `rtol` and `atol_factor`.
 | --- | --- | --- |
 | Comparison band | `max(rtol, atol_factor) × max(scale, \|a\|, \|b\|)`: by default 1e-9 times the largest of the scale and the two operands | Every comparison of two numbers, in every evaluator ([change 29](../design/decisions.md#change-29)). |
 | Conservation allowance | `atol_factor × scale` | The retirement of an occurrence's stock and the amounts of a frozen stock. At setup, a start value can miss a bound by `atol_factor × max(scale, \|value\|)`. |
-| Integration accuracy | `rtol`, and `atol_factor` times the integration size (Component) or the scale (Sparse, MovingDeclared) of each stock | The numerical methods ([methods.md](methods.md#integration-tolerances)). |
+| Integration accuracy | `rtol`, and `atol_factor` times the scale of each stock | The numerical methods ([methods.md](methods.md#integration-tolerances)). |
 | Crossing tolerance | `crossing`, 1e-8 h | The time of a contact or a crossing, and the time between two moments. |
 | Step cap | `max_step`, 1 h, or the `resolution` of the scenario | The interval at which a numerical method reads its roots or its conditions, and its field, inside a long step; the longest step of MovingDeclared ([methods.md](methods.md#integration-tolerances)). |
 

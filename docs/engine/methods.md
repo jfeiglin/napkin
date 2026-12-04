@@ -179,35 +179,25 @@ ring of empty stocks that feed one another, and for a ring of full stocks that p
 
 ## Component
 
-`napkin/engine/timeline/component.py` gives one connected set to the continuous engine
-(`napkin/engine/continuous/`). The set makes its segments one after the other. A segment ends at the
-horizon, where a stock reaches or leaves a bound, or where a rate changes its branch.
-`kernels.Classifier` chooses the form of each segment:
+`napkin/engine/timeline/component.py` gives one connected set whose rates move, where the plan expects
+closed forms. It is Sparse (below), with one difference: at the start of each segment,
+`kernels.Classifier` reads the structure of the segment, and where it proves one of two closed forms,
+that form gives the segment, with no step of a solver (`ComponentWay._closed`):
 
 1. **Affine.** When every rate, request and capacity stays constant through the segment, each stock is
    a straight line, exactly.
 2. **Compartments.** When the moving stocks form a positive linear system of compartments, the
    segment is the matrix exponential of the system (`kernels.MatrixExponential`), exactly. A stock
    whose rate reads no stock is a line.
-3. **Numerical.** Else the Radau method integrates the segment with dense output
-   (`integrate.numerical_segment`). The engine takes the Radau steps itself (`integrate.radau`).
 
-The continuous engine evaluates the formulas of a component with one generated program
-(`napkin/expressions.py` `compile_program`). Where that program fails, the engine evaluates each
-formula where a rate reads it. So a formula on a side that a rate does not take fails nothing.
+A closed form ends at the horizon or where a stock reaches a bound. At each moment of the run, it
+starts again from the state there, as a run resumed from that moment does (`ComponentWay.observe`).
+Else the integration loop integrates the segment, as on Sparse: with the field of Sparse, its local
+sharing at the bounds (`network.Instant.settle`), and the rules of the loop (`continuous/loop.py`).
 
-At bounds, `Held.bound_allocation` and `napkin/engine/allocation.py` cut a flow to what the stock
-can pass. A flow out of an empty stock gets what comes in, and a flow into a full stock is cut. Where local
-sharing would let a flow carry more than its request, the run stops and names the stock.
-
-Two parts of the allocation of Component work with roundoff at a bound.
-`tests/engine/test_roundoff_properties.py` tries to break them with many seeded cases:
-
-- **A residual goes to a leg** (`Allocation.balance`). When what comes into a stock on a bound equals
-  what goes out but for roundoff, the residual is no rate. The engine moves it to a material leg, so
-  the total does not change and the stock stays on its bound.
-- **A short path of the closed form** (`Allocation.served_in_full`). It gives the same fractions from
-  the same doubles as the closed form. It answers yes only when every flow is served in full.
+The closed forms read the formulas of a component with one generated program
+(`napkin/expressions.py` `compile_program`). Where a closed form reads a formula that has no value
+there, on a side that a rate does not take, the loop integrates the segment.
 
 ## Sparse
 
@@ -258,16 +248,7 @@ failure kind `evaluation_budget`.
 
 | Method | Absolute tolerance of a stock | Relative tolerance |
 | --- | --- | --- |
-| Component | `atol_factor` times the integration size of the stock | `rtol` |
-| Sparse, MovingDeclared | `atol_factor` times the scale of the stock | `rtol` |
-
-The integration size of a stock is its declared `scale`. A stock with no `scale` takes the largest
-of these (`Run.sizes_of`):
-
-- 1 in its unit;
-- its start value;
-- its finite bounds;
-- the largest start value of the stocks that flows connect it to, directly or through other stocks.
+| Component, Sparse, MovingDeclared | `atol_factor` times the scale of the stock | `rtol` |
 
 The scale of a stock is its declared `scale`, or else 1 in its unit.
 
@@ -275,8 +256,7 @@ The scale of a stock is its declared `scale`, or else 1 in its unit.
 
 | Method | What the step cap does | Where |
 | --- | --- | --- |
-| Component | The interval at which the engine reads the roots and the field inside a long step. It does not limit the steps of the solver. | `integrate.radau` |
-| Sparse | The interval at which the engine reads the conditions and the field inside a long step. It does not limit the steps of the solver. | `loop.Cap`, `loop.reads` |
+| Component, Sparse | The interval at which the engine reads the conditions and the field inside a long step. It does not limit the steps of the solver. | `loop.Cap`, `loop.reads` |
 | MovingDeclared | The longest step of the solver. | `declared.MovingDeclared` |
 
 On Component and on Sparse, the control of the error of the solver decides its steps. Inside a step
@@ -284,12 +264,12 @@ longer than the cap:
 
 1. At each half of the cap, the engine compares the field with the rate of the dense solution
    (`loop.departure`). Their difference times the step must be inside the solver's tolerance. Else
-   the engine does not use the step, and tries again from its start with a shorter limit. Sparse
+   the engine does not use the step, and tries again from its start with a shorter limit. The engine
    reads at each half of the cap on the clock of the run, so a resumed run reads at the same times.
-   Sparse compares only the stores that no bound holds. Where no rate of the set reads the time and
-   the solution does not move in the step, the field is the same at each half of the cap, so one
-   read stands for all of them.
-2. At each whole cap, the engine reads the roots (Component) or the conditions (Sparse).
+   It compares the stores that no bound holds, and each held store that the field moves off its
+   bound there. Where no rate of the set reads the time and the solution does not move in the step,
+   the field is the same at each half of the cap, so one read stands for all of them.
+2. At each whole cap, the engine reads the conditions.
 
 After a fall to the cap, the solver waits before it tries a longer step again. The wait doubles with
 each fall in a row, to 32 steps of the cap at most (`loop.Limit`). A pulse of a rate that lasts less
@@ -352,9 +332,6 @@ its two ends:
   distinct bound. A residue inside the band, already on its bound, cannot give the same root again.
   Family, Lines, Declared and Component use it for a stock on a line.
 
-The numerical Component checks a truncated trial against the limits of a held stock. When the trial
-breaks them, it integrates again to the located contact before it publishes the segment.
-
 ## Release from a bound
 
 A stock on a bound leaves it only when its net rate away from the bound is strictly more than a
@@ -368,8 +345,8 @@ the sum of its incoming and outgoing rates. Equality keeps the bound.
   sharing gives is uncertain by at least `SHARING_ROW` (10⁻⁹) of its size, the accuracy to
   which the solver holds its rows and claims (`network.Instant`, `measure`).
 - Every method decides which stocks stay on their bounds by one rule (`departure.settle`): Lines
-  (`network.Instant.settle`), Component (`continuous/bounds.py` `refresh_bounds`), Sparse
-  (`Sparse._flags`), Declared (`DeclaredWay._settled`) and MovingDeclared (`MovingDeclared._settle`).
+  (`network.Instant.settle`), Sparse and Component (`Sparse._flags`), Declared
+  (`DeclaredWay._settled`) and MovingDeclared (`MovingDeclared._settle`).
   A store whose rates with it held move it off its bound is released, and the rates are found again.
   Where its rates with it free move it back past the bound that it left, no rates hold just after
   the moment, and the run stops by name ([change 10](../design/decisions.md#change-10)). A store on

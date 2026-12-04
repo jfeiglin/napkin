@@ -67,11 +67,6 @@ def engine_records(program, configuration, edit):
     return [made.resume(), resume(program, loads(dumps(edited)))]
 
 
-class Refused(AssertionError):
-    """The engine stops with a failure of the kind `method_cannot_hold` where the reference interpreter
-    completes."""
-
-
 def compare(seed, edit=False, method=None):
     program, keys, change = network(seed)
     configuration = Configuration(Request(HORIZON), method=method)
@@ -91,8 +86,6 @@ def compare(seed, edit=False, method=None):
             assert record.failure.t == pytest.approx(float(oracle.view.t)), (seed, str(failed), message)
             horizon = oracle.view.t - Fraction(1, 10**9)  # what happens at the failure is not compared
         else:
-            if message is not None and record.failure.detail('kind') == 'method_cannot_hold':
-                raise Refused(seed, path, float(record.failure.t))
             assert message is None, (seed, message)
             horizon = Fraction(HORIZON)
         times = [time for time in TIMES if time < horizon]
@@ -110,44 +103,17 @@ def compare(seed, edit=False, method=None):
                 )
 
 
-# Today's seeds on which the engine's own choice stops with the kind `method_cannot_hold` where the
-# reference interpreter completes: Component refuses a store on its bound between a flow in and a flow
-# out whose rates move (`component.Held`), straight through and after the edit.
-REFUSED = (
-    'audit 3.3: Component refuses a store on its bound between moving flows; the reference completes (L3)'
-)
-STRAIGHT_REFUSED = {38, 109, 129, 153, 189}
-EDITED_REFUSED = {38, 61, 80, 109, 129, 135, 151, 153, 189}
-MORE_STRAIGHT_REFUSED = {
-    *(226, 256, 307, 422, 434, 445, 482, 530, 610, 650, 684, 710, 827, 904, 935, 957, 1003, 1011, 1061),
-    *(1129, 1200, 1226, 1231, 1240, 1286, 1290, 1371, 1499, 1534, 1535, 1633, 1699, 1714, 1775, 1791),
-    *(1800, 1821, 2037, 2118),
-}
-MORE_EDITED_REFUSED = {
-    *(226, 256, 262, 302, 307, 422, 434, 482, 500, 530, 684, 710, 827, 875, 904, 935, 957, 1003, 1011),
-    *(1061, 1129, 1200, 1226, 1231, 1240, 1286, 1290, 1371, 1499, 1528, 1534, 1535, 1633, 1699, 1714),
-    *(1775, 1791, 1800, 1821, 2037, 2118),
-}
 # The reference interpreter covers 199 of the seeds 0-199, straight through and after the edit (not
 # seed 105: a ring of stores).
 COVERED = 199
 
 
-def seeds(numbers, refused):
-    return [
-        pytest.param(seed, marks=pytest.mark.xfail(strict=True, raises=Refused, reason=REFUSED))
-        if seed in refused
-        else seed
-        for seed in numbers
-    ]
-
-
-@pytest.mark.parametrize('seed', seeds(range(200), STRAIGHT_REFUSED))
+@pytest.mark.parametrize('seed', range(200))
 def test_a_moment_s_own_changes_and_every_reader_agree_with_the_oracle(seed):
     compare(seed)
 
 
-@pytest.mark.parametrize('seed', seeds(range(200), EDITED_REFUSED))
+@pytest.mark.parametrize('seed', range(200))
 def test_an_edit_at_a_stop_before_the_read_agrees_in_place_and_resumed(seed):
     compare(seed, edit=True)
 
@@ -191,13 +157,13 @@ def test_an_opening_checkpoint_keeps_the_incoming_rates_that_justify_its_balance
 
 
 @pytest.mark.deep
-@pytest.mark.parametrize('seed', seeds(range(200, 2200), MORE_STRAIGHT_REFUSED))
+@pytest.mark.parametrize('seed', range(200, 2200))
 def test_more_moments_and_readers_agree_with_the_oracle(seed):
     compare(seed)
 
 
 @pytest.mark.deep
-@pytest.mark.parametrize('seed', seeds(range(200, 2200), MORE_EDITED_REFUSED))
+@pytest.mark.parametrize('seed', range(200, 2200))
 def test_more_edits_at_a_stop_agree_in_place_and_resumed(seed):
     compare(seed, edit=True)
 

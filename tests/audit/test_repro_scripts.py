@@ -48,11 +48,6 @@ from napkin.program.record import Key
 from tests.audit.repro import CLOSE, MODELS, UNITS, message, values
 from tests.reference.from_program import run_of, value_at, values_at
 
-
-def xfail(reason):
-    return pytest.mark.xfail(strict=True, reason=reason)
-
-
 # window.py: a level that rises and falls once, fed from one stock or from two.
 ENTER, LEAVE = 0.0004, 0.00025
 WINDOW = 300 * 24.0
@@ -148,7 +143,7 @@ def chain(pad):
     return b.finish()
 
 
-@pytest.mark.parametrize('pad', [pytest.param(146, marks=xfail('audit 3.3; package L3')), 147])
+@pytest.mark.parametrize('pad', [146, 147])
 def test_a_chain_on_its_bounds_has_one_answer_at_any_size_of_its_set(pad):
     """boundary_150.py. b and c are empty between two flows whose requests read a.water. Local sharing
     raises each inflow of an empty stock to what its outflow asks (D15), so the three flows of the chain
@@ -201,7 +196,6 @@ def seed_38():
     return b.finish()
 
 
-@xfail('audit 3.3; package L3')
 def test_a_network_of_the_clock_moments_completes_and_agrees_with_the_reference():
     """component_refusals.py. s0 (2 L) drains into s1 at 1 L/h while s1 is at or below 4 L, so s0 is
     empty at 2 h. Then the occurrence of `deliver` drains s1 at 1 L/h for 1 h: s0 = max(0, 2 - t) L,

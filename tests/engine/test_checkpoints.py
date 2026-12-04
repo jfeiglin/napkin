@@ -398,18 +398,13 @@ def test_a_resumed_run_is_the_run_straight_through_three_ways(name, tmp_path):
 
 
 def bounds_of(made):
-    """The state of the bounds of each component of a run: whether it has found the bounds that its
-    state rests on, and those bounds, and the faces of its stocks (`ComponentWay`)."""
+    """The bounds that the stores of each component of a run rest on: {(row, 'min' or 'max')}."""
     found = []
-    for _, way in made.ways.sets.values():
-        state = getattr(getattr(way, 'component', None), 'state', None)
-        if state is not None:
+    for connected, way in made.ways.sets.values():
+        if connected.way == COMPONENT:
+            lower = {(row, 'min') for row, held in enumerate(way.lower_flags.tolist()) if held}
             found.append(
-                (
-                    way.bounded,
-                    frozenset(state.active_bounds),
-                    frozenset(state.right_faces),
-                )
+                frozenset(lower | {(row, 'max') for row, held in enumerate(way.upper_flags.tolist()) if held})
             )
     return found
 
@@ -418,8 +413,9 @@ def bounds_of(made):
     'numerics', [Numerics(rtol=1e-7, atol_factor=1e-8), Numerics()], ids=['wide', 'default']
 )
 def test_a_component_that_rests_on_its_bound_at_a_stop_is_restored_on_it(tmp_path, numerics):
-    """The stopped tank has the same active bound after restore. Both stages see a zero drain. At
-    either tolerance the solver's step ends where the tank reaches its bound, and the trigger fires
+    """The stopped tank rests on its bound. The restored run decides that bound again from the state
+    that it restores, at its first step, so each resumed run gives the record of the straight run. Both
+    stages see a zero drain. At either tolerance the solver's step ends where the tank reaches its bound, and the trigger fires
     there, at that contact: the tank's difference from zero at the end of the step is a roundoff,
     whose sign the platform decides, so it is no approach that ends inside the band."""
     case = emptying()
@@ -438,9 +434,8 @@ def test_a_component_that_rests_on_its_bound_at_a_stop_is_restored_on_it(tmp_pat
     remaining = made.stock_balance('tank.water', stop.stop.t)
     assert 0 <= remaining <= made.comparison_band('tank.water', float(remaining), 0)
     held = bounds_of(made)
-    assert held == [(True, frozenset({(0, 'min')}), frozenset())], held
+    assert held == [frozenset({(0, 'min')})], held
     again = Run.restored(Plan.of(case.program, configuration), loads(dumps(stop)))
-    assert bounds_of(again) == held
     straight = run(case.program, configuration)
     (fresh,) = in_a_fresh_process(case.program, [stop], tmp_path)
     for final in (made.resume(), again.resume(), fresh):

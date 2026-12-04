@@ -821,13 +821,14 @@ class Sparse(MovingTransfers, Way):
 
         return select
 
-    def _select(self):
-        """At the start of a segment: each keyed read that moves holds the entry that it selects."""
-        y = self.faces.trial(self.y)
+    def select(self, t, y):
+        """Each keyed read that moves holds the entry that it selects at time t and state y: at the start
+        of a segment (`_decide`), or where an analysis reads the field (`dynamics/field.py`)."""
+        y = self.faces.trial(y)
         self.selection.clear()
-        self.selection.update(dict.fromkeys(self.stepped, self.t))
+        self.selection.update(dict.fromkeys(self.stepped, t))
         for name, select in self.switching:
-            self.selection[name] = select(self.t, y)
+            self.selection[name] = select(t, y)
 
     def _switch(self, solution, start, end, name, select):
         """The first time in (start, end] at which a keyed read selects another entry than the one
@@ -1411,7 +1412,7 @@ class Sparse(MovingTransfers, Way):
             self.contact_clocks.update(self.run.consumed_in(self.surfaces, self.t))
             self.contacted = tuple(dict.fromkeys((*self.contacted, *self.contact_clocks)))
         self.sides, self.clock = (), None
-        self._select()
+        self.select(self.t, self.y)
         # The clock switches before the new segment decides which stores stay on their bounds.
         clocks = integrate.clock_sides(
             self.surfaces,
@@ -1873,6 +1874,19 @@ class Sparse(MovingTransfers, Way):
         self.evaluations = spent
         return end
 
+    def _compared(self, field):
+        """The stores that the step cap compares at a read, from the field there (`loop.Cap`): each store
+        that no bound holds, and each held store that the field moves off its bound (its net after the
+        departure comparison is not zero). A held store that stays has a net of zero in the field of
+        the cap, and can have a net of roundoff in the field of the solver
+        (`stocks.physical_face_net`): the cap does not compare it."""
+        return ~(self.lower_flags | self.upper_flags) | (field != 0)
+
+    def _closed(self, until):
+        """A segment from the present that a closed form gives, with no step of the solver, as a
+        pending step and its contacts: none here (`component.ComponentWay` has closed forms)."""
+        return None
+
     def _prepare_step(self, until):
         if self.t >= until:
             return math.inf
@@ -1893,6 +1907,14 @@ class Sparse(MovingTransfers, Way):
         if self.solver is None:
             self._start()
             self._pay_decision()
+            self.below = False
+            closed = self._closed(until)
+            if closed is not None:
+                self._test_requests(self.t, self.y)  # the start of the segment, which it evaluated
+                self.pending, self.contacts = closed
+                self.band_contacts = []
+                self._history_span()
+                return self.pending.end
             numerics = self.plan.numerics
             opening = []
 
@@ -1919,16 +1941,17 @@ class Sparse(MovingTransfers, Way):
             self.capture = CollocationRates(
                 self.solver, lambda: self.last_rates, opening[0], legs=itemgetter(0)
             )
-            # The cap compares the stores that no bound holds. For these stores, the field with
-            # `allocation=True` and no store `watched` gives the rates of the field of the solver; it
-            # skips the comparisons of the held stores (`_net`), which are most of the cost of a read.
+            # The cap compares the stores that no bound holds, and each held store that the field moves
+            # off its bound (`_compared`). For these stores, the field with `allocation=True` gives the
+            # rates of the field of the solver; it skips the physical net of a held store that stays
+            # (`_net`), which is most of the cost of a read.
             self.step_cap = loop.Cap(
                 self.run.cap,
-                partial(self.field, allocation=True, watched=np.zeros(len(self.stores), dtype=bool)),
+                partial(self.field, allocation=True),
                 numerics.rtol,
                 self.atol,
                 numerics.crossing,
-                rows=lambda: ~(self.lower_flags | self.upper_flags),
+                rows=self._compared,
                 timeless=self.timeless,
             )
             self.first = self.t

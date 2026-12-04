@@ -133,10 +133,7 @@ def test_a_run_of_steps_too_short_to_tell_apart_stops_the_run_as_stalled(method)
     assert f'shorter than 1 h for {STALLED_STEPS} steps in a row, from t = 0 h' in failure.detail('message')
 
 
-AT_THE_START = pytest.mark.xfail(strict=True, reason='the failure is at the start of the segment (R1)')
-
-
-@pytest.mark.parametrize('method', [pytest.param(None, marks=AT_THE_START), 'sparse'], ids=METHODS)
+@pytest.mark.parametrize('method', [None, 'sparse'], ids=METHODS)
 def test_a_stalled_run_stops_where_it_stalls(method):
     """The failure of a stalled run is where its message says that the run stops, at its last accepted
     steps, and not at the start of its segment."""

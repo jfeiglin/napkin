@@ -110,12 +110,16 @@ def apart(length, field, rate, state, rtol, atol):
 
 
 def departure(fun, solution, at, state, rtol, atol, rows=None):
-    """`apart` for the dense solution of one Radau step: the field is asked for at the time. `rows` (a
-    mask of the stores) keeps the stores to compare; by default, all of them."""
+    """`apart` for the dense solution of one Radau step: the field is asked for at the time. `rows`, a
+    function of the field there, gives the mask of the stores to compare; by default, all of them. With
+    no store to compare, the difference is zero."""
     field, rate = fun(at, state), radau_rate(solution, at)
     if rows is not None:
-        atol = np.broadcast_to(atol, rows.shape)[rows]
-        field, rate, state = field[rows], rate[rows], state[rows]
+        mask = rows(field)
+        if not mask.any():
+            return 0.0
+        atol = np.broadcast_to(atol, mask.shape)[mask]
+        field, rate, state = field[mask], rate[mask], state[mask]
     return apart(solution.h, field, rate, state, rtol, atol)
 
 
@@ -192,8 +196,9 @@ class Cap:
     the step: the solver goes back to the start of the step, with a shorter limit (`retry_shorter`). A
     method reads its conditions at each multiple of the cap (`reads`).
 
-    `rows`, when given, is a function that gives the mask of the stores to compare on a step. The field
-    must give the same rate as the field of the solver for each of these stores.
+    `rows`, when given, is a function of the field at a read that gives the mask of the stores to
+    compare there. The field must give the same rate as the field of the solver for each of these
+    stores.
 
     A field is `timeless` when it changes only with the state. In a step whose solution does not move
     (each coefficient of its polynomial is zero), such a field is the same at each time of the step,
@@ -209,14 +214,12 @@ class Cap:
         if not end - start > self.interval:
             self.limit.short()
             return True
-        rows = None if self.rows is None else self.rows()
         half, largest = self.interval / 2, 0.0
         k = math.floor(start / half) + 1
-        last = start if rows is not None and not rows.any() else end  # no store to compare: no read
         once = self.timeless and not np.any(solution.Q)
-        while (at := k * half) < last:
+        while (at := k * half) < end:
             if at > start:
-                far = departure(self.field, solution, at, solution(at), self.rtol, self.atol, rows)
+                far = departure(self.field, solution, at, solution(at), self.rtol, self.atol, self.rows)
                 if not far <= 1.0:
                     self.limit.unused(end - start, far)
                     return False

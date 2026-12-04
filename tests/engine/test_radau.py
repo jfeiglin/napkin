@@ -158,12 +158,28 @@ def test_the_difference_of_a_step_is_the_step_times_the_gap_between_field_and_ra
     two = SimpleNamespace(t_old=10.0, h=4.0, order=2, Q=np.array([[2.0, 1.0, -1.0], [0.0, 0.0, 0.0]]))
     far = loop.departure(lambda t, y: np.array([0.6, 0.0]), two, 12.0, np.array([4.125, 1.0]), 1e-2, 1e-3)
     assert far == pytest.approx(4.0 * 0.0375 / 0.04225 / math.sqrt(2), rel=1e-12)
+
     # The rows that the check compares: the second quantity, far from its field, is not compared.
-    rows = np.array([True, False])
+    def rows(field):
+        return np.array([True, False])
+
     far = loop.departure(
         lambda t, y: np.array([0.6, 9.0]), two, 12.0, np.array([4.125, 1.0]), 1e-2, 1e-3, rows
     )
     assert far == pytest.approx(4.0 * 0.0375 / 0.04225, rel=1e-12)
+    # No row to compare: no difference.
+    assert (
+        loop.departure(
+            lambda t, y: np.array([0.6, 9.0]),
+            two,
+            12.0,
+            np.array([4.125, 1.0]),
+            1e-2,
+            1e-3,
+            lambda field: np.array([False, False]),
+        )
+        == 0.0
+    )
 
 
 def test_the_next_step_brings_the_difference_to_its_aim_by_the_fourth_power_of_the_step():
@@ -483,16 +499,15 @@ def roots_of_each_kind(busy=False):
     )
     configuration = Configuration(Request(10), inputs=(InputValue('s', 'busy', busy),))
     _, _, (way,) = Run(Plan.of(p.finish(), configuration)).prepare()
-    component = way.component
-    s = component.system
+    s = way.system
 
     def environment(at, state):
-        return component.context.environment(at, state, {})
+        return way.context.environment(at, state, {})
 
     i = s.index
     roots = [
-        release_root(component.state, i['s.a'], 'min'),
-        release_root(component.state, i['s.b'], 'max'),
+        release_root(way, i['s.a'], 'min'),
+        release_root(way, i['s.b'], 'max'),
         Root('bound', -1, (i['s.a'], s.lower[i['s.a']], 0.0)),
         Root('bound', 1, (i['s.b'], s.upper[i['s.b']], 0.0)),
         Root('repayment', 1, (i['s.cash'], i['s.debt'], 0.5)),
@@ -500,7 +515,7 @@ def roots_of_each_kind(busy=False):
         Root('surface', 0, (read('s.a'), read("t * q(1, 'person/h')"))),
         Root('band-exit', 1, (read('s.a'), read("q(0, 'person')"))),
     ]
-    return s, environment, component.state.y.copy(), roots
+    return s, environment, way.y.copy(), roots
 
 
 @pytest.mark.parametrize('busy', [False, True])

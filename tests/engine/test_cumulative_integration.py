@@ -92,10 +92,10 @@ def test_a_dense_value_takes_the_roundoff_of_each_authored_bound_onto_it(coordin
     excursion stays, for the checks to see."""
     _, _, ways = Run(Plan.of(*dense_fixture())).prepare()
     name = f's.{coordinate}'
-    component = next(way.component for way in ways if name in way.component.system.index)
-    state = component.state.y.copy()
-    state[component.system.index[name]] = raw
-    assert component.context.project(state)[component.system.index[name]] == reported
+    way = next(way for way in ways if name in way.system.index)
+    state = way.y.copy()
+    state[way.system.index[name]] = raw
+    assert way.context.project(state)[way.system.index[name]] == reported
 
 
 def test_the_recovery_follows_its_closed_form_in_the_dense_values():
@@ -173,10 +173,10 @@ def test_a_material_bound_violation_stops_the_run(case):
     is not finite stops it with `not_finite`."""
     program, configuration = spending_fixture(1e9 if case == 'upper' else None)
     _, _, ways = Run(Plan.of(program, configuration)).prepare()
-    (component,) = [way.component for way in ways if 's.cash' in way.stores]
-    system = component.system
+    (way,) = [way for way in ways if 's.cash' in way.stores]
+    system = way.system
     name = 'cash' if case == 'noncumulative' else 'foregone'
-    state = component.state.y.copy()
+    state = way.y.copy()
     state[system.index[f's.{name}']] = {'upper': 1e9 + 0.2, 'nonfinite': math.nan, 'noncumulative': -0.2}.get(
         case, -1.73
     )

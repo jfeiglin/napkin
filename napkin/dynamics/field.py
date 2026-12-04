@@ -137,34 +137,25 @@ class _Moving:
 
     def __init__(self, instance, rows):
         self.instance, self.rows = instance, rows
-        self.component = instance.method == COMPONENT
-        # A component holds its keyed reads by the time in its store: they change at their key times.
-        self.stepped = self.component and bool(instance.connected.stepped)
-        self.time = 0.0
 
     def rates(self, t, y):
         """The rate of each store of the instance. The evaluations of the analysis count for no budget
-        of the run, as those of the record do (`ComponentWay.delivered`)."""
+        of the run, as those of the record do."""
         instance = self.instance
-        if self.stepped and t != self.time:
-            instance.refresh(t)
-            self.time = t
-        owner = instance.component.state if self.component else instance
-        evaluations = owner.evaluations
+        evaluations = instance.evaluations
         # Dynamics asks for the vector field at independent points on either side of a kink.
-        # A branch selected by the timeline for its initial segment belongs only to that trajectory.
-        if self.component:
-            instance.component.field.choose({})
-            owner.switches, owner.clock = (), None
-        else:
-            instance.choose({})
-            instance.sides, instance.clock = (), None
+        # A branch selected by the timeline for its initial segment belongs only to that trajectory, and
+        # so do the bounds that hold its stores at its start: no bound holds a store here (the analysis
+        # reads the bounds itself). Each keyed read holds the entry of the time and the state.
+        instance.choose({})
+        instance.sides, instance.clock = (), None
+        instance.lower_flags = np.zeros(len(instance.stores), dtype=bool)
+        instance.upper_flags = np.zeros(len(instance.stores), dtype=bool)
+        instance.select(t, y)
         try:
-            if self.component:
-                return instance.component.field.rates(t, y)
             return instance.field(t, y)
         finally:
-            owner.evaluations = evaluations
+            instance.evaluations = evaluations
 
 
 class VectorField:
