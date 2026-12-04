@@ -411,7 +411,7 @@ answer to build the program, or to give the message at the column of the operati
 | Cycles of starting values | `semantic.Order`, member by member, also through collections, `where` and fixed keys | `check.cycles`, member by member through `this`, the root, ids and links. The plan refuses a formula that reads itself through a collection |
 | Rules of distribution parameters | Calls `check.distribution_rule` | `check.distribution` |
 | Order of an event's plain locals (D14) | None | `check.local_order` |
-| Forms of declared solvers | A yes/no or a member of an enum as an unknown or a determined value (`nonlinear`), where it is declared | `program/solvers.py`, `problems`. The checker refuses an unknown that is not a number (`kind`) |
+| Forms of declared solvers | A yes/no or a member of an enum as an unknown or a determined value (`nonlinear`), where it is declared | `program/solvers.py`, `problems`, the one definition of the rules of a solver (below). The checker refuses an unknown that is not a number (`kind`) |
 | What a path names, its type, and whether it is fixed for the run | Resolves the names of the text before any part exists: each read gets the type that the inference above needs, and a bare name is found from its place (a field of the member that a `where` tests, a capture, a local). A read is fixed by the rule of the text (`fixed_kind`: an input, a link, or a collection of fixed members), for the fields that a `where` tests, a keyed read and an assertion over inputs | `check.resolved(program)`, the one resolution of the paths of a program (below) |
 | Names, writes, lifetimes, ends of flows, links | Its own copy, at the line and the column | The checker's copy |
 
@@ -419,6 +419,29 @@ The rules of the last row are written twice
 ([audit 3.9](audit/README.md#39-the-two-front-ends-accept-different-programs)). Each moves to the
 checker alone, one code at a time, when the refusal of the checker keeps its line, its column and its
 message.
+
+**The rules of a declared solver.** `program/solvers.py` defines them once, and `Builder.finish`
+applies them to every program:
+
+- the forms of its constraints and its objectives (`solver_form`). What selects or counts members in
+  a solver is known for the solve: the test of a `where`, the key of a lookup and the keys of the
+  members that it selects from, and the values that `count(...)` counts. A lookup over entities that
+  reads the field that keys it (`by(k).at(x).k`) selects by the keys before the solve;
+- what makes a problem nonlinear (`nonlinear`);
+- the rates that take part in its decision (`participant`);
+- one solver for each connected set of flows and stores (`two_solvers`).
+
+The run of a declared solver (`engine/timeline/former.py`) reads only programs that these rules
+accept. When it finds a form that they refuse, it raises an `AssertionError`: a defect of the engine
+or of the rules, not of the program. The run still refuses what only the run knows: a known number
+whose sign at the instant makes a positive part not convex, a request at an endpoint that a route
+meets, two solvers that one calculation joins in the run (`Plan.connect`: the flow of an occurrence
+whose end is a parameter of its event, or a moving store of the other's set that a solver or a live
+request reads), an empty collection, a division by zero, and a lookup that finds no member at its
+key. It also refuses two forms that the rules accept: `sum(...)` and `all(...)` of arguments that
+read an unknown (the analysis of a model text writes a sum of more than 150 operations as
+`sum(...)`), and a sum or an `all(...)` of values that read an unknown over more than one member of
+a `where` whose test is not fixed for the run.
 
 **The paths of a program, resolved.** `check.resolved(program)` gives a `check.Paths`, made once for
 each program and kept for the last programs that asked. `paths.of(path, scope)` gives each path of

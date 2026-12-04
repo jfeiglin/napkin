@@ -467,7 +467,7 @@ The compiler refuses each other form by name:
 
 | Code | What it refuses |
 | --- | --- |
-| `solver_form` | A strict inequality, `!=`, `or`, `any(...)` or `not` of a relation, a relation under a condition, a conditional or a lookup that an unknown keys, and a domain, preferred value or scale that reads an unknown |
+| `solver_form` | A strict inequality, `!=`, `or`, `any(...)` or `not` of a relation, a relation under a condition, a conditional or a lookup that an unknown keys, a lookup over members whose keys read an unknown, a `where` whose test reads an unknown, `count(...)` of values that read an unknown, and a domain, preferred value or scale that reads an unknown |
 | `nonlinear` | A product of two unknowns, a division by an unknown, a power or another function of one, `min` of one, and a positive part that is negated, maximized or on the large side of a relation |
 | `participant` | A rate that a relation reads and that the solver does not determine, and a relation that reads nothing that the solver determines |
 | `two_solvers` | Two solvers whose rates lie in one connected set of flows and stocks |
