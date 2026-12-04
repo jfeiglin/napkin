@@ -67,7 +67,9 @@ def test_a_valve_opening_across_its_capacity(method, cap):
 
 
 @pytest.mark.parametrize('method', [ComponentWay, Sparse, MovingDeclared])
-def test_a_switch_can_read_the_selected_scale_of_a_held_formula(method):
+def test_a_switch_compares_with_a_held_formula_that_chooses_its_operand(method):
+    """The request switches where it meets a formula that chooses an input or zero, at 0.5 h; the
+    choice has the larger floor of its arms (docs/language/numerics.md)."""
     model = """plant:
     water: L = 0 L
     input capacity = 1 L/h
