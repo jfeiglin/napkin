@@ -27,12 +27,6 @@ the issue. The rulings that the repair applies are changes 36 to 43 of
 | **A relay stops by name.** A rate switches on a level, and no side of the switch holds. Example: a flow of 3 L/h while a stock is at or below 10 L, and an outflow of 2 L/h. [numerics.md](language/numerics.md) gives this stop as the rule today. ([Audit 4.5](audit/README.md#45-a-relay-stops-by-name-by-design); `relay.scn`) | The run stops at the first contact: "chattering: the rates switch back and forth at plant.stock; neither side of it holds". A thermostat stops in the same way. | Write the switch with two levels: one level to start the flow and one to stop it. | C2: the stock rests at the level, at the average rate of Filippov, with an entry in the trace ([change 38](design/decisions.md#change-38)). |
 | **A stock that is held on its bound moves through it.** The rates of a held stock come from a linear program, and they balance to roundoff only. The exact balance then integrates that residue. ([Audit 3.7](audit/README.md#37-a-stock-that-is-held-on-its-bound-moves-through-it); `tier.scn`) | `pool.stock`, in `[0 L,]`, reads -3e-17 L at 1 h, -3e-16 L at 10 h and -3e-15 L at 100 h. The drift is far inside the comparison band, so no decision changes, but the reading breaks the range. | Read a stock within its comparison band of a bound as on the bound. | D2: the level of a held stock does not move ([change 37](design/decisions.md#change-37)). |
 
-### Interfaces of the engine
-
-| Issue | Effect | What to do now | Fixed by |
-| --- | --- | --- | --- |
-| **A checkpoint of a catalogue model does not resume from its saved state.** The saved state of a run lacks `Run.opening_levels`. `saved.py` lists the state of each class field by field, and nothing reports a field that the list misses. ([Audit 3.5](audit/README.md#35-a-checkpoint-of-a-catalogue-model-does-not-resume-from-its-saved-state); `resume.py`) | `Run.restored` refuses the checkpoint of `washington_dc` at 155.4375 h: "its saved state does not make its state again". `napkin play --from`, `Session.load` and `timeline.resume` refuse it too. | Continue the stopped run in its own process, or run the model again from the start. | D2 and Z1: a run resumes from its declared state only, bit for bit ([change 39](design/decisions.md#change-39)). |
-
 ### Smaller defects
 
 [Section 3.10 of the audit](audit/README.md#310-smaller-defects) gives the evidence of each row.
