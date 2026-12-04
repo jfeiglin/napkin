@@ -52,7 +52,7 @@ def _run(machine, family, case):
         nonlocal evaluations
         evaluations += 1
         if evaluations > machine.plan.numerics.max_evaluations:
-            raise AssertionError((case, 'declared integration evaluation budget exceeded', way.time, at))
+            raise AssertionError((case, 'declared integration evaluation budget exceeded', way.t, at))
         return evaluate(way, at, state)
 
     with patch.object(MovingDeclared, '_integrated_rates', counted):

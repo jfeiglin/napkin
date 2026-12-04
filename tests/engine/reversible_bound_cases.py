@@ -182,7 +182,7 @@ def _engine(model, method, case, times):
                     type(way).__name__,
                     {
                         'completed_evaluations': count,
-                        'accepted_at': float(way.time),
+                        'accepted_at': float(way.t),
                         'trial_at': float(at),
                         'accepted_levels': dict(zip(way.stores, map(float, way.y), strict=False)),
                     },

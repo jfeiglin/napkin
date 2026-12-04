@@ -746,7 +746,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
     # Its state (`Way.state`): the time and the flags of its stores, its budget of evaluations, the
     # count of the stall rule (`loop.stalled`), and the branches and keyed rows of its region, which
     # `restored` installs again.
-    saved = 'time evaluations brief brief_from low high region.signs region.rows held_comparisons'
+    saved = 't evaluations brief brief_from low high region.signs region.rows held_comparisons'
     derived = (
         'region switch_layers switch_origins held_problem atol step_atol rtol cap_turns prefix snapped '
         'trial armed'
@@ -756,7 +756,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         super().__init__(run, sets, values, t, keys, saved)
         self.evaluations = 0  # the evaluations of the rates (`_integrated_rates`)
         self.brief, self.brief_from = 0, None  # the steps in a row shorter than a moment (`loop.stalled`)
-        self.time = self.t0
+        self.t = self.t0
         self.held_comparisons = None
         self.low, self.high = self.faces.flags(self.y)
         self.pending = self.prefix = None
@@ -1036,7 +1036,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         ends at the last of them (a plain one, which the run commits), and the next segment starts
         there."""
         numerics = self.plan.numerics
-        start = self.run.now = self.time
+        start = self.run.now = self.t
         self.former.below = False
         solver = loop.solver(
             self._integrated_rates,
@@ -1085,9 +1085,9 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             outputs.append(step.solution)
             if step.ended or solver.status == 'finished':
                 break
-        self.run.now = self.time
+        self.run.now = self.t
         openings = (
-            {store: self.run.stock_balance(store, self.time) for store in self.stores}
+            {store: self.run.stock_balance(store, self.t) for store in self.stores}
             if self.held_problem
             else None
         )
@@ -1231,7 +1231,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         """Apply the incoming prefix, then bring the stores to the moment."""
         self.advance(end)
         self.y = self._state(end)
-        self.time = end
+        self.t = end
         self.pending = self.prefix = None
 
     # ---- the interface of a way (`ways.py`) --------------------------------------------------------
@@ -1245,8 +1245,8 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         if self.snapped:
             return math.inf
         if self.pending is None:
-            until = self.smooth_until(self.time, self.run.limit)
-            if self.time >= until:
+            until = self.smooth_until(self.t, self.run.limit)
+            if self.t >= until:
                 return math.inf
             self.pending = self._next(until)
         return self.pending.end
@@ -1341,8 +1341,8 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         if s is not None:
             if self.trial is not None:
                 return float(self.trial[s])
-            if self.pending is None and t > self.time:
-                return float(self._held(self.y)[s] + (t - self.time) * self.drift()[s])
+            if self.pending is None and t > self.t:
+                return float(self._held(self.y)[s] + (t - self.t) * self.drift()[s])
             return float(self._state(t)[s])
         if self.pending is None or t <= self.pending.start:
             return self.results[name]
@@ -1352,7 +1352,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         """The rate of each store at the present state, a store held on a bound at zero: what a
         condition read an instant after a moment (`numerics.JUST_AFTER`) follows before the next segment
         is made, as a line follows its rate. It is the answer of an untraced solve there."""
-        return self._derivative(self.time, self.y)
+        return self._derivative(self.t, self.y)
 
     def breaks(self, start, end):
         """The times strictly between start and end at which the form of the next segment changes:
