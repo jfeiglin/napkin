@@ -1,5 +1,5 @@
-"""Local sharing (`sharing.share`): a part that asks nothing gets its targets without the selection
-order, as the selection order gives them; and a network keeps one plan for each structure of an
+"""Local sharing (`sharing.share`): a part that asks nothing gets its targets, and a part that asks
+something gets the fixed point of rule E; and a network keeps one plan for each structure of an
 instant (`Network.plans`), which is the plan that the instant itself would make."""
 
 import math
@@ -57,15 +57,13 @@ def held_part(request):
 def test_a_part_that_asks_nothing_gets_its_targets_and_counts_as_solved():
     instant = held_part([-0.0, 0.0, 0.0, 0.0, 0.0])
     assert instant.parts([0]) == [[0, 1, 2]]
-    instant.rate_errors = {1: 1e-9, 3: 1e-9, 7: 1.0}
     found = instant.values()
     assert found.tolist() == [0.0, 0.0, 0.0]
     assert np.signbit(found[0]) and not np.signbit(found[1])  # the pipe's request, -0.0, as it is
     assert instant.selected == 1
-    assert instant.rate_errors == {7: 1.0}  # the part's connections have no refinement error
 
 
-def test_a_part_that_asks_something_is_shared_by_the_selection_order():
+def test_a_part_that_asks_something_is_shared_by_rule_e():
     instant = held_part([0.0, 0.0, 0.0, 1.0, 0.0])
     pipe, link, served = instant.values().tolist()
     assert instant.selected == 1
@@ -191,16 +189,15 @@ def test_the_plan_of_a_structure_is_the_plan_of_each_instant_that_has_it(seed):
 
 
 def test_a_part_that_fails_fails_again_at_the_next_instant_of_its_structure():
-    """Two empty stores that feed each other through pipes that carry what they ask, and a claim that
-    drains the first: the order of supply has no first store, and each instant says so."""
-    network = Network(
-        ['to_b', 'to_a', 'out'], ['a', 'b'], [0, 1, 0], [1, 0, -1], {}, np.zeros(3), np.zeros(2)
-    )
-    for wanted in (1.0, 2.0):
+    """Two empty stores that feed each other through pipes that ask more than their capacity: each
+    common rate up to the capacity passes round the ring, so rule E has more than one answer, and each
+    instant says so."""
+    network = Network(['to_b', 'to_a'], ['a', 'b'], [0, 1], [1, 0], {}, np.zeros(2), np.zeros(2))
+    for capacity in (1.0, 2.0):
         asked = Asked(
-            np.array([1.0, 1.0, wanted]), np.array([1.0, 1.0, INF]), np.zeros((2, 2)), np.full((2, 2), INF)
+            np.array([3.0, 3.0]), np.array([capacity, capacity]), np.zeros((2, 2)), np.full((2, 2), INF)
         )
         instant = Instant(network, asked, np.array([True, True]), np.array([False, False]))
-        with pytest.raises(SimulationError, match='ring of stores at their lower bound'):
+        with pytest.raises(SimulationError, match='rule E has more than one answer'):
             instant.values()
         assert network.plans == {}

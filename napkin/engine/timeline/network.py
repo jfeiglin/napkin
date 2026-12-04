@@ -15,21 +15,26 @@ backward leg's, and its capacity, on the magnitude, is the capacity of both legs
 rest on a bound are two arrays of flags. `Instant` gives the value of each flow that follows, and
 `carried` the rate of each connection.
 
-**Local sharing** (G0; spec, "Local allocation"). Each endpoint shares among its own connections by
-its own rule, and the flows follow the selection order without objectives: the program of the
-declared solvers' builder without constraints and objectives (`former.Sharing`), which the solve
-library answers (`napkin/engine/solve/`) as it answers a declared solver (`sharing.general`): the
-hard rows (each flow's bounds: a rate within [0, its capacity], a route's within [-capacity,
-capacity], a fraction within [0, 1] and each leg within its own capacity; each endpoint's capacity;
-and the row of each store that rests on a bound: what leaves a store at its lower bound must also
-arrive, what arrives at a store at its upper bound must also leave), then fair sharing of the claims
-tier by tier, then the preferred routes of a priority endpoint that has a request, then the values
-nearest their targets. A claim is a positive request (above `CLAIM_FLOOR`, the smallest normal float, which
-alone can be its served fraction's divisor): of a directed flow on its rate, of a route on
-its rate in the direction of its request, of a flow with legs on its fraction (as a request of one,
-when a leg asks anything; when none does, the fraction is zero), and of an endpoint on its total.
-Its tier is (its level, its layer), one rule for local sharing and for a declared solver
-(`claim_order`):
+**Local sharing** (spec, "Local allocation") is rule E, which `sharing.py` holds (`sharing.share`):
+each endpoint and each store on a bound shares among its own connections by its own allocation, and a
+flow takes the least offer of its points. The flows that share no point are independent, so an
+instant cuts the flows into **coupled parts**: a store at its lower bound with outflows, or at its
+upper bound with inflows, couples the flows of its connections, and so does an endpoint of two
+connections or more that has a capacity or a request. A part is solved alone (`Instant.values`).
+
+The capacity of an endpoint that a leg of a route meets holds the positive part of the route's rate.
+The request of such an endpoint has no answer (`no_request`): the run stops with a failure that names
+the endpoint and the route, in local sharing as in a declared solver.
+
+**Just after the instant.** The rates of a moment are those of the state just after it, whether or
+not a moment falls there (`Instant.settle`, which lines read; the sparse integrator holds its flags the
+same way): a store rests on a bound while its sharing keeps it there. Under rule E one solve with each
+store held on its bounds decides: a store whose net rate leaves its bound is free just after, with the
+same values, and every other store stays held.
+
+**The order of the claims of a declared solver** (rule T: `claim_order`, `claim_level`, the supply and
+room depths, `layers`) is the order of the claims that the declared solvers' builder reads
+(`former.py`). Its tier is (its level, its layer):
 
 - the **level** is the largest of the supply depth of the stores that its connections draw from
   and the room depth of the stores that they fill (`claim_level`). Supply is settled in its
@@ -38,38 +43,12 @@ Its tier is (its level, its layer), one rule for local sharing and for a declare
   decided. Room is settled against it: a full store (at its upper bound, not at its lower bound)
   passes on the room that its outflows make, and its depth is one more than that of the deepest full
   store that its outflows fill, 0 when they fill none (so one full store shares on the levels of
-  supply). With two full tanks in series, the claims into the upper tank wait for the room that the
-  lower tank's outflows make. Depths read the connections that can carry flow at the instant
-  (`carrying`): a closed pipe passes neither supply nor room, and a ring that it closes is none;
+  supply). Depths read the connections that can carry flow at the instant (`carrying`): a closed
+  pipe passes neither supply nor room, and a ring that it closes is none;
 - the **layer** orders the flows that some endpoint ranks (`priority(a, b)`, which names
   connections: a leg ranks its flow): a flow comes after every flow ranked ahead of it, and flows
   whose ranks contradict each other share a layer (R-A2-12). The claim of an endpoint is in the
   first layer.
-
-The capacity of an endpoint that a leg of a route meets holds the positive part of the route's rate
-(an INTERNAL unknown of the solve library). The request of such an endpoint has no answer of the
-selection order (fair sharing would maximize a convex function, and the oracle does not settle it
-either): the run stops with a failure that names the endpoint and the route (`no_request`), in local
-sharing as in a declared solver.
-
-**Just after the instant.** The rates of a moment are those of the state just after it, whether or
-not a moment falls there (`Instant.settle`, which lines read; the sparse integrator holds its flags the
-same way): a store rests on a bound while its sharing keeps it there. Where the rates found with a store
-held at one of its bounds move it off, it is free just after, and the part is solved again with it
-free: an empty store whose claims wait for its supply, and whose sharing fills it, holds stock just
-after, where they wait no more. Where its sharing with it free moves it back past its bound, no rates
-hold just after the moment, and the run stops by name: the rates switch back and forth at its bound.
-
-The flows that share no row and no claim are independent, so an instant cuts the flows into
-**coupled parts**: a store at its lower bound with outflows, or at its upper bound with inflows,
-couples the flows of its connections, and so does an endpoint of two connections or more that has a
-capacity or a request. A part is solved alone, by the one rule of local sharing (`sharing.share`): a
-closed form where one holds, else the selection order.
-
-Where local sharing has no answer that the oracle defines, the run stops with a failure that names
-the stores (`SimulationError`): a ring of stores at their lower bound that feed one another, and a
-ring of full stores that pass room around, through connections that can carry flow (the oracle
-raises `NotCovered` for both).
 """
 
 from __future__ import annotations
@@ -646,7 +625,8 @@ class Instant:
         self.capacity, self.extra = sharing.lone_ends(net, asked)
         self.rate_errors = {}  # numerical differences on legs refined by the general solver
         self.uncertain = {}  # unresolved stock departures at this instant
-        self.selected = 0  # the parts that the selection order solved, not a closed form
+        self.selected = 0  # the parts that the general path of sharing solved, not a closed form
+        self.notes = []  # (a flow, the words) of each answer that one class at each point chose (`sharing.general`)
         self.carries = carrying(
             net, asked.request, asked.capacity, asked.end_capacity
         )  # the connections that can carry flow at the instant
@@ -788,33 +768,18 @@ class Instant:
     def settle(self, part):
         """The values of the flows of one coupled part as they hold just after the instant (the rule
         of every moment: the rates over the interval after a moment are those of the state just after
-        it). A store rests on a bound while its sharing keeps it there: where the values move a store
-        held at one of its bounds off it, it is free just after, so its flags are cleared (released)
-        and the part is solved again, until the bounds that it holds stay. So a store at its lower
-        bound whose claims wait for its supply, and whose sharing fills it, holds stock just after,
-        where they wait no more. Where the values with the store free move it back past its bound,
-        no rates hold just after the instant (held, they move it off; free, back): the rates switch
-        back and forth at its bound, and the run stops, naming it (docs/design/decisions.md, change 10: a run that cannot
-        answer stops by name). A net rate within the roundoff of its flows holds a store where it is.
-        The rule is the one of every method (`departure.settle`); the part is solved again whenever
-        the flags change."""
+        it), and the flags of its stores then. One solve with each store held on its bounds decides (a
+        sign test): a store held on one bound whose net rate moves it off (`face_rate`: by more than
+        the roundoff of its flows) is free just after, and its flag is cleared; every other store stays
+        held. The values are the same with the store free: under rule E, the face of a store that its
+        net rate leaves limits nothing, and its pull or push raises nothing (an empty store whose
+        outflows take less than what flows in: they take what they want, and its inflows carry more
+        than that). A store on both bounds stays: its two faces hold its net rate at zero."""
         found = self.solve(part)
-        stores = [s for s, _ in self._nets(part, found)]
-        if not stores:
-            return found
-        index = np.array(stores)
-        solved = {'values': found, 'flags': (self.lower[index].copy(), self.upper[index].copy())}
-
-        def nets(low, high, watched):
-            flags = solved['flags']
-            if not (np.array_equal(low, flags[0]) and np.array_equal(high, flags[1])):
-                self.lower[index], self.upper[index] = low, high
-                solved['values'], solved['flags'] = self.solve(part), (low.copy(), high.copy())
-            found = dict(self._nets(part, solved['values'], [s for s, w in zip(stores, watched) if w]))
-            return np.array([found.get(s, 0.0) for s in stores])
-
-        departure.settle(self.lower[index], self.upper[index], nets, lambda i: self._name(stores[i]))
-        return solved['values']
+        for s, net in self._nets(part, found):
+            if (self.lower[s] and net > 0) or (self.upper[s] and net < 0):
+                self.lower[s] = self.upper[s] = False
+        return found
 
     def _nets(self, part, values, stores=None):
         """(store, net rate) of each store of a part that its bound couples, held at one bound only
@@ -867,6 +832,3 @@ class Instant:
     def solve(self, part):
         """The values of the flows of one coupled part, in its order (`sharing.share`)."""
         return sharing.share(sharing.Part(self, part))
-
-    def _name(self, s):
-        return self.net.stores[s]

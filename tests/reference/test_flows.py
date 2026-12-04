@@ -439,13 +439,14 @@ def test_a_pipe_between_two_full_tanks_that_nothing_drains_carries_nothing():
     assert r.read(N.high.pass_on.actual_rate, 0) == 0 and r.read(N.high.water, 1) == 10
 
 
-def test_a_ring_of_full_tanks_is_not_covered():
-    """Two full tanks that fill each other pass room around: local sharing settles room against the
-    direction of flow, and a ring has no first tank."""
+def test_a_ring_of_full_tanks_has_more_than_one_answer():
+    """Two full tanks that fill each other: each takes in the room that the other passes on, so every
+    rate up to the request of 1 passes around the ring. Rule E has more than one answer, and so has
+    one class at each endpoint."""
     m = Model()
     m.entity('x', **full([flow('there', this.water, N.y.water, request=1)]))
     m.entity('y', **full([flow('back', this.water, N.x.water, request=1)]))
-    with pytest.raises(NotCovered, match='a ring of stores at their upper bound passes room around'):
+    with pytest.raises(NotCovered, match=r'rule E has more than one answer for the flows x\.there, y\.back'):
         Run(m, horizon=1).run()
 
 

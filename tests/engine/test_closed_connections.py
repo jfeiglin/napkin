@@ -145,14 +145,16 @@ def test_a_closed_return_pipe_closes_no_ring_of_full_tanks(solved):
     assert rate(program, record, 'back', 'pipe', 1.5) == 0
 
 
-def test_a_return_pipe_that_opens_makes_the_ring_when_it_opens():
+def test_a_return_pipe_that_opens_makes_a_ring_that_sends_nothing_back():
     """The structure is found again when a capacity changes: once the return pipe opens at 1 h, the
-    two full tanks pass room around a ring, which local sharing has no answer for; the run stops then,
-    by name, and serves each request until then."""
+    two full tanks and the pipe make a ring. Rule E has one answer there, as the oracle finds: the
+    pipe asks nothing, so it carries nothing, and each request is served before and after 1 h."""
     program, record = chain(opens=1)
-    assert record.failure is not None and record.failure.t == 1
-    assert 'a ring of stores at their upper bound passes room around' in record.failure.detail('message')
-    assert rate(program, record, 'up', 'pass_on', 0.5) == pytest.approx(1, abs=1e-9)
+    assert record.failure is None, record.failure
+    for t in (0.5, 1.5):
+        assert rate(program, record, 'up', 'pass_on', t) == pytest.approx(1, abs=1e-9)
+        assert rate(program, record, 'down', 'drain', t) == pytest.approx(1, abs=1e-9)
+    assert rate(program, record, 'back', 'pipe', 1.5) == 0
 
 
 def test_a_solver_of_the_ring_decides_it_when_the_pipe_opens():

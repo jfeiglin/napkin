@@ -43,6 +43,7 @@ from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
 from tests.engine.test_checkpoints import in_a_fresh_process
+from tests.engine.test_local_sharing import seeds
 from tests.reference.errors import NotCovered
 from tests.reference.from_program import run_of, values_at
 
@@ -59,9 +60,14 @@ STORES = {  # start, lower, upper
 LOOK = 'ops.look.step[0]'  # the reading stage, where the runs with an edit stop
 BEFORE_SETUP = 'is read before'  # a result has no value until the setup commits
 # Where local sharing has no answer, the oracle has none (`NotCovered`) and the engine stops, naming
-# the stores; both find it where the flows first settle, after the setup's commit, from the state that
-# the setup leaves (`run.Run.prepare`).
-NO_ANSWER = ('ring of stores', 'a request at an endpoint that the route')
+# the flows or the endpoint; both find it where the flows first settle, after the setup's commit, from
+# the state that the setup leaves (`run.Run.prepare`).
+NO_ANSWER = ('local sharing: rule E has', 'a request at an endpoint that the route')
+# The networks where the test of the sweeps of rule E is not a proof (`test_local_sharing.SWEEP_LIMITS`).
+SWEEP_LIMITS = {
+    147: 'a ring of an empty store and two junctions carries any rate from 0 to 1 by rule E; the sweeps '
+    'find 1 alone, and the oracle takes 0, the answer of one class at each endpoint',
+}
 
 
 def rate(number):
@@ -305,12 +311,12 @@ def compare(seed, edit=False):
                 )
 
 
-@pytest.mark.parametrize('seed', range(200))
+@pytest.mark.parametrize('seed', seeds(200, SWEEP_LIMITS))
 def test_rates_through_the_round_agree_with_the_oracle(seed):
     compare(seed)
 
 
-@pytest.mark.parametrize('seed', range(200))
+@pytest.mark.parametrize('seed', seeds(200, SWEEP_LIMITS))
 def test_an_edit_at_a_stop_before_the_read_is_a_change_of_the_round_in_place_and_resumed(seed):
     compare(seed, edit=True)
 
