@@ -136,6 +136,19 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   288 variants of a comparison of `clock²/mark²` with a number stopped; they complete, and agree with
   their closed form to 7e-11. The strongest run of the cyber prototype runs its 20 years, as before
   this change, so its row of [known issues](docs/known-issues.md) goes (audit 4.3) (C1).
+- Fixed: a reading inside a step of Sparse read the line from the step's start to its end, not the
+  step's curve, where that curve was within the tolerance of the value: `atol_factor` times its scale.
+  For a stock with a declared scale of 1e9 USD that tolerance is 0.1 USD, and `woodbine.recovered` of
+  `water_controls_wipe` read 4.8e-4 of its value too low at 6 h. The piece of a step is now its cubic,
+  a line only where the values of the step are on a line to their roundoff (`record.collocated`,
+  [change 34](docs/design/decisions.md#change-34)). Values at the ends of steps and the books do not change. In
+  the 66 cases of `water_controls_wipe` whose readings were more than 1e-6 of the value off a converged
+  run, the worst is now 5.8e-6, inside the tolerance of the run (RP).
+- `python -m tools.converge` runs cases of `tools/verify.py` with their own numerics and with converged
+  numerics (`rtol` 1e-12, `atol_factor` 1e-13), and gives for each case the worst difference of the
+  readings, relative to the converged value and to the scale of its series. The comparison of
+  `tools/verify.py`, relative to the scale of a series, cannot see an error that is large only against
+  the value (RP).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
