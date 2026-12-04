@@ -18,7 +18,7 @@ rest on a bound are two arrays of flags. `Instant` gives the value of each flow 
 **Local sharing** (G0; spec, "Local allocation"). Each endpoint shares among its own connections by
 its own rule, and the flows follow the selection order without objectives: the program of the
 declared solvers' builder without constraints and objectives (`former.Sharing`), which the solve
-library answers (`napkin/engine/solve/`) as it answers a declared solver (`Instant._general`): the
+library answers (`napkin/engine/solve/`) as it answers a declared solver (`sharing.general`): the
 hard rows (each flow's bounds: a rate within [0, its capacity], a route's within [-capacity,
 capacity], a fraction within [0, 1] and each leg within its own capacity; each endpoint's capacity;
 and the row of each store that rests on a bound: what leaves a store at its lower bound must also
@@ -63,25 +63,8 @@ hold just after the moment, and the run stops by name: the rates switch back and
 The flows that share no row and no claim are independent, so an instant cuts the flows into
 **coupled parts**: a store at its lower bound with outflows, or at its upper bound with inflows,
 couples the flows of its connections, and so does an endpoint of two connections or more that has a
-capacity or a request. A part is solved alone, by a closed form where one holds, else by the
-selection order (`Instant._general`):
-
-- **one flow**: a directed flow's request within its capacities, raised to the largest request of
-  an endpoint that it alone serves (a request is soft); a route's signed request within the
-  capacities of its legs; a flow with legs at the largest fraction, up to one, that its legs'
-  capacities allow;
-- **groups in supply order**, for a part of directed flows and flows with legs (R-A3-09: a
-  proportional group alone and a priority order are exact closed forms). A group is the outflow of
-  a store at its lower bound, which shares what flows in, or an endpoint of two flows or more with
-  a capacity. A flow with legs meets the groups through one leg at most: the leg's capacity is the
-  flow's fraction of its request that its legs allow, and its other legs carry the fraction that
-  its group gives that leg. The form holds when each flow is in one group at most, no store of the
-  part rests on its upper bound with inflows, no endpoint of two flows makes a request, every
-  directed flow into a store at its lower bound is rigid (its capacity at most its request), so
-  that nothing later raises it, and no flow with legs in a group supplies a store at its lower
-  bound (its fraction would be known only after its group). A leg is rigid: its fraction is at
-  most one. The groups go upstream first, and each fills its claims tier by tier within what it
-  has: equal served fractions within the capacities (water-filling).
+capacity or a request. A part is solved alone, by the one rule of local sharing (`sharing.share`): a
+closed form where one holds, else the selection order.
 
 Where local sharing has no answer that the oracle defines, the run stops with a failure that names
 the stores (`SimulationError`): a ring of stores at their lower bound that feed one another, and a
@@ -97,10 +80,9 @@ from functools import cached_property
 
 import numpy as np
 
-from .. import departure
+from .. import departure, sharing
 from ..failures import SimulationError
-from ..numerics import CLAIM_FLOOR, HIGHS_FEASIBILITY, SHARING_ROW
-from ..solve import DROPPED, SolveFailure, Solver
+from ..numerics import CLAIM_FLOOR, HIGHS_FEASIBILITY
 from . import plan as plans
 from .pools import Csr
 
@@ -126,18 +108,6 @@ class Asked:
     capacity: np.ndarray
     end_request: np.ndarray  # shape (2, stores)
     end_capacity: np.ndarray  # shape (2, stores)
-
-
-def paired_rates(inward, outward, inlet_capacity, outlet_capacity, lower, upper):
-    """One inlet and one outlet, with only their own claims and one stock between them.
-    Fulfilling one request never competes with fulfilling the other. Raise its partner
-    only as far as conservation requires, cutting both at the limiting capacity."""
-    incoming, outgoing = min(inward, inlet_capacity), min(outward, outlet_capacity)
-    if lower and outgoing > incoming:
-        incoming = outgoing = min(outgoing, inlet_capacity)
-    elif upper and incoming > outgoing:
-        incoming = outgoing = min(incoming, outlet_capacity)
-    return incoming, outgoing
 
 
 def layers(count, rankings):
@@ -177,25 +147,6 @@ def layers(count, rankings):
     for f, found in done.items():
         layer[f] = found
     return layer
-
-
-def water(requests, capacities, available):
-    """Equal served fractions within capacities: each rate min(phi * request, capacity), with the
-    rates adding up to `available`; each min(request, capacity) when those fit."""
-    full = np.minimum(requests, capacities)
-    if full.sum() <= available:
-        return full
-    rates = np.empty(len(requests))
-    pending, remaining = np.arange(len(requests)), max(0.0, float(available))
-    while True:
-        fraction = remaining / float(requests[pending].sum())
-        capped = pending[capacities[pending] <= fraction * requests[pending]]
-        if not len(capped):
-            rates[pending] = fraction * requests[pending]
-            return rates
-        rates[capped] = capacities[capped]
-        remaining = max(0.0, remaining - float(capacities[capped].sum()))
-        pending = np.setdiff1d(pending, capped)
 
 
 def carrying(net, request, capacity, end_capacity):
@@ -586,7 +537,7 @@ class Network:
         self.classes = dict(classes)
         self._layers = {}
         self.plans = {}  # the plans of local sharing, one for each structure (`Instant.values`)
-        self.answers = {}  # the answers of its programs, by their numbers (`Instant._general`)
+        self.answers = {}  # the answers of its programs, by their numbers (`sharing.general`)
         self.flow_sets = np.asarray(flow_sets, dtype=np.int64)
         self.store_sets = np.asarray(store_sets, dtype=np.int64)
 
@@ -692,13 +643,7 @@ class Instant:
         net = network
         # A connection's capacity within those of the endpoints that it alone serves, and the
         # largest request of those endpoints.
-        self.capacity = asked.capacity.astype(float)
-        self.extra = np.zeros(len(net.source))
-        # With no endpoint there is no competing claim, including a claim of zero.
-        self.extra[net.free_pipe] = -math.inf
-        for side, (alone, stores) in enumerate(net.lone):
-            self.capacity[alone] = np.minimum(self.capacity[alone], asked.end_capacity[side][stores])
-            self.extra[alone] = np.maximum(self.extra[alone], asked.end_request[side][stores])
+        self.capacity, self.extra = sharing.lone_ends(net, asked)
         self.rate_errors = {}  # numerical differences on legs refined by the general solver
         self.uncertain = {}  # unresolved stock departures at this instant
         self.selected = 0  # the parts that the selection order solved, not a closed form
@@ -775,56 +720,17 @@ class Instant:
                 found.append(part)
         return found
 
-    def alone(self, flows):
-        """The values of flows that are in no coupled part."""
-        net, asked = self.net, self.asked
-        flows = np.asarray(flows, dtype=np.int64)
-        first = flows if net.plain else net.first[flows]
-        values = np.minimum(self.capacity[first], np.maximum(asked.request[first], self.extra[first]))
-        if net.plain:
-            return values
-        for k in np.flatnonzero(net.kinds[flows] != DIRECTED).tolist():
-            f = int(flows[k])
-            mine = net.conns.of(f)
-            if net.kinds[f] == ROUTE:
-                forward, backward = mine.tolist()
-                self._refuse_request(f)
-                signed = asked.request[forward] - asked.request[backward]
-                values[k] = min(max(signed, -self.capacity[backward]), self.capacity[forward])
-            else:
-                values[k] = self._fraction(mine)
-        return values
-
-    def _fraction(self, legs):
-        """The served fraction of a flow with legs that no other flow couples: the largest, up to
-        one, that the capacities of its legs allow; zero when no leg asks anything."""
-        request, capacity = self.asked.request[legs], self.capacity[legs]
-        asking = request > 0
-        if not asking.any():
-            return 0.0
-        return float(min(1.0, (capacity[asking] / request[asking]).min()))
-
-    def _refuse_request(self, f):
-        """A route at an endpoint that makes a request: local sharing has no answer."""
-        net, asked = self.net, self.asked
-        for c in net.conns.of(f).tolist():
-            for side, s in ((OUT, net.source[c]), (IN, net.sink[c])):
-                if s >= 0 and asked.end_request[side][s] > 0:
-                    self._no_request(side, s, f)
-
-    def _no_request(self, side, s, f):
-        raise SimulationError(no_request(self.net, side, s, f, 'local sharing'), kind='sharing_undefined')
-
     def values(self, after=False):
         """The value of every flow: a rate, a signed rate or a served fraction; with `after`, as they
-        hold just after the instant (`settle`).
+        hold just after the instant (`settle`). A flow that nothing couples is a part of its own
+        (`sharing.Alone`), and each coupled part is solved alone (`sharing.share`).
 
-        The parts and how each is solved depend only on the structure of the instant (`_structure`),
+        The parts and the path of each depend only on the structure of the instant (`_structure`),
         which stays the same over most evaluations of a network, so the network keeps them, one plan
         for each structure (`Network.plans`). A plan is kept only when each of its parts is solved: a
         part that fails fails again at the next instant of the same structure."""
         net = self.net
-        values = self.alone(np.arange(len(net.flows)))
+        values = sharing.share(sharing.Alone(self, np.arange(len(net.flows))))
         if after:
             for part in self.parts(self._seeds()):
                 values[part] = self.settle(part)  # the flags change as it settles
@@ -832,13 +738,15 @@ class Instant:
         key = self._structure()
         plan = net.plans.get(key)
         if plan is not None:
-            for part, prepared in plan:
-                values[part] = self._solved(part, prepared)
+            for flows, how in plan:
+                values[flows] = sharing.share(sharing.Part(self, flows, how))
             return values
         plan = []
-        for part in self.parts(self._seeds()):
-            plan.append((part, self._prepare(part)))
-            values[part] = self._solved(*plan[-1])
+        for flows in self.parts(self._seeds()):
+            part = sharing.Part(self, flows)
+            part.how = sharing.prepare(part)
+            plan.append((flows, part.how))
+            values[flows] = sharing.share(part)
         if len(net.plans) > 64:
             net.plans.clear()
         net.plans[key] = plan
@@ -861,8 +769,8 @@ class Instant:
         """What the parts of the instant and how each is solved read of it, other than the network:
         the stores at their bounds, the connections that can carry flow, which requests are above
         zero and which are claims, which endpoints ask and which have a capacity, and which
-        connections carry no more than they ask (`_groups`). A general part reads more, and solves
-        from the values at each instant (`_general`)."""
+        connections carry no more than they ask (`sharing.groups`). A general part reads more, and
+        solves from the values at each instant (`sharing.general`)."""
         asked, capacity = self.asked, self.capacity
         return np.concatenate(
             (
@@ -957,330 +865,8 @@ class Instant:
     # ---- one part ----------------------------------------------------------------------------------
 
     def solve(self, part):
-        """The values of the flows of one coupled part, in its order."""
-        return self._solved(part, self._prepare(part))
-
-    def _prepare(self, part):
-        """How a part is solved, from the structure of the instant only (`values`): the name of the
-        method and what it reads besides the part."""
-        if len(part) == 1 and not self.coupled(part[0]):
-            return ('alone',)
-        found = None if (self.net.kinds[part] == ROUTE).any() else self._groups(part)
-        return ('_general',) if found is None else found
-
-    def _solved(self, part, prepared):
-        how, *arguments = prepared
-        return getattr(self, how)(part, *arguments)
+        """The values of the flows of one coupled part, in its order (`sharing.share`)."""
+        return sharing.share(sharing.Part(self, part))
 
     def _name(self, s):
         return self.net.stores[s]
-
-    def depths(self):
-        """A function: the supply depth of a store (`supply_depths`), through the connections that
-        can carry flow at the instant."""
-        return supply_depths(self.net, self.lower, self.carries)
-
-    def _groups(self, part):
-        """How a part of directed flows and flows with legs is solved by groups in supply order (see
-        the module), or None where that form does not hold: one inlet and one outlet of a store of
-        directed flows (`_paired`), or the groups in their order (`_grouped`). It reads connections:
-        a directed flow is one, and a flow with legs meets the groups through one leg at most, which
-        a group holds; its other legs carry its fraction of their requests. A flow with legs that a
-        group holds supplies no store at its lower bound: its fraction is known only after its group,
-        and the depths that order the groups follow connections, not flows."""
-        net, asked, lower, upper = self.net, self.asked, self.lower, self.upper
-        request, capacity = asked.request, self.capacity
-        flows = [int(f) for f in part]
-        directed = bool((net.kinds[flows] == DIRECTED).all())
-        part = [c for f in flows for c in self._connections(f)]
-        if (self.extra[part] > 0).any():
-            return None  # a flow with a claim of its own endpoint beside its own claim
-        stores = sorted({int(s) for f in part for s in (net.source[f], net.sink[f]) if s >= 0})
-        if directed and len(part) == 2 and not any(request[c] > 0 and not is_claim(request[c]) for c in part):
-            constrained = [
-                s for s in stores if (lower[s] and net.counts[OUT][s]) or (upper[s] and net.counts[IN][s])
-            ]
-            if len(constrained) == 1 and not any(
-                net.counts[side][s] > 1
-                and (
-                    asked.end_request[side][s] > 0
-                    or math.isfinite(asked.end_capacity[side][s])
-                    or (side, s) in net.classes
-                )
-                for s in stores
-                for side in (IN, OUT)
-            ):
-                s = constrained[0]
-                ins, outs = net.ends[IN].of(s), net.ends[OUT].of(s)
-                if len(ins) == len(outs) == 1 and {ins[0], outs[0]} == set(part):
-                    return ('_paired', part, int(ins[0]), int(outs[0]), s)
-        groups, member = [], {}
-        for s in stores:
-            outs, ins = net.ends[OUT].of(s), net.ends[IN].of(s)
-            if upper[s] and len(ins):
-                return None  # a full store passes room upstream
-            if any(
-                len(here) >= 2 and asked.end_request[side][s] > 0 for side, here in ((OUT, outs), (IN, ins))
-            ):
-                return None  # an aggregate request
-            if lower[s] and len(outs):
-                # A leg carries at most its request: its flow's fraction is at most one.
-                if not all(
-                    net.roles[g] == LEG or capacity[g] <= request[g] or capacity[g] == 0 for g in ins.tolist()
-                ):
-                    return None  # a flow into an empty store that a later claim could raise
-                groups.append(('supply', s, outs))
-            elif len(outs) >= 2 and math.isfinite(asked.end_capacity[OUT][s]):
-                groups.append(('out', s, outs))
-            if len(ins) >= 2 and math.isfinite(asked.end_capacity[IN][s]):
-                groups.append(('in', s, ins))
-        for k, (_, _, members) in enumerate(groups):
-            for f in members.tolist():
-                if f in member:
-                    return None  # a flow in two groups
-                member[f] = k
-        held = {}  # the leg of each flow with legs that a group holds
-        for c in member:
-            if net.roles[c] == LEG:
-                if int(net.of[c]) in held or (request[c] > 0 and not is_claim(request[c])):
-                    return None  # two legs of one flow in groups, or a leg that asks less than a claim
-                held[int(net.of[c])] = c
-        if held and any(
-            int(net.of[g]) in held for kind, s, _ in groups if kind == 'supply' for g in net.ends[IN].of(s)
-        ):
-            return None  # a flow with legs in a group that supplies a store at its lower bound
-        depth = self.depths()
-        order = []
-        for k, (kind, s, members) in enumerate(groups):
-            claimed = bool((request[members] > 0).any())
-            order.append((0 if kind != 'supply' or not claimed else depth(s), k))
-        steps = []
-        for _, k in sorted(order):
-            kind, s, members = groups[k]
-            members = members.tolist()
-            # What flows in through a connection that can carry flow (a closed one brings nothing,
-            # and the depths that order the groups do not read it).
-            supplied = (
-                [g for g in net.ends[IN].of(s).tolist() if self.carries[g]] if kind == 'supply' else None
-            )
-            steps.append((members, IN if kind == 'in' else OUT, s, supplied, self._tiers(members)))
-        free = [c for c in part if c not in member and int(net.of[c]) not in held]
-        # What each flow reads: a directed flow its connection's rate, and a flow with legs the
-        # fraction of the request of its leg that a group holds (-1: none).
-        reads = [
-            (int(net.first[f]), None) if directed or net.kinds[f] == DIRECTED else (held.get(f, -1), f)
-            for f in flows
-        ]
-        return ('_grouped', reads, free, steps)
-
-    def _paired(self, part, connections, inlet, outlet, s):
-        """The rates of one inlet and one outlet of a store (`paired_rates`), in the order of the
-        `connections` of the part."""
-        request, capacity = self.asked.request, self.capacity
-        incoming, outgoing = paired_rates(
-            request[inlet], request[outlet], capacity[inlet], capacity[outlet], self.lower[s], self.upper[s]
-        )
-        return np.array([incoming if c == inlet else outgoing for c in connections])
-
-    def _grouped(self, part, reads, free, steps):
-        """The values of a part by its groups in order (`_groups`): each connection in no group at its
-        request within its capacity, and each group by its fill. A leg's capacity is its flow's
-        fraction of its request, as far as its legs allow (`_fraction`); a flow with legs serves what
-        its group gives its leg, as a fraction of the leg's request, or else that fraction."""
-        net, request, capacity = self.net, self.asked.request, self.capacity
-        fractions = {}
-        for _, f in reads:
-            if f is not None:
-                if not fractions:
-                    capacity = capacity.copy()
-                mine = net.conns.of(f)
-                fractions[f] = self._fraction(mine)
-                capacity[mine] = fractions[f] * request[mine]
-        rates = {f: float(min(request[f], capacity[f])) for f in free}
-        for members, side, s, supplied, tiers in steps:
-            for f in members:
-                rates[f] = 0.0  # a member that flows into its own store brings nothing
-            rates.update(self._fill(tiers, members, side, s, rates.__getitem__, supplied, capacity))
-        return np.array(
-            [
-                rates[c]
-                if f is None
-                else rates[c] / request[c]
-                if c >= 0 and is_claim(request[c])
-                else fractions[f]
-                for c, f in reads
-            ]
-        )
-
-    def fill(self, members, side, s, rate_of, supplied=None):
-        """The rates of the connections `members` of one group at the endpoint (side, s): its claims
-        tier by tier by layer within what the endpoint's capacity allows and, for the outflow of a
-        store at its lower bound, within what its inflows `supplied` bring (`rate_of` gives their
-        rates), each tier by equal served fractions within the capacities (water-filling). A member
-        that asks nothing gets nothing; when none asks, what flows in does not matter."""
-        return self._fill(self._tiers(members), members, side, s, rate_of, supplied, self.capacity)
-
-    def _tiers(self, members):
-        """The claims of `members` (`is_claim`), tier by tier by layer: an array of connections each."""
-        net, request = self.net, self.asked.request
-        claims = [f for f in members if is_claim(request[f])]
-        return [
-            np.array([f for f in claims if self.layer[net.of[f]] == layer], dtype=np.int64)
-            for layer in sorted({int(self.layer[net.of[f]]) for f in claims})
-        ]
-
-    def _fill(self, tiers, members, side, s, rate_of, supplied, capacity):
-        """`fill` with the tiers of its claims (`_tiers`) and the capacity of each connection."""
-        asked = self.asked
-        request = asked.request
-        rates = dict.fromkeys(members, 0.0)
-        if not tiers:
-            return rates
-        available = float(asked.end_capacity[side][s])
-        if supplied is not None:
-            available = min(available, sum(rate_of(g) for g in supplied))
-        for tier in tiers:
-            given = water(request[tier], capacity[tier], available)
-            for f, rate in zip(tier.tolist(), given.tolist()):
-                rates[f] = rate
-            available = max(0.0, available - float(given.sum()))
-        return rates
-
-    def _general(self, part):
-        """The values of a part by the selection order: the program of the declared solvers' builder
-        without constraints and objectives (`former.Sharing`) on the part's flows, the endpoints whose
-        connections are all in it and the stores that couple their connections, solved by the solve
-        library on a solver of its own and published as it is, as a declared solver's answer is: it
-        holds each row that it rests on to the roundoff of its terms (`solve.exact`). So the answer is
-        a function of the numbers of the program alone, and the network keeps the answers of the
-        programs that it met by their numbers (`_numbers`), whatever the names of their flows and
-        stores: the parts of a large network repeat. A program with a term that HiGHS would drop stops
-        the run by name (`solve.scaled.dropped`, the kind `sharing_scale`)."""
-        from .former import Sharing
-
-        self.selected += 1
-        net, asked, lower, upper = self.net, self.asked, self.lower, self.upper
-        request = asked.request
-        mine = {f: self._connections(f) for f in part}
-        connections = [c for f in part for c in mine[f]]
-        stores = sorted({int(s) for c in connections for s in (net.source[c], net.sink[c]) if s >= 0})
-        if not (request[connections] > 0).any() and not (asked.end_request[:, stores] > 0).any():
-            # Nothing is asked (no request in a part is below zero: `lines.asked_of`), so there is no
-            # claim, every bound and row holds at the targets, and the selection order gives them.
-            for c in connections:
-                self.rate_errors.pop(c, None)
-            return np.array(
-                [
-                    float(request[mine[f][0]] - request[mine[f][1]])
-                    if net.kinds[f] == ROUTE
-                    else 0.0
-                    if net.kinds[f] == LEGS
-                    else request[mine[f][0]]
-                    for f in part
-                ],
-                dtype=float,
-            )
-        inside, ends = set(connections), {}
-        for s in stores:
-            for side in (OUT, IN):
-                here = net.ends[side].of(s).tolist()
-                wanted, cap = float(asked.end_request[side][s]), float(asked.end_capacity[side][s])
-                if here and inside.issuperset(here) and (wanted > 0 or math.isfinite(cap)):
-                    ends[(side, s)] = (wanted, cap)
-        capacity = dict(
-            zip(connections, physical_capacities(net, asked.capacity, connections, lower, upper).tolist())
-        )
-        coupling = [s for s in stores if self.couples(s)]
-        try:
-            problem = Sharing(net).program(
-                part, request, capacity, self.carries, ends, coupling, lower, upper
-            )
-            arrays = problem.arrays()
-            key = _numbers(arrays)
-            found = net.answers.get(key)
-            if found is None:
-                found = Solver().solve(problem).x
-                if len(net.answers) > 4096:
-                    net.answers.clear()
-                net.answers[key] = found
-        except (SolveFailure, ValueError) as failure:
-            if isinstance(failure, SolveFailure) and failure.name == DROPPED:
-                share = failure.reached['term']
-                raise SimulationError(
-                    f'local sharing: a program with a term of {share:g} of its row, which HiGHS drops',
-                    kind='sharing_scale',
-                ) from None
-            raise SimulationError(
-                f'local sharing cannot answer: {failure}; {self._described(part)}',
-                kind='sharing_failed',
-            ) from None
-        except SimulationError as problem:
-            raise SimulationError(
-                f'{problem}; {self._described(part)}', kind=problem.kind, details=problem.details
-            ) from None
-        n = len(part)
-        values = found[:n]
-        low, high, target = arrays.lower[:n], arrays.upper[:n], arrays.target[:n]
-        # A rate of local sharing is known to SHARING_ROW of itself at best: a net rate at a store
-        # within the sum of these is no departure (`face_rate`).
-        for k, flow in enumerate(part):
-            for c in mine[flow]:
-                self.rate_errors.pop(c, None)
-                if values[k] in (low[k], high[k], target[k]):
-                    continue
-                uncertainty = max(
-                    math.ulp(float(values[k])),
-                    SHARING_ROW * max(abs(float(values[k])), abs(float(target[k]))),
-                )
-                self.rate_errors[c] = uncertainty * (request[c] if net.roles[c] == LEG else 1.0)
-        return values.copy()
-
-    def _described(self, part):
-        """The stores and the flows of a part that can carry flow at the instant, for a diagnostic.
-        A closed connection is no part of the structure of sharing (`carrying`), so it changes no
-        message either."""
-        net, carries = self.net, self.carries
-        flows = [f for f in part if carries is None or any(carries[c] for c in self._connections(f))]
-        if not flows:  # no flow of the part can carry: name all of them
-            flows, carries = list(part), None
-        stores = sorted(
-            {
-                int(s)
-                for f in flows
-                for c in self._connections(f)
-                if carries is None or carries[c]
-                for s in (net.source[c], net.sink[c])
-                if s >= 0
-            }
-        )
-        return (
-            f'the part: the stores {", ".join(self._name(s) for s in stores)} and the flows '
-            f'{", ".join(net.flows[f] for f in flows)}'
-        )
-
-
-def _numbers(arrays):
-    """What the answer of a program of local sharing reads (`solve.problem.Arrays`): its numbers and
-    the kinds of its keys, without the names of its flows and stores."""
-    parts = [
-        tuple(key[0] for key in arrays.keys),
-        tuple(key[0] for key in arrays.row_keys),
-        arrays.lower,
-        arrays.upper,
-        arrays.scale,
-        arrays.target,
-        arrays.kind,
-        arrays.row_lower,
-        arrays.row_upper,
-        arrays.A.data,
-        arrays.A.indices,
-        arrays.A.indptr,
-        arrays.request,
-        arrays.tier,
-        arrays.F.data,
-        arrays.F.indices,
-        arrays.F.indptr,
-    ]
-    for columns, matrix, constants in arrays.positive:
-        parts += [columns, matrix.data, matrix.indices, matrix.indptr, constants]
-    return tuple(part if isinstance(part, tuple) else np.asarray(part).tobytes() for part in parts)

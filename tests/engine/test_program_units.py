@@ -21,7 +21,7 @@ either end (change 35):
 - a term that HiGHS drops from a program stops the run by name (`solve.scaled.dropped`); one above
   that and below its tolerance on the row is a known limit (change 44).
 
-The models take the general solver (`network.Instant._general`) where the closed forms of local
+The models take the general solver (`sharing.general`) where the closed forms of local
 sharing would take them, as `test_bound_release.py` does.
 """
 
@@ -33,12 +33,12 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 
-from napkin.engine import read
+from napkin.engine import read, sharing
 from napkin.engine.solve import highs
 from napkin.engine.solve.failures import SolveFailure
 from napkin.engine.solve.kept import Kept
 from napkin.engine.solve.scaled import dropped
-from napkin.engine.timeline import Plan, Run, network
+from napkin.engine.timeline import Plan, Run
 from napkin.program.build import SINK, SOURCE, Builder, call, flow, formula, legs, q, t, this, value
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
@@ -49,7 +49,7 @@ UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 
 def general(monkeypatch):
     """Every coupled part to the general solver."""
-    monkeypatch.setattr(network.Instant, '_groups', lambda self, part: None)
+    monkeypatch.setattr(sharing, 'groups', lambda part: None)
 
 
 # ---- a claim far below the store that it shares (too big a coefficient, and noise) ---------------

@@ -394,6 +394,23 @@ GUARDS = {
         'tests/engine/test_study_recording_request.py',
         'scenarios/water_controls_wipe/tests/test_dc_spread.py',
     ],
+    # The one rule of local sharing (`share`): its closed forms against the general path and the
+    # reference, the plan of each structure of an instant, and its guard.
+    'napkin/engine/sharing.py': [
+        'tests/architecture/test_sharing.py',
+        'tests/engine/test_rationing.py',
+        'tests/engine/test_sharing_plan.py',
+        'tests/engine/test_closed_form_legs.py',
+        'tests/engine/test_closed_form_short.py',
+        'tests/engine/test_local_sharing.py',
+        'tests/engine/test_local_sharing_rule.py',
+        'tests/engine/test_closed_connections.py',
+        'tests/engine/test_bound_release.py',
+        'tests/engine/test_priority_at_a_face.py',
+        'tests/engine/test_program_units.py',
+        'tests/engine/test_full_local_claims.py',
+        'tests/engine/test_sharing_properties.py',
+    ],
     'napkin/engine/solvers.py': [
         'tests/engine/test_radau_helpers.py',
         'tests/engine/test_radau.py',
@@ -571,6 +588,7 @@ GUARDS = {
         'tests/engine/test_contact_transfers.py',
         'tests/engine/test_chance.py',
         'tests/architecture/test_ways.py',
+        'tests/architecture/test_sharing.py',
     ],
     # The problem of a declared solver, which every run of declared.py forms.
     'napkin/engine/timeline/former.py': [
@@ -603,6 +621,7 @@ GUARDS = {
         'tests/engine/test_contact_transfers.py',
         'tests/engine/test_priority_at_a_face.py',
         'tests/architecture/test_ways.py',
+        'tests/architecture/test_sharing.py',
     ],
     'napkin/engine/timeline/moment.py': [
         'tests/engine/test_clock_moments.py',
@@ -623,6 +642,7 @@ GUARDS = {
         'tests/engine/test_bound_release.py',
         'tests/engine/test_rationing.py',
         'tests/engine/test_priority_at_a_face.py',
+        'tests/architecture/test_sharing.py',
     ],
     'napkin/engine/timeline/occurrences.py': [
         'tests/engine/test_occurrences.py',

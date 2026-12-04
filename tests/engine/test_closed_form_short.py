@@ -1,9 +1,9 @@
-"""The closed form of local sharing is a short path of the selection order (`network.Instant._groups`).
+"""The closed form of local sharing is a short path of the selection order (`sharing.groups`).
 
 Where a store rests at its lower bound and its inflows carry no more than they ask, its outflows
 share what flows in by their allocation, and groups in supply order give that in closed form
 (water-filling, R-A3-09). Everywhere else, and wherever the form does not hold, the selection order
-gives the rates (`network.Instant._general`). The closed form must give what the selection order gives: the
+gives the rates (`sharing.general`). The closed form must give what the selection order gives: the
 runs are compared with it and without it, and with what the model says in closed form.
 
 The model is a tank with one inflow and two outflows that share it, on the integration loop: the
@@ -21,8 +21,7 @@ more than it asks (a capacity at its request), else a claim of the outflows woul
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.timeline.network import Instant
+from napkin.engine import read, run, sharing
 from napkin.program.build import (
     SOURCE,
     Builder,
@@ -108,7 +107,7 @@ def test_a_run_is_the_same_with_the_closed_form_and_without(demand, start, order
     the model says in closed form."""
     program = tank(demand, start, order, fill)
     short = ends(program)
-    monkeypatch.setattr(Instant, '_groups', lambda self, part: None)
+    monkeypatch.setattr(sharing, 'groups', lambda part: None)
     whole = ends(program)
     assert short == pytest.approx(whole, rel=1e-9, abs=1e-6)
     if (start, fill) != (100, 1.05):

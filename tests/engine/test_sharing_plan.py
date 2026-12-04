@@ -1,4 +1,4 @@
-"""Local sharing (`network.Instant`): a part that asks nothing gets its targets without the selection
+"""Local sharing (`sharing.share`): a part that asks nothing gets its targets without the selection
 order, as the selection order gives them; and a network keeps one plan for each structure of an
 instant (`Network.plans`), which is the plan that the instant itself would make."""
 
@@ -8,6 +8,7 @@ import random
 import numpy as np
 import pytest
 
+from napkin.engine import sharing
 from napkin.engine.failures import SimulationError
 from napkin.engine.timeline.network import (
     BACKWARD,
@@ -182,7 +183,9 @@ def test_the_plan_of_a_structure_is_the_plan_of_each_instant_that_has_it(seed):
         if kept is None:
             continue
         shared += 1
-        fresh = [(part, instant._prepare(part)) for part in instant.parts(instant._seeds())]
+        fresh = [
+            (part, sharing.prepare(sharing.Part(instant, part))) for part in instant.parts(instant._seeds())
+        ]
         assert plain(kept) == plain(fresh)
     assert shared  # the draws give instants of one structure
 
