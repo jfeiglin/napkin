@@ -167,6 +167,11 @@ GUARDS = {
         *ENGINE,
     ],
     'napkin/core/comparisons.py': ['tests/test_brief_comparisons.py'],
+    # The one walk driver: the engine reaches it through continuous/walk.py.
+    'napkin/core/fold.py': [
+        'tests/engine/test_deep_graphs.py',
+        'tests/engine/test_deep_engine_paths.py',
+    ],
     'napkin/core/expr.py': [
         'tests/model/test_long_expressions.py',
         'tests/engine/test_rate_guard.py',

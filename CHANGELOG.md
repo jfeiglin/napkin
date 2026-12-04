@@ -121,6 +121,25 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - The program checker resolves each path that a program reads once: `check.resolved(program)` gives
   what each path names, its unit and whether it is fixed for the run. `Proofs` reads that table in
   place of its own resolver ([docs/compiler.md](docs/compiler.md)) (audit 5.1) (F3).
+- Changed: local sharing that needs a linear program builds it with the builder of the declared
+  solvers (`timeline/former.py`) and solves it with their solve library, so both hold the levels of a
+  fair order in one way: each level exactly, and the whole solve once more, each level just below,
+  only where HiGHS reports a numerical failure. `timeline/selection.py` is removed, and the HiGHS
+  module moves to `napkin/engine/solve/highs.py`. The timing cases take 17% less time
+  ([change 44](docs/design/decisions.md#change-44)) (audit 5.1) (S1).
+- Changed: two answers move by one unit in the last place, each to the float nearest its exact value:
+  `docs/audit/repro/order_one_tank.scn` gives `tanks.k` 5/6, and `tier.scn` gives `pool.rival` 1/11.
+  In the three prototype cases one piece of a curve moves by 8e-10. A declared solver publishes a
+  route within the feasibility tolerance of zero as zero (S1).
+- Removed: `solve.Budget`, `Work`, `Answer.work`, `Answer.optima` and `Kept.iterations`. The budgets of
+  a solve have one type, `Budgets` of the configuration (audit 6.4) (S1).
+- The core has one walk of an expression, `napkin/core/fold.py`: one iterative driver, and `fold`,
+  whose tables of handlers `ops.handlers` checks. The linear form (`core/linear.py`) and the sign
+  (`core/signs.py`) are two of its handler sets, and the proofs and the rules of the declared solvers
+  use them. Each operation gives where it is not smooth as data: `Operation.kinks` is one of `smooth`,
+  `step`, `choice`, `corner` and `edge`, and `switches` and `linear` are new fields.
+  [docs/extending.md](docs/extending.md) lists the places that remain for a new function
+  (audit 5.1) (F4).
 - `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
   `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
   heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).
