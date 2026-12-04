@@ -28,7 +28,7 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 | 2 | N1, N2, P1, F2 | One module of tolerances. One band for a bound. Commands and store. One program checker | R, A | Merged: N1 (b87e85c), P1 (cf9a6b0), F2 (a77bac5), N2 (3296993) |
 | 3 | L1, S1, F3 | One interface of a method. One builder of selections. One resolver of paths | R, A | Merged: F3 (75c5f29), S1 (9c08ee2), L1 (d3743ca) |
 | 4 | L2, S2, F4 | One integration loop. A new HiGHS instance for each solve. One fold of the core | A, R | Merged: F4 (762caf2), S2 (bb41436, its fix 84ba108), L2 in two parts (e19cfe7: Sparse on the loop, the step cap; 4278eec: Component on the loop, the cheaper reads of the cap). L2 continues: MovingDeclared on the loop, one step state |
-| 5 | L3, A1, F5 | Component as a closed form. One adapter of SciPy. One collection | A, R | Merged: F5 (f372be5), early; its lines of `sparse.py` and `component.py` follow L2 and L3. L3 runs: the choice of method. A1 waits for all of L2 |
+| 5 | L3, A1, F5 | Component as a closed form. One adapter of SciPy. One collection | A, R | Merged: F5 (f372be5), early; its lines of `sparse.py` and `component.py` follow L2. L3 (037f071): Component takes every directed set whose rates move, and each segment decides its closed form; the limit of 150 stocks goes. A1 waits for all of L2 |
 | 6 | D2, DY1, F6 | One level of a stock. `napkin.dynamics` on public interfaces. Bands at compile time | R, A | Merged: F6 in part (9b1f334, early): the plan reads checked paths; F6b (9fab52f): each floor comes from the program and its declared scales and reads no value of the run. F6 runs: the program holds the floors. D2 and DY1 wait for L3 |
 | 7 | E2, D2c, F7 | Rule E of sharing. Removal of the ledger. Rules of declared solvers once | R, A | Merged: F7 (475b434), early: it needs only F3. E2 and D2c wait |
 | 8 | C1, X1 | One locator of crossings. One serializer and checkpoint | A, R | Waits |
@@ -52,7 +52,7 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 | --- | --- |
 | 3.1 A stock that approaches its goal stops the run | R1 (fixed: the plain goal and the logistic complete), C2 |
 | 3.2 Sparse gives a wrong answer and reports no failure | R1 (fixed), L2 (fixed: a pulse of a rate that reads a level that moves) |
-| 3.3 The method decides whether a model has an answer | L2 (fixed: `refuse.scn`, `remedy_formula.scn`, the set of 150 stocks and the refused seeds complete on Component), L3 (the choice of method) |
+| 3.3 The method decides whether a model has an answer | L2 (fixed: `refuse.scn`, `remedy_formula.scn`, the set of 150 stocks and the refused seeds complete on Component), L3 (fixed: the choice of method reads the shape of a set, not its size; `rigid` reads what a capacity gives) |
 | 3.4 The reference interpreter gives a wrong answer | V3 (fixed) |
 | 3.5 A checkpoint does not resume from its saved state | D2, Z1 |
 | 3.6 Refusals leave `run()` as exceptions | V2 (fixed) |

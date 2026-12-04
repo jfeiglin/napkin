@@ -194,6 +194,9 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   only where no flow that local sharing can raise meets it (`Classifier.carriers`) (L3).
 - `Plan.rigid` reads what a capacity gives, not its text: `capacity = formula(this.use.request)`
   makes a flow rigid, as a capacity that repeats the text of its request does (L3).
+- The linear program of HiGHS that no part of the engine called any more (`solve/highs.py` `solve`,
+  which served Component's copy of sharing) is deleted with its tests. The reproduction scripts and the
+  benchmark of moving tanks choose their method with `Configuration.method` (L3).
 - Changed: each solve of a declared solver makes a fresh HiGHS instance from the problem of the
   moment, starting from the basis of the last solve, which a checkpoint holds as data. The edits of
   one kept instance and their retries go (S2).
