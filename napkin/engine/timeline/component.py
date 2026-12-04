@@ -352,3 +352,54 @@ class ComponentWay(Sparse):
         if pending is not None and isinstance(pending[2], (Affine, MatrixExponential)) and t <= pending[0]:
             return pending[2].initial  # the state at the start of the closed form
         return super()._step_state(t, incoming=incoming)
+
+    def _solution_data(self, solution):
+        """A closed form as plain data (`Sparse.kept`): its start, its levels there and its slopes, the
+        rates of its legs, and for compartments the places and the block of its exponential and the
+        terms of its legs (`MatrixExponential.amounts`). A step of the solver is Sparse's."""
+        if isinstance(solution, Affine):
+            return (
+                'affine',
+                float(solution.start),
+                tuple(solution.initial.tolist()),
+                tuple(solution.slope.tolist()),
+                tuple(solution.leg_rates.tolist()),
+            )
+        if isinstance(solution, MatrixExponential):
+            return (
+                'exponential',
+                float(solution.start),
+                tuple(solution.initial.tolist()),
+                tuple(solution.slope.tolist()),
+                tuple(solution.columns.tolist()),
+                tuple(solution.rows.tolist()),
+                tuple(map(tuple, solution.block.tolist())),
+                tuple(solution.initial_rates.tolist()),
+                tuple(
+                    (int(leg), tuple((int(k), float(rate)) for k, rate in terms.items()))
+                    for leg, terms in solution.leg_terms
+                ),
+            )
+        return super()._solution_data(solution)
+
+    def _solution_of(self, data):
+        """A closed form, or a step of the solver, again from its plain data (`_solution_data`)."""
+        if data[0] == 'affine':
+            _, start, initial, slope, legs = data
+            solution = Affine(start, np.array(initial, dtype=float), np.array(slope, dtype=float))
+            solution.leg_rates = np.array(legs, dtype=float)
+            return solution
+        if data[0] == 'exponential':
+            _, start, initial, slope, columns, rows, block, legs, terms = data
+            solution = MatrixExponential(
+                start,
+                np.array(initial, dtype=float),
+                np.array(slope, dtype=float),
+                np.array(columns, dtype=np.int64),
+                np.array(rows, dtype=np.int64),
+                np.array(block, dtype=float),
+            )
+            solution.initial_rates = np.array(legs, dtype=float)
+            solution.leg_terms = [(leg, dict(found)) for leg, found in terms]
+            return solution
+        return super()._solution_of(data)

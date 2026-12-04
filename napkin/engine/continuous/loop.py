@@ -6,10 +6,12 @@ events of a step) and its booking. The loop owns what is the same for every meth
 
 - the only construction of a solver (`solver`): SciPy's Radau. A solver starts from the state of the
   step of its way: the time, the levels, and the size of its first step (`last_step`), the next step
-  that a solver of the way chose after its last step that its bound did not cut. At each moment, the
-  step of each way ends, and its next step starts a new solver from that state. A way that a
-  checkpoint makes again starts from the same state, so a run that resumes makes the steps of the run
-  that did not stop (docs/design/decisions.md, change 39);
+  that a solver of the way chose after its last step that its bound did not cut. At each moment, each
+  way books its step through the moment, and its solver goes. A step that goes on past the band of
+  the moment keeps the rest, and the next step starts a new solver at its end; any other step ends at
+  the moment, and the next step starts a new solver there (`Sparse.cut`). A way that a checkpoint
+  makes again holds the same step and starts from the same state, so a run that resumes makes the
+  steps of the run that did not stop (docs/design/decisions.md, change 39);
 - one accepted step (`accept_step`): the rate guard steps the solver (`rate_guard.step`). A trial state
   never stops the run: where the rates fail at a state that the solver tries inside a step, the loop
   takes the step again, shorter (to an event of the method that explains the failure, or half as
