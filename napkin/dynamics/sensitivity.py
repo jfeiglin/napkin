@@ -27,8 +27,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..engine.field import ranges
 from ..engine.sampling import stream
-from ..engine.timeline import Plan, Run, read, run
+from ..engine.timeline import read, run
 from ..program import parts as p
 from ..program.record import Unavailable
 from .field import configured, value_at
@@ -53,9 +54,7 @@ class Factor:
 def input_factors(program, configuration, names):
     """The factors of the named number inputs (paths), each over the range that the program admits
     for it (its lower and its upper bound, as the start of a run reads them), in its declared unit."""
-    plan = Plan.of(program, configuration)
-    starting = Run(plan)
-    starting.start()
+    admitted = ranges(program, configuration)
     out = []
     for name in names:
         _, _, part = value_at(program, name)
@@ -63,9 +62,7 @@ def input_factors(program, configuration, names):
             raise ValueError(f'{name} is no number input of the program')
         if part.lower is None or part.upper is None:
             raise ValueError(f'{name} has no range: an input needs a lower and an upper bound to be a factor')
-        low, high = starting.bounds[name]
-        scale = plan.units.scale(part.type.unit) if part.type.unit else 1.0
-        out.append(Factor(name, low / scale, high / scale))
+        out.append(Factor(name, *admitted[name]))
     return out
 
 

@@ -506,6 +506,22 @@ member, a text or a distribution.
 - The values that do not move between moments keep their values at the start. No stage runs, and no
   trigger fires.
 
+What the module promises:
+
+- **The equations of a run.** The field starts the run as every run starts: the values at the start,
+  the checks of the setup, and the size and the bounds of each stock. Then each connected set starts
+  at time 0, on the method of a run: `Configuration.method` chooses it, or the engine chooses it (see
+  [The method of a run](#the-method-of-a-run)). The rates of the field are the rates that this method
+  integrates in a run.
+- **Inside the bounds.** No bound holds a stock, so the field is the field inside the bounds.
+  Capacities, the settings of endpoints and local sharing apply.
+- **No field.** A connected set of a declared solver whose problem moves has no field. A set whose
+  rates read what a declared solver gives has no field too. `vector_field` names the set
+  (`ValueError`).
+- **The interface.** The module reads the engine through one module, `napkin.engine.field`: the field
+  of a run at its start, and the ranges of the values of a program. Of the rest of the engine, it uses
+  public names only. A test makes sure of this (`tests/architecture/test_dynamics.py`).
+
 | Function | What it gives |
 | --- | --- |
 | `equilibria(field, *, t=0.0, starts=32, seed=0, box=None, tol=1e-10, include=())` | Each distinct equilibrium (`Equilibrium`: `state`, `eigenvalues`, `stability`, `value(name)`) |

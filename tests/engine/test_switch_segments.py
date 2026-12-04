@@ -9,6 +9,7 @@ from fractions import Fraction as F
 import pytest
 
 from napkin.engine import read, run
+from napkin.engine.field import at_start
 from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.ways import Ways
 from napkin.program.build import (
@@ -223,7 +224,7 @@ def test_sparse_template_rows_keep_their_own_branches():
     builder.table('cells', cell, [{'mark': 3}, {'mark': 0.5}, {'mark': 4}, {'mark': 0.25}])
     program = builder.finish()
     config = Configuration(Request(2), method='sparse')
-    _, _, ways = Run(Plan.of(program, config)).prepare()
+    _, _, ways = at_start(Run(Plan.of(program, config)))
     assert [way.method for way in ways] == ['sparse']
     record = run(program, config)
     assert record.failure is None
@@ -262,7 +263,7 @@ def test_a_located_switch_belongs_to_the_scheduled_moment_only_inside_its_time_b
     method = 'sparse' if way == 'Sparse' else None
     program = builder.finish()
     config = Configuration(Request(2), numerics=Numerics(crossing=crossing), method=method)
-    _, _, (instance,) = Run(Plan.of(program, config)).prepare()
+    _, _, (instance,) = at_start(Run(Plan.of(program, config)))
     assert type(instance).__name__ == way
     record = run(program, config)
     assert record.failure is None

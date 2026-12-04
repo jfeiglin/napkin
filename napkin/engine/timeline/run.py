@@ -80,7 +80,6 @@ from .moment import Clock, Defined, Moment, quantity, span
 from .occurrences import Occurrences
 from .plan import (
     CHANGED,
-    DECLARED,
     DESCRIBED,
     FORMULA,
     LEGS,
@@ -161,8 +160,8 @@ class Run:
         self.bound_at = {}
         self.changed, self.moved = set(), set()
         self.joined, self.left = [], []  # the flows that join and that leave at this moment
-        # The sets that wait for the settling of the setup: those of declared solvers, and those that
-        # read their rates or results.
+        # The sets that wait for the settling of the setup's commit: every set of a run (`prepare`); of
+        # a reader's run, those that wait for the solve of the setup (`napkin/engine/field.py`).
         self.waiting = []
         self.changes = {}  # a stored value -> the times of the commits that changed it (`elapsed`)
         self.checkpoint = None  # the checkpoint of a run stopped at a breakpoint, until `resume`
@@ -912,14 +911,13 @@ class Run:
 
     # ---- the run ----------------------------------------------------------------------------------
 
-    def prepare(self, now=True):
-        """The values at the start, the checks of the setup, the size and the bounds of each store,
-        the tolerances that the record keeps, and the instances of the ways of the connected sets
-        at time 0: (the values, the sizes, the instances). A run (`now` false) starts no set here:
-        every set waits for the settling of the setup's commit, where the flows first settle, so that
-        what local sharing has no answer for (a ring of stores) fails there, from the state that the
-        setup leaves, as the oracle has it; `now` starts the sets at the start, for a reader of the run
-        at its start (`dynamics/field.py`)."""
+    def prepare(self):
+        """The start of every run: the values at the start, the checks of the setup, the size and the
+        bounds of each store, and the tolerances that the record keeps. Gives the values at the start.
+        No set starts here: every set waits for the settling of the setup's commit, where the flows
+        first settle, so that what local sharing has no answer for (a ring of stores) fails there, from
+        the state that the setup leaves, as the oracle has it. A reader of the run at its start starts
+        the sets itself (`napkin/engine/field.py`, `at_start`)."""
         plan = self.plan
         values = self.start()
         self.recorder.constants = values
@@ -942,33 +940,8 @@ class Run:
         for flow in plan.flows.values():
             self.tolerate(flow)
         self.started = plan.started = True
-        if now:
-            self.ways.build(self._now(plan.sets), self.env, 0.0)
-        else:
-            self.waiting = list(plan.sets)
-        return values, self.sizes, list(self.ways.instances)
-
-    def _now(self, sets):
-        """The sets that start at the start, for a reader of the run there (`prepare`): those of no
-        declared solver and that read none of their rates and results, which settle after the setup's
-        commit (`waiting`)."""
-        given = set()
-        waiting = [connected for connected in sets if connected.way == DECLARED]
-        for connected in waiting:
-            given |= self._given(connected)
-        while True:
-            more = [connected for connected in sets if connected not in waiting and connected.rates & given]
-            if not more:
-                break
-            waiting += more
-            for connected in more:
-                given |= self._given(connected)
-        self.waiting = waiting
-        return [connected for connected in sets if connected not in waiting]
-
-    def _given(self, connected):
-        names = {name for flow in connected.flows for name in self.plan.rates_of_flow(flow)}
-        return names | set(connected.results)
+        self.waiting = list(plan.sets)
+        return values
 
     def tolerate(self, flow):
         """The error allowance of the delivered value that the record fits, in its own units."""
@@ -1013,7 +986,7 @@ class Run:
         return made
 
     def _start(self):
-        self.prepare(now=False)
+        self.prepare()
         self.moment.setup()
 
     def _resume(self):

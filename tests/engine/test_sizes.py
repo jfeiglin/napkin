@@ -11,6 +11,7 @@ import math
 import pytest
 
 from napkin.engine import read, run
+from napkin.engine.field import at_start
 from napkin.engine.timeline import Plan, Run
 from napkin.program.build import SOURCE, Builder, flow, formula, q, this, value
 from napkin.program.config import Configuration, Request
@@ -38,7 +39,7 @@ def drained(*parts):
 def sizes(program):
     """{store: its size} at the start of a run of the program."""
     made = Run(Plan.of(program, Configuration(Request(HORIZON))))
-    return made.prepare()[1]
+    return at_start(made)[1]
 
 
 def test_each_store_takes_the_size_of_its_rule():

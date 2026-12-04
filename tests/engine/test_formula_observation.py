@@ -2,6 +2,7 @@
 
 import pytest
 
+from napkin.engine.field import at_start
 from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.record import Recorder
 from napkin.program.build import Builder, formula, this, value
@@ -24,7 +25,7 @@ def model():
 
 def recorder(program):
     run = Run(Plan.of(program, Configuration(Request(2))))
-    run.prepare()
+    at_start(run)
     return run.recorder
 
 
