@@ -190,6 +190,17 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   solver determines, `by(k).at(x).k`, also through an input of the solver (`solver_form`). The run
   selected the member before the solve, by the keys from before it, so the constraint could be false
   at the answer for the whole run; through an input, the run stopped on an internal assertion (F5).
+- The plan reads the paths that the program checker resolves (`check.resolved`), in place of its own
+  resolver, and `program/reach.py` does too. The plan's 36 refusals "(a type error)" are now
+  assertions, and `tests/architecture/test_paths.py` guards that the plan and the proofs resolve no
+  path themselves (audit 5.1) (F6).
+- Changed: the check of a program refuses 12 forms that reached the plan's refusals "(a type error)"
+  from `Builder`: a flow read as a value, the end of a flow at SOURCE, a projection of a collection,
+  and others ([docs/compiler.md](docs/compiler.md)). The check of the declared solvers also refuses
+  two solvers that a live read joins, which the run refused at its start ("two solvers meet") (F6).
+- Changed: `sum(...)` has the sign of a sum, as `x + y` has, so a proof that a value never falls holds
+  for `x += sum(a, 0)` with `a >= 0`. A refusal of a projection of a dynamic collection names the
+  member (F6).
 - `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
   `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
   heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).

@@ -29,7 +29,7 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 | 3 | L1, S1, F3 | One interface of a method. One builder of selections. One resolver of paths | R, A | Merged: F3 (75c5f29), S1 (9c08ee2), L1 (d3743ca) |
 | 4 | L2, S2, F4 | One integration loop. A new HiGHS instance for each solve. One fold of the core | A, R | Merged: F4 (762caf2), L2 in part (e19cfe7: Sparse on the loop, the step cap), S2 (bb41436). L2 continues: Component and MovingDeclared on the loop, one step state, the cost of the cap |
 | 5 | L3, A1, F5 | Component as a closed form. One adapter of SciPy. One collection | A, R | Merged: F5 (f372be5), early; its lines of `sparse.py` and `component.py` follow L2. L3 waits for the next part of L2, A1 for all of L2 |
-| 6 | D2, DY1, F6 | One level of a stock. `napkin.dynamics` on public interfaces. Bands at compile time | R, A | Waits |
+| 6 | D2, DY1, F6 | One level of a stock. `napkin.dynamics` on public interfaces. Bands at compile time | R, A | Merged: F6 in part (9b1f334, early): the plan reads checked paths. Its floors at compile time follow L2. D2 and DY1 wait for L3 |
 | 7 | E2, D2c, F7 | Rule E of sharing. Removal of the ledger. Rules of declared solvers once | R, A | Merged: F7 (475b434), early: it needs only F3. E2 and D2c wait |
 | 8 | C1, X1 | One locator of crossings. One serializer and checkpoint | A, R | Waits |
 | 9 | C2, M1 | Surfaces and the rest on a switch. Moments touch only what changed | A, R | Waits |
