@@ -18,12 +18,12 @@ from numpy.polynomial import Polynomial
 from numpy.polynomial.legendre import leggauss
 from numpy.polynomial.polynomial import polyval
 from scipy.integrate import quad, quad_vec
-from scipy.integrate._ivp.radau import C
 
 from ...core import expr as nodes
 from ...core.literals import Literals, node_parts
 from ...core.units import rational
 from ..failures import SimulationError
+from .scipy_adapter import C, watch_rates
 from .walk import walked
 
 
@@ -279,14 +279,11 @@ class CollocationRates:
         self.previous = None
         self.last = start
         self.legs = (lambda sample: sample) if legs is None else legs
-        original = solver.fun
 
-        def evaluate(t, y):
-            change = original(t, y)
+        def taken(t):
             self.samples[t] = read_rates()
-            return change
 
-        solver.fun = evaluate
+        watch_rates(solver, taken)
 
     def finish(self, step):
         first, second = step.t_old + step.h * C[:2]

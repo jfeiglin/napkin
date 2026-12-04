@@ -1,4 +1,5 @@
-"""The helpers that the numerical methods share for SciPy's Radau (`napkin/engine/solvers.py`).
+"""The helpers that the numerical methods share for SciPy's Radau (`napkin/engine/solvers.py` and
+`napkin/engine/continuous/scipy_adapter.py`).
 
 `radau_rate` gives the rate of the solution of one step, and `retry_shorter` puts a solver back at the
 start of the step that it has just taken. The oracles are closed forms: the solution of each problem
@@ -12,7 +13,8 @@ import numpy as np
 import pytest
 from scipy.integrate import Radau
 
-from napkin.engine.solvers import radau_rate, retry_shorter
+from napkin.engine.continuous.scipy_adapter import retry_shorter, snapshot
+from napkin.engine.solvers import radau_rate
 
 RTOL, ATOL = 1e-8, 1e-10
 # How far a solution may be from the closed form, in units of the error that the tolerances ask for at
@@ -138,7 +140,7 @@ def test_a_step_that_is_taken_again_starts_where_it_started_and_is_no_longer_tha
     solver, steps, again, ends = solver_of(problem), [], 0, 0
     state = problem.y0
     while solver.status == 'running':
-        held = dict(vars(solver))
+        held = snapshot(solver)
         solver.step()
         step = (solver.t_old, solver.t, solver.y)
         finished = solver.status == 'finished'

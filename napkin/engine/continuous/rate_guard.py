@@ -13,14 +13,13 @@ import math
 from functools import cache, lru_cache
 
 import numpy as np
-from scipy.integrate._ivp.radau import C
 
 from ...core import derivatives, expr, intervals, ops
 from ...core.comparisons import against
 from ...core.errors import ExpressionError
 from ..failures import SimulationError
 from ..numerics import PROOF_HALVINGS
-from ..solvers import retry_shorter
+from .scipy_adapter import C, retry_shorter, shortest_step, snapshot
 from .transfers import _WEIGHTS
 
 # What a proof can raise when a bound is unavailable.
@@ -233,7 +232,7 @@ def _stage_range(stages, a, b):
 
 def _shorter_step(start, end):
     """The retry size, or None when Radau cannot take a shorter physical step."""
-    minimum = 10 * (math.nextafter(start, end) - start)  # Radau._step_impl
+    minimum = shortest_step(start, end)
     if start + minimum >= end:
         return None
     return max(minimum, (end - start) / 2)
@@ -513,7 +512,7 @@ def step(solver, guard):
     original_limit = solver.max_step
     try:
         while True:
-            held = dict(vars(solver))
+            held = snapshot(solver)
             message = solver.step()
             if solver.status == 'failed':
                 return message

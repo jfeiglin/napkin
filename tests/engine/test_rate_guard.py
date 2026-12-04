@@ -6,9 +6,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from scipy.integrate import Radau
-from scipy.integrate._ivp.radau import C
 
 from napkin.engine.continuous import rate_guard
+from napkin.engine.continuous.scipy_adapter import C
 from napkin.engine.continuous.transfers import CollocationRates, radau_amount
 from napkin.engine.field import at_start
 from napkin.engine.timeline import Plan, Run

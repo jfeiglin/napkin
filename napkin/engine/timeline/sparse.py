@@ -56,7 +56,6 @@ from operator import itemgetter
 
 import numpy as np
 import scipy.sparse as sp
-from scipy.integrate._ivp.radau import C
 
 from ...core import expr as nodes
 from ...core.errors import ExpressionError
@@ -67,6 +66,7 @@ from ...program.record import Unavailable
 from .. import departure
 from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop
+from ..continuous.scipy_adapter import C
 from ..continuous.transfers import (
     CollocationRates,
     MovingAmounts,
