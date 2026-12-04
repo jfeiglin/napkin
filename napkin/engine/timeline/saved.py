@@ -57,7 +57,7 @@ from copy import copy, deepcopy
 
 from ...core.errors import ExpressionError
 from ...program.artifact import RECORDS
-from ...program.canonical import decode, named, value_bytes
+from ...program.canonical import Malformed, decode, named, value_bytes
 from ..continuous.transfers import ClockLeg, HeldAmounts, MovingAmounts
 from ..failures import SimulationError
 from ..solve.solver import Basis, Solver
@@ -90,9 +90,54 @@ def _bytes(value):
     return value_bytes(value, OBJECTS)
 
 
+# The parts of a state, in their order (`_state`): `restore` refuses a state of another shape by name
+# (`_parts`).
+PARTS = ('plan', 'run', 'recorder', 'draws', 'breaks', 'occurrences', 'triggers', 'moment', 'ways')
+
+
 def decoded(saved):
     """The state that the bytes of `save` hold, as data (see the module)."""
     return decode(saved, KINDS)
+
+
+class _Fields(dict):
+    """The fields of a part of a state, by name: one that the part lacks is `Malformed`, by its name and
+    the part's, when the restore reads it."""
+
+    def __init__(self, part, fields):
+        super().__init__(fields)
+        self.part = part
+
+    def __missing__(self, name):
+        raise Malformed(f'the part {self.part} of a state has no field {name}')
+
+
+def _parts(saved, triggers):
+    """{part: its fields (`_Fields`), or for the triggers their entries} of the bytes of a state. The
+    state must hold the parts of `PARTS` in their order, each a tuple of (name, value) fields, and the
+    triggers an entry for each of the `triggers` of the plan: bytes of another shape are `Malformed`,
+    by the name of what differs."""
+    found = decoded(saved)
+    if not (isinstance(found, tuple) and all(isinstance(part, tuple) and len(part) == 2 for part in found)):
+        raise Malformed(f'a state is a tuple of the parts {", ".join(PARTS)}, each a (name, value) pair')
+    names = tuple(name for name, _ in found)
+    if names != PARTS:
+        raise Malformed(
+            f'a state has the parts {", ".join(PARTS)}, in this order, not {", ".join(map(str, names))}'
+        )
+    parts = {}
+    for name, value in found:
+        if name == 'triggers':
+            if not (isinstance(value, tuple) and len(value) == triggers):
+                raise Malformed(
+                    f'the part triggers of a state holds an entry for each of the {triggers} triggers'
+                )
+            parts[name] = value
+        elif isinstance(value, tuple) and all(isinstance(each, tuple) and len(each) == 2 for each in value):
+            parts[name] = _Fields(name, value)
+        else:
+            raise Malformed(f'the part {name} of a state is a tuple of (name, value) fields')
+    return parts
 
 
 # ---- data of engine records -----------------------------------------------------------------------
@@ -386,40 +431,41 @@ def _at(owner, path):
 
 def restore(run, saved):
     """Make a fresh run of a plan (`run`, not started) the run whose state the bytes `saved` hold
-    (`save`). The edits of the run are its checkpoint's (`Breaks.restored`)."""
-    plan, parts = run.plan, dict(decoded(saved))
+    (`save`). The edits of the run are its checkpoint's (`Breaks.restored`). Bytes that hold no state
+    of the shape that `save` gives are `Malformed`, by name (`_parts`)."""
+    plan, parts = run.plan, _parts(saved, len(run.triggers.states))
     plan.started = run.started = True
     # The declared scales that the run evaluated, which the floors read (`floors.Floors`), first.
     plan.comparison_scales.update(
-        (name, abs(value)) for name, value in dict(parts['run'])['scales'] if value is not None
+        (name, abs(value)) for name, value in parts['run']['scales'] if value is not None
     )
     # Each occurrence, in the order in which the run made them, from its id, its arguments, its time of
     # start and the occurrences that its references name (`Plan.declare_occurrence`); then what the run
     # changed of the plan besides (`Plan.run_state`).
     made = {}
-    for name, args, references, _, started, *_ in dict(parts['occurrences'])['live']:
+    for name, args, references, _, started, *_ in parts['occurrences']['live']:
         made[name] = plan.declare_occurrence(name, args, started, references)
-    plan.load_run_state(dict(parts['plan']))
-    _run(run, dict(parts['run']))
-    _recorder(run.recorder, dict(parts['recorder']))
-    run.chance.kept = set(dict(parts['draws'])['kept'])
-    found = dict(parts['breaks'])
+    plan.load_run_state(parts['plan'])
+    _run(run, parts['run'])
+    _recorder(run.recorder, parts['recorder'])
+    run.chance.kept = set(parts['draws']['kept'])
+    found = parts['breaks']
     breaks = run.breaks
     breaks.hits, breaks.done = found['hits'], set(found['done'])
     breaks.start, breaks.next = found['start'], found['next']
-    _occurrences(run, dict(parts['occurrences']), made)
+    _occurrences(run, parts['occurrences'], made)
     for state, (armed, rearm_at, blocked_at, firings) in zip(
         run.triggers.states, parts['triggers'], strict=True
     ):
         state.armed, state.rearm_at, state.blocked_at, state.firings = armed, rearm_at, blocked_at, firings
-    found = dict(parts['moment'])
+    found = parts['moment']
     moment = run.moment
     moment.phase, moment.again, moment.round = found['phase'], found['again'], found['round']
     held = found['held']
     if isinstance(held, tuple):
         held = ([run.occurrences.live[name] for name in held[0]], held[1])
     moment.held = held
-    _restore_ways(run, dict(parts['ways']))
+    _restore_ways(run, parts['ways'])
 
 
 def _run(run, found):
