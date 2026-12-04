@@ -32,7 +32,10 @@ A solver decides only what it names ([change 19](../design/decisions.md#change-1
   its endpoints: its rate is the rate that rule E gives it when no solver names a flow of the set,
   with the stocks on the bounds that the problem holds (`Former._kept`, `network.Instant.local`).
   The engine solves only the parts of rule E that hold such a flow. The problem holds that rate
-  fixed.
+  fixed. Where rule E gives such a part a state with a note (the greatest state, the state of one
+  class at each endpoint, or the state of its sweeps past the limit of the search), the trace shows
+  the note with each answer of the solver, as it does for local sharing: an entry `settle` of a flow
+  of the part (`Former.kept_notes`, `DeclaredWay._trace_answer`).
 - If these fixed rates leave the hard rows of the solver no answer, the run stops with the kind
   `solve_failed`. The message names the solver, each flow that it does not name with its rate, and
   the rows that those flows meet (`Former.kept_words`). If local sharing has no rate for such a
