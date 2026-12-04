@@ -416,14 +416,18 @@ Each limit and each request is a point that some flows meet:
 
 Each point shares by the allocation of its endpoint. A flow carries the most that its requests, pulls
 and pushes ask, but not more than the least that its limits offer. The rates are the state where all
-points agree.
+points agree. The engine applies these rules in this order:
 
-- If there is one such state, the engine uses it. Thus a ring of stocks at their bounds can carry a
-  rate around it: a flow that asks for it moves it.
-- If there are several, the engine uses the state that one class at each endpoint gives, if it is
-  one of them. The trace shows a note.
-- If not, the run stops with the kind `sharing_undetermined`. The message names the stocks and the
-  flows. A ring of two empty stocks with nothing else is such a case: any rate can go around it.
+1. If there is one such state, the engine uses it. Thus a ring of stocks at their bounds can carry a
+   rate around it: a flow that asks for it moves it.
+2. If there are several, and one of them is the greatest, the engine uses the greatest. In the
+   greatest state, each flow carries at least as much as in every other state, and no flow changes
+   its direction between the states. The trace shows a note.
+3. If not, the engine uses the state that one class at each endpoint gives, if it is one of them. The
+   trace shows a note.
+4. If not, the run stops with the kind `sharing_undetermined`. The message names the stocks and the
+   flows. A ring of two empty stocks with nothing else is such a case: any rate can go around it, so
+   no state is the greatest.
 
 A stock on a bound stays there while its rates keep it there. At a moment, the engine finds the
 rates with each stock held on its bounds. A stock whose net rate moves it off its bound, by more

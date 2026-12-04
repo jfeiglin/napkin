@@ -388,12 +388,15 @@ def _select(run, comp, problem):
 
 def _shared(comp, made):
     """The values of local sharing by rule E (`sharing.py` of this folder): the one fixed point of the
-    problem. Where it has more than one, the fixed point of the problem with one class at each endpoint,
-    where that problem has exactly one and it is a fixed point of the problem (the engine notes it);
-    else no answer, as the engine stops (`sharing_undetermined`)."""
+    problem. Where it has more than one, the greatest of them, where one is (the ruling R2 under change
+    36: each flow carries at least as much as in every other); else the fixed point of the problem with
+    one class at each endpoint, where that problem has exactly one and it is a fixed point of the
+    problem (the engine notes each); else no answer, as the engine stops (`sharing_undetermined`)."""
     try:
         solution = rule_e.solve(made)
         found = solution.unique
+        if found is None:
+            found = solution.greatest
         if found is None:
             one = rule_e.Problem(
                 made.flows, made.stocks, tuple(replace(e, priority=()) for e in made.endpoints)
@@ -414,7 +417,8 @@ def _shared(comp, made):
         raise NotCovered(
             f'local sharing: rule E has {"more than one answer" if many else "no answer"} for the flows '
             + ', '.join(f.label for f in comp.flows)
-            + ', and one class at each endpoint gives none'
+            + (', none of them the greatest,' if many else ',')
+            + ' and one class at each endpoint gives none'
         )
     return {var_of(f): found[f.label] for f in comp.flows}
 

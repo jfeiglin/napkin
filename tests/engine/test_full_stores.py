@@ -104,9 +104,10 @@ def test_a_pipe_between_two_full_tanks_that_nothing_drains_carries_nothing():
 
 
 def test_a_ring_of_full_tanks_stops_the_run_by_name():
-    """Two full tanks that fill each other: each takes in the room that the other passes on, so every
-    rate up to the request passes around the ring. Rule E has more than one answer, in the oracle as
-    in the engine, and the run stops by name."""
+    """Two full tanks that fill each other: each takes in the room that the other passes on, and the push
+    of each raises the outflow of the other, so any rate passes around the ring, without end. Rule E has
+    more than one answer and none is the greatest, in the oracle as in the engine, and the run stops by
+    name."""
     b = Builder(UNITS)
     full('x', b, flow('there', this.water, named('y').water, request=q(1, 'L/h')))
     full('y', b, flow('back', this.water, named('x').water, request=q(1, 'L/h')))

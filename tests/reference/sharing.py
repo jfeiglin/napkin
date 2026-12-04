@@ -87,7 +87,9 @@ The definition
     min(L, D) with D without the ask of R3. Else the pull raises no inflow (the mirror).
 
 A fixed point is a set of values, with a state and a level of each point, that holds 1 to 11. Rule E
-gives the values of the fixed point where there is exactly one.
+gives the values of the fixed point where there is exactly one. Where there are several, it gives the
+greatest of them, where one is (`Solution.greatest`; the ruling R2 under change 36): in it, each flow
+carries at least as much as in every other, and each flow has one sign in all of them.
 
 The choices of this definition
 ==============================
@@ -116,7 +118,8 @@ Where the spec and the ruling say nothing, this definition chooses, for these re
 More than one fixed point
 =========================
 
-Some problems have several fixed points (`Solution.fixed`), or a continuum (`Solution.continuum`):
+Some problems have several fixed points (`Solution.fixed`), or a continuum (`Solution.continuum`;
+`Solution.endless` where its values have no end, which `_rays` finds exactly):
 - ranks in a cycle: one endpoint serves a before b, another serves b before a, and a and b pass
   both (`test_sharing_oracle.py`);
 - a ring of stocks on their lower bounds: each passes what the other gives, at any common rate;
@@ -696,6 +699,7 @@ class _Search:
         self.order = model.order()
         self.found = {}  # values -> Fixed
         self.continuum = False
+        self.endless = False  # a continuum whose values have no end (`_corners`)
         position = {f: n for n, f in enumerate(self.order)}
         # The points whose flows (members and the other side) all have values once the flow at each
         # position has one: their conditions hold from there on.
@@ -989,7 +993,8 @@ class _Search:
             if state.hi[v] != INF:
                 constraints.append({v: Fraction(1), None: -state.hi[v]})
         passing = []
-        for theta in _corners(constraints, start, basis):
+        points, rays = _corners(constraints, start, basis)
+        for theta in points:
             at = dict(start)
             for t, direction in zip(theta, basis):
                 for v, c in direction.items():
@@ -1000,6 +1005,16 @@ class _Search:
         distinct = {tuple(sorted(each.values.items())): each for each in passing}
         if len(distinct) > 1:
             self.continuum = True
+            # A direction without end of the levels that moves a value: the values have no end.
+            for ray in rays:
+                moved = {
+                    v: sum((t * direction[v] for t, direction in zip(ray, basis)), Fraction(0))
+                    for v in levels
+                }
+                if any(
+                    any(c * moved.get(v, 0) for v, c in form.items() if v is not None) for form in state.value
+                ):
+                    self.endless = True
         for key, each in distinct.items():
             self.found.setdefault(key, each)
 
@@ -1109,7 +1124,17 @@ def _solve_linear(equations, variables):
 def _corners(constraints, start, basis):
     """Points θ of {θ: each constraint ≤ 0 at start + Σ θ basis}: none when it is empty; else its
     corners, their middle, and a point out along each open direction (one point when it has no free
-    direction)."""
+    direction). Gives (the points, the directions without end of the set: `_rays`)."""
+    rows = _rows(constraints, start, basis)
+    if rows is None:
+        return [], []
+    points = _points(rows, len(basis))
+    return points, (_rays(rows, len(basis)) if points else [])
+
+
+def _rows(constraints, start, basis):
+    """The constraints as (slopes in θ, constant), without those that no θ moves; None when one of
+    those does not hold."""
     rows = set()
     for form in constraints:
         constant = _value(form, start) if any(v is not None for v in form) else form[None]
@@ -1119,11 +1144,14 @@ def _corners(constraints, start, basis):
         )
         if not any(slopes):
             if constant > 0:
-                return []
+                return None
             continue
         rows.add((slopes, constant))
-    rows = sorted(rows)
-    d = len(basis)
+    return sorted(rows)
+
+
+def _points(rows, d):
+    """The points of `_corners` in θ, of d dimensions."""
 
     def holds(theta):
         return all(
@@ -1173,6 +1201,40 @@ def _corners(constraints, start, basis):
     return found
 
 
+def _rays(rows, d):
+    """The directions without end of {θ: each row ≤ 0}, exactly: each θ ≠ 0 with slopes·θ ≤ 0 for each
+    row is a sum of them. They are the lines of the set (both ways), else the edges of its cone, each on
+    d - 1 rows held at equality. Where the set holds a line, the lines alone stand for its directions,
+    and each of them moves the set without end."""
+    if d == 0:
+        return []
+    slopes = [each for each, _ in rows]
+
+    def homogeneous(chosen):
+        return _solve_linear(
+            [{**dict(enumerate(slopes[c])), None: Fraction(0)} for c in chosen], list(range(d))
+        )[1]
+
+    def direction(each):
+        return tuple(each[n] for n in range(d))
+
+    lines = homogeneous(range(len(slopes)))
+    if lines:
+        return [direction(each) for each in lines] + [tuple(-x for x in direction(each)) for each in lines]
+    found = []
+    for chosen in combinations(range(len(slopes)), d - 1):
+        basis = homogeneous(chosen)
+        if len(basis) != 1:
+            continue
+        for sign in (1, -1):
+            ray = tuple(sign * x for x in direction(basis[0]))
+            if ray not in found and all(
+                sum((s * t for s, t in zip(row, ray)), Fraction(0)) <= 0 for row in slopes
+            ):
+                found.append(ray)
+    return found
+
+
 # ---- the solution of a problem ------------------------------------------------------------------
 
 
@@ -1180,11 +1242,14 @@ def _corners(constraints, start, basis):
 class Solution:
     """The fixed points of a problem. Each part of the problem (a set of flows that share a point) has
     its own: `parts` lists, for each, its distinct fixed points (where a part has a continuum, some of
-    its points), and `continuum` says whether any part has a continuum. `fixed` gives the fixed points
-    of the whole problem (at most `limit` of them)."""
+    its points: the corners of each of its sets, their middle, and points out along their open
+    directions), `continuum` says whether any part has a continuum, and `endless` whether each part has
+    one whose values have no end. `fixed` gives the fixed points of the whole problem (at most `limit` of
+    them)."""
 
     parts: list
     continuum: bool
+    endless: list
 
     @property
     def unique(self):
@@ -1192,6 +1257,38 @@ class Solution:
         if self.continuum or any(len(found) != 1 for found in self.parts):
             return None
         return self.fixed()[0].values
+
+    @property
+    def greatest(self):
+        """The values of the greatest fixed point (the ruling R2 under change 36): in each part, the fixed
+        point where each flow carries at least as much as in every other, where each flow has one sign
+        in all of them. None where a part has no fixed point, no such one, or a continuum whose values
+        have no end. The greatest point of a set of fixed points that has an end is one of its corners,
+        so the corners that `parts` holds decide."""
+        values = {}
+        for found, endless in zip(self.parts, self.endless):
+            if not found or endless:
+                return None
+            names = list(found[0].values)
+            for name in names:
+                if any(each.values[name] > 0 for each in found) and any(
+                    each.values[name] < 0 for each in found
+                ):
+                    return None
+            best = next(
+                (
+                    each
+                    for each in found
+                    if all(
+                        abs(each.values[name]) >= abs(other.values[name]) for other in found for name in names
+                    )
+                ),
+                None,
+            )
+            if best is None:
+                return None
+            values.update(best.values)
+        return values
 
     def fixed(self, limit=64):
         found = []
@@ -1269,17 +1366,19 @@ def solve(problem, budget=200_000):
     Each part is searched with each direction of each of its routes. A fixed point where a route has
     rate zero is kept only where the same values are a fixed point with each direction of each such
     route (2); it carries those as its `alternatives`."""
-    parts, continuum = [], False
+    parts, continuum, endless = [], False, []
     for part in _parts(problem):
         names = [flow.name for flow in part.flows if flow.route]
         searched = {}  # directions -> {values: Fixed}
         broad = set()  # the directions whose search has a continuum
+        endless_part = False  # a search of the part has a continuum whose values have no end
         for chosen in product((1, -1), repeat=len(names)):
             search = _Search(_Model(part, dict(zip(names, chosen))), budget)
             search.run()
             searched[chosen] = search.found
             if search.continuum:
                 broad.add(chosen)
+            endless_part = endless_part or search.endless
         found = {}
         for chosen, fixed_points in searched.items():
             for key, each in fixed_points.items():
@@ -1298,7 +1397,8 @@ def solve(problem, budget=200_000):
                     found[key] = Fixed(each.values, each.states, each.directions, tuple(others))
                     continuum = continuum or chosen in broad
         parts.append(list(found.values()))
-    return Solution(parts, continuum)
+        endless.append(endless_part)
+    return Solution(parts, continuum, endless)
 
 
 def fixed_points(problem, budget=200_000):
