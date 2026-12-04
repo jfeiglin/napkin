@@ -52,7 +52,6 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import heapq
 import math
 
 import numpy as np
@@ -78,8 +77,8 @@ from ..numerics import POLISH_ON_BOUND, SOLVE_PRECISION
 from ..solve import Budget, SolveFailure, Solver
 from ..solve.scaled import served_rows
 from .contacts import continued_lines, put_bounds, put_lines
-from .family import due_through
 from .former import Former, _relations
+from .lines import LineState
 from .network import (
     BACKWARD,
     DIRECT,
@@ -108,12 +107,14 @@ class DeclaredWay(Way):
     method = DECLARED
     _last_reads = None  # the branch inputs of the last answer that the trace holds (`_trace_answer`)
     _departure_check = None  # the last recheck of a departure, by its arrays (`_refined_answer`)
-    # Its state (`Way.state`): the lines of its stores, its answer and the requests of its problem,
-    # its events; `restored` makes the rates that its lines carry again.
-    saved = 'y since slope value results former.requests version due alive amounts'
+    lines = None  # the lines of its stores, while its problem holds (`LineState`)
+    # Its state (`Way.state`): the lines of its stores (`LineState`, whose values where they start are
+    # the values of the arguments), its answer and the requests of its problem; `restored` makes the
+    # rates that its lines carry again.
+    saved = 'lines.since lines.slope lines.version lines.due value results former.requests alive amounts'
     derived = (
         't0 sets keys key connected plan run recorder declared stores net recorded former leg_rows flows '
-        'place row lower upper faces carried _last_reads _departure_check'
+        'y lines place row lower upper faces carried _last_reads _departure_check'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -134,15 +135,13 @@ class DeclaredWay(Way):
         self.place = {name: s for s, name in enumerate(stores)}
         self.row = {name: f for f, name in enumerate(self.flows)}
         self.y = np.array([float(values[name]) for name in stores])
-        self.since = np.full(len(stores), self.t0)
-        self.slope = np.zeros(len(stores))
+        if not self.moves:
+            self.lines = LineState(self.y, np.full(len(stores), self.t0))
         self.lower = np.array([run.bounds[name][0] for name in stores])
         self.upper = np.array([run.bounds[name][1] for name in stores])
         self.faces = StockFaces.of(run, stores, self.lower, self.upper)
         self.value = np.zeros(len(self.flows))
         self.results = {}
-        self.version = np.zeros(len(stores), dtype=np.int64)
-        self.due = []
         self.alive = True
         tolerance = run.recorder.tolerance
         factor = plan.numerics.atol_factor
@@ -227,7 +226,7 @@ class DeclaredWay(Way):
 
     def _solve(self, t, forced):
         """Solve from the incoming levels and start the lines on the faces the solution retained."""
-        values = self.y + self.slope * (t - self.since)
+        values = self.lines.values(t)
         answer, low, high = self._settled(t, *self.faces.flags(values))
         changed = self._publish(t, *answer)
         return self._lines(t, low, high, forced), changed
@@ -616,7 +615,7 @@ class DeclaredWay(Way):
     def _lines(self, t, held_low, held_high, forced):
         """Start again the line of each store whose rate changed (or that is `forced`: the indices of
         stores that were put on a bound), from its value at t; gives the stores whose lines changed."""
-        net = self.net
+        net, lines = self.net, self.lines
         rate = self.physical_rates(self.value)
         for row in np.flatnonzero(self.carried != rate):
             self.amounts.change(row, t, self.carried[row])
@@ -627,7 +626,7 @@ class DeclaredWay(Way):
             inflow = float(rate[net.ends[IN].of(s)].sum())
             outflow = float(rate[net.ends[OUT].of(s)].sum())
             slope = inflow - outflow
-            value = float(self.y[s] + self.slope[s] * (t - self.since[s]))
+            value = float(lines.value(s, t))
             low, high = self.faces.at_lower(s, value), self.faces.at_upper(s, value)
             if held_low[s] and held_high[s]:
                 # The hard incidence row of a zero-width stock is an equality.
@@ -647,17 +646,16 @@ class DeclaredWay(Way):
                 changed_faces[s] = OUT if low else IN
             elif self.resting_rates is not None and s in self.resting_rates.sides:
                 changed_faces[s] = None
-            if slope == self.slope[s] and s not in forced:
+            if slope == lines.slope[s] and s not in forced:
                 continue
             if t > self.t0 and slope == 0 and s not in forced:
                 value = float(self.run.stock_balance(store, t))
-            self.y[s], self.since[s], self.slope[s] = value, t, slope
-            self.version[s] += 1
+            lines.start(s, value, t, slope)
             self.recorder.add(store, t, value, slope)
             changed.append(store)
             reach = self.faces.contact(s, value, slope, t, self.stores[s])
             if reach <= self.run.clock.apart(self.plan.horizon):
-                heapq.heappush(self.due, (reach, s, int(self.version[s])))
+                lines.reaches(s, reach)
         self.balance_rates(changed_faces, rate, t)
         return changed
 
@@ -670,7 +668,8 @@ class DeclaredWay(Way):
     def retire(self, key):
         """The set leaves its instance: nothing of it moves from now on."""
         self.alive = False
-        self.due = []
+        if self.lines is not None:
+            self.lines.end()
 
     def _transferred(self, name, t):
         if t > self.run.now:
@@ -683,7 +682,7 @@ class DeclaredWay(Way):
         s = self.place.get(name)
         if s is None:
             return self.results[name]
-        return float(self.y[s] + self.slope[s] * (t - self.since[s]))
+        return float(self.lines.value(s, t))
 
     def rate_at(self, name, t):
         """What the solver gives of a flow: its actual rate, a route's signed rate, or a served
@@ -692,21 +691,16 @@ class DeclaredWay(Way):
 
     def linear(self, store):
         """The line of a store: (value, rate, since)."""
-        s = self.place[store]
-        return float(self.y[s]), float(self.slope[s]), float(self.since[s])
+        return self.lines.line(self.place[store])
 
     def peek(self):
         """The time at which the next line reaches its bound, or inf."""
-        due = self.due
-        while due and due[0][2] != self.version[due[0][1]]:
-            heapq.heappop(due)
-        return due[0][0] if due else math.inf
+        return self.lines.peek()
 
     def timing_events(self, through):
         """The bound contacts of the current lines, including coincident contacts."""
-        for at, s, version in due_through(self.due, through):
-            if version == self.version[s]:
-                yield at, self.stores[s], 'lower bound' if self.slope[s] < 0 else 'upper bound'
+        for at, s, kind in self.lines.contacts(through):
+            yield at, self.stores[s], kind
 
     def _published(self, flows, results, requests):
         values = dict(zip(self.recorded, map(float, flows), strict=True))

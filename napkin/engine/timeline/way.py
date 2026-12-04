@@ -440,7 +440,7 @@ class MovingTransfers(Way):
     """The interface of a method whose rates move between moments (the component's, the sparse
     integrator's and a declared solver's whose problem moves): its stores move on curves (`motion`),
     and a directed connection's accepted prefix reads the dense output of its next step or segment
-    (`pending`). Each such method does the four operations below that are abstract."""
+    (`pending`). Each such method does the operations below that are abstract."""
 
     moves = True
     _selected_guard = None  # the guard of the arms that the solver last selected (`guard_for`)
@@ -465,6 +465,30 @@ class MovingTransfers(Way):
     def _pending_amount(self, row, t):
         """The amount that the connection of `row` carries on the pending step through t, which the
         prefix of the ledger reads (`_transferred`)."""
+
+    # The hooks of `Way` that only a method that moves fills (a way whose values hold has their
+    # defaults there): each moving method does them.
+
+    @abstractmethod
+    def breaks(self, start, end):
+        """The ends of the steps of its solver strictly between start and end (`Way.breaks`)."""
+
+    @abstractmethod
+    def commit_through(self, t):
+        """Book the transfers of the pending step through t (`Way.commit_through`)."""
+
+    @abstractmethod
+    def record_through(self, t, recorder=None):
+        """Give the recorder the history of the pending step through t (`Way.record_through`)."""
+
+    @abstractmethod
+    def detected_switches(self):
+        """The switches located on the pending step: (time, operands) (`Way.crossed_operands`)."""
+
+    @abstractmethod
+    def incoming_level(self, name, t):
+        """The level of a store on the incoming step or segment, also past its end up to a moment
+        that it joins (`Way.incoming_level`)."""
 
     @cached_property
     def _authored_guard(self):

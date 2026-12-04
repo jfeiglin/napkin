@@ -42,7 +42,7 @@ from ..continuous.walk import walked
 from ..failures import SimulationError
 from ..requests import requests, within_band
 from .collections import combined, looked_up
-from .contacts import continued_lines, put_bounds
+from .contacts import put_bounds
 from .plan import FAMILY, FORMULA, LOOKUP, REDUCE, Pending
 from .reads import Reads, lazily
 from .way import Way
@@ -398,8 +398,11 @@ class Family(Way):
             if end >= 0:
                 self.y[end], self.since[end] = self._value(end, reach), reach
         put_bounds(self, self.y, self._bounds(reach, k, bounded))
-        if levels:
-            continued_lines(self, levels, reach)
+        for name in levels:
+            # A store whose grouped placement kept its incoming level starts its line again there.
+            if name in self.place:
+                end = self.place[name]
+                self.y[end], self.since[end] = levels[name], reach
         self._start(k, reach)
         stores = [self.stores[end] for end in (self.source[k], self.sink[k]) if end >= 0]
         return stores, [f'{self.flows[k]}.actual_rate'], True
