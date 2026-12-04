@@ -209,6 +209,10 @@ These values are `Unavailable`:
 
 A path that names no value of the program raises `KeyError`.
 
+A record has one reader (`napkin.engine.timeline.record.Reader.of`), which the first read of the
+record makes, with its plan. Every later `read` and `report` of the record shares it, so a second read
+builds nothing again.
+
 ```python
 import napkin
 

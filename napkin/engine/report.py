@@ -207,7 +207,7 @@ def report(record, program, configuration, paths, times, lags=None, options=(), 
     if unknown:
         raise ValueError(f'a lag of {unknown[0]}, which the report does not select')
     end, stopped = _end(record, horizon)
-    reader = Reader(record, program)
+    reader = Reader.of(record, program)
     # The proofs serve the lags (that a value never falls) and the trails (what a value reads).
     proofs = Proofs(program, configuration, _changes(record, program)) if lags or trails else None
     trail = _Trail(record, program, table, proofs, reader, tuple(options)) if trails else None

@@ -381,6 +381,11 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   earlier format is refused by name. The store keeps no pickles: each stored run is calculated again
   once. The JSON of checkpoints, the second `program_digest` and the code for older formats are
   deleted. No record or reading changes (X1).
+- Changed: a record has one reader, which its first `read` makes with its plan (`Reader.of`); every
+  later read, report and `Reader.history` of the record shares it, where each read made a reader
+  ([known issues](docs/known-issues.md)), and a fit of a value that the reader works out takes its
+  samples without a second reader. `named` checks keys against one plan of the program. The recorder
+  writes only the kinds of an entry of `record.KINDS`. No record or reading changes (X1).
 - `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
   `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
   heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).

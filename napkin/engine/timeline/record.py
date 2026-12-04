@@ -90,7 +90,9 @@ evaluation read, which a report's evidence trail follows. It never reads a fitte
 value: a fit is checked at a few points of each piece only, so it could lose a kink between two of
 them, or a yes/no that changes and changes back. Its plan replays this record's starts and captures under
 the numerical and comparison settings of its manifest (`Plan.replay`), so a value that it fits
-(`Reader.history`) has the tolerances of the run, as the recorder's fit of a formula has.
+(`Reader.history`) has the tolerances of the run, as the recorder's fit of a formula has. A record has
+one reader, made at its first read, which every later read of it shares (`Reader.of`), and so one
+plan.
 """
 
 from __future__ import annotations
@@ -98,6 +100,7 @@ from __future__ import annotations
 import math
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
+from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass, replace
 from fractions import Fraction
@@ -1817,14 +1820,28 @@ def absent(key, found):
 
 def named(program, key):
     """The declared unit and the scale of the value at a key (`declared`), once the key is checked as
-    a reader checks it (`Reader.checked`) against a new plan of the program: it names a value that a
-    run of the program holds, or a property that the program leaves out, whose read gives the reason
-    (`absent`). Any other key is a KeyError that says why. A key of an occurrence is checked against
-    its event, since only a run makes its occurrences."""
+    a reader checks it (`Reader.checked`) against a plan of the program for no run (`_unrun`): it
+    names a value that a run of the program holds, or a property that the program leaves out, whose
+    read gives the reason (`absent`). Any other key is a KeyError that says why. A key of an
+    occurrence is checked against its event, since only a run makes its occurrences."""
     found = declaration(program, key)
     if '#' not in key.owner or found.what == 'ledger':
-        _checked(Plan.of(program, Configuration(Request(0))), key, found)
+        _checked(_unrun(program), key, found)
     return found.unit, found.scale
+
+
+# The program whose keys `named` checked last, and its plan for no run, by the id of the program.
+_unran = {}
+
+
+def _unrun(program):
+    """The plan of a program for no run, which `named` checks keys against: made once for the program
+    asked last, as a check only reads it."""
+    kept = _unran.get(id(program))
+    if kept is None or kept[0] is not program:
+        _unran.clear()
+        kept = _unran[id(program)] = (program, Plan.of(program, Configuration(Request(0))))
+    return kept[1]
 
 
 def _checked(plan, key, found):
@@ -1872,8 +1889,9 @@ def _plan_of(program, record):
 
 
 def stock_ledgers(program, record):
-    """Keys of the planned stocks' ledgers that this record's manifest offers, including zeroes."""
-    plan = _plan_of(program, record)
+    """Keys of the planned stocks' ledgers that this record's manifest offers, including zeroes: of the
+    plan of its reader (`Reader.of`)."""
+    plan = Reader.of(record, program).plan
     for store in sorted(plan.stocks):
         key = plan.values[store].key
         ledger = Key(key.owner, (*key.steps, 'external'))
@@ -1897,7 +1915,21 @@ class Reader:
     once, depth first with no recursion: an evaluation that asks for a read that is not known yet
     waits while the reader finds it (`_Pending`). Within the reader a value that has none at a time
     (an occurrence that has not started, a history that the record does not keep) is a LookupError,
-    which a collection reads as "not a member yet"; `value` gives the reason as `Unavailable`."""
+    which a collection reads as "not a member yet"; `value` gives the reason as `Unavailable`.
+
+    A record has one reader (`of`), which every read of it shares, and what it found once stays found
+    for each later read: a value at a time follows from the record alone."""
+
+    @classmethod
+    def of(cls, record, program):
+        """The reader of a record, made at its first read under a program and kept beside the record,
+        which cannot change, as the record keeps the index of its histories (`Record.history`); a read
+        under another program makes it again."""
+        found = getattr(record, '_reader', None)
+        if found is None or found.program is not program:
+            found = cls(record, program)
+            object.__setattr__(record, '_reader', found)
+        return found
 
     def __init__(self, record, program):
         self.record, self.program = record, program
@@ -1944,7 +1976,7 @@ class Reader:
                     for name, others in dependencies:
                         self.read[name, param] = others
         self.kept = {}
-        self._fits, self._listed, self._sampler = {}, None, None  # `history`
+        self._fits, self._listed = {}, None  # `history`
         self._always = {}  # the id of a node -> what every evaluation of it reads (`proofs.always`)
         self._checked = {}  # a key that names a value -> its `Declaration` (`checked`)
 
@@ -2114,11 +2146,25 @@ class Reader:
         (`Manifest.numerics`), to the values that the reader gives: from its start (an occurrence's
         start, else 0 h) to the end of the record, cut at the record's check times and at the pieces of
         the histories that it reads; at the corners of a min, a max, a clip or an abs, found first;
-        a yes/no and a text at each change. A reader of its own takes the samples, so they enter
-        neither this reader's evidence nor its memory."""
-        if self._sampler is None:
-            self._sampler = Reader(self.record, self.program)
-        sampler, value = self._sampler, self.plan.values[name]
+        a yes/no and a text at each change. The reader takes the samples with its memory and its
+        evidence set aside, so they enter neither (`_sampling`)."""
+        with self._sampling():
+            return self._fitted(key, name)
+
+    @contextmanager
+    def _sampling(self):
+        """The reader with an empty memory and evidence, which it gets back after: what it finds in
+        between, it forgets."""
+        memory, evidence = self.found, self.read
+        self.found, self.read = {}, {}
+        try:
+            yield
+        finally:
+            self.found, self.read = memory, evidence
+
+    def _fitted(self, key, name):
+        """The pieces of `_fit`, from the values that this reader gives."""
+        value = self.plan.values[name]
         owner = self.plan.occurrence_of(name)
         start, end = (self.starts[owner] if owner is not None else 0.0), float(self.record.end)
         cuts = {start, end, *(float(t) for t in self.record.manifest.check_times if start < t < end)}
@@ -2138,7 +2184,7 @@ class Reader:
         crossing = self.plan.numerics.crossing
 
         def tried(t):
-            return sampler.value(key, t)
+            return self.value(key, t)
 
         def at(t):
             found = tried(t)
@@ -2152,7 +2198,7 @@ class Reader:
             return np.array([self.plan.numerics.atol_factor * size])
 
         def operand(expression, t):
-            return lazily(expression, lambda other: sampler.at(other, t), self.units, t)
+            return lazily(expression, lambda other: self.at(other, t), self.units, t)
 
         first = tried(start)
         discrete = value.boolean or isinstance(first, (bool, str))
@@ -2171,8 +2217,6 @@ class Reader:
         if end > start and not isinstance(last, Unavailable):
             # A piece at the record's end holds its value there, as a record's history does (`_finished`).
             pieces.append((end, last if discrete or not _line_number(last) else float(last), 0.0))
-        sampler.found.clear()
-        sampler.read.clear()
         return Recorder._history(key, pieces)
 
     # ---- the values of engine names ---------------------------------------------------------------
@@ -2381,5 +2425,6 @@ def read(record, program, paths, times):
     the module). A value comes only from what the record holds; any other is `Unavailable` with the
     reason (`Reader.value`): a time before the run, after its horizon or after its stop; a value that
     the record does not hold; a value of an occurrence before its start; a formula whose reads the
-    record does not hold. A path that names no value of the program is a KeyError."""
-    return Reader(record, program).readings(paths, times)
+    record does not hold. A path that names no value of the program is a KeyError. Every read of a
+    record shares its reader (`Reader.of`)."""
+    return Reader.of(record, program).readings(paths, times)

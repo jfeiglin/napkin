@@ -329,7 +329,9 @@ keeps its original coefficients and fit length when the stop falls inside its in
 time, in the declared unit of the path. A value comes only from what the record holds. Any other
 value is `Unavailable` with the reason: a time before 0 h or after the stop, a value that the record
 does not hold. The reader calculates a formula, a reduction, a keyed read, a dynamic read and the
-time of a change at each time, from the recorded values of what it reads.
+time of a change at each time, from the recorded values of what it reads. A record has one reader
+(`Reader.of`), which its first read makes with its plan, and every later `read`, `report` and
+`Reader.history` of the record shares it.
 
 `Reader.history(key)` gives the pieces of any value that the manifest names. For a value that the
 record keeps, it gives that history. For a value that the reader calculates, it fits one curve from

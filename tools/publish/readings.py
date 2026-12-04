@@ -77,7 +77,7 @@ def reported_rows(brief, model, name, record, times):
     measured = [path for path in paths if unavailable[path] is None]
     config = model.configure(name)
     options = options_of(model.declared, name)
-    reader = Reader(record, model.program)
+    reader = Reader.of(record, model.program)
     for at in times:
         result = report(record, model.program, config, measured, [at], table=model.table, options=options)
         definitions = {rid: (kind, text) for rid, kind, text in result.records}

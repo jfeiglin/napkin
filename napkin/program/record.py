@@ -68,7 +68,7 @@ manifest of what it holds (R-A4a-07, R-A4a-08).
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from functools import cached_property
 from typing import Any
 
@@ -294,6 +294,11 @@ class Record:
             index = {history.key: history for history in reversed(self.histories)}
             object.__setattr__(self, '_index', index)
         return index[key]
+
+    def __getstate__(self):
+        """The fields of the record, which a copy and a pickle take: what it keeps beside them (the
+        index of its histories, the engine's reader of it) is made again where a read needs it."""
+        return {found.name: getattr(self, found.name) for found in fields(self)}
 
     @property
     def stop(self):
