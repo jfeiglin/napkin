@@ -110,7 +110,8 @@ def test_a_moment_books_each_group_before_its_stages_and_never_records_past_that
 def test_hidden_circulation_survives_a_serialized_mid_stage_stop(method, power):
     import math
 
-    from napkin.program.checkpoint import Breakpoint, dumps, loads
+    from napkin.engine.timeline import dumps, loads
+    from napkin.program.checkpoint import Breakpoint
 
     rate = '(t / (1 h)) ** 6' if power else '1 / (1 + t / (1 h))'
     source = f"""plant:
@@ -178,9 +179,10 @@ def test_a_signed_route_carries_both_physical_legs_when_it_reverses():
 
 @pytest.mark.parametrize('family', [True, False], ids=['family', 'lines'])
 def test_held_amounts_follow_rate_changes_through_a_checkpoint(family):
+    from napkin.engine.timeline import dumps, loads
     from napkin.engine.timeline.family import Family
     from napkin.engine.timeline.lines import Lines
-    from napkin.program.checkpoint import Breakpoint, dumps, loads
+    from napkin.program.checkpoint import Breakpoint
 
     if family:
         # A native Family row runs until it empties, then holds a zero rate.
@@ -266,7 +268,8 @@ def test_departed_held_connection_keeps_its_terminal_amount(family, monkeypatch)
 def test_individual_clock_legs_preserve_exact_prefixes_in_mixed_groups(
     method, polynomial_neighbor, monkeypatch
 ):
-    from napkin.program.checkpoint import Breakpoint, dumps, loads
+    from napkin.engine.timeline import dumps, loads
+    from napkin.program.checkpoint import Breakpoint
 
     neighbor = '0.3 L/h * t / (1 h)' if polynomial_neighbor else '1 L/h / (1 + t / (1 h))'
     source = (
@@ -319,7 +322,8 @@ def test_individual_clock_legs_preserve_exact_prefixes_in_mixed_groups(
 @pytest.mark.parametrize('method', [ComponentWay, Sparse])
 @pytest.mark.parametrize('limit', ['source', 'sink', 'pipe'])
 def test_clock_request_yields_to_its_actual_allocation(method, limit):
-    from napkin.program.checkpoint import Breakpoint, dumps, loads
+    from napkin.engine.timeline import dumps, loads
+    from napkin.program.checkpoint import Breakpoint
 
     # A source that empties at 1/4 h thereafter passes through the supply's cap.
     # A full destination with no discharge holds its pipe at zero. The capped

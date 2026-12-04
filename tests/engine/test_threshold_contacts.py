@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, read, resume, run
+from napkin.engine.timeline import Plan, Run, dumps, loads, read, resume, run
 from napkin.model.compile import load_scenario
 from napkin.program.build import (
     BOOL,
@@ -28,7 +28,7 @@ from napkin.program.build import (
     value,
     when,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, InputValue, Numerics, Quantity, Request
 from napkin.program.record import Key
 from tests.reference.from_program import run_of, value_at

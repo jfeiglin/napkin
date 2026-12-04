@@ -7,11 +7,11 @@ import pytest
 
 from napkin.core import expr
 from napkin.engine import read
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.engine.timeline.component import ComponentWay
 from napkin.engine.timeline.declared import MovingDeclared
 from napkin.engine.timeline.sparse import Sparse
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from tests.engine.resume_parity import assert_resume_parity
 from tests.engine.test_threshold_transfer_placement import use_method
 

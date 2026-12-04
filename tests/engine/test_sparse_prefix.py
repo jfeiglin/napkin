@@ -13,7 +13,7 @@ from scipy.integrate._ivp.radau import C
 from napkin.engine.continuous.transfers import radau_amount
 from napkin.engine.failures import SimulationError
 from napkin.engine.field import at_start
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.engine.timeline.plan import COMPONENT, SPARSE
 from napkin.engine.timeline.record import collocated
 from napkin.engine.timeline.sparse import Sparse
@@ -34,7 +34,7 @@ from napkin.program.build import (
     value,
     when,
 )
-from napkin.program.checkpoint import Breakpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Configuration, Request
 from tests.engine.resume_parity import assert_resume_parity
 

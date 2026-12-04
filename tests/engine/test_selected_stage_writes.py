@@ -2,7 +2,7 @@
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, read, resume
+from napkin.engine.timeline import Plan, Run, dumps, loads, read, resume
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SINK,
@@ -19,7 +19,7 @@ from napkin.program.build import (
     this,
     value,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
 from tests.engine.resume_parity import assert_resume_parity

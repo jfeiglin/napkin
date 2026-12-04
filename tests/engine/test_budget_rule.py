@@ -23,7 +23,7 @@ import pytest
 
 from napkin import store
 from napkin.engine.field import at_start
-from napkin.engine.timeline import Plan, Run, read
+from napkin.engine.timeline import Plan, Run, dumps, loads, read
 from napkin.engine.timeline.record import requested
 from napkin.program.build import (
     SINK,
@@ -42,7 +42,7 @@ from napkin.program.build import (
     this,
     value,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, Edit, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint, Edit
 from napkin.program.config import Configuration, Request
 from napkin.program.record import (
     Entry,

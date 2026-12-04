@@ -10,7 +10,7 @@ import pytest
 
 from napkin.engine import read, run
 from napkin.engine.field import at_start
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.engine.timeline.ways import Ways
 from napkin.program.build import (
     SINK,
@@ -38,7 +38,7 @@ from napkin.program.build import (
     value,
     when,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
 from tests.comparison_bands import band_samples

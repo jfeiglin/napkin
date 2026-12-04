@@ -11,10 +11,10 @@ import pytest
 
 from napkin.engine import read
 from napkin.engine.continuous.transfers import HeldAmounts
-from napkin.engine.timeline import Plan, Run, resume
+from napkin.engine.timeline import Plan, Run, dumps, loads, resume
 from napkin.engine.timeline.books import Books
 from napkin.model.compile import compile_text
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}

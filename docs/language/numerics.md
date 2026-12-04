@@ -323,6 +323,8 @@ The engine chooses its own steps. A run that needs finer steps on Component or M
   first step. A checkpoint saves that state and the step that the set keeps, so a restored run starts
   its solvers at the same points and makes the same steps as the uninterrupted run.
   [Breakpoints, checkpoints and edits](events.md#breakpoints-checkpoints-and-edits).
+- The file of a checkpoint holds that state in canonical bytes (`napkin/program/canonical.py`), each
+  number bit for bit, so a run resumed from the file in another process gives the same record.
 - A checkpoint saves the number of rate evaluations that the run has used. A restored run uses the
   remaining `max_evaluations` allowance.
 - A budget of a solver counts work, never seconds. A run that succeeds on one machine succeeds on

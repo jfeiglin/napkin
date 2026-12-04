@@ -591,9 +591,9 @@ def test_an_occurrence_formula_has_the_floor_of_its_declared_unit(reader, other)
     whatever it can choose, while it runs, when it finishes at hour one and after the source changes
     sides at hour two, also through a checkpoint. A sample of 1e-12 L lies inside that band at each
     time, and a sample outside it is positive."""
-    from napkin.engine.timeline import Plan, Run
+    from napkin.engine.timeline import Plan, Run, dumps, loads
     from napkin.program.build import ifelse, t
-    from napkin.program.checkpoint import Breakpoint, dumps, loads
+    from napkin.program.checkpoint import Breakpoint
 
     def positive(amount):
         b = Builder(UNITS)
@@ -736,9 +736,9 @@ def test_an_occurrence_formula_without_a_unit_counts_as_one_through_a_checkpoint
     one, as for each occurrence of its event, while it runs and after it finishes, also through a
     checkpoint. Divided by 1e200 its floor is 1e-200, so the band follows the offset: an offset of a
     tenth of the band at 1e200 is positive, as one of ten such bands."""
-    from napkin.engine.timeline import Plan, Run
+    from napkin.engine.timeline import Plan, Run, dumps, loads
     from napkin.program.build import t
-    from napkin.program.checkpoint import Breakpoint, dumps, loads
+    from napkin.program.checkpoint import Breakpoint
 
     cfg = Configuration(Request(3))
     (offset,) = band_samples(cfg, 1e200, multiples=(multiple,))

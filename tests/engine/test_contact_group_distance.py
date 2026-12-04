@@ -6,9 +6,9 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.model.compile import compile_text
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.record import Key
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}

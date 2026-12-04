@@ -4,13 +4,14 @@ from dataclasses import replace
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, resume
+from napkin.engine.timeline import Plan, Run, dumps, loads, resume
 from napkin.engine.timeline.moment import Moment
 from napkin.engine.timeline.sparse import Sparse
 from napkin.engine.timeline.triggers import Triggers
 from napkin.engine.timeline.ways import Ways
 from napkin.model.compile import compile_text
-from napkin.program.checkpoint import Breakpoint, dumps, encode, loads
+from napkin.program.canonical import value_bytes
+from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Configuration, Request
 from tests.comparison_bands import band_samples
 from tests.engine.solver_guard import install, watched
@@ -68,7 +69,7 @@ def test_new_capacity_restarts_its_group_and_revises_the_crossing(model, monkeyp
         guard.close()
 
     assert record.failure is None
-    assert encode(record) == encode(baseline)
+    assert value_bytes(record) == value_bytes(baseline)
     assert (1, ('yard.spare',)) in survived and (1, ('yard.water',)) not in survived
     assert guard.report()['stores'] > 0
     fires = [entry.t for entry in record.entries('fire') if 'arrived' in entry.part]

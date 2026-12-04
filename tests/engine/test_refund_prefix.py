@@ -6,11 +6,11 @@ import pytest
 
 from napkin.engine import read
 from napkin.engine.report import report
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.engine.timeline.component import ComponentWay
 from napkin.engine.timeline.sparse import Sparse
 from napkin.model.compile import compile_text
-from napkin.program.checkpoint import Breakpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
 

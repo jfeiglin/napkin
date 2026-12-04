@@ -16,35 +16,58 @@ they are the same and are traced once. Nothing else of the run changed at the st
 
 **Resume in a fresh process** (`timeline.resume`) makes the run again from the checkpoint's saved
 state (`saved.py`) and continues from the stop. The run makes the same decisions in the same order
-as the uninterrupted run, and its values agree within the limits in `docs/language/numerics.md`,
-"Reproducibility". The engine checks the restored logical state
-against the checkpoint (`State`). If they differ, it raises `CheckpointError`.
+as the uninterrupted run, and if you resume without an edit, its record is the record of the run that
+did not stop, bit for bit (change 39). The engine checks the restored logical state against the
+checkpoint (`State`). If they differ, it raises `CheckpointError`.
 
 **The budget of the record** holds at every stop. If the checkpoint's record exceeds its budget,
 `HistoryFull` returns the prefix before the last check time that fits the budget (`Record.within`).
 
 The checkpoint's logical state (`State`) is what a caller inspects and edits.
+
+**The file of a checkpoint** (`dumps`; `timeline.loads` reads it) holds what the run ran and its saved
+state, each in canonical bytes (`napkin/program/canonical.py`), and no copy of anything else. It is a
+header line, a line with the version of the engine, then three sections, each a line with its size
+and its bytes:
+
+    napkin checkpoint 3            the name of the format and its version
+    engine <sha256>                the version of the engine (`napkin/engine/digest.py`)
+    program <size>                 the file of the program (`napkin/program/artifact.py`)
+    <its bytes>
+    run <size>                     the configuration, the breakpoints, the stops and the edits
+    <their bytes>
+    state <size>                   the saved state of the engine (`saved.py`)
+    <its bytes>
+
+A process that loads the file makes the run again from its saved state, as a fresh process resumes
+it, and reads the logical state and the record so far from that run (`Breaks.loaded`): those of the
+run that stopped, which `Breaks.restored` checks again when the run goes on. A file of another format
+or of another version of the engine is refused by name (`CheckpointError`).
 """
 
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
 
 from ...core.units import rational
 from ...program import parts as p
-from ...program.artifact import Artifact
+from ...program.artifact import RECORDS, Artifact, ArtifactError, Sections
+from ...program.artifact import loads as program_file
+from ...program.canonical import Malformed, decode, named, value_bytes
 from ...program.checkpoint import (
     Breakpoint,
     Checkpoint,
     CheckpointError,
+    Edit,
     Occurrence,
     State,
     Stop,
     Trigger,
-    encode,
 )
+from ...program.config import Configuration
 from ...program.record import Entry, Key, Record
 from ..digest import engine_digest
 from .moment import quantity, span
@@ -52,11 +75,12 @@ from .plan import BUILTINS, STARTS, STATE, _statements, name_of
 from .record import HistoryFull, declared
 from .saved import at_stop, save
 
-
-def program_digest(program):
-    """The identity of a program, which a checkpoint names: its artifact's digest, the SHA-256 of its
-    canonical bytes (`napkin/program/artifact.py`)."""
-    return Artifact(program).digest
+# The first line of the file of a checkpoint: its format and version (see the module). Version 3 holds
+# the program's file and the saved state in canonical bytes, and no record and no logical state.
+HEADER = b'napkin checkpoint 3'
+# The classes that the run section of the file holds: the records of the program's contract and the
+# breakpoints, the stops and the edits.
+_RUN = named(*RECORDS.values(), Breakpoint, Stop, Edit)
 
 
 class Stopped(Exception):
@@ -163,10 +187,18 @@ class Breaks:
                     self.done.add(k)
                     self.apply(edit, stop, tx)
             return
-        # The record so far is the checkpoint's, within its budget. A pause never ends the run: when
-        # the rounds of this instant so far would put the record past its budget (a later round can
-        # still take those pieces back), the checkpoint keeps the record before this instant, and its
-        # state holds what the instant has written so far (`state`).
+        self.recorded, *self.prefix = self._record(stop)
+        # The stage runs again from its start when the run resumes: its hits are counted again.
+        self.hits = self.start
+        raise Stopped(stop)
+
+    def _record(self, stop):
+        """(the record so far at a stop of the run, within its budget; the recorder and the arrival
+        that the checkpoint saves, `saved.at_stop`)."""
+        # A pause never ends the run: when the rounds of this instant so far would put the record past
+        # its budget (a later round can still take those pieces back), the checkpoint keeps the record
+        # before this instant, and its state holds what the instant has written so far (`state`).
+        run = self.run
         recorder, arrival = at_stop(run)
         pause = pause_entry(stop)
         record = recorder.record(run.now, pause=pause)
@@ -174,11 +206,7 @@ class Breaks:
             if record.end < run.now:
                 raise HistoryFull(record)  # the record before this instant is past its budget too
             record = Record(record.manifest, record.histories, (*record.trace[:-1], pause), None)
-        self.recorded = record
-        self.prefix = recorder, arrival
-        # The stage runs again from its start when the run resumes: its hits are counted again.
-        self.hits = self.start
-        raise Stopped(stop)
+        return record, recorder, arrival
 
     # ---- edits ----------------------------------------------------------------------------------
 
@@ -308,7 +336,7 @@ class Breaks:
         self.prefix = None
         self.stops.append(stop)
         return Checkpoint(
-            program_digest(plan.program),
+            plan.program,
             engine_digest(),
             plan.configuration,
             self.breakpoints,
@@ -354,12 +382,20 @@ class Breaks:
         )
         return State(tuple(values), occurrences, pending, triggers)
 
+    def loaded(self, checkpoint):
+        """A checkpoint read from its file (`unpacked`), with the logical state and the record so far of
+        this run, which its saved state made again (`saved.restore`) and which does not go on: the
+        state and the record of the run that stopped (see the module)."""
+        state = self.state()
+        record, _, _ = self._record(checkpoint.stop)
+        return replace(checkpoint, state=state, record=record)
+
     def restored(self, checkpoint):
         """A run made again from a checkpoint (`saved.restore`) is the run that stopped there: its
         logical state is the checkpoint's, or the checkpoint does not resume here. The edits of the
         checkpoint are the run's; one at a stop before a stage commits now, once."""
         found = self.state()
-        if found != checkpoint.state and encode(found) != encode(checkpoint.state):
+        if found != checkpoint.state and value_bytes(found) != value_bytes(checkpoint.state):
             raise CheckpointError(
                 'the checkpoint does not resume: its saved state does not make its state again '
                 f'({_difference(found, checkpoint.state)})'
@@ -417,12 +453,100 @@ def _difference(mine, theirs):
     """The first part in which two values differ, for a message."""
     if isinstance(mine, tuple) and isinstance(theirs, tuple):
         for k, (a, b) in enumerate(zip(mine, theirs)):
-            if encode(a) != encode(b):
+            if value_bytes(a) != value_bytes(b):
                 return f'[{k}]: {_difference(a, b)}'
         return f'{len(mine)} parts, not {len(theirs)}'
     if hasattr(mine, '__dataclass_fields__') and type(mine) is type(theirs):
         for name in mine.__dataclass_fields__:
             a, b = getattr(mine, name), getattr(theirs, name)
-            if encode(a) != encode(b):
+            if value_bytes(a) != value_bytes(b):
                 return f'{name}: {_difference(a, b)}'
     return f'{mine!r}, not {theirs!r}'
+
+
+# ---- the file -----------------------------------------------------------------------------------
+
+
+def dumps(checkpoint):
+    """The bytes of the file of a checkpoint (see the module)."""
+    program = Artifact(checkpoint.program).data()
+    run = value_bytes(
+        (
+            ('configuration', checkpoint.configuration),
+            ('breakpoints', checkpoint.breakpoints),
+            ('stops', checkpoint.stops),
+            ('edits', checkpoint.edits),
+        )
+    )
+    return b''.join(
+        (
+            HEADER + b'\n',
+            b'engine ' + checkpoint.engine.encode() + b'\n',
+            b'program %d\n' % len(program),
+            program,
+            b'run %d\n' % len(run),
+            run,
+            b'state %d\n' % len(checkpoint.saved),
+            checkpoint.saved,
+        )
+    )
+
+
+def _damaged(message):
+    return CheckpointError(f'a damaged checkpoint: {message}')
+
+
+def unpacked(data):
+    """The checkpoint of the bytes of its file (`dumps`) without its logical state and its record so
+    far (None), which a run made again from its saved state gives (`Breaks.loaded`). Bytes of another
+    format, or of another version of the engine, are refused by name (`CheckpointError`)."""
+    data = bytes(data)
+    head = data.partition(b'\n')[0]
+    if head != HEADER:
+        words = head.split()
+        if words[:2] == [b'napkin', b'checkpoint']:
+            raise CheckpointError(
+                f'a checkpoint of format {b" ".join(words[2:]).decode(errors="replace")}; this napkin reads '
+                f'format {HEADER.split()[-1].decode()}'
+            )
+        raise CheckpointError('not a napkin checkpoint: its first line is not "napkin checkpoint"')
+    file = Sections(data, _damaged)
+    file.line('header')
+    engine = file.line('engine')
+    if not engine.startswith(b'engine '):
+        raise _damaged('its second line names the version of the engine')
+    engine = engine[len(b'engine ') :].decode('ascii', 'replace')
+    if engine != engine_digest():
+        raise CheckpointError(
+            'the checkpoint was made by another version of the engine: resume it with that version'
+        )
+    _, program = file.section('program', 1)
+    _, run = file.section('run', 1)
+    _, saved = file.section('state', 1)
+    if file.at != len(data):
+        raise _damaged('bytes follow its state')
+    try:
+        program = program_file(program).program
+        found = decode(run, _RUN)
+    except (ArtifactError, Malformed) as problem:
+        raise _damaged(str(problem)) from None
+    kinds = (('configuration', None), ('breakpoints', Breakpoint), ('stops', Stop), ('edits', Edit))
+    if not (
+        isinstance(found, tuple)
+        and len(found) == len(kinds)
+        and all(
+            isinstance(pair, tuple)
+            and len(pair) == 2
+            and pair[0] == name
+            and (
+                isinstance(pair[1], Configuration)
+                if kind is None
+                else isinstance(pair[1], tuple) and all(isinstance(each, kind) for each in pair[1])
+            )
+            for pair, (name, kind) in zip(found, kinds)
+        )
+        and found[2][1]
+    ):
+        raise _damaged('its run section holds no configuration, breakpoints, stops and edits')
+    configuration, breakpoints, stops, edits = (value for _, value in found)
+    return Checkpoint(program, engine, configuration, breakpoints, stops[-1], None, None, edits, saved, stops)

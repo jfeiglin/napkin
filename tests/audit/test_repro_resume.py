@@ -8,8 +8,8 @@ import pytest
 
 import napkin
 from napkin.engine import run
-from napkin.engine.timeline import Plan, Run, resume
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.engine.timeline import Plan, Run, dumps, loads, resume
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from tests.audit.repro import compiled
 
 WASHINGTON_DC = Path(__file__).resolve().parents[2] / 'scenarios/water_controls_wipe/variants/washington_dc'

@@ -43,10 +43,10 @@ from pathlib import Path
 import pytest
 
 from napkin import store
-from napkin.engine.timeline import Plan, Run, read, run
+from napkin.engine.timeline import Plan, Run, dumps, read, run
 from napkin.model.compile import compile_text
-from napkin.program.artifact import Artifact
-from napkin.program.checkpoint import Breakpoint, Checkpoint, CheckpointError, decode, dumps
+from napkin.program.artifact import Artifact, value_of
+from napkin.program.checkpoint import Breakpoint, Checkpoint, CheckpointError
 from napkin.program.config import Request
 from napkin.program.record import Key
 from tests.engine.resume_parity import assert_resume_parity
@@ -400,13 +400,13 @@ def guarded(go, write):
 
 FRESH = """
 import sys
-from napkin.engine.timeline import resume
+from napkin.engine.timeline import loads, resume
 from napkin.program.artifact import load
-from napkin.program.checkpoint import encode, loads
+from napkin.program.canonical import value_bytes
 
 program = load(sys.argv[1]).program
 with open(sys.argv[2], 'rb') as file:
-    print(encode(resume(program, loads(file.read()))))
+    print(value_bytes(resume(program, loads(file.read()))).hex())
 """
 
 
@@ -424,7 +424,7 @@ def in_a_fresh_process(program, checkpoint, folder):
         timeout=120,
     )
     assert done.returncode == 0, done.stderr
-    return decode(done.stdout.strip())
+    return value_of(bytes.fromhex(done.stdout))
 
 
 @pytest.mark.parametrize('write', sorted(GUARDED_WRITES))

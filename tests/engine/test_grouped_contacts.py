@@ -11,7 +11,7 @@ import pytest
 
 from napkin.engine import read
 from napkin.engine.report import report
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -35,7 +35,7 @@ from napkin.program.build import (
     this,
     value,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
 from tests.reference.from_program import run_of, value_at

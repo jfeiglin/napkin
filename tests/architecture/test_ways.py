@@ -26,11 +26,11 @@ from pathlib import Path
 import pytest
 
 from napkin.engine import methods_for
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.engine.timeline.way import Way
 from napkin.engine.timeline.ways import WAYS
 from napkin.model.compile import compile_text
-from napkin.program.checkpoint import Breakpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import METHODS
 
 ROOT = Path(__file__).resolve().parents[2]

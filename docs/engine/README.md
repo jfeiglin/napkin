@@ -394,7 +394,10 @@ A checkpoint holds these parts:
 - the logical state of the run, and the record so far;
 - the edits so far, and the saved state of the engine.
 
-Its text form starts with the line `napkin checkpoint 2`. To edit a run and resume it:
+Its file starts with the line `napkin checkpoint 3`. It holds the program's file, the configuration,
+the breakpoints, the stops, the edits and the saved state, in canonical bytes, and no copy of the
+record or of the logical state: `loads` makes the run again from the saved state, which gives them
+(`timeline/checkpoints.py`). To edit a run and resume it:
 
 1. Run the program with the breakpoints. The result is a `Checkpoint`.
 2. Call `checkpoint.edit(target, value)` for each change. An edit gives a live stored value a new value.
@@ -403,8 +406,8 @@ Its text form starts with the line `napkin checkpoint 2`. To edit a run and resu
 
 ```python
 import napkin
-from napkin.engine.timeline import resume, run
-from napkin.program.checkpoint import Breakpoint, dumps, loads
+from napkin.engine.timeline import dumps, loads, resume, run
+from napkin.program.checkpoint import Breakpoint
 from napkin.program.record import Key
 
 model = napkin.load_scenario('examples/reservoir')

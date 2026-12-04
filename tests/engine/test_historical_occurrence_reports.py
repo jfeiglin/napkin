@@ -3,13 +3,13 @@
 from dataclasses import replace
 
 from napkin.engine.report import report
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps
+from napkin.engine.timeline import loads as load_checkpoint
 from napkin.engine.timeline.record import key_of
 from napkin.model.compile import compile_text
 from napkin.program.artifact import Artifact, loads
 from napkin.program.build import SOURCE, Builder, assign, flow, formula, input_, named, q, this, value
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps
-from napkin.program.checkpoint import loads as load_checkpoint
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
 from tests.engine.resume_parity import assert_resume_parity
 

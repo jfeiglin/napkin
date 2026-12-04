@@ -14,7 +14,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, resume
+from napkin.engine.timeline import Plan, Run, dumps, loads, resume
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SOURCE,
@@ -30,7 +30,7 @@ from napkin.program.build import (
     this,
     value,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Numerics, Request
 from tests.engine.resume_parity import assert_resume_parity
 from tests.engine.test_round_rate_reads import SETTING, check, model

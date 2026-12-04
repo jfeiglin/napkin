@@ -6,13 +6,13 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.engine.timeline.component import ComponentWay
 from napkin.engine.timeline.declared import DeclaredWay, MovingDeclared
 from napkin.engine.timeline.lines import Lines
 from napkin.engine.timeline.sparse import Sparse
 from napkin.model.compile import compile_text
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from tests.engine.resume_parity import assert_resume_parity
 from tests.reference.from_program import run_of
 

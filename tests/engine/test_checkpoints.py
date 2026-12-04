@@ -1,12 +1,12 @@
 """Breakpoints, checkpoints and resume (docs/design/decisions.md, change 15; `timeline/checkpoints.py`).
 
 A breakpoint at a stage or a statement stops a run with a checkpoint, and the run resumed from it
-preserves draws and decision order. The recorded values agree closely. Each
+gives the record of the run that did not stop, bit for bit (change 39). Each
 case runs three ways: with no breakpoint; stopped and resumed in place in one process, at each stop;
 and each checkpoint saved, loaded and resumed in a fresh process (a subprocess under another hash
 seed, which loads the program from its artifact, `napkin.program.artifact`, and runs no code of
 this module), which must give the next checkpoint of the run in one process, or its final record,
-with the same decisions and values within tolerance.
+bit for bit.
 
 The cases: a continuously changing value near a trigger threshold, on the continuous engine and on the
 sparse integrator (a tank that drains at 2 sqrt(water / 1 L) L/h from 100 L holds (10 - t)^2 L, so it
@@ -29,9 +29,9 @@ from typing import NamedTuple
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, paused, read, resume, run
+from napkin.engine.timeline import Plan, Run, dumps, loads, paused, read, resume, run
 from napkin.engine.timeline.plan import COMPONENT, DECLARED, FAMILY, LINES, SPARSE
-from napkin.program.artifact import Artifact
+from napkin.program.artifact import Artifact, value_of
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -65,16 +65,8 @@ from napkin.program.build import (
     when,
 )
 from napkin.program.build import case as on
-from napkin.program.checkpoint import (
-    Breakpoint,
-    Checkpoint,
-    CheckpointError,
-    State,
-    decode,
-    dumps,
-    encode,
-    loads,
-)
+from napkin.program.canonical import value_bytes
+from napkin.program.checkpoint import Breakpoint, Checkpoint, CheckpointError
 from napkin.program.config import SAMPLED, Configuration, Numerics, Request
 from tests.engine.resume_parity import assert_resume_parity, assert_trace_prefix
 from tests.program.examples import DISPATCH, DISPATCH_SWITCH, EXAMPLES, pump_dispatch
@@ -335,14 +327,19 @@ SCENARIOS = {
 # A fresh process: it loads a program from its artifact and resumes each checkpoint that it is given.
 FRESH = """
 import sys
-from napkin.engine.timeline import resume
+from napkin.engine.timeline import dumps, loads, resume
 from napkin.program.artifact import load
-from napkin.program.checkpoint import encode, loads
+from napkin.program.canonical import value_bytes
+from napkin.program.checkpoint import Checkpoint
 
 program = load(sys.argv[1]).program
 for path in sys.argv[2:]:
     with open(path, 'rb') as file:
-        print(encode(resume(program, loads(file.read()))))
+        found = resume(program, loads(file.read()))
+    if isinstance(found, Checkpoint):
+        print(value_bytes(found.record).hex(), dumps(found).hex())
+    else:
+        print(value_bytes(found).hex())
 """
 
 
@@ -376,7 +373,18 @@ def in_a_fresh_process(program, stops, folder):
         timeout=120,
     )
     assert done.returncode == 0, done.stderr
-    return [decode(line) for line in done.stdout.splitlines()]
+    return [fresh_result(line) for line in done.stdout.splitlines()]
+
+
+def fresh_result(line):
+    """What a fresh process printed for a checkpoint: the record that it gave, or the next checkpoint,
+    from its file, whose record so far is the record of the run in that process."""
+    record, *file = (bytes.fromhex(part) for part in line.split())
+    if not file:
+        return value_of(record)
+    checkpoint = loads(file[0])
+    assert value_bytes(checkpoint.record) == record
+    return checkpoint
 
 
 @pytest.mark.parametrize('name', sorted(SCENARIOS))
@@ -682,32 +690,46 @@ def test_a_breakpoint_where_a_run_cannot_stop_is_refused_by_name():
         Run(plan, (Breakpoint('tank.alarm.when[0].do[0]'),))
 
 
-# ---- the representation --------------------------------------------------------------------------
+# ---- the file -----------------------------------------------------------------------------------
 
 
-def test_the_representation_reads_back_every_value_it_holds():
-    for held in (
-        0.1,
-        1e-300,
-        -0.0,
-        math.inf,
-        2**70,
-        (True, None, 'text', (1, 2.5)),
-        Breakpoint('tank.tick', 'tank'),
-        State((('x', 1.0),), (), (), ()),
-    ):
-        assert decode(encode(held)) == held
-    assert math.isnan(decode(encode(math.nan)))
-    assert encode(1.0) != encode(1)
+def test_the_file_of_a_checkpoint_holds_what_the_run_ran_and_its_saved_state():
+    """The file holds the program's file, the configuration, the breakpoints, the stops and the edits,
+    and the saved state, and no copy of the record or of the logical state: the process that loads it
+    makes those again from the saved state, and they are the checkpoint's (`timeline/checkpoints.py`,
+    "The file of a checkpoint")."""
+    case = family()
+    checkpoint = Run(Plan.of(case.program, case.configuration), case.breakpoints).run()
+    data = dumps(checkpoint)
+    header, engine, program, _ = data.split(b'\n', 3)
+    assert header == b'napkin checkpoint 3'
+    assert engine == b'engine ' + checkpoint.engine.encode()
+    assert program == b'program %d' % len(Artifact(case.program).data())
+    assert data.endswith(b'state %d\n' % len(checkpoint.saved) + checkpoint.saved)
+    loaded = loads(data)
+    assert loaded == checkpoint
+    assert dumps(loaded) == data
 
 
 def test_another_format_or_a_damaged_checkpoint_is_refused_by_name():
-    with pytest.raises(CheckpointError, match='format 1; this napkin reads format 2'):
-        loads(b'napkin checkpoint 1\n{}')
+    with pytest.raises(CheckpointError, match='format 2; this napkin reads format 3'):
+        loads(b'napkin checkpoint 2\n{"$": "Checkpoint"}')
     with pytest.raises(CheckpointError, match='not a napkin checkpoint'):
         loads(b'{"$": "Breakpoint"}')
-    with pytest.raises(CheckpointError, match='holds no record'):
-        loads(b'napkin checkpoint 2\n{"$": "Plan"}')
+    case = family()
+    checkpoint = Run(Plan.of(case.program, case.configuration), case.breakpoints).run()
+    data = dumps(checkpoint)
+    engine = data.split(b'\n')[1]
+    with pytest.raises(CheckpointError, match='another version of the engine'):
+        loads(data.replace(engine, b'engine ' + b'0' * 64, 1))
+    with pytest.raises(CheckpointError, match='a damaged checkpoint: the file ends inside its state'):
+        loads(data[:-1])
+    with pytest.raises(CheckpointError, match='a damaged checkpoint: bytes follow its state'):
+        loads(data + b'\n')
+    saved = checkpoint.saved
+    cut = data[: -len(saved)].replace(b'state %d\n' % len(saved), b'state %d\n' % (len(saved) - 1))
+    with pytest.raises(CheckpointError, match='a damaged checkpoint: its state'):
+        loads(cut + saved[:-1])
 
 
 def test_a_checkpoint_resumes_only_its_own_run():

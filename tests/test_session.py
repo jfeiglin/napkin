@@ -33,11 +33,11 @@ import pytest
 
 from napkin import session as session_module
 from napkin import store
-from napkin.engine.timeline import read, run
+from napkin.engine.timeline import dumps, read, run
 from napkin.model.compile import compile_text
-from napkin.program.artifact import Artifact
+from napkin.program.artifact import Artifact, value_of
 from napkin.program.build import Builder, add, after, event, named, q, start, this, value
-from napkin.program.checkpoint import Breakpoint, CheckpointError, Edit, decode, dumps
+from napkin.program.checkpoint import Breakpoint, CheckpointError, Edit
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key, Unavailable
 from napkin.session import Log, Session, play
@@ -196,13 +196,13 @@ def test_the_dispatch_with_its_order_changed_to_send_sends_once_and_keeps_its_dr
 FRESH = """
 import sys
 from napkin.program.artifact import load
-from napkin.program.checkpoint import encode
+from napkin.program.canonical import value_bytes
 from napkin.session import Session
 
 session = Session.load(sys.argv[2], load(sys.argv[1]).program)
 while session.advance() is not None:
     pass
-print(encode(session.record))
+print(value_bytes(session.record).hex())
 """
 
 
@@ -221,7 +221,7 @@ def in_a_fresh_process(program, session, folder):
         timeout=120,
     )
     assert done.returncode == 0, done.stderr
-    return decode(done.stdout)
+    return value_of(bytes.fromhex(done.stdout))
 
 
 def test_the_dispatch_saved_at_its_stop_goes_on_in_a_fresh_process_as_the_run_straight_through(tmp_path):

@@ -26,11 +26,15 @@ of a run reads is here, or is made again from what is here by the same code:
   path that its class declares saved, with its value; and each declared solver's program and basis
   (`solve.Solver`) with its last problem (a digest) and answer.
 
-At each moment, the step of each way that moves ends, and its next step starts a new solver from the
-state of its step (`way.MovingTransfers`: the time, the levels, the first step of the next solver,
-the evaluations, the count of the stall rule, the held comparisons; `continuous/loop.py`). A
-checkpoint saves that state, and a restored way starts its solver from it, so the live run and the
-restored run make the same steps (change 39). The engine also calculates trigger predictions again.
+At each moment, each way that moves books its step through the moment, and its solver stops. A step
+that goes on past the band of the moment keeps the rest, with the decision of its segment, as plain
+data (`Sparse.kept`), and the next step starts a new solver at its end; any other step ends at the
+moment, and the next step starts a new solver there. The new solver starts from the state of the
+step (`way.MovingTransfers`: the time, the levels, the first step of the next solver, the
+evaluations, the count of the stall rule, the held comparisons; `continuous/loop.py`). A checkpoint
+saves that state and the step that a way keeps, and a restored way starts its solvers from them, so
+the live run and the restored run make the same steps (change 39). The engine also calculates
+trigger predictions again.
 A declared solver makes a fresh HiGHS instance for each solve, from the basis that it holds as data
 (`solve.Solver`), so a restored solver answers as the solver that did not stop. After a restore, the
 engine processes the sets in the same order (`moment.Moment.settle`). A way is made again by its constructor from its arguments and
@@ -39,10 +43,11 @@ again from that state. The instances of the family and of the lines hold the row
 them, and a restored instance holds the same rows, so each leg in its saved amounts has its row
 again. Caches are made again as the run reads.
 
-The data of each part is a tuple of (name, value) fields: numbers, texts, tuples, and the records of
-`napkin/program/checkpoint.py`. An array is a tuple of its numbers. A value of the state of a way is
-None, a yes/no, a number or a text as it is, and anything else a tuple of the name of its kind and its
-parts (`_state_data`).
+The state is a tuple of parts, each a tuple of (name, value) fields, and `save` gives it in canonical
+bytes (`napkin/program/canonical.py`), the one serializer of napkin: each value as it is, of its own
+type (a number of numpy, an array, a collection, a node, a record of the program's contract, a
+connected set, the asks of a set), and the objects that hold the amounts of the legs of a way by
+their attributes (`OBJECTS`). `restore` reads the bytes back (`KINDS`).
 """
 
 from __future__ import annotations
@@ -50,13 +55,10 @@ from __future__ import annotations
 import heapq
 from copy import copy, deepcopy
 from dataclasses import fields, is_dataclass
-from decimal import Decimal
-from fractions import Fraction
 
-import numpy as np
-
-from ...core import expr as nodes
 from ...core.errors import ExpressionError
+from ...program.artifact import RECORDS
+from ...program.canonical import decode, named, value_bytes
 from ...program.refs import Expr, Path
 from ..continuous.transfers import ClockLeg, HeldAmounts, MovingAmounts
 from ..failures import SimulationError
@@ -76,6 +78,23 @@ _ERRORS = {
         LookupError,
     )
 }
+
+# The objects that hold the amounts of the legs of a way (`continuous/transfers.py`), which the state of
+# a way holds by their attributes: a restored one has the same attributes.
+OBJECTS = (HeldAmounts, MovingAmounts, ClockLeg)
+# The classes that the saved state holds: the records of the program's contract, the connected sets
+# and the asks of the ways, and the objects above.
+KINDS = named(*RECORDS.values(), Connected, Asked, *OBJECTS)
+
+
+def _bytes(value):
+    """The canonical bytes of a value of the saved state."""
+    return value_bytes(value, OBJECTS)
+
+
+def decoded(saved):
+    """The state that the bytes of `save` hold, as data (see the module)."""
+    return decode(saved, KINDS)
 
 
 # ---- the program's expressions ------------------------------------------------------------------
@@ -104,42 +123,6 @@ def _expressions(program):
 
 
 # ---- data of engine records -----------------------------------------------------------------------
-
-
-def _array(values):
-    return tuple(np.asarray(values).tolist())
-
-
-def _set(connected):
-    """A connected set as data."""
-    return (
-        connected.stores,
-        connected.flows,
-        connected.formulas,
-        connected.stepped,
-        connected.way,
-        tuple(sorted(connected.rates)),
-        tuple(sorted(connected.reads)),
-        connected.solver,
-        connected.results,
-        connected.moves,
-    )
-
-
-def _connected(data):
-    stores, flows, formulas, stepped, way, rates, reads, solver, results, moves = data
-    return Connected(
-        tuple(stores),
-        tuple(flows),
-        tuple(formulas),
-        tuple(stepped),
-        way,
-        frozenset(rates),
-        frozenset(reads),
-        solver,
-        tuple(results),
-        moves,
-    )
 
 
 def _pairs(mapping):
@@ -223,8 +206,8 @@ def at_stop(run):
     for k, (live, preview) in enumerate(zip(run.ways.instances, projected.ways.instances, strict=True)):
         if live is preview:
             continue
-        before = dict(_instance(live)[2])
-        delta = tuple((path, data) for path, data in _instance(preview)[2] if before[path] != data)
+        before = {path: _bytes(value) for path, value in _instance(live)[2]}
+        delta = tuple((path, value) for path, value in _instance(preview)[2] if _bytes(value) != before[path])
         if delta:
             deltas.append((k, delta))
         if live.moves:
@@ -246,6 +229,11 @@ def _books(books):
 
 
 def save(run, recorder, arrival):
+    """The state of a run that a breakpoint stopped, in canonical bytes (see the module)."""
+    return _bytes(_state(run, recorder, arrival))
+
+
+def _state(run, recorder, arrival):
     """The state of a run that a breakpoint stopped, as data (see the module)."""
     plan = run.plan
     index = {id(found): k for k, found in enumerate(_expressions(plan.program))}
@@ -294,7 +282,7 @@ def save(run, recorder, arrival):
                 ('moved', tuple(sorted(run.moved))),
                 ('joined', tuple(run.joined)),
                 ('left', tuple(run.left)),
-                ('waiting', tuple(_set(connected) for connected in run.waiting)),
+                ('waiting', tuple(run.waiting)),
             ),
         ),
         (
@@ -319,7 +307,6 @@ def save(run, recorder, arrival):
             'breaks',
             (
                 ('hits', breaks.hits),
-                ('edits', tuple(breaks.edits)),
                 ('done', tuple(sorted(breaks.done))),
                 ('start', breaks.start),
                 ('next', breaks.next),
@@ -391,11 +378,11 @@ def _ways(ways):
         ('grouped', tuple(sorted(ways.grouped))),
         (
             'sets',
-            tuple((key, ways.levels[key], _set(connected)) for key, (connected, _) in ways.sets.items()),
+            tuple((key, ways.levels[key], connected) for key, (connected, _) in ways.sets.items()),
         ),
         ('instances', tuple(_instance(instance) for instance in ways.instances)),
         ('references', _pairs(ways.references)),
-        ('last', tuple((solver, digest, _array(x)) for solver, (digest, x) in ways.last.items())),
+        ('last', tuple((solver, digest, x) for solver, (digest, x) in ways.last.items())),
         ('kept', tuple((solver, _solver(found)) for solver, found in ways.kept.items())),
     )
 
@@ -415,8 +402,11 @@ def _instance(instance):
     ways = instance.run.ways
     keys = tuple(key for key in instance.keys if key in ways.sets and ways.sets[key][1] is instance)
     saved, _ = instance.state()
-    state = (('arguments', instance.arguments), *((path, _at(instance, path)) for path in saved))
-    return instance.method, keys, tuple((path, _state_data(value)) for path, value in state)
+    return (
+        instance.method,
+        keys,
+        (('arguments', instance.arguments), *((path, _at(instance, path)) for path in saved)),
+    )
 
 
 def _at(owner, path):
@@ -426,91 +416,6 @@ def _at(owner, path):
             return None
         owner = getattr(owner, name)
     return owner
-
-
-# ---- the state of a way as data -------------------------------------------------------------------
-
-# The objects in the state of a way that hold the amounts of its legs (`continuous/transfers.py`), by
-# name: a restored one has the same attributes.
-_AMOUNTS = {kind.__name__: kind for kind in (HeldAmounts, MovingAmounts, ClockLeg)}
-# The records in the state of a way, by name.
-_RECORDS = {'Asked': Asked}
-_PLAIN = (str, bool, int, float, Fraction)
-_GROUPS = {'tuple': tuple, 'list': list, 'set': set, 'frozenset': frozenset}
-
-
-def _state_data(value):
-    """A value of the state of a way as data (see the module): None, a yes/no, a number or a text as it
-    is; anything else a tuple of the name of its kind and its parts."""
-    if isinstance(value, np.generic):
-        return ('number', value.dtype.str, value.item())
-    if value is None or type(value) in _PLAIN:
-        return value
-    if isinstance(value, Decimal):
-        return ('decimal', str(value))
-    if isinstance(value, np.ndarray) and value.dtype != object:
-        return ('array', value.dtype.str, value.shape, tuple(value.ravel().tolist()))
-    kind = type(value).__name__
-    if _GROUPS.get(kind) is type(value):
-        items = (_state_data(item) for item in value)
-        return (kind, tuple(sorted(items, key=repr) if isinstance(value, set | frozenset) else items))
-    if type(value) is dict:
-        return ('dict', tuple((_state_data(key), _state_data(item)) for key, item in value.items()))
-    if isinstance(value, nodes.Node):
-        return ('node', kind, tuple(_state_data(getattr(value, name)) for name in value.FIELDS))
-    if type(value) is Connected:
-        return ('connected', _set(value))
-    if _RECORDS.get(kind) is type(value):
-        parts = tuple((item.name, _state_data(getattr(value, item.name))) for item in fields(value))
-        return ('record', kind, parts)
-    if _AMOUNTS.get(kind) is type(value):
-        parts = tuple((name, _state_data(item)) for name, item in vars(value).items())
-        return ('object', kind, parts)
-    raise TypeError(f'the state of a way holds no {kind}')
-
-
-def _node_kinds():
-    """Each kind of a node of an expression, by its name."""
-    found, todo = {}, [nodes.Node]
-    while todo:
-        kind = todo.pop()
-        found[kind.__name__] = kind
-        todo.extend(kind.__subclasses__())
-    return found
-
-
-def _state_value(data):
-    """The value that `_state_data` gave as data."""
-    if not isinstance(data, tuple):
-        return data
-    kind, *parts = data
-    if kind == 'number':
-        dtype, value = parts
-        return np.dtype(dtype).type(value)
-    if kind == 'decimal':
-        return Decimal(parts[0])
-    if kind == 'array':
-        dtype, shape, values = parts
-        return np.array(values, dtype=np.dtype(dtype)).reshape(tuple(shape))
-    if kind in _GROUPS:
-        return _GROUPS[kind](_state_value(item) for item in parts[0])
-    if kind == 'dict':
-        return {_state_value(key): _state_value(item) for key, item in parts[0]}
-    if kind == 'node':
-        name, found = parts
-        return nodes.made(_node_kinds()[name], *(_state_value(item) for item in found))
-    if kind == 'connected':
-        return _connected(parts[0])
-    if kind == 'record':
-        name, found = parts
-        return _RECORDS[name](**{key: _state_value(item) for key, item in found})
-    if kind == 'object':
-        name, found = parts
-        made = _AMOUNTS[name]
-        value = made.__new__(made)
-        vars(value).update((key, _state_value(item)) for key, item in found)
-        return value
-    raise ValueError(f'no value of the state of a way of the kind {kind}')
 
 
 # ---- restore ------------------------------------------------------------------------------------------
@@ -526,9 +431,10 @@ def _scope(plan, owner):
     return (template, row, template.members[row])
 
 
-def restore(run, data):
-    """Make a fresh run of a plan (`run`, not started) the run whose state `data` holds (`save`)."""
-    plan, parts = run.plan, dict(data)
+def restore(run, saved):
+    """Make a fresh run of a plan (`run`, not started) the run whose state the bytes `saved` hold
+    (`save`). The edits and the stops of the run are its checkpoint's (`Breaks.restored`)."""
+    plan, parts = run.plan, dict(decoded(saved))
     expressions = _expressions(plan.program)
     plan.started = run.started = True
     # The declared scales that the run evaluated, which the floors read (`floors.Floors`), first.
@@ -571,7 +477,7 @@ def restore(run, data):
     run.chance.kept = set(dict(parts['draws'])['kept'])
     found = dict(parts['breaks'])
     breaks = run.breaks
-    breaks.hits, breaks.edits, breaks.done = found['hits'], list(found['edits']), set(found['done'])
+    breaks.hits, breaks.done = found['hits'], set(found['done'])
     breaks.start, breaks.next = found['start'], found['next']
     _occurrences(run, dict(parts['occurrences']), made)
     for state, (armed, rearm_at, blocked_at, firings) in zip(
@@ -612,7 +518,7 @@ def _run(run, found):
     run.changed, run.moved = set(found['changed']), set(found['moved'])
     run.unchecked_time_rates = dict(found['unchecked_time_rates'])
     run.joined, run.left = list(found['joined']), list(found['left'])
-    run.waiting = [_connected(data) for data in found['waiting']]
+    run.waiting = list(found['waiting'])
 
 
 def _restore_books(books, found):
@@ -664,8 +570,8 @@ def _occurrences(run, found, made):
 def _restore_ways(run, found):
     ways = run.ways
     ways._next, ways.grouped = found['next'], set(found['grouped'])
-    for key, level, data in found['sets']:
-        ways._register(_connected(data), level, key)
+    for key, level, connected in found['sets']:
+        ways._register(connected, level, key)
     deltas = {} if run.saved_arrival is None else dict(run.saved_arrival[0])
     for k, (method, keys, data) in enumerate(found['instances']):
         instance = _made(run, method, dict(data), observe=True)
@@ -679,12 +585,13 @@ def _restore_ways(run, found):
         elif instance.samples_at_opening:
             ways.moving_solvers[instance.key] = None
         if k in deltas:
-            projected = _made(run, method, dict((*data, *deltas[k])), observe=False)
+            # Its own copy of each value: the instance holds the others, and the run its arrival.
+            projected = _made(run, method, deepcopy(dict((*data, *deltas[k]))), observe=False)
             if instance.moves:
                 instance.arrival_amounts = projected.amounts
             run.cut_at_resume.append((k, keys, projected))
     ways.references = dict(found['references'])
-    ways.last = {solver: (digest, np.array(x, dtype=float)) for solver, digest, x in found['last']}
+    ways.last = {solver: (digest, x) for solver, digest, x in found['last']}
     for solver, saved in found['kept']:
         made = ways.kept[solver] = Solver(run.plan.configuration.budgets)
         if saved is not None:
@@ -697,12 +604,11 @@ def _made(run, method, data, *, observe):
     constructor from its arguments and its saved state, each saved path with its value again (`_put`),
     then what derives from those (`Way.restored`)."""
     way = WAYS[method]
-    state = {path: _state_value(found) for path, found in data.items()}
-    sets, keys, t, values = state['arguments']
-    instance = way(run, sets, values, t, keys, state)
+    sets, keys, t, values = data['arguments']
+    instance = way(run, sets, values, t, keys, data)
     saved, _ = way.state()
     for path in saved:
-        _put(instance, path, state[path])
+        _put(instance, path, data[path])
     instance.restored()
     instance.prepare_clock_rates(observe=observe)
     return instance

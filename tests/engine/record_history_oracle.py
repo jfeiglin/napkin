@@ -7,7 +7,7 @@ from operator import attrgetter
 from unittest.mock import patch
 
 from napkin.engine.timeline.record import FAILURES, Recorder
-from napkin.program.checkpoint import encode
+from napkin.program.canonical import value_bytes
 
 
 @dataclass
@@ -28,7 +28,7 @@ class ClosedSpanDifference:
 
 def _first_piece_difference(actual, expected):
     for index, (left, right) in enumerate(zip_longest(actual, expected)):
-        if encode(left) != encode(right):
+        if value_bytes(left) != value_bytes(right):
             return f'piece[{index}] live={repr(left)[:240]} rebuilt={repr(right)[:240]}'
     return 'pieces agree'
 
@@ -115,7 +115,7 @@ def _closed_differences(name, actual, expected, closed, previous_end):
     first, delta, differences = None, 0, []
     for t in sorted(left.keys() | right.keys()):
         actual_group, rebuilt_group = left.get(t, ()), right.get(t, ())
-        if encode(actual_group) != encode(rebuilt_group):
+        if value_bytes(actual_group) != value_bytes(rebuilt_group):
             if first is None:
                 first = t
                 first_piece = _first_piece_difference(actual_group, rebuilt_group)
@@ -178,7 +178,7 @@ def check_history_rebuilds(monkeypatch):
                 live._counted[name] != len(actual.pieces) or ref._counted[name] != len(expected.pieces)
             ):
                 raise AssertionError(f'inconsistent counter: {_mismatch(live, ref, name, where)}')
-            if encode(tuple(actual.pieces)) == encode(tuple(expected.pieces)):
+            if value_bytes(tuple(actual.pieces)) == value_bytes(tuple(expected.pieces)):
                 continue
             differences = _closed_differences(name, actual.pieces, expected.pieces, old_spans, previous_end)
             assert differences, f'prefix mismatch: {_mismatch(live, ref, name, where)}'

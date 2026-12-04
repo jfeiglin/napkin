@@ -292,7 +292,8 @@ def test_a_record_keeps_the_numerical_settings_of_its_run_and_its_reader_fits_by
     18 L over the two hours, and its tolerance is atol_factor times its size, 1e-6 x 18 to 20."""
     from napkin.engine import run
     from napkin.engine.timeline import record as recording
-    from napkin.program.checkpoint import decode, encode
+    from napkin.program.artifact import value_of
+    from napkin.program.canonical import value_bytes
 
     model = compile_text(
         'scenario "A tank"\n    horizon 2 h\ntank:\n    water: L = 10 L in [0, 20]\n'
@@ -304,7 +305,7 @@ def test_a_record_keeps_the_numerical_settings_of_its_run_and_its_reader_fits_by
     made = run(model.program, Configuration(Request(2.0), numerics=numerics))
     assert made.failure is None
     assert made.manifest.numerics == numerics
-    assert decode(encode(made)).manifest.numerics == numerics
+    assert value_of(value_bytes(made)).manifest.numerics == numerics
     assert run(model.program, Configuration(Request(2.0))).manifest.numerics == Numerics()
     reader = recording.Reader(made, model.program)
     assert reader.plan.numerics == numerics

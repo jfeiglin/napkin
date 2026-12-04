@@ -10,7 +10,8 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.program.checkpoint import decode, encode
+from napkin.program.artifact import value_of
+from napkin.program.canonical import value_bytes
 from napkin.program.record import (
     ChangeHistory,
     Curve,
@@ -117,7 +118,7 @@ def test_offline_quota_uses_the_completed_prefix_at_a_recorded_check():
     # of nine fits more than the first half's eight, but does not reach the next check.
     manifest = Manifest(1, check_times=(0.0, 0.5, 1.0))
     starts = tuple(Piece(i / 16, i) for i in range(16))
-    record = decode(encode(Record(manifest, (History(WATER, starts),))))
+    record = value_of(value_bytes(Record(manifest, (History(WATER, starts),))))
     cut = record.within(9)
     assert cut.end == 0.5
     assert cut.history(WATER).pieces == starts[:8]

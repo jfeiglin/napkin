@@ -4,8 +4,8 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.record import Key
 from tests.engine.resume_parity import assert_resume_parity
 from tests.engine.test_threshold_transfer_placement import use_method

@@ -14,8 +14,9 @@ program equal to the one saved, with the same bytes, so the engine runs it to th
   template's (`SideTable.title`). The table is outside the program's identity: a label, a title, a
   record or a moved line changes the table and leaves the program's bytes, its digest, the model's
   hash and the key of a stored run.
-- **The identity** of a compiled program is its digest (`Artifact.digest`), the SHA-256 of its
-  canonical bytes: a checkpoint names its program by it.
+- **The identity** of a compiled program is its digest (`program_digest`), the SHA-256 of its
+  canonical bytes: a resumed checkpoint and a stored run name their program by it. The file of a
+  checkpoint holds the file of its program as its program section (`napkin/engine/timeline/checkpoints.py`).
 
 The file is a header of two lines, then two sections, each a line with its size and its bytes:
 
@@ -44,12 +45,13 @@ from __future__ import annotations
 
 import hashlib
 import sys
+from collections import OrderedDict
 from dataclasses import dataclass, fields, is_dataclass
 from functools import cached_property
 from pathlib import Path
 
 from . import config, parts, record, refs
-from .canonical import Malformed, decode, program_bytes, value_bytes
+from .canonical import Malformed, decode, named, program_bytes, value_bytes
 
 FORMAT = b'napkin program'
 # 4 adds evidence scoped to member fields, table columns and option settings.
@@ -234,12 +236,33 @@ def kind_of(part):
 
 
 def _records(*modules):
-    return {
-        kind.__qualname__: kind
-        for module in modules
-        for kind in vars(module).values()
-        if isinstance(kind, type) and is_dataclass(kind) and kind.__module__ == module.__name__
-    }
+    return named(
+        *(
+            kind
+            for module in modules
+            for kind in vars(module).values()
+            if isinstance(kind, type) and is_dataclass(kind) and kind.__module__ == module.__name__
+        )
+    )
+
+
+# The digests of the last programs whose digest was asked, by the program itself: the samples of a
+# study key one program many times. The program is held with its digest, so that no other object can
+# take its place in the memory.
+_PROGRAMS = 8
+_digests = OrderedDict()
+
+
+def program_digest(program):
+    """The identity of a program: the SHA-256 of its canonical bytes, in hexadecimal, made once for
+    each of the last programs asked."""
+    kept = _digests.get(id(program))
+    if kept is None or kept[0] is not program:
+        kept = _digests[id(program)] = (program, hashlib.sha256(program_bytes(program)).hexdigest())
+        while len(_digests) > _PROGRAMS:
+            _digests.popitem(last=False)
+    _digests.move_to_end(id(program))
+    return kept[1]
 
 
 @dataclass(frozen=True)
@@ -251,8 +274,8 @@ class Artifact:
 
     @cached_property
     def digest(self):
-        """The identity of the program: the SHA-256 of its canonical bytes, in hexadecimal."""
-        return hashlib.sha256(program_bytes(self.program)).hexdigest()
+        """The identity of the program (`program_digest`)."""
+        return program_digest(self.program)
 
     def data(self):
         """The bytes of the file (see the module)."""
@@ -273,16 +296,18 @@ class Artifact:
         Path(path).write_bytes(self.data())
 
 
-class _File:
-    """A cursor over the bytes of a file."""
+class Sections:
+    """A cursor over the lines and the sections of a file: the program's, and a checkpoint's
+    (`napkin/engine/timeline/checkpoints.py`). `damaged` makes the error of bytes that do not hold,
+    from its message."""
 
-    def __init__(self, data):
-        self.data, self.at = data, 0
+    def __init__(self, data, damaged):
+        self.data, self.at, self.damaged = data, 0, damaged
 
     def line(self, what):
         end = self.data.find(b'\n', self.at)
         if end < 0:
-            raise ArtifactError('damaged', f'the file ends before its {what} line')
+            raise self.damaged(f'the file ends before its {what} line')
         found, self.at = self.data[self.at : end], end + 1
         return found
 
@@ -290,12 +315,10 @@ class _File:
         """The words of a section's line after its name, and the bytes of the section."""
         written = self.line(name).split(b' ')
         if written[0] != name.encode() or len(written) != 1 + words or not written[1].isdigit():
-            raise ArtifactError(
-                'damaged', f'the {name} line is not "{name} <size>": {_shown(b" ".join(written))}'
-            )
+            raise self.damaged(f'the {name} line is not "{name} <size>": {_shown(b" ".join(written))}')
         end = self.at + int(written[1])
         if end > len(self.data):
-            raise ArtifactError('damaged', f'the file ends inside its {name}')
+            raise self.damaged(f'the file ends inside its {name}')
         found, self.at = self.data[self.at : end], end
         return written[2:], found
 
@@ -308,7 +331,7 @@ def _shown(data):
 def loads(data):
     """The artifact of the bytes of a file (see the module). Raises `ArtifactError`."""
     data = bytes(data)
-    file = _File(data)
+    file = Sections(data, lambda message: ArtifactError('damaged', message))
     first = data[: data.find(b'\n')] if b'\n' in data else data
     if not first.startswith(FORMAT + b' '):
         raise ArtifactError(
