@@ -43,8 +43,8 @@ def switch_gap(scale):
 def _run(machine, family, case):
     if family != 'declared':
         return machine.run()
-    # MovingDeclared does not count its Radau evaluations against Numerics.max_evaluations.
-    # Give a chattering baseline the same deterministic stop as the other two methods.
+    # MovingDeclared counts its Radau evaluations against Numerics.max_evaluations (evaluation_budget),
+    # as the other two methods do; this count, over all its ways of the run, asserts the same budget.
     evaluate = MovingDeclared._integrated_rates
     evaluations = 0
 

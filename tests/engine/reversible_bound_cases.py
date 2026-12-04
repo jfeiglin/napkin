@@ -169,9 +169,9 @@ def _extrema(record, key):
 def _engine(model, method, case, times):
     machine = Run(Plan.of(model.program, model.configuration))
     if method == 'declared':
-        # MovingDeclared does not debit Numerics.max_evaluations. Count calls
-        # through its ordinary integrated field so a stalled run has a reproducible
-        # failure and the other spelling can still run.
+        # MovingDeclared debits Numerics.max_evaluations (evaluation_budget). A smaller budget of
+        # its own, counted through its ordinary integrated field, gives a stalled run a reproducible
+        # failure with the state that it reached, and the other spelling can still run.
         evaluate = MovingDeclared._integrated_rates
         count = 0
 
