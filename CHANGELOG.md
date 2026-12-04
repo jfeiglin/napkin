@@ -166,6 +166,16 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   gone (`tests/architecture/test_hooks.py`), the engine holds levels as floats and reads exact
   arithmetic only in the functions that `test_levels.py` lists, tests name methods, not classes
   (`test_ways.py`), and each guard has a test that it finds what it guards against (Z2b).
+- Fixed: where an event owns a flow, a read of the flows of an endpoint (its actual rate, a sum or a
+  `where` over its flows, a flow of it by its key, the sum of their requests) reads members that change
+  in the run. Sparse read it once, where its instance was built, and Component held it as one number
+  through each segment, with no error: a flow that joins at 1 h and reads such a read of a's outflow
+  counted 0 L, or 5 L/h, where it counts 10 (e^-0.5 - e^-t/2) L, and a flow there from the start did
+  the same. A trigger on such a read fired at the next moment: on the sum of the requests at 4 h, not
+  at 2 ln 2.5 h. Now Sparse reads it from its members at each state, a set that reads one that moves
+  runs on Sparse, not on Component (`Plan.dynamic_moves`), and a watched condition reads it through its
+  present members: a sum of requests fires at its crossing, and actual rates stop the run with
+  `contact_uncertified`, as `a.out.actual_rate` does. No case of `tools/verify.py` changes (RP2).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal

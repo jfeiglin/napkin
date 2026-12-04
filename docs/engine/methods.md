@@ -37,9 +37,11 @@ reads. The plan gives each set its method by these rules, in this order:
 3. A set whose rates do not move runs on Family when it has one directed flow and no endpoint
    settings. Any other such set runs on Lines.
 4. A set whose rates move runs on Component when all its flows are directed (no route, no flow with
-   legs) and no keyed read that it reads moves, at any size and with any endpoint settings. Each of
-   its segments takes a closed form where one holds, and the integration loop of Sparse runs the
-   others ([Component](#component)).
+   legs) and no keyed read or dynamic read that it reads moves, at any size and with any endpoint
+   settings. Each of its segments takes a closed form where one holds, and the integration loop of
+   Sparse runs the others ([Component](#component)). A closed form holds each read as one number
+   through its segment. A dynamic read moves when what its members project moves, for example the
+   actual rates of the flows of an endpoint (`Plan.dynamic_moves`).
 5. Any other set whose rates move runs on Sparse.
 
 An endpoint setting is a capacity or a request of an `outflow` or an `inflow`, or a stage statement
