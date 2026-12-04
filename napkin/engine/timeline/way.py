@@ -49,6 +49,13 @@ class Way(ABC):
         """The time of the next event inside the instance (inf for none): a store that reaches or
         leaves a bound, the end of a segment or of a step of its solver."""
 
+    @property
+    def holds_peek(self):
+        """Whether the time that `peek` gave holds until the instance steps or a moment cuts it (the
+        queue of `Ways.peek`): a way whose values hold between moments changes its next event only by
+        its own steps, and a way that moves holds its next step or segment once it has made it."""
+        return not self.moves or self.pending is not None
+
     @abstractmethod
     def step(self, levels=()):
         """Commit the next event (`peek`), with the stores of `levels` placed at their values there.

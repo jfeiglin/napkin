@@ -1119,6 +1119,7 @@ class Run:
         before = self.now
         limit = float(self.discrete())
         self.limit = self.clock.apart(limit)
+        self.ways.requeue()
         while True:
             at, instance = self.ways.peek()
             at = float(at)
@@ -1186,6 +1187,7 @@ class Run:
         if faces:
             levels = self.books.place(faces, at)[0]
         stores, rates, jumped = instance.step(levels) if levels else instance.step()
+        self.ways.stepped(instance)
         self.recorder.boundary(at, internal=True)
         changed = set(stores) | set(rates)
         readers = self.ways.touched_outside(changed if jumped else rates, instance)
