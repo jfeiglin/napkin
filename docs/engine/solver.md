@@ -176,7 +176,9 @@ rank, and it gets what the others leave ([change 35](../design/decisions.md#chan
 **The distance method** is a dual semismooth Newton method. It factorizes its Newton system by
 `qdldl` (LDL'). When a solve by LDL' is not accurate (backward error above 1e-10), or when LDL' refuses
 a factorization, the stage continues by SuperLU. A stage that does not converge so runs again by SuperLU alone. A stage that still does not
-converge within its Newton steps goes to the QP of HiGHS, the exact fallback.
+converge within its Newton steps goes to the QP of HiGHS, the exact fallback. HiGHS holds a bound to
+its primal tolerance: a coordinate of its answer past a bound by roundoff goes onto it, and one
+further past stops the solve with `numerical`.
 
 ## Pinning and tolerances
 
@@ -345,7 +347,7 @@ A solve gives the answer of the selection order, or raises a `SolveFailure` with
 | `fair-sharing budget exceeded` | Fair sharing used its budget of linear programs, with claims pending. |
 | `distance budget exceeded` | The distance method did not converge within its Newton steps, and the QP of HiGHS did not finish within its iterations. |
 | `dropped term` | A coefficient of the working matrix that HiGHS drops without a word: 10⁻⁹ or less of the largest of its row, and more than the roundoff of the row (`scaled.dropped`). HiGHS would solve another program. |
-| `numerical` | A contradiction that the problem does not hold: a later rank found no answer on a face that an earlier rank found feasible, the answer lost a kept optimum, HiGHS gave a status that is no answer, a basis whose matrix is singular, or numbers of a basis that miss the program. |
+| `numerical` | A contradiction that the problem does not hold: a later rank found no answer on a face that an earlier rank found feasible, the answer lost a kept optimum, HiGHS gave a status that is no answer, a basis whose matrix is singular, numbers of a basis that miss the program, or an answer of its QP past a bound beyond roundoff. |
 
 The step names are `the working units`, `the hard constraints`, `objective k`,
 `fair sharing, tier k`, `distance of the flows` and `distance of the others`.

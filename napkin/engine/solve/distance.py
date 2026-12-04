@@ -77,7 +77,9 @@ keeps the method's rules; only the factorization of its system changes.
 Budget: the Newton steps of one stage, for each of its two runs. A stage whose method does not
 converge within them, or whose line search finds no maximum of the dual, goes to the QP of HiGHS,
 the exact fallback, with a budget of QP iterations; a QP that does not finish within them stops the
-solve with 'distance budget exceeded'. (A3: on the face that fair sharing leaves at 3,000 places the
+solve with 'distance budget exceeded'. HiGHS holds a bound to its primal tolerance: a coordinate of
+its answer past a bound by roundoff, EXACT_MET of 1 + |x|, goes onto it, and one further past stops
+the solve with 'numerical', where a clip would hide a bound that the answer breaks. (A3: on the face that fair sharing leaves at 3,000 places the
 method did not converge in 1,200 Newton steps; the QP took 38 s and 20,561 iterations.) The fallback
 is not a sure answer: on that face at 3,000 places it now ends with an error of HiGHS (a numerical
 failure), and on the fair face of the spec's worked network, three places, it cycles to its
@@ -176,8 +178,18 @@ def stage(A, row_lower, row_upper, lower, upper, target, weight, budgets, what):
     status, x, taken = quadratic(A, row_lower, row_upper, lower, upper, target, weight, budgets.qp_iterations)
     reached = {'newton steps': newton, 'residual': residual, 'qp iterations': taken}
     if status == OPTIMAL:
-        # the QP holds a bound to its tolerance; the answer of the method is always within it
-        return np.clip(x, lower, upper)
+        # HiGHS holds a bound to its primal tolerance, far above roundoff: a coordinate past a bound
+        # by EXACT_MET of 1 + |x| at most, the roundoff of terms of size one in the units of the
+        # stage, goes onto it, and one further past stops the solve, where a clip would hide it
+        past = np.maximum(lower - x, x - upper)
+        broken = np.flatnonzero(past > EXACT_MET * (1.0 + np.abs(x)))
+        if not len(broken):
+            return np.clip(x, lower, upper)
+        j = int(broken[np.argmax(past[broken])])
+        reached.update({'coordinate': j, 'past': float(past[j])})
+        raise SolveFailure(
+            NUMERICAL, step, f'the QP of HiGHS left coordinate {j} {past[j]:.1e} past its bound', reached
+        )
     if status == Status.kIterationLimit:
         raise SolveFailure(
             DISTANCE_BUDGET,
