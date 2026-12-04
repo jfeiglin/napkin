@@ -183,7 +183,7 @@ A declared scale is part of the model. It can change three things:
 | What | How |
 | --- | --- |
 | A comparison inside the band | The floor of a comparison is the scale. A smaller scale makes the band narrower, so a comparison can change its result. |
-| The accuracy of integration | The absolute tolerance of a stock is `atol_factor` times its size. |
+| The accuracy of integration | The absolute tolerance of a stock is `atol_factor` times its size. The record keeps each step of the Radau method as the step calculated it, whatever the scale. It fits a closed form of Component to the tolerance of the stock. |
 | The choice among equally optimal answers of a solver | The final distance step divides each unknown that is no flow by its scale ([flows-and-solvers.md](flows-and-solvers.md#the-selection-order)). |
 
 A scale never changes a hard rule. What moves is conserved, a stock stays inside its range, and two

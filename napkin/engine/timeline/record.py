@@ -282,10 +282,11 @@ def fitted(values, start, end, tolerance, names=None):
 
 def _piece(a, length, first, series, allowed, constant):
     """The piece from `a` of a value that opens at `first` and follows the Chebyshev `series` over
-    `length` hours, within `allowed`. A value held identically is a constant: interpolation roundoff
-    could give it a slope. A series within its allowance of a line is a line: its slope is the first
-    coefficient over the half of the span; a constant is what any fit of it gives, and a line of
-    another slope is the series of degree one (`fitted`)."""
+    `length` hours, within `allowed`: the allowance of a fit (`fitted`), or the roundoff of the values
+    that a solver's step computed (`collocated`). A value held identically is a constant:
+    interpolation roundoff could give it a slope. A series within its allowance of a line is a line:
+    its slope is the first coefficient over the half of the span; a constant is what any fit of it
+    gives, and a line of another slope is the series of degree one (`fitted`)."""
     if constant:
         return (a, first, 0.0)
     if np.all(np.abs(series[2:]) <= allowed / 16):
@@ -305,33 +306,38 @@ _THROUGH = {
 }
 
 
-def collocated(start, length, rows, tolerance, jumps=False):
+def collocated(start, length, rows, jumps=None):
     """The piece of each of k values over one solver step from `start`, of `length` hours, from what
     the step computed: `rows` (4 by k) holds each value at the step's start and at its three nodes.
-    Each piece is the cubic through the four, by the rules of `_piece`: a store's dense output
-    exactly, and over the whole step a rate's books. The record reads no value again.
+    Each piece is the cubic through the four: a store's dense output exactly, and over the whole step
+    a rate's books. The record reads no value again. The cubic is what the step computed, not a fit
+    within a tolerance: it is a line only where the four values are on a line to their roundoff
+    (`FIT_RELATIVE` of the largest, `_piece`). A tolerance of the value could hold a curved value as a
+    line, off the step by up to an eighth of the tolerance between the step's ends.
 
-    With `jumps` (rates), a value whose start is further from the quadratic through its nodes than
-    the nodes are from one another (and than its tolerance) jumped at the start, as a flow does that
-    begins to ask there: its piece is that quadratic, which the step integrated, and it opens where
-    the quadratic starts."""
+    With `jumps`, the tolerance of each value (the rates), a value whose start is further from the
+    quadratic through its nodes than the nodes are from one another (and than its tolerance) jumped
+    at the start, as a flow does that begins to ask there: its piece is that quadratic, which the step
+    integrated, and it opens where the quadratic starts."""
     rows = np.asarray(rows, dtype=float)
     coefficients = _product(_THROUGH[4], rows)
     first = rows[0].copy()
-    allowed = np.maximum(np.asarray(tolerance, dtype=float), FIT_RELATIVE * np.max(np.abs(rows), axis=0))
+    roundoff = FIT_RELATIVE * np.max(np.abs(rows), axis=0)
     constant = np.all(rows == rows[0], axis=0)
-    if jumps:
+    if jumps is not None:
         nodes = rows[1:]
         quadratic = _product(_THROUGH[3], nodes)
         opening = chebyshev.chebval(-1.0, quadratic)
+        allowed = np.maximum(np.asarray(jumps, dtype=float), roundoff)
         jumped = np.abs(rows[0] - opening) > np.maximum(allowed, np.ptp(nodes, axis=0))
         if jumped.any():
             level = np.all(nodes == nodes[0], axis=0)
             coefficients[:, jumped] = np.vstack([quadratic, np.zeros(quadratic.shape[1])])[:, jumped]
             first[jumped] = np.where(level, nodes[0], opening)[jumped]
             constant[jumped] = level[jumped]
+            roundoff[jumped] = FIT_RELATIVE * np.max(np.abs(nodes), axis=0)[jumped]
     return [
-        [_piece(start, length, float(first[j]), coefficients[:, j], allowed[j], constant[j])]
+        [_piece(start, length, float(first[j]), coefficients[:, j], roundoff[j], constant[j])]
         for j in range(rows.shape[1])
     ]
 

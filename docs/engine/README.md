@@ -288,8 +288,10 @@ A run gives one record (`napkin/program/record.py`). It holds:
   `value + rate * (time - t)` from its time until the next piece. A curved piece holds a
   Chebyshev series of degree 8 or less. A step of the sparse integrator gives one piece of each
   value from what the step computed, and the recorder reads no rate again
-  (`record.collocated`). A stock's piece is the step's dense cubic. A flow's piece is the cubic
-  through what local sharing gave at the step's start and at its three collocation nodes. Over the
+  (`record.collocated`). A stock's piece is the step's dense cubic. It is a line only where the four
+  values of the step are on a line to their roundoff: the tolerance of the stock does not make a
+  curve into a line. A flow's piece is the cubic through what local sharing gave at the step's
+  start and at its three collocation nodes, by the same rule. Over the
   whole step, it moves what the step's books hold. A flow that jumped at the start, as one does that
   begins to ask there, has the quadratic through the nodes, which the step integrated: it opens at
   what holds just after. A flow's history therefore has the precision of the integration, not of a
