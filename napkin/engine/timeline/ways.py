@@ -270,9 +270,9 @@ class Ways:
         return met
 
     def observe(self, t, limits=None, through=None):
-        """Advance the incoming prefixes. Only ordinary arrivals snap the contacts due here: a way that
+        """Every instance stands at time t. Only ordinary arrivals snap the contacts due here: a way that
         records on arrival snaps them and cuts (`Way.arrive`), and any other observation cuts it; a way
-        that does not books its step (`Sparse.observe`)."""
+        that does not snaps them and ends its step at t (`Sparse.observe`)."""
         changed = set()
         for way in self.cut_order():
             bound = limits.get(way, through) if limits is not None else None

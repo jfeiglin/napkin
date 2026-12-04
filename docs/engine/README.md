@@ -409,10 +409,10 @@ record = resume(model.program, loads(dumps(edited)))
 This run stops at 40 h, before the stage of `operator.decide`.
 
 **Resume.** Use the same platform, program, engine version, numerical settings and seed. If you
-resume without an edit, the run makes the same decisions in the same order as the uninterrupted
-run, and its values agree within the limits in
-[Reproducibility](../language/numerics.md#reproducibility). A stage that stopped runs again from its
-start. Its draws use the same keys, so they are the same. A checkpoint of another program or another engine version is
+resume without an edit, the record is the record of the uninterrupted run, bit for bit
+([Reproducibility](../language/numerics.md#reproducibility)): at each moment, every solver starts
+again from the state of its step, which a checkpoint saves (`continuous/loop.py`). A stage that
+stopped runs again from its start. Its draws use the same keys, so they are the same. A checkpoint of another program or another engine version is
 refused with `CheckpointError`.
 
 If the counted pieces exceed the budget at a breakpoint, the engine returns a budget failure.
@@ -506,7 +506,8 @@ band still applies. The
 **Reproducibility** ([change 11](../design/decisions.md#change-11)):
 
 - The same run is deterministic. The same code, configuration, seed and thread settings on one
-  machine give the same record, bit for bit.
+  machine give the same record, bit for bit. So does a run that resumes from a checkpoint with no
+  edit ([change 39](../design/decisions.md#change-39)).
 - Anything else agrees within the stated tolerances, not bit for bit:
   - a sample alone or in a batch
   - another platform

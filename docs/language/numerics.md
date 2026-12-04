@@ -290,22 +290,14 @@ The engine chooses its own steps. A run that needs finer steps on Component or M
   the stated tolerances, not bit for bit. So do another solver and another platform.
 - A threshold at the edge of its band can fire differently across those settings. The near-ties in
   the trace show where.
-- If you resume from a checkpoint without an edit, the run makes the same decisions in the same
-  order as the uninterrupted run. The recorded values agree closely. The solver can take different
-  steps. Inside a long step, the relative difference between two readings can exceed `rtol`.
-  A firing inside the band can stop a stock before it reaches a bound. In that case, only the run
-  that reaches the bound records that contact and the flow switches it causes. The firing in the
-  other run records the remaining difference and the band. All later decisions must agree.
+- If you resume from a checkpoint without an edit, the record is the record of the uninterrupted run,
+  bit for bit ([change 39](../design/decisions.md#change-39)). At each moment, the solver of each set
+  whose rates move ends its step. Its next step starts a new solver from the state of the step: the
+  time, the levels of the stores and the size of the first step. A checkpoint saves that state, so a
+  restored solver makes the same steps as the solver of the uninterrupted run.
   [Breakpoints, checkpoints and edits](events.md#breakpoints-checkpoints-and-edits).
-- A checkpoint saves the number of rate evaluations that the run has used. After a restore, the
-  solver can need more rate evaluations to prepare its next step. These evaluations use the remaining
-  `max_evaluations` allowance.
-- A restore starts each solver again at the checkpoint (a sparse group with the size of its last
-  step). A solver step that went across the checkpoint time in the uninterrupted run ends there in
-  the restored run. Thus the restored run can record one or two more pieces for each value that the
-  solver integrates. If the uninterrupted run has fewer pieces than that to spare in its piece
-  budget, the restored run can stop at an earlier check. A pause that continues in the same session
-  does not restore, and it changes nothing.
+- A checkpoint saves the number of rate evaluations that the run has used. A restored run uses the
+  remaining `max_evaluations` allowance.
 - A budget of a solver counts work, never seconds. A run that succeeds on one machine succeeds on
   another ([flows-and-solvers.md](flows-and-solvers.md#budgets)).
 - The draws of a sampled run are keyed by the seed, the place of the draw and its owner. Another

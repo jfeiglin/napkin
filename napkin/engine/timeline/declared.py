@@ -743,10 +743,9 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
 
     method = MOVING_DECLARED
     samples_at_opening = True
-    # Its state (`Way.state`): the time and the flags of its stores, its budget of evaluations, the
-    # count of the stall rule (`loop.stalled`), and the branches and keyed rows of its region, which
-    # `restored` installs again.
-    saved = 't evaluations brief brief_from low high region.signs region.rows held_comparisons'
+    # Its state (`Way.state`) beyond the state of its step (`MovingTransfers`): the flags of its stores,
+    # and the branches and keyed rows of its region, which `restored` installs again.
+    saved = 'low high region.signs region.rows'
     derived = (
         'region switch_layers switch_origins held_problem atol step_atol rtol cap_turns prefix snapped '
         'trial armed'
@@ -756,6 +755,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         super().__init__(run, sets, values, t, keys, saved)
         self.evaluations = 0  # the evaluations of the rates (`_integrated_rates`)
         self.brief, self.brief_from = 0, None  # the steps in a row shorter than a moment (`loop.stalled`)
+        self.last_step = None  # the first step of the next solver (`loop.solver`)
         self.t = self.t0
         self.held_comparisons = None
         self.low, self.high = self.faces.flags(self.y)
@@ -1043,7 +1043,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             start,
             np.concatenate((self.y, np.zeros(len(self.leg_rows)))),
             until,
-            first_step=None,
+            step=self.last_step,
             rtol=self.rtol,
             atol=self.step_atol,
             sparsity=self._pattern(),

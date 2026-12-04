@@ -1,4 +1,5 @@
-"""Verify each continued Radau step against a fresh sharing at the settled moment."""
+"""Verify each sparse group that goes on across a moment against a fresh sharing at the settled moment:
+the group made again from its state there, as a checkpoint makes it, gives the rates of a fresh group."""
 
 from collections import ChainMap
 from copy import copy
@@ -6,7 +7,7 @@ from math import isfinite
 from unittest.mock import patch
 
 from napkin.core.comparisons import Comparisons
-from napkin.engine.solvers import radau_rate
+from napkin.engine.timeline import saved
 from napkin.engine.timeline.plan import RATE, RESULT, STATE
 from napkin.engine.timeline.run import Run
 from napkin.engine.timeline.sparse import Sparse
@@ -17,20 +18,15 @@ _RESTART = Ways.restart_at_moment
 
 
 def watched(check):
-    """`Ways.restart_at_moment`, which then calls `check(way, t)` for each sparse group that was
-    installed before the restart and goes on after it, with stores and a pending step or a live
-    solver. A retired way is marked dead, and a replacement at the same time is another object."""
+    """`Ways.restart_at_moment`, which then calls `check(way, t)` for each sparse group with stores that
+    was installed before the restart and goes on after it. A retired way is marked dead, and a
+    replacement at the same time is another object."""
 
     def restart_at_moment(ways, affected, made, changed_names, joined, left):
         previous, t = tuple(ways.instances), ways.run.now
         stay = _RESTART(ways, affected, made, changed_names, joined, left)
         for way in previous:
-            if (
-                isinstance(way, Sparse)
-                and way.alive
-                and way.stores
-                and (way.pending is not None or way.solver is not None)
-            ):
+            if isinstance(way, Sparse) and way.alive and way.stores:
                 check(way, t)
         return stay
 
@@ -88,11 +84,20 @@ def _current_field(way, t):
     return fresh.field(t, fresh.y)
 
 
+def _kept_field(way, t):
+    """The rates of a group that goes on across the moment at its state there: the group made again
+    from its state (`saved.py`), as a checkpoint at t makes it, so that the live group does not change."""
+    method, _, data = saved._instance(way)
+    kept = saved._made(_MomentState(way.run, t), method, dict(data), observe=False)
+    kept._start()
+    return kept.field(t, kept.y)
+
+
 class Guard:
     """Check each group that a restart keeps (`watched`). Report the first failed store."""
 
     def __init__(self):
-        self.groups = self.stores = self.interiors = self.endpoints = 0
+        self.groups = self.stores = 0
         self.first_failure = None
         self._patch = patch.object(Ways, 'restart_at_moment', watched(self.check_continuation))
         self._patch.start()
@@ -104,45 +109,32 @@ class Guard:
         return dict(
             groups=self.groups,
             stores=self.stores,
-            interiors=self.interiors,
-            endpoints=self.endpoints,
             first_failure=self.first_failure,
         )
 
     def check_continuation(self, way, t):
-        if way.pending is not None:
-            start, end, dense, _, _ = way.pending
-        else:
-            dense = way.solver.dense_output()
-            start, end = dense.t_old, dense.t
-        assert start <= t <= end, (t, start, end, way.stores)
-        if t in (start, end):
-            self.endpoints += 1
-        else:
-            self.interiors += 1
+        # Each group ends its step at the moment and starts the next one there (`Sparse.observe`).
+        assert way.t == t and way.pending is None and way.solver is None, (t, way.t, way.stores)
         self.groups += 1
-        continued = radau_rate(dense, t)
+        kept = _kept_field(way, t)
         fresh = _current_field(way, t)
-        for name, dense_rate, fresh_rate in zip(way.stores, continued, fresh, strict=True):
+        for name, kept_rate, fresh_rate in zip(way.stores, kept, fresh, strict=True):
             self.stores += 1
             # Time is in hours, so the absolute floor is one stock scale per hour.
-            scale = max(way.run.own_scale(name), abs(dense_rate), abs(fresh_rate))
+            scale = max(way.run.own_scale(name), abs(kept_rate), abs(fresh_rate))
             limit = RATE_TOLERANCE * scale
-            if not isfinite(dense_rate - fresh_rate) or abs(dense_rate - fresh_rate) > limit:
+            if not isfinite(kept_rate - fresh_rate) or abs(kept_rate - fresh_rate) > limit:
                 self.first_failure = dict(
                     time=t,
                     group=tuple(way.stores),
                     store=name,
-                    dense_rate=float(dense_rate),
+                    kept_rate=float(kept_rate),
                     fresh_rate=float(fresh_rate),
                     limit=float(limit),
-                    step=(dense.t_old, dense.t),
                 )
-                raise AssertionError(
-                    f'Continued Radau derivative differs at the moment: {self.first_failure}'
-                )
+                raise AssertionError(f'The rate of a kept group differs at the moment: {self.first_failure}')
 
 
 def install():
-    """Enable the derivative guard for runs in this process. Call guard.close() after the runs."""
+    """Enable the guard of kept groups for runs in this process. Call guard.close() after the runs."""
     return Guard()

@@ -38,7 +38,6 @@ def assert_each_stop_resumes(program, configuration, at):
     assert stops
 
 
-@XFAIL
 def test_a_stock_that_rests_on_its_bound_resumes_bit_for_bit():
     """models/resume_rest.scn: a set on Sparse with a stock that rests on its bound, stopped at 3 h."""
     model = compiled('resume_rest')

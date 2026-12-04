@@ -204,7 +204,8 @@ move more than 100 stocks runs on the loop. The size of the set does not matter:
 set whose moving stocks are few takes its closed form.
 
 A closed form ends at the horizon or where a stock reaches a bound. At each moment of the run, it
-starts again from the state there, as a run resumed from that moment does (`ComponentWay.observe`).
+starts again from the state there, as each step of the loop does, and as a run resumed from that
+moment does (`Sparse.observe`).
 Else the integration loop integrates the segment, as on Sparse: with the field of Sparse, its local
 sharing at the bounds (`network.Instant.settle`), and the rules of the loop (`continuous/loop.py`).
 
