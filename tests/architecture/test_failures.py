@@ -34,8 +34,9 @@ ELSEWHERE = {
     'napkin.engine.timeline.record._Pending': 'a signal',
     'napkin.engine.timeline.sparse._RateSample': 'a signal',
     'napkin.engine.continuous.integrate._Exceeded': 'a signal',
-    # The solve library imports nothing of the engine: it has its own failure, with its own names
-    # (solve/failures.py), which a declared solver gives the kind solve_failed, and its own signals.
+    # The solve library imports of the engine only its numbers (`numerics`), not its failures: it has
+    # its own failure, with its own names (solve/failures.py), which a declared solver gives the kind
+    # solve_failed, and its own signals.
     'napkin.engine.solve.failures.SolveFailure': 'the solve library',
     'napkin.engine.solve.distance.Unconverged': 'the solve library',
     'napkin.engine.solve.distance._Inaccurate': 'the solve library',

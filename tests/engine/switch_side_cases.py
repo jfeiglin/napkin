@@ -4,10 +4,8 @@ from fractions import Fraction
 from math import isclose
 from operator import ge, gt, le, lt
 from random import Random
-from unittest.mock import patch
 
 from napkin.engine.timeline import Plan, Run, read
-from napkin.engine.timeline.declared import MovingDeclared
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -38,25 +36,6 @@ VARIANTS = ('co-moving', 'crossing', 'inside-band', 'departure', 'late-separatio
 def switch_gap(scale):
     (band,) = band_samples(Configuration(Request(1)), scale, multiples=(1,))
     return Fraction(str(band))
-
-
-def _run(machine, family, case):
-    if family != 'declared':
-        return machine.run()
-    # MovingDeclared counts its Radau evaluations against Numerics.max_evaluations (evaluation_budget),
-    # as the other two methods do; this count, over all its ways of the run, asserts the same budget.
-    evaluate = MovingDeclared._integrated_rates
-    evaluations = 0
-
-    def counted(way, at, state):
-        nonlocal evaluations
-        evaluations += 1
-        if evaluations > machine.plan.numerics.max_evaluations:
-            raise AssertionError((case, 'declared integration evaluation budget exceeded', way.t, at))
-        return evaluate(way, at, state)
-
-    with patch.object(MovingDeclared, '_integrated_rates', counted):
-        return machine.run()
 
 
 def check_switch_side(seed, family):
@@ -145,7 +124,8 @@ def check_switch_side(seed, family):
     )
     machine = Run(Plan.of(model, config))
     case = (seed, family, variant, op.__name__, start, str(pace), str(origin), str(slope))
-    record = _run(machine, family, case)
+    # Each of the three methods counts its evaluations against max_evaluations (evaluation_budget).
+    record = machine.run()
     actual_way = type(machine.ways.instance_of('plant.meter')).__name__
     assert actual_way == WAYS[family], (case, actual_way)
     assert record.failure is None and record.end == 1, (case, record.end, record.failure)

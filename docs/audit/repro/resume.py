@@ -1,4 +1,8 @@
-"""Section 3.5 of the audit: a checkpoint of a catalogue model does not resume from its saved state.
+"""Section 3.5 of the audit: a checkpoint of a catalogue model and its saved state.
+
+At the audit (`3cefe5f`), `Run.restored` refused the checkpoint of the default model: 1 of the 753
+values of its logical state differed after the restore (`fairfax_water.finished`, on Sparse). Since L2
+(2026-12-04) it accepts the checkpoint, in memory and after `dumps` and `loads`, and no value differs.
 
 Usage, from the root of the repository (about 30 s):
 
