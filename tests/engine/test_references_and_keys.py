@@ -104,8 +104,7 @@ def test_a_constant_key_over_a_literal_reads_the_entry_that_it_selects(seed):
     program = b.finish()
     record = run(program, Configuration(Request(1)))
     if selected == reader:
-        assert (record.failure.t, record.failure.detail('kind')) == (0, 'outside')
-        assert 'reads itself' in record.failure.detail('message')
+        assert (record.failure.t, record.failure.detail('kind')) == (0, 'reads_itself')
         return
     assert record.failure is None, record.failure.detail('message')
     (total,) = read(record, program, [f'm{reader}.total'], [1])

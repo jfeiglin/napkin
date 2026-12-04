@@ -1288,11 +1288,11 @@ class Run:
 
 
 def refused(configuration, refusal):
-    """The record of a run whose plan refuses a part of the program (`Outside`): it holds no history,
-    and its trace holds only the failure, at 0 h, of the kind `outside`."""
-    return alone(
-        configuration, Entry(0.0, 0, 'failure', '', '', (('message', str(refusal)), ('kind', 'outside')))
-    )
+    """The record of a run whose plan refuses a part of the program (`Outside`) or a formula that reads
+    itself (`Plan.expanded`): it holds no history, and its trace holds only the failure, at 0 h, of the
+    kind of the refusal (`kind_of`)."""
+    details = (('message', str(refusal)), ('kind', kind_of(refusal)))
+    return alone(configuration, Entry(0.0, 0, 'failure', '', '', details))
 
 
 def alone(configuration, failure):

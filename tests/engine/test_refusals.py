@@ -140,17 +140,24 @@ def test_a_stage_that_assigns_a_collection_stops_the_run_at_its_start():
     assert record.histories == ()
 
 
-def test_a_formula_that_reads_itself_through_a_key_stops_the_run_with_the_failure_alone():
-    """m0.total reads the total of the entry that the key 0 selects, which is m0. The record finds
-    the cycle as it orders its values (`Plan.ordered`), so it cannot make a history: it holds the
-    failure alone (`run.alone`)."""
+@pytest.mark.parametrize('found', ['record', 'plan'])
+def test_a_formula_that_reads_itself_through_a_key_stops_the_run_with_the_failure_alone(found):
+    """m0.total reads the total of the entry that the key 0 selects, which is m0: a value that reads
+    itself (`reads_itself`), through a key, which the check of a program does not follow
+    (`check.cycles`). The record finds the cycle as it orders its values (`Plan.ordered`), so it cannot
+    make a history: it holds the failure alone (`run.alone`). Where the request of a flow reads
+    m0.total, the plan finds it as it connects the flow (`Plan.expanded`), and the run gives its
+    refusal (`run.refused`)."""
     b = Builder(UNITS)
     node = b.template('Node', value('demand', '', 0), value('total', '', formula(this.demand)))
     pick = literal(named('m0'), named('m1')).at(0).total
     b.member(node, 'm0', demand=1, total=formula(this.demand + pick))
     b.member(node, 'm1', demand=2)
+    if found == 'plan':
+        b.entity('s0', value('water', 'L', 10, lower=0))
+        b.entity('a', flow('pipe', named('s0').water, SINK, request=formula(named('m0').total * q(1, 'L/h'))))
     record, failure = failure_of(b.finish())
-    assert (failure.t, failure.detail('kind')) == (0, 'outside')
+    assert (failure.t, failure.detail('kind')) == (0, 'reads_itself')
     assert failure.detail('message') == 'm0.total: a formula that reads itself'
     assert record.histories == () and record.trace == (failure,)
 

@@ -2691,7 +2691,7 @@ class Plan:
         found = self._expanded.get(name)
         if found is not None:
             if found is _VISITING:
-                raise Outside(f'{name}: a formula that reads itself')
+                raise SimulationError(f'{name}: a formula that reads itself', kind='reads_itself')
             return found
         if name == 't':
             return Expanded(time=True)
@@ -3180,7 +3180,7 @@ class Plan:
                         stack.pop()
                         continue
                     if name in path:
-                        raise Outside(f'{name}: a formula that reads itself')
+                        raise SimulationError(f'{name}: a formula that reads itself', kind='reads_itself')
                     path.add(name)
                     waiting = [read for read in sorted(reads(name), reverse=True) if read in formulas]
                     stack[-1] = (name, waiting)
