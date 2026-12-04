@@ -498,6 +498,7 @@ MODEL = """
         flow draw: tank.water -> SINK
             request = 1 L/h
         low = formula(this.draw.actual_rate <= 1 L/h)
+        drawn = formula(this.draw.actual_rate * 1 h)
 
     north: Taker
     south: Taker
@@ -556,6 +557,9 @@ def line_of(text, written):
         ('constraints', '1 L/h <= 2 L/h <= x', 'solver_form', 'under a condition'),
         ('constraints', '(1 L/h if x <= 2 L/h else 0 L/h) <= e.actual_rate', 'solver_form', 'test'),
         ('constraints', 'Reading.instances.by(hour).at(z).factor <= y', 'solver_form', 'lookup'),
+        ('constraints', 'Taker.instances.by(drawn).at(1 L).draw.request <= x', 'solver_form', 'lookup'),
+        ('constraints', 'sum(Reading.instances.where(factor <= y).factor) <= y', 'solver_form', 'where'),
+        ('constraints', 'x <= count(takers.low) * 1 L/h', 'solver_form', 'count(...)'),
         ('constraints', 'x * y <= 2 L/h', 'nonlinear', 'product'),
         ('constraints', 'e.actual_rate / y <= 2 L/h', 'nonlinear', 'division'),
         ('constraints', 'abs(x) <= 2 L/h', 'nonlinear', 'abs'),
@@ -581,13 +585,41 @@ def line_of(text, written):
 def test_a_constraint_or_an_objective_outside_the_language_is_refused_by_name(section, line, code, words):
     """Spec, "Using collections in a solver" and "Final targets for flows and other unknowns": the
     language of a solver is affine relations and their conjunction, and objectives that are affine or
-    minimized sums of positive parts; a rate that it reads is its own."""
+    minimized sums of positive parts; a rate that it reads is its own; what selects members (the keys
+    of a lookup, the test of a `where`) and what `count(...)` counts are known."""
     text = MODEL.format(section=section, line=line)
     error = refused(text)
     assert error.codes == [code], error
     (problem,) = error.problems
     assert words in problem.message, problem.message
     assert problem.line == line_of(text, line)
+
+
+def test_the_members_that_an_input_of_a_solver_selects_are_known():
+    """An input selects its members in the scope of its template, before the solve: the test of its
+    `where` reads no value that the solver determines."""
+    text = """
+        Reading:
+            input factor = 1
+
+        first: Reading
+
+        plan:
+            level: number = 0 in [0, 5]
+            split = solver:
+                inputs:
+                    busy = Reading.instances.where(factor <= this.level)
+                solve_for:
+                    this.level
+                constraints:
+                    sum(busy.factor) <= this.level
+                objective:
+                    maximize(this.level)
+        """
+    error = refused(text)
+    assert error.codes == ['solver_form'], error
+    assert 'where' in error.problems[0].message, error.problems[0].message
+    assert error.problems[0].line == line_of(text, 'sum(busy.factor) <= this.level')
 
 
 @pytest.mark.parametrize(

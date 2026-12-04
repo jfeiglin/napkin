@@ -41,7 +41,7 @@ files -> logical lines -> tree -> declared model -> program -> Compiled
 | 2. Lex | `model/language/lex.py`, `lines(text)` and `tree(found)` | The logical lines and their tokens |
 | 3. Parse | `model/language/parse.py`, `parse(text)` | A tree: a `File` of `model/language/nodes.py` |
 | 4. Declare | `model/semantic.py`, `declare(tree, units, tables_reader, files)` | A `DeclaredModel`: names resolved, types and units checked |
-| 5. Lower | `model/lowering.py`, `lower(declared)` | A `Program` of `program/parts.py`, checked by `program/check.py` and `model/solvers.py` |
+| 5. Lower | `model/lowering.py`, `lower(declared)` | A `Program` of `program/parts.py`, checked by `program/check.py` and `program/solvers.py` |
 | 6. Report | `lowering.reports`, `support.unsupported`, `support.cited_data` | The warnings, which refuse nothing |
 | 7. Locate | `lowering.side_table(declared, program, file)` | The side table: the place, the label, the evidence and the title of each part |
 | 8. Identify | `model/identity.py`, `model_hash(declared, program, base)` | The model hash |
@@ -289,7 +289,7 @@ of `program/build.py`, the same builder that tests use
    `Builder.setup`.
 4. `Builder.finish` gives each part its origin and each draw its site. It then runs the checker,
    `program/check.py`, `check(program)`.
-5. If the checker refuses nothing, `Builder.finish` runs `model/solvers.py`, `problems(program)`,
+5. If the checker refuses nothing, `Builder.finish` runs `program/solvers.py`, `problems(program)`,
    which checks what each solver says about what it determines.
 
 A refusal of step 4 or 5 becomes a `Problem` at the line and the column of the declared part that
@@ -368,7 +368,7 @@ constructors (`value`, `input_`, `link`, `flow`, `route`, `legs`, `event`, `afte
 
 `Builder.finish()` gives each part its origin from its place (`grinder.refill.step[0].do[1]`), and
 each draw its site (`<origin>.draw[0]`). It gives each flow with no unit the unit of its ends per
-hour. Then it runs `check.check`, and the checks of the declared solvers (`model/solvers.py`). A
+hour. Then it runs `check.check`, and the checks of the declared solvers (`program/solvers.py`). A
 program that breaks a rule raises `ProgramError`. Each of its `diagnostics` has a `code`, a `part`
 (the origin) and a `message`:
 
@@ -411,7 +411,7 @@ answer to build the program, or to give the message at the column of the operati
 | Cycles of starting values | `semantic.Order`, member by member, also through collections, `where` and fixed keys | `check.cycles`, member by member through `this`, the root, ids and links. The plan refuses a formula that reads itself through a collection |
 | Rules of distribution parameters | Calls `check.distribution_rule` | `check.distribution` |
 | Order of an event's plain locals (D14) | None | `check.local_order` |
-| Forms of declared solvers | A yes/no or a member of an enum as an unknown or a determined value (`nonlinear`), where it is declared | `model/solvers.py`, `problems`. The checker refuses an unknown that is not a number (`kind`) |
+| Forms of declared solvers | A yes/no or a member of an enum as an unknown or a determined value (`nonlinear`), where it is declared | `program/solvers.py`, `problems`, the one definition of the rules of a solver (below). The checker refuses an unknown that is not a number (`kind`) |
 | What a path names, its type, and whether it is fixed for the run | Resolves the names of the text before any part exists: each read gets the type that the inference above needs, and a bare name is found from its place (a field of the member that a `where` tests, a capture, a local). A read is fixed by the rule of the text (`fixed_kind`: an input, a link, or a collection of fixed members), for the fields that a `where` tests, a keyed read and an assertion over inputs | `check.resolved(program)`, the one resolution of the paths of a program (below) |
 | Names, writes, lifetimes, ends of flows, links | Its own copy, at the line and the column | The checker's copy |
 
@@ -419,6 +419,29 @@ The rules of the last row are written twice
 ([audit 3.9](audit/README.md#39-the-two-front-ends-accept-different-programs)). Each moves to the
 checker alone, one code at a time, when the refusal of the checker keeps its line, its column and its
 message.
+
+**The rules of a declared solver.** `program/solvers.py` defines them once, and `Builder.finish`
+applies them to every program:
+
+- the forms of its constraints and its objectives (`solver_form`). What selects or counts members in
+  a solver is known for the solve: the test of a `where`, the key of a lookup and the keys of the
+  members that it selects from, and the values that `count(...)` counts. A lookup over entities that
+  reads the field that keys it (`by(k).at(x).k`) selects by the keys before the solve;
+- what makes a problem nonlinear (`nonlinear`);
+- the rates that take part in its decision (`participant`);
+- one solver for each connected set of flows and stores (`two_solvers`).
+
+The run of a declared solver (`engine/timeline/former.py`) reads only programs that these rules
+accept. When it finds a form that they refuse, it raises an `AssertionError`: a defect of the engine
+or of the rules, not of the program. The run still refuses what only the run knows: a known number
+whose sign at the instant makes a positive part not convex, a request at an endpoint that a route
+meets, two solvers that one calculation joins in the run (`Plan.connect`: the flow of an occurrence
+whose end is a parameter of its event, or a moving store of the other's set that a solver or a live
+request reads), an empty collection, a division by zero, and a lookup that finds no member at its
+key. It also refuses two forms that the rules accept: `sum(...)` and `all(...)` of arguments that
+read an unknown (the analysis of a model text writes a sum of more than 150 operations as
+`sum(...)`), and a sum or an `all(...)` of values that read an unknown over more than one member of
+a `where` whose test is not fixed for the run.
 
 **The paths of a program, resolved.** `check.resolved(program)` gives a `check.Paths`, made once for
 each program and kept for the last programs that asked. `paths.of(path, scope)` gives each path of
@@ -438,9 +461,12 @@ and `paths.step(found, name)` what one step names. Its readers:
   member, a collection its members, an entity parameter each member of its template, and a reference
   to an occurrence each occurrence of its event. A read is fixed when the table says so and when it
   names one thing of one member.
+- `program/solvers.py`: the stores and the rates that a solver reads and determines, and the places
+  that each end of a flow and each `solve_for` entry name member by member (`_Rows`, which follows
+  what each step names through links and the members of collections).
 
-`program/reach.py`, `model/solvers.py` and the plan (`engine/timeline/plan.py`) make a `check.Resolver`
-of their own, and the plan also resolves each path again with its own resolver.
+`program/reach.py` and the plan (`engine/timeline/plan.py`) make a `check.Resolver` of their own, and
+the plan also resolves each path again with its own resolver.
 
 ## Diagnostics
 
@@ -474,7 +500,7 @@ full list.
 | Tables | `model/language/tables.py` | `table` |
 | Declare | `model/semantic.py` | `unknown_name`, `type`, `unit`, `range`, `cycle`, `link`, `property`, `flow_end`, `move_end`, `fixed_write`, `readonly_write`, `result_write`, `formula_draws`, `lifetime`, `draw`, `distribution`, `arguments`, `status` |
 | Check | `program/check.py`, from `Builder.finish` | See [The builder](#the-builder-the-second-authoring-path) |
-| Solvers | `model/solvers.py`, from `Builder.finish` | `solver_form`, `nonlinear`, `participant`, `two_solvers` |
+| Solvers | `program/solvers.py`, from `Builder.finish` | `solver_form`, `nonlinear`, `participant`, `two_solvers` |
 | Runs and edits | `model/runs.py` | `run`, `schema`, `model_hash`, `reference`, `input`, `value`, `bool`, `unit`, `meeting` |
 | Warnings | `model/support.py`, `program/check.py` | `no_record`, `datum`, `equal_keys`, `below_first_key` |
 

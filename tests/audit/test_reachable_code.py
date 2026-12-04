@@ -62,7 +62,7 @@ def decay(start, scale):
     return lambda t: start * math.exp(-t / scale)
 
 
-# --- Declared solvers and routes: timeline/declared.py, engine/solve/, model/solvers.py ----------
+# --- Declared solvers and routes: timeline/declared.py, engine/solve/, program/solvers.py --------
 
 CONSUMERS = """\
 scenario "Three consumers behind two limits"

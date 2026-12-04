@@ -140,7 +140,7 @@ gives the part as its `origin` (`tank.water`, `Place.level`, `close` at the top 
   problem, which the language leaves out (`nonlinear`). A caller reads a solver's unknowns
   (`this.staffing.care`, `SolverOf`) and assigns none (`result_write`). What a constraint and an
   objective may say about what the solver determines (affine relations, the participants of the
-  decision, one solver for each connected set) is checked on the program (`solvers.py`).
+  decision, one solver for each connected set) is checked on the program (`napkin/program/solvers.py`).
 - **Packages.** A package's files are declared as one model (`Files`: each file's lines follow those
   of the file before it, so a problem is placed at its file). A `change` (`register_changes`) names
   an entity, a template or a member written by hand of an earlier file and gives a value or a link
@@ -765,7 +765,7 @@ class DeclaredSolver:
     route, of a served fraction, or a projection of one of these over a collection), its new unknowns
     (`DeclaredValue`s of kind `unknown`), its constraints and its objectives in written order. Inside
     it a bare name is an input or an unknown (`Scope.solver`). What it may write in its constraints
-    and objectives is the program's affair (`napkin/model/solvers.py`)."""
+    and objectives is the program's affair (`napkin/program/solvers.py`)."""
 
     path: str
     name: str

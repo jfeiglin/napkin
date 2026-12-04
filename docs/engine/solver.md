@@ -107,18 +107,19 @@ The solver reads its unknowns as symbols (`Affine`). The engine accepts these fo
 - a membership `x in [lo, hi]`;
 - positive parts (`max` of an unknown) where they are convex.
 
+The checks of every program (`program/solvers.py`,
+[one set of rules](../compiler.md#one-set-of-rules)) refuse these forms before the run: a strict
+relation, `!=`, `or`, `any`, `not` of a relation, a relation under a condition, a choice whose test
+reads an unknown, `min` of an unknown, a product of two unknowns, a division by an unknown, a power
+or a function of an unknown other than `max`, `sum(...)` and `all(...)`, a selection or a count of
+members that reads an unknown, and a relation that reads a flow that the solver does not name. The
+run asserts that it meets none of them. Where a condition reads no unknown, the run uses the branch
+that it selects (`Former._value`, `napkin/engine/timeline/former.py`).
+
 These forms stop the run with a diagnostic that names the solver and the form:
 
-- a strict relation, `!=`, `or`, `any`, `not` of a relation, or a condition that reads an unknown;
-- `min` of an unknown, a product of two unknowns, a division by an unknown, or another function of an
-  unknown;
+- `sum(...)` and `all(...)` of arguments that read an unknown, which the checks accept;
 - a request or a capacity of the set that reads an unknown.
-
-The run accepts a relation under a condition that reads no unknown: it uses the branch that the
-condition selects (`Former._value`, `napkin/engine/timeline/former.py`). The compiler refuses each
-relation under a condition in a model text, with the code `solver_form`
-([flows and solvers](../language/flows-and-solvers.md#the-language-of-a-solver)). So only a program
-that the builder makes reaches this rule of the run.
 
 A request at an endpoint that a route meets stops the run with a message that names the endpoint and
 the route (`network.no_request`, the kind `solver_language`). Its claim would maximize the positive
@@ -301,7 +302,6 @@ that names the solver:
 
 - an unsupported form;
 - two solvers in one set;
-- a relation that reads a flow that the solver does not name;
 - a MovingDeclared set of more than 20 stocks.
 
 ## Reproducibility

@@ -34,7 +34,7 @@ way of the set is in `declared.py`), with its results, its constraints and its o
 
 The expressions of the solver read its unknowns as symbols (`Affine`): a formula, a reduction or a
 dynamic read that reads an unknown is expanded where it is read, a keyed read whose key and keys are
-known numbers reads the member that it selects (one keyed by an unknown is refused by name, as the
+known numbers reads the member that it selects (the checks refuse one keyed by an unknown, as the
 spec leaves it out), and any other value is a number of the instant, read from the run. The forms
 are those of the spec: affine `==`, `<=` and `>=`, their conjunction, `all(...)` and sums, products
 and quotients by known numbers, a membership `x in [lo, hi]` (the chain `lo <= x <= hi` of its two
@@ -43,8 +43,10 @@ them: a reversed interval stops the run by the name of its failure, `ops.REVERSE
 parts (`max` of an unknown is `a + max(0, b - a)`, one INTERNAL unknown of the library for each),
 where they are convex: minimized, or on the small side of `<=`. A strict relation, `!=`, `or`,
 `any`, `not` of a relation, a relation under a condition, `min` of an unknown, a product of two
-unknowns, a division by one, another function of one, and a request or a capacity of the set that
-reads one fail the run with a diagnostic that names the solver and the form. An expression is read
+unknowns, a division by one, and a selection or a count of members by one are refused by the checks
+of every program before it runs (`program/solvers.py`): the run asserts that it meets none of them.
+Another function of one, and a request or a capacity of the set that reads one, fail the run with a
+diagnostic that names the solver and the form. An expression is read
 with no recursion (`walk.walked`): a chain of formulas that read an unknown is followed to its end,
 each formula once at an instant.
 """
@@ -710,29 +712,29 @@ class Former(Sharing):
                 return _affine(found).times(-1.0) if isinstance(found, Affine) else -found
             if node.op == 'pos':
                 return found
-            raise self._refused('not of a relation or of an unknown')
+            raise self._unchecked('not of a relation or of an unknown')
         if isinstance(node, nodes.Binary):
             left = yield self._value(node.left, label)
             right = yield self._value(node.right, label)
             if isinstance(left, list) or isinstance(right, list):
-                raise self._refused('arithmetic on a relation')
+                raise self._unchecked('arithmetic on a relation')
             if node.op == 'add':
                 return _affine(left).plus(right)
             if node.op == 'sub':
                 return _affine(left).plus(right, -1.0)
             if node.op == 'mul':
                 if isinstance(left, Affine) and isinstance(right, Affine):
-                    raise self._refused('a product of two unknowns')
+                    raise self._unchecked('a product of two unknowns')
                 return left.times(right) if isinstance(left, Affine) else right.times(left)
             if node.op == 'div':
                 if isinstance(right, Affine):
-                    raise self._refused('a division by an unknown')
+                    raise self._unchecked('a division by an unknown')
                 if _number(right) == 0:
                     raise SimulationError(
                         f'a division by zero in the solver {self.declared.id}', kind='evaluation'
                     )
                 return left.times(1.0 / right)
-            raise self._refused(f'the operation {node.op} of an unknown')
+            raise self._unchecked(f'the operation {node.op} of an unknown')
         if isinstance(node, nodes.Compare):
             values = []
             for part in node.operands:
@@ -743,7 +745,7 @@ class Former(Sharing):
             for part in node.values:
                 value = yield self._value(part, label)
                 if node.op == 'or' and isinstance(value, list | Affine):
-                    raise self._refused('a disjunction')
+                    raise self._unchecked('a disjunction')
                 if isinstance(value, list):
                     found += value
                 elif node.op == 'and' and not value:
@@ -754,7 +756,7 @@ class Former(Sharing):
         if isinstance(node, nodes.IfElse):
             test = yield self._value(node.test, label)
             if isinstance(test, list | Affine):
-                raise self._refused('a relation under a condition')
+                raise self._unchecked('a relation under a condition')
             return (yield self._value(node.body if test else node.orelse, label))
         if isinstance(node, nodes.Call):
             if node.function == 'within':
@@ -772,9 +774,9 @@ class Former(Sharing):
                         best = max(best, value)
                 return best
             if node.function == 'min':
-                raise self._refused('min of an unknown (not convex)')
+                raise self._unchecked('min of an unknown')
             raise self._refused(f'the function {node.function} of an unknown')
-        raise self._refused(f'an expression of kind {type(node).__name__}')
+        raise self._unchecked(f'an expression of kind {type(node).__name__}')
 
     def _chain(self, node, values, label):
         """The relations of a chain of comparisons of `values`, each pair once (`_compare`)."""
@@ -805,6 +807,13 @@ class Former(Sharing):
             f'unsupported in the solver {self.declared.id}: {what}', kind='solver_language'
         )
 
+    def _unchecked(self, what):
+        """The fault of a form that the checks of every program refuse before it runs
+        (`program/solvers.py`): a defect of the engine or of those checks, not of the program."""
+        return AssertionError(
+            f'{what} in the solver {self.declared.id}, which the checks of a program refuse'
+        )
+
     def _name(self, name):
         """A name that reads an unknown: the unknown, or what a formula, a reduction or a dynamic
         read gives of it (a computation of `walk.walked`), found once at the instant."""
@@ -817,12 +826,7 @@ class Former(Sharing):
 
     def _named(self, name):
         if name in self.undecided:
-            raise SimulationError(
-                f'the solver {self.declared.id} reads {name}, which it does not determine: a flow that '
-                'a solver does not name keeps the local sharing of its endpoints; name it in solve_for '
-                'to decide it',
-                kind='solver_language',
-            )
+            raise self._unchecked(f'{name}, which it does not determine')
         if name in self.cols:
             return Affine({self.cols[name]: 1.0})
         value = self.plan.values[name]
@@ -841,7 +845,7 @@ class Former(Sharing):
             dynamic = self.plan.dynamic[name]
             members = self.plan.members(dynamic.source)
             if any(self.reads_unknown(control) for control in dynamic.controls(members, self.plan)):
-                raise self._refused(f'{dynamic.spelled}: a filter or key reads an unknown of the solver')
+                raise self._unchecked(f'{dynamic.spelled}: a filter or a key that reads an unknown')
             read, units = self._reader(), self.plan.units
             if dynamic.op == 'at':
                 point = dynamic.member_at(members, self.plan, read, self.t, units)
@@ -855,7 +859,7 @@ class Former(Sharing):
             if self._symbolic(keyed.key) or any(
                 self.reads_unknown(read) for read in keyed.reads() - set(keyed.names)
             ):
-                raise self._refused(f'{keyed.spelled}: a lookup keyed by an unknown of the solver')
+                raise self._unchecked(f'{keyed.spelled}: a lookup keyed by an unknown')
             selected_name = self.region.keyed(name) if self.region is not None else None
             if selected_name is not None:
                 return (yield self._value(nodes.ref(selected_name), ()))
@@ -866,7 +870,7 @@ class Former(Sharing):
                     f'{keyed.spelled}: no member has a key at or below {x:g}', kind='no_member'
                 )
             return (yield self._value(nodes.ref(keyed.names[entry]), ()))
-        raise self._refused(f'{name}, which the problem reads as an unknown')
+        raise self._unchecked(f'{name}, which the problem reads as an unknown')
 
     def _reduced(self, op, names, spelled):
         """What a sum, an `all` or a `max` of the values of `names` gives (a computation of
@@ -876,7 +880,7 @@ class Former(Sharing):
             for name in names:
                 found = yield self._value(nodes.ref(name), ())
                 if isinstance(found, list):
-                    raise self._refused(f'{spelled}: a sum of relations')
+                    raise self._unchecked(f'{spelled}: a sum of relations')
                 total = total.plus(found)
             return total
         if op == 'all':
@@ -899,14 +903,14 @@ class Former(Sharing):
                 gap = _affine(value).plus(best, -1.0)
                 best = _affine(best).plus(self._positive(('max', spelled, name), gap))
             return best
-        raise self._refused(f'{spelled}: {op} of an unknown')
+        raise self._unchecked(f'{spelled}: {op} of an unknown')
 
 
 def _compare(op, a, b, left, right, label, former):
     """The relations of `a op b`, or the yes/no of two numbers."""
     if not isinstance(a, Affine) and not isinstance(b, Affine):
         if isinstance(a, list) or isinstance(b, list):
-            raise former._refused('a comparison of a relation')
+            raise former._unchecked('a comparison of a relation')
         return (
             []
             if former.plan.units.comparisons.ordered(op, left, right, a, b, former.value)
@@ -914,7 +918,7 @@ def _compare(op, a, b, left, right, label, former):
         )
     if op in ('lt', 'gt', 'ne'):
         spelling = {'lt': '<', 'gt': '>', 'ne': '!='}[op]
-        raise former._refused(f'the relation {spelling} (use <=, >= or ==)')
+        raise former._unchecked(f'the relation {spelling}')
     if op == 'le':
         return [(_affine(a).plus(b, -1.0), '<=', label)]
     if op == 'ge':
@@ -927,7 +931,7 @@ def _relations(found, origin):
     if isinstance(found, list):
         return found
     if isinstance(found, Affine):
-        raise SimulationError(f'{origin}: a constraint is a relation, not a number', kind='solver_language')
+        raise AssertionError(f'{origin}: a constraint that is a number, which the checks of a program refuse')
     return [] if found else [(Affine({}, 1.0), '<=', ())]
 
 
