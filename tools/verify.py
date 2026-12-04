@@ -231,12 +231,13 @@ FIXTURE_CASES = (
     ),
     Case('fixture:sparse_tank@break', 'fixture:sparse_tank', breakpoints=('tank.pause.step[0]',)),
     Case('fixture:budget_tank', 'fixture:budget_tank', keys=('tank.water',), pieces=4),
-    # A budget that is just enough, and a stop before the end.
+    # A budget that is just enough, and a stop before the end. Each moving way ends a piece at each
+    # moment, where its solver starts again, so 7 pieces are just enough: 6 stop the run at 1 h.
     Case(
         'fixture:budget_tank@break',
         'fixture:budget_tank',
         keys=('tank.water',),
-        pieces=5,
+        pieces=7,
         breakpoints=('clock.tick.step[0]',),
     ),
     Case('fixture:meter@break', 'fixture:meter', keys=('yard.total',), breakpoints=('yard.watch.step[0]',)),
