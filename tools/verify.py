@@ -19,11 +19,16 @@ run and horizon: a case that fails is a result too).
 
 Compare captures of the same machine only: two platforms can differ in the last bits of their maths.
 
-**A capture** of a case holds the run's record as the checkpoint format writes it (`encode`), its time,
-and, for a case with breakpoints, each checkpoint of the stops and the record of the run resumed from
-them, each stop through bytes, as another process would. A checkpoint holds the hash of the engine's
+**A capture** of a case holds the run's record as JSON (`_view`), its time, and, for a case with
+breakpoints, each checkpoint of the stops and the record of the run resumed from them, each stop
+through the bytes of its file, as another process would. It keeps each checkpoint as the process that
+loads its file sees it: the first line of the file, then the checkpoint as JSON, with the program by
+its digest and the saved state as text (`_checkpoint`). A checkpoint holds the hash of the engine's
 code (`Checkpoint.engine`), which every edit of the engine changes: the capture checks that the hash is
-the one of the code that made it, and keeps the checkpoint with that field blanked.
+the one of the code that made it, and keeps the checkpoint with that field blanked. A capture of this
+version holds `capture: 2`. One of the first version, made before the checkpoint file of canonical
+bytes, left out of its JSON the fields of a manifest or of a configuration that held their defaults;
+read (`_load`), it holds them.
 
 A capture also holds **the readings** of the record and of the resumed record: what `read` gives of each
 value that the record lists (`commands.run.held`), at up to 64 of its check times and 65 even times. A
@@ -104,7 +109,9 @@ import sys
 import tempfile
 import time
 from bisect import bisect_right
-from dataclasses import dataclass, replace
+from dataclasses import MISSING, dataclass, fields, is_dataclass, replace
+from decimal import Decimal
+from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
 
@@ -345,13 +352,56 @@ def _keys(model, case):
     return tuple(key_of(model.program, path) for path in paths)
 
 
-def _blanked(raw, engine):
-    head, _, body = raw.partition(b'\n')
-    data = json.loads(body)
-    if data.get('engine') != engine:
-        raise ValueError(f'a checkpoint holds the engine hash {data.get("engine")!r}, not {engine!r}')
-    data['engine'] = '<engine>'
-    return head.decode() + '\n' + json.dumps(data, separators=(',', ':'))
+CAPTURE = 2  # the version of a capture (see the module)
+
+
+def _view(value):
+    """A value of a run (a record, a checkpoint) as JSON data, which the comparisons read: a record (a
+    dataclass) as an object with the name of its class (`$`) and its fields in order, a tuple or a list
+    as a list, a fraction or a decimal number as {"fraction": [numerator, denominator]}, a float that is
+    not finite as {"float": its repr}, and a number of numpy as Python's."""
+    if type(value).__module__ == 'numpy' and hasattr(value, 'item'):
+        value = value.item()
+    if value is None or isinstance(value, str | bool | int):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else {'float': repr(value)}
+    if isinstance(value, Decimal):
+        value = Fraction(value)
+    if isinstance(value, Fraction):
+        return {'fraction': [value.numerator, value.denominator]}
+    if isinstance(value, tuple | list):
+        return [_view(item) for item in value]
+    if is_dataclass(value) and not isinstance(value, type):
+        return {
+            '$': type(value).__name__,
+            **{item.name: _view(getattr(value, item.name)) for item in fields(value)},
+        }
+    raise TypeError(f'a run holds no {type(value).__name__}')
+
+
+def _text(value):
+    return json.dumps(_view(value), allow_nan=False, separators=(',', ':'))
+
+
+def _checkpoint(raw, loaded, engine):
+    """A checkpoint, from the bytes of its file and from what `loads` gives of them, as a capture keeps
+    it: the first line of the file, then the checkpoint as JSON (`_view`) with the hash of its engine
+    blanked (it must be `engine`), its program by its digest and its saved state as text."""
+    if loaded.engine != engine:
+        raise ValueError(f'a checkpoint holds the engine hash {loaded.engine!r}, not {engine!r}')
+    program, saved = loaded.program, loaded.saved
+    if not isinstance(program, str):  # the program itself: its digest names it
+        from napkin.program.artifact import Artifact
+
+        program = Artifact(program).digest
+    if isinstance(saved, bytes):  # canonical bytes
+        saved = saved.decode('latin-1')
+    return (
+        raw.partition(b'\n')[0].decode()
+        + '\n'
+        + _text(replace(loaded, engine='<engine>', program=program, saved=saved))
+    )
 
 
 def _reading(value):
@@ -407,11 +457,23 @@ def _engine_digest():
 
 def capture_one(case):
     from napkin.engine import run
-    from napkin.program.checkpoint import Breakpoint, dumps, encode, loads
+    from napkin.program.checkpoint import Breakpoint
     from napkin.session import Session
 
+    try:
+        from napkin.engine.timeline import dumps, loads
+    except ImportError:  # the tree of a commit before the checkpoint file of canonical bytes (`baseline`)
+        from napkin.program.checkpoint import dumps, loads
+
     os.environ.setdefault('NAPKIN_STORE', 'off')
-    data = {'case': case.name, 'error': None, 'record': None, 'checkpoints': [], 'resumed': None}
+    data = {
+        'case': case.name,
+        'capture': CAPTURE,
+        'error': None,
+        'record': None,
+        'checkpoints': [],
+        'resumed': None,
+    }
     start = time.perf_counter()
     try:
         model = _model(case)
@@ -420,7 +482,7 @@ def capture_one(case):
         began = time.perf_counter()
         record = run(model.program, configuration)
         data['seconds'] = time.perf_counter() - began
-        data['record'] = encode(record)
+        data['record'] = _text(record)
         data['readings'] = _readings(model, record)
         began = time.perf_counter()
         data['invariants'] = _invariants(model, record, configuration.numerics)
@@ -431,10 +493,11 @@ def capture_one(case):
             checkpoint = session.advance()
             while checkpoint is not None:
                 raw = dumps(checkpoint)
-                data['checkpoints'].append(_blanked(raw, engine))
-                session = Session.restored(model.program, loads(raw))
+                loaded = loads(raw)
+                data['checkpoints'].append(_checkpoint(raw, loaded, engine))
+                session = Session.restored(model.program, loaded)
                 checkpoint = session.advance()
-            data['resumed'] = encode(session.record)
+            data['resumed'] = _text(session.record)
             data['resumed_readings'] = _readings(model, session.record)
             began = time.perf_counter()
             resumed = _invariants(model, session.record, configuration.numerics)
@@ -816,7 +879,44 @@ def _limits(program, reader, factor, crossing, end):
 
 
 def _load(path):
-    return json.loads(gzip.decompress(Path(path).read_bytes()))
+    """A capture; one of the first version with each field that its JSON left out (`_whole`)."""
+    data = json.loads(gzip.decompress(Path(path).read_bytes()))
+    if data.get('capture') == CAPTURE:
+        return data
+
+    def whole(text):
+        if text is None:
+            return None
+        head, newline, body = text.rpartition('\n')  # a checkpoint's first line, then its JSON
+        return head + newline + json.dumps(_whole(json.loads(body)), allow_nan=False, separators=(',', ':'))
+
+    record, resumed = (whole(data[name]) for name in ('record', 'resumed'))
+    checkpoints = [whole(text) for text in data['checkpoints']]
+    return {**data, 'record': record, 'resumed': resumed, 'checkpoints': checkpoints}
+
+
+def _whole(data):
+    """The JSON of a value of a capture of the first version, with each field of a configuration or a
+    manifest that it left out because it held its default (the method that the engine chooses, no
+    residues, no coverage note) at that default, in the order of the fields."""
+    from napkin.program.config import Configuration
+    from napkin.program.record import Manifest
+
+    if isinstance(data, list):
+        return [_whole(item) for item in data]
+    if not isinstance(data, dict):
+        return data
+    data = {name: _whole(item) for name, item in data.items()}
+    kind = {'Configuration': Configuration, 'Manifest': Manifest}.get(data.get('$'))
+    if kind is None:
+        return data
+    made = {'$': data['$']}
+    for item in fields(kind):
+        if item.name in data:
+            made[item.name] = data[item.name]
+        else:
+            made[item.name] = _view(item.default_factory() if item.default is MISSING else item.default)
+    return {**made, **data}  # a field that the class no longer has stays, at the end
 
 
 def _number(value):

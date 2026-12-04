@@ -7,11 +7,11 @@ from dataclasses import replace
 import pytest
 
 from napkin.engine.field import at_start
-from napkin.engine.timeline import Plan, Run, resume, saved
+from napkin.engine.timeline import Plan, Run, dumps, loads, resume, saved
 from napkin.engine.timeline.moment import Tx, _Savepoint
 from napkin.engine.timeline.record import requested
 from napkin.model.compile import compile_text
-from napkin.program.checkpoint import Breakpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Request
 from napkin.program.record import Entry, Key, Unavailable
 
@@ -125,7 +125,7 @@ def test_disk_checkpoint_exposes_only_the_accepted_stock_prefix(model, tmp_path)
     live = Run(Plan.of(model.program, model.configuration), (Breakpoint('tank.pause.step[0]'),))
     checkpoint = live.run()
     time = checkpoint.stop.t
-    raw = dict(dict(dict(checkpoint.saved)['recorder'])['pieces'])['tank.water']
+    raw = dict(dict(dict(saved.decoded(checkpoint.saved))['recorder'])['pieces'])['tank.water']
     start, _, curve = raw[-1]
     # The incoming step ended at the moment of the stop (`Sparse.observe`).
     assert start < time <= start + curve.length
@@ -165,7 +165,8 @@ def test_latest_eligible_check_on_either_side_of_each_charged_start(model):
 
 
 def test_live_and_offline_budget_cuts_of_a_moving_stock_are_identical():
-    from napkin.program.checkpoint import decode, encode
+    from napkin.program.artifact import value_of
+    from napkin.program.canonical import value_bytes
 
     source = (
         SOURCE.split('    tick = event():')[0]
@@ -193,9 +194,9 @@ tank.tick.start()
     first, second = starts.index(0.125), starts.index(0.25)
     live = run(replace(request, pieces=first))
     offline = whole.within(first)
-    retrimmed = decode(encode(whole.within(second))).within(first)
+    retrimmed = value_of(value_bytes(whole.within(second))).within(first)
     assert live.end == offline.end == 0.125
-    assert encode(live) == encode(retrimmed) == encode(offline)
+    assert value_bytes(live) == value_bytes(retrimmed) == value_bytes(offline)
     at = math.nextafter(live.end, 0)
     assert live.value(WATER, at) == pytest.approx(10 + at / 2 + 0.375 * at**2, rel=1e-12)
 

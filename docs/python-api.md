@@ -305,6 +305,12 @@ A session refuses an unknown location and a location in the body of a trigger wi
 `napkin.program.checkpoint.CheckpointError`. It refuses a checkpoint of another program, another
 engine or another configuration by name.
 
+The file that `save` writes (`napkin.engine.timeline.dumps`) holds the program's file, the run's
+configuration, breakpoints, stops and edits, and the saved state of the engine, each in canonical bytes
+(`napkin/program/canonical.py`). It holds no copy of the record or of the logical state:
+`Session.load` (`napkin.engine.timeline.loads`) makes the run again from the saved state, and the run
+gives them. A file of another format or of another version of the engine is refused by name.
+
 ```python
 import napkin
 from napkin.program.checkpoint import Breakpoint

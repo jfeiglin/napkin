@@ -11,11 +11,11 @@ from scipy.integrate._ivp.radau import C
 from napkin.engine.continuous.transfers import radau_amount
 from napkin.engine.failures import SimulationError
 from napkin.engine.field import at_start
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.engine.timeline.record import collocated
 from napkin.engine.timeline.sparse import Sparse
 from napkin.model.compile import compile_text
-from napkin.program.checkpoint import Breakpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint
 
 
 def on_sparse(model):

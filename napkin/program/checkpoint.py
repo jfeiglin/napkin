@@ -17,12 +17,12 @@ occurrence. The engine stops before the stage or the statement and gives a `Chec
   state of each trigger (armed, when it rearms, how often it fired: the number that keys the draws of
   its next firing).
 - `record`: the record so far, whose trace ends with the `pause` entry of the stop.
-- `program` and `engine`: the SHA-256 of the program's canonical bytes (`canonical.py`) and the
-  version of the engine (the SHA-256 of its code), `configuration` and `breakpoints`: what the run
-  ran with.
+- `program`, `configuration` and `breakpoints`: what the run ran; `engine`: the version of the
+  engine (the SHA-256 of its code, `napkin/engine/digest.py`).
 - `stops` (`Stop`): each stop reached through the current one, to verify edits on replay.
 - `edits` (`Edit`): every edit of the run so far, each at the stop where it was made, in order.
-- `saved`: the state of the engine at the stop, as data (`napkin/engine/timeline/saved.py`).
+- `saved`: the state of the engine at the stop, in canonical bytes (`canonical.py`,
+  `napkin/engine/timeline/saved.py`).
 
 **Edits** (`Checkpoint.edit`) are the actions of a caller at a stop: an edit gives a live stored
 value of a member or of an occurrence (not a parameter or a built-in field of an occurrence, an
@@ -51,27 +51,20 @@ the stop run twice (`napkin/engine/timeline/saved.py` says what it holds). The r
 checkpoint's `state`, and a checkpoint of another program or engine version is refused by name
 (`CheckpointError`).
 
-**The representation** (`dumps`, `loads`) is text: a first line `napkin checkpoint 2`, then one JSON
-value. A JSON array is a tuple; a record of the program package is an object with its class's name
-under `"$"` and its fields by name (`{"$": "Piece", "t": 0.0, "value": 2.5, "rate": 0.0, "curve":
-null}`); a float is a JSON number, which reads back to the same float, except a float that JSON
-cannot hold, `{"float": "inf"}`, `"-inf"` or `"nan"`; a fraction is `{"fraction": [n, d]}`. Only the
-records named in `RECORDS` are read, so loading builds no other object. `encode` and `decode` give
-the JSON of any value made of these, such as a record.
+**The file** of a checkpoint (`napkin/engine/timeline/checkpoints.py`, `dumps` and `loads`) holds the
+program's file (`artifact.py`), the configuration, the breakpoints, the stops and the edits, and the
+saved state, each in canonical bytes, and no copy of anything else: a process that loads it makes
+the logical state and the record so far again from the saved state.
 """
 
 from __future__ import annotations
 
-import json
-import math
-from dataclasses import dataclass, fields, is_dataclass, replace
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from fractions import Fraction
 from typing import Any
 
-from . import config, parts, record, refs
-
-HEADER = 'napkin checkpoint 2'
+from . import config, parts, record
 
 
 class CheckpointError(ValueError):
@@ -170,7 +163,7 @@ class Edit:
 class Checkpoint:
     """A run stopped at a breakpoint (see the module)."""
 
-    program: str
+    program: parts.Program
     engine: str
     configuration: config.Configuration
     breakpoints: tuple[Breakpoint, ...]
@@ -178,7 +171,7 @@ class Checkpoint:
     state: State
     record: record.Record
     edits: tuple[Edit, ...]
-    saved: tuple
+    saved: bytes
     stops: tuple[Stop, ...]
 
     def edit(self, target, value):
@@ -220,118 +213,3 @@ def _kind(value):
     if isinstance(value, str):
         return 'a text'
     return f'a {type(value).__name__}'
-
-
-# The records that a checkpoint is made of, by the name that the representation gives each.
-RECORDS = {
-    cls.__name__: cls
-    for cls in (
-        Breakpoint,
-        Stop,
-        Edit,
-        Occurrence,
-        Trigger,
-        State,
-        Checkpoint,
-        config.Configuration,
-        config.Request,
-        config.InputValue,
-        config.Quantity,
-        config.Limits,
-        config.Budgets,
-        config.Numerics,
-        parts.Unit,
-        refs.Distribution,
-        refs.EnumValue,
-        record.Key,
-        record.Unavailable,
-        record.Curve,
-        record.Piece,
-        record.History,
-        record.ChangeHistory,
-        record.Entry,
-        record.Manifest,
-        record.Record,
-    )
-}
-
-
-def _data(value):
-    """The JSON data of a value (see the module)."""
-    if type(value).__module__ == 'numpy' and hasattr(value, 'item'):
-        value = value.item()  # a number or a yes/no of numpy, as Python's
-    if value is None or isinstance(value, str | bool | int):
-        return value
-    if isinstance(value, float):
-        return value if math.isfinite(value) else {'float': repr(value)}
-    if isinstance(value, Decimal):
-        value = Fraction(value)
-    if isinstance(value, Fraction):
-        return {'fraction': [value.numerator, value.denominator]}
-    if isinstance(value, tuple | list):
-        return [_data(item) for item in value]
-    if is_dataclass(value) and not isinstance(value, type):
-        name = type(value).__name__
-        if RECORDS.get(name) is not type(value):
-            raise TypeError(f'a checkpoint holds no {name}')
-        data = {'$': name, **{item.name: _data(getattr(value, item.name)) for item in fields(value)}}
-        if name == 'Manifest' and not value.unchecked_time_rates:
-            del data['unchecked_time_rates']  # an absent field gives the usual empty coverage note
-        if name == 'Manifest' and not value.residues:
-            del data['residues']  # an absent field: no stock has a residue
-        if name in ('Configuration', 'Manifest') and value.method is None:
-            del data['method']  # an absent field is the engine's own choice of methods
-        return data
-    raise TypeError(f'a checkpoint holds no {type(value).__name__}')
-
-
-def _value(data):
-    """The value of JSON data (see the module)."""
-    if isinstance(data, list):
-        return tuple(_value(item) for item in data)
-    if not isinstance(data, dict):
-        return data
-    if 'float' in data:
-        return float(data['float'])
-    if 'fraction' in data:
-        numerator, denominator = data['fraction']
-        return Fraction(numerator, denominator)
-    cls = RECORDS.get(data.get('$'))
-    if cls is None:
-        raise CheckpointError(f'a checkpoint holds no record {data.get("$")!r}')
-    return cls(**{name: _value(item) for name, item in data.items() if name != '$'})
-
-
-def encode(value):
-    """The JSON text of a value of the program package (see the module)."""
-    return json.dumps(_data(value), allow_nan=False, separators=(',', ':'))
-
-
-def decode(text):
-    """The value of JSON text that `encode` gave."""
-    return _value(json.loads(text))
-
-
-def dumps(checkpoint):
-    """The bytes of a checkpoint: the header line, then its JSON."""
-    return f'{HEADER}\n{encode(checkpoint)}'.encode()
-
-
-def loads(data):
-    """The checkpoint of bytes that `dumps` gave; other bytes are refused by name."""
-    head, _, body = bytes(data).partition(b'\n')
-    if head != HEADER.encode():
-        words = head.split()
-        if words[:2] == [b'napkin', b'checkpoint']:
-            raise CheckpointError(
-                f'a checkpoint of format {b" ".join(words[2:]).decode(errors="replace")}; this napkin reads '
-                f'format {HEADER.split()[-1]}'
-            )
-        raise CheckpointError('not a napkin checkpoint: its first line is not "napkin checkpoint"')
-    try:
-        found = decode(body.decode())
-    except (ValueError, TypeError, KeyError) as problem:
-        raise CheckpointError(f'a damaged checkpoint: {problem}') from None
-    if not isinstance(found, Checkpoint):
-        raise CheckpointError('not a napkin checkpoint: it holds no checkpoint')
-    return found

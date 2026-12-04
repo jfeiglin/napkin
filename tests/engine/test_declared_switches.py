@@ -6,7 +6,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read
-from napkin.engine.timeline import Plan, Run, resume
+from napkin.engine.timeline import Plan, Run, dumps, loads, resume
 from napkin.engine.timeline.declared import MovingDeclared
 from napkin.program.build import (
     SINK,
@@ -33,7 +33,7 @@ from napkin.program.build import (
     this,
     value,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
 from tests.reference.from_program import run_of, value_at

@@ -18,11 +18,11 @@ import pytest
 from napkin import store
 from napkin.dynamics import SADDLE, STABLE, equilibria, vector_field
 from napkin.engine import run
-from napkin.engine.timeline import Plan, Run, resume
+from napkin.engine.timeline import Plan, Run, dumps, loads, resume
 from napkin.model.compile import compile_text
 from napkin.model.language.problems import LanguageError
 from napkin.program import artifact
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key, Unavailable
 from napkin.session import Session

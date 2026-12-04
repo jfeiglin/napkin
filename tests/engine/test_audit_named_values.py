@@ -6,9 +6,9 @@ import pytest
 
 from napkin.engine import read, run
 from napkin.engine.report import report
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.model.compile import load_scenario
-from napkin.program.checkpoint import Breakpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint
 from napkin.program.record import Key, Unavailable
 from tests.commands.call import UNITS, napkin, package
 

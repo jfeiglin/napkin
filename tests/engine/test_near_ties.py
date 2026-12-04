@@ -163,7 +163,8 @@ def test_a_trigger_and_its_near_trace_distinguish_extreme_finite_values(band_siz
     from decimal import Decimal
 
     from napkin.engine.report import report
-    from napkin.program.checkpoint import decode, encode
+    from napkin.program.artifact import value_of
+    from napkin.program.canonical import value_bytes
 
     cfg = Configuration(Request(1))
     (factor,) = band_samples(cfg, 1, multiples=(1,))
@@ -189,7 +190,7 @@ def test_a_trigger_and_its_near_trace_distinguish_extreme_finite_values(band_siz
         ((_, (_, _, gap, band)),) = record.near_ties()
         assert float(Decimal(str(gap)) / Decimal('1e308')) == pytest.approx(3.4)
         assert float(Decimal(str(band)) / Decimal('1e308')) == pytest.approx(4)
-        assert decode(encode(record)).near_ties() == record.near_ties()
+        assert value_of(value_bytes(record)).near_ties() == record.near_ties()
         (tie,) = shown.near_ties
         assert '3.40e+308' in tie.message and '4.00e+308' in tie.message
 

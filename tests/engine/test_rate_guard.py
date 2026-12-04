@@ -11,10 +11,10 @@ from napkin.engine.continuous import rate_guard
 from napkin.engine.continuous.scipy_adapter import C
 from napkin.engine.continuous.transfers import CollocationRates, radau_amount
 from napkin.engine.field import at_start
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.engine.timeline.declared import MovingDeclared
 from napkin.engine.timeline.rate_scope import rate_node
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.record import Key
 from tests import texts
 from tests.engine.test_public_engine import compiled

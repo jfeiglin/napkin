@@ -13,7 +13,7 @@ from napkin.engine import methods_for, read, run
 from napkin.engine.continuous import kernels
 from napkin.engine.continuous.kernels import Affine, MatrixExponential
 from napkin.engine.failures import SimulationError
-from napkin.engine.timeline import Plan, Run, resume
+from napkin.engine.timeline import Plan, Run, dumps, loads, resume
 from napkin.engine.timeline.component import ComponentWay
 from napkin.engine.timeline.family import Family
 from napkin.engine.timeline.lines import Lines
@@ -21,7 +21,7 @@ from napkin.engine.timeline.plan import SOLVED, Group, choose, holds
 from napkin.engine.timeline.sparse import Sparse
 from napkin.model.compile import compile_text
 from napkin.program.canonical import configuration_bytes
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import METHODS, Configuration, ConfigurationError, Request
 from tests.engine.resume_parity import assert_resume_parity
 

@@ -3,10 +3,10 @@
 import pytest
 
 from napkin.commands.run import Offered
-from napkin.engine.timeline import Plan, Run, read
+from napkin.engine.timeline import Plan, Run, dumps, loads, read
 from napkin.model.compile import compile_text
 from napkin.program import artifact
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.record import Unavailable
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}

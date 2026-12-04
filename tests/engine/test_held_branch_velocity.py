@@ -5,9 +5,9 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, read
+from napkin.engine.timeline import Plan, Run, dumps, loads, read
 from napkin.model.compile import compile_text
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.record import Key
 from tests.engine.test_threshold_transfer_placement import UNITS, use_method
 from tests.reference.from_program import run_of, value_at

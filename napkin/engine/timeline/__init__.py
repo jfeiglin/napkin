@@ -8,7 +8,8 @@ It reads a program (`napkin/program`) under a run configuration and gives the re
   (`napkin/program/checkpoint.py`), which holds the record so far, whose last entry is the stop's
   (`paused`); `Run(plan, breakpoints).run()` then `.edit(...)` and `.resume()` goes on in place, and
   `resume(program, checkpoint)` goes on in a fresh process (`checkpoints.py`). Both return the
-  completed record or the next checkpoint.
+  completed record or the next checkpoint. `dumps(checkpoint)` gives the bytes of its file, and
+  `loads(data)` the checkpoint again (`checkpoints.py`).
 - `Plan.of(program, configuration)`: what the run reads of the program (`plan.py`). It refuses a part
   that the engine does not run, with its reason (`napkin.engine.failures.Outside`); `run` gives that
   refusal as the failure of the run, of the kind `outside` (`run.refused`).
@@ -50,17 +51,20 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from ...program.artifact import program_digest
+from ...program.canonical import Malformed
 from ...program.checkpoint import CheckpointError
 from ...program.config import METHODS
 from ..digest import engine_digest
 from ..failures import Outside, SimulationError
 from .chance import paused
-from .checkpoints import program_digest
+from .checkpoints import dumps, unpacked
 from .plan import SOLVED, Plan, holds
 from .record import Reading, read
 from .run import Run, refused
+from .saved import restore
 
-__all__ = ['Plan', 'Reading', 'Run', 'methods_for', 'paused', 'read', 'resume', 'run']
+__all__ = ['Plan', 'Reading', 'Run', 'dumps', 'loads', 'methods_for', 'paused', 'read', 'resume', 'run']
 
 
 def run(program, configuration, breakpoints=()):
@@ -103,14 +107,28 @@ def methods_for(program, configuration):
     return {name: tuple(methods) for name, methods in found.items()}
 
 
+def loads(data):
+    """The checkpoint of the bytes of its file (`dumps`): what the file holds, with the logical state
+    and the record so far of a run made again from its saved state, which does not go on
+    (`checkpoints.Breaks.loaded`). Bytes of another format or of another version of the engine are
+    refused by name (`CheckpointError`)."""
+    found = unpacked(data)
+    made = Run(Plan.of(found.program, found.configuration), found.breakpoints)
+    try:
+        restore(made, found.saved)
+    except Malformed as problem:
+        raise CheckpointError(f'a damaged checkpoint: its state: {problem}') from None
+    return made.breaks.loaded(found)
+
+
 def resume(program, checkpoint):
     """Go on with a checkpoint of a run of a program, in this process or another: the run is made
     again from the checkpoint's saved state (`saved.py`), with its edits, and goes on from the stop.
-    Return the completed record or the next checkpoint. If you resume without an edit, the run
-    makes the same decisions in the same order as the uninterrupted run, and its values agree within
-    the limits in `docs/language/numerics.md`, "Reproducibility". A checkpoint of another program or of another version of the engine is refused
+    Return the completed record or the next checkpoint. If you resume without an edit, the record is
+    the record of the run that did not stop, bit for bit (`docs/language/numerics.md`,
+    "Reproducibility"). A checkpoint of another program or of another version of the engine is refused
     (`CheckpointError`), and so is one whose saved state does not make its state again."""
-    if program_digest(program) != checkpoint.program:
+    if program_digest(program) != program_digest(checkpoint.program):
         raise CheckpointError('the checkpoint is of another program: the SHA-256 of its bytes differs')
     if engine_digest() != checkpoint.engine:
         raise CheckpointError(

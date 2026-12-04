@@ -11,9 +11,9 @@ from random import Random
 from traceback import format_exc
 
 from napkin.commands.run import Offered
-from napkin.engine.timeline import Plan, Run, read
+from napkin.engine.timeline import Plan, Run, dumps, loads, read
 from napkin.model.compile import compile_text
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.record import Key
 from tests.engine.stock_balance_cases import held
 from tests.reference.from_program import run_of, value_at

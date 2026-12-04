@@ -7,8 +7,8 @@ from random import Random
 
 from napkin.engine import read, run
 from napkin.model.compile import compile_text
-from napkin.program.artifact import loads
-from napkin.program.checkpoint import decode, encode
+from napkin.program.artifact import loads, value_of
+from napkin.program.canonical import value_bytes
 from napkin.program.config import Configuration, InputValue, Quantity, Request
 from napkin.program.record import Key, Unavailable
 
@@ -86,7 +86,7 @@ def _expect(errors, label, record, program, times, expected):
 def _fresh_read(payload):
     """One reopened artifact, two decoded records, and no preceding simulation in this reader."""
     program = loads(payload['program'].encode()).program
-    records = {label: decode(saved) for label, saved in payload['records'].items()}
+    records = {label: value_of(bytes.fromhex(saved)) for label, saved in payload['records'].items()}
     errors = {}
     for i, occurrence in enumerate(payload['order']):
         _expect(
@@ -141,7 +141,7 @@ def check_record_identity(seed):
             if len(records) == 2:
                 payload = {
                     'program': model.artifact().data().decode(),
-                    'records': {label: encode(record) for label, record in records.items()},
+                    'records': {label: value_bytes(record).hex() for label, record in records.items()},
                     'order': order + order[0],
                     'times': times,
                     'expected': expected,

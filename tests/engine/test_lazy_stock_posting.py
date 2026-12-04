@@ -3,11 +3,11 @@ its stocks (docs/design/decisions.md, change 37)."""
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, read
+from napkin.engine.timeline import Plan, Run, dumps, loads, read
 from napkin.engine.timeline.family import Family
 from napkin.engine.timeline.lines import Lines
 from napkin.program.build import SOURCE, Builder, after, event, flow, move, named, q, start, this, value
-from napkin.program.checkpoint import Breakpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Configuration, Request
 from tests.engine.test_threshold_transfer_placement import use_method
 

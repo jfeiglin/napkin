@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.engine.timeline.family import Family
 from napkin.engine.timeline.lines import Lines
 from napkin.engine.timeline.record import Recorder, requested
@@ -29,7 +29,7 @@ from napkin.program.build import (
     this,
     value,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
 

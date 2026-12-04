@@ -48,13 +48,12 @@ from pathlib import Path
 from typing import Any
 
 from .engine.digest import engine_digest
-from .engine.timeline import Plan, Run, read
-from .engine.timeline.checkpoints import program_digest
+from .engine.timeline import Plan, Run, dumps, loads, read
 from .engine.timeline.plan import name_of
 from .engine.timeline.record import declaration, key_of, unit_of
 from .program import parts as p
-from .program.artifact import Location, SideTable
-from .program.checkpoint import Breakpoint, Checkpoint, CheckpointError, Edit, Stop, dumps, loads
+from .program.artifact import Location, SideTable, program_digest
+from .program.checkpoint import Breakpoint, Checkpoint, CheckpointError, Edit, Stop
 from .program.record import Entry
 
 # The kinds of the values that a view shows by default: those that hold a number, a yes/no, an enum
@@ -154,7 +153,7 @@ class Session:
         another program or of another version of the engine is refused by name (`CheckpointError`),
         as `napkin.engine.resume` refuses it, and so is one of another configuration than
         `configuration` (when it is given), with the fields that differ."""
-        if program_digest(program) != checkpoint.program:
+        if program_digest(program) != program_digest(checkpoint.program):
             raise CheckpointError('the checkpoint is of another program: the SHA-256 of its bytes differs')
         if engine_digest() != checkpoint.engine:
             raise CheckpointError(
@@ -264,7 +263,7 @@ class Session:
 
     def save(self, path):
         """Write the checkpoint at which the run waits, with its edits, to `path`
-        (`napkin.program.checkpoint.dumps`): whole or not at all, through a new file in the same
+        (`napkin.engine.timeline.dumps`): whole or not at all, through a new file in the same
         folder. `load` goes on from it, in this process or another."""
         data = dumps(self._waiting())
         path = Path(path)

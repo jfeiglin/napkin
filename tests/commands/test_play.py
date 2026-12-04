@@ -247,7 +247,7 @@ def test_play_refuses_a_location_where_it_cannot_stop_and_a_checkpoint_that_is_n
     assert 'give no --break' in played(capsys, monkeypatch, model, '--from', path, '--break', SWITCH).err
     found = played(capsys, monkeypatch, model, '--from', path)
     assert found.code == 1
-    assert found.err.rstrip().endswith('this napkin reads format 2 [checkpoint]')
+    assert found.err.rstrip().endswith('this napkin reads format 3 [checkpoint]')
     found = played(capsys, monkeypatch, model, '--break', SWITCH, '--value', 'depot.wait')
     assert (
         found.code == 2 and '--value depot.wait: no value of the model; did you mean depot.waits' in found.err

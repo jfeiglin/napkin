@@ -13,7 +13,7 @@ from __future__ import annotations
 import pytest
 
 from napkin.engine.report import Lag, report
-from napkin.engine.timeline import Plan, Run, read, resume, run
+from napkin.engine.timeline import Plan, Run, dumps, loads, read, resume, run
 from napkin.program.build import (
     BOOL,
     SINK,
@@ -33,7 +33,7 @@ from napkin.program.build import (
     value,
     when,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, CheckpointError, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint, CheckpointError
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
 from tests.engine.resume_parity import assert_resume_parity

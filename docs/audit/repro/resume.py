@@ -14,9 +14,9 @@ value of the logical state that differs. Nothing is patched.
 import sys
 
 import napkin
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.engine.timeline import saved as saved_module
-from napkin.program.checkpoint import Breakpoint, CheckpointError, dumps, loads
+from napkin.program.checkpoint import Breakpoint, CheckpointError
 
 FOLDER = 'scenarios/water_controls_wipe/variants/washington_dc'
 BREAKPOINT = 'Utility.controls_back.step[0]'

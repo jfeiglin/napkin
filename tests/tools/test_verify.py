@@ -204,6 +204,53 @@ def test_changed_lists_each_case_with_its_first_difference_and_counts_its_kind(t
     assert shown['broken'] == 'invariant bounds tank.water at 1 h: -1.0 is out of its range [0, None]'
 
 
+def test_a_capture_keeps_each_checkpoint_as_the_process_that_loads_its_file_sees_it(captured):
+    assert captured['capture'] == verify.CAPTURE
+    (checkpoint,) = captured['checkpoints']
+    head, _, body = checkpoint.partition('\n')
+    assert head == 'napkin checkpoint 3'
+    data = json.loads(body)
+    assert data['$'] == 'Checkpoint' and data['engine'] == '<engine>' and len(data['program']) == 64
+    # The file holds no record and no logical state: the process that loads it makes them again.
+    assert data['record']['$'] == 'Record' and data['state']['$'] == 'State'
+    assert isinstance(data['saved'], str)
+
+
+def left_out(data):
+    """JSON as a capture of the first version wrote it: a manifest or a configuration without its method
+    when the engine chooses it, and without its residues and its coverage note when it has none."""
+    if isinstance(data, list):
+        return [left_out(item) for item in data]
+    if not isinstance(data, dict):
+        return data
+    data = {name: left_out(item) for name, item in data.items()}
+    if data.get('$') in ('Manifest', 'Configuration'):
+        for name in ('method', 'residues', 'unchecked_time_rates'):
+            if name in data and not data[name]:
+                del data[name]
+    return data
+
+
+def first_version(text):
+    head, newline, body = text.rpartition('\n')
+    return head + newline + json.dumps(left_out(json.loads(body)), separators=(',', ':'))
+
+
+def test_a_capture_of_the_first_version_reads_with_the_fields_that_it_left_out(tmp_path, captured):
+    old = {name: value for name, value in captured.items() if name != 'capture'}
+    old = {
+        **old,
+        'record': first_version(old['record']),
+        'resumed': first_version(old['resumed']),
+        'checkpoints': [first_version(text) for text in old['checkpoints']],
+    }
+    assert old['record'] != captured['record']
+    write(tmp_path, old, captured['case'])
+    found = verify._load(verify._file(tmp_path, captured['case']))
+    for name in ('record', 'resumed', 'checkpoints'):
+        assert found[name] == captured[name]
+
+
 def test_an_exact_difference_gives_its_size_and_a_broken_rule_is_a_difference_in_each_mode(captured):
     (kind, text), *_ = verify.compare_one(captured, edited(captured, raised), exact=True)[0]
     assert kind == 'value' and text.startswith('record: history tank.water, piece ')

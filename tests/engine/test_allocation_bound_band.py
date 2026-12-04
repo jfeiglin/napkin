@@ -4,8 +4,8 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, read
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.engine.timeline import Plan, Run, dumps, loads, read
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.record import Key
 from tests.engine.resume_parity import assert_resume_parity
 from tests.engine.test_local_sharing_rule import compare

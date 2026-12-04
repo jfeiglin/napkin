@@ -9,9 +9,9 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, read, resume
+from napkin.engine.timeline import Plan, Run, dumps, loads, read, resume
 from napkin.model.compile import compile_text
-from napkin.program.checkpoint import Breakpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint
 from napkin.program.record import Key
 from tests.engine.resume_parity import assert_resume_parity
 

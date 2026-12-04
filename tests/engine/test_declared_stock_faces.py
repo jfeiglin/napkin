@@ -6,10 +6,10 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, read
+from napkin.engine.timeline import Plan, Run, dumps, loads, read
 from napkin.engine.timeline.declared import DeclaredWay, MovingDeclared
 from napkin.model.compile import compile_text
-from napkin.program.checkpoint import Breakpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Configuration, Request
 from tests.engine.test_random_solvers import program
 from tests.reference.from_program import run_of, value_at
