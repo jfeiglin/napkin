@@ -1,20 +1,18 @@
 """The contract between the engine and HiGHS (docs/design/decisions.md, change 41).
 
 The engine uses HiGHS through its public Python interface, `highspy`, and only
-`napkin/engine/solve/highs.py` imports it. The solve library (`solve/kept.py`, `scaled.py`) and the
-allocation at the bounds of a component (`allocation.py`) read the names of that module. A release of
-highspy can rename, move or change a part of the interface. These tests fail first, before a run gives
-another answer:
+`napkin/engine/solve/highs.py` imports it. The solve library (`solve/kept.py`, `scaled.py`) reads the
+names of that module. A release of highspy can rename, move or change a part of the interface. These
+tests fail first, before a run gives another answer:
 
 - the installed library is the version that `requirements.lock` pins, and `pyproject.toml` admits it;
 - only the one module reads the library, and only its public names; no module reads the copy of
   HiGHS that SciPy bundles;
 - each name, method, field and option of HiGHS that the engine uses exists;
-- the engine's two paths to HiGHS give linprog's answers: `highs.solve` (the allocation at the
-  bounds of a component) and the instance of a solve (`Kept`, the solve library), on a feasible, an
-  infeasible and an unbounded program, and on a warm start from a basis as data (the numbers of the
-  statuses, as a solver holds it and a checkpoint saves it). The QP of the distance method gives its
-  closed form.
+- the engine's path to HiGHS, the instance of a solve (`Kept`, the solve library), gives linprog's
+  answers on a feasible, an infeasible and an unbounded program, and on a warm start from a basis as
+  data (the numbers of the statuses, as a solver holds it and a checkpoint saves it). The QP of the
+  distance method gives its closed form.
 """
 
 import ast
@@ -188,17 +186,6 @@ def test_each_part_of_highs_that_the_engine_uses_exists():
     for status in MEMBERS['HighsBasisStatus']:
         member = getattr(highs.HighsBasisStatus, status)
         assert highs.HighsBasisStatus(int(member)) == member
-
-
-def test_the_fast_path_gives_linprogs_answers():
-    for program in (FEASIBLE, INFEASIBLE, UNBOUNDED):
-        c, a_ub, b_ub, bounds = program
-        got, want = highs.solve(c, a_ub, b_ub, None, None, bounds), reference(*program)
-        assert (got.success, got.status) == (want.success, want.status)
-        if want.success:
-            assert got.x.tobytes() == want.x.tobytes()
-    assert reference(*FEASIBLE).x.tolist() == [3.0, 1.0]
-    assert (reference(*INFEASIBLE).status, reference(*UNBOUNDED).status) == (2, 3)
 
 
 def test_the_instance_of_a_solve_gives_linprogs_answers():

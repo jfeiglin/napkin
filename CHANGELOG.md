@@ -180,6 +180,20 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - The reads of the step cap keep the settings that do not move in a step, and calculate again only
   those that read a store that moves, the time, a rate or a keyed read. The long runs of
   water_controls_wipe now take 1.3 to 1.7 times as long as before the cap (L2).
+- Changed: the plan gives Component each set whose rates move, whose flows are directed and that
+  reads no keyed read that moves, whatever its size and its endpoint settings. The limits of 150
+  stocks (`COMPONENT_MOST_STORES`), of one flow on each side of a stock and of no endpoint settings
+  go: one rule decides where a segment takes a closed form. The affine form takes the rates that local
+  sharing gives at its start, also where an endpoint capacity binds, while every rate and every
+  endpoint setting stays constant. The compartments hold no endpoint setting, and their exponential
+  moves at most 100 stocks (`EXPONENTIAL_MOST_STORES`): from about 100 stocks on, the loop is faster
+  (audit 3.3) (L3).
+- Fixed: Component gave a wrong answer with no failure where local sharing raises a flow that asks
+  nothing, through an empty stock or the request of an endpoint: its closed form held the stock that
+  the flow drains, and each rate that reads it, constant. The classifier now proves a stock constant
+  only where no flow that local sharing can raise meets it (`Classifier.carriers`) (L3).
+- `Plan.rigid` reads what a capacity gives, not its text: `capacity = formula(this.use.request)`
+  makes a flow rigid, as a capacity that repeats the text of its request does (L3).
 - Changed: each solve of a declared solver makes a fresh HiGHS instance from the problem of the
   moment, starting from the basis of the last solve, which a checkpoint holds as data. The edits of
   one kept instance and their retries go (S2).

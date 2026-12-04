@@ -126,7 +126,7 @@ def _draining(sparse):
     b.setup(start(named('tank').tick))
     return Case(
         b.finish(),
-        Configuration(Request(5)),
+        Configuration(Request(5), method=SPARSE if sparse else None),
         stages('tank.tick', 5),
         frozenset({SPARSE if sparse else COMPONENT}),
     )
@@ -138,7 +138,8 @@ def draining():
 
 
 def draining_sparse():
-    """The same tank with an outflow capacity (50 L/h, which never binds): the sparse integrator."""
+    """The same tank with an outflow capacity (50 L/h, which never binds), on the sparse integrator,
+    which the configuration chooses."""
     return _draining(True)
 
 

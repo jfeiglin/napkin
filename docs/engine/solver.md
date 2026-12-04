@@ -20,7 +20,7 @@ The code:
 | `napkin/engine/solve/distance.py` | The two distance steps. |
 | `napkin/engine/solve/kept.py` | The HiGHS instance of a program, the numbers of its final basis, and the QP of HiGHS. |
 | `napkin/engine/solve/exact.py` | One refined linear solve: the exact numbers of a basis and of an active set. |
-| `napkin/engine/solve/highs.py` | The engine's one access to HiGHS (`highspy`), and the linear programs of the allocation at a bound, as linprog solves them. |
+| `napkin/engine/solve/highs.py` | The engine's one access to HiGHS (`highspy`): the names of the library that the solve library reads. |
 | `napkin/engine/solve/failures.py` | The named failures. |
 
 ## What a solver decides

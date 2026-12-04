@@ -185,7 +185,7 @@ def test_sparse_template_filters_each_member_at_its_own_scale(through_choice):
     from napkin.engine.timeline.sparse import Sparse
     from napkin.program.build import endpoint, flow, ifelse, input_
 
-    cfg = Configuration(Request(1))
+    cfg = Configuration(Request(1), method='sparse')
 
     def requests(sample_l):
         b = Builder(UNITS)

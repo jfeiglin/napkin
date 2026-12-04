@@ -32,7 +32,11 @@ plant:
 """
     model = compile_text(source, {'h': {'time': 1}, 'L': {'volume': 1}}).program
     key = Key('plant', (delivery_into,))
-    config = Configuration(Request(1, everything=False, keys=(key,)), numerics=Numerics(max_evaluations=512))
+    config = Configuration(
+        Request(1, everything=False, keys=(key,)),
+        numerics=Numerics(max_evaluations=512),
+        method='sparse' if cap else None,
+    )
     record = run(model, config)
     return record, lambda: read(record, model, [key], [1])[0].values[0]
 

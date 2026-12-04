@@ -35,12 +35,10 @@ reads. The plan gives each set its method by these rules, in this order:
 2. A pipe with no stock at either end runs on Sparse when its inputs move, else on Lines.
 3. A set whose rates do not move runs on Family when it has one directed flow and no endpoint
    settings. Any other such set runs on Lines.
-4. A set whose rates move runs on Component when all of these hold:
-   - all its flows are directed (no route, no flow with legs);
-   - no endpoint of its stocks has a setting;
-   - no keyed read that it reads moves;
-   - it has at most 150 stocks (`COMPONENT_MOST_STORES` of `numerics.py`);
-   - each stock meets at most one flow on each side.
+4. A set whose rates move runs on Component when all its flows are directed (no route, no flow with
+   legs) and no keyed read that it reads moves, at any size and with any endpoint settings. Each of
+   its segments takes a closed form where one holds, and the integration loop of Sparse runs the
+   others ([Component](#component)).
 5. Any other set whose rates move runs on Sparse.
 
 An endpoint setting is a capacity or a request of an `outflow` or an `inflow`, or a stage statement
@@ -86,12 +84,10 @@ tank:
         request = formula(this.water / (5 h))
 
 basin:
-    water: L = 20 in [0, 40]
-        outflow.capacity = 3 L/h
-    flow out_a: this.water -> SINK
-        request = formula(this.water / (5 h))
-    flow out_b: this.water -> SINK
-        request = 1 L/h
+    west: L = 20 in [0, 40]
+    east: L = 0 in [0, 40]
+    flow level: this.west <-> this.east
+        request = formula((this.west - this.east) / (5 h))
 
 provider:
     store: L = 30 in [0, 30]
@@ -130,7 +126,7 @@ for found in Plan.of(model.program, model.configuration).sets:
 | `pipe` | Family | One directed flow, a constant request, no endpoint settings. |
 | `junction` | Lines | Two flows share an endpoint with a capacity. |
 | `tank` | Component | The request reads the moving stock. |
-| `basin` | Sparse | The request moves, and the stock has an endpoint setting and two outflows. |
+| `basin` | Sparse | The request moves, and the flow is a route. |
 | `provider` | Declared | A solver owns the flow, and its problem reads nothing that moves. |
 | `mover` | MovingDeclared | The solver's constraint reads the moving stock. |
 
@@ -172,23 +168,40 @@ stock is a straight line.
   nearest their targets. A part whose problem has no answer stops the run by name
   (`sharing_failed`).
 - Sometimes every flow is directed and rigid, and no endpoint has a capacity or a request. Then a
-  moment solves only the groups downstream of the change, upstream first.
+  moment solves only the groups downstream of the change, upstream first. A flow is rigid where its
+  capacity gives at most its request at every state (`Plan.rigid`): a capacity that names the request
+  (`formula(this.use.request)`) or repeats its formula, or a capacity at most the request where both
+  hold between moments (captured values or inputs).
 
 Where local sharing has no defined answer, the run stops and names the stocks. This occurs for a
 ring of empty stocks that feed one another, and for a ring of full stocks that pass room around.
 
 ## Component
 
-`napkin/engine/timeline/component.py` gives one connected set whose rates move, where the plan expects
-closed forms. It is Sparse (below), with one difference: at the start of each segment,
+`napkin/engine/timeline/component.py` gives one connected set whose rates move and whose flows are
+directed. It is Sparse (below), with one difference: at the start of each segment,
 `kernels.Classifier` reads the structure of the segment, and where it proves one of two closed forms,
 that form gives the segment, with no step of a solver (`ComponentWay._closed`):
 
-1. **Affine.** When every rate, request and capacity stays constant through the segment, each stock is
-   a straight line, exactly.
-2. **Compartments.** When the moving stocks form a positive linear system of compartments, the
-   segment is the matrix exponential of the system (`kernels.MatrixExponential`), exactly. A stock
-   whose rate reads no stock is a line.
+1. **Affine.** When every rate, request and capacity stays constant through the segment, those of the
+   endpoints that its flows meet too, each stock is a straight line, exactly. The rates of the line
+   are those that local sharing gives at the start of the segment, so an endpoint capacity that binds
+   there binds through the segment.
+2. **Compartments.** When the moving stocks form a positive linear system of compartments, and no
+   endpoint that the flows meet has a setting, the segment is the matrix exponential of the system
+   (`kernels.MatrixExponential`), exactly. A stock whose rate reads no stock is a line. The
+   exponential moves at most 100 stocks (`EXPONENTIAL_MOST_STORES` of `numerics.py`).
+
+A rate that reads only stocks that stay constant is constant. A stock stays constant where no flow
+that meets it can carry (`Classifier.carriers`). A flow whose rate is proved zero carries nothing,
+unless local sharing raises it: an empty stock passes on what its outflows ask, a full stock what its
+inflows ask, and the request of an endpoint raises the flows that it meets.
+
+The exponential of n stocks costs about n³, and the record reads it at each point of each fit. Over
+24 h, a chain of linear compartments ran faster on the loop than in closed form from about 140
+stocks, and a fan of stocks that all read one from about 100. So a segment whose exponential would
+move more than 100 stocks runs on the loop. The size of the set does not matter: a segment of a large
+set whose moving stocks are few takes its closed form.
 
 A closed form ends at the horizon or where a stock reaches a bound. At each moment of the run, it
 starts again from the state there, as a run resumed from that moment does (`ComponentWay.observe`).

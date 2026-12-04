@@ -222,7 +222,7 @@ def test_sparse_template_rows_keep_their_own_branches():
     )
     builder.table('cells', cell, [{'mark': 3}, {'mark': 0.5}, {'mark': 4}, {'mark': 0.25}])
     program = builder.finish()
-    config = Configuration(Request(2))
+    config = Configuration(Request(2), method='sparse')
     _, _, ways = Run(Plan.of(program, config)).prepare()
     assert [way.method for way in ways] == ['sparse']
     record = run(program, config)
@@ -259,7 +259,9 @@ def test_a_located_switch_belongs_to_the_scheduled_moment_only_inside_its_time_b
         ),
     )
     builder.setup(start(named('tank').look))
-    program, config = builder.finish(), Configuration(Request(2), numerics=Numerics(crossing=crossing))
+    method = 'sparse' if way == 'Sparse' else None
+    program = builder.finish()
+    config = Configuration(Request(2), numerics=Numerics(crossing=crossing), method=method)
     _, _, (instance,) = Run(Plan.of(program, config)).prepare()
     assert type(instance).__name__ == way
     record = run(program, config)
@@ -302,7 +304,7 @@ def test_a_clock_inside_the_comparison_band_of_a_stage_keeps_its_outgoing_rate(g
         b.entity('provider', solver('dispatch', given('fill', tank.fill), solve_for(local.fill.actual_rate)))
     b.setup(start(named('tank').look))
     program = b.finish()
-    rec = run(program, Configuration(Request(3)))
+    rec = run(program, Configuration(Request(3), method='sparse' if way == 'sparse' else None))
     assert rec.failure is None
     (clock,) = rec.entries('contact', 'tank.fill')
     assert clock.t == float(at) and clock.detail('located') == 2
@@ -337,7 +339,7 @@ def test_a_grouped_clock_switch_stays_consumed_through_two_short_subsequent_wait
         ),
     )
     builder.setup(start(named('tank').look))
-    program, config = builder.finish(), Configuration(Request(3))
+    program, config = builder.finish(), Configuration(Request(3), method='sparse' if capped else None)
     paused = Run(Plan.of(program, config), [Breakpoint('tank.look.step[2]')])
     stop = paused.run()
     assert isinstance(stop, Checkpoint)
@@ -372,7 +374,7 @@ def test_one_read_samples_only_its_moving_set_and_a_stop_keeps_the_samples(cappe
         ),
     )
     builder.setup(start(named('clinic').look))
-    program, config = builder.finish(), Configuration(Request(4))
+    program, config = builder.finish(), Configuration(Request(4), method='sparse' if capped else None)
     samples = []
     publish = Ways.publish
 
@@ -431,7 +433,7 @@ def test_a_departed_moving_flow_counts_in_the_opening_total_and_its_next_delay(c
         ),
     )
     b.setup(start(named('clinic').extra), start(named('clinic').take))
-    program, config = b.finish(), Configuration(Request(5))
+    program, config = b.finish(), Configuration(Request(5), method='sparse' if capped else None)
     paused = Run(Plan.of(program, config), [Breakpoint('clinic.take.step[0]')])
     stop = paused.run()
     assert isinstance(stop, Checkpoint)
@@ -459,7 +461,7 @@ def test_a_segment_can_leave_a_switch_and_return_to_it(capped):
         flow('drain', this.water, SINK, request=formula(t * q(1, 'L/h/h'))),
     )
     program = builder.finish()
-    record = run(program, Configuration(Request(2.25)))
+    record = run(program, Configuration(Request(2.25), method='sparse' if capped else None))
     assert record.failure is None
     assert read(record, program, ['tank.water'], [1, 2, 2.25])[0].values == pytest.approx([1.5, 1, 19 / 32])
 
@@ -467,7 +469,7 @@ def test_a_segment_can_leave_a_switch_and_return_to_it(capped):
 @pytest.mark.parametrize('capped', [False, True])
 def test_nearness_in_litres_cannot_make_a_later_switch_due(capped):
     """At 1 h the level is inside the quantity band, but its crossing is still later."""
-    config = Configuration(Request(1.1))
+    config = Configuration(Request(1.1), method='sparse' if capped else None)
     (room,) = band_samples(config, 100.0001, multiples=(0.02,))
     builder = Builder(UNITS)
     builder.entity(
@@ -494,7 +496,7 @@ def test_nearness_in_litres_cannot_make_a_later_switch_due(capped):
 @pytest.mark.parametrize('multiple,expected', [(0.02, 0), (2, 0.0002)])
 def test_reallocation_at_a_stage_uses_the_stocks_own_bound_band(capped, multiple, expected):
     """At 1 h the tank holds 100.0001 L. Headroom lies inside or outside its band."""
-    config = Configuration(Request(1.1))
+    config = Configuration(Request(1.1), method='sparse' if capped else None)
     (room,) = band_samples(config, 100.0001, multiples=(multiple,))
     builder = Builder(UNITS)
     builder.entity(
@@ -535,7 +537,7 @@ def test_a_falling_request_reaches_zero_without_spending_negative_water(capped):
         flow('fill', SOURCE, this.water, request=formula(fmax(rate(0), rate(1) - t * q(1, 'L/h/h')))),
     )
     program = builder.finish()
-    record = run(program, Configuration(Request(2)))
+    record = run(program, Configuration(Request(2), method='sparse' if capped else None))
     assert record.failure is None
     assert read(record, program, ['tank.water'], [0.5, 1, 2])[0].values == pytest.approx([3 / 8, 0.5, 0.5])
 
@@ -607,7 +609,8 @@ def test_a_clock_switch_and_an_independent_bound_both_reach_the_same_stage(cappe
     )
     builder.setup(start(named('plant').look))
     program = builder.finish()
-    config = Configuration(Request(2), numerics=Numerics(crossing=crossing))
+    method = 'sparse' if capped else None
+    config = Configuration(Request(2), numerics=Numerics(crossing=crossing), method=method)
     work = Run(Plan.of(program, config))
     record = work.run()
     assert record.failure is None
@@ -634,7 +637,7 @@ def test_an_authored_negative_request_on_the_new_side_still_fails(capped):
         value('water', 'L', 0, lower=0, inflow=endpoint(capacity=rate(10)) if capped else None),
         flow('fill', SOURCE, this.water, request=formula(ifelse(this.water < q(1, 'L'), rate(1), rate(-1)))),
     )
-    record = run(builder.finish(), Configuration(Request(2)))
+    record = run(builder.finish(), Configuration(Request(2), method='sparse' if capped else None))
     assert record.failure is not None
     assert record.failure.t == pytest.approx(1, abs=1e-8)
     assert 'Negative flow rates' in record.failure.detail('message')

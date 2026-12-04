@@ -128,7 +128,7 @@ def test_a_failed_stage_records_the_paid_prefix_of_an_unrelated_solver():
         event('tick', after(q(1, 'h'), add(this.count, 1))),
     )
     b.setup(start(named('clock').tick))
-    live = Run(Plan.of(b.finish(), Configuration(Request(3))))
+    live = Run(Plan.of(b.finish(), Configuration(Request(3), method='sparse')))
     record = live.run()
     assert record.failure is not None and record.end == 1
     assert live.ways.sets[live.ways.set_of['tank.water']][0].way == 'sparse'
@@ -155,7 +155,8 @@ def test_a_leak_breaks_an_inclusive_assertion_only_at_the_band_exit(factor, meth
     )
     numeric = Numerics(rtol=factor, atol_factor=factor / 10)
     program = b.finish()
-    live = Run(Plan.of(program, Configuration(Request(2), numerics=numeric)))
+    forced = 'sparse' if method == 'sparse' else None
+    live = Run(Plan.of(program, Configuration(Request(2), numerics=numeric, method=forced)))
     record = live.run()
     assert live.ways.sets[live.ways.set_of['vat.stock']][0].way == method
     exit_time = (1000 - 999.999) + factor * 999.999

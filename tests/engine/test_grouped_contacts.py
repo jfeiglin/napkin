@@ -98,7 +98,7 @@ def fill(gap, way='family', scale=None):
 def test_a_bound_on_either_side_of_a_scheduled_stage(fraction, way):
     tolerance = Numerics().crossing
     gap = fraction * tolerance
-    program, config = fill(gap, way), Configuration(Request(2))
+    program, config = fill(gap, way), Configuration(Request(2), method='sparse' if way == 'sparse' else None)
     made = Run(Plan.of(program, config))
     record = made.run()
     connected = made.ways.sets[made.ways.set_of['tank.water']][0]
@@ -148,7 +148,7 @@ def test_a_bound_on_either_side_of_a_scheduled_stage(fraction, way):
 @pytest.mark.parametrize('way', WAYS)
 def test_a_bound_grouped_with_an_edit_keeps_the_edit_and_timing_entry(way):
     gap = Numerics().crossing / 20
-    program, config = fill(gap, way), Configuration(Request(2))
+    program, config = fill(gap, way), Configuration(Request(2), method='sparse' if way == 'sparse' else None)
     made = Run(Plan.of(program, config), (Breakpoint('reader.look.step[0]'),))
     stop = made.run()
     assert isinstance(stop, Checkpoint)

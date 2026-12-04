@@ -1,15 +1,18 @@
 """The choice of the method of each connected set (docs/engine/methods.md): the engine's own rule, a
 method that the configuration forces (`Configuration.method`), and the methods that can hold each set
-of a run (`napkin.engine.methods_for`)."""
+of a run (`napkin.engine.methods_for`); where Component takes a closed form, which every method that
+holds the set must agree with; and which flows are rigid, which Lines reads (`Plan.rigid`)."""
 
 import itertools
+import math
 from dataclasses import replace
 
 import pytest
 
 from napkin.engine import methods_for, read, run
+from napkin.engine.continuous import kernels
+from napkin.engine.continuous.kernels import Affine, MatrixExponential
 from napkin.engine.failures import SimulationError
-from napkin.engine.numerics import COMPONENT_MOST_STORES
 from napkin.engine.timeline import Plan, Run, resume
 from napkin.engine.timeline.component import ComponentWay
 from napkin.engine.timeline.family import Family
@@ -49,13 +52,10 @@ tank:
 
 def groups():
     """A group of each combination of the facts that the choice reads."""
-    for solver, moves, stores, single, directed, settled, looked, once, integrates in itertools.product(
-        (False, True),
-        (False, True),
-        (0, 1, COMPONENT_MOST_STORES, COMPONENT_MOST_STORES + 1),
-        *[(False, True)] * 6,
+    for solver, moves, stores, single, directed, settled, looked, integrates in itertools.product(
+        (False, True), (False, True), (0, 1, 1000), *[(False, True)] * 5
     ):
-        yield Group('a.flow', solver, moves, stores, single, directed, settled, looked, once, integrates)
+        yield Group('a.flow', solver, moves, stores, single, directed, settled, looked, integrates)
 
 
 def documented(group):
@@ -69,15 +69,7 @@ def documented(group):
         return 'sparse' if group.moves else 'lines'
     if not group.moves:
         return 'family' if group.single and not group.settled else 'lines'
-    if (
-        group.directed
-        and not group.settled
-        and not group.looked
-        and group.stores <= COMPONENT_MOST_STORES
-        and group.once
-    ):
-        return 'component'
-    return 'sparse'
+    return 'component' if group.directed and not group.looked else 'sparse'
 
 
 def test_the_engine_chooses_by_the_documented_rule_a_method_that_holds_the_set():
@@ -190,3 +182,222 @@ def test_a_checkpoint_keeps_the_method_and_a_resumed_run_uses_it():
     record = resume(model.program, checkpoint)
     assert record.failure is None and record.manifest.method == 'sparse'
     assert_resume_parity(model.program, config, run(model.program, config), record)
+
+
+# Sets on Component that local sharing raises or caps beyond the rates of their flows. A closed form
+# takes the rates that local sharing gives at its start, so it holds a segment only where nothing
+# that sharing reads moves in it: the flows that it can raise, through an empty store or an endpoint's
+# request, move what they drain, and an endpoint's setting holds no compartments (`kernels`). Each
+# method that holds the set gives the exact levels.
+SHARED = {
+    # An outflow capacity of 3 L/h binds at the start: the tank falls at 3 L/h to 10 L at 10/3 h, then
+    # as w' = -w/5 - 1, so w = 15 e^(-(t - 10/3)/5) - 5, and it is empty at 10/3 + 5 ln 3 h.
+    'binds': (
+        """scenario "Basin"
+    horizon 10 h
+basin:
+    water: L = 20 L in [0 L,]
+        outflow.capacity = 3 L/h
+    flow a: this.water -> SINK
+        request = formula(this.water / (5 h))
+    flow b: this.water -> SINK
+        request = 1 L/h
+""",
+        'basin.water',
+        [1, 10 / 3, 5, 8, 10],
+        [17, 10, 15 * math.exp(-1 / 3) - 5, 15 * math.exp(-14 / 15) - 5, 0],
+    ),
+    # An outflow capacity of 4 L/h binds from 8 L on: w = 20 (1 - e^(-t/2)) to 2 ln(5/3) h, then
+    # w = 8 + 6 (t - 2 ln(5/3)).
+    'binds_later': (
+        """scenario "Tank"
+    horizon 3 h
+tank:
+    water: L = 0 L in [0 L,]
+        outflow.capacity = 4 L/h
+    flow fill: SOURCE -> this.water
+        request = 10 L/h
+    flow leak: this.water -> SINK
+        request = formula(this.water / (2 h))
+""",
+        'tank.water',
+        [0.5, 1, 2, 3],
+        [20 * (1 - math.exp(-0.25)), 20 * (1 - math.exp(-0.5))]
+        + [8 + 6 * (t - 2 * math.log(5 / 3)) for t in (2, 3)],
+    ),
+    # An outflow capacity that reads the tank caps a constant request: w = 20 e^(-t/5).
+    'capacity_moves': (
+        """scenario "Tank"
+    horizon 4 h
+tank:
+    water: L = 20 L in [0 L,]
+        outflow.capacity = formula(this.water / (5 h))
+    flow drain: this.water -> SINK
+        request = 10 L/h
+""",
+        'tank.water',
+        [1, 2, 4],
+        [20 * math.exp(-t / 5) for t in (1, 2, 4)],
+    ),
+    # An outflow request of 3 L/h raises a flow that asks nothing: a = 10 - 3t, and b, which fills at
+    # a / 1 h, holds 10t - 1.5t^2.
+    'endpoint_request': (
+        """scenario "Raised"
+    horizon 2 h
+a:
+    water: L = 10 L in [0 L,]
+        outflow.request = 3 L/h
+b:
+    water: L = 0 L in [0 L,]
+pipe:
+    flow out: a.water -> SINK
+        request = 0 L/h
+    flow fill: SOURCE -> b.water
+        request = formula(a.water / (1 h))
+""",
+        'b.water',
+        [0.5, 1, 2],
+        [10 * t - 1.5 * t * t for t in (0.5, 1, 2)],
+    ),
+    # An empty store passes on what its outflow asks (D15): the flow into it, which asks nothing,
+    # carries a / 1 h, so a = 10 e^(-t).
+    'empty_store': (
+        """scenario "Raised"
+    horizon 2 h
+a:
+    water: L = 10 L in [0 L,]
+b:
+    water: L = 0 L in [0 L,]
+pipe:
+    flow f: a.water -> b.water
+        request = 0 L/h
+    flow g: b.water -> SINK
+        request = formula(a.water / (1 h))
+""",
+        'a.water',
+        [0.5, 1, 2],
+        [10 * math.exp(-t) for t in (0.5, 1, 2)],
+    ),
+}
+
+
+@pytest.mark.parametrize(('text', 'path', 'times', 'expected'), SHARED.values(), ids=SHARED)
+def test_a_closed_form_holds_only_where_local_sharing_gives_the_rates_that_it_takes(
+    text, path, times, expected
+):
+    model = compile_text(text, UNITS)
+    assert set(methods_for(model.program, model.configuration).values()) == {('component', 'sparse')}
+    for method in ('component', 'sparse'):
+        record = run(model.program, replace(model.configuration, method=method))
+        assert record.failure is None, (method, record.failure)
+        (found,) = read(record, model.program, [path], times)
+        assert found.values == pytest.approx(expected, rel=1e-7, abs=1e-9), method
+
+
+def spied(monkeypatch):
+    """The kind of each closed form that Component takes from now on (None where the loop runs)."""
+    forms = []
+    closed = ComponentWay._closed
+
+    def spy(self, until):
+        found = closed(self, until)
+        forms.append(None if found is None else type(found[0].solution))
+        return found
+
+    monkeypatch.setattr(ComponentWay, '_closed', spy)
+    return forms
+
+
+def test_a_closed_form_takes_the_capacity_of_an_endpoint_that_binds_through_its_segment(monkeypatch):
+    """The request of b's outflow reads a, which is empty and fed by nothing, so it asks 2 L/h through
+    the run, and the outflow capacity of 1 L/h binds: b = 10 - t. Component takes that line in one
+    closed form, with the rate that local sharing gives."""
+    forms = spied(monkeypatch)
+    text = """scenario "Capped"
+    horizon 4 h
+a:
+    water: L = 0 L in [0 L,]
+    flow out: this.water -> SINK
+        request = 1 L/h
+b:
+    water: L = 10 L in [0 L,]
+        outflow.capacity = 1 L/h
+    flow out: this.water -> SINK
+        request = formula(a.water / (1 h) + 2 L/h)
+"""
+    model = compile_text(text, UNITS)
+    record = run(model.program, model.configuration)
+    assert record.failure is None, record.failure
+    assert forms == [Affine]
+    (b,) = read(record, model.program, ['b.water'], [1, 4])
+    assert b.values == pytest.approx([9, 6], rel=1e-12)
+
+
+CHAIN = """scenario "A chain"
+    horizon 4 h
+a:
+    water: L = 10 L in [0 L,]
+    flow out: this.water -> b.water
+        request = formula(this.water / (1 h))
+b:
+    water: L = 0 L in [0 L,]
+    flow out: this.water -> SINK
+        request = formula(this.water / (2 h))
+"""
+
+
+@pytest.mark.parametrize('most', [2, 1])
+def test_the_exponential_of_a_closed_form_moves_at_most_its_number_of_stores(most, monkeypatch):
+    """b = 20 (e^(-t/2) - e^(-t)) L. The exponential moves both stores: Component takes it where it
+    may move two (`EXPONENTIAL_MOST_STORES`), and the loop integrates the segment where it may move
+    one."""
+    monkeypatch.setattr(kernels, 'EXPONENTIAL_MOST_STORES', most)
+    forms = spied(monkeypatch)
+    model = compile_text(CHAIN, UNITS)
+    record = run(model.program, model.configuration)
+    assert record.failure is None, record.failure
+    assert forms == ([MatrixExponential] if most == 2 else [None])
+    (b,) = read(record, model.program, ['b.water'], [1, 2, 4])
+    assert b.values == pytest.approx([20 * (math.exp(-t / 2) - math.exp(-t)) for t in (1, 2, 4)], rel=1e-7)
+
+
+PIPES = """scenario "Two pipes"
+    horizon 4 h
+tank:
+    water: L = 10 L in [0 L,]
+    use: L = 0 L in [0 L,]
+    flow pipe: this.water -> this.use
+        request = 2 L/h
+        capacity = {pipe}
+    flow out: this.use -> SINK
+        request = 3 L/h
+        capacity = formula(this.out.request)
+"""
+
+
+@pytest.mark.parametrize(
+    ('pipe', 'rigid', 'rate'),
+    [
+        ('formula(this.pipe.request)', True, 2),
+        ('2 L/h', True, 2),
+        ('1 L/h', True, 1),
+        ('formula(2 * this.pipe.request)', False, 3),
+        ('4 L/h', False, 3),
+    ],
+)
+def test_a_flow_is_rigid_where_its_capacity_gives_at_most_its_request_at_every_state(pipe, rigid, rate):
+    """`Plan.rigid` decides by what a capacity gives: `formula(this.pipe.request)` is the request at
+    every state, as a captured capacity at most the request is. Where each flow is rigid, a moment of
+    Lines solves downstream only (`Lines.closed`). The empty `use` passes on what `out` asks, 3 L/h,
+    up to the capacity of `pipe`: a rigid pipe carries its request or less, so both carry `rate`."""
+    model = compile_text(PIPES.format(pipe=pipe), UNITS)
+    plan = Plan.of(model.program, model.configuration)
+    machine = Run(plan)
+    record = machine.run()
+    assert record.failure is None, record.failure
+    assert plan.rigid(plan.flows['tank.pipe'], machine.held) is rigid
+    lines = machine.ways.instance_of('tank.pipe')
+    assert type(lines) is Lines and lines.closed is rigid
+    water, out = read(record, model.program, ['tank.water', 'tank.out.actual_rate'], [1, 2])
+    assert water.values == pytest.approx([10 - rate, 10 - 2 * rate], rel=1e-12)
+    assert out.values == pytest.approx([rate, rate], rel=1e-12)

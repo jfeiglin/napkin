@@ -68,9 +68,9 @@ def plant(way):
     """The plant of a way (see the module): `w0` of 3 L (3.25 L on curves, 7 L for a moving solver)
     feeds the pipe at the request `want`, which the tick lowers at 1 h. On arrays the pipe ends at SINK; else it fills `w1`, which drains, on
     lines at 1 L/h, on a component at half of `w1` an hour (each flow with its capacity at its
-    request), on the sparse integrator so with an endpoint setting. A declared solver serves the
-    pipe's rate up to `want`; a moving one up to `want` and to `w0` over an hour, which moves (and
-    stays above `want`: from 7 L, `w0` holds 1 L at 5 h)."""
+    request), on the sparse integrator so with an endpoint setting, which the configuration
+    chooses. A declared solver serves the pipe's rate up to `want`; a moving one up to `want` and to
+    `w0` over an hour, which moves (and stays above `want`: from 7 L, `w0` holds 1 L at 5 h)."""
     b = Builder(UNITS)
     settings = {'outflow': endpoint(capacity=q(100, 'L/h'))} if way == SPARSE else {}
     parts = [
@@ -116,8 +116,8 @@ def paths(way):
     return found + ([] if way in (FAMILY, DECLARED, MOVING) else ['plant.drain.actual_rate'])
 
 
-def ran(program, horizon):
-    made = Run(Plan.of(program, Configuration(Request(horizon))))
+def ran(program, horizon, method=None):
+    made = Run(Plan.of(program, Configuration(Request(horizon), method=method)))
     record = made.run()
     assert record.failure is None, record.failure.detail('message')
     return record, made
@@ -125,8 +125,8 @@ def ran(program, horizon):
 
 @pytest.mark.parametrize('way', WAYS)
 def test_a_value_at_a_time_reads_the_same_in_a_run_that_ends_there_and_in_one_that_goes_on(way):
-    program = plant(way)
-    longer, made = ran(program, LONGER)
+    program, method = plant(way), SPARSE if way == SPARSE else None
+    longer, made = ran(program, LONGER, method)
     found = {
         MOVING if connected.way == DECLARED and connected.moves else connected.way
         for connected, _ in made.ways.sets.values()
@@ -134,7 +134,7 @@ def test_a_value_at_a_time_reads_the_same_in_a_run_that_ends_there_and_in_one_th
     assert found == {way}
     keys = paths(way)
     for t in TIMES:
-        ended, _ = ran(program, t)
+        ended, _ = ran(program, t, method)
         here = [reading.values[0] for reading in read(ended, program, keys, [t])]
         there = [reading.values[0] for reading in read(longer, program, keys, [t])]
         if way in CURVED:

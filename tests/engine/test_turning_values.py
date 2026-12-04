@@ -89,8 +89,9 @@ def watches(level=None, reading=None):
 
 def reservoir(way, *parts, cloud=9, horizon=3, ticking=False):
     """The reservoir of the module on `way`: `solver` (the continuous engine integrates a storm that
-    reads the time), `sparse` (the same storm, on the sparse integrator, which an outflow capacity
-    that never binds puts it on) or `closed` (a cloud of `cloud` L that rains into it: compartments)."""
+    reads the time), `sparse` (the same storm with an outflow capacity that never binds, on the sparse
+    integrator, which the configuration chooses) or `closed` (a cloud of `cloud` L that rains into it:
+    compartments)."""
     b = Builder(UNITS)
     outflow = endpoint(capacity=q(100, 'L/h')) if way == 'sparse' else None
     if way == 'closed':
@@ -111,7 +112,7 @@ def reservoir(way, *parts, cloud=9, horizon=3, ticking=False):
     )
     if ticking:
         b.setup(start(named('reservoir').tick))
-    return b.finish(), Configuration(Request(horizon))
+    return b.finish(), Configuration(Request(horizon), method='sparse' if way == 'sparse' else None)
 
 
 def parabola(level, horizon=4):

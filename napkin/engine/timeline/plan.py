@@ -82,10 +82,10 @@ continuous engine and the record read these names; nothing reads the spelling of
   rule a set of one directed flow with no endpoint settings whose
   rates read nothing that moves runs on arrays with every other such set (`family.py`); any other
   set whose rates read nothing that moves runs on lines (`lines.py`), at any size; a set whose rates
-  move runs as one component of the continuous engine (`component.py`) when its flows are directed,
-  each store meets at most one flow on each side, it has no endpoint settings and at most
-  `COMPONENT_MOST_STORES` stores (`engine/numerics.py`), and on the sparse integrator otherwise
-  (`sparse.py`). A stored value that no flow meets holds its value between moments. A directed flow
+  move runs as one component (`component.py`), whose segments take a closed form where one holds,
+  when its flows are directed and no keyed read that it reads moves, whatever its size and its
+  endpoint settings; any other runs on the sparse integrator (`sparse.py`). A stored value that no
+  flow meets holds its value between moments. A directed flow
   with no store at either end moves nothing, and its set gives `min(request, capacity)` on lines or
   follows its moving inputs, settles as every rate does and stops at zero with its occurrence. A
   request or a capacity may read an
@@ -171,7 +171,6 @@ from ...program.refs import (
 )
 from ..continuous.walk import walked
 from ..failures import Outside, SimulationError
-from ..numerics import COMPONENT_MOST_STORES
 from .collections import Collection, Entries, Keys, MemberFilter, OccurrenceHistory, member_at
 from .pools import pools_of
 
@@ -328,10 +327,9 @@ class Group:
     first flow, or its solver); whether a declared solver owns it; whether it moves (its settings, or
     its solver's problem, read the time or a stock that moves); its number of stocks; whether it is
     one directed flow, and whether all its flows are directed; whether an endpoint of its stocks has
-    a setting (`Plan.settled`); whether a keyed read that it reads moves; whether each of its stocks
-    meets at most one flow on each side; and whether it integrates with another set
-    (`Ways.integration`): it reads a rate of another set that moves between moments, or another set
-    reads its rates so."""
+    a setting (`Plan.settled`); whether a keyed read that it reads moves; and whether it integrates
+    with another set (`Ways.integration`): it reads a rate of another set that moves between moments,
+    or another set reads its rates so."""
 
     name: str
     solver: bool
@@ -341,7 +339,6 @@ class Group:
     directed: bool
     settled: bool
     looked: bool
-    once: bool
     integrates: bool = False
 
 
@@ -350,8 +347,9 @@ def holds(method, group):
     solver's set whose problem does not move, and MovingDeclared every declared solver's set. Of the
     other sets: Sparse holds each; Lines each that does not move; Family each that does not move and
     is one directed flow with no endpoint settings; Component each with stocks whose flows are
-    directed, with no endpoint settings and no keyed read that moves. A set that integrates with
-    another runs with it on Sparse."""
+    directed and that reads no keyed read that moves, at any size and with any endpoint settings: a
+    closed form holds each keyed read as one number through its segment, and a segment that takes no
+    closed form runs as on Sparse. A set that integrates with another runs with it on Sparse."""
     if method in SOLVED:
         return group.solver and (method == MOVING_DECLARED or not group.moves)
     if group.solver:
@@ -361,7 +359,7 @@ def holds(method, group):
     if group.integrates:
         return False
     if method == COMPONENT:
-        return group.stores > 0 and group.directed and not group.settled and not group.looked
+        return group.stores > 0 and group.directed and not group.looked
     return not group.moves and (method == LINES or (group.single and not group.settled))
 
 
@@ -387,9 +385,7 @@ def choose(group, forced=None):
         return SPARSE if group.moves else LINES
     if not group.moves:
         return FAMILY if group.single and not group.settled else LINES
-    if holds(COMPONENT, group) and group.once and group.stores <= COMPONENT_MOST_STORES:
-        return COMPONENT
-    return SPARSE
+    return COMPONENT if holds(COMPONENT, group) else SPARSE
 
 
 @dataclass(frozen=True)
@@ -2792,15 +2788,36 @@ class Plan:
         return Expanded.union(self.expanded(name) for name in names)
 
     def rigid(self, flow, held):
-        """Whether a flow provably never carries more than its request now: its capacity is the same
-        formula as its request, or both are captured and the capacity holds at most the request
-        (`held(name)` gives what a captured setting holds now, which a stage may have written)."""
+        """Whether a flow provably never carries more than its request now: its capacity is its
+        request at every state, or both hold between moments and the capacity holds at most the
+        request (`held(name)` gives what a captured setting or an input holds now, which a stage may
+        have written). The capacity is the request at every state where both give one value
+        (`formula(this.use.request)` gives the request: `meaning`), or are formulas of one
+        expression."""
         if flow.capacity is None:
             return False
-        request, capacity = self.values[flow.request], self.values[flow.capacity]
+        request, capacity = self.meaning(flow.request), self.meaning(flow.capacity)
+        if request.name == capacity.name:
+            return True
         if request.kind == FORMULA or capacity.kind == FORMULA:
             return request.kind == capacity.kind and request.node == capacity.node
-        return float(held(capacity.name)) <= float(held(request.name))
+        if request.kind in (CAPTURE, INPUT) and capacity.kind in (CAPTURE, INPUT):
+            return float(held(capacity.name)) <= float(held(request.name))
+        return False
+
+    def meaning(self, name):
+        """The value that a name gives at every state: its own, or, for a formula that only names
+        another value, what that value gives."""
+        value, seen = self.values[name], {name}
+        while (
+            value.kind == FORMULA
+            and isinstance(value.node, nodes.Ref)
+            and value.node.name in self.values
+            and value.node.name not in seen
+        ):
+            seen.add(value.node.name)
+            value = self.values[value.node.name]
+        return value
 
     # ---- the connected sets ---------------------------------------------------------------------
 
@@ -3013,12 +3030,6 @@ class Plan:
         place = self._place_of()
         for key, (stores, _) in sets.items():
             stores.extend(sorted(stores_of.get(key, ()), key=place))
-        meets = {}
-        for name in flows:
-            for connection in self.flows[name].connections:
-                for side, end in zip(SIDES, (connection.source, connection.sink)):
-                    if end is not None:
-                        meets[end, side] = meets.get((end, side), 0) + 1
         made = []
         for key, (stores, members) in sets.items():
             sid = owner.get(key)
@@ -3077,7 +3088,6 @@ class Plan:
                 directed,
                 settled,
                 looked,
-                all(meets.get((store, side), 0) <= 1 for store in stores for side in SIDES),
             )
             try:
                 method = choose(group, self.configuration.method)

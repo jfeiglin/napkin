@@ -124,9 +124,6 @@ carry. The actual rate says what it carries.
 - A request is soft. A higher objective of a solver can make a rate above the request useful,
   inside every hard limit. A consumer that cannot take more than it asks for says so with a
   capacity: `capacity = formula(this.use.request)`.
-- The Component method treats a formula request as hard only where the capacity repeats the formula
-  of the request. With `formula(this.use.request)`, a set on Component can stop at a stock on its
-  bound between two flows whose requests move ([known issues](../known-issues.md)).
 - A plain `capacity = this.use.request` captures the request at the start only.
 
 A request on an endpoint applies to its total. The same litre can serve the request of a flow, of

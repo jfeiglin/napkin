@@ -88,10 +88,11 @@ def shallow(limit=LIMIT):
         sys.setrecursionlimit(before)
 
 
-def ran(program, horizon):
-    """The record of a run and the run itself, made with the limit lowered."""
+def ran(program, horizon, method=None):
+    """The record of a run and the run itself, made with the limit lowered, on `method` where it is
+    given (`Configuration.method`)."""
     with shallow():
-        made = Run(Plan.of(program, Configuration(Request(horizon))))
+        made = Run(Plan.of(program, Configuration(Request(horizon), method=method)))
         record = made.run()
     assert record.failure is None, record.failure.detail('message')
     return record, made
@@ -344,7 +345,8 @@ def test_a_chain_of_sets_that_read_the_rate_of_the_set_after_settles_level_by_le
 )
 def test_a_rate_that_moves_through_a_chain_of_formulas_integrates_to_its_closed_form(way, depth):
     """A tank of 10 L drains at y / 10 h, y its water through the chain: 10 e^(-t / 10 h) L. With an
-    endpoint setting on the tank, its set runs on the sparse integrator; without, on a component."""
+    endpoint setting on the tank, the configuration runs its set on the sparse integrator; without, on
+    a component."""
     b = Builder(UNITS)
     settings = {'outflow': endpoint(capacity=q(100, 'L/h'))} if way == SPARSE else {}
     tank = b.entity('tank', value('water', 'L', 10, lower=0, **settings))
@@ -352,6 +354,6 @@ def test_a_rate_that_moves_through_a_chain_of_formulas_integrates_to_its_closed_
     request = formula(getattr(chain, f'y{depth - 1}') / q(10, 'h'))
     b.entity('valve', flow('drain', tank.water, SINK, request=request))
     program = b.finish()
-    record, made = ran(program, 5)
+    record, made = ran(program, 5, SPARSE if way == SPARSE else None)
     assert {connected.way for connected, _ in made.ways.sets.values()} == {way}
     assert values(record, program, ['tank.water'], 5) == [pytest.approx(10 * math.exp(-0.5), rel=1e-6)]
