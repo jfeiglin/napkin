@@ -405,17 +405,24 @@ class _Decision:
             for item in start.items:
                 self.keys(item, scope)
         elif isinstance(start, Local):
-            bound = self.paths.bare(start.name, scope)
-            if bound is not None and bound.kind == 'input':
-                self.keys(bound.part.source, check.Scope(scope.template))
+            bound = self.input_of(start, scope)
+            if bound is not None:
+                self.keys(*bound)
 
     def member_keys(self, source, scope, path):
         """The class of the keys of the members that a lookup selects from: the field that the last
         `by` on its way names (members without one are keyed by their order, which is known). A
         lookup that reads the field that keys it (`by(k).at(x).k`) is no exception: the run selects
-        its member before the solve, by the values that the keys have then."""
-        while isinstance(source.start, Where):
-            source = source.start.source
+        its member before the solve, by the values that the keys have then. The way goes through
+        each `where`, and from an input of the solver on through its source (`input_of`)."""
+        while True:
+            start = source.start
+            if isinstance(start, Where):
+                source = start.source
+            elif isinstance(start, Local) and (bound := self.input_of(start, scope)) is not None:
+                source, scope = bound
+            else:
+                break
         if not isinstance(source.start, By):
             return KNOWN
         found = self.paths.of(source, scope).chain[0]  # the collection that the `by` keys
@@ -423,6 +430,14 @@ class _Decision:
             return KNOWN
         member = dataclasses.replace(found, many=False)
         return self.found(self.paths.step(member, source.start.key), path)
+
+    def input_of(self, start, scope):
+        """Of a bare name that names an input of the solver, its source and the scope of its template,
+        in which the input selects its members; None for any other bare name."""
+        bound = self.paths.bare(start.name, scope)
+        if bound is None or bound.kind != 'input':
+            return None
+        return bound.part.source, check.Scope(scope.template)
 
     def found(self, found, path):
         """The class of what a path names (one member's, or each member's of a projection)."""
