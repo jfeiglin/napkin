@@ -66,7 +66,7 @@ from ...program.record import Unavailable
 from .. import departure
 from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop
-from ..continuous.scipy_adapter import C, step_solution
+from ..continuous.scipy_adapter import C, end_at, step_solution
 from ..continuous.transfers import CollocationRates, MovingAmounts, radau_amount
 from ..failures import SimulationError
 from ..locate import ARRIVAL, CROSSING, OUTSIDE, Line, first_change, rule
@@ -2036,8 +2036,10 @@ class Sparse(MovingTransfers, Way):
                 return self.pending.end
             self._new_solver(self.t, self.y, until)
         solver = self.solver
-        # The timeline opens its next window: the solver goes on.
-        loop.extend(solver, until)
+        # The timeline opens its next window: the solver goes on toward its new bound. Radau stops
+        # exactly at its bound: where only the window of the run ended there, the accepted state, the
+        # Jacobian and the control of the step size stay valid.
+        end_at(solver, until)
         self.run.now = solver.t
         self.below = False
         # A step that an event cuts ends at another state than the one that the solver accepted: the

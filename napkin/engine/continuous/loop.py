@@ -80,13 +80,6 @@ def solver(field, t, y, until, *, step, rtol, atol, sparsity):
     return Radau(field, t, y, until, first_step=first_step, rtol=rtol, atol=atol, jac_sparsity=sparsity)
 
 
-def extend(solver, until):
-    """Let `solver` go on toward `until`, inside the time between two moments. Radau stops exactly at
-    its bound: where only the window of the run ended there, the accepted state, the Jacobian and the
-    control of the step size stay valid (`scipy_adapter.end_at`)."""
-    end_at(solver, until)
-
-
 def stalled(counter, start, end, crossing):
     """The stall rule, for an accepted step from `start` to `end`: True when this step and the
     `STALLED_STEPS - 1` accepted steps before it are each shorter than `crossing`. `counter` holds
