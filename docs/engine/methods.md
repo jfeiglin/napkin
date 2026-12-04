@@ -284,12 +284,12 @@ On Component, the control of the error of the solver decides its steps. Inside a
 cap:
 
 1. At each half of the cap, the engine compares the field with the rate of the dense solution
-   (`integrate.departure`). Their difference times the step must be inside the solver's tolerance.
+   (`loop.departure`). Their difference times the step must be inside the solver's tolerance.
    Else the engine does not use the step, and tries again from its start with a shorter limit.
 2. At each whole cap, the engine reads the roots.
 
 After a fall to the cap, the solver waits before it tries a longer step again. The wait doubles with
-each fall in a row, to 32 steps of the cap at most (`integrate.Limit`). A pulse of a rate that lasts
+each fall in a row, to 32 steps of the cap at most (`loop.Limit`). A pulse of a rate that lasts
 less than half a cap can fall between two reads and stay unseen. On Component, a model with such a
 pulse sets a `resolution` shorter than the pulse.
 

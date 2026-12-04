@@ -828,7 +828,7 @@ class Sparse(MovingTransfers, Way):
     def _switch(self, solution, start, end, name, select):
         """The first time in (start, end] at which a keyed read selects another entry than the one
         that it holds through the segment, to within the crossing tolerance; or None. The step reads
-        it at each time of `_reads`, and halves the interval between the read that finds another
+        it at each time of `loop.reads`, and halves the interval between the read that finds another
         entry and the read before it (or the whole step, where that finds a time between the two
         reads, as for a step with no read between its ends). Here the observation is the selected row
         identity, including
@@ -848,7 +848,7 @@ class Sparse(MovingTransfers, Way):
                     right = middle
             return right
 
-        for before, after in pairwise(self._reads(start, end)):
+        for before, after in pairwise(loop.reads(start, end, self.run.cap)):
             if select(after, solution(after)) == held:
                 continue
             if before > start and select(end, solution(end)) != held:
@@ -1146,21 +1146,6 @@ class Sparse(MovingTransfers, Way):
             stock_at=self.run.stock_state.point,
         )
 
-    def _reads(self, start, end):
-        """The times at which a step from `start` to `end` reads its switches and its keyed reads: its
-        start, each multiple of the step cap inside it (`Run.cap`, the `resolution` of the model, at
-        which Component reads its roots too) and its end. The multiples are of the run's clock, so a
-        run that resumes from a checkpoint reads at the same times."""
-        cap = self.run.cap
-        times = [start]
-        k = math.floor(start / cap) + 1
-        while (at := k * cap) < end:
-            if at > start:
-                times.append(at)
-            k += 1
-        times.append(end)
-        return times
-
     def _turns(self, solution, start, end):
         """The changes of the switches on one accepted step: each (time, pair, kind) at which a switch
         leaves the side that the segment holds (`signs`: an open side, 1 or -1, or its band, 0). A
@@ -1181,7 +1166,7 @@ class Sparse(MovingTransfers, Way):
 
     def _changes(self, watched, solution, start, end):
         """The changes of the switches `watched` ({pair: the side that the segment holds}) on one
-        accepted step, which reads each of them at each time of `_reads` (docs/audit/README.md, 3.2:
+        accepted step, which reads each of them at each time of `loop.reads` (docs/audit/README.md, 3.2:
         a change between two reads of the ends of a step is lost) and compares the side that it holds
         with the side that it reads there:
 
@@ -1272,7 +1257,7 @@ class Sparse(MovingTransfers, Way):
                         return at
             return self._locate(pair, part, before, t)
 
-        for before, t in pairwise(self._reads(start, end)):
+        for before, t in pairwise(loop.reads(start, end, self.run.cap)):
             if not held or any(at <= before for at, _, _ in events):
                 break
             reader(t)

@@ -16,8 +16,10 @@ import pytest
 from scipy.integrate import DenseOutput, Radau, solve_ivp
 
 import napkin.engine.continuous.integrate as integrate
+from napkin.engine.continuous import loop
 from napkin.engine.continuous.integrate import Root, Roots, release_root
 from napkin.engine.numerics import STEP_AIM, STEP_LONGEST_WAIT
+from napkin.engine.solvers import radau_rate
 from napkin.engine.timeline import Plan, Run
 from napkin.expressions import ExpressionError
 from napkin.program import build as b
@@ -137,7 +139,7 @@ def test_the_rate_of_the_dense_solution_is_the_derivative_of_the_dense_solution(
     for part in (0.1, 0.37, 0.5, 0.82, 0.99):
         at, h = solution.t_old + part * width, 1e-6 * width
         quotient = (solution(at + h) - solution(at - h)) / (2 * h)
-        assert integrate.slope(solution, at) == pytest.approx(quotient, rel=1e-6, abs=1e-9)
+        assert radau_rate(solution, at) == pytest.approx(quotient, rel=1e-6, abs=1e-9)
 
 
 def test_the_difference_of_a_step_is_the_step_times_the_gap_between_field_and_rate_in_tolerances():
@@ -149,14 +151,12 @@ def test_the_difference_of_a_step_is_the_step_times_the_gap_between_field_and_ra
 
     solution = SimpleNamespace(t_old=10.0, h=4.0, order=2, Q=np.array([[2.0, 1.0, -1.0]]))
     state = np.array([4.125])
-    assert integrate.slope(solution, 12.0) == pytest.approx([0.5625], rel=1e-14)
-    far = integrate.departure(lambda t, y: np.array([0.6]), solution, 12.0, state, 1e-2, 1e-3)
+    assert radau_rate(solution, 12.0) == pytest.approx([0.5625], rel=1e-14)
+    far = loop.departure(lambda t, y: np.array([0.6]), solution, 12.0, state, 1e-2, 1e-3)
     assert far == pytest.approx(4.0 * 0.0375 / 0.04225, rel=1e-12)
     # Two quantities: the root of the mean of the squares of the two.
     two = SimpleNamespace(t_old=10.0, h=4.0, order=2, Q=np.array([[2.0, 1.0, -1.0], [0.0, 0.0, 0.0]]))
-    far = integrate.departure(
-        lambda t, y: np.array([0.6, 0.0]), two, 12.0, np.array([4.125, 1.0]), 1e-2, 1e-3
-    )
+    far = loop.departure(lambda t, y: np.array([0.6, 0.0]), two, 12.0, np.array([4.125, 1.0]), 1e-2, 1e-3)
     assert far == pytest.approx(4.0 * 0.0375 / 0.04225 / math.sqrt(2), rel=1e-12)
 
 
@@ -167,12 +167,12 @@ def test_the_next_step_brings_the_difference_to_its_aim_by_the_fourth_power_of_t
     check intervals is not worth its checks: the limit is the check interval. The limit of the
     solver itself is the most."""
     aim = STEP_AIM
-    assert integrate.next_limit(100.0, 16 * aim, 1.0, math.inf) == pytest.approx(0.9 * 50.0)
-    assert integrate.next_limit(100.0, aim, 1.0, math.inf) == pytest.approx(0.9 * 100.0)
-    assert integrate.next_limit(100.0, aim, 1.0, 30.0) == 30.0
-    assert integrate.next_limit(2.0, 16 * aim, 1.0, math.inf) == 1.0
-    assert integrate.next_limit(100.0, math.inf, 1.0, math.inf) == 1.0
-    assert integrate.next_limit(100.0, math.nan, 1.0, math.inf) == 1.0
+    assert loop.next_limit(100.0, 16 * aim, 1.0, math.inf) == pytest.approx(0.9 * 50.0)
+    assert loop.next_limit(100.0, aim, 1.0, math.inf) == pytest.approx(0.9 * 100.0)
+    assert loop.next_limit(100.0, aim, 1.0, 30.0) == 30.0
+    assert loop.next_limit(2.0, 16 * aim, 1.0, math.inf) == 1.0
+    assert loop.next_limit(100.0, math.inf, 1.0, math.inf) == 1.0
+    assert loop.next_limit(100.0, math.nan, 1.0, math.inf) == 1.0
 
 
 def short_steps_until_longer(limit):
@@ -192,7 +192,7 @@ def test_the_wait_for_a_longer_step_doubles_with_each_fall_to_the_check_interval
     two intervals, as with no wait. After each further one in a row the wait is twice as long, to
     the longest wait; so where a longer step fails each time, the steps that are not used are one
     in that many, and not one in two."""
-    limit = integrate.Limit(1.0, math.inf)
+    limit = loop.Limit(1.0, math.inf)
     assert limit.allowed == math.inf
     waits = []
     for _ in range(9):
@@ -214,7 +214,7 @@ def test_a_longer_step_that_is_used_but_allows_no_longer_step_waits_as_one_that_
     """A step of 1.6 intervals with a difference of 0.9 is used, but the step that its difference
     allows is shorter than two intervals: the limit is the check interval, and the wait grows as
     after a step that is not used. The two kinds count in one row."""
-    limit = integrate.Limit(1.0, math.inf)
+    limit = loop.Limit(1.0, math.inf)
     waits = []
     for k in range(6):
         if k % 2:
@@ -230,7 +230,7 @@ def test_a_longer_step_that_allows_a_longer_step_ends_the_wait():
     """After five falls to the check interval the wait is 32 steps. A step of 40 intervals with a
     difference at the aim is used and allows a step of 36: the limit follows it at once, and the
     next fall to the check interval waits one step again."""
-    limit = integrate.Limit(1.0, math.inf)
+    limit = loop.Limit(1.0, math.inf)
     for _ in range(5):
         limit.unused(1.9, 1.7)
         short_steps_until_longer(limit)
@@ -247,7 +247,7 @@ def test_a_longer_step_that_allows_a_longer_step_ends_the_wait():
 def test_a_limit_is_never_over_the_longest_step_of_the_solver():
     """With a longest step of the solver of 30 intervals, a limit is 30 at the most; with a longest
     step of the check interval itself it stays there."""
-    limit = integrate.Limit(1.0, 30.0)
+    limit = loop.Limit(1.0, 30.0)
     assert limit.allowed == 30.0
     limit.used(100.0, STEP_AIM / 16)
     assert limit.allowed == 30.0
@@ -256,7 +256,7 @@ def test_a_limit_is_never_over_the_longest_step_of_the_solver():
     for _ in range(10):
         limit.short()
     assert limit.allowed == 30.0
-    held = integrate.Limit(1.0, 1.0)
+    held = loop.Limit(1.0, 1.0)
     for _ in range(10):
         held.short()
         assert held.allowed == 1.0

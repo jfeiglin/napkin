@@ -7,6 +7,9 @@ events of a step) and its booking. The loop owns what is the same for every meth
 - the only construction of a solver (`solver`): SciPy's Radau;
 - one accepted step (`accept_step`): the rate guard steps the solver (`rate_guard.step`), and a failure
   of the rates or of the solver stops the run;
+- the helpers of the step cap: the difference between the field and the dense solution
+  (`departure`), the longest next step (`Limit`), and the times at which a step reads its
+  conditions (`reads`);
 - the stall rule (`stalled`): after `STALLED_STEPS` accepted steps in a row, each shorter than the
   time between two moments that the run tells apart (`Numerics.crossing`), the run stops with the kind
   `chattering`;
@@ -16,14 +19,17 @@ events of a step) and its booking. The loop owns what is the same for every meth
 - the shape of a pending step (`Step`).
 """
 
+import math
 from typing import Any, NamedTuple
 
 import numpy as np
 from scipy.integrate import Radau
 
 from ...core.errors import ExpressionError
+from ...program.config import Numerics
 from ..failures import SimulationError
-from ..numerics import STALLED_STEPS
+from ..numerics import STALLED_STEPS, STEP_AIM, STEP_LONGEST_WAIT, STEP_WORTH
+from ..solvers import radau_rate
 from . import rate_guard
 
 
@@ -79,6 +85,102 @@ def stalled(counter, start, end, crossing):
         counter.brief_from = float(start)
     counter.brief += 1
     return counter.brief >= STALLED_STEPS
+
+
+def apart(length, field, rate, state, rtol, atol):
+    """How far the solution of a step of `length` is from the field at a time inside the step, from
+    the field there and the rate of the solution there: their difference times the length of the
+    step, in the solver's own norm (the root of the mean of the squares of the differences, each
+    over `atol + rtol * |state|`). The error of the solution in the step is no more than this
+    difference added up over the step, so a value of 1 or less at each time says that the solution
+    is within the tolerance of the solver in the whole step.
+
+    A step that the solver accepts has a small value between its own points when the field is
+    smooth there. The value is large where the field changes between those points in a way that
+    they do not see: a short pulse, or a switch of a rate inside the step."""
+    scale = atol + rtol * np.abs(state)
+    difference = length * (field - rate) / scale
+    return float(np.linalg.norm(difference) / difference.size**0.5)
+
+
+def departure(fun, solution, at, state, rtol, atol):
+    """`apart` for the dense solution of one Radau step: the field is asked for at the time."""
+    return apart(solution.h, fun(at, state), radau_rate(solution, at), state, rtol, atol)
+
+
+def next_limit(length, far, check, ceiling):
+    """The longest step after a step of `length` whose largest difference is `far`: the difference
+    grows as the fourth power of the step, so this is the step that brings it to `STEP_AIM`, with a
+    margin; the check interval when that is not worth more than the interval; `ceiling` at the most."""
+    longest = 0.9 * length * (STEP_AIM / max(far, 1e-6)) ** 0.25 if math.isfinite(far) else 0.0
+    return min(ceiling, longest) if longest >= STEP_WORTH * check else min(ceiling, check)
+
+
+class Limit:
+    """The longest step that the solver can take next, from its steps so far: `allowed`. `check` is
+    the interval at which the engine reads the segment, and `ceiling` the longest step of all.
+
+    - A step longer than the check interval that is used sets the limit from its largest
+      difference (`next_limit`).
+    - A step that is not used does the same from the difference that was too large. When that
+      holds the solver at the check interval, the limit grows again (to two intervals, then by
+      what the steps show) after `wait` steps of the interval at most. The wait is one step after
+      a first step that is not used. It doubles with each further one, to `STEP_LONGEST_WAIT` at the
+      most, until a longer step is used and allows a longer step after it: in a part of the
+      solution where a longer step fails each time, about one step in `STEP_LONGEST_WAIT` is lost,
+      and not each second one.
+
+    It also counts the accepted steps in a row that are shorter than `moment`, the time between two
+    moments that the engine tells apart (`accepted`): after `STALLED_STEPS` of them, the segment is
+    stalled. A run gives its own (`Numerics.crossing`); the default is that of a configuration."""
+
+    def __init__(self, check, ceiling, moment=Numerics.crossing):
+        self.check, self.ceiling, self.allowed = check, ceiling, ceiling
+        self.moment = moment
+        self.wait, self.after = 0, 1
+        # The accepted steps in a row that are shorter than a moment, and the time at which the
+        # first of them started.
+        self.brief, self.brief_from = 0, None
+
+    def accepted(self, start, end):
+        """The solver accepted a step from `start` to `end`. True when the segment is stalled
+        (`loop.stalled`)."""
+        return stalled(self, start, end, self.moment)
+
+    def short(self):
+        """A step of the check interval at most was taken."""
+        if self.wait > 0:
+            self.wait -= 1
+        if self.wait == 0:
+            self.allowed = min(self.ceiling, 2 * self.allowed)
+
+    def used(self, length, largest):
+        """A step of `length`, longer than the check interval, is used: `largest` is its largest
+        difference."""
+        self.allowed = next_limit(length, largest, self.check, self.ceiling)
+        if self.allowed > self.check:
+            self.wait, self.after = 0, 1
+        else:
+            self.wait, self.after = self.after, min(2 * self.after, STEP_LONGEST_WAIT)
+
+    def unused(self, length, far):
+        """A step of `length` is not used: its difference `far` is too large."""
+        self.allowed = next_limit(length, far, self.check, self.ceiling)
+        if not self.allowed > self.check:
+            self.wait, self.after = self.after, min(2 * self.after, STEP_LONGEST_WAIT)
+
+
+def reads(start, end, cap):
+    """The times at which a step from `start` to `end` reads its conditions: its start, each multiple
+    of the step cap inside it, on the clock of the run, and its end."""
+    times = [start]
+    k = math.floor(start / cap) + 1
+    while (at := k * cap) < end:
+        if at > start:
+            times.append(at)
+        k += 1
+    times.append(end)
+    return times
 
 
 def accept_step(
