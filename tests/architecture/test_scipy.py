@@ -2,8 +2,10 @@
 
 The project allows `scipy>=1.18,<2`, and a minor release of SciPy can change any part of it that is
 not public. The adapter holds each use of such a part behind a function with a contract, and
-`tests/engine/test_scipy_adapter.py` pins each contract. The tests here read the source of `napkin/`.
-They fail when a module other than the adapter:
+`tests/engine/test_scipy_adapter.py` pins each contract. The tests here read the source of `napkin/`
+and of `tests/`. They fail when a test other than the test of the contracts imports a private name of
+SciPy (a test reaches it through the adapter, as the engine does), and when a module other than the
+adapter:
 
 - imports a private name of SciPy: a name with a part that starts with an underscore in its dotted path
   (`scipy.integrate._ivp.radau`), also through `importlib`;
@@ -186,6 +188,15 @@ def test_only_the_adapter_imports_a_private_name_of_scipy():
     # The scan finds such an import: the adapter's test reads one, `scipy.integrate._ivp.radau`.
     test = ROOT / 'tests' / 'engine' / 'test_scipy_adapter.py'
     assert _imported(ast.parse(test.read_text()))
+
+
+def test_only_the_test_of_the_contracts_imports_a_private_name_of_scipy_among_the_tests():
+    imported = {
+        path.relative_to(ROOT).as_posix(): found
+        for path in sorted((ROOT / 'tests').rglob('*.py'))
+        if (found := _imported(ast.parse(path.read_text(), filename=str(path))))
+    }
+    assert set(imported) == {'tests/engine/test_scipy_adapter.py'}, imported
 
 
 def test_only_the_adapter_reads_a_private_attribute_of_a_solver_of_scipy():

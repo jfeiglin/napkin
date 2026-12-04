@@ -8,8 +8,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from numpy.polynomial import chebyshev
-from scipy.integrate._ivp.radau import C
 
+from napkin.engine.continuous.scipy_adapter import C
 from napkin.engine.continuous.transfers import radau_amount
 from napkin.engine.failures import SimulationError
 from napkin.engine.field import at_start
