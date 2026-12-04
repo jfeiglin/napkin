@@ -222,6 +222,13 @@ class Family(Way):
     the run gives the sets, one for each row."""
 
     method, gathers, holds_rates = FAMILY, True, True
+    # Its state (`Way.state`): the lines of its stores and the rates of its rows, those of the sets that
+    # left it too, as they are; the constructor makes the rest from its arguments.
+    saved = 'y since slope asked wanted rate version due settings dead alive amounts'
+    derived = (
+        't0 sets keys set_rows plan recorder columns flows stores source sink lower upper faces requests '
+        'capped capacities recorded stepped place row'
+    )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
         plan = self.plan = run.plan

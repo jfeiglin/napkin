@@ -366,6 +366,18 @@ class ComponentWay(MovingTransfers, Way):
     segment's at that time. The recorder takes the pieces of each segment as it is committed."""
 
     method = COMPONENT
+    # Its state (`Way.state`): the state of its component as it stands, the bounds that it rests on as
+    # it found them, the faces of its stocks and the sides of the switches at which it stands, and what
+    # it captured when it was built (`captured`), which the constructor reads again.
+    saved = (
+        'component.state.time component.state.y component.state.store component.state.evaluations '
+        'component.state.active_bounds component.state.right_faces component.state.switches '
+        'component.state.clock component.state.held_comparisons still bounded captured amounts'
+    )
+    derived = (
+        'sets keys key connected stores flows alive component place rates ends flow_place leg_rows '
+        'fixed_settings _drift'
+    )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
         plan, numerics = run.plan, run.plan.numerics
@@ -487,6 +499,11 @@ class ComponentWay(MovingTransfers, Way):
         if single is None:
             self.component.field.leg_rates = lambda: self.component.field.delivered
         self._stepped(float(t))
+
+    @property
+    def arguments(self):
+        state = self.component.state
+        return self.sets, self.keys, state.time, dict(zip(self.stores, state.y.tolist(), strict=True))
 
     @property
     def region(self):

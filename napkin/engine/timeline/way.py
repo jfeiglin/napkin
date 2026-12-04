@@ -4,7 +4,7 @@ timeline reaches a moment."""
 from abc import ABC, abstractmethod
 from bisect import bisect_right
 from functools import cached_property
-from math import inf
+from math import inf, nextafter
 from types import MappingProxyType
 
 from ...core import expr as nodes
@@ -33,8 +33,9 @@ class Way(ABC):
         """An instance of the method for the connected sets `sets` of a run (`plan.Connected`), with
         the ids `keys` that the run gives them, one for each set, from time t on, where each of their
         stores has its value in `values`. `saved` is None for a new instance; for an instance that a
-        checkpoint makes again, it is the state that the checkpoint saved (`saved.py`), and the
-        instance reads from it what it captured when the run first made it."""
+        checkpoint makes again, it is the state that the checkpoint saved, by path (`saved`), and the
+        instance reads from it what it captured when the run first made it, and makes from it what
+        derives from that state."""
 
     @abstractmethod
     def begin(self):
@@ -119,6 +120,50 @@ class Way(ABC):
     # Whether a read of an answer of the way samples it at the run's time (`Ways.shared_value`).
     sample_on_read = False
     probe_until = inf  # a held value or outgoing line supports the full just-after probe
+
+    # The state of an instance, which each class of a method declares (`state`), as names apart. A
+    # checkpoint saves the arguments of its constructor (`arguments`) and the value of each path of
+    # `saved` (a dotted path reaches into a member); at load the constructor makes the instance from
+    # them, each path takes its value again, and `restored` makes what derives from those values.
+    # Every other attribute that an instance holds is in `derived`: its constructor, the run or
+    # `restored` makes it again.
+    saved = 'donor certified adjustments resting resting_rates arrival'
+    derived = 'run clock_rates arrival_rates arrival_amounts'
+
+    @classmethod
+    def state(cls):
+        """(the paths that a checkpoint saves of an instance of the class, the attributes that are made
+        again): what the classes of the method declare, from `Way` on."""
+        classes = [each for each in reversed(cls.__mro__) if issubclass(each, Way)]
+        saved = tuple(dict.fromkeys(path for each in classes for path in vars(each).get('saved', '').split()))
+        derived = frozenset(name for each in classes for name in vars(each).get('derived', '').split())
+        return saved, derived
+
+    @property
+    def arguments(self):
+        """The arguments of the constructor that make the instance again at its present state (`saved`):
+        its sets, their keys, the time from which it runs and the value of each of its stores."""
+        return self.sets, self.keys, self.t0, dict(zip(self.stores, self.y.tolist(), strict=True))
+
+    @property
+    def arrival(self):
+        """The rates of the incoming step that a checkpoint at the run's time keeps (`arrival_rates`):
+        while a step that starts before then is pending, those of the connections of the stocks at
+        rest on a bound. (time, {connection: rate}), or None."""
+        kept = self.arrival_rates
+        if self.resting is not None and self.pending is not None:
+            end = self.run.now
+            if self.holds_incoming(end):
+                left = self.incoming_rates(nextafter(end, -inf))
+                kept = end, {name: left(name) for name in self.resting.incident}
+        return kept
+
+    @arrival.setter
+    def arrival(self, kept):
+        self.arrival_rates = kept
+
+    def restored(self):  # noqa: B027 (most methods derive nothing from their saved state)
+        """At load, after each saved path has its value again (`saved`): make what derives from them."""
 
     # State that only some methods hold, at its value for the others.
     pending = None  # the next step or segment, made and not yet committed, of a way that moves
@@ -399,6 +444,7 @@ class MovingTransfers(Way):
 
     moves = True
     _selected_guard = None  # the guard of the arms that the solver last selected (`guard_for`)
+    derived = 'pending recorded_through _selected_guard _authored_guard'
 
     @abstractmethod
     def drift(self):

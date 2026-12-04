@@ -108,6 +108,13 @@ class DeclaredWay(Way):
     method = DECLARED
     _last_reads = None  # the branch inputs of the last answer that the trace holds (`_trace_answer`)
     _departure_check = None  # the last recheck of a departure, by its arrays (`_refined_answer`)
+    # Its state (`Way.state`): the lines of its stores, its answer and the requests of its problem,
+    # its events; `restored` makes the rates that its lines carry again.
+    saved = 'y since slope value results former.requests version due alive amounts'
+    derived = (
+        't0 sets keys key connected plan run recorder declared stores net recorded former leg_rows flows '
+        'place row lower upper faces carried _last_reads _departure_check'
+    )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
         (connected,) = self.sets = list(sets)
@@ -141,6 +148,11 @@ class DeclaredWay(Way):
         factor = plan.numerics.atol_factor
         for name in connected.results:
             tolerance.setdefault(name, factor * run.own_scale(name))
+
+    def restored(self):
+        """Held rates carry the physical rates of the saved answer again."""
+        if not self.moves:
+            self.carried = self.physical_rates(self.value)
 
     # ---- solving ------------------------------------------------------------------------------------
 
@@ -786,6 +798,13 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
 
     method = MOVING_DECLARED
     samples_at_opening = True
+    # Its state (`Way.state`): the time and the flags of its stores, its budget of evaluations, and the
+    # branches and keyed rows of its region, which `restored` installs again.
+    saved = 'time evaluations low high region.signs region.rows held_comparisons'
+    derived = (
+        'region switch_layers switch_origins held_problem atol step_atol rtol cap_turns prefix snapped '
+        'failed trial _cache'
+    )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
         super().__init__(run, sets, values, t, keys, saved)
@@ -857,6 +876,12 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         if defined:
             self.former.region = self.region
         self.switch_origins = integrate.flow_switches(settings.items(), formulas, moving)
+
+    def restored(self):
+        """The region installs its saved branches and keyed rows again, and the former reads them."""
+        super().restored()
+        self.region.set(self.region.signs, self.region.rows)
+        self.former.region = self.region
 
     # ---- rates at a state ----------------------------------------------------------------------
 

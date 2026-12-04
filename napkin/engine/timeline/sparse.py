@@ -555,6 +555,23 @@ class Sparse(MovingTransfers, Way):
     records_on_arrival = False  # its step is recorded when it ends, or when a reader needs it
     looks_ahead = True  # a step of its solver can end inside the band of a moment (`lookahead`)
     last_carried = None  # the carried rates of the last evaluation of the field (`field`)
+    # Its state (`Way.state`): the state of its stores, its budgets of evaluations and steps, the
+    # constants that it read (`vector.constants`, which the constructor reads again), and the branches
+    # and keyed entries that it selected, which `restored` installs again.
+    saved = (
+        't y brief brief_from evaluations vector.constants switches selected signs selection held_rates '
+        'local_steps last_step held_comparisons amounts'
+    )
+    derived = (
+        'sets keys set_levels key alive solver _history_end _history_rows _opening_balances _drift plan run '
+        'recorder stores place net recorded flows leg_rows capture stepped capped end_settings following '
+        'vector outputs measured decided decision_cost unpaid cap_turns setting_names settings size '
+        'request_nodes exempt below constant_requests identifiable levels lower upper faces atol incidence '
+        'traffic reads pending_evaluations key_times through_stores held_levels lower_flags upper_flags '
+        'kept_stores kept_flows node_moves region surfaces deciding switching labels rank_switches '
+        'lookup_flows sided _sides_of switch_layers armed_faces first clock contact_clocks contacted '
+        'contacts band_contacts next_clock sides last_carried last_rates held_since held_slopes'
+    )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
         plan = self.plan = run.plan
@@ -968,6 +985,18 @@ class Sparse(MovingTransfers, Way):
         if self.below:
             self.below = False
             self.asked(*self._held(t, y), accepted=True)
+
+    @property
+    def arguments(self):
+        return self.sets, self.keys, self.t, dict(zip(self.stores, self.y.tolist(), strict=True))
+
+    def restored(self):
+        """A group that had selected its branches installs them again (`choose`); its keyed reads keep
+        the entries that they had selected."""
+        if self.selected:
+            selection = dict(self.selection)
+            self.choose(self.signs)
+            self.selection.update(selection)
 
     def answers_at(self, t, incoming, flows):
         pending = self.pending

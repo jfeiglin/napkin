@@ -58,6 +58,17 @@ class Lines(Way):
     ids that the run gives the sets."""
 
     method, gathers, holds_rates = LINES, True, True
+    # Its state (`Way.state`): the lines of its stores, what it asked and its rates, the flags of its
+    # stores (`instant`), and its members, those of the sets that left it too, as they are; the
+    # constructor makes the rest from its arguments, and the instant from the saved flags.
+    saved = (
+        'y since slope version value rate asked instant.lower instant.upper instant.selected due stale '
+        'selected closed members flows_of dead dead_flows alive amounts'
+    )
+    derived = (
+        't0 sets keys plan recorder columns net recorded flows stores requests request_nodes capped '
+        'capacities end_settings stepped lower upper faces instant place row leg_rows'
+    )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
         plan = self.plan = run.plan
@@ -92,8 +103,11 @@ class Lines(Way):
         self.version = np.zeros(len(stores), dtype=np.int64)
         self.due = []  # (time, store, version): a line that reaches a bound
         self.stale = set()  # the stores that left a bound since their part was solved
-        self.asked = None
+        # What the lines asked, and the instant of their flags, which a restored instance has (`saved`).
+        self.asked = None if saved is None else saved['asked']
         self.instant = None
+        if self.asked is not None:
+            self.instant = Instant(self.net, self.asked, saved['instant.lower'], saved['instant.upper'])
         # Whether a moment may solve downstream only (see the module).
         self.closed = (
             self.net.plain
