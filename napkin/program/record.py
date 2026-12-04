@@ -67,6 +67,7 @@ manifest of what it holds (R-A4a-07, R-A4a-08).
 
 from __future__ import annotations
 
+import math
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field, fields, replace
 from functools import cached_property
@@ -183,6 +184,13 @@ class Piece:
 
 def _start(piece):
     return piece.t
+
+
+def charged(histories, before=math.inf):
+    """The pieces of histories that the budget charges (see the module): of each, every piece that
+    starts before a time, all of them by default. The record (`Record.within`) and the run as it goes
+    (`engine.timeline.record.Recorder.check_budget`) count with it."""
+    return sum(bisect_left(history.pieces, before, key=_start) for history in histories)
 
 
 @dataclass(frozen=True)
@@ -387,7 +395,7 @@ class Record:
         """
         check_times = self.manifest.check_times
         held = [history for history in self.histories if self.manifest.names(history.key)]
-        if sum(len(history.pieces) for history in held) <= pieces:
+        if charged(held) <= pieces:
             # Tightening a previously trimmed budget can select the same boundary.
             # The earlier excess still ends the record, now under the tighter limit.
             prior = self.failure.detail('budget') if self.failure is not None else None

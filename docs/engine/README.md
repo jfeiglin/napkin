@@ -298,7 +298,8 @@ A run gives one record (`napkin/program/record.py`). It holds:
 
 **The budget of pieces.** `request.pieces` sets the limit for the requested histories that the
 record keeps. The engine counts every piece of those histories, a piece at an inclusive cutoff
-too. A value that the reader calculates uses no pieces. So a request of only such values never
+too, with one function (`napkin.program.record.charged`), which the run and the record share. A value
+that the reader calculates uses no pieces. So a request of only such values never
 stops at its budget.
 
 If the record exceeds the budget, the engine selects the latest check time whose complete

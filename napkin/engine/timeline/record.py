@@ -132,6 +132,7 @@ from ...program.record import (
     Piece,
     Record,
     Unavailable,
+    charged,
 )
 from ..continuous.integrate import crossing_time, switch_layers, switch_pairs
 from ..continuous.scipy_adapter import C
@@ -334,86 +335,13 @@ def collocated(start, length, rows, tolerance, jumps=False):
     ]
 
 
-_FIT_ROWS, _CHECK_ROWS, _AROUND_ROWS = _FIT_MATRIX.tolist(), _CHECK_MATRIX.tolist(), _AROUND.tolist()
-
-
-def _summed(row, column):
-    """One row of `_product` for one column: the products added from the first, in order."""
-    total = row[0] * column[0]
-    for k in range(1, len(column)):
-        total += row[k] * column[k]
-    return total
-
-
-def _largest(numbers):
-    """`np.max(np.abs(numbers))`: a NaN wins, as in numpy."""
-    found = abs(numbers[0])
-    for number in numbers[1:]:
-        size = abs(number)
-        if size > found or size != size:
-            found = size
-    return found
-
-
-def _maximum(a, b):
-    """`np.maximum(a, b)` of two numbers: a NaN wins, as in numpy."""
-    if a != a:
-        return a
-    if b != b:
-        return b
-    return b if b > a else a
-
-
-def _fitted_one(sample, start, end, tolerance):
-    """`fitted` of one value (a formula, or the gap of two operands of a min or a max) in floats: the
-    same samples, the same sums in the same order and the same checks, without numpy's work on
-    arrays of nine numbers, which costs more than the arithmetic. `sample(times)` gives the value at
-    each of the (numpy) `times`, so each input is read at the same times as before."""
-    found, pending, cuts = [], [(start, end)], 0
-    while pending:
-        a, b = pending.pop()
-        times = _times(a, b, _NODES)
-        nodes = sample(times)
-        coefficients = [_summed(row, nodes) for row in _FIT_ROWS]
-        allowed = _maximum(tolerance, FIT_RELATIVE * _largest(nodes))
-        if b - a > FIT_SHORTEST:
-            checks = sample(_times(a, b, _CHECKS))
-            first = checks[0]
-            allowed = _maximum(allowed, FIT_RELATIVE * _largest(checks))
-            made = [_summed(row, coefficients) + first for row in _CHECK_ROWS]
-            # The allowance of each check for the spacing of float times (`_sampled`).
-            spacing = FIT_SAMPLED * np.spacing(max(abs(a), abs(b)))
-            slopes = []
-            for k in range(FIT_DEGREE):
-                step = times[k + 1] - times[k]
-                slopes.append(abs(nodes[k + 1] - nodes[k]) / step if step > 0 else 0.0)
-            if any(
-                abs(made[k] - checks[k]) > _maximum(allowed, spacing * slopes[_AROUND_ROWS[k]])
-                for k in range(FIT_DEGREE + 1)
-            ):
-                if cuts >= FIT_MOST_CUTS:
-                    raise SimulationError(
-                        f'the fit of a value from {a:g} to {b:g} h needed more than {FIT_MOST_CUTS} cuts',
-                        kind='fit_limit',
-                    )
-                middle = 0.5 * (a + b)
-                pending += [(middle, b), (a, middle)]
-                cuts += 1
-                continue
-            constant = all(node == first for node in nodes) and all(check == first for check in checks)
-        else:
-            first = sample(np.array([a]))[0]
-            constant = all(node == first for node in nodes)
-        if constant:
-            # Interpolation roundoff can give an identically held threshold a nonzero slope.
-            found.append((a, float(first), 0.0))
-        elif all(abs(c) <= allowed / 16 for c in coefficients[2:]):
-            slope = float(coefficients[1]) * 2.0 / (b - a) if b > a else 0.0
-            line = Curve(b - a, (float(coefficients[0]), float(coefficients[1])))
-            found.append((a, float(first), 0.0 if slope == 0 else line))
-        else:
-            found.append((a, float(first), Curve(b - a, tuple(float(c) for c in coefficients))))
-    return sorted(found, key=lambda piece: piece[0])
+def _fitted_value(value, start, end, tolerance):
+    """`fitted` of one value (a formula, or the gap of two operands of a min or a max) from `value(t)`,
+    its value at a time: the pieces of one column, to the one number of `tolerance`."""
+    (pieces,) = fitted(
+        lambda times: np.array([[value(t)] for t in times], dtype=float), start, end, tolerance
+    )
+    return pieces
 
 
 def _layers(node):
@@ -463,7 +391,7 @@ def _bend_times(layers, operand, start, end, tolerance, crossing):
 
             for a, b in pairwise(bounds):
                 try:
-                    pieces = _fitted_one(lambda times: [gap(t) for t in times], a, b, tolerance[0])
+                    pieces = _fitted_value(gap, a, b, tolerance)
                     for origin, _, curve in pieces:
                         if not isinstance(curve, Curve):
                             continue
@@ -726,19 +654,18 @@ class Recorder:
             raise HistoryFull(prefix)
 
     def check_budget(self, end):
-        """Only irrevocable pieces count. A later round can replace a landing at this time."""
+        """Whether the record so far is past the budget of its pieces, as the record counts them
+        (`charged`). Only irrevocable pieces count: those before `end`, as a later round can replace a
+        landing at this time, and of a value that the recorder works out, those before the time to
+        which it worked the value out (`_as_of`). The count of every piece that `_put` keeps is the
+        first test."""
         limit = self.plan.configuration.request.pieces
         if self._total <= limit:
             return False
-        total = 0
-        for name, count in self._counted.items():
-            if count:
-                through = (self._as_of or 0.0) if name in self._derived else end
-                pieces = self._histories[name].pieces
-                total += bisect_left(pieces, through, key=_piece_time)
-                if total > limit:
-                    return True
-        return False
+        counted = [name for name, count in self._counted.items() if count]
+        raw = [self._histories[name] for name in counted if name not in self._derived]
+        derived = [self._histories[name] for name in counted if name in self._derived]
+        return charged(raw, end) + charged(derived, self._as_of or 0.0) > limit
 
     def saved_pieces(self, end=None):
         """Raw openings through the checkpoint, each in its original polynomial basis."""
@@ -1523,7 +1450,7 @@ def _numbers(at, tried, a, b, first, tolerance, crossing):
 
     def fit(c, d):
         try:
-            return _fitted_one(lambda ts: [float(at(t)) for t in ts], c, d, tolerance[0])
+            return _fitted_value(lambda t: float(at(t)), c, d, tolerance)
         except FAILURES as problem:
             return [(c, Unavailable(str(problem)), 0.0)]
 
