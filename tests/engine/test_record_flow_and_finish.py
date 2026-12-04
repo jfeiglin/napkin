@@ -113,9 +113,7 @@ def test_budget_stop_at_and_after_handoff_matches_both_continuations(cutoff, tmp
     program, configuration = selected(source, ('tank.stock', 'tank.handoffs', *ENDPOINT_PATHS))
     full = run(program, configuration)
     assert full.failure is None
-    starts = sorted(
-        p.t for h in full.histories if full.manifest.names(h.key) for p in h.pieces[: h.charged_pieces()]
-    )
+    starts = sorted(p.t for h in full.histories if full.manifest.names(h.key) for p in h.pieces)
     assert cutoff in full.manifest.check_times
     budget = sum(t < cutoff for t in starts)
     assert starts[budget] == cutoff

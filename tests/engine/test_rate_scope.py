@@ -72,7 +72,7 @@ def test_budget_cutoff_excludes_a_rate_first_installed_at_that_time():
     configuration = replace(model.configuration, request=selected)
     record = Run(Plan.of(model.program, configuration)).run()
     sink = record.history(key)
-    starts = sorted(row.t for row in sink.pieces[: sink.charged_pieces()])
+    starts = sorted(row.t for row in sink.pieces)
     budget = bisect_left(starts, 1)
     assert starts[budget] == 1 and 1 in record.manifest.check_times
     small = replace(configuration, request=replace(selected, pieces=budget))
@@ -128,9 +128,7 @@ def test_an_occurrence_rate_starts_using_the_piece_budget_at_its_birth():
     assert Reader(opening, model.program).at('yard.work#0.extra.request', 1) == 2
     assert [piece.t for piece in opening.history(Key('yard.work#0', ('extra', 'actual_rate'))).pieces] == [1]
     # A budget of the pieces kept before the birth stops the run there.
-    starts = sorted(
-        p.t for h in full.histories if full.manifest.names(h.key) for p in h.pieces[: h.charged_pieces()]
-    )
+    starts = sorted(p.t for h in full.histories if full.manifest.names(h.key) for p in h.pieces)
     budget = bisect_left(starts, 1)
     assert starts[budget] == 1
     trimmed = full.within(budget)
@@ -138,10 +136,7 @@ def test_an_occurrence_rate_starts_using_the_piece_budget_at_its_birth():
     live = Run(Plan.of(model.program, limited)).run()
 
     def charged_starts(record):
-        return {
-            history.key: tuple(p.t for p in history.pieces[: history.charged_pieces()])
-            for history in record.histories
-        }
+        return {history.key: tuple(p.t for p in history.pieces) for history in record.histories}
 
     assert live.end == trimmed.end == 1
     assert live.trace == trimmed.trace

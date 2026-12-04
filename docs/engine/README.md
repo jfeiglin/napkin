@@ -297,13 +297,13 @@ A run gives one record (`napkin/program/record.py`). It holds:
 - **The failure,** when the run stopped. A value after the stop is `Unavailable`, with the reason.
 
 **The budget of pieces.** `request.pieces` sets the limit for the requested histories that the
-record keeps. The engine counts committed trajectory pieces and actual stock postings. At an
-inclusive cutoff, a posting at that time also counts. A value that the reader calculates uses no
-pieces. So a request of only such values never stops at its budget.
+record keeps. The engine counts every piece of those histories, a piece at an inclusive cutoff
+too. A value that the reader calculates uses no pieces. So a request of only such values never
+stops at its budget.
 
 If the record exceeds the budget, the engine selects the latest check time whose complete
-history before that time fits the limit. It counts all charged pieces that start strictly
-before the check time. A piece that starts exactly at that time stays outside the prefix.
+history before that time fits the limit. It counts all pieces that start strictly before
+the check time. A piece that starts exactly at that time stays outside the prefix.
 When a solver publishes pieces from an earlier interval, those pieces count at their own start
 times.
 

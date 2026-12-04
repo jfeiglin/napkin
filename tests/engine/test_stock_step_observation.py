@@ -13,7 +13,7 @@ from napkin.engine.timeline.record import requested
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, dumps, loads
 from napkin.program.config import Request
-from napkin.program.record import BalancePoint, Entry, Key, Unavailable
+from napkin.program.record import Entry, Key, Unavailable
 
 WATER = Key('tank', ('water',))
 PULSE = Key('tank', ('pulse',))
@@ -150,9 +150,7 @@ def test_latest_eligible_check_on_either_side_of_each_charged_start(model):
 
     request = Request(2, everything=False, keys=(WATER, PULSE))
     whole = run(request)
-    charged = sorted(
-        p.t for h in whole.histories if whole.manifest.names(h.key) for p in h.pieces[: h.charged_pieces()]
-    )
+    charged = sorted(p.t for h in whole.histories if whole.manifest.names(h.key) for p in h.pieces)
     assert 1 in charged
     for budget in range(1, len(charged) + 2):
         bounded = run(replace(request, pieces=budget))
@@ -161,7 +159,6 @@ def test_latest_eligible_check_on_either_side_of_each_charged_start(model):
         cutoff = max(t for t in whole.manifest.check_times if sum(at < t for at in charged) <= budget)
         assert bounded.end == cutoff
         if bounded.failure:
-            assert all(not isinstance(p, BalancePoint) for h in bounded.histories for p in h.pieces)
             assert isinstance(bounded.value(WATER, bounded.end), Unavailable)
         else:
             assert bounded == whole
@@ -192,7 +189,7 @@ tank.tick.start()
     stock = whole.history(WATER)
     before = next(p for p in reversed(stock.pieces) if p.t < 0.125)
     assert before.curve is not None and before.t + before.curve.length >= 0.125  # it ends at the moment
-    starts = sorted(p.t for h in whole.histories for p in h.pieces[: h.charged_pieces()])
+    starts = sorted(p.t for h in whole.histories for p in h.pieces)
     first, second = starts.index(0.125), starts.index(0.25)
     live = run(replace(request, pieces=first))
     offline = whole.within(first)
@@ -214,7 +211,6 @@ def test_real_posting_ends_the_moving_step_and_the_new_balance_holds():
     assert [stock.at(t) for t in (1, 1.5, 2)] == [20, 20, 20]
     (posting,) = [p for p in stock.pieces if p.t >= 1]
     assert posting.t == 1 and posting.rate == 0 and posting.curve is None
-    assert not isinstance(posting, BalancePoint) and stock.charged_pieces() == len(stock.pieces)
 
 
 def test_private_prefix_uses_the_same_joint_fit_as_the_completed_step(model):
@@ -294,7 +290,7 @@ tank.observe.start()
     whole = run(1000)
     assert whole.failure is None
     water = whole.history(WATER)
-    starts = [p.t for p in water.pieces[: water.charged_pieces()]]
+    starts = [p.t for p in water.pieces]
     observed = next(e.t for e in whole.entries('commit', 'tank.observe.step[0]'))
     limit = sum(1 for t in starts if t < observed)
     # Before, at, and after the observation as well as the earliest unstable

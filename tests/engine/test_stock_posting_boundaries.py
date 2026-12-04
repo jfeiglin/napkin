@@ -139,9 +139,7 @@ plant.inspect.start()
     assert stock.at(0.5) == float(10_000_000 + Fraction(1, 80))
     assert read(record, model.program, [str(key)], [0.5])[0].values == (stock.at(0.5),)
     assert not any(history.key == key for history in record.histories)
-    charged = len(stock.pieces)
-    assert stock.charged_pieces() == charged
-    assert observe(replace(request, pieces=charged)) == record
+    assert observe(replace(request, pieces=len(stock.pieces))) == record
 
 
 def test_rebound_stock_alias_chain_keeps_its_prefix_across_a_checkpoint():

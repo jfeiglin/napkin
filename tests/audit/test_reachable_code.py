@@ -706,16 +706,16 @@ def test_a_run_resumed_from_its_saved_state_is_the_run_that_never_stopped():
 
 @pytest.mark.parametrize('budget', [3, 5, 8])
 def test_a_record_ends_where_its_budget_of_pieces_ends(budget):
-    """fast.level has one piece in each hour. The record ends at the last whole hour whose pieces fit
-    the budget, with a failure that names the budget. Each value before that end is right, and each
-    read at the end or later is unavailable. A stock can have one more point at the end of a record
-    (program/record.py, "The budget"), so the end is at budget - 1 h or budget h."""
+    """fast.level has a point at 0 h and a line from each whole hour, so `budget` pieces start before
+    budget - 1 h. The record ends there, at the last whole hour whose earlier pieces fit the budget,
+    with a failure that names the budget. Each value before that end is right, and each read at the
+    end or later is unavailable."""
     model = compiled(HOURLY)
     request = Request(10, everything=False, keys=(Key('fast', ('level',)),), pieces=budget)
     record = run(model.program, Configuration(request))
     assert record.failure is not None
     assert record.failure.detail('budget') == budget
-    assert record.end in (budget - 1, budget)
+    assert record.end == budget - 1
     before = [t + 0.5 for t in range(int(record.end))]
     check(model, record, 'fast.level', before, [fast_level(t) for t in before], EXACT)
     after = values(model.program, record, 'fast.level', [record.end, record.end + 0.5])

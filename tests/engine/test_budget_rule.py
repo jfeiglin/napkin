@@ -45,7 +45,6 @@ from napkin.program.build import (
 from napkin.program.checkpoint import Breakpoint, Checkpoint, Edit, dumps, loads
 from napkin.program.config import Configuration, Request
 from napkin.program.record import (
-    BalancePoint,
     Entry,
     History,
     Key,
@@ -401,7 +400,6 @@ def charged_starts(record):
         for history in record.histories
         if record.manifest.names(history.key)
         for piece in history.pieces
-        if not isinstance(piece, BalancePoint)
     )
 
 
