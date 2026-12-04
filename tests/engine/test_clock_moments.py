@@ -139,9 +139,9 @@ def test_a_retiring_group_closes_its_own_legs_before_an_occurrence_joins(method,
     compare(seed, edit=True, method=method)
 
 
-def test_an_opening_checkpoint_keeps_the_incoming_rates_that_justify_its_balance():
-    # The accepted left rates are all zero when ops.look stops at 2 h. Re-evaluating
-    # the field at its old step start would invent a proportional outgoing correction.
+def test_an_opening_checkpoint_restores_the_crumb_of_its_stock_and_resumes_as_the_run():
+    # The accepted left rates are all zero when ops.look stops at 2 h. A restored run reads the
+    # level of s1.water that the run stopped with, and resumes as the run does.
     program, _, edit = network(2120)
     config = Configuration(Request(HORIZON))
     machine = Run(Plan.of(program, config), [Breakpoint(LOOK)])

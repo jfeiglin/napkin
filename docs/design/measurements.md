@@ -261,10 +261,8 @@ same time coordinates. Add their coefficients in the existing pairwise sum order
 member changes, recompute its path to the root. Use the configured tolerance and the sum's
 own scale to bound the numerical error, including cancellation. At a change or cutoff, read
 the landed values with the ordinary evaluator. The evaluator also handles missing coverage
-and any interval where the arithmetic cannot establish the error bound. In particular,
-a moving stock can carry an exact rational remainder. The ordinary fitter preserves how the
-stock uses that remainder between postings. The recorder still owns observed starts and the
-piece budget.
+and any interval where the arithmetic cannot establish the error bound. The recorder still
+owns observed starts and the piece budget.
 
 At 100 cells, a complete run took 71.29 CPU seconds. Its record matched the reference for all
 84,000 pieces and 717 trace entries. The two global sums took 25.30 CPU seconds across 292
@@ -278,7 +276,7 @@ fallback accounts for the difference.
 The engine still uses its existing sum implementation. The 31.4% figure is an external
 replay estimate. A production speedup remains unverified. Before adopting the design, time
 the whole engine, verify small collections and compare the first budget excess across a
-checkpoint, including postings that land exactly at the cutoff.
+checkpoint, including pieces that land exactly at the cutoff.
 
 ## Recording a moving solver at an unrelated moment
 
