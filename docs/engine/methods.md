@@ -268,7 +268,10 @@ longer than the cap:
    reads at each half of the cap on the clock of the run, so a resumed run reads at the same times.
    It compares the stores that no bound holds, and each held store that the field moves off its
    bound there. Where no rate of the set reads the time and the solution does not move in the step,
-   the field is the same at each half of the cap, so one read stands for all of them.
+   the field is the same at each half of the cap, so one read stands for all of them. A read
+   calculates again only the settings that read a value that can move in the step (a store that
+   moves, the time, a rate, a keyed or a dynamic read), also through the scale of a comparison. The
+   other settings keep their values from the first read of the step (`Vector.steady`).
 2. At each whole cap, the engine reads the conditions.
 
 After a fall to the cap, the solver waits before it tries a longer step again. The wait doubles with

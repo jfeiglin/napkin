@@ -196,6 +196,8 @@ class Cap:
     the step: the solver goes back to the start of the step, with a shorter limit (`retry_shorter`). A
     method reads its conditions at each multiple of the cap (`reads`).
 
+    `field(solution)` gives the field of the reads inside the step of the dense `solution`: a function
+    of the time and the state. It can keep what does not move in that step (`Sparse._read_field`).
     `rows`, when given, is a function of the field at a read that gives the mask of the stores to
     compare there. The field must give the same rate as the field of the solver for each of these
     stores.
@@ -214,12 +216,13 @@ class Cap:
         if not end - start > self.interval:
             self.limit.short()
             return True
+        field = self.field(solution)
         half, largest = self.interval / 2, 0.0
         k = math.floor(start / half) + 1
         once = self.timeless and not np.any(solution.Q)
         while (at := k * half) < end:
             if at > start:
-                far = departure(self.field, solution, at, solution(at), self.rtol, self.atol, self.rows)
+                far = departure(field, solution, at, solution(at), self.rtol, self.atol, self.rows)
                 if not far <= 1.0:
                     self.limit.unused(end - start, far)
                     return False

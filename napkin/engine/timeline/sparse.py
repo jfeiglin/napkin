@@ -152,6 +152,7 @@ class Vector:
         self.formulas = {}  # the definitions this installed set shares, until rebuilt
         self._kinds = {}  # name -> how an evaluation gets it (`_kind`)
         self._schedules = {}  # a tuple of names -> its schedule for the installed branches
+        self._step_reads = {}  # a tuple of names -> what each step of its schedule reads (`steady`)
         self._entries = {}  # a reduction -> its kept entries
         self._met = set()  # the names whose kinds a compile has found, with what they read
         units = self.plan.units
@@ -228,10 +229,50 @@ class Vector:
         )
         kind = object if plain else float
 
-        def values(t, y, rates=None):
-            return _Evaluation(self, t, y, rates).gathered(names, kind)
+        def values(t, y, rates=None, steady=None):
+            evaluation = _Evaluation(self, t, y, rates)
+            if steady is None:
+                return evaluation.gathered(names, kind)
+            evaluation.environment.update(steady.kept)
+            found = evaluation.gathered(names, kind)
+            if not steady.kept:
+                steady.kept = {name: evaluation.environment[name] for name in steady.still}
+            return found
 
         return values
+
+    def steady(self, names, moving):
+        """What the evaluations of `names` keep through the reads of one step of the solver, where the
+        stores of the mask `moving` move and the others keep their values (`_Steady`). A value of their
+        schedule holds through the step where each value that it reads holds and comes before it in
+        the schedule (`_scheduled_reads`). None when every value moves."""
+        still = {}
+        for name, kind, what, reads in self._scheduled_reads(names):
+            holds = (not moving[what]) if kind == _STORE else (reads is not None and reads <= still.keys())
+            if holds:
+                still[name] = None
+        return _Steady(tuple(still)) if still else None
+
+    def _scheduled_reads(self, names):
+        """The steps of the schedule of `names` (`schedule`), each with what it reads: a formula, its
+        names (`_names`) and what the scales of its comparisons read (`_scale_reads`); a reduction, its
+        entries; a store or a constant, nothing. None for a value that can change at each time: the
+        time, a rate of an earlier level, a value of another way (a trajectory), a keyed or a dynamic
+        read. Found once for the installed branches."""
+        key = tuple(names)
+        found = self._step_reads.get(key)
+        if found is None:
+            steps = []
+            for name, kind, what in self.schedule(key):
+                if kind == _FORMULA:
+                    reads = frozenset(self._names(what[0]) | self._scale_reads(what[0]))
+                elif kind == _REDUCTION:
+                    reads = frozenset(self._depends(name))
+                else:
+                    reads = frozenset() if kind in (_STORE, _CONSTANT) else None
+                steps.append((name, kind, what, reads))
+            found = self._step_reads[key] = tuple(steps)
+        return found
 
     def _reads(self, name):
         """What an evaluation of a derived value may read, which a compile meets."""
@@ -267,7 +308,7 @@ class Vector:
         if signs == self.branches:
             return
         self.branches = signs
-        self.nodes, self._schedules = {}, {}
+        self.nodes, self._schedules, self._step_reads = {}, {}, {}
         if signs:
             for name, definition in self.formulas.items():
                 node = integrate.branch_expression(definition.node, signs)
@@ -336,6 +377,23 @@ class Vector:
                     stack.extend(part.children)
                 else:
                     stack.extend((part.test, part.body if taken else part.orelse))
+            else:
+                stack.extend(part.children)
+        return found
+
+    def _scale_reads(self, node):
+        """What the scales of the comparisons of a node read (`Comparisons.control_names`), which the
+        node need not name, but in the test of an if that reads only constants (`_fixed`)."""
+        comparisons, found, stack = self.registry.comparisons, set(), [node]
+        while stack:
+            part = stack.pop()
+            if isinstance(part, nodes.Compare):
+                found |= comparisons.control_names(part.operands)
+            elif isinstance(part, nodes.Call) and part.function == 'within':
+                found |= comparisons.control_names(part.args)
+            if isinstance(part, nodes.IfElse):
+                taken = self._fixed(part.test)
+                stack.extend(part.children if taken is None else (part.body if taken else part.orelse,))
             else:
                 stack.extend(part.children)
         return found
@@ -488,6 +546,19 @@ class _Evaluation:
             except Exception as problem:  # raised where a read of it takes it, as a call raises
                 found = _Held(problem)
             environment[name] = found
+
+
+class _Steady:
+    """The values that the evaluations of some names keep through the reads of one step of the solver
+    (`Vector.steady`): the names of their schedule that do not move in the step (`still`), and their
+    values from the first evaluation that gave all of them (`kept`), which each later one starts
+    from (`Vector.compiled`). Each is the value that a new evaluation gives, bit for bit: it reads the
+    same values."""
+
+    __slots__ = ('kept', 'still')
+
+    def __init__(self, still):
+        self.still, self.kept = still, {}
 
 
 def identifiable_network(net, connections, plan):
@@ -886,15 +957,16 @@ class Sparse(MovingTransfers, Way):
 
     # ---- the field --------------------------------------------------------------------------------
 
-    def asked(self, t, y, accepted=False):
+    def asked(self, t, y, accepted=False, steady=None):
         """What the connections and the endpoints ask at time t and state y: at a state that the
-        set accepts (`accepted`), or at a trial state (`_asked`)."""
+        set accepts (`accepted`), or at a trial state (`_asked`). `steady` (`_Steady`, a set of one
+        level) holds the values of the settings that do not move in a step (`_read_field`)."""
         if self.levels:
             found, rates = self._prefix(t, y)
             at, settings, _ = self.levels[-1]
             found[at] = settings(t, y, rates)
             return self._asked(found, t, y, rates, accepted)
-        return self._asked(self.settings(t, y), t, y, accepted=accepted)
+        return self._asked(self.settings(t, y, steady=steady), t, y, accepted=accepted)
 
     def _prefix(self, t, y):
         """Settle upstream levels in order at this time and state. The returned rates belong
@@ -1022,9 +1094,9 @@ class Sparse(MovingTransfers, Way):
         finally:
             self.evaluations, self.unpaid = spent, unpaid
 
-    def values(self, t, y):
+    def values(self, t, y, steady=None):
         """What the network gives of each flow at time t and state y, with the flags of the segment,
-        and the rate of each connection."""
+        and the rate of each connection (`steady`: `asked`)."""
         if self.evaluations is not None:
             self.evaluations += 1
             if self.evaluations > self.plan.numerics.max_evaluations:
@@ -1035,16 +1107,26 @@ class Sparse(MovingTransfers, Way):
         if self.outputs is not None:
             values = self.outputs(t, trial)
             return values, values
-        asked = self.asked(t, trial)
+        asked = self.asked(t, trial, steady=steady)
         instant = Instant(self.net, asked, self.lower_flags, self.upper_flags)
         values = instant.values()
         self.measured = instant if instant.rate_errors else None
         return values, self.net.carried(values, asked)
 
-    def field(self, t, y, *, allocation=False, watched=None):
-        primary, carried = self.values(t, y)
+    def field(self, t, y, *, allocation=False, watched=None, steady=None):
+        primary, carried = self.values(t, y, steady)
         self.last_carried, self.last_rates = carried, (carried, primary)
         return self._net(carried, allocation=allocation, watched=watched)
+
+    def _read_field(self, solution):
+        """The field of the reads of the step cap inside the step of the dense `solution` (`loop.Cap`):
+        with `allocation=True`, the rates of the field of the solver for the stores that the cap
+        compares, with no physical net of a held store that stays (`_net`), which is most of the cost
+        of a read. A store whose row of the step's polynomial is zero keeps its value through the step,
+        so each setting that reads only such stores and values that hold keeps the value of the first
+        read (`Vector.steady`), and a read evaluates only the settings that move."""
+        steady = None if self.levels else self.vector.steady(self.setting_names, np.any(solution.Q, axis=1))
+        return partial(self.field, allocation=True, steady=steady)
 
     def _net(self, carried, *, allocation=False, watched=None):
         """The net rate into each store. The departure comparison applies to the held stores, or to
@@ -1942,12 +2024,10 @@ class Sparse(MovingTransfers, Way):
                 self.solver, lambda: self.last_rates, opening[0], legs=itemgetter(0)
             )
             # The cap compares the stores that no bound holds, and each held store that the field moves
-            # off its bound (`_compared`). For these stores, the field with `allocation=True` gives the
-            # rates of the field of the solver; it skips the physical net of a held store that stays
-            # (`_net`), which is most of the cost of a read.
+            # off its bound (`_compared`), with the field of `_read_field`.
             self.step_cap = loop.Cap(
                 self.run.cap,
-                partial(self.field, allocation=True),
+                self._read_field,
                 numerics.rtol,
                 self.atol,
                 numerics.crossing,
