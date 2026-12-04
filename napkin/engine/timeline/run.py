@@ -448,13 +448,12 @@ class Run:
         unit = self.plan.values[name].unit
         return self.plan.units.scale(unit) if unit else 1.0
 
-    def amount_tolerance(self, name, *amounts):
-        """`atol_factor` times the larger of the own scale of a quantity and the sizes of `amounts`: the
-        absolute tolerance of a stock in an integrator (`sparse.py`, `declared.py`) and the tolerance of
-        its history in the record (`recorder.tolerance`). It is no band: a value at a bound or a target
-        is tested with the band of the value there (`Books.band`, `numerics.on_bound`;
-        tests/architecture/test_numerics.py)."""
-        return self.plan.numerics.atol_factor * max(self.own_scale(name), max(map(abs, amounts), default=0.0))
+    def amount_tolerance(self, name):
+        """`atol_factor` times the own scale of a quantity: the absolute tolerance of a stock in an
+        integrator (`sparse.py`, `declared.py`) and the tolerance of its history in the record
+        (`recorder.tolerance`). It is no band: a value at a bound or a target is tested with the band of
+        the value there (`Books.band`, `numerics.on_bound`; tests/architecture/test_numerics.py)."""
+        return self.plan.numerics.atol_factor * self.own_scale(name)
 
     def comparison_band(self, name, a, b):
         return band_width(self.plan.units.comparisons.factor, self.own_scale(name), a, b)
