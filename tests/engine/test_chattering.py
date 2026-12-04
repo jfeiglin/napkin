@@ -16,8 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.continuous import dense
+from napkin.engine import locate, read, run
 from napkin.engine.continuous.loop import stalled
 from napkin.engine.numerics import STALLED_STEPS
 from napkin.program.build import (
@@ -171,8 +170,8 @@ def test_a_segment_whose_first_event_is_at_its_start_stops_with_no_progress_and_
     what the solver did: the event, its stock, and the level of the stock against its bound and its
     band. It does not list the conditions of the set. tank.level of tangent.scn (audit 4.3) leaves its
     bound at 1000/sqrt(2) h. Here a step that starts on its bound has an event at its start, the rule
-    before the band (`dense._band_event` gives the start of the step)."""
-    monkeypatch.setattr(dense, '_band_event', lambda *arguments: arguments[6])
+    before the band (`locate._band_event` gives the start of the step)."""
+    monkeypatch.setattr(locate, '_band_event', lambda *arguments: arguments[6])
     _, record = ran('tangent')
     failure = record.failure
     assert failure.detail('kind') == 'no_progress'

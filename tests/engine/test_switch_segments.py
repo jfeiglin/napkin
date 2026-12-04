@@ -708,7 +708,7 @@ def test_a_look_ahead_changes_nothing_committed():
 
 
 def test_a_switch_at_an_accepted_step_end_is_consumed_by_the_following_step():
-    from napkin.engine.continuous.integrate import crossing_time
+    from napkin.engine.locate import crossing_time
 
     # Dense interpolation can round above zero at both endpoints. The solver accepted
     # zero at the shared endpoint, so the incoming step owns the crossing exactly once.

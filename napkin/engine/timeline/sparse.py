@@ -69,6 +69,7 @@ from ..continuous import dense, integrate, loop
 from ..continuous.scipy_adapter import C, step_solution
 from ..continuous.transfers import CollocationRates, MovingAmounts, radau_amount
 from ..failures import SimulationError
+from ..locate import crossing_time, first_outside, halved
 from ..numerics import HIGHS_FEASIBILITY, bound_band
 from ..requests import within_band
 from .collections import Members, combined, selected
@@ -895,14 +896,8 @@ class Sparse(MovingTransfers, Way):
         held = self.selection[name]
         crossing = self.plan.numerics.crossing
 
-        def halved(left, right):
-            while right - left > crossing:
-                middle = 0.5 * (left + right)
-                if select(middle, solution(middle)) == held:
-                    left = middle
-                else:
-                    right = middle
-            return right
+        def changed(t):
+            return select(t, solution(t)) != held
 
         for before, after in pairwise(loop.reads(start, end, self.run.cap)):
             if select(after, solution(after)) == held:
@@ -910,10 +905,10 @@ class Sparse(MovingTransfers, Way):
             if before > start and select(end, solution(end)) != held:
                 # The search of the whole step, as for a step with no read between its ends, where
                 # it finds a time between the two reads.
-                at = halved(start, end)
+                at = halved(changed, start, end, crossing)
                 if before < at <= after:
                     return at
-            return halved(before, after)
+            return halved(changed, before, after, crossing)
         return None
 
     def _conditioned(self, names):
@@ -1350,7 +1345,7 @@ class Sparse(MovingTransfers, Way):
         with the side that it reads there:
 
         - an open side that a read finds at zero or past it, after a read on that side, ends at a
-          switch, which `integrate.crossing_time` locates between the two reads; a fixed clock, and a
+          switch, which `locate.crossing_time` locates between the two reads; a fixed clock, and a
           store on a line against a fixed value, have an exact time (`_held_root`);
         - an open side whose start is in its band (a departure) holds from the first read on that
           side; a read past the band on the other side ends it at a band exit: the first time past
@@ -1452,7 +1447,7 @@ class Sparse(MovingTransfers, Way):
                         change = now * sign <= 0 and wrong(pair, sign)(t)
                 except _UNREAD:
                     test = unread(pair)
-                    at = self._locate(pair, lambda: integrate.first_outside(test, before, t), before, t)
+                    at = self._locate(pair, lambda: first_outside(test, before, t), before, t)
                     events.append((at, pair, 'band exit'))
                     del held[pair]
                     continue
@@ -1465,7 +1460,7 @@ class Sparse(MovingTransfers, Way):
                     within = integrate.contact_band(pair, reader, units)
 
                     def crossing(low, high, accepted, pair=pair, sign=sign, within=within):
-                        return integrate.crossing_time(
+                        return crossing_time(
                             lambda at: gap(pair, at), low, high, side=sign, accepted=accepted, within=within
                         )
 
@@ -1483,9 +1478,9 @@ class Sparse(MovingTransfers, Way):
                     if mode == 'band' and first is not None:
 
                         def whole(test=test):
-                            return integrate.first_outside(test, start, end) if test(end) else None
+                            return first_outside(test, start, end) if test(end) else None
 
-                    part = partial(integrate.first_outside, test, before, t)
+                    part = partial(first_outside, test, before, t)
                     events.append((located(pair, before, t, whole, part), pair, 'band exit'))
         return events
 

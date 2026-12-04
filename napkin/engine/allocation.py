@@ -13,15 +13,15 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .continuous import dense
 from .failures import SimulationError
+from .locate import bound_crossings
 from .numerics import bound_band, on_bound
 
 
 @dataclass(frozen=True)
 class ArmedFaces:
     """Stock rows and directed levels watched throughout one numerical segment, each with its band
-    (`dense.bound_crossings`): the band of the stock at its bound, and none for a release."""
+    (`locate.bound_crossings`): the band of the stock at its bound, and none for a release."""
 
     rows: np.ndarray
     levels: np.ndarray
@@ -30,7 +30,7 @@ class ArmedFaces:
     kinds: tuple[str, ...]
 
     def crossings(self, output, start, end, accepted_end=None):
-        for at, i in dense.bound_crossings(
+        for at, i in bound_crossings(
             output, start, end, self.rows, self.levels, self.directions, self.bands, accepted_end=accepted_end
         ):
             yield at, int(self.rows[i]), self.kinds[i]
@@ -93,7 +93,7 @@ class StockFaces:
     def armed(self, low, high, *, releases=None):
         """Free stocks watch their finite bounds, each with its band (`bands`): a step that starts in
         the band of a bound, at the bound or past it, has no event at its start
-        (`dense.bound_crossings`). A held stock (`releases`: the levels at which they are held) watches
+        (`locate.bound_crossings`). A held stock (`releases`: the levels at which they are held) watches
         the edge of the band of its bound on the inside, and at least the next float past its level:
         past that edge, the stock is no longer on its bound (`numerics.on_bound`)."""
         free = ~(low | high)

@@ -129,9 +129,10 @@ from ...core.errors import ExpressionError
 from ...program.record import Unavailable
 from ..continuous import dense
 from ..continuous.dense import Motion
-from ..continuous.integrate import crossing_time, switch_time
+from ..continuous.integrate import switch_time
 from ..continuous.walk import walked
 from ..failures import SimulationError
+from ..locate import bisected, crossing_time, inverse_level
 from ..numerics import DIFFERENCE_ROUNDOFF, JUST_AFTER, PREDICTION_HALVINGS
 from .moment import Tx, in_unit, near_ties
 from .plan import FORMULA, RATE
@@ -851,7 +852,7 @@ class Triggers:
                     tx.writes[name] = level
                     return side(left) - side(right)
 
-                value = _inverse_level(at_root, self.run.bounds[name], residual)
+                value = inverse_level(at_root, self.run.bounds[name], residual)
             if levels is None:
                 actual = self.run.ways.instance_of(name).incoming_level(name, t)
                 return abs(value - actual) <= self.run.comparison_band(name, value, actual)
@@ -961,7 +962,13 @@ class Triggers:
                     speed=speed,
                     within=lambda at, gap: self.within(left, right, at, gap),
                 )
-            return self._bisect(difference, edge, width, before[edge], s, e)
+            return bisected(
+                lambda t: _side(edge, difference(t), width(t)),
+                before[edge],
+                s,
+                e,
+                self.plan.numerics.crossing,
+            )
 
         def first(s, e):
             """The first change in (s, e], a piece inside one form of each read, where the answer has
@@ -1135,21 +1142,6 @@ class Triggers:
         else:
             yield self._weights_of(node.right, moving, t, scale * float(self.side(node.left, t)), found)
 
-    def _bisect(self, difference, edge, width, before, low, high):
-        """The first time in (low, high] at which a difference that moves one way leaves the side
-        `before` of an edge, to within the crossing tolerance: bisection, which keeps the change
-        between its ends (the side at `low` is `before`, at `high` the other)."""
-        crossing = self.plan.numerics.crossing
-        while high - low > crossing:
-            middle = 0.5 * (low + high)
-            if middle in (low, high):
-                break
-            if _side(edge, difference(middle), width(middle)) == before:
-                low = middle
-            else:
-                high = middle
-        return high
-
     def _exact_root(self, left, right, moving, now):
         """The root of a comparison whose only moving read is the time (`t`, `since(e)` or
         `elapsed(x)` against what holds), which the clock gives exactly (`moment.Clock`): the sides
@@ -1239,36 +1231,6 @@ def _side(edge, difference, band):
     """The side of an edge of the band on which a difference lies: whether `difference >= -band` for
     the low edge, and whether `difference <= band` for the high one (`_COMPARE`)."""
     return difference >= -band if edge == 'low' else difference <= band
-
-
-def _inverse_level(center, bounds, residual):
-    """The representable level nearest a located, locally invertible, single-store root."""
-    first = residual(center)
-    if first == 0:
-        return center
-    distance = math.ulp(center)
-    low = high = center
-    for _ in range(54):  # from one ulp through the scale of the contact
-        low, high = max(bounds[0], center - distance), min(bounds[1], center + distance)
-        a, b = residual(low), residual(high)
-        if a == 0:
-            return low
-        if b == 0:
-            return high
-        if (a > 0) != (b > 0):
-            while True:
-                mid = low + 0.5 * (high - low)
-                if mid in (low, high):
-                    return low if abs(a) <= abs(b) else high
-                gap = residual(mid)
-                if gap == 0:
-                    return mid
-                if (a > 0) == (gap > 0):
-                    low, a = mid, gap
-                else:
-                    high, b = mid, gap
-        distance *= 2
-    return center  # a tangent; the caller still verifies its residual at the located level
 
 
 def _affine(node, moving, plan):

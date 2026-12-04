@@ -1,7 +1,7 @@
 """The switches of the rates of a moving set: the switching surfaces of its settings (`surfaces_of`),
 the branch that a formula takes on each side (`branch_expression`), the side that a segment starts on
 (`far_sides`, `comparison_side`), and where a switch or the exit from a band is inside a step
-(`crossing_time`, `switch_time`, `first_outside`, `exits_of_held_comparisons`)."""
+(`switch_time`, `exits_of_held_comparisons`, which search with `locate.py`)."""
 
 from __future__ import annotations
 
@@ -10,88 +10,19 @@ from itertools import product
 
 import numpy as np
 from scipy.integrate import DOP853
-from scipy.optimize import brentq
 
 from ...core import expr as nodes
 from ...core.comparisons import against, band_from_floor_width
 from ...expressions import ExpressionError, names_in
 from ..failures import SimulationError
-from ..numerics import (
-    CURVED_CHEAP_SAFETY,
-    CURVED_FINEST_STEPS,
-    CURVED_REFINED_EVALUATIONS,
-    ROOT_TOLERANCE,
-)
+from ..locate import crossing_time, first_outside
+from ..numerics import CURVED_CHEAP_SAFETY, CURVED_FINEST_STEPS, CURVED_REFINED_EVALUATIONS
 from . import affine
 from .scipy_adapter import error_estimate
 from .walk import walked
 
 # The other side of the surface of `abs(x)`: the number zero.
 ZERO = nodes.const(0)
-
-
-def crossing_time(gap, start, end, *, side=None, accepted=None, exact=None, speed=None, within=None):
-    """Locate a contact on an incoming trajectory. A switch armed on `side` must leave that
-    open side in (start, end]. The caller can also supply a bracket already certified by the
-    step, or an analytically known time. At either endpoint the accepted samples take precedence
-    over dense interpolation, which can round a bracket away there."""
-    first = accepted[0] if accepted is not None else gap(start)
-    if side is not None and first * side <= 0:
-        return None
-    if exact is not None and (start < exact <= end or (side is None and exact == start)):
-        return exact
-    last = accepted[1] if accepted is not None else gap(end)
-    if side is not None and last * side > 0:
-        return None
-    if first == 0:
-        return start
-    if last == 0:
-        return end
-
-    def difference(at):
-        if at == start:
-            return first
-        if at == end:
-            return last
-        value = gap(at)
-        if speed is not None and value * first < 0:
-            # On a monotone piece a candidate on the outgoing side is already the physical
-            # crossing to the locator's time precision if the incoming side is that close.
-            width = ROOT_TOLERANCE * (1 + abs(at))
-            if abs(value) <= speed * width and (at - width <= start or gap(at - width) * first >= 0):
-                return 0.0
-        return value
-
-    at = brentq(difference, start, end, xtol=ROOT_TOLERANCE, rtol=ROOT_TOLERANCE)
-    if at == start and math.nextafter(start, end) >= end:
-        return end
-    if at == start:
-        # The absolute timestamp can round a positive interval to zero. Locate the short interval
-        # relative to its start; it occupies at least the following representable time.
-        length = brentq(
-            lambda h: difference(start + h),
-            0,
-            end - start,
-            xtol=math.ulp(start) if start else np.finfo(float).tiny,
-            rtol=ROOT_TOLERANCE,
-        )
-        at = max(math.nextafter(start, end), start + length)
-    if within is not None and not within(at, gap(at)):
-        # A narrow operand band can require a much tighter root than the time tolerance.
-        # Refine on the same dense trajectory down to adjacent representable instants.
-        low, high = start, end
-        while low < high:
-            mid = low + 0.5 * (high - low)
-            if mid in (low, high):
-                return min((low, high), key=lambda t: abs(gap(t)))
-            residual = gap(mid)
-            if within(mid, residual):
-                return mid
-            if (residual > 0) == (first > 0):
-                low = mid
-            else:
-                high = mid
-    return at
 
 
 def comparison_side(pair, read, comparisons, values=None):
@@ -101,16 +32,6 @@ def comparison_side(pair, read, comparisons, values=None):
     if against('eq', gap, band):
         return 0
     return 1 if gap > 0 else -1
-
-
-def first_outside(outside, start, end):
-    """The first representable time outside the band in a bracket with an inside start."""
-    while (mid := start + 0.5 * (end - start)) not in (start, end):
-        if outside(mid):
-            end = mid
-        else:
-            start = mid
-    return end
 
 
 def switch_time(pair, reader, start, end, units, side, *, accepted=None, exact=None):
