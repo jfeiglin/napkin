@@ -69,7 +69,7 @@ argument `tables` gives the text of each table that the model names, as `{'place
 from napkin.model.compile import compile_text
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
-TEXT = '''\
+TEXT = """\
 scenario "A tank"
     horizon 4 h
 
@@ -80,7 +80,7 @@ clinic:
     flow delivery: tank.water -> SINK
         capacity = 5 L/h
         request = 3 L/h
-'''
+"""
 model = compile_text(TEXT, UNITS)
 print([item.code for item in model.reports])  # ['no_record']
 ```
@@ -346,7 +346,7 @@ tank = b.entity('tank', value('water', 'L', 8, lower=0, upper=20, readonly=True)
 b.entity('clinic', flow('delivery', tank.water, SINK, capacity=q(5, 'L/h'), request=q(3, 'L/h')))
 built = b.finish()
 
-TEXT = '''\
+TEXT = """\
 scenario "A tank"
     horizon 4 h
 
@@ -357,7 +357,7 @@ clinic:
     flow delivery: tank.water -> SINK
         capacity = 5 L/h
         request = 3 L/h
-'''
+"""
 print(program_bytes(built) == program_bytes(compile_text(TEXT, UNITS).program))
 ```
 
@@ -411,7 +411,7 @@ answer to build the program, or to give the message at the column of the operati
 | Cycles of starting values | `semantic.Order`, member by member, also through collections, `where` and fixed keys | `check.cycles`, member by member through `this`, the root, ids and links. The plan refuses a formula that reads itself through a collection |
 | Rules of distribution parameters | Calls `check.distribution_rule` | `check.distribution` |
 | Order of an event's plain locals (D14) | None | `check.local_order` |
-| Forms of declared solvers | A yes/no or a member of an enum as an unknown or a determined value (`nonlinear`), where it is declared | `program/solvers.py`, `problems`, the one definition of the rules of a solver (below). The checker refuses an unknown that is not a number (`kind`) |
+| Forms of declared solvers | Where each part is declared: an unknown that is no number, an entry of `solve_for` that a solver cannot determine, and an input that names no path. A yes/no or a member of an enum that a solver would choose is `nonlinear`. The codes and the words are those of `check.SOLVER_PARTS` | `program/solvers.py`, `problems`, the one definition of the rules of a solver (below). The checker refuses an unknown and an entry of `solve_for`, and the builder an input (`build.given`), with the same code and the same message as the model text (`check.SOLVER_PARTS`) |
 | What a path names, its type, and whether it is fixed for the run | Resolves the names of the text before any part exists: each read gets the type that the inference above needs, and a bare name is found from its place (a field of the member that a `where` tests, a capture, a local). A read is fixed by the rule of the text (`fixed_kind`: an input, a link, or a collection of fixed members), for the fields that a `where` tests, a keyed read and an assertion over inputs | `check.resolved(program)`, the one resolution of the paths of a program (below) |
 | Names, writes, lifetimes, ends of flows, links | Its own copy, at the line and the column | The checker's copy |
 
@@ -429,16 +429,35 @@ applies them to every program:
   `by(k).at(x).k`), and the values that `count(...)` counts;
 - what makes a problem nonlinear (`nonlinear`);
 - the rates that take part in its decision (`participant`);
-- one solver for each connected set of flows and stores (`two_solvers`).
+- one solver for each connected set of flows and stores (`two_solvers`), as far as the rules follow
+  the reads exactly (below).
 
 The run of a declared solver (`engine/timeline/former.py`) reads only programs that these rules
 accept. When it finds a form that they refuse, it raises an `AssertionError`: a defect of the engine
 or of the rules, not of the program. The run still refuses what only the run knows: a known number
 whose sign at the instant makes a positive part not convex, a request at an endpoint that a route
-meets, two solvers that one calculation joins in the run (`Plan.connect`: the flow of an occurrence
-whose end is a parameter of its event, or a moving store of the other's set that a solver or a live
-request reads), an empty collection, a division by zero, and a lookup that finds no member at its
-key. It also refuses two forms that the rules accept: `sum(...)` and `all(...)` of arguments that
+meets, two solvers that one calculation joins in the run, an empty collection, a division by zero,
+and a lookup that finds no member at its key.
+
+The rules join two sets of flows and stores where a flow of an entity or of an event connects them,
+and where a solver, or a formula of a request or a capacity of a flow of an entity (or of an
+endpoint at its ends), reads a stored number that a flow of an entity moves. They follow only the
+reads that they resolve exactly. The run joins the sets at its start and at each moment that
+connects a flow (`Plan.connect`), and it also follows the reads that the rules do not follow:
+
+- a read through a `where`, a `by` or a lookup;
+- a read through the rate or a setting of a flow (a solver that reads `pipe.out.request`, a request
+  that reads `pipe.out.actual_rate`, where the request of `pipe.out` reads a moving store);
+- a read of the members of a dynamic collection (the occurrences of an event, and the flows of an
+  endpoint where events own flows);
+- a bound of a store that a solver determines;
+- the flow of an occurrence, which connects when the occurrence starts: a flow whose settings read a
+  moving store of another set, or whose end is a parameter of its event.
+
+Where such a join puts two solvers in one set, the run stops at its start, or at the moment that
+connects the flow, with the kind `two_solvers`: "two solvers meet in one calculation"
+(`tests/program/test_check.py` has a model of each join). The run also refuses two forms that the
+rules accept: `sum(...)` and `all(...)` of arguments that
 read an unknown (the analysis of a model text writes a sum of more than 150 operations as
 `sum(...)`), and a sum or an `all(...)` of values that read an unknown over more than one member of
 a `where` whose test is not fixed for the run.

@@ -7,7 +7,8 @@ program, whose basis is singular, or whose optimum misses the program, stops the
 (`kept.Kept.run`); such a status, such a basis and such an optimum are forced here. A term that
 HiGHS would drop stops the solve by name before any program (`scaled.dropped`). Parts of a tier that
 share no row share its programs, so the budget counts the rounds; a distance stage whose solve by
-LDL' misses its accuracy (forced) goes on by SuperLU.
+LDL' misses its accuracy (forced) goes on by SuperLU. An answer of the QP of HiGHS past a bound
+(forced) goes onto it by roundoff, and further past stops the solve by name (`distance.stage`).
 """
 
 import itertools
@@ -145,6 +146,40 @@ def test_a_stage_whose_ldl_solve_misses_its_accuracy_goes_on_by_superlu(monkeypa
     monkeypatch.setattr(distance, 'quadratic', no_fallback)
     answer = Solver().solve(cases.band(0.0))
     assert (answer['x'], answer['y']) == pytest.approx((2.0, 2.0), abs=1e-9)
+
+
+def qp_leaves_b_below_its_bound(monkeypatch, by):
+    """Every distance stage goes to the QP of HiGHS, and its answer leaves b of `cases.bottlenecks`
+    (column 1, which it answers on its lower bound zero) `by` below that bound."""
+    quadratic = distance.quadratic
+
+    def unconverged(*args, **kwargs):
+        raise distance.Unconverged(0, math.inf)
+
+    def below(A, row_lower, row_upper, lower, upper, target, weight, iterations):
+        status, x, taken = quadratic(A, row_lower, row_upper, lower, upper, target, weight, iterations)
+        assert x[1] == lower[1] == 0.0
+        return status, np.r_[x[:1], -by, x[2:]], taken
+
+    monkeypatch.setattr(distance, 'nearest', unconverged)
+    monkeypatch.setattr(distance, 'quadratic', below)
+
+
+def test_an_answer_of_the_qp_past_a_bound_stops_the_solve_by_name(monkeypatch):
+    # HiGHS holds a bound to its primal tolerance, 1e-7: 1e-9 past one is more than roundoff, and a
+    # clip would hide it
+    qp_leaves_b_below_its_bound(monkeypatch, 1e-9)
+    stopped = failure(cases.bottlenecks(objective=True))
+    assert (stopped.name, stopped.step) == (NUMERICAL, 'distance of the flows')
+    assert (stopped.reached['coordinate'], stopped.reached['past']) == (1, 1e-9)
+
+
+def test_an_answer_of_the_qp_past_a_bound_by_roundoff_goes_onto_it(monkeypatch):
+    # 1e-15 is within EXACT_MET of 1 + |x|: b goes back onto its bound, and the answer is the method's
+    qp_leaves_b_below_its_bound(monkeypatch, 1e-15)
+    answer = Solver().solve(cases.bottlenecks(objective=True))
+    assert answer['b'] == 0.0
+    assert (answer['a'], answer['c']) == pytest.approx((4.0, 5.0), abs=1e-6 * 6)
 
 
 def test_a_lost_optimum_is_a_numerical_failure_and_no_answer(monkeypatch):

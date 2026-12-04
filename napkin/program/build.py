@@ -842,8 +842,14 @@ class _Determine:
 
 
 def given(name, source):
-    """An input of a solver: a name for a value, a flow or a collection."""
-    return p.Binding(name, _path(source))
+    """An input of a solver: a name for a value, a flow, a member or a collection, by its path. An
+    input of a calculation or of the time is refused at once, as a model text refuses it
+    (`check.SOLVER_PARTS`)."""
+    if isinstance(source, X) and source._path is not None:
+        return p.Binding(name, source._path)
+    time = isinstance(source, X) and source._node is t._node and source._reads == t._reads
+    code, message = checking.solver_part('time' if time else 'calculation', name=name)
+    raise checking.ProgramError((checking.Diagnostic(code, name, message),))
 
 
 def solve_for(target):

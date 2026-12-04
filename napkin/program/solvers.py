@@ -17,8 +17,10 @@ of the part:
 - **A nonlinear problem** (`nonlinear`): a product of two unknowns, a division by an unknown, a
   power or a function of one other than `max`, `min` of one, and a positive part that is negated,
   subtracted, scaled by a negative number written in place, nested in another, on the large side of
-  a relation or maximized. (A yes/no unknown, the yes-or-no problem, is refused where it is declared,
-  in `semantic.py`.)
+  a relation or maximized. (A yes/no or a member of an enum that a solver would choose, the
+  yes-or-no problem, is refused where it is declared, as the other refusals of an unknown and of a
+  `solve_for` entry are: by the checker and by `semantic.py`, with one code and one message each,
+  `check.SOLVER_PARTS`.)
 - **A missing participant** (`participant`): a rate that a constraint or an objective reads (the
   `actual_rate` of a flow, a route, a leg or an endpoint, a served fraction) and that its solver
   does not determine; and a constraint or an objective that reads nothing that its solver
@@ -30,11 +32,14 @@ of the part:
   solver for each calculation. The flows of entities and of events count, with ends resolved member
   by member through links; an end through an event's parameter is known only at a start, and the run
   refuses two solvers that such a flow joins. What is read live joins sets too, as the run joins
-  them at its start (`Plan.connect`): a solver, or a formula of a request or a capacity of a flow or
-  of an endpoint at its ends, that reads a stored number which a flow of an entity moves joins that
-  flow's set, and two solvers that such reads join are refused with both named. A read through a
-  `where`, a `by` or a lookup, through a rate or a setting of a flow, or through the members of a
-  dynamic collection joins nothing here: the run refuses the solvers that it joins.
+  them at its start (`Plan.connect`): a solver, or a formula of a request or a capacity of a flow of
+  an entity or of an endpoint at its ends, that reads a stored number which a flow of an entity
+  moves joins that flow's set, and two solvers that such reads join are refused with both named.
+  These rules follow only the reads that they resolve exactly. A read through a `where`, a `by` or
+  a lookup, through a rate or a setting of a flow, or through the members of a dynamic collection,
+  a bound of a store that a solver determines, and the settings of a flow of an event join nothing
+  here: the run refuses, with the kind `two_solvers`, the solvers that they join
+  (docs/compiler.md).
 
 What a read is for a solve: an unknown of the solver, or a stored value or a rate that it determines,
 is affine; anything else is known, a coefficient read at each solve (another solver's results are
@@ -73,7 +78,6 @@ from .refs import (
 # What an expression is for a solve, in rising order: known for the solve; affine in what the solver
 # determines; affine with positive parts (convex); a conjunction of affine relations (a constraint).
 KNOWN, AFFINE, CONVEX, RELATION = range(4)
-RATES = ('actual_rate', 'served_fraction')
 
 
 class _Refused(Exception):
@@ -456,7 +460,7 @@ class _Decision:
                 return self.formula(found)
             key = ('value', check.owner_key(found.owner), found.part.name)
             return AFFINE if key in self.values else KNOWN
-        if found.kind == 'property' and found.name in RATES:
+        if found.kind == 'property' and found.name in check.RATES:
             return self.rate(found.of, path)
         return KNOWN
 
@@ -946,7 +950,7 @@ class _Rows:
                 return [('event', template_name, row, found.part)]
             return []
         if kind == 'flow':
-            if found.kind == 'property' and name in RATES:
+            if found.kind == 'property' and name in check.RATES:
                 return [('rate', *place[1:4])]
             if found.kind in ('leg', 'flow'):  # a leg of a route, or of a flow with legs
                 return [('leg', *place[1:4])]

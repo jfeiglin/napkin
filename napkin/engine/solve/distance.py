@@ -77,12 +77,14 @@ keeps the method's rules; only the factorization of its system changes.
 Budget: the Newton steps of one stage, for each of its two runs. A stage whose method does not
 converge within them, or whose line search finds no maximum of the dual, goes to the QP of HiGHS,
 the exact fallback, with a budget of QP iterations; a QP that does not finish within them stops the
-solve with 'distance budget exceeded'. (A3: on the face that fair sharing leaves at 3,000 places the
-method did not converge in 1,200 Newton steps; the QP took 38 s and 20,561 iterations.) The fallback
-is not a sure answer: on that face at 3,000 places it now ends with an error of HiGHS (a numerical
-failure), and on the fair face of the spec's worked network, three places, it cycles to its
-iteration limit. At 300 and 1,000 places it finishes and agrees with the method to 6.4e-7
-(`scratch/rewrite/b1/solve/bench.py verify` at af5428b).
+solve with 'distance budget exceeded'. HiGHS holds a bound to its primal tolerance: a coordinate of
+its answer past a bound by roundoff, EXACT_MET of 1 + |x|, goes onto it, and one further past stops
+the solve with 'numerical', where a clip would hide a bound that the answer breaks. (A3: on the face
+that fair sharing leaves at 3,000 places the method did not converge in 1,200 Newton steps; the QP
+took 38 s and 20,561 iterations.) The fallback is not a sure answer: on that face at 3,000 places
+it now ends with an error of HiGHS (a numerical failure), and on the fair face of the spec's worked
+network, three places, it cycles to its iteration limit. At 300 and 1,000 places it finishes and
+agrees with the method to 6.4e-7 (`scratch/rewrite/b1/solve/bench.py verify` at af5428b).
 """
 
 from __future__ import annotations
@@ -176,8 +178,18 @@ def stage(A, row_lower, row_upper, lower, upper, target, weight, budgets, what):
     status, x, taken = quadratic(A, row_lower, row_upper, lower, upper, target, weight, budgets.qp_iterations)
     reached = {'newton steps': newton, 'residual': residual, 'qp iterations': taken}
     if status == OPTIMAL:
-        # the QP holds a bound to its tolerance; the answer of the method is always within it
-        return np.clip(x, lower, upper)
+        # HiGHS holds a bound to its primal tolerance, far above roundoff: a coordinate past a bound
+        # by EXACT_MET of 1 + |x| at most, the roundoff of terms of size one in the units of the
+        # stage, goes onto it, and one further past stops the solve, where a clip would hide it
+        past = np.maximum(lower - x, x - upper)
+        broken = np.flatnonzero(past > EXACT_MET * (1.0 + np.abs(x)))
+        if not len(broken):
+            return np.clip(x, lower, upper)
+        j = int(broken[np.argmax(past[broken])])
+        reached.update({'coordinate': j, 'past': float(past[j])})
+        raise SolveFailure(
+            NUMERICAL, step, f'the QP of HiGHS left coordinate {j} {past[j]:.1e} past its bound', reached
+        )
     if status == Status.kIterationLimit:
         raise SolveFailure(
             DISTANCE_BUDGET,
@@ -514,7 +526,11 @@ class _Dual:
         g = (self.ET @ step) / self.w
         moving = g != 0
         u, g, w, zl, zu = u[moving], g[moving], self.w[moving], self.zl[moving], self.zu[moving]
-        with np.errstate(divide='ignore', invalid='ignore'):
+        # A coordinate that the step moves by a subnormal amount (the rows of a target of 5e-324, a
+        # request that `tests/engine/test_sharing_plan.py` makes) reaches a bound at a step that no
+        # float holds: the division overflows to the infinity of its sign, the step of an infinite
+        # bound, and its w g^2 is zero, so the event changes no slope. The overflow is that limit.
+        with np.errstate(divide='ignore', invalid='ignore', over='ignore'):
             at_lower = np.where(np.isfinite(zl), (u - zl) / g, np.where(g > 0, np.inf, -np.inf))
             at_upper = np.where(np.isfinite(zu), (u - zu) / g, np.where(g > 0, -np.inf, np.inf))
         enter, leave = np.minimum(at_lower, at_upper), np.maximum(at_lower, at_upper)

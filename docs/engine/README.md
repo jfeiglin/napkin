@@ -367,8 +367,15 @@ value from `longest` to `shortest` hours before each time. Equal ends make a fix
   plain reading and a note that tells why.
 
 ```python
-found = napkin.report(record, model.program, model.configuration, ['tunings_done'], [0, 8760],
-                      lags={'tunings_done': napkin.Lag(720, 1440)}, table=model.table)
+found = napkin.report(
+    record,
+    model.program,
+    model.configuration,
+    ['tunings_done'],
+    [0, 8760],
+    lags={'tunings_done': napkin.Lag(720, 1440)},
+    table=model.table,
+)
 ```
 
 At 0 h the lagged value is `Unavailable`, because the window starts at -1440 h. At 8760 h it is
@@ -556,7 +563,7 @@ The kinds (`failures.KINDS`):
 | `method_cannot_hold` | A method cannot hold a connected set: the configuration chooses it for the set, or the set meets a limit of the method as the run goes. |
 | `priority_flow` | A priority at an endpoint names a flow that is not a flow of that endpoint. |
 | `two_writers` | Two solvers name one value in their solve_for. |
-| `two_solvers` | Two solvers meet in one calculation: one solver must own the joint decision. |
+| `two_solvers` | Two solvers meet in one calculation that the check of the program does not follow: a read through a where, a by, a lookup, a rate or a setting of a flow, a read of the members of a dynamic collection, a bound of a store that a solver determines, or a flow that an occurrence connects when it starts. One solver must own the joint decision. |
 | `member_twice` | A literal of a collection names one member two times. |
 | `not_stored` | A read of a stored value (`elapsed`) names a path that is no stored value. |
 | `rate_relation` | A request or a capacity reads a rate or a result that depends on it: a relation between rates needs a declared solver. |

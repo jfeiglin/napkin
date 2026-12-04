@@ -212,6 +212,21 @@ def sum_one(kind=OTHER):
     return p
 
 
+def subnormal_targets():
+    """Two flows a and b that target 5e-324, the smallest subnormal number, held at zero by b <= 0
+    and a <= b, and a flow c that asks 2 under a + c <= 1.25: the Newton steps of the distance method
+    move a and b by subnormal amounts (a request of `tests/engine/test_sharing_plan.py`)."""
+    p = Problem()
+    a = p.unknown('a', 0.0, INF, FLOW, 5e-324)
+    b = p.unknown('b', 0.0, 1.0, FLOW, 5e-324)
+    c = p.unknown('c', 0.0, 4.0, FLOW, 0.0)
+    at_most(p, 'b held', {b: 1.0}, 0.0)
+    at_most(p, 'shared', {a: 1.0, c: 1.0}, 1.25)
+    at_most(p, 'a under b', {a: 1.0, b: -1.0}, 0.0)
+    p.claim({c: 1.0}, 2.0)
+    return p
+
+
 def shared_limit(occurrences):
     """Occurrences that each own one pipe of request 2 L/h, under a shared limit of 3 L/h."""
     p = Problem()

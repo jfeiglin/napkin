@@ -51,8 +51,8 @@ place, the same function of the same values):
   power is in braces, `{a}^{b}`, and in parentheses too unless it is an atom (a symbol, a number
   without a unit, a function, a clock).
 - A number is as Python writes it, with `\\times 10^{k}` for an exponent. Its unit follows a thin
-  space, upright: `12\\,\\mathrm{Mgal/day}`, `\\mathrm{m}^{2}`; a character other than a letter, a
-  digit, `/` or `.` is text, so `-` is a hyphen (`\\mathrm{person\\text{-}hours}`).
+  space, upright, as the model writes it (names joined by `*` and `/`): `12\\,\\mathrm{Mgal/day}`; a
+  character other than a letter, a digit, `/` or `.` is text (`\\mathrm{person\\text{*}year}`).
 - `min`, `max`, `exp` and `ln` are `\\min`, `\\max`, `\\exp` and `\\ln`; `sqrt` is `\\sqrt{x}` and `abs`
   is `\\left|x\\right|`; a sum of a list is `\\sum(…)`; every other function is `\\operatorname{…}`, with
   its name. A keyword argument is `\\text{name}\\colon value`.
@@ -708,7 +708,6 @@ _ESCAPES = {
     '>': r'\textgreater{}',
     '|': r'\textbar{}',
 }
-_POWER = re.compile(r'\^(-?[0-9]+)')
 _UNIT_TEXT = re.compile(r'[^A-Za-z0-9/.]+')
 
 # The precedences, as Python's: a higher one binds tighter. An atom writes its own bounds.
@@ -750,25 +749,9 @@ def number(value):
 
 
 def unit(text):
-    """The LaTeX of a unit: upright, each power `^n` as a superscript, and each character other than a
-    letter, a digit, `/` or `.` as text (`\\text{-}`)."""
-
-    def upright(piece):
-        return r'\mathrm{' + _UNIT_TEXT.sub(lambda m: r'\text{' + escape(m.group()) + '}', piece) + '}'
-
-    parts, piece, at = [], '', 0
-    for found in _POWER.finditer(text):
-        piece += text[at : found.start()]
-        at = found.end()
-        if piece:
-            parts.append(f'{upright(piece)}^{{{found.group(1)}}}')
-            piece = ''
-        else:
-            piece = found.group()  # a power after nothing, or after a power, is text
-    piece += text[at:]
-    if piece:
-        parts.append(upright(piece))
-    return ''.join(parts)
+    """The LaTeX of a unit: upright, with each character other than a letter, a digit, `/` or `.` as
+    text (`\\text{*}`). A unit of the language has no power: it is names joined by `*` and `/`."""
+    return r'\mathrm{' + _UNIT_TEXT.sub(lambda m: r'\text{' + escape(m.group()) + '}', text) + '}'
 
 
 def latex(node, symbol: Callable[[str], str], clocks=None):

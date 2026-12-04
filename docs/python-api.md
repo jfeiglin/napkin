@@ -17,13 +17,29 @@ meanings of [the terms](language/README.md#terms).
 | [`Lag`](#report-and-lag) | `napkin.engine.report` | A lag of a report |
 | [`Session`](#session) | `napkin.session` | One run, stopped at breakpoints, edited, saved and resumed |
 | [`study`](#study) | `napkin.engine.study` | The records of the named runs of a model |
+| [`edits_for`](#study) | `napkin.engine.study` | An edit document for the revision of a model |
 | [`monte_carlo`](#monte_carlo) | `napkin.engine.uncertainty` | A Monte Carlo study of one run of a program |
 | [`spread`](#spread) | `napkin.spread` | The module of the Monte Carlo study of one run of a model |
+| [`store`](#store) | `napkin.store` | The module of the run store, which keeps the record of each run between processes |
 | [`instances`](#instances) | `napkin.model.views` | The members of a template, with their links |
 | [`dynamics`](#dynamics) | `napkin.dynamics` | The module of the field, the equilibria, the branches, the thresholds and the sensitivity of a run |
 
 `napkin.__version__` is the version of the package. `napkin.SCHEMA_VERSION` (`"0.0.1"`) is the
 version of the edit document.
+
+**How the names load.** One function of `napkin/__init__.py`, `_exports`, gives the names of the
+package on first use. It also gives the names of `napkin.engine` and `napkin.model`, which are
+internal. A package file has a table of its names. The table gives the module that defines each name,
+as its path in the package (`'engine.timeline'` for `run`). The rules:
+
+- A name of the table gives the object of that name in its module, and the module keeps it after the
+  first use.
+- A name whose path is the name itself gives the module (`spread`, `store`, `dynamics`).
+- Any other name that does not start with `_` gives the module of the package of that name, if there
+  is one (`napkin.paths`). Else the name is no attribute (`AttributeError`).
+
+A test fails if a module of the package gives its names in another way
+(`tests/architecture/test_exports.py`).
 
 The examples on this page ran in a folder that holds the `examples/` folder of this repository. Each
 example shows the output that it printed.
@@ -243,8 +259,13 @@ import napkin
 model = napkin.load_scenario('examples/piano_tuners')
 record = napkin.run(model.program, model.configuration)
 found = napkin.report(
-    record, model.program, model.configuration, ['tunings_done'], [0, 4380, 8760],
-    {'tunings_done': napkin.Lag(730, 1460)}, table=model.table,
+    record,
+    model.program,
+    model.configuration,
+    ['tunings_done'],
+    [0, 4380, 8760],
+    {'tunings_done': napkin.Lag(730, 1460)},
+    table=model.table,
 )
 (value,) = found.values
 print(value.label, value.unit, value.values[1:])
@@ -320,18 +341,17 @@ the run store when a store is active ([cli.md](cli.md#the-run-store)).
 
 `jobs` above 1 runs the runs on that many new processes. The results come in the order of the runs.
 
-`napkin.engine.study.edits_for(model, edits)` gives an edit document for the model's revision. The
+`napkin.edits_for(model, edits=None)` gives an edit document for the model's revision. The
 document has the schema version and the model hash, with the keys `set`, `options`, `runs` and
 `reason` of `edits`.
 
 ```python
 import napkin
-from napkin.engine.study import edits_for
 
 model = napkin.load_scenario('examples/incident_response_tempo')
 for name, record in napkin.study(model, ['standard', 'rapid_response']).items():
     print(name, napkin.read(record, model.program, ['attack.blocked'], [24])[0].values)
-edits = edits_for(model, {'set': {'response.detection_delay': '5 h'}})
+edits = napkin.edits_for(model, {'set': {'response.detection_delay': '5 h'}})
 slower = napkin.study(model, ['rapid_response'], edits)
 print(napkin.read(slower['rapid_response'], model.program, ['attack.blocked'], [24])[0].values)
 ```
@@ -383,8 +403,12 @@ from napkin.engine.sampling import SamplingSettings
 
 model = napkin.load_scenario('examples/piano_tuners')
 study = napkin.monte_carlo(
-    model.program, model.configuration, ['tunings_done'], [8760],
-    SamplingSettings(samples=50, seed=1), table=model.table,
+    model.program,
+    model.configuration,
+    ['tunings_done'],
+    [8760],
+    SamplingSettings(samples=50, seed=1),
+    table=model.table,
 )
 found = study.spread('tunings_done', 8760)
 print(found.unit, found.summary.central, round(found.summary.mean.value, 1))
@@ -433,6 +457,40 @@ if __name__ == '__main__':
 
 ```text
 2918.0 2853.5 2982.4
+```
+
+## store
+
+```text
+napkin.store.default_directory()
+napkin.store.use(directory)
+```
+
+`napkin.store` is a module. The run store keeps the record of each run, so that no process runs the
+same run twice ([cli.md](cli.md#the-run-store) gives its key and its size limit). A script uses no
+store until it turns one on. These two functions of the module are public:
+
+- `default_directory()` gives the folder of the store that the commands use: the folder that
+  `NAPKIN_STORE` names, or None when it is `off`. Without it, `.cache/runs` in a source checkout, else
+  `~/.cache/napkin/runs` (or under `XDG_CACHE_HOME`).
+- `use(directory)` is a context manager. Inside its block, `study` and `run_all` keep each record in
+  the store in `directory`, and read a record that the store holds. None turns the store off in the
+  block. After the block, the store of the process is the one before it. The processes of a study
+  with `jobs` above 1 use the store of their parent.
+
+The other names of the module are internal.
+
+```python
+import napkin
+
+model = napkin.load_scenario('examples/incident_response_tempo')
+with napkin.store.use(napkin.store.default_directory()):
+    records = napkin.study(model, ['standard'])
+print(records['standard'].end)
+```
+
+```text
+24.0
 ```
 
 ## instances

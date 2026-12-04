@@ -10,10 +10,9 @@ needs a material breach): the band of the node of the request against zero. A he
 program writes is zero or more: that request decides (`authored`).
 
 A trial state of a solver (a stage, a probe of its Jacobian) never stops a run. There, a request below
-zero counts as zero, except on Component, which integrates the formula of a request as it is: its
-solver needs a smooth field. Component tests the states that its solver accepted when the segment
-ends (`Field.accepted`). Local sharing has a zero floor on service (`network.Asked` holds no request
-below zero), so a request below zero counts as zero there too.
+zero counts as zero, on Component too: `ComponentWay` reads its requests as Sparse does. Local sharing
+has a zero floor on service (`network.Asked` holds no request below zero), so a request below zero
+counts as zero there too.
 
 The leg of a route (its signed request gives its direction) and a free pipe (a direct flow from a
 source to a sink) keep a request below zero: they are `exempt`.

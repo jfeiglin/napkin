@@ -36,8 +36,8 @@ napkin run docs/audit/repro/pulse.scn --value tank.seen --at 19h
 | `goal_max.scn` | 3.1 | Component | Stops at 295.870 h: "cannot resolve the departing comparisons at 295.87 h: 0 L against 2 L - tank.level". | Stops at 340.641 h with the same text. |
 | `logistic.scn` | 3.1 | Component | Stops. The failure entry is at 0 h: "Negative flow rates: ['pop.grow']". | Stops at 109.033 h: "pop.grow asks -3.98409e-09 at 115.416 h". |
 | `pulse.scn` | 3.2 | Component | `tank.seen` = 2.0 L at 19 h. Right. | `tank.seen` = 0.0 L at 19 h. No failure. `tank.x` reads 10.975 L at 9.5 h, above the mark of 10.9 L. |
-| `pulse_plan_picks_sparse.scn` | 3.2 | Sparse | `tank.seen` = 0.0 L at 19 h in place of 2 L. No failure. | The same. |
-| `pulse_resolution.scn` | 3.2 | Sparse | `tank.seen` = 0.0 L at 19 h in place of 2 L, with `resolution 0.25 h`. | The same. |
+| `pulse_plan_picks_sparse.scn` | 3.2 | Sparse; Component since L3 | `tank.seen` = 0.0 L at 19 h in place of 2 L. No failure. Since L3 (2026-12-04): 2.0 L, on Component. | The same. Since repair 1: 2.0 L. |
+| `pulse_resolution.scn` | 3.2 | Sparse; Component since L3 | `tank.seen` = 0.0 L at 19 h in place of 2 L, with `resolution 0.25 h`. Since L3 (2026-12-04): 2.0 L, on Component. | The same. Since repair 1: 2.0 L. |
 | `refuse.scn` | 3.3 | Component | Stops at 0 h: "tank.level: rests on a bound between a flow in and a flow out whose rates move …". | Completes. `tank.fill.actual_rate` = `tank.drain.actual_rate` = 3.0 L/h at 0 h. |
 | `remedy_formula.scn` | 3.3 | Component | Stops at 0 h with the same text. | Completes: 1.0 L/h at 0 h. |
 | `remedy_copy.scn` | 3.3 | Component | Completes: 1.0 L/h at 0 h, 0.60653 L/h at 1 h. | |
@@ -57,15 +57,15 @@ napkin run docs/audit/repro/pulse.scn --value tank.seen --at 19h
 | Script | Section | What it prints |
 | --- | --- | --- |
 | `window.py one` | 3.2 | Component. The level is above the mark for 12.649119 h. The engine counts 12.649162 h. |
-| `window.py two` | 3.2 | The same level with its feed in two inflows: Sparse. The engine counts 0.000000 h. No failure. |
+| `window.py two` | 3.2 | The same level with its feed in two inflows: Sparse. The engine counts 0.000000 h. No failure. Since L3 (2026-12-04) the plan chooses Component, which counts 12.649061 h. |
 | `window.py one 2e-5` | 3.2 | Component. Exact 40.000254 h. The engine counts 40.000237 h. |
-| `window.py two 2e-5` | 3.2 | Sparse. Exact 40.000254 h. The engine counts 4086.599205 h. No failure. |
-| `boundary_150.py 146` | 3.3 | 150 stocks: `('component', 150)`. The run stops at 0 h. |
-| `boundary_150.py 147` | 3.3 | 151 stocks: `('sparse', 151)`. The run completes: a, b, c, d = 77.880078, 0.0, 0.0, 22.119922 at 0.25 h. |
+| `window.py two 2e-5` | 3.2 | Sparse. Exact 40.000254 h. The engine counts 4086.599205 h. No failure. Since L3: Component, which counts 40.000273 h. |
+| `boundary_150.py 146` | 3.3 | 150 stocks: `('component', 150)`. The run stops at 0 h. Since L3 (2026-12-04) the run completes: a, b, c, d = 77.880078, 0.0, 0.0, 22.119922 at 0.25 h. |
+| `boundary_150.py 147` | 3.3 | 151 stocks: `('sparse', 151)`. The run completes: a, b, c, d = 77.880078, 0.0, 0.0, 22.119922 at 0.25 h. Since L3 (2026-12-04): `('component', 151)`, with the same values. |
 | `component_refusals.py` | 3.3 | Seed 38 of `tests/engine/test_clock_moments.py`: Component stops at 2 h, the reference interpreter completes, and Sparse completes within 8.88e-16 of the reference. `0 200 600` runs the 200 seeds. |
 | `oracle_rises.py` | 3.4 | The reference interpreter on `pulse_three_answers.scn`: `tank.x` = 2.0, 9.95025, 12.45025, 4.35025 L at 1, 5, 10, 19 h, and `tank.seen` = 10.1 L. With `_rises` changed in memory: 1.9, 7.5, 10.0, 1.9 L, and 2.0 L. |
 | `oracle_rises.py core` | 3.4 | The same model without the stock `seen` and its flow: 2 stocks, 3 flows. The reference interpreter gives `tank.x` = 2.0, 10.0, 20.0, 38.0 L: the outflow never starts. With `_rises` changed in memory: 1.9, 7.5, 10.0, 1.9 L. |
-| `resume.py` | 3.5 | washington_dc stops at 155.4375 h. `Run.restored` refuses the checkpoint: 1 of 753 values differs (`fairfax_water.finished`, on Sparse). It takes 10 to 30 s. |
+| `resume.py` | 3.5 | washington_dc stops at 155.4375 h. `Run.restored` refuses the checkpoint: 1 of 753 values differs (`fairfax_water.finished`, on Sparse). It takes 10 to 30 s. Fixed by L2 (2026-12-04): the resumed run gives the record of the run with no stop, bit for bit. |
 | `uncaught_refusals.py` | 3.6 | Three programs that the check of a program accepts. `run()` raises `napkin.engine.timeline.plan.Outside` for each one. |
 | `front_ends.py` | 3.9 | `Builder` accepts `8 L + 1 h`: the stock starts at 9.0 L, and the run completes. The compiler of model text refuses: "+ needs one dimension on both sides: L and h". |
 | `report_cost.py` | 3.10 | iv_fluid_shortage, 180 values: the run takes 0.14 s, the read 0.017 s and the report 0.36 s. The times change with the machine. After repair 12, the script times two reports: the report of the text of `napkin run` takes 0.011 s (it builds no evidence trail), and the report with the trails 0.17 s. |

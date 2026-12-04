@@ -25,7 +25,9 @@ You need Python 3.12 or later. Do these steps in the root of the checkout:
 `requirements.lock` pins the libraries of the engine (numpy, scipy, highspy, jsonschema and qdldl)
 and the tools of the tests (pytest, pytest-xdist, Hypothesis, mpmath, PyYAML and ruff). The extra
 `dev` of `pyproject.toml` names the same tools. The editable install gives you the `napkin` command,
-and a change to `napkin/` has its effect at once.
+and a change to `napkin/` has its effect at once. To open the notebooks of the catalogue, also install
+`requirements-notebook.lock`. It pins a Jupyter host and Matplotlib (the extra `notebook`) and the
+libraries that they need.
 
 The distribution is `napkin-sim`. It is not on PyPI, and the PyPI project `napkin` is a different
 tool. Install napkin from a checkout or from a release wheel.
@@ -87,6 +89,28 @@ a whole. They are never packages. `scenarios/docs/` holds the rules and the guid
   (`two_writers`). One solver owns each joint decision.
 
 [The design](docs/design/README.md#one-owner-for-each-decision) gives the reason for this rule.
+
+### One module for each mechanism
+
+Each mechanism of napkin has one module, and every other module calls it. A test in
+`tests/architecture/` guards each of these modules. The test reads the source of `napkin/`, and it
+fails when another module does the work of the mechanism itself or reaches around the module.
+
+| Mechanism | Module | Guard |
+| --- | --- | --- |
+| The lazy names of a package (`napkin`, `napkin.engine`, `napkin.model`) | `napkin/__init__.py` (`_exports`) | `test_exports.py` |
+| The walks of an expression, and the table of handlers of each consumer of an expression | `napkin/core/fold.py` | `test_fold.py` |
+| What a path of a program names in each scope | `napkin/program/check.py` | `test_paths.py` |
+| The failures of the engine and their kinds | `napkin/engine/failures.py` | `test_failures.py` |
+| The tolerances and the numerical limits of the engine | `napkin/engine/numerics.py` | `test_numerics.py` |
+| Local sharing | `napkin/engine/sharing.py` | `test_sharing.py` |
+| A read of a collection: the entries that a `where` keeps, and the entry that a key selects | `napkin/engine/timeline/collections.py` | `test_collections.py` |
+| The methods of the timeline: their interface and their registry | `napkin/engine/timeline/way.py`, `ways.py` | `test_ways.py` |
+| The integration loop of a moving method | `napkin/engine/continuous/loop.py` | `test_loop.py` |
+| The field of a run and the ranges of its values, which the analysis of the dynamics reads | `napkin/engine/field.py` | `test_dynamics.py` |
+
+When you add a mechanism, give it one module and a guard in `tests/architecture/` that fails on a
+second implementation. Put the module and its tests in `tools/guards.py` too.
 
 ### Fix the cause, not the case
 
@@ -217,21 +241,34 @@ Use the smallest check that covers the change. A correction of one test calls fo
 It does not make the other tests that passed invalid, so do not do the whole suite again after each
 fix. A refresh of the committed summaries is a separate task.
 
-### The two tiers
+### The tiers
 
-`pyproject.toml` gives pytest the option `-m 'not deep'`, so a plain `pytest` runs the regular tier.
+`pyproject.toml` gives pytest the option `-m 'not deep'`, so a plain `python -B -m pytest` runs the
+regular tier: each test without the mark `deep`, with the catalogue test.
+`python -B -m pytest -m "deep or not deep"` runs each test. Use the smallest tier that covers the
+change:
 
-| Tier | Command | What it runs |
-| --- | --- | --- |
-| Regular | `python -B -m pytest` | Each test without the mark `deep`. The generated corpus runs 300 seeds. |
-| Everyday | `python -m pytest -q -n 12 --ignore=scenarios/tests/test_catalogue.py` | The regular tier without the catalogue test |
-| Deep | `python -B -m pytest -m deep` | Only the tests with the mark `deep`: detailed or slow checks. The generated corpus runs 88,000 pairs of a seed and a transformation. |
-| Both | `python -B -m pytest -m "deep or not deep"` | Each test |
+| Tier | Command | What it runs | When |
+| --- | --- | --- | --- |
+| Touched | `python -B -m tools.check --touched` | Ruff on the changed Python files, the tests marked `smoke`, the tests that guard each changed module (`tools/guards.py`), and the tests of `ALWAYS` (the audit and the differential test), with 2 workers | While you change the code |
+| Package gate | The touched tier, the tests of the folders that the change owns, and `python -B -m tools.verify check BASE --set quick --exact` | The tests of the change, and the proof that it keeps the results of the runs | Before a package of work merges |
+| Everyday | `python -m pytest -q -n 12 --ignore=scenarios/tests/test_catalogue.py` | The regular tier without the catalogue test. The generated corpus runs 300 seeds. | Before a merge into `main`, and at the end of each wave of the repair |
+| Catalogue | `python -B -m pytest scenarios/tests/test_catalogue.py` | Each scenario: it compiles, it runs, it keeps its format, and its oracles agree with its runs | After a change of the catalogue. `tools.check --all` and `--scenario ID` run it |
+| Deep | `python -B -m pytest -m deep` | Only the tests with the mark `deep`: detailed or slow checks. The generated corpus runs 88,000 pairs of a seed and a transformation, and each notebook of the catalogue runs. | By hand, before a release |
 
-Use the everyday command for usual work. `-n 12` starts 12 workers: set it to the number of cores of
-your computer. The catalogue test (`scenarios/tests/test_catalogue.py`) runs each scenario. It has
-few test cases, but it uses most of the time of the regular tier. `python -B -m tools.check --all`
-and the scenario checks (`python -B -m tools.check --scenario ID`) still run it.
+**The touched tier** compares HEAD with its merge base with the branch of the repair
+(`TOUCHED_BASE`), or with `--base REV`. `--touched --plan` shows the selection and runs nothing. The
+tier does not run a changed test file for itself: give it with `--tests PATH`. When you add a module
+or a better guard of a module, add it to `tools/guards.py`.
+
+**The gate of a package of work** also says if the package changes answers
+([the repair](docs/progress.md#how-the-repair-works)). A refactor keeps each result of
+`tools/verify.py --exact` identical. A change of answers lists each changed case
+(`python -B -m tools.verify changed BASE OTHER`), with the mathematics that proves each new answer.
+Give `--set repro` too when the change touches a reproduction of the audit.
+
+For the everyday tier, `-n 12` starts 12 workers: set it to the number of cores of your computer. The
+catalogue test has few test cases, but it uses most of the time of the regular tier.
 
 The deep tier is slow. Do it by hand, never in the automatic check. Keep each regular test within
 about 10 seconds. Make a slower test smaller, or mark it `deep`.
@@ -263,6 +300,15 @@ fractions. Where it cannot calculate a model exactly, it raises `errors.NotCover
 The tests of the engine compare the engine with it. A change of a rule changes the reference
 interpreter and the engine in the same change, and each has its own test.
 
+The exact interpreter covers no feedback: a rate that reads a stock that moves.
+`tests/reference/precise.py` is the reference for that: a small model of stocks, flows and switches,
+calculated to 30 digits with mpmath. It comes from the mathematics of a piecewise smooth system (arcs
+between events, the slide of Filippov on a switch, a stock held on its bound), and it shares no code
+with the engine or with the exact interpreter. A test writes each model by hand, from the text of its
+`.scn` file, and compares the engine with `precise.solve`. Where the mathematics give no unique
+continuation, the reference raises `Undetermined`. `tests/reference/test_precise.py` tests it against
+closed forms to 1e-20.
+
 ### The check and its scopes
 
 `python -B -m tools.check` runs lint, the tests, the evidence stage and the committed summaries for a
@@ -277,7 +323,8 @@ scope. Add `--plan` to see the scope and the stages, and to run nothing.
 | `python -B -m tools.check --scenario ID --skip-summaries` | The same, without the comparison of the summaries |
 | `python -B -m tools.check --all` | Lint, each regular test, the evidence of each package and each committed summary |
 | `python -B -m tools.check --all --deep` | The full check: each test, three stored runs calculated again, and each summary |
-| `python -B -m tools.check --release` | The check of a release, from an empty run store, with the wheel ([Releasing](#releasing)) |
+| `python -B -m tools.check --release` | The check of a release, from an empty run store, with the tests on Python 3.12 and the wheel ([Releasing](#releasing)) |
+| `python -B -m tools.check --touched` | The touched tier: ruff on the changed Python files, the smoke tests, and the tests that guard each changed module ([The tiers](#the-tiers)) |
 
 An ID names a package (`iv_fluid_shortage`), a variant (`water_controls_wipe:juneau`) or a package
 with variants, which selects each of its variants. Repeat `--scenario` for more scenarios.
@@ -287,16 +334,19 @@ with variants, which selects each of its variants. Repeat `--scenario` for more 
 The stages of a check, in order:
 
 1. **Release notes** (`--release` only): `CHANGELOG.md` has notes for the version of the package.
-2. **Lint**: `ruff check` and `ruff format --check` on `napkin`, `tools`, `tests`, `scenarios` and
-   `conftest.py`.
+2. **Lint**: `ruff check` and `ruff format --check` on `napkin`, `tools`, `tests`, `scenarios`, `docs`
+   and `conftest.py`. Ruff also formats the Python blocks of the Markdown files and the cells of the
+   notebooks.
 3. **Python tests**: pytest stops at the first failed test, and lists each test that takes more than
    10 seconds.
-4. **Evidence**: each selected package compiles with no warning `no_record` and no warning `datum`.
-5. **Stored runs** (`--all --deep` and `--release`): three stored runs, calculated again in a
+4. **Python tests on Python 3.12** (`--release` only): the everyday tier on the oldest Python that
+   `pyproject.toml` admits, in a new environment with `requirements.lock`, with the run store off.
+5. **Evidence**: each selected package compiles with no warning `no_record` and no warning `datum`.
+6. **Stored runs** (`--all --deep` and `--release`): three stored runs, calculated again in a
    separate process, must agree with the store bit for bit.
-6. **Committed summaries**: `tools.publish --check` on the selected scenarios, or on the whole
+7. **Committed summaries**: `tools.publish --check` on the selected scenarios, or on the whole
    catalogue.
-7. **Wheel** (`--release` only): the check builds the wheel and tests it outside the checkout.
+8. **Wheel** (`--release` only): the check builds the wheel and tests it outside the checkout.
 
 The full check and the release check take a long time. Do not start them during a focused change. If
 a check needs more time than the user gave you, say so before you start it.
@@ -335,11 +385,16 @@ does each selected test. `-x` stops at the first failure.
 - **The engine** (`tests/engine/`): the mathematics of the engine on small models with closed forms,
   the generated corpus, and the distributions.
 - **The reference interpreter** (`tests/reference/`): its rules, on their own small models.
+- **The architecture** (`tests/architecture/`): one module for each mechanism
+  ([the table](#one-module-for-each-mechanism)).
 - **The acceptance tests** (`tests/acceptance/`): one model that writes each construct of the
   language (`test_every_construct.py`), and the rules that every path of napkin keeps
   (`test_rules_across_paths.py`).
 - **The command and the API** (`tests/commands/`, `tests/test_api.py`), the examples
-  (`tests/test_examples.py`), the run store, the session and the spreads.
+  (`tests/test_examples.py`), the notebooks (`tests/test_notebooks.py`), the run store, the session
+  and the spreads.
+- **The tools** (`tests/tools/`, `tests/test_check.py`, `tests/test_bench.py`): the check, the map of
+  the guards, the comparison of two builds and the benchmarks.
 - **The catalogue** (`scenarios/tests/` and the `tests/` of each package): each model compiles, runs
   and keeps its format, and its oracles agree with its runs.
 - **The picture, the dynamics, the evidence and the publisher** (`tests/draw/`, `tests/dynamics/`,
@@ -400,31 +455,41 @@ before the move.
 
 ### Compare two builds
 
-`python -B -m tools.verify` compares the runs of two builds of napkin. `capture OUT --set SET` keeps
-a capture of each case of a set in the folder OUT: `quick` (the examples, the fixtures, and each
-model of the catalogue to 24 h) or `all` (each model of the catalogue and each of its runs to its
-horizon). `baseline COMMIT OUT --set SET` keeps the capture of a clean worktree of a commit.
-`check BASE --set SET` captures this checkout and lists each case that changed, with its first
-difference. Two values agree within the tolerances of the run; `--exact` wants the same bytes.
-Agreement shows that a change kept the results. It does not show that either side is correct: the
-independent tests show that.
+`python -B -m tools.verify` compares the runs of two builds of napkin, case by case. A case is a run of
+a model to a horizon. Its capture holds the record of the run, its readings, the checkpoints of its
+stops and the record of the run resumed from them, its time, and each rule of a record that it breaks
+(the invariants).
+
+| Command | What it does |
+| --- | --- |
+| `capture OUT --set SET` | Capture each case of a set with this checkout into the folder OUT |
+| `baseline COMMIT OUT --set SET` | The same, with a clean worktree of a commit |
+| `check BASE --set SET` | Capture this checkout, compare it with the capture BASE, and list each case that changed |
+| `compare BASE OTHER` | Compare two captures, case by case, with the time of the slowest cases |
+| `changed BASE OTHER` | List each case that changed, with its first difference and its size: the list of a change of answers |
+
+The sets are `quick` (the examples, the fixtures, and each model of the catalogue to 24 h), `all`
+(each model of the catalogue and each of its runs to its horizon, and the prototype), `timing` (the
+slow models, which `tools/bench/paired.py` times) and `repro` (each model of `docs/audit/repro/`). Two
+values agree within the tolerances of the run; `--exact` wants the same bytes. Compare captures of
+one machine only. Agreement shows that a change kept the results. It does not show that either side
+is correct: the independent tests show that.
 
 ## Speed
 
-A change of the engine must not make it slower. `tools/bench/port_benchmark.py` compares two engines
-on fixed workloads:
+A change of the engine must not make it slower. `tools/bench/paired.py` compares two builds on the
+slow models of the timing set of `tools/verify.py`:
 
-1. Make one clean worktree for the baseline engine (`B`) and one for the candidate engine (`F`).
-   In the next step, `BASELINE` and `FINAL` are the folders of these worktrees.
-2. Do the paired runs: `python tools/bench/port_benchmark.py campaign --phase final --out RESULTS --revision B=BASELINE --revision F=FINAL`.
-3. Print the gate: `python tools/bench/port_benchmark.py summary --phase final --out RESULTS`.
+1. Make one clean worktree for the base build and one for the candidate build. In the next step,
+   `BASE` and `CANDIDATE` are the folders of these worktrees.
+2. Take the paired samples and print the result: `python -B -m tools.bench.paired BASE CANDIDATE RESULTS`.
 
-Each row has three pairs of runs, and the order of the two engines changes in each pair. The gate compares the median of the paired
-ratios F/B with the limit 1.05 for each row. The `events` guard has the limit 1.10. Do the benchmark
-alone on the machine, with the same Python and the same power settings throughout.
-[docs/engine/verification.md](docs/engine/verification.md#speed-benchmarks) gives the workloads, the
-guards and the rules of each measurement. `python -B -m tools.bench` measures the compiler and the
-engine on the models of the catalogue.
+Each case has three pairs of runs, and the order of the two builds changes in each pair. The tool
+compares the median of the paired ratios CANDIDATE/BASE with the limit 1.05 for each case. Its exit
+status is 1 when a case does not pass. Take the samples alone on the machine, with the same Python and
+the same power settings throughout.
+[docs/engine/verification.md](docs/engine/verification.md#the-paired-timings-of-two-builds) gives the
+rules. `python -B -m tools.bench` measures the compiler and the engine on the models of the catalogue.
 
 ## The publisher
 
@@ -453,7 +518,10 @@ coverage of each file.
 
 The check of the release checks the notes in `CHANGELOG.md` and the `v*` tag at HEAD, if there is
 one. Then it does the full check with `--deep` from an empty run store, so the release never depends
-on stored runs. Last, it builds the wheel and tests it in a new environment outside the checkout.
+on stored runs. It also runs the everyday tier on Python 3.12, the oldest Python that napkin admits:
+`python3.12` from the PATH, or the interpreter that `--oldest-python PATH` gives. Without one, the
+check fails. Last, it builds the wheel and tests it in a new environment outside the checkout. The
+new environments install their libraries from PyPI, so the check needs the network.
 
 To keep a wheel for a release, build it into `dist/`. A build in the tree leaves `build/` and
 `*.egg-info`, and a `build/` that stays goes into the next wheel. So delete both before and after the

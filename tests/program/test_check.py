@@ -183,6 +183,7 @@ CASES = [
     ('duplicate_name', lambda b: (b.entity('a'), b.member('a', 'a')), 'members'),
     ('unknown_unit', lambda b: b.entity('tank', value('water', 'gal', 8)), 'tank.water'),
     ('kind', lambda b: b.entity('gate', value('open', BOOL, True, lower=0)), 'gate.open'),
+    ('kind', lambda b: tank(b, value('pick', 'L', 0, lower=0, upper=formula(this.water))), 'tank.pick'),
     (
         'kind',
         lambda b: tank(b, value('ready', BOOL, False, outflow=endpoint(capacity=q(1, 'L/h')))),
@@ -355,6 +356,9 @@ CASES = [
         ),
         'tank.s',
     ),
+    ('nonlinear', lambda b: tank(b, solver('s', unknown('open', BOOL))), 'tank.s.open'),
+    ('type', lambda b: tank(b, solver('s', unknown('note', builders.TEXT))), 'tank.s.note'),
+    ('kind', lambda b: tank(b, solver('s', value('kept', 'L', formula(this.water)))), 'tank.s.kept'),
     ('priority_item', route_bare_in_priority, 'tank.other.outflow'),
     ('priority_item', priority_elsewhere, 'tank.spare.outflow'),
     ('enum_member', enum_outside, 'door.state'),
@@ -436,7 +440,7 @@ def test_each_code_has_a_case():
     for line in checker.__doc__.splitlines():
         if line.startswith('- `'):
             documented.update(re.findall(r'`(\w+)`', line.split(':')[0]))
-    assert len(documented) == 34
+    assert len(documented) == 35
     assert documented - {'unbound_symbol', 'none_value'} == {case[0] for case in CASES}
 
 
@@ -693,6 +697,138 @@ def test_a_read_that_joins_no_moving_store_joins_no_solvers(read):
     b = Builder(UNITS)
     read_by_two(read)(b)
     assert run(b.finish(), Configuration(Request(1))).failure is None
+
+
+FIRST, SECOND = named('first'), named('second')
+
+
+def owned(problem=(), *, owner=(), first=(), others=()):
+    """Two tanks, each filled by a flow that a solver of its own determines (`a.own` fills `first`,
+    `b.own` fills `second`); `b.own` has the parts `problem`, its entity the parts `owner`, `first`
+    the parts `first`, and each of `others` adds parts to the builder."""
+
+    def make(b):
+        b.entity(
+            'first',
+            value('water', 'L', 1, lower=0, upper=20),
+            flow('fill', SOURCE, this.water, capacity=q(5, 'L/h')),
+            *first,
+        )
+        filled(b, 'second')
+        for name, tank, extra, parts in (('a', 'first', (), ()), ('b', 'second', problem, owner)):
+            fill = given('x', named(tank).fill)
+            rate = local.x.actual_rate
+            b.entity(name, *parts, solver('own', fill, *extra, solve_for(rate), builders.maximize(rate)))
+        for other in others:
+            other(b)
+
+    return make
+
+
+def limited(name, source, reading):
+    """An input of `b.own` and a limit of its fill by what it reads."""
+    return (given(name, source), builders.constraint(local.x.actual_rate <= reading))
+
+
+def pipe(b):
+    """A flow with no store at either end, whose request reads the store of `first`."""
+    b.entity('pipe', flow('out', SOURCE, SINK, request=formula(FIRST.water / q(1, 'h')), unit='L/h'))
+
+
+def drain(request):
+    def add(b):
+        b.entity('drain', flow('out', SECOND.water, SINK, request=formula(request)))
+
+    return add
+
+
+def at_one_hour(name, event_part, *args):
+    """The event `go` of the entity `name`, with `event_part`, which lasts 5 h; a stage starts it at
+    1 h."""
+
+    def add(b):
+        b.entity(name, event('go', *event_part, after(q(5, 'h'))))
+        b.entity('starter', event('kick', after(q(1, 'h'), start(named(name).go, *args))))
+        b.setup(start(named('starter').kick))
+
+    return add
+
+
+def occurrences(b):
+    b.entity('spill', event('go', value('seen', 'L', formula(FIRST.water)), after(q(5, 'h'))))
+    b.setup(start(named('spill').go))
+
+
+# Each join that the rules of the solvers do not follow, and the time at which the run refuses it.
+RUN_JOINS = {
+    'where': (
+        owned(
+            limited('pool', literal(FIRST).where(item.size > q(0, 'L')), fsum(local.pool.water) / q(1, 'h')),
+            first=(input_('size', 'L', 20),),
+        ),
+        0,
+    ),
+    'by': (owned(limited('pool', literal(FIRST).by('water'), fsum(local.pool.water) / q(1, 'h'))), 0),
+    'lookup': (
+        owned(limited('pool', literal(FIRST).by('water'), local.pool.at(t * q(1, 'L/h')).water / q(1, 'h'))),
+        0,
+    ),
+    'setting': (owned(limited('p', named('pipe').out, local.p.request), others=(pipe,)), 0),
+    'rate': (owned(others=(pipe, drain(named('pipe').out.actual_rate))), 0),
+    'dynamic': (
+        owned(
+            limited('runs', named('spill').go.occurrences, fsum(local.runs.seen) / q(1, 'h')),
+            others=(occurrences,),
+        ),
+        0,
+    ),
+    'bound': (
+        owned(
+            (solve_for(this.pick), builders.maximize(this.pick)),
+            owner=(value('pick', 'L', 0, lower=0, upper=FIRST.water),),
+        ),
+        0,
+    ),
+    'event_flow': (
+        owned(
+            others=(
+                at_one_hour(
+                    'spill', [flow('out', SECOND.water, SINK, request=formula(FIRST.water / q(1, 'h')))]
+                ),
+            )
+        ),
+        1,
+    ),
+    'parameter_end': (
+        owned(
+            others=(
+                at_one_hour(
+                    'mover',
+                    [
+                        param('there', ref_to('first')),
+                        flow('out', SECOND.water, local.there.water, request=q(1, 'L/h')),
+                    ],
+                    FIRST,
+                ),
+            ),
+        ),
+        1,
+    ),
+}
+
+
+@pytest.mark.parametrize(('make', 'at'), RUN_JOINS.values(), ids=RUN_JOINS)
+def test_two_solvers_that_only_the_run_joins_stop_the_run_with_their_kind(make, at):
+    """The rules of the solvers follow only the reads that they resolve exactly (docs/compiler.md):
+    the program passes them, and the run joins the two sets, at its start or at the moment that
+    connects the flow, and stops with the kind `two_solvers`."""
+    from napkin.engine import run
+
+    b = Builder(UNITS)
+    make(b)
+    failure = run(b.finish(), Configuration(Request(2))).failure
+    assert (failure.t, failure.detail('kind')) == (at, 'two_solvers'), failure
+    assert failure.detail('message').startswith('two solvers meet in one calculation: a.own and b.own')
 
 
 def test_a_message_names_the_part():

@@ -340,16 +340,10 @@ class Reader:
         if not self.text.startswith(r'\,', self.at):
             return Num(value)
         self.raw(r'\,')
-        pieces = []
-        while self.text.startswith(r'\mathrm', self.at):
-            self.raw(r'\mathrm')
-            pieces.append(self.upright())
-            if self.text.startswith('^{', self.at):
-                self.raw('^')
-                pieces.append('^' + self.integer())
-        if not pieces:
+        if not self.text.startswith(r'\mathrm', self.at):
             self.fail('a thin space without a unit')
-        return Num(value, ''.join(pieces))
+        self.raw(r'\mathrm')
+        return Num(value, self.upright())
 
     def upright_name(self):
         self.raw('{')

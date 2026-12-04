@@ -113,6 +113,8 @@ GUARDS = {
     # The package. Each module of its top folder is part of the public API (`tests/test_api.py`).
     'napkin/*.py': ['tests/test_api.py'],
     'napkin/__init__.py': [
+        'tests/architecture/test_exports.py',
+        'tests/test_notebooks.py',
         'tests/test_package.py',
         'tests/test_examples.py',
         'tests/test_session.py',
@@ -170,6 +172,8 @@ GUARDS = {
     ],
     'napkin/store.py': [
         'tests/test_store.py',
+        'tests/test_api.py',
+        'tests/test_notebooks.py',
         'tests/test_result_cache.py',
         'tests/test_session.py',
         'tests/test_spread.py',
@@ -231,6 +235,7 @@ GUARDS = {
     ],
     # The compiler.
     'napkin/model/*.py': MODEL,
+    'napkin/model/__init__.py': ['tests/architecture/test_exports.py', 'tests/test_api.py'],
     'napkin/model/language/*.py': [*MODEL, 'scenarios/tests/test_scenario_files.py'],
     'napkin/model/evidence.py': [*EVIDENCE, 'scenarios/tests/test_assumption_review.py'],
     'napkin/model/identity.py': ['tests/publish/test_identity.py', 'tests/test_nested_packages.py'],
@@ -294,6 +299,7 @@ GUARDS = {
     'napkin/program/solvers.py': SOLVERS,
     # The engine: its studies, reports and estimators.
     'napkin/engine/*.py': ENGINE,
+    'napkin/engine/__init__.py': ['tests/architecture/test_exports.py', 'tests/test_api.py'],
     'napkin/engine/allocation.py': [
         'tests/engine/test_allocation_bound_band.py',
         'tests/engine/test_valve_allocation.py',
@@ -676,6 +682,7 @@ GUARDS = {
         'tests/engine/test_cross_rate_dependencies.py',
         'tests/engine/test_rate_scope.py',
         'tests/engine/test_coupled_queue_boundaries.py',
+        'tests/program/test_check.py::test_two_solvers_that_only_the_run_joins_stop_the_run_with_their_kind',
     ],
     'napkin/engine/timeline/pools.py': [
         'tests/engine/test_collections.py',
@@ -824,8 +831,8 @@ GUARDS = {
     ],
     # The tools.
     'tools/__init__.py': ['tests/test_check.py'],
-    'tools/bench/*.py': ['tests/test_bench.py', 'tests/tools/test_port_benchmark.py'],
-    'tools/bench/port/*/*.py': ['tests/test_bench.py', 'tests/tools/test_port_benchmark.py'],
+    'tools/bench/*.py': ['tests/test_bench.py'],
+    'tools/bench/paired.py': ['tests/tools/test_paired_benchmark.py'],
     'tools/catalogue.py': [
         'tests/test_check.py',
         'tests/test_scenario_ownership.py',

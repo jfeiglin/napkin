@@ -29,7 +29,12 @@ KINDS = {
     ),
     'priority_flow': 'A priority at an endpoint names a flow that is not a flow of that endpoint.',
     'two_writers': 'Two solvers name one value in their solve_for.',
-    'two_solvers': 'Two solvers meet in one calculation: one solver must own the joint decision.',
+    'two_solvers': (
+        'Two solvers meet in one calculation that the check of the program does not follow: a read '
+        'through a where, a by, a lookup, a rate or a setting of a flow, a read of the members of a '
+        'dynamic collection, a bound of a store that a solver determines, or a flow that an occurrence '
+        'connects when it starts. One solver must own the joint decision.'
+    ),
     'member_twice': 'A literal of a collection names one member two times.',
     'not_stored': 'A read of a stored value (`elapsed`) names a path that is no stored value.',
     'rate_relation': (

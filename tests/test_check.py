@@ -337,12 +337,78 @@ def test_the_check_samples_the_spreads_only_when_asked(monkeypatch, extra, sprea
     assert calls[-1] == ('summaries', ('SC98',), 1, spreads)
 
 
-def test_a_release_samples_the_spreads(monkeypatch):
+def stub_release(monkeypatch):
     calls = stub_stages(monkeypatch)
-    monkeypatch.setattr(check, 'release_notes', lambda: 0)
-    monkeypatch.setattr(check, 'wheel', lambda: 0)
+    monkeypatch.setattr(check, 'release_notes', lambda: calls.append(('notes',)) or 0)
+    monkeypatch.setattr(check, 'wheel', lambda: calls.append(('wheel',)) or 0)
+    monkeypatch.setattr(check, 'oldest', lambda interpreter=None: calls.append(('oldest', interpreter)) or 0)
+    return calls
+
+
+def test_a_release_samples_the_spreads(monkeypatch):
+    calls = stub_release(monkeypatch)
     assert check.main(['--release']) == 0
     assert ('summaries', None, 4, True) in calls
+
+
+def test_a_release_runs_the_tests_on_the_oldest_python_after_the_tests(monkeypatch, capsys):
+    calls = stub_release(monkeypatch)
+    assert check.main(['--release', '--oldest-python', '/opt/python3.12']) == 0
+    stages = ['notes', 'lint', 'tests', 'oldest', 'evidence', 'store', 'summaries', 'wheel']
+    assert [row[0] for row in calls] == stages
+    assert ('oldest', '/opt/python3.12') in calls
+    assert 'Python tests on Python 3.12' in capsys.readouterr().out
+    with pytest.raises(SystemExit) as error:
+        check.main(['--all', '--oldest-python', '/opt/python3.12'])
+    assert error.value.code == 2
+
+
+def test_the_oldest_python_is_the_one_that_pyproject_admits():
+    import tomllib
+
+    project = tomllib.loads((Path(check.ROOT) / 'pyproject.toml').read_text(encoding='utf-8'))['project']
+    assert project['requires-python'] == '>=' + '.'.join(map(str, check.OLDEST))
+
+
+def stub_oldest_steps(monkeypatch, fails=None):
+    """Stub `check.run` for `check.oldest`: each call is recorded as (command, cwd, environment); the
+    call number `fails` (from 0) fails."""
+    calls = []
+
+    def run(command, cwd=check.ROOT, environment=None):
+        calls.append(([str(part) for part in command], cwd, environment))
+        return 1 if len(calls) - 1 == fails else 0
+
+    monkeypatch.setenv('PYTHONPATH', '/elsewhere')
+    monkeypatch.setattr(check, 'run', run)
+    return calls
+
+
+def test_the_oldest_python_runs_the_everyday_tier_in_a_fresh_environment(monkeypatch):
+    calls = stub_oldest_steps(monkeypatch)
+    assert check.oldest('/opt/python3.12') == 0
+    (venv, *_), (same, *_), (install, *_), (tests, cwd, environment) = calls
+    temporary = Path(venv[-1]).parent
+    interpreter = str(check.venv_python(Path(venv[-1])))
+    assert venv[:3] == ['/opt/python3.12', '-m', 'venv'] and check.ROOT not in temporary.parents
+    assert same == [interpreter, '-c', 'import sys; sys.exit(sys.version_info[:2] != (3, 12))']
+    assert install == [interpreter, '-m', 'pip', 'install', '-r', str(check.ROOT / 'requirements.lock')]
+    # The fresh environment does not see the PYTHONPATH of this process; the tests read the checkout,
+    # with the store off, so that each run is calculated on the oldest Python.
+    assert all(environment['PYTHONPATH'] is None for _, _, environment in calls[:3])
+    assert [cwd for _, cwd, _ in calls[:3]] == [temporary] * 3
+    assert tests[:4] == [interpreter, '-B', '-m', 'pytest'] and cwd == check.ROOT
+    assert tests[tests.index('-m', 4) + 1] == 'not deep' and f'--ignore={check.CATALOGUE_TEST}' in tests
+    assert environment['PYTHONPATH'] == str(check.ROOT) and environment['NAPKIN_STORE'] == 'off'
+
+
+def test_the_oldest_python_stage_fails_without_its_interpreter(monkeypatch, capsys):
+    calls = stub_oldest_steps(monkeypatch, fails=1)
+    assert check.oldest('/opt/python3.13') == 1
+    assert len(calls) == 2 and '/opt/python3.13 is not Python 3.12' in capsys.readouterr().out
+    monkeypatch.setattr(check.shutil, 'which', lambda name: None)
+    assert check.oldest() == 1
+    assert 'give one with --oldest-python PATH' in capsys.readouterr().out
 
 
 # --- The touched tier -----------------------------------------------------------------------------

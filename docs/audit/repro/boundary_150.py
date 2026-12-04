@@ -7,10 +7,14 @@ Usage, from the root of the repository:
 The model is a chain of four stocks a -> b -> c -> d with rates that read a.water, so b and c
 rest on their lower bound between two flows with moving rates. PAD more stocks each fill from
 outside at a rate that reads a.water, which puts them in the same set. The set has 4 + PAD
-stocks. `plan.LIMIT` is 150 and is not patched here:
+stocks. At the audit, the plan chose Component for a set of at most 150 stocks (`plan.LIMIT`), and
+Component stopped where a stock rests on its bound between two flows whose rates move:
 
-    PAD = 146   150 stocks: the plan chooses Component, and the run stops at 0 h
-    PAD = 147   151 stocks: the plan chooses Sparse, and the run completes
+    PAD = 146   150 stocks: the plan chose Component, and the run stopped at 0 h
+    PAD = 147   151 stocks: the plan chose Sparse, and the run completed
+
+Since L3 the plan chooses Component at any size, and Component holds such a stock: both runs
+complete, with the same values.
 """
 
 import sys
