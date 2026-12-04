@@ -126,8 +126,9 @@ DECISIONS = ('start', 'finish', 'commit', 'fire', 'move', 'failure', 'draw')
 KINDS = ('error', 'invariant', 'decision', 'value', 'missing')
 MOVED = 1e-6  # h, plus 1e-9 of the time: two decision times that agree
 RELATIVE = 1e-4
-# The engine's absolute tolerance factor (`Numerics.atol_factor`, as a record does not hold it): two
-# values within it times the value's scale agree, whatever the history's own size.
+# The absolute tolerance factor of the default numerical settings (`Numerics().atol_factor`), which
+# every case runs with (a record holds the settings of its run, `Manifest.numerics`): two values within
+# it times the value's scale agree, whatever the history's own size.
 ATOL_FACTOR = 1e-10
 QUICK_HOURS = 24.0
 QUICK_SHORTER = {'heat_wave_blackout': 2.0}  # its first hours are slow; 0b measures it alone

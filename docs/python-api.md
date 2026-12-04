@@ -127,9 +127,17 @@ failure of a record gives its kind (`record.failure.detail('kind')`, one of
 [engine/README.md](engine/README.md#when-a-run-stops).
 
 A `Record` has its `manifest`, its `histories`, its `trace` and its `failure`. `record.entries(kind)`
-gives the entries of the trace, and `record.near_ties()` gives the decisions within the tolerance of
-their boundary. The manifest keeps the numerical settings of the run (`record.manifest.numerics`), and
-a reader of the record works under them.
+gives the entries of the trace, each of a kind of `napkin.program.record.KINDS`, and
+`record.near_ties()` gives the decisions within the tolerance of their boundary. The manifest keeps
+the numerical settings of the run (`record.manifest.numerics`), and a reader of the record works under
+them: a value that the reader works out has the bands and the tolerances of the run.
+
+A `Checkpoint` has the `program`, the `engine` that ran it, the `configuration`, the `breakpoints`, the
+`stop`, the logical `state` at the stop, the `record` so far, the `edits`, the `saved` state of the
+engine (bytes) and the `stops` so far. `napkin.engine.timeline.dumps(checkpoint)` gives the bytes of its
+file, and `napkin.engine.timeline.loads(data)` gives the checkpoint again, in this process or in
+another: it makes the run again from the saved state, which gives the state and the record. A
+[`Session`](#session) saves and loads with them.
 
 ```python
 import napkin
