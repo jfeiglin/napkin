@@ -79,7 +79,7 @@ from .chance import Chance
 from .checkpoints import Breaks, Stopped
 from .collections import Members
 from .contacts import Placements, contact_batch
-from .moment import Clock, Defined, Moment, quantity, span
+from .moment import Arrival, Clock, Defined, Moment, quantity, span
 from .occurrences import Occurrences
 from .plan import (
     CHANGED,
@@ -1076,12 +1076,12 @@ class Run:
         due (`moment.Clock`)."""
         horizon = self.plan.horizon
         while self.now < horizon:
-            moment = self.next_moment()
-            if self.arriving and self.saved_arrival is None:
-                self.ways.accept_incoming(moment[0])
-                self.books.step(moment[0])
-            self.recorder.boundary(moment[0])
-            self.moment.at(*moment)
+            arrival = self.next_moment()
+            if arrival.arrives and self.saved_arrival is None:
+                self.ways.accept_incoming(arrival.at)
+                self.books.step(arrival.at)
+            self.recorder.boundary(arrival.at)
+            self.moment.at(arrival)
         self.ways.finish(horizon, not self.bare)
 
     def discrete(self):
@@ -1111,137 +1111,168 @@ class Run:
         return self._keyed
 
     def next_moment(self):
-        """Run the ways to the next moment; gives its time, the engine names that changed in the
-        ways at that time (an event of an instance that a condition or a set reads), and the switches
-        of rates that the ways' states reached there (`Ways.switched`)."""
+        """Run the ways to the next moment and give what they reach there (`moment.Arrival`). The next
+        event of the ways (`Ways.peek`) that comes before the moment settles in its own instance
+        (`_settle_event`), and the run goes on, unless a set or a condition outside the instance reads
+        what it changed: then the event is the moment. Else the moment is the known one or the event's
+        (`_moment`), with the contacts that join it (`_group`), and the ways arrive there (`_arrive`)."""
         before = self.now
         limit = float(self.discrete())
         self.limit = self.clock.apart(limit)
+        self.ways.requeue()
         while True:
             at, instance = self.ways.peek()
             at = float(at)
             contact = float(self.triggers.next_contact())
-            moment = min(limit, contact)
-            if contact < limit and self.clock.within(contact, limit):
-                # A known moment due at a contact is one moment with it (`moment.Clock`), at the time
-                # that the run knows exactly: the contact holds there within its tolerance.
-                moment = limit
-            independent = not (
-                at < moment
-                and not self.clock.within(at, moment)
-                and not instance.stores
-                and any(instance.timing_events(at))
-            )
-            if not independent:
-                moment = at  # a switch in an output rate cuts its suppliers' incoming segments here
-            if at < moment and independent and not self.clock.within(at, moment):
-                coalesced = self.ways.coalesced_clock(at, instance)
-                if coalesced is not None:
-                    moment = coalesced
-            levels = Placements()
-            if at < moment and independent and not self.clock.within(at, moment):
-                # An internal switch settles its own stores. A correction to a supplier
-                # requires all of its readers to re-share at this event.
-
-                for located, pair in instance.crossed_operands(at, at):
-                    self.triggers.anchor(levels, *pair, at, located)
-                if any(
-                    name not in instance.stores and self.value(name, at) != level
-                    for name, level in levels.items()
-                ):
-                    moment, independent = at, False
+            moment, independent, levels = self._moment(at, instance, self._known_moment(limit, contact))
             if at < moment and (
                 not self.clock.within(at, moment) or not any(instance.timing_events(self.clock.apart(moment)))
             ):
-                # A flow at a store of a finished occurrence carries no rate up to the event.
-                self.occurrences.carried(self.now, at)
-                self.now = self.accepted = at
-                through = self.clock.apart(at)
-                apart = min(instance.separate_contacts(at, through), default=math.inf)
-                if apart <= through:
-                    through = math.nextafter(apart, -math.inf)
-                _, faces = contact_batch(self.bounds, instance.contacts_at(at, through))
-                faces.include(levels)
-                if faces:
-                    levels = self.books.place(faces, at)[0]
-                stores, rates, jumped = instance.step(levels) if levels else instance.step()
-                self.recorder.boundary(at, internal=True)
-                changed = set(stores) | set(rates)
-                readers = self.ways.touched_outside(changed if jumped else rates, instance)
-                if not jumped:
-                    readers -= self.ways.followers  # these sets follow each smooth step of their suppliers
-                if readers or (jumped and self.triggers.reads_any(changed)):
-                    # The instance settled its event itself: no stage is due at its time.
-                    aligned = self.ways.observe(at)
-                    return at, changed | aligned, self.ways.switched(at)
-                flows = [
-                    name.rsplit('.', 1)[0] for name in rates if name.rsplit('.', 1)[0] in self.plan.flows
-                ]
-                if jumped and flows and not self.ways.moving(self.ways.set_of[flows[0]]):
-                    self.ways.publish(instance, at, flows=flows)
-                self.triggers.predict(changed)
+                arrival = self._settle_event(at, instance, levels)
+                if arrival is not None:
+                    return arrival
                 continue
-            proposed = moment
-            while True:
-                threshold = self.clock.apart(moment)
-                if moment < proposed:
-                    # An independent clock sits at the proposed later moment. After
-                    # separating an earlier stock, leave that clock and its stage there.
-                    threshold = min(threshold, math.nextafter(proposed, -math.inf))
-                cutoffs = {}
-                earlier = [at for at in self.triggers.separate_contacts(moment, threshold) if at < moment]
-                if independent:
-                    for way in self.ways.instances:
-                        if way.looks_ahead:
-                            way.lookahead(moment, threshold)
-                        first = min(way.separate_contacts(moment, threshold), default=math.inf)
-                        if first < moment:
-                            earlier.append(first)
-                        elif first <= threshold:
-                            cutoffs[way] = math.nextafter(first, -math.inf)
-                if not earlier:
-                    break
-                moment, independent = min(earlier), True
-            self.clock.separate = moment if moment < proposed else None
-            self.arrival_through = threshold
-            self.arrival_limits = cutoffs
-            self.occurrences.carried(self.now, moment)
-            self.now = moment
-            self.contacts, faces = contact_batch(
-                self.bounds,
-                (
-                    event
-                    for way in self.ways.instances
-                    if independent
-                    for event in way.contacts_at(moment, cutoffs.get(way, threshold))
-                ),
-            )
-            self.ways.opening(moment)
-            self.bound_at = dict(faces)
-            levels, changed, crossings = self.triggers.arrival_at(moment, faces)
-            if self.consumed:
-                self.consumed = {pair: times for pair, times in self.consumed.items() if max(times) >= moment}
-            if self.contacts or not independent:
+            return self._arrive(*self._group(moment, independent), before, contact)
+
+    def _known_moment(self, limit, contact):
+        """The next moment that the run knows: the earlier of `limit` (the next stage, timer or key time,
+        `discrete`) and the next predicted contact. A known moment due at the contact is one moment with
+        it (`moment.Clock`), at the time that the run knows exactly: the contact holds there within its
+        tolerance."""
+        if contact < limit and self.clock.within(contact, limit):
+            return limit
+        return min(limit, contact)
+
+    def _moment(self, at, instance, moment):
+        """(the moment, whether the ways are independent of the event that comes first in them, the
+        levels at which the operands of its switches cross) for the next event of the ways, at `at` in
+        `instance`, and the known moment `moment`. An event apart from the moment of an instance with no
+        stores is the moment: a switch in an output rate ends its suppliers' incoming segments there. Else
+        it can anchor an authored clock that another physical root meets (`Ways.coalesced_clock`), and it
+        is the moment where a switch of its crosses the level of a store outside the instance."""
+        levels = Placements()
+        if not (at < moment and not self.clock.within(at, moment)):
+            return moment, True, levels
+        if not instance.stores and any(instance.timing_events(at)):
+            return at, False, levels
+        coalesced = self.ways.coalesced_clock(at, instance)
+        if coalesced is not None:
+            moment = coalesced
+        if at < moment and not self.clock.within(at, moment):
+            # An internal switch settles its own stores. A correction to a supplier
+            # requires all of its readers to re-share at this event.
+            for located, pair in instance.crossed_operands(at, at):
+                self.triggers.anchor(levels, *pair, at, located)
+            if any(
+                name not in instance.stores and self.value(name, at) != level
+                for name, level in levels.items()
+            ):
+                return at, False, levels
+        return moment, True, levels
+
+    def _settle_event(self, at, instance, levels):
+        """The instance steps through its event at `at`, before the moment, with the stores of `levels`
+        placed, and settles it in its own set. Gives the moment there (no stage is due at its time:
+        nothing arrives) where a set outside the instance or a watched condition reads what changed;
+        else None, and the predictions that read it are made again."""
+        # A flow at a store of a finished occurrence carries no rate up to the event.
+        self.occurrences.carried(self.now, at)
+        self.now = self.accepted = at
+        through = self.clock.apart(at)
+        apart = min(instance.separate_contacts(at, through), default=math.inf)
+        if apart <= through:
+            through = math.nextafter(apart, -math.inf)
+        _, faces = contact_batch(self.bounds, instance.contacts_at(at, through))
+        faces.include(levels)
+        if faces:
+            levels = self.books.place(faces, at)[0]
+        stores, rates, jumped = instance.step(levels) if levels else instance.step()
+        self.ways.stepped(instance)
+        self.recorder.boundary(at, internal=True)
+        changed = set(stores) | set(rates)
+        readers = self.ways.touched_outside(changed if jumped else rates, instance)
+        if not jumped:
+            readers -= self.ways.followers  # these sets follow each smooth step of their suppliers
+        if readers or (jumped and self.triggers.reads_any(changed)):
+            aligned = self.ways.observe(at)
+            return Arrival(at, changed | aligned, self.ways.switched(at), arrives=False)
+        flows = [name.rsplit('.', 1)[0] for name in rates if name.rsplit('.', 1)[0] in self.plan.flows]
+        if jumped and flows and not self.ways.moving(self.ways.set_of[flows[0]]):
+            self.ways.publish(instance, at, flows=flows)
+        self.triggers.predict(changed)
+        return None
+
+    def _group(self, moment, independent):
+        """The contacts that join the moment, by the clock's rule (`moment.Clock`): a contact inside its
+        band that cannot join it (`separate_contacts`) comes first, and the earliest such is the moment
+        instead. Gives (the moment, whether the ways are independent of it, the far edge of its band,
+        the cutoff of each way whose contacts in the band end before a separate one, the moment that
+        was first proposed)."""
+        proposed = moment
+        while True:
+            threshold = self.clock.apart(moment)
+            if moment < proposed:
+                # An independent clock sits at the proposed later moment. After
+                # separating an earlier stock, leave that clock and its stage there.
+                threshold = min(threshold, math.nextafter(proposed, -math.inf))
+            cutoffs = {}
+            earlier = [at for at in self.triggers.separate_contacts(moment, threshold) if at < moment]
+            if independent:
                 for way in self.ways.instances:
-                    for located, pair in way.crossed_operands(moment, cutoffs.get(way, threshold)):
-                        self.triggers.anchor(levels, *pair, moment, located)
-                        self.consumed[tuple(map(nodes.text, pair))] = located, moment
-            self.accepted = moment
-            if levels:
-                decided, placed = self.books.place(levels, moment)
-                self.bound_at = {name: decided[name] for name in placed}
-                self.opening_levels.update(
-                    (name, level) for name, level in decided.items() if name not in self.bound_at
-                )
-                self.moved.update(self.bound_at)
-            self.triggers.landed(crossings, moment)
-            self.arriving = True
-            self.bare = (
-                moment == self.plan.horizon
-                and not self.contacts
-                and not self._besides(before, moment, contact)
+                    if way.looks_ahead:
+                        way.lookahead(moment, threshold)
+                    first = min(way.separate_contacts(moment, threshold), default=math.inf)
+                    if first < moment:
+                        earlier.append(first)
+                    elif first <= threshold:
+                        cutoffs[way] = math.nextafter(first, -math.inf)
+            if not earlier:
+                return moment, independent, threshold, cutoffs, proposed
+            moment, independent = min(earlier), True
+
+    def _arrive(self, moment, independent, through, cutoffs, proposed, before, contact):
+        """The ways arrive at the moment that `_group` gave: the contacts that join it (`contact_batch`)
+        and the stores that they and the switches that cross there put on their levels (`Books.place`),
+        which the state of the moment holds until its opening stages have run (`finish_arrival`). Gives
+        its `Arrival`."""
+        self.clock.separate = moment if moment < proposed else None
+        self.arrival_through = through
+        self.arrival_limits = cutoffs
+        self.occurrences.carried(self.now, moment)
+        self.now = moment
+        self.contacts, faces = contact_batch(
+            self.bounds,
+            (
+                event
+                for way in self.ways.instances
+                if independent
+                for event in way.contacts_at(moment, cutoffs.get(way, through))
+            ),
+        )
+        self.ways.opening(moment)
+        self.bound_at = dict(faces)
+        levels, changed, crossings = self.triggers.arrival_at(moment, faces)
+        if self.consumed:
+            self.consumed = {pair: times for pair, times in self.consumed.items() if max(times) >= moment}
+        if self.contacts or not independent:
+            for way in self.ways.instances:
+                for located, pair in way.crossed_operands(moment, cutoffs.get(way, through)):
+                    self.triggers.anchor(levels, *pair, moment, located)
+                    self.consumed[tuple(map(nodes.text, pair))] = located, moment
+        self.accepted = moment
+        if levels:
+            decided, placed = self.books.place(levels, moment)
+            self.bound_at = {name: decided[name] for name in placed}
+            self.opening_levels.update(
+                (name, level) for name, level in decided.items() if name not in self.bound_at
             )
-            return moment, changed, set()
+            self.moved.update(self.bound_at)
+        self.triggers.landed(crossings, moment)
+        self.arriving = True
+        self.bare = (
+            moment == self.plan.horizon and not self.contacts and not self._besides(before, moment, contact)
+        )
+        return Arrival(moment, changed, set(), arrives=True)
 
     def consumed_in(self, surfaces, t):
         """Located switches of this set still consumed at t, including on a rebuilt or restored set."""

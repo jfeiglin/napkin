@@ -50,7 +50,9 @@ reads zero and a flow that leaves keeps its opening rate until the settling reti
 
 from __future__ import annotations
 
+import heapq
 import math
+from bisect import insort
 from dataclasses import replace
 
 from ...core import expr as nodes
@@ -100,6 +102,12 @@ class Ways:
         self.followers = set()  # ids of sets that sample another instance's incoming segment
         self.grouped = set()  # the ids of the sets that integrate with others in one instance
         self._next = 0
+        # The queue of next events (`peek`): the rank of each instance in cut order (None: to find
+        # again), a heap of (time, rank, entry, instance) for the instances whose next event holds,
+        # the entry of each such instance, and the instances that each peek asks, in cut order.
+        self._ranks = None
+        self._due, self._held, self._asked = [], {}, []
+        self._entries = 0
 
     # ---- what the ways hold now ----------------------------------------------------------------
 
@@ -189,13 +197,44 @@ class Ways:
         return [*readers, *(way for way in self.instances if way not in first)]
 
     def peek(self):
-        """(the time of the next event of an instance, the instance), or (inf, None)."""
-        found = (math.inf, None)
-        for instance in self.cut_order():
-            at = instance.peek()
-            if at < found[0]:
-                found = (at, instance)
-        return found
+        """(the time of the next event of an instance, the instance), or (inf, None); of instances
+        whose next events come at one time, the first in cut order (`cut_order`). A queue keeps the
+        time of each instance whose next event holds (`Way.holds_peek`) until it steps (`stepped`) or
+        the run passes a moment (`requeue`). Each peek asks the others, in cut order, as a scan of every
+        instance would: an instance makes its next step or segment when it is first asked."""
+        if self._ranks is None:
+            order = self.cut_order()
+            self._ranks = {instance: rank for rank, instance in enumerate(order)}
+            self._due, self._held, self._asked = [], {}, list(order)
+        found = (math.inf, math.inf, None)
+        asked = []
+        for instance in self._asked:
+            at, rank = instance.peek(), self._ranks[instance]
+            if instance.holds_peek:
+                self._entries += 1
+                self._held[instance] = self._entries
+                heapq.heappush(self._due, (at, rank, self._entries, instance))
+            else:
+                asked.append(instance)
+                if (at, rank) < found[:2]:
+                    found = (at, rank, instance)
+        self._asked = asked
+        due, held = self._due, self._held
+        while due and held.get(due[0][3]) != due[0][2]:
+            heapq.heappop(due)
+        if due and due[0][:2] < found[:2]:
+            found = (due[0][0], due[0][1], due[0][3])
+        return (found[0], found[2]) if found[0] < math.inf else (math.inf, None)
+
+    def stepped(self, instance):
+        """The instance stepped through its next event: the queue asks it again (`peek`)."""
+        if self._held.pop(instance, None) is not None:
+            insort(self._asked, instance, key=self._ranks.__getitem__)
+
+    def requeue(self):
+        """The run is past a moment, where every instance stood: each finds its next event again
+        (`peek`)."""
+        self._ranks = None
 
     def coalesced_clock(self, at, first):
         """A solitary internal event settles in its set. When another physical root meets an

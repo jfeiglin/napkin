@@ -148,10 +148,10 @@ def test_a_limit_that_still_does_not_bind_replaces_the_group_immediately():
     run.moment.setup()
     old = run.ways.instance_of('yard.water')
     spare = run.ways.instance_of('yard.spare')
-    moment = run.next_moment()
-    assert moment[0] == 1
+    arrival = run.next_moment()
+    assert arrival.at == 1
     before = old.incoming_rates(1)('yard.fill')
-    run.moment.at(*moment)
+    run.moment.at(arrival)
     new = run.ways.instance_of('yard.water')
     assert new is not old and not old.alive and run.ways.instance_of('yard.spare') is spare
     assert (before, new.rate_at('yard.fill.actual_rate', 1)) == pytest.approx((2, 2))
@@ -196,15 +196,15 @@ tank:
 
     monkeypatch.setattr(Triggers, 'arrival_at', observe_arrival)
     monkeypatch.setattr(Moment, '_region', observe_region)
-    moment = run.next_moment()
-    run.moment.at(*moment)
+    arrival = run.next_moment()
+    run.moment.at(arrival)
     (firing,) = (e for e in run.recorder.trace if e.kind == 'fire')
-    assert firing.t == moment[0]
+    assert firing.t == arrival.at
     ((placement, band_reads),) = arrivals
     if threshold == 0:
         assert placement == {}
         assert band_reads == regions[0] == {'tank.water'}
-        remainder = run.level('tank.water', moment[0])
+        remainder = run.level('tank.water', arrival.at)
         assert 0 < remainder < 1e-6
         (tie,) = firing.detail('band_entry')
         origin, comparison, difference, band = tie

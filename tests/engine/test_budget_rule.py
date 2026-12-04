@@ -632,9 +632,9 @@ def test_committed_posting_stops_at_the_last_boundary_that_fits(monkeypatch):
     visited = []
     at = made.moment.at
 
-    def observe(t, *args):
-        visited.append(t)
-        return at(t, *args)
+    def observe(arrival):
+        visited.append(arrival.at)
+        return at(arrival)
 
     monkeypatch.setattr(made.moment, 'at', observe)
     record = made.run()
