@@ -26,11 +26,15 @@ of a run reads is here, or is made again from what is here by the same code:
   path that its class declares saved, with its value; and each declared solver's program and basis
   (`solve.Solver`) with its last problem (a digest) and answer.
 
-At each moment, the step of each way that moves ends, and its next step starts a new solver from the
-state of its step (`way.MovingTransfers`: the time, the levels, the first step of the next solver,
-the evaluations, the count of the stall rule, the held comparisons; `continuous/loop.py`). A
-checkpoint saves that state, and a restored way starts its solver from it, so the live run and the
-restored run make the same steps (change 39). The engine also calculates trigger predictions again.
+At each moment, each way that moves books its step through the moment, and its solver stops. A step
+that goes on past the band of the moment keeps the rest, with the decision of its segment, as plain
+data (`Sparse.kept`), and the next step starts a new solver at its end; any other step ends at the
+moment, and the next step starts a new solver there. The new solver starts from the state of the
+step (`way.MovingTransfers`: the time, the levels, the first step of the next solver, the
+evaluations, the count of the stall rule, the held comparisons; `continuous/loop.py`). A checkpoint
+saves that state and the step that a way keeps, and a restored way starts its solvers from them, so
+the live run and the restored run make the same steps (change 39). The engine also calculates
+trigger predictions again.
 A declared solver makes a fresh HiGHS instance for each solve, from the basis that it holds as data
 (`solve.Solver`), so a restored solver answers as the solver that did not stop. After a restore, the
 engine processes the sets in the same order (`moment.Moment.settle`). A way is made again by its constructor from its arguments and
