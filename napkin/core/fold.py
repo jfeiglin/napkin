@@ -30,7 +30,8 @@ operations"): the derivative (`derivatives`), the linear form (`linear`), the si
 unit (`units`) fold. The value (`evaluation`) writes the code of an expression, which is a walk of its
 own; the values of many instances (`arrays`) ask for a part with the instances that need it, so the
 value of a part is not one value of the node; the interval (`intervals`) of a part depends on the facts
-of its branch, so it is not one value of the node either.
+of its branch, so it is not one value of the node either; the exact value of literals (`literals`)
+also reads the trees of the compiler, which are not nodes of `expr` and can hold a cycle of reads.
 """
 
 from __future__ import annotations

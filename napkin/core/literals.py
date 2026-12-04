@@ -10,8 +10,8 @@ from __future__ import annotations
 import math
 from fractions import Fraction
 
-from . import expr
-from .comparisons import against, numeric_gap_band
+from . import expr, ops
+from .comparisons import ORDER, against, numeric_gap_band
 
 
 class Literals:
@@ -108,7 +108,7 @@ class Literals:
             if ordered('gt', 1, 2):
                 return None
             return ordered('le', 1, 0) and ordered('le', 0, 2)
-        return _EXACT[op](*values) if op in _EXACT else None
+        return EXACT[op](*values) if op in EXACT else None
 
     def gap_band(self, a, b, floor=0):
         """An authored literal adds no comparison floor, in any unit. A range can
@@ -167,24 +167,29 @@ def _clip(value, low, high):
     return None if low > high else min(max(value, low), high)
 
 
-# The operations of numbers whose result `folded` computes exactly from exact arguments: None where
-# the result is no rational number, or is no value.
-_EXACT = {
-    'neg': lambda value: -value,
-    'add': lambda a, b: a + b,
-    'sub': lambda a, b: a - b,
-    'mul': lambda a, b: a * b,
-    'div': lambda a, b: None if b == 0 else a / b,
-    'pow': _power,
-    'sum': lambda *values: sum(values, Fraction(0)),
-    'min': lambda *values: min(values),
-    'max': lambda *values: max(values),
-    'abs': abs,
-    'clip': _clip,
-    'sqrt': _root,
-    'exp': lambda value: Fraction(1) if value == 0 else None,
-    'expm1': lambda value: Fraction(0) if value == 0 else None,
-    'ln': lambda value: Fraction(0) if value == 1 else None,
-    'log1p': lambda value: Fraction(0) if value == 0 else None,
-    'erf': lambda value: Fraction(0) if value == 0 else None,
-}
+# The operations of numbers whose result `Literals.value` computes exactly from exact arguments: None
+# where the result is no rational number, or is no value. `Literals.value` reads a choice, `and`, `or`, a
+# comparison, `pos`, `not`, `q` and a membership itself; `any` and `all` have no exact value here.
+EXACT = ops.handlers(
+    'the exact value of an expression of literals',
+    {
+        'neg': lambda value: -value,
+        'add': lambda a, b: a + b,
+        'sub': lambda a, b: a - b,
+        'mul': lambda a, b: a * b,
+        'div': lambda a, b: None if b == 0 else a / b,
+        'pow': _power,
+        'sum': lambda *values: sum(values, Fraction(0)),
+        'min': lambda *values: min(values),
+        'max': lambda *values: max(values),
+        'abs': abs,
+        'clip': _clip,
+        'sqrt': _root,
+        'exp': lambda value: Fraction(1) if value == 0 else None,
+        'expm1': lambda value: Fraction(0) if value == 0 else None,
+        'ln': lambda value: Fraction(0) if value == 1 else None,
+        'log1p': lambda value: Fraction(0) if value == 0 else None,
+        'erf': lambda value: Fraction(0) if value == 0 else None,
+    },
+    unsupported=('pos', 'not', 'and', 'or', 'if', 'q', 'within', 'any', 'all', *ORDER),
+)

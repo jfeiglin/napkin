@@ -11,18 +11,24 @@ from decimal import MAX_EMAX, MIN_EMIN, Context, Decimal
 from fractions import Fraction
 from typing import NamedTuple
 
-from . import expr
+from . import expr, ops
 
 DEFAULT_FACTOR = 1e-9
 
-ORDER = {
-    'eq': operator.eq,
-    'ne': operator.ne,
-    'le': operator.le,
-    'lt': operator.lt,
-    'ge': operator.ge,
-    'gt': operator.gt,
-}
+# The order of two values that each comparison tests, with no band: of two texts, two yes/no values, a
+# value that is not finite, and of the values of a program that are exact.
+ORDER = ops.handlers(
+    'the order of two values',
+    {
+        'eq': operator.eq,
+        'ne': operator.ne,
+        'lt': operator.lt,
+        'le': operator.le,
+        'gt': operator.gt,
+        'ge': operator.ge,
+    },
+    unsupported=[name for name, operation in ops.OPERATIONS.items() if operation.units != 'compared'],
+)
 
 
 def against(op, difference, band):

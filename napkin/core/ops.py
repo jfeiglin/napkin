@@ -377,11 +377,15 @@ def arity_holds(operation, count):
     return count >= 1 if operation.arity is None else count == operation.arity
 
 
+class Handlers(dict):
+    """A table of a consumer from the name of an operation to its handler, that `handlers` checked."""
+
+
 def handlers(consumer, table, unsupported=()):
-    """The table of a consumer, checked: `table` has one handler for each operation, but for those
-    that the consumer names in `unsupported`, and nothing else. A table that lacks an operation, or
-    names one that the language does not have, raises LookupError with the names."""
-    table, unsupported = dict(table), set(unsupported)
+    """The table of a consumer, checked (a `Handlers`): `table` has one handler for each operation,
+    but for those that the consumer names in `unsupported`, and nothing else. A table that lacks an
+    operation, or names one that the language does not have, raises LookupError with the names."""
+    table, unsupported = Handlers(table), set(unsupported)
     missing = sorted(OPERATIONS.keys() - table.keys() - unsupported)
     unknown = sorted((table.keys() | unsupported) - OPERATIONS.keys())
     both = sorted(table.keys() & unsupported)

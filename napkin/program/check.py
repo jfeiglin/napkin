@@ -84,8 +84,8 @@ from typing import Any
 
 from ..core import expr as nodes
 from ..core import ops, units
-from ..core.comparisons import DEFAULT_FACTOR, outside_authored_range
-from ..core.literals import Literals, node_parts
+from ..core.comparisons import DEFAULT_FACTOR, ORDER, outside_authored_range
+from ..core.literals import EXACT, Literals, node_parts
 from . import parts as p
 from .refs import (
     FAMILIES,
@@ -2380,20 +2380,8 @@ def _found_in(value, scope, origin):
             yield from _found_in(getattr(value, item.name), scope, here)
 
 
-_EXACT_BINARY = {
-    'add': lambda a, b: a + b,
-    'sub': lambda a, b: a - b,
-    'mul': lambda a, b: a * b,
-    'div': lambda a, b: a / b if b else None,
-}
-_EXACT_COMPARE = {
-    'eq': lambda a, b: a == b,
-    'ne': lambda a, b: a != b,
-    'lt': lambda a, b: a < b,
-    'le': lambda a, b: a <= b,
-    'gt': lambda a, b: a > b,
-    'ge': lambda a, b: a >= b,
-}
+# The arithmetic of two numbers that `_exact` computes, by the exact arithmetic of the core.
+_ARITHMETIC = ('add', 'sub', 'mul', 'div')
 
 
 def _exact(node, values, program):
@@ -2423,12 +2411,12 @@ def _exact(node, values, program):
         if node.op == 'not':
             return not parts[0] if isinstance(parts[0], bool) else None
         return (-parts[0] if node.op == 'neg' else parts[0]) if numbers else None
-    if isinstance(node, nodes.Binary) and node.op in _EXACT_BINARY:
-        return _EXACT_BINARY[node.op](*parts) if numbers else None
+    if isinstance(node, nodes.Binary) and node.op in _ARITHMETIC:
+        return EXACT[node.op](*parts) if numbers else None
     if isinstance(node, nodes.Compare):
         if not numbers and node.ops not in (('eq',), ('ne',)):
             return None
-        return all(_EXACT_COMPARE[op](a, b) for op, a, b in zip(node.ops, parts, parts[1:]))
+        return all(ORDER[op](a, b) for op, a, b in zip(node.ops, parts, parts[1:]))
     if isinstance(node, nodes.BoolOp) and all(isinstance(part, bool) for part in parts):
         return all(parts) if node.op == 'and' else any(parts)
     return None

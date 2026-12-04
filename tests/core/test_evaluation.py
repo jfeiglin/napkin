@@ -14,7 +14,7 @@ import random
 import pytest
 
 from napkin import expressions
-from napkin.core import evaluation, expr, ops
+from napkin.core import comparisons, evaluation, expr, ops
 from napkin.core.errors import ExpressionError
 from tests import texts
 from tests.core.reference import FAILURES, ONE, ORDER, SCALES, UNITS, outcome, walked
@@ -219,7 +219,7 @@ def test_scalar_code_reuse_keeps_bindings_operands_units_and_lazy_failures_separ
 
 def test_this_consumer_has_a_handler_for_each_operation():
     assert set(evaluation.TABLE) == set(ops.OPERATIONS)
-    assert set(evaluation.COMPARISONS) == set(expr.COMPARE.values())
+    assert set(comparisons.ORDER) == set(expr.COMPARE.values())
     # The names that the written code reads are there for each function of the language but `q`,
     # which the registry converts, `clip` and `within`, which have their own functions, and the
     # functions over the members of a list: `sum` has its own function, and `any` and `all` are
