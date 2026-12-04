@@ -1,5 +1,6 @@
 """The models of the audit of December 2026 whose right answers are closed forms: sharing (D1, rule E),
-the level of a stock (D2) and a stock on its bound between moving rates (3.3, D15).
+the level of a stock (D2), a stock on its bound between moving rates (3.3, D15) and a stock that
+leaves its bound at a tangent (4.3).
 
 Each model runs with the method that the plan chooses. A test that fails today is a strict xfail that
 names the section of the audit and the package of the repair that changes its answer.
@@ -114,3 +115,22 @@ def test_an_empty_stock_raises_its_inflow_to_what_its_outflow_asks():
     for path in ('tank.fill.actual_rate', 'tank.drain.actual_rate'):
         assert values(program, record, path, [0, 4]) == pytest.approx([3, 3], **EXACT), path
     assert values(program, record, 'tank.level', [0, 4]) == pytest.approx([0, 0], **EXACT)
+
+
+@xfail('audit 4.3; package N2')
+def test_a_stock_that_leaves_its_bound_at_a_tangent_completes_its_horizon():
+    """tangent.scn. tank.signal = t^2 / 10^6 h^2 reaches 0.5 at t1 = 1000 / sqrt(2) h. Up to t1, tank.level
+    rests on its bound of 1 L. After t1, u = level - 1 L follows u' = (g - u) / L, with g = a t^2 - 2 L,
+    a = 4e-6 L/h^2 and L = 1000 h, from u(t1) = 0. g grows, so u stays below it and the branch of grow
+    stays on: u = p(t) - p(t1) e^(-(t - t1) / L), with the particular solution
+    p(t) = a t^2 - 2 a L t + 2 a L^2 - 2 L."""
+    program, record = ran('tangent')
+    assert record.failure is None, message(record)
+    a, lag, t1 = 4e-6, 1000.0, 1000 / math.sqrt(2)
+
+    def p(t):
+        return a * t * t - 2 * a * lag * t + 2 * a * lag * lag - 2
+
+    times = [500, 700, 750, 800, 900, 1000]
+    expected = [1 + (p(t) - p(t1) * math.exp(-(t - t1) / lag) if t > t1 else 0) for t in times]
+    assert values(program, record, 'tank.level', times) == pytest.approx(expected, **CLOSE)

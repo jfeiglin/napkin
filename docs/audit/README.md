@@ -71,7 +71,7 @@ None of the first nine rows is in [known-issues.md](../known-issues.md).
 | 9 | **The two front ends accept different programs.** `Builder`, which 138 test files use, adds litres to hours. | 1 expression | 3.9 |
 | 10 | Known: a stock cannot slide on its bound. It needs 2 stocks and 3 plain flows, less than the page says. | 2 stocks, 3 flows | 4.1 |
 | 11 | Known as a "second symptom" of row 10: "incompatible crossing levels". It is a separate defect, on the exact method, and the patch does not repair it. | 2 stocks, 1 flow with 2 legs | 4.2 |
-| 12 | Known: "integration made no progress … chattering". Nothing chatters. Two tests of "on its bound" disagree, and the message prints a static list. | the prototype only | 4.3 |
+| 12 | Known: "integration made no progress … chattering". Nothing chatters. Two tests of "on its bound" disagree, and the message prints a static list. | `repro/tangent.scn` (found by N2) | 4.3 |
 | 13 | Known: fair sharing across a tier. It has the cause of row 10, and a distant stock changes a local split in a jump. | 3 stocks, 4 flows | 4.4 |
 
 ### 1.4 The four answers in short
@@ -174,7 +174,7 @@ model files outside `tests/`.
 - **The clone is shallow** (58 commits). The audit could not read the history that the code cites,
   which is itself a finding (5.12).
 - **One stop has no small model.** The "no progress" stop of 4.3 was reproduced on the prototype
-  only: 742 small runs did not reach it.
+  only: 742 small runs did not reach it. Package N2 found one later: `repro/tangent.scn`.
 - **Reviewer evidence is labelled.** About half of the rows of sections 5 and 6 are [R]. The defects
   of section 3 and the mechanisms of section 4 are [V], except where a row says otherwise.
 - **The scratch files of the audit were not kept.** The reviews name scripts in folders `scratch/…`
@@ -1116,7 +1116,7 @@ Each row is a local change. None changes an answer that is right today.
 | 3 | **The sign of a request is tested at accepted states, inside the band.** A trial state never stops a run. | 3.1 | `fields.py:214-226`, `lines.py:449-452` | `goal_plain.scn`, `logistic.scn` |
 | 4 | **A continuous switch has no wrong side.** Where both branches of a comparison give one value on the surface (`max`, `min`, `abs`), each side holds. `consistent_departure` accepts that. | 3.1 | `integrate.py:1121-1163` | `goal_max.scn` |
 | 5 | **A residue of roundoff does not stop a run.** Compare the residue of a placement with the amount that moved, spread a correction over the legs of a flow in proportion, and name `scale` in the message. | 4.2 | `stocks.py:370-403`, `:545-556`; `run.py:463-476` | `big_legs.scn` |
-| 6 | **One test for "on its bound".** The release and the search for the next crossing use one band. A crossing at the start of a step inside that band is no event. | 4.3 | `departure.py:45-73`, `dense.py:242-292`, `sparse.py:1714-1715` | the prototype run of 4.3; a small model is still to find |
+| 6 | **One test for "on its bound".** The release and the search for the next crossing use one band. A crossing at the start of a step inside that band is no event. | 4.3 | `departure.py:45-73`, `dense.py:242-292`, `sparse.py:1714-1715` | the prototype run of 4.3; `repro/tangent.scn` |
 | 7 | **The checkpoint saves `opening_levels`.** Add a test that stops each catalogue run at each of its stops and calls `Run.restored`. | 3.5 | `saved.py:270-297`, `:789-791` | `resume.py` |
 | 8 | **Each refusal is a named failure.** `Run._go` catches `Outside` and the `ValueError` of the solve library. `Plan.__init__` binds each stage expression, so that no type error starts in the middle of a run. | 3.6 | `run.py:1060`, `occurrences.py:119-132`, `solve/kept.py` | `uncaught_refusals.py` |
 | 9 | **MovingDeclared has no limit of size.** Remove `MOVING`; count each trial solve against `max_evaluations`. | 3.8 | `declared.py:155`, `:1535-1545` | `tests/engine/test_moving_solver_bounds.py` |
