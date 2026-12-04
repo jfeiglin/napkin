@@ -106,22 +106,13 @@ SMALL = {
 }
 # The everyday networks: the cheapest seeds of 0-199 that agree with the reference and that, together,
 # have each method that a network can have (158: family, lines, component and sparse) and each kind of
-# request (158: constant; 141: keyed; 159: least; 157: time; 150: store), and two seeds whose rows of
-# `KNOWN` go with package L3 (38: Component refuses; 105: a ring of stores).
+# request (158: constant; 141: keyed; 159: least; 157: time; 150: store), and two seeds of the local
+# sharing on Component (38: a store on its bound between moving flows; 105: a ring of stores on a
+# bound, which has no sharing).
 EVERYDAY_SEEDS = (158, 141, 159, 157, 150, 38, 105)
 # The deep profile: all the networks of 0-2199 (about 6 min with 2 workers).
 DEEP_SEEDS = range(2200)
 
-# The networks on which Component, the engine's own choice, refuses a store on its bound between moving
-# flows, and Sparse completes: the reference covers each of them but 1960.
-REFUSED = (
-    *(38, 109, 129, 153, 189, 226, 256, 307, 422, 434, 445, 482, 530, 610, 650, 684, 710, 827, 904, 935),
-    *(957, 1003, 1011, 1061, 1129, 1200, 1226, 1231, 1240, 1286, 1290, 1371, 1499, 1534, 1535, 1633),
-    *(1699, 1714, 1775, 1791, 1800, 1821, 2037, 2118),
-)
-REFUSED_UNCOVERED = (1960,)
-# The networks with a ring of stores on a bound: local sharing has no answer (sharing_undefined).
-RINGS = (105, 657)
 SEEDS_UNCOVERED = (
     *(105, 253, 305, 319, 348, 488, 556, 608, 657, 677, 731, 734, 748, 774, 925, 944, 989, 1108, 1136),
     *(1161, 1171, 1311, 1367, 1465, 1494, 1515, 1531, 1692, 1725, 1760, 1826, 1912, 1954, 1960, 1994),
@@ -134,17 +125,12 @@ def rows(cases, methods, section, package, reason):
 
 
 PLAIN = ('default', 'component', 'sparse')
-COMPONENT_REFUSES = (
-    'Component, the default, refuses a store on its bound between moving flows (method_cannot_hold), '
-    'where Sparse completes'
-)
 # Today's disagreements: {(case, method): (section of the audit, package, reason)}. The method is the
 # run that disagrees with the default or with a reference, `default` for the default itself.
 KNOWN = {
     **rows(
         ['goal_max'], PLAIN, '3.1', 'C2', 'no rest on the comparison of max(0 L, ...) (departure_unresolved)'
     ),
-    **rows(['refuse', 'remedy_formula'], ['sparse'], '3.3', 'L3', COMPONENT_REFUSES),
     **rows(
         ['big_legs'],
         ['default', 'lines', 'sparse'],
@@ -160,30 +146,6 @@ KNOWN = {
         'C1',
         'new: Sparse puts the contact of the tank with its bound one float after 2.5 h, so at 2.5 h it '
         'reads the rates of before the contact',
-    ),
-    **rows([f'network-{seed}' for seed in REFUSED], ['default', 'sparse'], '3.3', 'L3', COMPONENT_REFUSES),
-    **rows([f'network-{seed}' for seed in REFUSED_UNCOVERED], ['sparse'], '3.3', 'L3', COMPONENT_REFUSES),
-    **rows(
-        [f'network-{seed}' for seed in RINGS],
-        ['sparse'],
-        '3.3',
-        'L3',
-        'Component, the default, refuses the ring (method_cannot_hold), and Sparse names it (sharing_undefined)',
-    ),
-    **rows(
-        ['network-774'],
-        ['component'],
-        '3.3',
-        'L3',
-        "Component's own sharing gives rates to a ring of stores on a bound (the others: sharing_undefined)",
-    ),
-    **rows(
-        ['network-1145'],
-        ['component'],
-        '3.3',
-        'L3',
-        "Component's own sharing refuses competing boundary flows at 3 h, and its record keeps the failure "
-        'alone, with no value before it (as in 3.1)',
     ),
 }
 # The cases that the reference interpreter does not cover today.

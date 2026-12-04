@@ -31,7 +31,6 @@ UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
 # its reason.
 CODE = 'a code, not a quantity'
 ELSEWHERE = {
-    'napkin.engine.continuous.integrate.STALLED': CODE + ': the status of an integration that stalled',
     'napkin.engine.continuous.kernels._PADE': 'the coefficients of the [13/13] Pade approximant of exp',
     'napkin.engine.continuous.kernels._THETA': 'the largest norm for which that approximant holds (Higham)',
     'napkin.engine.continuous.transfers.ZERO_AMOUNT': 'zero: the exact amount of an empty ledger',

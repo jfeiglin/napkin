@@ -8,18 +8,16 @@ pieces of each value of a run:
   constant piece at the start, and a piece at each commit that writes it. A value of an occurrence
   has its pieces from the occurrence's start; a store that a flow of an occurrence meets has the
   pieces of its set while it moves and holds its value after.
-- **A store and the actual rate of a flow** take their pieces from the segments of their component,
-  as the run makes them, while the bounds and the faces of each segment hold (`Recorder.segment`).
-  On a straight segment (a closed form of constant rates) a store has one exact piece of its rate,
-  and a flow one constant piece. A curved segment (an exponential closed form, or the solver) gives
-  pieces with a `Curve` (`napkin/program/record.py`): the value follows a Chebyshev series of
-  degree `FIT_DEGREE` over the piece, within the tolerance of the value, and a piece is cut in two until
-  it does; a fit that comes out a line of a slope other than zero is a series of degree one, since
-  its slope is the fit's over its span (`fitted`). A solver's segment is fitted step by step: its
-  dense output is a cubic in each step, which the series holds exactly. The sparse integrator
-  (`sparse.py`) gives one piece of each value for each step from what the step computed, and reads
-  no rate again (`collocated`). The state that a segment
-  starts from opens its pieces, so a settled bound is a jump.
+- **A store and the actual rate of a flow** take their pieces from the accepted steps of their set
+  (`sparse.py`), as the run makes them. A solver's step gives one piece of each value from what the
+  step computed, and the record reads no rate again (`collocated`). A closed form of Component
+  (`continuous/kernels.py`) and a set with no stores give pieces with a `Curve`
+  (`napkin/program/record.py`): the value follows a Chebyshev series of degree `FIT_DEGREE` over the
+  piece, within the tolerance of the value, and a piece is cut in two until it does; a fit that comes
+  out a line of a slope other than zero is a series of degree one, since its slope is the fit's over
+  its span (`fitted`). So a closed form of constant rates gives a store one piece, a line, and a flow
+  one constant piece. The state that a step starts from opens its pieces, so a settled bound is a
+  jump.
 - **The family** (`family.py`) gives exact lines: a piece of each store and of each actual rate at
   each change of its line, and a piece of a request or a capacity that is a formula at each change
   of its value.
@@ -126,7 +124,6 @@ from ...program.parts import DistributionType, OccurrenceType
 from ...program.proofs import always
 from ...program.record import ChangeHistory, Curve, Entry, History, Key, Manifest, Piece, Record, Unavailable
 from ..continuous.integrate import crossing_time, switch_layers, switch_pairs
-from ..continuous.kernels import Affine, MatrixExponential
 from ..failures import SimulationError
 from ..numerics import FIT_DEGREE, FIT_MOST_CUTS, FIT_RELATIVE, FIT_SAMPLED, FIT_SHORTEST
 from .collections import Members, at_or_below, known
@@ -684,56 +681,6 @@ class Recorder:
         self.transfers.setdefault(store, (start, []))[1].append((t, amount))
         self._dirty.add(store)
         self._from = min(self._from, t)
-
-    def segment(self, component, segment, stores, flows):
-        """The pieces of the stores and the flows of a component over one of its segments."""
-        start, end, solution = segment.start, segment.end, segment.solution
-        if end <= start:
-            for k, name in enumerate(stores):
-                self.add_pieces(name, [(start, float(segment.last[k]), 0.0)])
-            return
-        context = component.context
-        if isinstance(solution, (Affine, MatrixExponential)):
-            curved = set()
-            if isinstance(solution, MatrixExponential):
-                curved = {int(i) for i in solution.columns[solution.rows]}
-            for k, name in enumerate(stores):
-                if k not in curved:
-                    self.add_pieces(name, [(start, float(segment.first[k]), float(solution.slope[k]))])
-            spans = [(start, end)]
-        else:
-            curved = set(range(len(stores)))
-            steps = segment.numerical.t
-            spans = list(pairwise(steps))
-        if curved:
-            order = sorted(curved)
-            tolerance = np.array([self.tolerance[stores[k]] for k in order])
-
-            def states(times):
-                return np.array([context.project(solution(at))[order] for at in times])
-
-            for a, b in spans:
-                fits = fitted(states, float(a), float(b), tolerance, [stores[k] for k in order])
-                for k, pieces in zip(order, fits):
-                    if a == start:
-                        pieces[0] = (start, float(segment.first[k]), pieces[0][2])
-                    self.add_pieces(stores[k], pieces)
-        if not flows:
-            return
-        if isinstance(solution, Affine):
-            rates = component.delivered(segment, [0.5 * (start + end)])[0]
-            for k, name in enumerate(flows):
-                self.add_pieces(name, [(start, float(rates[k]), 0.0)])
-            return
-        tolerance = np.array([self.tolerance[name] for name in flows])
-        for a, b in spans:
-            for name, pieces in zip(
-                flows,
-                fitted(
-                    lambda times: component.delivered(segment, times), float(a), float(b), tolerance, flows
-                ),
-            ):
-                self.add_pieces(name, pieces)
 
     def boundary(self, end, *, internal=False):
         """Commit available rows. Fit formulas when the incoming producers have all published."""

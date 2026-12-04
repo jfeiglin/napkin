@@ -23,11 +23,10 @@ import pytest
 from scipy.optimize import brentq
 
 from napkin.engine import read, run
-from napkin.engine.continuous.kernels import MatrixExponential
 from napkin.engine.timeline import Plan, Run
 from napkin.program import build
 from napkin.program.build import SOURCE, Builder, flow, formula, fsum, ifelse, input_, q, t, this, value
-from napkin.program.config import Configuration, Request
+from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
 
 UNITS = {'h': {'time': 1}, 'day': ({'time': 1}, 24)}
@@ -215,6 +214,26 @@ def test_a_flow_whose_rate_goes_below_zero_inside_a_long_step_stops_the_run():
     assert record.failure.t <= 0.4 / 0.001
 
 
+@pytest.mark.parametrize('method', [None, 'sparse'], ids=['component', 'sparse'])
+def test_a_capacity_that_goes_below_zero_inside_a_long_step_stops_the_run_where_it_does(method):
+    """The capacity of the fill of a cell is `1 - t / 400 h` an hour, below its request: it is below
+    zero from 400 h on, and a capacity below zero stops the run. Inside its steps of tens of hours the
+    solver tries states past that time. A trial state never stops a run (`loop.accept_step`): the
+    step is made again, shorter, and the run stops at 400 h, to the crossing tolerance, where the
+    level is the integral of the capacity, `t - t² / 800 h` = 200."""
+    capacity = formula(q(1, '1/h') * (1 - t / q(400, 'h')))
+    parts = (
+        value('level', '', 0, scale=1),
+        flow('fill', SOURCE, this.level, request=q(10, '1/h'), capacity=capacity),
+    )
+    program = cells(parts, [{}])
+    record = run(program, replace(configured(30 * DAY), method=method))
+    assert record.failure.detail('kind') == 'bad_setting'
+    assert 'cells[0]' in record.failure.detail('message')
+    assert record.failure.t == pytest.approx(400, abs=Numerics().crossing)
+    assert at(record, program, 'cells[0].level', record.failure.t) == pytest.approx([200], rel=1e-9)
+
+
 # ---- a value over a mark for a time that is shorter than a step ------------------------------------------
 
 
@@ -244,16 +263,14 @@ def test_a_value_that_is_over_a_mark_only_for_a_short_time_is_read_there():
         flow('go', this.level, this.out, request=formula(q(leave, '1/h') * this.level)),
     )
     program = cells(parts, [{'mark': mark}])
-    record = run(program, configured(300 * DAY))
+    made = Run(Plan.of(program, configured(300 * DAY)))
+    record = made.run()
+    assert {connected.way for connected, _ in made.ways.sets.values()} == {'component'}
     assert at(record, program, 'cells[0].level', peak, over, under) == pytest.approx(
         [level(peak), mark, mark], rel=1e-8
     )
     assert at(record, program, 'cells[0].high', peak, over - DAY, under + DAY) == (True, False, False)
     assert under - over > 1.0
-    _, _, (way,) = Run(Plan.of(program, configured(300 * DAY))).prepare()
-    component = way.component
-    segment = component.next(300 * DAY)
-    assert isinstance(segment.solution, MatrixExponential) and segment.end == 300 * DAY
 
 
 def test_a_linear_chain_of_three_compartments_is_its_closed_form_and_quick():

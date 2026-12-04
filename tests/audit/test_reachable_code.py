@@ -397,7 +397,7 @@ def test_a_debt_repaid_first_from_the_cash_above_the_floor():
     check(model, record, 'loan.pay.actual_rate', [5, 20], [3, debt(20) / 10])
 
 
-# --- RateGuard._order; band_edges; the retry loops of numerical_segment --------------------------
+# --- RateGuard._order; a stock that leaves its bound on Component --------------------------------
 
 RELEASE = """\
 scenario "A stock held on its bound until its inflow passes its outflow"
@@ -421,9 +421,8 @@ tank:
 
 def test_a_stock_leaves_its_bound_when_its_inflow_passes_its_outflow():
     """The fill is 5 (1 - e^(-t/5)) L/h. The tank stays empty, with drain = fill, until the fill
-    passes 3 L/h at t* = 5 ln 2.5 h. Then water = 2 (t - t*) + 25 e^(-t/5) - 10 L. The run tests the
-    conditions of both retry loops of `numerical_segment` on Component. No model that package V3
-    tried runs the bodies of these loops, `band_edges` or the body of `RateGuard._order`."""
+    passes 3 L/h at t* = 5 ln 2.5 h. Then water = 2 (t - t*) + 25 e^(-t/5) - 10 L. The run is on
+    Component. No model that package V3 tried runs the body of `RateGuard._order`."""
     model, record = ran(RELEASE)
     assert method(model, 'tank.fill') == ('component', True)
     released = 5 * math.log(2.5)

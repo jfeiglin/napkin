@@ -173,16 +173,15 @@ def test_a_drain_in_proportion_follows_its_exponential_through_curved_pieces():
 
 def test_a_capacity_holds_the_rate_until_the_request_falls_below_it():
     """Requested water / 1 h with a capacity of 2 L/h: 2 L/h until the tank holds 2 L at 3 h, then
-    the request: water = 2 exp(-(t - 3)). The segment ends at the switch of `min`."""
+    the request: water = 2 exp(-(t - 3)). The rate is the capacity just before 3 h and the request
+    just after."""
     program = tank(request=formula(named('tank').water / q(1, 'h')), capacity=q(2, 'L/h')).finish()
     record = run(program, configured(5))
     assert at(record, program, 'tank.water', 1.5, 3, 4) == pytest.approx([5, 2, 2 * math.exp(-1)], rel=1e-9)
-    assert at(record, program, 'clinic.delivery.actual_rate', 1, 4.5) == pytest.approx(
-        [2, 2 * math.exp(-1.5)], rel=1e-9
+    assert at(record, program, 'clinic.delivery.actual_rate', 1, 2.99, 3.01, 4.5) == pytest.approx(
+        [2, 2, 2 * math.exp(-0.01), 2 * math.exp(-1.5)], rel=1e-9
     )
     assert at(record, program, 'clinic.delivery.capacity', 4) == pytest.approx([2])
-    times = [piece.t for piece in record.history(Key('tank', ('water',))).pieces]
-    assert min(abs(t - 3) for t in times) < 1e-9
 
 
 def test_a_store_that_no_flow_touches_holds_its_start_and_the_record_keeps_what_is_asked():

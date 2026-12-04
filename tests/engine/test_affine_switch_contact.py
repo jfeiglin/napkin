@@ -8,7 +8,7 @@ import pytest
 
 from napkin.core import expr as nodes
 from napkin.engine import read, run
-from napkin.engine.continuous import integrate
+from napkin.engine.continuous import integrate, loop
 from napkin.engine.continuous.integrate import consistent_departure
 from napkin.engine.failures import SimulationError
 from napkin.model.compile import compile_text
@@ -105,7 +105,7 @@ def test_feedback_must_support_its_own_outgoing_branch(yes, no, end, method, rto
     else:
         assert record.failure is not None and record.failure.t == 0
         # Every method gives the same reason; Sparse adds its advice about chattering after it.
-        reason = integrate.stopped(0, integrate.reversal_reason('yard.level against yard.target'))
+        reason = loop.stopped(0, integrate.reversal_reason('yard.level against yard.target'))
         assert record.failure.detail('message').startswith(reason)
 
 

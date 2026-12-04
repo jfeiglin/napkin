@@ -1,5 +1,4 @@
-"""Roundoff at bounds in the dense values of a run, bound violations that stop a run, and cash-control
-integrals across a kink, against closed forms.
+"""The dense values of a run, and cash-control integrals across a kink, against closed forms.
 
 Accounts are in USD2025 with a scale of 1e9, so the absolute tolerance of each is 0.1, and the lower
 slack of an account that flows only fill (a tally: it never falls) is 0.1 + 1e-9 * 1e9 = 1.1.
@@ -11,9 +10,6 @@ import numpy as np
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.continuous.bounds import check_bounds
-from napkin.engine.failures import SimulationError
-from napkin.engine.timeline import Plan, Run
 from napkin.program import build
 from napkin.program.build import SINK, SOURCE, Builder, flow, fmax, fmin, formula, q, t, this, value
 from napkin.program.config import Configuration, Request
@@ -72,32 +68,6 @@ def dense_fixture():
     return configured(b.finish(), 2)
 
 
-@pytest.mark.parametrize(
-    'coordinate,raw,reported',
-    [
-        ('ledger', -0.10985851323228443, 0),
-        ('ledger', -0.5, 0),
-        ('ledger', -1.2, -1.2),
-        ('account', -0.5, -0.5),
-        ('account', -0.05, 0),
-        ('ledger', 1.5, 1.5),
-        ('ledger', 1.05, 1),
-        ('ledger', 1e-28, 1e-28),
-        ('signed', -0.5, -0.5),
-    ],
-)
-def test_a_dense_value_takes_the_roundoff_of_each_authored_bound_onto_it(coordinate, raw, reported):
-    """A dense value within the slack of a bound is put on it: the lower slack of the tally is 1.1,
-    that of the drained account its tolerance 0.1, and an upper bound's is the tolerance. A larger
-    excursion stays, for the checks to see."""
-    _, _, ways = Run(Plan.of(*dense_fixture())).prepare()
-    name = f's.{coordinate}'
-    component = next(way.component for way in ways if name in way.component.system.index)
-    state = component.state.y.copy()
-    state[component.system.index[name]] = raw
-    assert component.context.project(state)[component.system.index[name]] == reported
-
-
 def test_the_recovery_follows_its_closed_form_in_the_dense_values():
     program, configuration = dense_fixture()
     record = run(program, configuration)
@@ -111,17 +81,16 @@ def spending(b, cash):
     return fmin(q(1_000_000, 'USD2025/h'), cash / q(24, 'h') + q(500_000, 'USD2025/h'))
 
 
-def spending_fixture(foregone_max=None):
+def spending_fixture():
     """The recovery of the dense fixture, slower, beside a cash account that receives 500,000 USD2025
-    an hour and spends under 24 h cash control. `foregone_max` is an upper bound of the foregone
-    spending (None: it has none)."""
+    an hour and spends under 24 h cash control."""
     b = Builder(UNITS)
     b.entity(
         's',
         *recovery(24),
         usd('cash', 100_000_000),
         usd('burned'),
-        usd('foregone', **({} if foregone_max is None else {'upper': foregone_max})),
+        usd('foregone'),
         value('spending', 'USD2025/h', formula(spending(b, this.cash))),
         flow('receipts', SOURCE, this.cash, request=q(500_000, 'USD2025/h')),
         flow('spend', this.cash, this.burned, request=formula(this.spending)),
@@ -161,34 +130,6 @@ def test_piecewise_spending_matches_independent_cash_and_foregone_integral():
         assert found['s.pending'][k] + found['s.recovered'][k] == pytest.approx(20, abs=1e-10)
         assert found['s.pending'][k] == pytest.approx(pending(at, 24), rel=1e-8)
     assert found['s.foregone'][times.index(176)] == pytest.approx(0, abs=1.1)
-
-
-@pytest.mark.parametrize('case', ['cumulative', 'noncumulative', 'upper', 'nonfinite'])
-def test_a_material_bound_violation_stops_the_run(case):
-    """The check of a state of a segment against the bounds of its accounts
-    (`continuous/bounds.check_bounds`), on a state that a solver could give at the kink of the cash
-    control (176 h): the tally of what is foregone 1.73 USD2025 below zero, past its slack of 1.1; the
-    cash 0.2 below zero, past its slack of 0.1; what is foregone 0.2 above an upper bound of 1e9,
-    past its slack of 0.1. Each stops the run with `past_bound` and names the account. A state that
-    is not finite stops it with `not_finite`."""
-    program, configuration = spending_fixture(1e9 if case == 'upper' else None)
-    _, _, ways = Run(Plan.of(program, configuration)).prepare()
-    (component,) = [way.component for way in ways if 's.cash' in way.stores]
-    system = component.system
-    name = 'cash' if case == 'noncumulative' else 'foregone'
-    state = component.state.y.copy()
-    state[system.index[f's.{name}']] = {'upper': 1e9 + 0.2, 'nonfinite': math.nan, 'noncumulative': -0.2}.get(
-        case, -1.73
-    )
-    with pytest.raises(SimulationError) as stopped:
-        check_bounds(system, state, at=176.0)
-    if case == 'nonfinite':
-        assert (stopped.value.kind, str(stopped.value)) == ('not_finite', 'Nonfinite continuous state')
-    else:
-        assert stopped.value.kind == 'past_bound'
-        assert str(stopped.value) == f'Material state-bound violation for s.{name}'
-    state[system.index[f's.{name}']] = 0.0
-    check_bounds(system, state, at=176.0)  # the same state at its bound passes
 
 
 def cash_control_model():

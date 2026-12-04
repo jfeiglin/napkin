@@ -76,7 +76,7 @@ FILES = (
             'napkin/engine/allocation.py',
             'napkin/engine/solve/',
             *(f'napkin/engine/timeline/{name}.py' for name in ('network', 'declared')),
-            *(f'napkin/engine/continuous/{name}.py' for name in ('fields', 'kernels', 'bounds', 'system')),
+            *(f'napkin/engine/continuous/{name}.py' for name in ('kernels', 'system')),
         ),
     ),
     (
@@ -86,11 +86,7 @@ FILES = (
     ('linear_algebra', ('scipy/sparse/', 'scipy/linalg/', 'numpy/linalg/')),
     (
         'scheduler',
-        (
-            'napkin/engine/timeline/',
-            # The step of a component between two moments.
-            'napkin/engine/continuous/segment.py',
-        ),
+        ('napkin/engine/timeline/',),
     ),
     ('reporting', ('napkin/engine/report.py',)),
 )

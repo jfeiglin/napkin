@@ -43,7 +43,7 @@ the issue. The rulings that the repair applies are changes 36 to 43 of
 | Each `read()` makes a new `Reader`, which makes a plan and replays the trace. | X1 |
 | `Plan.connect` takes time in proportion to the flows times the leaves, and it runs again at each settle. `Plan.of` takes 4.24 s at 1,600 tanks. | L1 |
 | Component gives the solver a Jacobian pattern that is almost dense: 19,461 of 19,600 entries at 140 stocks. | L2, which removes the numerical path of Component |
-| Some handlers catch each exception around reads that run method code (`moment.py`, `occurrences.py`, `fields.py`, `integrate.py`). They can turn a fault of the engine into an answer of the model. No masked fault is known. | No package of the repair |
+| Some handlers catch each exception around reads that run method code (`moment.py`, `occurrences.py`, `integrate.py`). They can turn a fault of the engine into an answer of the model. No masked fault is known. | No package of the repair |
 
 ### The notebook
 

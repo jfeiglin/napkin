@@ -1,12 +1,9 @@
-"""A way decides where a step starts once for each start state, and the step pays for that decision."""
+"""After a move at a moment, the step starts on the side of a switch that the moved state is on, on each
+method that holds a store whose rates move."""
 
-import numpy as np
 import pytest
 
-from napkin.engine.continuous import integrate
-from napkin.engine.timeline import Plan, Run
-from napkin.engine.timeline.component import Component, ComponentWay
-from napkin.engine.timeline.sparse import Sparse
+from napkin.engine import read, run
 from tests.engine.test_threshold_transfer_placement import use_method
 
 SOURCE = """scenario "A switch read again after a move"
@@ -23,51 +20,19 @@ yard.take.start()
 """
 
 
-def _run(method, monkeypatch, *, again):
-    model = use_method(SOURCE, method, 'drain')
-    calls, ways = [], []
-    far_sides = integrate.far_sides
-
-    def counted(surfaces, layers, t, y, *args, **kwargs):
-        calls.append((float(t), np.asarray(y, dtype=float).tobytes(), tuple(map(str, surfaces))))
-        return far_sides(surfaces, layers, t, y, *args, **kwargs)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(integrate, 'far_sides', counted)
-        for kind in (Sparse, ComponentWay):
-            built = kind.__init__
-
-            def remember(way, *args, built=built, **kwargs):
-                built(way, *args, **kwargs)
-                ways.append(way)
-
-            patch.setattr(kind, '__init__', remember)
-        if again:
-            # The rule before: the first step decides again, and pays for its own decision.
-            start, settle = Sparse._start, Component.next
-
-            def decide(way):
-                way._undecide()
-                return start(way)
-
-            def segment(component, horizon):
-                component.decided, component.decision_cost = False, 0
-                return settle(component, horizon)
-
-            patch.setattr(Sparse, '_start', decide)
-            patch.setattr(Component, 'next', segment)
-        record = Run(Plan.of(model.program, model.configuration)).run()
-    spent = sum(
-        way.evaluations if isinstance(way, Sparse) else way.component.state.evaluations for way in ways
-    )
-    return record, calls, spent
-
-
 @pytest.mark.parametrize('method', ['component', 'sparse'])
-def test_a_step_pays_once_for_the_start_that_an_observation_decided(method, monkeypatch):
-    record, calls, spent = _run(method, monkeypatch, again=False)
-    before, repeated, paid = _run(method, monkeypatch, again=True)
-    assert record.failure is None and before.failure is None
-    assert len(set(calls)) == len(calls) < len(repeated)
-    assert set(calls) == set(repeated)
-    assert spent == paid
+def test_a_step_after_a_move_starts_on_the_side_of_the_switch_that_the_moved_state_is_on(method):
+    """The stock falls at 1 L/h from 1 L to 0.75 L at 0.25 h, where the take moves 0.1 L: 0.65 L, above
+    the switch at 0.5 L. So the drain goes on at 1 L/h, the stock comes to 0.5 L at 0.4 h, and from
+    there the drain is 0.25 L/h: 0.35 L at 1 h, 0.1 L at 2 h. What the stock loses, the drained store
+    gains."""
+    model = use_method(SOURCE, method, 'drain')
+    record = run(model.program, model.configuration)
+    assert record.failure is None
+    times = [0.1, 0.3, 0.4, 1.0, 2.0]
+    stock, drained, rate = read(
+        record, model.program, ['yard.stock', 'yard.drained', 'yard.drain.actual_rate'], times
+    )
+    assert stock.values == pytest.approx([0.9, 0.6, 0.5, 0.35, 0.1], abs=1e-9)
+    assert [a + b for a, b in zip(stock.values, drained.values, strict=True)] == pytest.approx([1.0] * 5)
+    assert rate.values[:2] == pytest.approx([1.0, 1.0]) and rate.values[3:] == pytest.approx([0.25, 0.25])

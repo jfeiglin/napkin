@@ -1,18 +1,14 @@
-"""What the continuous engine reads of a run besides its system, and the state that changes as it
-proceeds.
+"""What the continuous engine reads of a run besides its system.
 
 A system (`timeline/component.Network`) is the fixed description of one connected set of stores and
-flows. The continuous engine also reads three things of the run that holds it, and this module has
-them:
+flows. This module has two more things that the continuous engine reads of the run that holds it:
 
-- the step cap of a numerical segment (`step_cap`);
-- a `Context`: the formulas at a time and a state (`environment`, in their order), the projection
-  of a dense state onto the bounds that its accuracy admits, and the diagnostics. A formula is
-  evaluated by one generated program of them all; where that fails, each is evaluated
-  where a rate reads it (`Formulas`), so a formula or a value of the run on a side that the rate does
-  not take fails nothing (spec: a conditional evaluates only its selected side);
-- the `Run`: the time, the state, the store of the values that do not move, and the bounds and
-  faces that hold the state in the present segment.
+- the step cap of the run (`step_cap`), which the integration loop reads (`loop.Cap`);
+- a `Context`, which the closed forms of a component read (`kernels`): the formulas at a time and a
+  state (`environment`, in their order). A formula is evaluated by one generated program of them all;
+  where that fails, each is evaluated where a rate reads it (`Formulas`), so a formula or a value of
+  the run on a side that the rate does not take fails nothing (spec: a conditional evaluates only its
+  selected side).
 
 The time between two moments that the engine tells apart, to which it locates a crossing, is the
 run's own: `Numerics.crossing` of its configuration, which a system holds as `cfg.crossing`.
@@ -22,17 +18,14 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass, field
-
-import numpy as np
 
 from ...core.errors import ExpressionError
 from ...expressions import compile_program, evaluate
 
 
 def step_cap(numerics):
-    """The step cap of a numerical segment, in hours: the interval at which the engine reads the
-    roots and the field of the segment (`numerics.max_step`)."""
+    """The step cap of a run, in hours (`numerics.max_step`): the interval at which the integration
+    loop reads the field and the conditions inside a long step (`loop.Cap`)."""
     cap = float(numerics.max_step)
     if not math.isfinite(cap) or cap <= 0:
         raise ValueError('the step cap must be a finite and positive time')
@@ -40,23 +33,20 @@ def step_cap(numerics):
 
 
 class Context:
-    """What the continuous engine reads of a run beside its system: the formulas that the rates
-    read, evaluated at a time and a state; the projection of a dense state onto its bounds; the
-    diagnostics of the run.
+    """What the closed forms read of a run beside its system: the formulas that the rates read,
+    evaluated at a time and a state.
 
     `formulas` are (name, node) in an order in which each formula comes after those that it reads.
     `values` are the inputs and the other values that do not move; `missing` are those that have no
     value, with the reason, which a rate that reads one fails with."""
 
-    def __init__(self, states, values, formulas, units, bounds, missing=None):
+    def __init__(self, states, values, formulas, units, missing=None):
         self.states = tuple(states)
         self.values = dict(values)
         self.missing = dict(missing or {})
         self.order = list(formulas)
         self._formulas = dict(self.order)
         self.units = units
-        self.bounds = bounds  # (lower, upper, lower slack, upper slack)
-        self.diagnostics = []
         self._program = None
 
     def _compile(self, store):
@@ -85,15 +75,6 @@ class Context:
                 env = {**self.values, **dict(zip(self.states, map(float, y))), **store, 't': float(t)}
         return Formulas(env, self._formulas, self.missing, self.units)
 
-    def project(self, state):
-        """A dense state with its roundoff at a bound put on the bound: within the lower slack below
-        a lower bound (a receive-only store has the accuracy of its own size there) and within the
-        absolute tolerance above an upper bound. A larger excursion stays, and the checks see it."""
-        lower, upper, lower_slack, upper_slack = self.bounds
-        state = np.array(state, dtype=float)
-        state = np.where((state < lower) & (state >= lower - lower_slack), lower, state)
-        return np.where((state > upper) & (state <= upper + upper_slack), upper, state)
-
 
 class Formulas(Mapping):
     """The values that a rate reads (`env`), with each formula evaluated when it is first read and
@@ -121,25 +102,3 @@ class Formulas(Mapping):
 
     def __len__(self):
         return len({*self.env, *self.formulas})
-
-
-@dataclass
-class Run:
-    """What changes as a run proceeds: the time, the state and the discrete store, the bounds the
-    state rests on, the stock faces of the current segment and the sides of the switches at which it
-    starts (`integrate.starting_sides`)."""
-
-    time: float
-    y: np.ndarray
-    store: dict
-    active_bounds: set = field(default_factory=set)  # (quantity index, 'min' | 'max')
-    right_faces: set = field(default_factory=set)  # stocks evaluated just above zero
-    # (quantity index, low, high, number): a quantity in [low, high] reads as the number, the first on
-    # the far side of a switch that the segment's state crosses at its start; (low, high, time) the
-    # same for the time.
-    held_comparisons: set | None = None
-    contacted: tuple = ()  # authored surfaces located at the present time
-    contact_clocks: dict = field(default_factory=dict)
-    switches: tuple = ()
-    clock: tuple | None = None
-    evaluations: int = 0

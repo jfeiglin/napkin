@@ -33,10 +33,9 @@ import pytest
 from scipy.integrate import Radau
 
 from napkin.engine import run
-from napkin.engine.continuous import dense
+from napkin.engine.continuous import dense, loop
 from napkin.engine.continuous.kernels import MatrixExponential
 from napkin.engine.timeline import Plan, Run
-from napkin.engine.timeline.component import ComponentWay
 from napkin.engine.timeline.plan import COMPONENT, SPARSE
 from napkin.program.build import (
     SINK,
@@ -168,25 +167,23 @@ def test_a_value_that_touches_its_level_within_tolerance_fires_there_as_a_near_t
 
 
 def test_a_rise_and_fall_inside_one_step_is_found_though_the_ends_of_the_step_are_below(monkeypatch):
-    seen = []
-    breaks = ComponentWay.breaks
+    steps = []
+    accept = loop.accept_step
 
-    def spied(self, start, end):
-        found = breaks(self, start, end)
-        seen.append((start, end, found))
+    def spied(*args, **kwargs):
+        found = accept(*args, **kwargs)
+        steps.append((found[0].start, found[0].end))
         return found
 
-    monkeypatch.setattr(ComponentWay, 'breaks', spied)
+    monkeypatch.setattr(loop, 'accept_step', spied)
     delta = 1e-4
     up, down = 2 - math.sqrt(2 * delta), 2 + math.sqrt(2 * delta)
     record = run(*parabola(q(12 - delta, 'L')))
     assert record.failure is None
     assert fired(record, 'tank.high.when[0]') == pytest.approx([up], abs=1e-7)
-    # The prediction at 0 h reads the segment to the horizon step by step: no step of the solver ends
-    # between the two crossings, so the step that holds them has both its ends below the level.
-    start_, end, found = seen[0]
-    assert start_ == 0 and end == 4
-    assert found and not [at for at in found if up <= at <= down]
+    # No step of the solver ends between the two crossings: the step that holds them has both its ends
+    # below the level.
+    assert [(start, end) for start, end in steps if start < up and down < end]
 
 
 def test_a_strict_threshold_on_a_value_that_turns_is_still_a_diagnostic():

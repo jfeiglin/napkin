@@ -88,8 +88,8 @@ def test_a_large_stock_that_a_flow_with_two_legs_empties(name):
 @pytest.mark.parametrize(
     ('name', 'share'),
     [
-        pytest.param('refuse', 0.3, marks=xfail('audit 3.3; package L3')),
-        pytest.param('remedy_formula', 0.1, marks=xfail('audit 3.3; package L3')),
+        ('refuse', 0.3),
+        ('remedy_formula', 0.1),
         ('remedy_copy', 0.1),
     ],
 )

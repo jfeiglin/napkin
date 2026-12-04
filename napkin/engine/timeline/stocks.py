@@ -473,12 +473,7 @@ class Stocks:
         # traffic. Only rounding of an actually balanced allocation can be leveled.
         if abs(delta) > (inward + outward) * 32 * math.ulp(1.0):
             return float(delta)
-        faces = getattr(way, 'faces', None)
-        if faces is None:
-            faces, level = way.component.system.faces, way.component.state.y[row]
-        else:
-            level = way.y[row]
-        low = faces.at_lower(row, level)
+        low = way.faces.at_lower(row, way.y[row])
         active = outgoing if low else incoming
         speeds = {name: value(name) for name in active if rates[way.leg_rows[name]] > 0}
         total = sum(speeds.values())
