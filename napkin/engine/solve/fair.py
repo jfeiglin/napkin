@@ -207,7 +207,10 @@ def _parts(kept, F, pending, free):
     """The part of each pending claim (-1 for the others), numbered from zero in the order of their
     first claims: two claims are in one part when rows of the face (the program of the kept
     instance) and pending claims join them through columns that the face leaves free. Parts share no
-    row, so one program with a t for each part solves each part as if it were alone."""
+    row, so one program with a t for each part solves each part as if it were alone. One pending
+    claim is one part."""
+    if np.count_nonzero(pending) == 1:
+        return np.where(pending, 0, -1).astype(np.int64)
     width = F.shape[1]
     joined = sp.csr_array(
         sp.vstack([sp.csr_array(kept.A[:, :width]), F[pending]]) @ sp.diags_array(free * 1.0)

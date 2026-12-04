@@ -103,6 +103,12 @@ def _f64(values):
     return np.ascontiguousarray(values, dtype=np.float64)
 
 
+def _widened(A, k):
+    """The CSR matrix A with k more columns at its end that hold no entry (fewer, for k below zero,
+    where its last columns hold none)."""
+    return sp.csr_array((A.data, A.indices, A.indptr), shape=(A.shape[0], A.shape[1] + k))
+
+
 def _model(A, row_lower, row_upper, lower, upper, cost):
     A = sp.csc_array(A)
     A.sort_indices()
@@ -197,7 +203,7 @@ class Kept:
         ):
             raise SolveFailure(NUMERICAL, STEP, 'HiGHS refused the new columns')
         self.lower, self.upper = np.r_[self.lower, lower], np.r_[self.upper, upper]
-        self.A = sp.csr_array(sp.hstack([self.A, columns]))
+        self.A = _widened(self.A, k) if not columns.nnz else sp.csr_array(sp.hstack([self.A, columns]))
         first, self.n = self.n, self.n + k
         return np.arange(first, self.n)
 
@@ -235,8 +241,12 @@ class Kept:
         cols, rows = list(basis.col_status), list(basis.row_status)
         self.s.deleteCols(len(index), _i32(index))
         self.lower, self.upper = np.delete(self.lower, index), np.delete(self.upper, index)
-        self.A = sp.csr_array(self.A[:, np.setdiff1d(np.arange(self.n), index)])
-        self.n -= len(index)
+        n = self.n - len(index)
+        if index[0] == n and not (self.A.indices >= n).any():
+            self.A = _widened(self.A, n - self.n)  # the last columns, which hold no entry
+        else:
+            self.A = sp.csr_array(self.A[:, np.setdiff1d(np.arange(self.n), index)])
+        self.n = n
         if basis.valid:
             gone = set(index.tolist())
             lost = sum(1 for j in gone if cols[j] == BASIC)
@@ -261,8 +271,13 @@ class Kept:
         held = {i: [int(j) for j in self.s.getRowEntries(i)[1]] for i in tight}
         self.s.deleteRows(len(index), _i32(index))
         self.row_lower, self.row_upper = np.delete(self.row_lower, index), np.delete(self.row_upper, index)
-        self.A = sp.csr_array(self.A[np.setdiff1d(np.arange(self.m), index)])
-        self.m -= len(index)
+        m = self.m - len(index)
+        if index[0] == m:  # the last rows
+            A, end = self.A, self.A.indptr[m]
+            self.A = sp.csr_array((A.data[:end], A.indices[:end], A.indptr[: m + 1]), shape=(m, self.n))
+        else:
+            self.A = sp.csr_array(self.A[np.setdiff1d(np.arange(self.m), index)])
+        self.m = m
         if basis.valid:
             gone = set(index.tolist())
             rows = [status for i, status in enumerate(rows) if i not in gone]
