@@ -453,6 +453,7 @@ GUARDS = {
         'tests/engine/test_chattering.py',
         'tests/engine/test_dense_bounds.py',
         'tests/architecture/test_scipy.py',
+        'tests/architecture/test_loop.py',
         *ENGINE,
     ],
     'napkin/engine/continuous/__init__.py': [
@@ -468,6 +469,12 @@ GUARDS = {
         'tests/engine/test_moving_placement_capacity.py',
     ],
     'napkin/engine/continuous/integrate.py': ['tests/engine/test_resolution.py'],
+    # The one integration loop: who makes and steps a solver, the step cap, the resumed steps.
+    'napkin/engine/continuous/loop.py': [
+        'tests/engine/test_checkpoints.py',
+        'tests/engine/test_timeline_long_steps.py',
+        'tests/engine/test_moving_reads.py',
+    ],
     'napkin/engine/continuous/kernels.py': [
         'tests/engine/test_timeline_long_steps.py',
         'tests/engine/test_turning_values.py',
