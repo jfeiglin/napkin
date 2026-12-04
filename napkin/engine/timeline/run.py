@@ -13,7 +13,9 @@
 2. **The sizes.** A store's size helps set its integrator tolerance (D8): its
    `scale` when it declares one, else the largest of one of its unit, its start value, its finite
    bounds and the largest start value of the stores that flows connect it to. Physical guards and
-   fitted histories use the quantity's own scale. A store must start within its bounds. A store of an occurrence takes its size when the occurrence starts.
+   fitted histories use the quantity's own scale. A stored number starts within its range, as a write
+   with no traffic: on its bound within the band of the value there, and past it the run stops
+   (`start_ranged`). A store of an occurrence takes its size when the occurrence starts.
 3. **Moments** (`moment.py`): the setup is round zero at time 0, after whose commit every connected
    set starts and the flows first settle; then, at each moment, rounds of stages, the settling of the
    sets that the round touched (`ways.py`), and the conditions (`triggers.py`). Occurrences are in `occurrences.py`.
@@ -447,7 +449,11 @@ class Run:
         return self.plan.units.scale(unit) if unit else 1.0
 
     def amount_tolerance(self, name, *amounts):
-        """Conservation slack for this inventory, independent of connected stores and bounds."""
+        """`atol_factor` times the larger of the own scale of a quantity and the sizes of `amounts`: the
+        absolute tolerance of a stock in an integrator (`sparse.py`, `declared.py`) and the tolerance of
+        its history in the record (`recorder.tolerance`). It is no band: a value at a bound or a target
+        is tested with the band of the value there (`Books.band`, `numerics.on_bound`;
+        tests/architecture/test_numerics.py)."""
         return self.plan.numerics.atol_factor * max(self.own_scale(name), max(map(abs, amounts), default=0.0))
 
     def comparison_band(self, name, a, b):
@@ -459,6 +465,24 @@ class Run:
             return True
         end = low if value < low else high
         return abs(value - end) <= self.comparison_band(name, value, end)
+
+    def start_ranged(self, name, value):
+        """The number with which a stored value starts, at the start of the run or of its occurrence. A
+        start value is a write with no traffic (`Moment.ranged`): inside its range it is `value`; within
+        the band of the value at a bound it is the bound, on which a stock opens exactly
+        (`Stocks.open`); past that band it is None, and the run stops. An input and a parameter are
+        admitted instead (`admitted`)."""
+        bounds = self.bounds[name]
+        if not math.isfinite(value) and not bounds[0] <= value <= bounds[1]:
+            return None  # past any band
+        kept = self.moment.ranged(name, value, bounds)
+        if kept is not None and kept != value:
+            self.env[name] = kept
+            opened = self.stock_state.openings.get(name)
+            if opened is not None:
+                edge = 1 if value > kept else 0
+                self.stock_state.openings[name] = self.stock_state.bounds(name)[edge], opened[1]
+        return kept
 
     def range_endpoint(self, node, fallback):
         """The exact canonical quantity of a literal bound, or its evaluated snapshot."""
@@ -935,7 +959,8 @@ class Run:
 
     def prepare(self):
         """The start of every run: the values at the start, the checks of the setup, the size and the
-        bounds of each store, and the tolerances that the record keeps. Gives the values at the start.
+        bounds of each store, and the tolerances that the record keeps. Gives the values at the start,
+        each stored number within its range (`start_ranged`).
         No set starts here: every set waits for the settling of the setup's commit, where the flows
         first settle, so that what local sharing has no answer for (a ring of stores) fails there, from
         the state that the setup leaves, as the oracle has it. A reader of the run at its start starts
@@ -944,19 +969,18 @@ class Run:
         values = self.start()
         self.recorder.constants = values
         self.check()
-        self.sizes = self.sizes_of(values)
-        outside = [
-            name
-            for name, value in plan.values.items()
-            if value.kind == STATE
-            and not value.boolean
-            and isinstance(values.get(name), float | int)
-            and not self.bounds[name][0] - self.amount_tolerance(name, values[name])
-            <= values[name]
-            <= self.bounds[name][1] + self.amount_tolerance(name, values[name])
-        ]
+        outside = []
+        for name, value in plan.values.items():
+            found = values.get(name)
+            if value.kind == STATE and not value.boolean and isinstance(found, float | int):
+                kept = self.start_ranged(name, found)
+                if kept is None:
+                    outside.append(name)
+                else:
+                    values[name] = kept
         if outside:
             raise SimulationError(f'State bounds violated: {outside}', kind='outside_range')
+        self.sizes = self.sizes_of(values)
         for name in self.sizes:
             self.recorder.tolerance[name] = self.amount_tolerance(name)
         for flow in plan.flows.values():

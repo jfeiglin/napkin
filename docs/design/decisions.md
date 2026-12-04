@@ -989,6 +989,13 @@ applies it, and package D2c removes the exact ledger.
   since the engine last read it, its moves in the run so far, and the amount of the write. The time
   of a contact is a float, located to within 4 units of the float epsilon times (1 h + the time): its
   residue may be the rate of the level times that. Float limits, no modeling tolerance.
+- A start value is a write with no traffic. A stored number that starts outside its range, at the
+  start of the run or as a local at the start of its occurrence, starts on the bound within the band
+  of the value there, and stops the run past it (`Run.start_ranged`). An input and a parameter are
+  admitted within the comparison band and keep their value. A stock of an occurrence finishes empty
+  within the band of a residue of the stock at zero, with its traffic (`Occurrences.complete`). The
+  amount tolerance of a run (`atol_factor` times the scale of a stock) is the absolute tolerance of
+  an integrator and the tolerance of the record, and no band.
 - These rules follow rule 4 of change 29, which stays under this change: the run fails only when it
   breaks a hard rule by more than the band of that rule. They are the repair's reading of that rule,
   2026-12-04; the owner sees them in the final report.

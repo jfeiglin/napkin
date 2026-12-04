@@ -532,9 +532,11 @@ alone.
 
 ## Retirement and frozen occurrences
 
-When an occurrence finishes, each of its stocks that a flow or a move met must be empty. The
-tolerance is its conservation allowance, `atol_factor` times its scale. Else the run stops and names the occurrence,
-the stock, the amount, the unit and the time.
+When an occurrence finishes, each of its stocks that a flow or a move met must be empty, within the
+band of a residue of the stock at zero (`numerics.residue_band`): the band of the stock there, or the
+roundoff of the amounts that went through it (`Books.traffic`), which the engine reads only past that
+band (`Occurrences.complete`). Else the run stops and names the occurrence, the stock, the amount, the
+unit and the time.
 
 A finished occurrence is frozen ([change 24](../design/decisions.md#change-24)). An assignment to it,
 or a `move` of a nonzero amount into or out of its stock, stops the run (`Occurrences.writable`). For a

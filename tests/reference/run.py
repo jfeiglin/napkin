@@ -1497,14 +1497,16 @@ class Run:
             self._schedule(occ, Ev(self, snapshot, self.scope_of(occ), may_draw=True).val(step.delay), step)
 
     def _complete(self, occ):
-        """Normal completion. A store of the occurrence must be empty (the retirement rule). Each
-        formula of the occurrence, its flows' settings included, keeps the result it has now, or
-        the reason why it has none (decision D7); then its flows leave their endpoints."""
+        """Normal completion. A store of the occurrence must be empty, within the comparison band of
+        the store at zero (the retirement rule; exact sums leave no roundoff). Each formula of the
+        occurrence, its flows' settings included, keeps the result it has now, or the reason why it
+        has none (decision D7); then its flows leave their endpoints."""
         view, t = self.view, self.view.t
+        factor = max(self.config.rtol, self.config.atol_factor)
         for name in sorted(occ.met_stores):
             cell = Cell(occ, name)
             left = view.cells[cell]
-            if abs(left) > self.config.atol_factor * max(self.own_scales[cell], abs(left)):
+            if abs(left) > factor * max(self.own_scales[cell], abs(left)):
                 raise RunFailed(
                     f'{occ.label} cannot finish at t = {t} h: its store {label(cell)} still holds {self._quantity(cell, left)}. '
                     'Wait for it to drain, move the rest to a named stock, or send it to SINK.'

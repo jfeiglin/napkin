@@ -510,7 +510,8 @@ result of each of its formulas.
 - A saved reference to an occurrence keeps naming it after later starts.
 
 **The stocks of an occurrence.** Each stock that an occurrence owns must be empty when the
-occurrence finishes, within the conservation tolerance of the stock. The author can wait for it to
+occurrence finishes. It may keep less than its band at zero, or the roundoff of the amounts that
+went through it ([numerics.md](numerics.md#contacts-and-placement)). The author can wait for it to
 drain, or `move` the rest to a stock of an entity. The author can also send it to `SINK` through a
 declared flow. An occurrence that tries to finish with 8 L in its batch stops the run. The
 diagnostic names the stock, the amount, the occurrence and the time.
