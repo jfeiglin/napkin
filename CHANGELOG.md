@@ -251,8 +251,9 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   supplies scales a floor by the values that the program gives it, and counts as one where the run
   gives it. The read plumbing of the floors and every clear of their cache go, and the manifest of a
   record no longer holds `comparison_factor`: readers take it from the manifest's numerics. No case of
-  `tools/verify.py` changes; a decision on a difference between an old floor and a new, larger one
-  changes in 20 tests (decision D6; numerics.md; an amendment under change 40) (F6).
+  `tools/verify.py` changes. Where a test pinned a decision on a difference between an old floor and a
+  new, larger one, the decision changes; the commits list each, with a value outside both bands that
+  answers as before (decision D6; numerics.md; an amendment under change 40) (F6).
 - `napkin.dynamics` reads the engine through one module, `napkin/engine/field.py`: the rates of a run
   at a state and a time (`Field`) and the start of a run (`at_start`), with the method of
   `Configuration.method`. A run starts one way (`Run.prepare`): the second start that only the analyses
