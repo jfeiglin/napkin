@@ -380,7 +380,7 @@ def test_a_report_with_its_optional_parts_and_diagnostics_is_strict_json():
     """The report has a label, a title, a lag with its note, a trail that cites a record and a
     near-tie. The pour into the frozen batch passes its allowance of 1e-10 times 1e9 L at 2 h: the run
     fails, the failure names the leg, and the value at 2.5 h is unavailable. All of it is JSON with
-    no NaN. Only a refused placement fills `attempts` and `placements`."""
+    no NaN. Only a contact that misses its targets fills `placements`."""
     found = reported(
         compiled(FROZEN), ['tank.water', 'tank.level'], [1.5, 2.5], lags={'tank.level': Lag(0.5, 0.5)}
     )
