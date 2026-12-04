@@ -32,23 +32,20 @@ same way): a store rests on a bound while its sharing keeps it there. Under rule
 store held on its bounds decides: a store whose net rate leaves its bound is free just after, with the
 same values, and every other store stays held.
 
-**The order of the claims of a declared solver** (rule T: `claim_order`, `claim_level`, the supply and
-room depths, `layers`) is the order of the claims that the declared solvers' builder reads
-(`former.py`). Its tier is (its level, its layer):
+**The tiers of a declared solver** (`passed_layers`), which its builder reads (`former.py`): each
+claim of a flow that the solver names is in the tier of its layer.
 
-- the **level** is the largest of the supply depth of the stores that its connections draw from
-  and the room depth of the stores that they fill (`claim_level`). Supply is settled in its
-  direction: 0 for SOURCE or a store that holds stock, and for a store at its lower bound one more
-  than the deepest store that feeds it, so a junction shares what reaches it after its feeders
-  decided. Room is settled against it: a full store (at its upper bound, not at its lower bound)
-  passes on the room that its outflows make, and its depth is one more than that of the deepest full
-  store that its outflows fill, 0 when they fill none (so one full store shares on the levels of
-  supply). Depths read the connections that can carry flow at the instant (`carrying`): a closed
-  pipe passes neither supply nor room, and a ring that it closes is none;
-- the **layer** orders the flows that some endpoint ranks (`priority(a, b)`, which names
+- The **layer** orders the flows that some endpoint ranks (`priority(a, b)`, which names
   connections: a leg ranks its flow): a flow comes after every flow ranked ahead of it, and flows
-  whose ranks contradict each other share a layer (R-A2-12). The claim of an endpoint is in the
-  first layer.
+  whose ranks contradict each other share a layer (R-A2-12) (`layers`). The claim of an endpoint is
+  in the first layer.
+- A store at its lower bound whose connections are all of flows that the solver names (a junction
+  of the solver's own) passes the layers downstream: each of its outflows takes the largest layer of
+  its inflows, where that is larger. So what a pipe that an endpoint ranks after another serves
+  through such stores waits with that pipe.
+
+The layers read the connections that can carry flow at the instant (`carrying`): a closed pipe
+passes no layer and takes no place in a priority.
 """
 
 from __future__ import annotations
@@ -59,7 +56,6 @@ from dataclasses import dataclass
 import numpy as np
 
 from .. import departure, sharing
-from ..failures import SimulationError
 from ..numerics import CLAIM_FLOOR
 from . import plan as plans
 from .pools import Csr
@@ -131,9 +127,9 @@ def carrying(net, request, capacity, end_capacity):
     """Whether each connection can carry flow at the instant: its capacity and the capacity of each
     endpoint that it meets are above zero, and a leg asks something (it carries its request times
     its flow's fraction). The structure of sharing is that of these connections, found again at each
-    instant (re-audit row 05): the depths and the rings of local sharing, the priority classes and
-    layers (`Network.ranking`), and the clusters of the order of the claims (`claim_order`). A closed
-    valve passes neither supply nor room, closes no ring and takes no place in a priority."""
+    instant (re-audit row 05): the structure of an instant of local sharing (`Instant._structure`), and
+    the priority classes and layers of a declared solver (`Network.ranking`, `passed_layers`). A closed
+    valve passes no layer and takes no place in a priority."""
     found = np.asarray(capacity, dtype=float) > 0
     if end_capacity is not None:
         for side, (met, stores) in enumerate(net.met):
@@ -156,55 +152,6 @@ def physical_capacities(net, capacity, rows, lower, upper):
     return np.where((net.roles[rows] == DIRECT) & closed, 0.0, limits)
 
 
-def _through(connections, carries):
-    """The connections of `connections` that can carry flow (all of them when `carries` is None)."""
-    return connections if carries is None else connections[carries[connections]]
-
-
-def supply_depths(net, lower, carries=None):
-    """A function: the supply depth of a store of a network, 0 for -1 (SOURCE). A store at its
-    lower bound passes on what flows in, so its depth is one more than that of the deepest store that
-    feeds it through a connection that can carry flow (`carrying`); any other store holds stock, at
-    depth 0. A ring of stores at their lower bound has no depth: finding one fails, naming the ring."""
-    return _depths(
-        net,
-        lower,
-        lambda s: net.source[_through(net.ends[IN].of(s), carries)].tolist(),
-        'a ring of stores at their lower bound passes supply around: {}; local sharing settles in '
-        'the direction of supply and has no answer here',
-    )
-
-
-def room_depths(net, lower, upper, carries=None):
-    """A function: the room depth of a store of a network, 0 for -1 (SINK). A full store (at its
-    upper bound and not at its lower bound) passes on the room that its outflows make. Its depth is
-    one more than that of the deepest full store that its outflows fill through a connection that can
-    carry flow, and 0 when they fill none: one full store shares on the levels of supply alone. A
-    store with room, and a store held at both bounds, which local sharing settles in the direction of
-    supply, are at depth 0. A ring of full stores has no depth: finding one fails, naming the ring."""
-    full = np.asarray(upper, dtype=bool) & ~np.asarray(lower, dtype=bool)
-    depth = _depths(
-        net,
-        full,
-        lambda s: net.sink[_through(net.ends[OUT].of(s), carries)].tolist(),
-        'a ring of stores at their upper bound passes room around: {}; local sharing settles room '
-        'against the direction of flow and has no answer here',
-    )
-    return lambda s: max(0, depth(s) - 1)
-
-
-def claim_level(net, supply, room):
-    """A function: the level of a claim from the connections that serve it (see the module), with
-    `supply` and `room` the depths of the stores. A claim waits for the supply of the store that its
-    connections draw from and for the room of the store that they fill; each is found only for a
-    claim, as the oracle finds it."""
-
-    def level(connections):
-        return max(max(supply(int(net.source[c])), room(int(net.sink[c]))) for c in connections)
-
-    return level
-
-
 def no_request(net, side, s, f, where):
     """The words of the failure of a request at an endpoint that the route f meets, in `where`. The
     claim of the request holds the positive part of the route's signed rate in its direction, and
@@ -218,242 +165,29 @@ def no_request(net, side, s, f, where):
     )
 
 
-@dataclass(frozen=True)
-class Claim:
-    """A claim as the order of the claims reads it: the connections that serve it, the endpoint
-    (side, store) whose request it is (None for the claim of a flow), its layer, and whether a solver
-    determines it (a flow that the solver names, or an endpoint all of whose connections it names)."""
-
-    connections: tuple
-    endpoint: tuple | None
-    layer: int
-    named: bool = False
-
-    def ends(self, net, connections=None):
-        """The endpoints that rank this claim: its own, or those of the connections of its flow (or
-        of `connections` of them)."""
-        if self.endpoint is not None:
-            return {self.endpoint}
-        found = set()
-        for c in self.connections if connections is None else connections:
-            for side, ends in ((OUT, net.source), (IN, net.sink)):
-                if ends[c] >= 0:
-                    found.add((side, int(ends[c])))
-        return found
-
-
-def claim_order(net, lower, upper, carries, claims):
-    """The place of each claim (`Claim`) in the selection order, as (level, layer): the claims of one
-    place share a tier, and the places go in order. One rule for local sharing and for a declared
-    solver, built from the endpoints' rules (the owner's rule after G2: an endpoint's rule ranks all
-    its flows, named or not):
-
-    - **local sharing**: a claim's level is the largest of the supply depth of the stores that its
-      connections draw from and the room depth of the stores that they fill (`claim_level`), and its
-      layer orders it after what an endpoint ranks ahead of it. Claims linked by an endpoint that
-      they share, directly or through other claims, are a cluster; every claim of a cluster that
-      holds a claim that no solver determines keeps this place, so a flow that a solver does not name
-      keeps its endpoints' local sharing, and so does each flow that shares an endpoint with it;
-    - **the solver's own sharing**, in a cluster of claims that the solver determines only: levels
-      count the steps of local sharing (each a decision that the claim waits for) except across a
-      connection of the solver whose endpoints rank nothing, where the solver decides what passes
-      together with what it serves, and the level passes on. So a solver of the four requested rates
-      of the spec's junctions puts A, B and C on one level (1/3 each), while a priority at the
-      first junction (A ahead of the onward pipe) keeps B and C, which the onward pipe serves, after
-      A. Across endpoints, claims of one place share their tier (spec, "Selection order").
-
-    A claim reads the structure through its connections that can carry flow, and one that has none
-    is served nothing: it takes the first place and reads nothing. A ring of stores at a bound has no
-    order where local sharing reads it, which fails by name (its depths); the stores of a ring of the
-    solver's own connections share one level, which the solver decides together."""
-    supply = supply_depths(net, lower, carries)
-    room = room_depths(net, lower, upper, carries)
-    level = claim_level(net, supply, room)
-    through = [
-        claim.connections if carries is None else tuple(c for c in claim.connections if carries[c])
-        for claim in claims
-    ]
-    live = [bool(mine) for mine in through]
-
-    def local(i):
-        return level(through[i]) if live[i] else 0
-
-    if not any(claim.named for claim in claims):
-        return [(local(i), claim.layer) for i, claim in enumerate(claims)]
-    parent = list(range(len(claims)))
-
-    def find(i):
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
-    # A claim that no connection of it can carry is served nothing, and links nothing.
-    ends = [claim.ends(net, through[i]) if live[i] else set() for i, claim in enumerate(claims)]
-    first = {}
-    for i, mine in enumerate(ends):
-        for end in mine:
-            parent[find(i)] = find(first.setdefault(end, i))
-    undecided = {find(i) for i, claim in enumerate(claims) if live[i] and not claim.named}
-    kept = [find(i) in undecided for i in range(len(claims))]
-    held = {end for i, mine in enumerate(ends) if kept[i] for end in mine}  # local sharing's endpoints
-    ranked = {end for end, classes in net.ranking(carries).items() if len(classes) > 1}
-    full = np.asarray(upper, dtype=bool) & ~np.asarray(lower, dtype=bool)
-
-    def own(c):
-        """Whether the solver decides what connection c passes: neither of its endpoints keeps local
-        sharing. Gives None if not, else whether an endpoint of it ranks its connections."""
-        sides = [(side, int(at[c])) for side, at in ((OUT, net.source), (IN, net.sink)) if at[c] >= 0]
-        if any(end in held for end in sides):
-            return None
-        return any(end in ranked for end in sides)
-
-    def feeds(s):
-        found = []
-        for c in _through(net.ends[IN].of(s), carries).tolist():
-            t, mine = int(net.source[c]), own(c)
-            found.append((None, supply(t) + 1) if mine is None else (t, int(mine)))
-        return found
-
-    def drains(s):
-        found = []
-        for c in _through(net.ends[OUT].of(s), carries).tolist():
-            d, mine = int(net.sink[c]), own(c)
-            step = int(d >= 0 and full[d])
-            if mine is None:
-                found.append((None, room(d) + 1 if step else 0))
-            else:
-                found.append((d, step if mine else 0) if step else (None, 0))
-        return found
-
-    solver = [through[i] for i in range(len(claims)) if live[i] and not kept[i]]
-    if not held and not ranked:
-        passed = None  # every connection is the solver's and none is ranked: one level
-    else:
-        reached = {
-            int(e) for connections in solver for c in connections for e in (net.source[c], net.sink[c])
-        }
-        passed_supply = _passing(net, np.asarray(lower, dtype=bool), feeds, reached)
-        passed_room = _passing(net, full, drains, reached)
-
-        def passed(connections):
-            level = 0
-            for c in connections:
-                s, d = int(net.source[c]), int(net.sink[c])
-                level = max(level, passed_supply[s] if s >= 0 else 0, passed_room[d] if d >= 0 else 0)
-            return level
-
-    return [
-        (
-            local(i) if kept[i] or not live[i] else passed(through[i]) if passed else 0,
-            claim.layer,
-        )
-        for i, claim in enumerate(claims)
-    ]
-
-
-def _passing(net, active, inputs, roots):
-    """The depth of the stores that `roots` reach (an array; 0 for the others): 0 for a store that
-    is not `active`, else the largest of its `inputs(s)`, each (t, step) the depth of store t (0 for -1
-    or a store that is not active) plus `step`, or (None, value) a value. The stores of a cycle share
-    one depth, the largest of the inputs from outside it: a ring has no first store, and the solver
-    decides it together. The cycles are the strongly connected parts of the stores' inputs (Tarjan's
-    method, iterative): each part is found after every part that it reads, so its depth is known when
-    it is found."""
-    count = len(net.stores)
-    depth = np.zeros(count, dtype=np.int64)
-    index = np.full(count, -1, dtype=np.int64)
-    low = np.zeros(count, dtype=np.int64)
-    on = np.zeros(count, dtype=bool)
-    stack, counter = [], 0
-
-    def reads(t):
-        return t is not None and t >= 0 and active[t]
-
-    for root in sorted(roots):
-        if not reads(root) or index[root] >= 0:
-            continue
-        index[root] = low[root] = counter
-        counter += 1
-        stack.append(root)
-        on[root] = True
-        work = [(root, iter(inputs(root)))]
-        while work:
-            s, pending = work[-1]
-            for t, _ in pending:
-                if not reads(t):
-                    continue
-                if index[t] < 0:
-                    index[t] = low[t] = counter
-                    counter += 1
-                    stack.append(t)
-                    on[t] = True
-                    work.append((t, iter(inputs(t))))
-                    break
-                if on[t]:
-                    low[s] = min(low[s], index[t])
-            else:
-                work.pop()
-                if work:
-                    low[work[-1][0]] = min(low[work[-1][0]], low[s])
-                if low[s] != index[s]:
-                    continue
-                members = []
-                while True:
-                    t = stack.pop()
-                    on[t] = False
-                    members.append(t)
-                    if t == s:
-                        break
-                inside = set(members)
-                best = 0
-                for m in members:
-                    for t, step in inputs(m):
-                        if t not in inside:
-                            best = max(best, (int(depth[t]) if reads(t) else 0) + step)
-                depth[members] = best
-    return depth
-
-
-def _depths(net, active, onward, ring):
-    """A function, found as asked: the depth of a store, 0 for -1 and for a store that is not
-    `active`, else one more than the deepest of the stores that `onward(s)` gives; a cycle of active
-    stores fails with the text `ring`, which names the stores of the cycle."""
-    memo = {}
-
-    def depth(s0):
-        if s0 < 0 or not active[s0]:
-            return 0
-        if s0 in memo:
-            return memo[s0]
-        stack, on, best = [(s0, iter(onward(s0)))], [s0], {s0: 0}
-        while stack:
-            s, pending = stack[-1]
-            for t in pending:
-                if t < 0 or not active[t]:
-                    continue
-                if t in memo:
-                    best[s] = max(best[s], memo[t])
-                    continue
-                if t in best:
-                    cycle = [*on[on.index(t) :], t]
-                    raise SimulationError(
-                        ring.format(' -> '.join(net.stores[r] for r in cycle)), kind='sharing_undefined'
-                    )
-                best[t] = 0
-                on.append(t)
-                stack.append((t, iter(onward(t))))
-                break
-            else:
-                stack.pop()
-                on.pop()
-                memo[s] = 1 + best.pop(s)
-                if stack:
-                    parent = stack[-1][0]
-                    best[parent] = max(best[parent], memo[s])
-        return memo[s0]
-
-    return depth
+def passed_layers(net, layer, named, lower, carries):
+    """The layer of each flow (`layers`) passed downstream through the declared solver's own stores (see
+    the module): a store at its lower bound whose connections that can carry flow (`carrying`) are all
+    of flows that the solver names (`named`, a flag of each flow) gives each of its outflows the largest
+    layer of its inflows, where that is larger. A layer only grows, to the largest at most, so the
+    passing ends."""
+    passed = np.array(layer, dtype=np.int64)
+    own = []
+    for s in np.flatnonzero(lower).tolist():
+        live = [c for side in (OUT, IN) for c in net.ends[side].of(s).tolist() if carries[c]]
+        inflows = [c for c in net.ends[IN].of(s).tolist() if carries[c]]
+        if inflows and all(named[int(net.of[c])] for c in live):
+            own.append(([int(net.of[c]) for c in inflows], [c for c in live if int(net.source[c]) == s]))
+    changed = True
+    while changed:
+        changed = False
+        for inflows, outflows in own:
+            top = int(passed[inflows].max())
+            for c in outflows:
+                f = int(net.of[c])
+                if passed[f] < top:
+                    passed[f], changed = top, True
+    return passed
 
 
 class Network:
@@ -808,3 +542,12 @@ class Instant:
     def solve(self, part):
         """The values of the flows of one coupled part, in its order (`sharing.share`)."""
         return sharing.share(sharing.Part(self, part))
+
+    def local(self, flows):
+        """The value of each flow of `flows` by local sharing, as `values` gives it, from the coupled
+        parts that hold them alone: a declared solver fixes the flows that it does not name there
+        (`former.Former`), and the parts of its own flows have no answer to give."""
+        values = sharing.share(sharing.Alone(self, np.arange(len(self.net.flows))))
+        for part in self.parts(flows):
+            values[part] = self.solve(part)
+        return values[np.asarray(flows, dtype=np.int64)]

@@ -1,6 +1,7 @@
-"""The order of the claims (`network.claim_order`): an endpoint's rule ranks every claim of its flows,
-named by a solver or not, and a solver's own sharing acts only among the claims that those rules
-leave equal (the owner's rule after G2, docs/design/decisions.md, change 19; re-audit row 07).
+"""The claims of a declared solver (`former.Former`, `network.passed_layers`): a flow that the solver
+does not name keeps local sharing (rule E), and the endpoints' rules rank the claims of the flows that
+it names, in layers that its own junctions pass downstream (the owner's rule after G2,
+docs/design/decisions.md, change 19; change 36; re-audit row 07).
 
 Two rules, on small random networks with priorities (stocked, empty, full stores and `[0, 0]`
 junctions, endpoints with capacities, requests and `priority(...)`, and with reversible routes and
@@ -11,7 +12,10 @@ a store that an answer moves off its bound) or a random subset of the flows as w
 objective and no relation. Neither compares with the oracle: each compares the engine with itself.
 
 1. A requesting flow that the solver does not name is served as when the solver names nothing
-   (spec, "Selection order": "Flows that no solver determines follow their own endpoints").
+   (spec, "What a solver decides": "A flow that the solver does not name keeps the local sharing of
+   its endpoints"). Where the solver's answer moves a store off its bound, and local sharing with the
+   store free gives those flows other values, no answer holds and the run stops by name
+   (`chattering`); where their values leave the solver's rows no answer, it stops with `solve_failed`.
 2. Where an endpoint ranks a pipe ahead of another, closing the other (its capacity zero) raises the
    first's rate with the flows named only where it does with none named: naming flows never lets a
    lower-ranked flow, or what it carries onward, take from a flow ranked ahead of it.
@@ -19,7 +23,8 @@ objective and no relation. Neither compares with the oracle: each compares the e
 Then the audit's case and its variants, worked by hand: a hospital-first outlet of 1 L/h with a
 solver that names the garden alone serves the hospital first (it gave 0 and 1 L/h), shares 1/2 and
 1/2 when the outlet is proportional, and the spec's junctions with a solver of B and C alone keep
-1/2, 1/4 and 1/4, and with all four named and A ahead of the onward pipe keep A's 1 L/h.
+1/2, 1/4 and 1/4, and with all four named and A ahead of the onward pipe keep A's 1 L/h (the
+second junction passes the onward pipe's layer to B and C).
 """
 
 from __future__ import annotations
@@ -215,14 +220,22 @@ def close(found, expected):
     return all(a == pytest.approx(b, rel=TOLERANCE, abs=TOLERANCE) for a, b in zip(found, expected))
 
 
+# How a solver stops where the values of local sharing that it fixes hold in no answer (see the module).
+STOPS = ('chattering', 'solve_failed')
+
+
 def unnamed_keep_local_sharing(seed, routes):
     program, keys, _, names = network(seed, routes)
     alone = rates(program, keys)
     if alone is None:
         return  # no answer here (a ring, a request at a route's endpoint)
     mine = chosen(seed, names)
-    solved = rates(network(seed, routes, mine)[0], keys)
-    assert solved is not None, (seed, sorted(mine))
+    program = network(seed, routes, mine)[0]
+    solved = rates(program, keys)
+    if solved is None:
+        failure = run(program, Configuration(Request(TIMES[-1]))).failure
+        assert failure.detail('kind') in STOPS, (seed, sorted(mine), failure.detail('message'))
+        return
     for name in keys:
         if name not in mine:
             assert close(solved[name], alone[name]), (seed, sorted(mine), name, solved[name], alone[name])

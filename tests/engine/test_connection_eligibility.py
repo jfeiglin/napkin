@@ -3,7 +3,9 @@
 Local sharing (rule E, docs/design/decisions.md, change 36) orders the classes of an endpoint only at a
 point that limits or raises: the ranked endpoints here have no capacity and no request, so without a
 solver the flows share the capacities that they meet, and a connection that asks for nothing carries
-nothing."""
+nothing. A solver that names only the pipe leaves the other flows their rates of local sharing (the
+ruling R4 under change 36), so every rate is that of local sharing. A solver that names every flow
+ranks their claims by the priorities of the endpoints, among the connections that can carry flow."""
 
 from fractions import Fraction
 
@@ -59,22 +61,28 @@ def check(program, expected):
     assert [entry.t for entry in record.entries('commit', 'yard.open.step[0]')] == [1]
 
 
-def limit_named_pipe(builder, yard):
-    # Only the named pipe is the provider's unknown. Its competing flow retains local sharing.
+def name_in_a_solver(builder, yard, fields):
+    """The provider's solver names the flows of the yard in `fields` ({name: the field that it
+    names}), and holds the pipe at most 1.5 L/h."""
     builder.entity(
         'provider',
         solver(
             'plan',
-            given('pipe', yard.pipe),
-            solve_for(local.pipe.actual_rate),
+            *[given(name, getattr(yard, name)) for name in fields],
+            *[solve_for(getattr(getattr(local, name), field)) for name, field in fields.items()],
             constraint(local.pipe.actual_rate <= rate(1.5)),
         ),
     )
 
 
+# Who decides the flows of the yard: local sharing, a solver that names only the pipe, or one that names
+# every flow.
+DECIDERS = ['local', 'one-named-unknown', 'all-named']
+
+
 @pytest.mark.parametrize('closed_at', ['pipe', 'source', 'sink'])
-@pytest.mark.parametrize('declared', [False, True], ids=['local', 'one-named-unknown'])
-def test_a_closed_connection_drops_out_of_the_priority_order(closed_at, declared):
+@pytest.mark.parametrize('decider', DECIDERS)
+def test_a_closed_connection_drops_out_of_the_priority_order(closed_at, decider):
     b = Builder(UNITS)
     reverse = closed_at == 'source'
     ranked = endpoint(allocation=priority(this.valve, this.pipe))
@@ -102,18 +110,22 @@ def test_a_closed_connection_drops_out_of_the_priority_order(closed_at, declared
         flow('rival', *rival, request=rate(2)),
         event('open', after(q(1, 'h'), assign(edited, rate(1)))),
     )
-    if declared:
-        limit_named_pipe(b, yard)
+    if decider == 'one-named-unknown':
+        name_in_a_solver(b, yard, {'pipe': 'actual_rate'})
+    elif decider == 'all-named':
+        name_in_a_solver(b, yard, {name: 'actual_rate' for name in ('valve', 'pipe', 'rival')})
     b.setup(start(yard.open))
-    expected = {'pipe.actual_rate': (1, 0), 'rival.actual_rate': (1, 2), 'valve.actual_rate': (0, 0)}
-    if not declared:
-        # The pipe and the rival share the capacity of 2 L/h that they meet; the valve asks for nothing.
-        expected = {'pipe.actual_rate': (1, 1), 'rival.actual_rate': (1, 1), 'valve.actual_rate': (0, 0)}
+    # The pipe and the rival share the capacity of 2 L/h that they meet; the valve asks for nothing.
+    expected = {'pipe.actual_rate': (1, 1), 'rival.actual_rate': (1, 1), 'valve.actual_rate': (0, 0)}
+    if decider == 'all-named':
+        # Once the valve can carry flow, the priority of the stock ranks the pipe after it, so the
+        # rival's claim comes first.
+        expected = {'pipe.actual_rate': (1, 0), 'rival.actual_rate': (1, 2), 'valve.actual_rate': (0, 0)}
     check(b.finish(), expected)
 
 
-@pytest.mark.parametrize('declared', [False, True], ids=['local', 'one-named-unknown'])
-def test_a_proportional_leg_enters_priority_when_it_first_asks_for_flow(declared):
+@pytest.mark.parametrize('decider', DECIDERS)
+def test_a_proportional_leg_enters_priority_when_it_first_asks_for_flow(decider):
     b = Builder(UNITS)
     yard = b.entity(
         'yard',
@@ -127,24 +139,28 @@ def test_a_proportional_leg_enters_priority_when_it_first_asks_for_flow(declared
         ),
         event('open', after(q(1, 'h'), assign(this.work.second.request, rate(2)))),
     )
-    if declared:
-        limit_named_pipe(b, yard)
+    if decider == 'one-named-unknown':
+        name_in_a_solver(b, yard, {'pipe': 'actual_rate'})
+    elif decider == 'all-named':
+        name_in_a_solver(b, yard, {'pipe': 'actual_rate', 'work': 'served_fraction'})
     b.setup(start(yard.open))
-    served = Fraction(1, 4)
+    # The pipe and the first leg share the capacity of the stock's outflow, at one half each, before and
+    # after the second leg asks; the second leg carries the fraction of its flow.
+    half = Fraction(1, 2)
     expected = {
-        'pipe.actual_rate': (1, 2 * (1 - served)),
-        'work.served_fraction': (Fraction(1, 2), served),
-        'work.first.actual_rate': (1, 2 * served),
-        'work.second.actual_rate': (0, 2 * served),
+        'pipe.actual_rate': (1, 1),
+        'work.served_fraction': (half, half),
+        'work.first.actual_rate': (1, 1),
+        'work.second.actual_rate': (0, 1),
     }
-    if not declared:
-        # The pipe and the first leg share the capacity of the stock's outflow, at one half each, before
-        # and after the second leg asks; the second leg carries the fraction of its flow.
-        half = Fraction(1, 2)
+    if decider == 'all-named':
+        # Once the second leg asks, the priority of the end ranks the flow with legs after the pipe,
+        # which takes its 1.5 L/h first.
+        served = Fraction(1, 4)
         expected = {
-            'pipe.actual_rate': (1, 1),
-            'work.served_fraction': (half, half),
-            'work.first.actual_rate': (1, 1),
-            'work.second.actual_rate': (0, 1),
+            'pipe.actual_rate': (1, 2 * (1 - served)),
+            'work.served_fraction': (half, served),
+            'work.first.actual_rate': (1, 2 * served),
+            'work.second.actual_rate': (0, 2 * served),
         }
     check(b.finish(), expected)

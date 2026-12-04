@@ -131,6 +131,11 @@ SHARING_SWEEPS = 2000
 """The most sweeps of the iteration of one group of rule E (`sharing.general`)."""
 SHARING_AGREE = 1e-9
 """Two answers of a group of rule E that differ by less than this part of its largest value are one."""
+# A step of the exact search of rule E (a term that a flow tries, a solve of the levels of a leaf) takes
+# 10 to 70 microseconds, so that the search of one part takes at most about a third of a second. Past the
+# limit, the part takes the state that its sweeps reach, with a note (`sharing._swept`).
+SHARING_SEARCH = 5000
+"""The most steps of the exact search of rule E of one part (`sharing._Search`)."""
 # No float holds the served fraction of a smaller request (one over it overflows), and only underflow
 # makes one, such as the request of a rate that decays toward zero over a long run (9 e^-t L/h at
 # 708 h). Nor does it size a part.

@@ -6,8 +6,8 @@ rate, the closed form of Component. A move adds and subtracts one float, and the
 against the amounts of its legs in floats. Exact arithmetic (`Fraction`, `Decimal`, `rational`) stays
 where an exact number is the answer: a literal of the model and its unit, the clock of the moments, the
 opening of a stock (rounded once into its level), an edit of a checkpoint, the sign of a gap at a
-crossing, the test of a release before cancellation, and the amounts of the legs, which the record
-keeps.
+crossing, the test of a release before cancellation, the exact search of rule E, and the amounts of
+the legs, which the record keeps.
 
 The test here fails when a function of the engine that `EXACT` does not list reads exact arithmetic,
 and when a function of the list no longer does.
@@ -26,6 +26,10 @@ CROSSING = 'the sign of a gap or of a turn of a cubic at a crossing, which float
 LITERAL = 'an exact literal of the model, or the exact scale of its unit'
 OPENING = 'the opening of a stock and its bounds, exact, rounded once into its level (`Stocks.open`)'
 RELEASE = 'the test of a release on the accepted rates before cancellation (`departure.refined`)'
+SEARCH = (
+    'the exact search of rule E, in exact fractions of the floats of a part: its levels, its corners '
+    'and its test of a fixed point (`sharing._Search`, the ruling R3 under change 36)'
+)
 # Each function of the engine that reads exact arithmetic, and why: `path::qualified name`, with
 # `<module>` for the top of a module.
 EXACT = {
@@ -44,6 +48,18 @@ EXACT = {
     'napkin/engine/locate.py::_turns': CROSSING,
     'napkin/engine/numerics.py::<module>': RELEASE + ': its exact factor (`RELEASE_EXACT_FACTOR`)',
     'napkin/engine/report.py::_near_ties': 'the gap and the band of a near tie, as the record writes them',
+    'napkin/engine/sharing.py::_Search._check': SEARCH,
+    'napkin/engine/sharing.py::_Search._leaf': SEARCH,
+    'napkin/engine/sharing.py::_Search._settle': SEARCH,
+    'napkin/engine/sharing.py::_Search._target': SEARCH,
+    'napkin/engine/sharing.py::_exact': SEARCH,
+    'napkin/engine/sharing.py::_points': SEARCH,
+    'napkin/engine/sharing.py::_points.holds': SEARCH,
+    'napkin/engine/sharing.py::_rays': SEARCH,
+    'napkin/engine/sharing.py::_rays.homogeneous': SEARCH,
+    'napkin/engine/sharing.py::_rows': SEARCH,
+    'napkin/engine/sharing.py::_solve_linear': SEARCH,
+    'napkin/engine/sharing.py::_value': SEARCH,
     'napkin/engine/timeline/checkpoints.py::Breaks.checked': 'an edit of a checkpoint: a decimal of its text',
     'napkin/engine/timeline/former.py::Former._result.number': LITERAL,
     'napkin/engine/timeline/moment.py::Clock.exact': CLOCK,

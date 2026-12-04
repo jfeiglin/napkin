@@ -414,9 +414,11 @@ Each limit and each request is a point that some flows meet:
   take out ask beyond what comes in. So at a stock on both bounds (a junction), at most one of the two
   is active: the side that asks less is raised to the other side.
 
-Each point shares by the allocation of its endpoint. A flow carries the most that its requests, pulls
-and pushes ask, but not more than the least that its limits offer. The rates are the state where all
-points agree. The engine applies these rules in this order:
+Each point shares by the allocation of its endpoint. An endpoint with one connection shares with no
+other: its capacity and its request apply to that connection only. A flow carries the most that its
+requests, pulls and pushes ask, but not more than the least that its limits offer. The rates are the
+state where all points agree. The engine applies these rules to each set of rates that depend on one
+another, in this order:
 
 1. If there is one such state, the engine uses it. Thus a ring of stocks at their bounds can carry a
    rate around it: a flow that asks for it moves it.
@@ -428,6 +430,14 @@ points agree. The engine applies these rules in this order:
 4. If not, the run stops with the kind `sharing_undetermined`. The message names the stocks and the
    flows. A ring of two empty stocks with nothing else is such a case: any rate can go around it, so
    no state is the greatest.
+
+The engine finds all the states of a set of rates by an exact search of the states of its points.
+This search has a limit: 5,000 steps for one set (`SHARING_SEARCH` in `napkin/engine/numerics.py`).
+A set that needs more steps takes the state that the repeated responses of its points reach, if each
+point agrees with that state within the comparison band. The trace then shows a note: the state is
+one state of rule E, but the engine does not prove that it is the only state or the greatest. If the
+responses do not reach such a state, the run stops with the kind `sharing_undetermined`, and the
+message says that the set is too large for the search.
 
 A stock on a bound stays there while its rates keep it there. At a moment, the engine finds the
 rates with each stock held on its bounds. A stock whose net rate moves it off its bound, by more
@@ -555,8 +565,11 @@ room in both batteries, East gets 6 W and West 2 W. When East is full and takes 
 
 A solver decides only the rates and the values that its `solve_for` names.
 
-- A flow that the solver does not name keeps the local sharing of its endpoints. The solver reads
-  it only through the limits that it puts on the named rates, so the books still balance.
+- A flow that the solver does not name keeps the local sharing of its endpoints. Its rate is the
+  rate that the rules of local sharing give it when no solver names a flow there. The solver reads
+  that rate as fixed, so the books still balance. If these rates leave the hard constraints of the
+  solver no answer, the run stops with a diagnostic that names the solver, those flows and their
+  rates.
 - A relation or an objective that reads the rate of such a flow is an error (`participant`). To
   decide who gets the quantity, the solver names those rates.
 - The engine settles each solver once in each round, after the stages of the round. It publishes
@@ -577,7 +590,9 @@ thousand.
 3. **Fair sharing by tier.** Among the answers that remain, the solver serves the claims. A positive
    request measures its served fraction, up to 100%. In one tier, the solver raises the smallest
    served fraction, then the next smallest, until no claim can rise without lowering an earlier
-   one. The `priority(...)` of the endpoints orders the tiers. A zero request makes no claim. A flow
+   one. The `priority(...)` of the endpoints orders the tiers of the flows that the solver names. A
+   stock at its lower bound whose flows the solver all names passes this order on: a flow that leaves
+   it is in no earlier tier than a flow that arrives in it. A zero request makes no claim. A flow
    with legs has one fraction.
 4. **The final distance step.** Among the answers that keep all the earlier ranks, the solver
    selects the flow rates nearest their requests. A signed route uses its signed request, and a flow
