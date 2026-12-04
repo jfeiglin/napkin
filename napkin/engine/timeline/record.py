@@ -118,7 +118,18 @@ from ...program import parts as p
 from ...program.config import Configuration, Request
 from ...program.parts import DistributionType, OccurrenceType
 from ...program.proofs import always
-from ...program.record import ChangeHistory, Curve, Entry, History, Key, Manifest, Piece, Record, Unavailable
+from ...program.record import (
+    KINDS,
+    ChangeHistory,
+    Curve,
+    Entry,
+    History,
+    Key,
+    Manifest,
+    Piece,
+    Record,
+    Unavailable,
+)
 from ..continuous.integrate import crossing_time, switch_layers, switch_pairs
 from ..continuous.scipy_adapter import C
 from ..failures import SimulationError
@@ -630,7 +641,11 @@ class Recorder:
         self._fitted, self._elapsed = set(), set()
 
     def entry(self, t, kind, part, owner='', **details):
-        """One entry of the trace, in the round where the run is (`round`: 0 is the setup)."""
+        """One entry of the trace, in the round where the run is (`round`: 0 is the setup), of one of the
+        kinds of a record (`record.KINDS`): any other kind is a ValueError, and the trace stays as it
+        was."""
+        if kind not in KINDS:
+            raise ValueError(f'{kind!r} is no kind of an entry of a record (record.KINDS)')
         self.trace.append(Entry(t, self.round, kind, part, owner, tuple(details.items())))
         if kind == 'start':
             # A predeclared occurrence can become visible without growing plan.values.

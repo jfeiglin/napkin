@@ -75,6 +75,7 @@ from typing import Any
 from .config import Numerics
 from .refs import Number
 
+# The kinds of an entry of a trace: the recorder writes no other (`engine.timeline.record.Recorder.entry`).
 KINDS = (
     'start',
     'finish',

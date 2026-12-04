@@ -264,6 +264,22 @@ def test_a_negative_request_stops_the_run():
     assert 'Negative flow rates' in run(program, configured(3)).failure.detail('message')
 
 
+def test_the_recorder_writes_only_the_kinds_of_an_entry_of_a_record():
+    """A trace holds the kinds of `record.KINDS` only: the recorder refuses any other, and its trace
+    stays as it was."""
+    from napkin.engine.timeline import Plan
+    from napkin.engine.timeline.record import Recorder
+    from napkin.program.record import KINDS
+
+    program = tank().finish()
+    recorder = Recorder(Plan.of(program, configured(1)), {}, {})
+    for kind in KINDS:
+        recorder.entry(0.0, kind, 'tank.water')
+    with pytest.raises(ValueError, match="'commits' is no kind of an entry of a record"):
+        recorder.entry(0.0, 'commits', 'tank.water')
+    assert [entry.kind for entry in recorder.trace] == list(KINDS)
+
+
 def test_a_collection_assigned_in_a_stage_is_refused_with_the_reason_of_the_spec():
     """A collection holds links to its members, and links are fixed for the run (spec: "A link is
     set by its initializer, by a table or by a `change`, and no stage assigns one")."""
