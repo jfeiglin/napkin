@@ -69,7 +69,7 @@ argument `tables` gives the text of each table that the model names, as `{'place
 from napkin.model.compile import compile_text
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
-TEXT = '''\
+TEXT = """\
 scenario "A tank"
     horizon 4 h
 
@@ -80,7 +80,7 @@ clinic:
     flow delivery: tank.water -> SINK
         capacity = 5 L/h
         request = 3 L/h
-'''
+"""
 model = compile_text(TEXT, UNITS)
 print([item.code for item in model.reports])  # ['no_record']
 ```
@@ -346,7 +346,7 @@ tank = b.entity('tank', value('water', 'L', 8, lower=0, upper=20, readonly=True)
 b.entity('clinic', flow('delivery', tank.water, SINK, capacity=q(5, 'L/h'), request=q(3, 'L/h')))
 built = b.finish()
 
-TEXT = '''\
+TEXT = """\
 scenario "A tank"
     horizon 4 h
 
@@ -357,7 +357,7 @@ clinic:
     flow delivery: tank.water -> SINK
         capacity = 5 L/h
         request = 3 L/h
-'''
+"""
 print(program_bytes(built) == program_bytes(compile_text(TEXT, UNITS).program))
 ```
 

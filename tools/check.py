@@ -50,7 +50,7 @@ SELECTION = 'NAPKIN_TEST_SCENARIOS'
 # One thread for the linear algebra of each process: the test workers already use every core.
 THREADS = {name: '1' for name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS')}
 # The folders and files that the full lint reads.
-LINTED = ('napkin', 'tools', 'tests', 'scenarios', 'conftest.py')
+LINTED = ('napkin', 'tools', 'tests', 'scenarios', 'docs', 'conftest.py')
 # The touched tier (--touched): its default base, its pytest workers, and the tests that it runs for
 # any change, when they exist.
 TOUCHED_BASE = 'claude/beautiful-mayer-k9x8gb'

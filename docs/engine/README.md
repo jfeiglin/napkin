@@ -367,8 +367,15 @@ value from `longest` to `shortest` hours before each time. Equal ends make a fix
   plain reading and a note that tells why.
 
 ```python
-found = napkin.report(record, model.program, model.configuration, ['tunings_done'], [0, 8760],
-                      lags={'tunings_done': napkin.Lag(720, 1440)}, table=model.table)
+found = napkin.report(
+    record,
+    model.program,
+    model.configuration,
+    ['tunings_done'],
+    [0, 8760],
+    lags={'tunings_done': napkin.Lag(720, 1440)},
+    table=model.table,
+)
 ```
 
 At 0 h the lagged value is `Unavailable`, because the window starts at -1440 h. At 8760 h it is

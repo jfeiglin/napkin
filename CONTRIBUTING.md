@@ -287,8 +287,9 @@ with variants, which selects each of its variants. Repeat `--scenario` for more 
 The stages of a check, in order:
 
 1. **Release notes** (`--release` only): `CHANGELOG.md` has notes for the version of the package.
-2. **Lint**: `ruff check` and `ruff format --check` on `napkin`, `tools`, `tests`, `scenarios` and
-   `conftest.py`.
+2. **Lint**: `ruff check` and `ruff format --check` on `napkin`, `tools`, `tests`, `scenarios`, `docs`
+   and `conftest.py`. Ruff also formats the Python blocks of the Markdown files and the cells of the
+   notebooks.
 3. **Python tests**: pytest stops at the first failed test, and lists each test that takes more than
    10 seconds.
 4. **Evidence**: each selected package compiles with no warning `no_record` and no warning `datum`.

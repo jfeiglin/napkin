@@ -243,8 +243,13 @@ import napkin
 model = napkin.load_scenario('examples/piano_tuners')
 record = napkin.run(model.program, model.configuration)
 found = napkin.report(
-    record, model.program, model.configuration, ['tunings_done'], [0, 4380, 8760],
-    {'tunings_done': napkin.Lag(730, 1460)}, table=model.table,
+    record,
+    model.program,
+    model.configuration,
+    ['tunings_done'],
+    [0, 4380, 8760],
+    {'tunings_done': napkin.Lag(730, 1460)},
+    table=model.table,
 )
 (value,) = found.values
 print(value.label, value.unit, value.values[1:])
@@ -383,8 +388,12 @@ from napkin.engine.sampling import SamplingSettings
 
 model = napkin.load_scenario('examples/piano_tuners')
 study = napkin.monte_carlo(
-    model.program, model.configuration, ['tunings_done'], [8760],
-    SamplingSettings(samples=50, seed=1), table=model.table,
+    model.program,
+    model.configuration,
+    ['tunings_done'],
+    [8760],
+    SamplingSettings(samples=50, seed=1),
+    table=model.table,
 )
 found = study.spread('tunings_done', 8760)
 print(found.unit, found.summary.central, round(found.summary.mean.value, 1))
