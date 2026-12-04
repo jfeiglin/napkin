@@ -2571,8 +2571,10 @@ class Plan:
         return '', False
 
     def project(self, point, steps):
-        """The engine name that the steps from a member of a dynamic collection name."""
-        point = self.steps(point, steps, '')
+        """The engine name that the steps from a member of a dynamic collection name. A refusal that
+        the steps meet (a capacity that a flow of an endpoint leaves out) names the member, whose read
+        the run makes as it goes."""
+        point = self.steps(point, steps, 'a member of a collection that changes in the run')
         if point[0] != 'value':
             raise AssertionError(f'{point}: a member of a collection read whole, and the check passed it')
         return point[1]
