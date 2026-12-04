@@ -53,15 +53,10 @@ that integration and event detection see the same comparisons as each read.
   greatest key at or below x, and of equal keys the one created later. `Keys` is the index of the
   keys of a collection, sorted once, stably; `greatest` is the same rule over comparisons that only
   the caller can make (a key on a trajectory, with its comparison band: `region.Region`).
-
-`history_of` gives the pieces of a reduction over the histories of its members: a sum of lines is a
-line, which two pairwise trees follow from moment to moment, and a count or a least value of values
-that hold between moments is followed by an integer or by a tree.
 """
 
 from __future__ import annotations
 
-import math
 from bisect import bisect_right
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -72,7 +67,7 @@ import numpy as np
 from ...core import expr as nodes
 from ...core.comparisons import Binding, SelectedScale
 from ...core.errors import ExpressionError
-from ...program.record import Curve, Unavailable
+from ...program.record import Unavailable
 from ...program.refs import REDUCTIONS
 from .reads import lazily
 from .trees import Pairwise
@@ -658,91 +653,3 @@ def _aggregate(op, names, spelled):
     if len(names) == 1:
         return names[0]
     return nodes.call(op, names)
-
-
-# ---- the history of a reduction ------------------------------------------------------------------
-
-
-def _changes(histories, end):
-    """The pieces of the members, merged by time: (time, member, value, rate), in time order and, at
-    one time, in the order of the members and of their pieces."""
-    found = []
-    for k, pieces in enumerate(histories):
-        for t, value, rate in pieces:
-            if t <= end:
-                found.append((t, k, value, rate))
-    found.sort(key=lambda change: (change[0], change[1]))
-    return found
-
-
-def exact_member(op, value, rate):
-    """Whether this member's current piece can participate in an exact reduction."""
-    if isinstance(rate, Curve) or isinstance(value, (str, Unavailable)):
-        return False
-    return not isinstance(value, bool) if op == 'sum' else rate == 0
-
-
-def history_of(reduction, entries, histories, end):
-    """The pieces (time, value, rate) of a reduction from the pieces of the values of its kept
-    entries (`histories`, one list for each kept entry, as the recorder holds them), or None when no
-    exact form applies (a curved piece, a value that is unavailable, a least value of lines): the
-    recorder then fits the reduction as it fits a formula."""
-    op, count = reduction.op, len(entries)
-    if reduction.names is None or not entries:
-        return None
-    flat = [piece for pieces in histories for piece in pieces]
-    if any(not exact_member(op, value, rate) for _, value, rate in flat):
-        return None
-    changes = _changes(histories, end)
-    if op == 'sum':
-        # Each member is a line: value(t) = intercept + rate * t. Two trees hold the intercepts and
-        # the rates, so the sum at a time reads the present lines only.
-        intercepts, rates = Pairwise(np.zeros(count)), Pairwise(np.zeros(count))
-
-        def lines(members, t, values, slopes):
-            values, slopes = np.asarray(values, dtype=float), np.asarray(slopes, dtype=float)
-            intercepts.set_many(members, values - slopes * t)
-            rates.set_many(members, slopes)
-
-        return _walk(changes, count, lines, lambda t: (intercepts.total + rates.total * t, rates.total))
-    if op in ('count', 'any', 'all'):
-        state = np.zeros(count, dtype=bool)
-        total = [0]
-
-        def flag(members, t, values, slopes):
-            for k, value in zip(members, values):
-                total[0] += int(bool(value)) - int(state[k])
-                state[k] = bool(value)
-
-        report = {
-            'count': lambda t: (total[0], 0.0),
-            'any': lambda t: (total[0] > 0, 0.0),
-            'all': lambda t: (total[0] == count, 0.0),
-        }[op]
-        return _walk(changes, count, flag, report)
-    tree = Pairwise(np.full(count, math.inf if op == 'min' else -math.inf), op)
-    return _walk(
-        changes,
-        count,
-        lambda members, t, values, slopes: tree.set_many(members, values),
-        lambda t: (tree.total, 0.0),
-    )
-
-
-def _walk(changes, count, change, report):
-    """The pieces of a reduction of `count` members: at each time at which a member has a piece,
-    the changes at that time (`change(members, t, values, rates)`; of a member with two pieces at
-    one time, the later), then the reduction there, once every member has a value."""
-    pieces, seen, k = [], set(), 0
-    while k < len(changes):
-        t, at = changes[k][0], {}
-        while k < len(changes) and changes[k][0] == t:
-            _, member, value, rate = changes[k]
-            at[member] = (value, rate)
-            k += 1
-        members = list(at)
-        change(members, t, [at[member][0] for member in members], [at[member][1] for member in members])
-        seen.update(members)
-        if len(seen) == count:
-            pieces.append((t, *report(t)))
-    return pieces

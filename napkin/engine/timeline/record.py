@@ -35,9 +35,7 @@ pieces of each value of a run:
   pieces of the value of the member that it selects there; below its first key it holds
   `Unavailable`. Any other keyed read is made from the histories of what can change of what it
   reads (its key, and what its members read that the inputs do not fix), as a formula is. A
-  reduction is fitted from the histories of its kept entries (`collections.history_of`): a sum of
-  lines, a count, an any, an all, a least or a greatest value of values that hold between moments
-  are exact; any other is fitted as a formula is.
+  reduction is fitted from the histories of its kept entries, as a formula is.
 - **A dynamic read** (the occurrences of an event, the flows present at an endpoint) is fitted from
   the histories of what its members project and of the fields that say when each is a member: an
   occurrence is a member from its start, a flow of an occurrence while it is active.
@@ -131,7 +129,7 @@ from ..continuous.integrate import crossing_time, switch_layers, switch_pairs
 from ..continuous.kernels import Affine, MatrixExponential
 from ..failures import SimulationError
 from ..numerics import FIT_DEGREE, FIT_MOST_CUTS, FIT_RELATIVE, FIT_SAMPLED, FIT_SHORTEST
-from .collections import Members, at_or_below, exact_member, history_of, known
+from .collections import Members, at_or_below, known
 from .plan import (
     BUILTINS,
     CHANGED,
@@ -1252,7 +1250,8 @@ class Recorder:
         return pieces
 
     def _reduction(self, name, histories, end, *, start=0.0):
-        """Use each member's representation only where that piece is in force."""
+        """The pieces of a reduction of resolved entries, fitted from the histories of its kept entries
+        as a formula is (`formula`)."""
         plan = self.plan
         reduction = plan.collections[name]
         try:
@@ -1268,49 +1267,15 @@ class Recorder:
                 return [(start, reduction.value(histories.__getitem__, plan.units, start, members), 0.0)]
             except FAILURES as problem:
                 return [(start, Unavailable(str(problem)), 0.0)]
-
-        lines = []
-        switches = set()
-        for read in reads:
-            rows = []
-            previous = None
-            for piece in _window(histories[read].pieces, start, end):
-                shape = piece.curve or piece.rate
-                use_exact = exact_member(reduction.op, piece.value, shape)
-                if use_exact != previous and piece.t > start:
-                    switches.add(piece.t)
-                previous = use_exact
-                rows.append((piece.t, piece.value, shape))
-            lines.append(rows)
-
-        pieces = []
-        breaks = sorted(switches)
-        for a, next_break in pairwise([start, *breaks, None]):
-            b = end if next_break is None else next_break
-            rows = []
-            for line in lines:
-                part = _window(line, a, b, key=itemgetter(0))
-                if next_break is not None:
-                    part = part[: bisect_left(part, b, key=itemgetter(0))]
-                rows.append(part)
-            found = history_of(reduction, entries, rows, b)
-            if found is None:
-                found = self.formula(
-                    name,
-                    histories,
-                    b,
-                    reads,
-                    lambda env: reduction.value(env.__getitem__, plan.units, env['t'], members),
-                    plan.values[name].boolean,
-                    start=a,
-                )
-            pieces.extend(row for row in found if next_break is None or row[0] < b)
-        birth = plan.start_of(name)
-        if pieces and pieces[0][0] < birth:
-            # Exact lines can carry their native origin across an ordinary observation.
-            # An occurrence cannot borrow a member's line from before its own birth.
-            pieces = _native_rows(self._history(plan.values[name].key, pieces), birth, birth, end)
-        return pieces
+        return self.formula(
+            name,
+            histories,
+            end,
+            reads,
+            lambda env: reduction.value(env.__getitem__, plan.units, env['t'], members),
+            plan.values[name].boolean,
+            start=start,
+        )
 
     def _dynamic_rows(self, name, histories, start, end):
         """Read membership and each projected value only where the binding is live."""
