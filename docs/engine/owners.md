@@ -176,7 +176,8 @@ at `7eb6dae`. The commits `f5cde5e`, `c9762e9` and `93ebabf` cleared its remaini
 of the project waived an independent second run of the 44 cases that the auditor held.
 
 **The speed gates of the repairs.** Each repair of a method ran three paired timings against the
-baseline `6202824` ([verification.md](verification.md#the-paired-engine-benchmark)):
+baseline `6202824`, with the paired benchmark of the port (`tools/bench/port_benchmark.py`,
+at commit `17271d5` in the history; [verification.md](verification.md#the-paired-timings-of-two-builds)):
 
 | Repair | Commit | Sparse tanks, F/B | Component tanks, F/B |
 | --- | --- | --- | --- |

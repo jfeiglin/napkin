@@ -830,8 +830,8 @@ GUARDS = {
     ],
     # The tools.
     'tools/__init__.py': ['tests/test_check.py'],
-    'tools/bench/*.py': ['tests/test_bench.py', 'tests/tools/test_port_benchmark.py'],
-    'tools/bench/port/*/*.py': ['tests/test_bench.py', 'tests/tools/test_port_benchmark.py'],
+    'tools/bench/*.py': ['tests/test_bench.py'],
+    'tools/bench/paired.py': ['tests/tools/test_paired_benchmark.py'],
     'tools/catalogue.py': [
         'tests/test_check.py',
         'tests/test_scenario_ownership.py',

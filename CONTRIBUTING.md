@@ -414,20 +414,19 @@ independent tests show that.
 
 ## Speed
 
-A change of the engine must not make it slower. `tools/bench/port_benchmark.py` compares two engines
-on fixed workloads:
+A change of the engine must not make it slower. `tools/bench/paired.py` compares two builds on the
+slow models of the timing set of `tools/verify.py`:
 
-1. Make one clean worktree for the baseline engine (`B`) and one for the candidate engine (`F`).
-   In the next step, `BASELINE` and `FINAL` are the folders of these worktrees.
-2. Do the paired runs: `python tools/bench/port_benchmark.py campaign --phase final --out RESULTS --revision B=BASELINE --revision F=FINAL`.
-3. Print the gate: `python tools/bench/port_benchmark.py summary --phase final --out RESULTS`.
+1. Make one clean worktree for the base build and one for the candidate build. In the next step,
+   `BASE` and `CANDIDATE` are the folders of these worktrees.
+2. Take the paired samples and print the result: `python -B -m tools.bench.paired BASE CANDIDATE RESULTS`.
 
-Each row has three pairs of runs, and the order of the two engines changes in each pair. The gate compares the median of the paired
-ratios F/B with the limit 1.05 for each row. The `events` guard has the limit 1.10. Do the benchmark
-alone on the machine, with the same Python and the same power settings throughout.
-[docs/engine/verification.md](docs/engine/verification.md#speed-benchmarks) gives the workloads, the
-guards and the rules of each measurement. `python -B -m tools.bench` measures the compiler and the
-engine on the models of the catalogue.
+Each case has three pairs of runs, and the order of the two builds changes in each pair. The tool
+compares the median of the paired ratios CANDIDATE/BASE with the limit 1.05 for each case. Its exit
+status is 1 when a case does not pass. Take the samples alone on the machine, with the same Python and
+the same power settings throughout.
+[docs/engine/verification.md](docs/engine/verification.md#the-paired-timings-of-two-builds) gives the
+rules. `python -B -m tools.bench` measures the compiler and the engine on the models of the catalogue.
 
 ## The publisher
 
