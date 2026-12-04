@@ -82,10 +82,10 @@ def test_equal_rate_handoff_adds_the_new_pump_to_the_endpoint_reads(monkeypatch)
     live = Run(Plan.of(program, configuration), (HANDOFF,))
     checkpoint = live.run()
     assert isinstance(checkpoint, Checkpoint) and checkpoint.stop.t == 2
-    before = live.plan.dynamic_reads(ENDPOINT)
+    before = live.plan.reads(ENDPOINT)
     record = live.resume()
     assert record.failure is None
-    after = live.plan.dynamic_reads(ENDPOINT)
+    after = live.plan.reads(ENDPOINT)
     assert before < after
     assert 'tank.first#0.pump.actual_rate' in before
     assert 'tank.second#0.pump.actual_rate' in after - before

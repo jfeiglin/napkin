@@ -96,7 +96,7 @@ def test_observed_fields_are_planned_retained_and_credited(seed):
     # The published live sum also reads membership and the generated reduction. Its
     # dependencies include the connected pipe's rate inputs while that pipe exists.
     (collection,) = machine.plan.reads(ROOT)
-    report_plan = planned | {collection} | machine.plan.dynamic_reads(collection)
+    report_plan = planned | {collection} | machine.plan.reads(collection)
     times = [(1.25, 'middle'), (1.75, None), (0.5, 'first')]
     for at, selected in times if seed % 2 else reversed(times):
         reader = ObservedReader(record, program)

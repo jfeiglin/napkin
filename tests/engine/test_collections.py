@@ -17,7 +17,7 @@ import pytest
 
 from napkin.engine import read, run
 from napkin.engine.timeline import Plan
-from napkin.engine.timeline.collections import Reduction
+from napkin.engine.timeline.collections import Collection
 from napkin.program.build import (
     BOOL,
     SINK,
@@ -71,17 +71,17 @@ def test_planning_a_sum_visits_its_members_once(monkeypatch):
     program = b.finish()
     plan = Plan.of(program, Configuration(Request(1)))
     visits = []
-    original = Reduction.reads
+    original = Collection.reads
 
-    def reads(reduction):
-        visits.append(reduction.name)
-        return original(reduction)
+    def reads(collection, plan=None):
+        visits.append(collection.name)
+        return original(collection, plan)
 
-    monkeypatch.setattr(Reduction, 'reads', reads)
+    monkeypatch.setattr(Collection, 'reads', reads)
     found = plan.expanded('total')
     assert found.leaves == {f'sites.s{i}.stock' for i in range(80)}
-    assert found.formulas == {'total', *plan.reductions, *(f'sites.s{i}.double' for i in range(80))}
-    assert visits == list(plan.reductions)
+    assert found.formulas == {'total', *plan.collections, *(f'sites.s{i}.double' for i in range(80))}
+    assert visits == list(plan.collections)
     assert at(run(program, Configuration(Request(1))), program, 'total', 0) == (160,)
 
 

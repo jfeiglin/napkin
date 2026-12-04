@@ -779,8 +779,8 @@ class Moment:
         found = run.definition(name, tx)
         if found is not None and found.kind == FORMULA and name not in run.frozen:
             return found.node
-        dynamic = self.plan.dynamic.get(name)
-        if dynamic is not None and dynamic.op == 'at':
+        dynamic = self.plan.collections.get(name)
+        if dynamic is not None and dynamic.dynamic and dynamic.selects:
             point = dynamic.member_at(
                 self.plan.members(dynamic.source),
                 self.plan,
@@ -1145,10 +1145,8 @@ def near_ties(
             exact_count = (
                 any(
                     isinstance(part, nodes.Ref)
-                    and (
-                        (part.name in plan.reductions and plan.reductions[part.name].op == 'count')
-                        or (part.name in plan.dynamic and plan.dynamic[part.name].op == 'count')
-                    )
+                    and part.name in plan.collections
+                    and plan.collections[part.name].op == 'count'
                     for part in (left, right)
                 )
                 and a == b

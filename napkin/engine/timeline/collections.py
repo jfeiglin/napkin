@@ -1,35 +1,62 @@
-"""Reductions and keyed reads of collections: what a plan holds of each, and how a run computes it.
+"""The reads of collections: one object for each (`Collection`), and the two rules of the language
+that they follow, each written once, here.
 
 A collection is a list of entries, in the order of creation of their members (spec, "Collections,
 keys and projections"). Each entry has its member, the `where` tests that keep it (one node over
-engine names, or None), its key (an engine name after `by(field)`, else the member's row, its natural
-key) and, after a projection, the engine name of the value that it projects. A `where` reads only
-what is fixed for each member (links, inputs, the ends of flows; the program's check refuses the
-rest). An enclosing operand or an occurrence argument can change, so selection reads its current value.
+engine names, or None), its key (an engine name after `by(field)`, else the member's natural key:
+its row, the creation number of a flow, the start of an occurrence) and, after a projection, the
+engine name of the value that it projects. A `where` reads only what is fixed for each member
+(links, inputs, the ends of flows; the program's check refuses the rest). An enclosing operand or an
+occurrence argument can change, so selection reads its current value.
 
 A `where` over flows (`MemberFilter`) tests the ends of each member: `item.source` and `item.sink` are the
 stores at them, or none at SOURCE and SINK, and compare with `==` or `!=` by identity, as entities
 do (spec, "What each scope can see": a connection reads its two endpoint identities). Each such
 comparison is answered for each flow, so the test of an entry is the rest of the test, with those
-answers in place. Over the flows of an endpoint whose members change in a run (`Dynamic`), the
-answers are found as each member is read, from the ends of its connection, which never change.
+answers in place. Over the flows of an endpoint whose members change in a run, the answers are found
+as each member is read, from the ends of its connection, which never change.
 
-- `Reduction`: `sum`, `count`, `any`, `all`, `min` or `max` of a collection's kept entries. An empty
-  `sum` is zero in its unit, `count` zero, `any` false and `all` true; `min` and `max` of an empty
-  collection fail when they are read (D4). A sum adds in the shape of a pairwise tree
-  (`trees.Pairwise`), so its bits depend on the present values only.
-- `Keyed`: `.at(x)`, the value that the entry with the greatest key at or below x projects; of equal
-  keys the one created later wins (`pools.Keys`). Below the first key, or on an empty collection, it
-  fails when it is read. x the time `t` on fixed keys selects its entry only at the keys, its key
-  times (`Plan.stepped`); any other x, and keys that change, select it where the read is evaluated
-  (`selected`). The keyed reads of one collection share its entries, its kept entries and, where
-  the inputs fix its keys, its index (`Plan.lookup_reads`, `Run.index_for`).
+**A read of a collection** (`Collection`) is one object, which the plan holds (`Plan.collections`)
+and every evaluator reads through it: the run and its ways, the record and its reader. It has three
+parts:
 
-`reduced` and `looked_up` compute a value from the values of engine names (`value(name)`), at the
-start of a run, in a family's rates and in the reader. `node_of` gives a component the node of a
-reduction over its kept entries. `history_of` gives the pieces of a reduction over the histories of
-its members: a sum of lines is a line, which two pairwise trees follow from moment to moment, and a
-count or a least value of values that hold between moments is followed by an integer or by a tree.
+- **Its members at a time.** The plan resolves the entries of a collection of members and flows, and
+  of their projections, when it is made: `tests`, `keys` and `names` hold, for each entry in its
+  order, the test of its where or None, its key (an engine name or the member's row) and the engine
+  name of its value (`names` None for a count of members). The members of the occurrences of an
+  event, or of the flows of an endpoint whose flows change in a run (`source`, `dynamic`), are found
+  at each read (`Plan.members`, `Plan.members_at`): each projects `steps`, `keep` is its where, and
+  `by` its key field. What a caller holds of the members now (the kept entries, the index of their
+  keys, the entry that a read by the time selects) is `Members` (`Collection.present`).
+- **Its selection by key** (`op` `at`): the entry with the greatest key at or below the key of the
+  read (`key`, x), of equal keys the one created later; below the first key, or on an empty
+  collection, it fails when it is read. x the time `t` (`by_time`) on keys that the inputs fix
+  selects its entry only at the keys, its key times (`Plan.stepped`, `Stepped`); any other x, and
+  keys that change, select it where the read is evaluated. The keyed reads of one collection share
+  its entries, its kept entries and, where the inputs fix its keys, its index (`Plan.lookup_reads`,
+  `Run.index_for`).
+- **Its reduction** (`op` in REDUCTIONS): `sum`, `count`, `any`, `all`, `min` or `max` of its kept
+  entries. An empty `sum` is zero in its unit, `count` zero, `any` false and `all` true; `min` and
+  `max` of an empty collection fail when they are read (D4). A sum adds in the shape of a pairwise
+  tree (`trees.Pairwise`), so its bits depend on the present values only. `latest` of the
+  occurrences of an event is the start of the newest (`since(e)`).
+
+A reduction of resolved entries whose where reads what can change is not held as a read: it is a
+formula over its members (`Collection.formula`), each member's value only while its test holds, so
+that integration and event detection see the same comparisons as each read.
+
+**The two rules**, each written once:
+
+- *Which entries a where keeps* (`where`): each entry whose test holds, in their order; an entry with
+  no test is kept.
+- *Which entry a key selects* (`at_or_below`): of keys in a stable order, the last at or below x: the
+  greatest key at or below x, and of equal keys the one created later. `Keys` is the index of the
+  keys of a collection, sorted once, stably; `greatest` is the same rule over comparisons that only
+  the caller can make (a key on a trajectory, with its comparison band: `region.Region`).
+
+`history_of` gives the pieces of a reduction over the histories of its members: a sum of lines is a
+line, which two pairwise trees follow from moment to moment, and a count or a least value of values
+that hold between moments is followed by an integer or by a tree.
 """
 
 from __future__ import annotations
@@ -43,11 +70,103 @@ from itertools import islice
 import numpy as np
 
 from ...core import expr as nodes
+from ...core.comparisons import Binding, SelectedScale
 from ...core.errors import ExpressionError
 from ...program.record import Curve, Unavailable
-from .pools import Keys
+from ...program.refs import REDUCTIONS
 from .reads import lazily
 from .trees import Pairwise
+
+# The projections of a member that settle with the flows of an endpoint (`Collection.reads_rates`).
+RATES = (('actual_rate',), ('served_fraction',))
+
+
+# ---- the two rules -------------------------------------------------------------------------------
+
+
+def where(entries, holds):
+    """Which entries a where keeps (spec, "Collections, keys and projections"): of `entries`, pairs
+    (an entry, its test) in their order, each entry whose test is None (no where) or holds
+    (`holds(entry, test)` is true), in their order, lazily."""
+    return (entry for entry, test in entries if test is None or holds(entry, test))
+
+
+def kept(tests, value, units):
+    """The places of the entries whose where tests (`tests`, one for each entry, or None) hold
+    (`where`), from `value(name)`, the value of an engine name."""
+    return list(where(enumerate(tests), lambda _, test: lazily(test, value, units)))
+
+
+def at_or_below(keys, x, *, key=None, hi=None):
+    """Which entry a key selects (spec, "Collections, keys and projections"): of keys in a stable order
+    (equal keys in their order of creation), the place of the last key at or below x, which is the
+    greatest key at or below x and, of equal keys, the one created later; -1 below the first. `key`
+    gives the key of each item of a list, `hi` the number of its items to read."""
+    if isinstance(keys, np.ndarray):
+        return int(np.searchsorted(keys, x, side='right')) - 1
+    return bisect_right(keys, x, 0, len(keys) if hi is None else hi, key=key) - 1
+
+
+def greatest(entries, eligible, compare):
+    """The rule of `at_or_below` where only the caller can compare two keys (`region.Region`: a key on
+    a trajectory, with its comparison band): of `entries` in their order of creation, those whose key
+    is at or below the key of the read (`eligible(entry)`), the one with the greatest key, and of equal
+    keys the one created later. Each later entry replaces the one found so far unless the side of the
+    found key less its own, `compare(found, entry)`, is positive; a side that is not known (None) keeps
+    the one found so far. None when no entry is eligible."""
+    candidates = (entry for entry in entries if eligible(entry))
+    winner = next(candidates, None)
+    for challenger in candidates:
+        direction = compare(winner, challenger)
+        if direction is not None and direction <= 0:
+            winner = challenger
+    return winner
+
+
+class Keys:
+    """The index of the keys of the kept entries of a collection (`at_or_below`): `keys` holds one
+    number for each entry, in their order of creation, and are sorted once, stably, so that equal keys
+    keep that order."""
+
+    def __init__(self, keys):
+        keys = np.asarray(keys, dtype=float)
+        self.order = np.argsort(keys, kind='stable')  # equal keys keep their order of creation
+        self.sorted = keys[self.order]
+
+    def find(self, x):
+        """The entry that a key x selects (`at_or_below`), or None below the first key."""
+        place = at_or_below(self.sorted, x)
+        return None if place < 0 else int(self.order[place])
+
+    def times(self):
+        """The distinct keys, in order: the times at which a lookup by the time changes."""
+        return np.unique(self.sorted)
+
+
+@dataclass(frozen=True)
+class Stepped:
+    """A keyed read by the time with keys that the inputs fix (`Plan.stepped`): the engine name of the
+    value of the entry that it selects from each distinct key of its kept entries (`times`) to the next;
+    it reads that value, as it is then. Below the first key it fails."""
+
+    spelled: str
+    times: np.ndarray
+    names: tuple
+
+    def place(self, t):
+        """The place of the key interval of time t (`at_or_below`), or an ExpressionError below the
+        first key."""
+        place = at_or_below(self.times, t)
+        if place < 0:
+            raise ExpressionError(f'{self.spelled}: no member has a key at or below {t:g}')
+        return place
+
+    def name_at(self, t):
+        """The engine name of the value that the read selects at time t."""
+        return self.names[self.place(t)]
+
+
+# ---- the members -------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -71,44 +190,6 @@ class Entries:
         return None
 
 
-@dataclass(frozen=True)
-class Reduction:
-    """A reduction of a plan: its operation and, for each entry, its test and the engine name of the
-    value that it projects (`names` None: `count` of members)."""
-
-    name: str
-    op: str
-    tests: tuple[nodes.Node | None, ...]
-    names: tuple[str, ...] | None
-    spelled: str
-
-    def reads(self):
-        """The engine names that the reduction reads: its tests' and its members' values."""
-        found = {name for test in self.tests if test is not None for name in nodes.names(test)}
-        return (found | set(self.names or ())) - {'t'}
-
-
-@dataclass(frozen=True)
-class Keyed:
-    """A keyed read `.at(x)` of a plan: for each entry its test, its key (an engine name, or the
-    member's row) and the engine name of the value that it projects; `key` is the node of x, and
-    `by_time` says that x is the time `t`."""
-
-    name: str
-    tests: tuple[nodes.Node | None, ...]
-    keys: tuple[str | int, ...]
-    names: tuple[str, ...]
-    key: nodes.Node
-    by_time: bool
-    spelled: str
-
-    def reads(self):
-        """The engine names that the keyed read reads, besides the time."""
-        found = {name for test in self.tests if test is not None for name in nodes.names(test)}
-        found |= {key for key in self.keys if isinstance(key, str)} | set(self.names)
-        return (found | set(nodes.names(self.key))) - {'t'}
-
-
 @dataclass(eq=False)
 class MemberFilter:
     """A filter bound to each realized member. Cache its expression, whose operands remain live."""
@@ -126,6 +207,13 @@ class MemberFilter:
         if self.before is not None and not self.before.keeps(point, value, units, t):
             return False
         return bool(lazily(self.node(point), value, units, t))
+
+    def kept(self, members, value, units, t):
+        """The members that the filter keeps (`where`), in their order: the test of each is the filter
+        bound to it."""
+        return list(
+            where(((member, self) for member in members), lambda m, test: test.keeps(m, value, units, t))
+        )
 
     def reads(self, members):
         """Operands read by any of the filters on the supplied members."""
@@ -168,19 +256,101 @@ class OccurrenceHistory(Sequence):
 
 
 @dataclass(frozen=True)
-class Dynamic:
-    """A reduction, lookup or latest start over event occurrences or active endpoint flows.
-    Members retain creation order. An explicit rank replaces their natural creation or start key.
-    Each projection reads its selected member in the state of the caller."""
+class Members:
+    """What a caller holds of the members of a read of a collection now (`Collection.present`): its
+    kept entries (the places of resolved entries, or the points of members that change in a run), the
+    index of their keys (`Keys`), and, of a keyed read by the time over keys that the inputs fix, the
+    entry that it selects in each of its key intervals (`Stepped`). What is None the read finds from
+    what it reads."""
+
+    entries: Sequence | None = None
+    index: Keys | None = None
+    stepped: Stepped | None = None
+
+
+# ---- the read of a collection --------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Collection:
+    """A read of a collection (see the module): its engine name, its operation (`op`, a reduction,
+    `at` or `latest`) and its spelling, with its members (`tests`, `keys` and `names` of the entries
+    that the plan resolved, or the `source` of members that change in a run with its `steps`, its
+    where `keep` and its key field `by`) and the node of its key (`key`; `by_time` when it is the
+    time `t`)."""
 
     name: str
     op: str
-    source: tuple
-    steps: tuple[str, ...]
     spelled: str
-    keep: MemberFilter | None = None
+    tests: tuple[nodes.Node | None, ...] | None = None
+    keys: tuple[str | int, ...] | None = None
+    names: tuple[str, ...] | None = None
     key: nodes.Node | None = None  # None for the current time on a natural occurrence lookup
+    by_time: bool = False
+    source: tuple | None = None
+    steps: tuple[str, ...] = ()
+    keep: MemberFilter | None = None
     by: str | None = None
+
+    # ---- what it is
+
+    @property
+    def dynamic(self):
+        """Whether its members change in a run (`source`), rather than being resolved by the plan."""
+        return self.source is not None
+
+    @property
+    def selects(self):
+        """Whether it selects one entry by its key (`at`), rather than reducing its kept entries."""
+        return self.op == 'at'
+
+    @property
+    def indexed(self):
+        """Whether it selects one of the entries that the plan resolved, through the index of their
+        keys (`Keys`): what it selects is the plan's to analyse (`Plan.lookup_reads`)."""
+        return self.source is None and self.op == 'at'
+
+    @property
+    def reads_rates(self):
+        """Whether it projects the actual rates or the served fractions of the flows of an endpoint
+        whose flows change in a run: it settles with them."""
+        return self.steps[-1:] in RATES
+
+    # ---- what it reads
+
+    def tested(self):
+        """The engine names that the where tests of its resolved entries read, not the time."""
+        return {name for test in self.tests if test is not None for name in nodes.names(test)} - {'t'}
+
+    def reads(self, plan=None):
+        """The engine names that its value can read in the run, not the time: of resolved entries, what
+        their tests read, their keys, their values and what its key reads; of members that change in a
+        run (with their `plan`), what selects and keeps each member that it ever had, what that member
+        projects, and the fields that say when it is a member."""
+        if self.source is None:
+            found = {name for test in self.tests if test is not None for name in nodes.names(test)}
+            found |= {key for key in self.keys or () if isinstance(key, str)} | set(self.names or ())
+            if self.key is not None:
+                found |= set(nodes.names(self.key))
+            return found - {'t'}
+        members = plan.members_ever(self.source)
+        found = self.controls(members, plan) - {'t'}
+        for point in members:
+            if self.steps:
+                found.add(plan.project(point, self.steps))
+            owner = point[1] if point[0] == 'occurrence' else plan.occurrence_of(point[1])
+            if owner is not None:
+                found |= {f'{owner}.started', f'{owner}.active'}
+        return found
+
+    def consulted(self, plan):
+        """What a read of members that change in a run consults now: what selects and keeps its members
+        now, and what they project."""
+        members = plan.members(self.source)
+        found = self.controls(members, plan)
+        if self.steps:
+            found.update(plan.project(point, self.steps) for point in members)
+        return found
 
     def controls(self, members, plan):
         """The names consulted to filter or select these members, before reading their values."""
@@ -194,23 +364,180 @@ class Dynamic:
                 found.update(f'{point[1]}.started' for point in members)
         return found
 
+    def asked(self, members, plan=None):
+        """The engine names of the values that its reduction reads whatever they are, which a caller
+        finds first, together: the values of the kept entries of a reduction of resolved entries, and
+        what the members of a read of members that change in a run project, when no where filters
+        them; none for `at`, `latest` and a count of members."""
+        if self.op not in REDUCTIONS:
+            return []
+        if self.source is None:
+            return [] if self.names is None else [self.names[k] for k in members.entries]
+        if self.keep is not None or not self.steps:
+            return []
+        return [plan.project(point, self.steps) for point in members.entries]
+
+    # ---- its members
+
+    def kept(self, value, units):
+        """The places of its resolved entries that their where tests keep (`kept`), from `value(name)`,
+        the value of an engine name."""
+        return kept(self.tests, value, units)
+
+    def selected(self, members, value, units, t=None):
+        """The members that change in a run, of `members`, that its where keeps at this read
+        (`MemberFilter.kept`): all of them when it has none."""
+        return members if self.keep is None else self.keep.kept(members, value, units, t)
+
     def member_at(self, members, plan, read, t, units):
+        """The member, of `members` that change in a run, that its key selects (`member_at`)."""
         return member_at(
             members, self.source, self.key, read, units, t, self.spelled, plan, self.keep, self.by
         )
 
-    def selected(self, members, value, units, t=None):
-        """The members retained by the authored filter at this read."""
-        return members if self.keep is None else [m for m in members if self.keep.keeps(m, value, units, t)]
+    def index(self, value, units, entries=None):
+        """The index of the keys of its kept entries (`Keys`), and those entries: the key of an entry is
+        the value of an engine name, or its row."""
+        entries = self.kept(value, units) if entries is None else entries
+        keys = [
+            float(known(value(self.keys[k]))) if isinstance(self.keys[k], str) else self.keys[k]
+            for k in entries
+        ]
+        return Keys(keys), entries
+
+    def stepped(self, entries, index):
+        """Of a keyed read by the time over keys that the inputs fix (`Plan.stepped`), with its kept
+        entries and their index, the entry that it selects from each of their distinct keys to the next
+        (`Stepped`)."""
+        times = index.times()
+        names = tuple(self.names[entries[index.find(key)]] for key in times.tolist())
+        return Stepped(self.spelled, times, names)
+
+    def present(self, run, value=None, units=None, fresh=False):
+        """Its members now in a run (`Members`), from what the run holds of them (`Run.kept_of`,
+        `Run.index_for`, `Run.stepped_of`); with `fresh`, while a stage's own writes can change them,
+        what a read finds from `value(name)`: the kept entries of a reduction (a keyed read finds them
+        as it reads)."""
+        plan = run.plan
+        if self.source is not None:
+            return Members(plan.members(self.source))
+        if self.op != 'at':
+            return Members(self.kept(value, units) if fresh else run.kept_of(self.name))
+        if fresh:
+            return Members()
+        if plan.stepped(self.name):
+            return Members(stepped=run.stepped_of(self.name))
+        found = run.index_for(self.name)
+        return Members() if found is None else Members(found[1], found[0])
+
+    # ---- its value
+
+    def value(self, read, units, t, members=None, plan=None):
+        """Its value at time t, from `read(name)`, the value of an engine name, and what the caller holds
+        of its members (`Members`; of members that change in a run, with their `plan`). What the
+        caller does not hold it finds from what it reads."""
+        if self.source is not None:
+            return dynamic_value(self, members.entries, plan, read, t, units)
+        if self.op != 'at':
+            return reduced(self, read, units, None if members is None else members.entries)
+        if members is not None and members.stepped is not None:
+            return read(members.stepped.name_at(t))
+        index = None
+        if members is not None and members.entries is not None:
+            if members.index is not None:
+                index = (members.index, members.entries)
+            else:
+                index = self.index(read, units, members.entries)
+        return looked_up(self, read, units, t, index)
+
+    def node(self, entries):
+        """The node of a reduction over its kept entries (`node_of`)."""
+        return node_of(self, entries)
+
+    def formula(self, fallback=None):
+        """The node of a reduction of resolved entries whose where reads what can change, as an ordinary
+        formula: each branch reads the projected field only while its member qualifies, so integration
+        and event detection see the same comparisons as point and historical evaluations."""
+        op = self.op
+        if fallback is None:
+            fallback = nodes.const({'sum': 0, 'count': False, 'any': False, 'all': True}[op])
+        parts = []
+        for i, condition in enumerate(self.tests):
+            member = nodes.const(True) if self.names is None else nodes.ref(self.names[i])
+            parts.append(member if condition is None else nodes.if_else(condition, member, fallback))
+        return _aggregate(op, parts, self.spelled)
+
+    def binding(self, plan, unit, units, latest=None):
+        """The comparison scale of its value (`core.comparisons.Binding`, `Plan.comparison_quantity`):
+        the node of what it selects or reduces, or None where its unit gives the scale. `latest` gives
+        the newest occurrence at the time of a reader."""
+        if self.source is not None and self.op == 'at':
+            if self.key is None and self.keep is None and self.by is None:
+                members = plan.occurrences[self.source[1:]]
+                point = latest(members) if latest is not None else members[-1] if members else None
+                if point is not None:
+                    selected_node = nodes.ref(plan.project(point, self.steps))
+                    return Binding(unit, selected_node, selected_node)
+
+            def choose(read):
+                members = plan.members_at(self.source, read)
+                point = self.member_at(members, plan, read, None, units)
+                return nodes.ref(plan.project(point, self.steps))
+
+            names = tuple(plan.project(m, self.steps) for m in plan.members_ever(self.source))
+            controls = self.reads(plan) - set(names)
+            if self.key is not None:
+                controls.update(nodes.names(self.key))
+            return Binding(unit, SelectedScale(choose, controls, names))
+        if self.source is not None and self.op in ('sum', 'min', 'max'):
+
+            def choose(read):
+                members = self.selected(plan.members_at(self.source, read), read, units)
+                return aggregate_node(self.op, (plan.project(m, self.steps) for m in members), self.spelled)
+
+            names = tuple(plan.project(m, self.steps) for m in plan.members_ever(self.source))
+            return Binding(unit, SelectedScale(choose, self.reads(plan) - set(names), names))
+        if self.source is not None:
+            return None
+        if self.op in ('sum', 'min', 'max'):
+            if not self.names:
+                return Binding(unit, unit)
+            if all(test is None for test in self.tests):
+                selected_node = node_of(self, range(len(self.tests)))
+                return Binding(unit, selected_node, selected_node)
+
+            def choose(read):
+                return node_of(self, self.kept(read, units))
+
+            tests = {n for test in self.tests if test is not None for n in nodes.names(test)}
+            return Binding(unit, SelectedScale(choose, tests, self.names))
+        if self.op != 'at':
+            return None
+        fixed = plan.chosen(self.name)
+        if fixed:
+            selected_node = nodes.ref(fixed)
+            return Binding(unit, selected_node, selected_node)
+
+        def choose(read):
+            k = selected(self, read, units, None)
+            if k is None:
+                raise ExpressionError(f'{self.spelled}: no member at this key')
+            return nodes.ref(self.names[k])
+
+        keys = set(nodes.names(self.key))
+        keys.update(k for k in self.keys if isinstance(k, str))
+        keys.update(n for test in self.tests if test is not None for n in nodes.names(test))
+        return Binding(unit, SelectedScale(choose, keys, self.names))
 
 
 def member_at(members, source, key, read, units, t, spelled, plan, keep=None, by=None, entering=None):
-    """Greatest eligible key, with later creation winning a tie, across active flows or occurrences."""
+    """The member that a key selects (`at_or_below`) across active flows or occurrences, of those that
+    a where keeps (`MemberFilter.kept`). An occurrence that enters now (`entering`) is the newest."""
     if entering is not None and (keep is not None or by is not None):
         members = [*members, entering]
         entering = None
     if keep is not None:
-        members = [member for member in members if keep.keeps(member, read, units, t)]
+        members = keep.kept(members, read, units, t)
     if source[0] == 'occurrences' and by is None:
         if key is None and entering is not None:
             return entering
@@ -221,12 +548,12 @@ def member_at(members, source, key, read, units, t, spelled, plan, keep=None, by
             if entering is not None and t <= limit:
                 return entering
             if isinstance(members, OccurrenceHistory):
-                place = bisect_right(members.starts, limit, 0, len(members))
+                place = at_or_below(members.starts, limit, hi=len(members))
             else:
                 # Filtering preserves start order, including creation order for equal starts.
-                place = bisect_right(members, limit, key=lambda m: known(read(f'{m[1]}.started')))
-            if place:
-                return members[place - 1]
+                place = at_or_below(members, limit, key=lambda m: known(read(f'{m[1]}.started')))
+            if place >= 0:
+                return members[place]
         raise ExpressionError(f'{spelled}: no occurrence has started at or before the requested time')
     limit = lazily(key, read, units, t)
     keys = [known(read(plan.project(m, (by,)))) if by is not None else plan.number(m[1]) for m in members]
@@ -237,7 +564,7 @@ def member_at(members, source, key, read, units, t, spelled, plan, keep=None, by
 
 
 def dynamic_value(dynamic, members, plan, value, t, units):
-    """Evaluate a dynamic collection using the membership and value reader for this time."""
+    """The value of a read of members that change in a run, from these members and `value(name)`."""
     op = dynamic.op
     if op == 'at':
         point = dynamic.member_at(members, plan, value, t, units)
@@ -261,17 +588,6 @@ def known(value):
     return value
 
 
-def holds(node, value, units):
-    """The value of a node over engine names, from the values of the names that its evaluation reads
-    (`reads.py`)."""
-    return lazily(node, value, units)
-
-
-def kept(tests, value, units):
-    """The places of the entries whose tests hold."""
-    return [k for k, test in enumerate(tests) if test is None or bool(holds(test, value, units))]
-
-
 def combined(op, values, spelled):
     """The reduction `op` of the values of the kept entries (None for `count` of members, where
     `values` are the entries themselves)."""
@@ -289,34 +605,25 @@ def combined(op, values, spelled):
 
 
 def reduced(reduction, value, units, entries=None):
-    """The value of a reduction from the values of the names that it reads; `entries` are the kept
-    entries when they are known."""
-    entries = kept(reduction.tests, value, units) if entries is None else entries
+    """The value of a reduction of resolved entries from the values of the names that it reads;
+    `entries` are the kept entries when they are known."""
+    entries = reduction.kept(value, units) if entries is None else entries
     if reduction.names is None:
         return combined(reduction.op, [None] * len(entries), reduction.spelled)
     return combined(reduction.op, [known(value(reduction.names[k])) for k in entries], reduction.spelled)
 
 
-def index_of(keyed, value, units, entries=None):
-    """The sorted index of the keys of the kept entries of a keyed read, and those entries."""
-    entries = kept(keyed.tests, value, units) if entries is None else entries
-    keys = [
-        float(known(value(keyed.keys[k]))) if isinstance(keyed.keys[k], str) else keyed.keys[k]
-        for k in entries
-    ]
-    return Keys(keys), entries
-
-
 def selected(keyed, value, units, t, index=None):
-    """The entry that a keyed read selects at time t (the place of its member), or None below its
-    first key: the time matters to a key that reads it."""
-    index, entries = index_of(keyed, value, units) if index is None else index
+    """The entry that a keyed read of resolved entries selects at time t (the place of its member), or
+    None below its first key: the time matters to a key that reads it."""
+    index, entries = keyed.index(value, units) if index is None else index
     place = index.find(float(lazily(keyed.key, value, units, t)))
     return None if place is None else entries[place]
 
 
 def looked_up(keyed, value, units, t, index=None):
-    """The value of a keyed read at time t (the time matters to a key that reads it)."""
+    """The value of a keyed read of resolved entries at time t (the time matters to a key that reads
+    it)."""
     found = selected(keyed, value, units, t, index)
     if found is None:
         x = float(lazily(keyed.key, value, units, t))
@@ -330,20 +637,6 @@ def node_of(reduction, entries):
     if reduction.names is None:
         return nodes.const(len(entries))
     return aggregate_node(reduction.op, (reduction.names[k] for k in entries), reduction.spelled)
-
-
-def guarded_reduction(reduction, fallback=None):
-    """A reduction with changing membership is an ordinary formula.
-    Each branch reads the projected field only while its member qualifies. Integration and
-    event detection therefore see the same comparisons as point and historical evaluations."""
-    op = reduction.op
-    if fallback is None:
-        fallback = nodes.const({'sum': 0, 'count': False, 'any': False, 'all': True}[op])
-    parts = []
-    for i, condition in enumerate(reduction.tests):
-        member = nodes.const(True) if reduction.names is None else nodes.ref(reduction.names[i])
-        parts.append(member if condition is None else nodes.if_else(condition, member, fallback))
-    return _aggregate(op, parts, reduction.spelled)
 
 
 def aggregate_node(op, members, spelled):
