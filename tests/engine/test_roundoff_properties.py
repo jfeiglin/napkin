@@ -12,8 +12,8 @@ together hold what came in.
 3. With rates that rise with time (`timeline/sparse.py`), a full or an empty store stays on its
    bound and each tally moves its exact share of the integral of its rate.
 
-4. A series of moves that takes the whole of a store leaves it exactly empty, and the times of
-   clocks, delays and a crossing are their exact times within the roundoff of their arithmetic.
+4. A series of moves that takes the whole of a store leaves it empty within its band, and the times
+   of clocks, delays and a crossing are their exact times within the roundoff of their arithmetic.
 
 The arguments of the old engine about a stock face that runs out within the ulp of the time and
 about a stock that leaves its zero face read the faces of its continuous tier, which local sharing
@@ -51,7 +51,7 @@ from napkin.program.build import (
     value,
     when,
 )
-from napkin.program.config import Configuration, Request
+from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
 
 EPS = np.finfo(float).eps
@@ -280,16 +280,14 @@ def emptied(wholes, parts, begin):
     return b.finish()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='change 37 makes the levels floats: the moves of the parts leave a tank short of its last '
-    'part by roundoff, inside the band of change 29, rule 4, and the last fails (change 32); awaits a ruling',
-)
 @pytest.mark.parametrize('seed', [1, 2])
-def test_a_series_of_moves_that_takes_the_whole_leaves_a_store_exactly_empty(seed):
-    """Each posting debits and credits its written amount. Sevenths, twenty-firsts and tenths
-    partition the opening balance exactly. Three coefficients of 0.3333333333333333 leave a
-    positive remainder for a fourth move of the stock itself."""
+def test_a_series_of_moves_that_takes_the_whole_leaves_a_store_empty_within_its_band(seed):
+    """Each move debits and credits its written amount, and the levels are the floats of the moves
+    (docs/design/decisions.md, change 37). Sevenths, twenty-firsts and tenths partition the opening
+    balance exactly; in floats the last part can find the tank short by roundoff, inside its band,
+    and puts it on 0, or leave a leftover in its range, which stays (change 32 under change 37).
+    Three coefficients of 0.3333333333333333 leave a remainder for a fourth move of the stock itself:
+    its level, which floats can leave at 0."""
     rng = np.random.default_rng(seed)
     left, count = 0, 0
     for _ in range(4):
@@ -312,26 +310,29 @@ def test_a_series_of_moves_that_takes_the_whole_leaves_a_store_exactly_empty(see
         found = read(record, program, [Key('s', (name,)) for name in names], times)
         postings = record.entries('move')
         for i, (whole, part) in enumerate(zip(wholes, parts)):
-            opening = written(whole)
-            count_parts = PARTS[part][0]
-            share = Fraction('0.3333333333333333') if part == '* (1 / 3)' else Fraction(1, count_parts)
-            amounts = [opening * share] * count_parts
+            count_parts, split = PARTS[part]
+            # Each part is the float of its expression, of the float of the whole (change 37).
+            amounts = [split(whole)] * count_parts
+            # The band of the tank at 0: the comparison factor times its scale, the whole.
+            band = Numerics().comparison_factor * whole
+            remaining, received, levels = whole, 0.0, []
+            for amount in amounts:
+                remaining, received = remaining - amount, received + amount
+                assert -band <= remaining  # short inside the band: the move puts the tank on 0
+                remaining = max(remaining, 0.0)
+                levels.append((remaining, received))
             if part == '* (1 / 3)':
-                remainder = opening - sum(amounts)
-                assert remainder > 0
-                amounts.append(remainder)
+                amounts.append(remaining)
+                levels.append((0.0, received + remaining))
             assert [
                 (entry.detail('destination'), entry.detail('amount'))
                 for entry in postings
                 if entry.detail('source') == f's.tank{i}'
-            ] == [(f's.sink{i}', float(amount)) for amount in amounts]
+            ] == [(f's.sink{i}', amount) for amount in amounts]
             tank, sink = found[2 * i], found[2 * i + 1]
-            sent = 0
-            for k, (remaining, received) in enumerate(zip(tank.values, sink.values, strict=True)):
-                if k < len(amounts):
-                    sent += amounts[k]
-                assert (remaining, received) == (float(opening - sent), float(sent))
-            assert sent == opening
+            for k, reading in enumerate(zip(tank.values, sink.values, strict=True)):
+                assert reading == levels[min(k, len(levels) - 1)]
+            assert 0 <= levels[-1][0] <= band
     assert left > count / 2
 
 

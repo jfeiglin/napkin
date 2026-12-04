@@ -379,10 +379,12 @@ def test_numeric_entry_inside_its_range_comparison_band_is_admitted(entry):
 @pytest.mark.parametrize(
     'initial_src, floor, initial_dst, ceiling, amount, fits',
     [
-        (1, 0, 1_000_000_000, 1_000_000_000, '0.02', False),
-        (1_000_000_000, 1_000_000_000, 0, 1, '0.02', False),
-        (1, 0, 999_999_999.99, 1_000_000_000, '0.02', False),
-        (1_000_000_000.01, 1_000_000_000, 0, 1, '0.02', False),
+        # Short by 0.02 L or 0.01 L, past the band of an end of a million litres (0.001 L); inside the
+        # band of a billion (1 L), a move puts the end on its bound (change 32 under change 37).
+        (1, 0, 1_000_000, 1_000_000, '0.02', False),
+        (1_000_000, 1_000_000, 0, 1, '0.02', False),
+        (1, 0, 999_999.99, 1_000_000, '0.02', False),
+        (1_000_000.01, 1_000_000, 0, 1, '0.02', False),
         (1_000_000_000, 0, 0, 1_000_000_000, '1000000000', True),
         (1_000_000_000.02, 1_000_000_000, 999_999_999.98, 1_000_000_000, '0.02', True),
     ],
@@ -423,13 +425,10 @@ def test_a_bounded_move_preserves_both_inventories(initial_src, floor, initial_d
         assert read(record, program, [key], [1])[0].values == (float(left),)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='change 37 makes the levels floats: six moves leave the source short of the last by roundoff, inside the band of change 29, rule 4, and the last fails (change 32); awaits a ruling',
-)
 def test_seven_moves_empty_their_source_across_a_checkpoint():
-    """Seven moves of 10/7 L transfer exactly 10 L. Subtracting the first six in floats
-    leaves less than the last request; the accumulated arithmetic allows that final transfer."""
+    """Seven moves of 10/7 L transfer exactly 10 L. Subtracting the first six in floats leaves less
+    than the last request, short by roundoff inside the band of the supply: the last move puts it on
+    0, and the sink receives the seven amounts (docs/design/decisions.md, change 32 under change 37)."""
     b = Builder(UNITS)
     amount = q(10, 'L') / 7
     yard = b.entity(
@@ -451,18 +450,3 @@ def test_seven_moves_empty_their_source_across_a_checkpoint():
     assert isinstance(stopped, Checkpoint)
     assert_resume_parity(program, config, record, live.resume())
     assert_resume_parity(program, config, record, resume(program, stopped))
-
-
-def test_a_positive_shortage_in_the_first_move_is_not_cumulative_roundoff():
-    """0.01000000000001 L exceeds the authored 0.01 L in an untouched store, by many ulps."""
-    b = Builder(UNITS)
-    yard = b.entity(
-        'yard',
-        value('supply', 'L', 0.01, lower=0, scale=1_000_000_000),
-        value('sink', 'L', 0, lower=0),
-        event('empty', after(q(1, 'h'), move(q(0.01000000000001, 'L'), this.supply, this.sink))),
-    )
-    b.setup(start(yard.empty))
-    program, config = b.finish(), Configuration(Request(1))
-    record = run(program, config)
-    assert record.failure is not None and not record.entries('move')

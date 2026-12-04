@@ -974,7 +974,24 @@ applies it, and package D2c removes the exact ledger.
   moves the level by its residue, and the record holds the residue. Rule 2 goes: no correction on
   the legs puts a stock on a bound. Rules 3, 4 and 5 stay.
 - [Change 31](#change-31): `=`, `+=` and `-=` on a stock calculate on its level. A stock has no exact
-  balance.
+  balance. An assignment that misses a bound by no more than the band of a residue of the stock there
+  puts it on the bound, as a move of the change that it writes does (`Moment.ranged`, the one test of
+  an assignment and of the ends of a move): `x -= 5 L` and `move 5 L from x to y` test `x` alike.
+- [Change 32](#change-32): a move whose result leaves an end outside its range by no more than the
+  band of a residue of the stock at that bound puts the end on the bound, as an assignment does. The
+  other end moves by exactly the amount. The difference is a residue of the end, which the engine
+  records and checks. A move that leaves an end outside by more fails and moves nothing, and a
+  leftover inside the range stays.
+- The band of a residue, of a contact or of a write (an end of a move, an assignment): the largest of
+  the band of the stock at its target, the roundoff of the arithmetic that made the level, and what
+  the level moves within the precision of the time of a contact (`numerics.residue_band`). The
+  roundoff is 32 units of the float epsilon times the traffic of the stock: what its flows carried
+  since the engine last read it, its moves in the run so far, and the amount of the write. The time
+  of a contact is a float, located to within 4 units of the float epsilon times (1 h + the time): its
+  residue may be the rate of the level times that. Float limits, no modeling tolerance.
+- These rules follow rule 4 of change 29, which stays under this change: the run fails only when it
+  breaks a hard rule by more than the band of that rule. They are the repair's reading of that rule,
+  2026-12-04; the owner sees them in the final report.
 
 **Why.** A stock had two levels: the exact balance of what its legs posted, and the float level of
 its method. About 750 of the 1,025 lines of `stocks.py` only reconcile the two. Three defects of the

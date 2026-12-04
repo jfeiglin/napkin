@@ -56,10 +56,12 @@ def stock_program(case):
         total = plus(case.moves[0][3], case.moves[1][3])
         fields = [stock('stock', upper=total), stock('bulk'), stock('receipt')]
         stages = [(b.assign(b.this.stock, litres(total)), shifts[0]), (shifts[1],)]
-    elif case.refused:
+    elif case.refused or name.endswith('.within-band'):
         dest = name.startswith('destination.')
         step = case.moves[0][3]
-        base = int(dict(case.balances)['stock'] + (step if dest else -step))
+        # A refused stage leaves the stock one step off its bound; within the band it ends on it.
+        off = (step if dest else -step) if case.refused else 0
+        base = int(dict(case.balances)['stock'] + off)
         fields = [
             stock('stock', base, 0 if dest else base, base if dest else None),
             stock('supply', 4 * step),

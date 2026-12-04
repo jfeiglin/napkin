@@ -128,14 +128,6 @@ PLAIN = ('default', 'component', 'sparse')
 # Today's disagreements: {(case, method): (section of the audit, package, reason)}. The method is the
 # run that disagrees with the default or with a reference, `default` for the default itself.
 KNOWN = {
-    **rows(
-        ['big_legs'],
-        ['sparse'],
-        '4.2',
-        'a ruling on the band of a contact residue',
-        'the level of Sparse misses 0 L at the contact by 1.1e-8 L, a few units in the last place of the '
-        'legs of the tank, outside its band of 1e-9 L (contact_residue)',
-    ),
     **rows(['relay'], PLAIN, '4.5', 'C2', 'the relay stops at 5 h (chattering), where it holds 10 L'),
     **rows(
         ['two_outflows'],

@@ -103,7 +103,7 @@ def test_a_stock_that_rests_on_its_bound_reads_its_bound(method):
 def test_a_contact_outside_its_band_stops_the_run(monkeypatch):
     """A contact whose method misses the bound by more than the band of the stock stops the run, with
     the stock, its target and the miss."""
-    monkeypatch.setattr(Books, 'band', lambda self, name, target, level: -1.0)
+    monkeypatch.setattr(Books, 'band', lambda self, name, target, level, *_: -1.0)
     record = ran(DRAIN, 12, 'sparse')[1]
     failure = record.failure
     assert failure is not None and failure.detail('kind') == 'contact_residue'

@@ -287,9 +287,9 @@ class Run:
             v = ev.val(lit(given))
         else:
             v = UNSET if f.init is None else ev.val(f.init)
-        return self._range(cell, f, ev, v, admission=f.kind == 'input')
+        return self._range(cell, f, ev, v)
 
-    def _range(self, cell, f, ev, v, *, admission=False):
+    def _range(self, cell, f, ev, v):
         lo = None if f.lo is None else ev.num(f.lo)
         hi = None if f.hi is None else ev.num(f.hi)
         scale = ev.num(f.scale) if f.scale is not None else self.model.units.get(f.unit)
@@ -308,7 +308,7 @@ class Run:
             if abs(v - lo) <= band:
                 v = lo
         self.view.bounds[cell] = (lo, hi)
-        self._in_range(cell, v, admission=admission)
+        self._in_range(cell, v)
         return v
 
     def on_stock_target(self, cell, level, bound):
@@ -329,14 +329,16 @@ class Run:
         edge = target + direction * factor * scale
         return target / (1 - factor) if abs(edge) > scale and factor < 1 else edge
 
-    def _in_range(self, cell, v, *, admission=False):
+    def _in_range(self, cell, v):
+        """A value outside its range fails the run past the comparison band of its bound (change 29,
+        rule 4)."""
         if not isinstance(v, Fraction):
             return
         lo, hi = self.view.bounds.get(cell, (None, None))
         if (lo is None or lo <= v) and (hi is None or v <= hi):
             return
         edge = lo if lo is not None and v < lo else hi
-        factor = max(self.config.rtol, self.config.atol_factor) if admission else self.config.atol_factor
+        factor = max(self.config.rtol, self.config.atol_factor)
         if abs(v - edge) > factor * max(self.own_scales[cell], abs(v), abs(edge)):
             raise RunFailed(f'{label(cell)} = {v} is outside its range [{lo}, {hi}] at t = {self.view.t} h')
 
@@ -1318,13 +1320,20 @@ class Run:
             tx.moves.append((src, dst, amount, s.origin))
             return
         after = {src: ev.cell(src) - amount, dst: ev.cell(dst) + amount}
-        for c, v in after.items():  # both inventories are checked before anything changes
+        for c, v in tuple(after.items()):  # both inventories are checked before anything changes
             lo, hi = self.view.bounds.get(c, (None, None))
-            if (lo is not None and v < lo) or (hi is not None and v > hi):
+            edge = lo if lo is not None and v < lo else hi if hi is not None and v > hi else None
+            if edge is None:
+                continue
+            if not self.on_stock_target(c, v, edge):
                 raise RunFailed(
                     f'move of {amount} from {label(src)} to {label(dst)} fails: {label(c)} would hold {v}, '
                     f'outside its range [{lo}, {hi}]; nothing is moved'
                 )
+            # An end within the band of its bound is on it, and the other end still moves the amount
+            # (change 29, rules 3 and 4; change 32 under change 37): the commit notes the difference as a
+            # write (`_publish`).
+            after[c] = edge
         tx.writes.update(after)
         tx.moves.append((src, dst, amount, s.origin))
 
@@ -1394,9 +1403,7 @@ class Run:
         for name, v in zip(event.params, args):  # each argument within its parameter's range
             if name in event.ranges:
                 cell = Cell(occ, name)
-                view.cells[cell] = self._range(
-                    cell, event.ranges[name], Ev(self, view, scope), v, admission=True
-                )
+                view.cells[cell] = self._range(cell, event.ranges[name], Ev(self, view, scope), v)
         decls = event.locals
         for i, d in enumerate(decls):
             later = _forward(d, decls[i + 1 :])

@@ -179,13 +179,6 @@ def test_an_endpoint_or_declared_rate_ceiling_preserves_the_later_contact(method
     assert seen.values == pytest.approx([1], abs=KINK_ERROR, rel=0)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='change 37 puts the stock on 0.5 L at its crossing, where the level of its method, the '
-    'difference of two levels near 1e8 L, misses it by 2e-8 L: one unit in the last place of the time '
-    'of the crossing at 1e8 L/h, outside the band of the stock (5e-10 L), so the run stops '
-    '(contact_residue); awaits a ruling on the band of a contact residue',
-)
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
 def test_half_a_litre_on_a_small_remaining_stock_cannot_be_moved_to_a_nearby_stage(method):
     source = """scenario "Half a litre near a clock crossing"
@@ -223,7 +216,10 @@ yard.cut.start()
         assert seen.values == pytest.approx([1], abs=1e-5, rel=0)
         # The final 1e-5 h before the clock provides only 0.005 L of extra
         # room. Achieving 0.5 L on that clock would spend 0.495 L beyond it.
-        # The half-litre crossing lies 5e-9 h later, under the falling cap.
+        # The half-litre crossing lies 5e-9 h later, under the falling cap. There the level of the
+        # method misses 0.5 L by 2e-8 L, the rate (1e8 L/h) times the last place of the time of the
+        # crossing: inside the band of the residue of the contact, which takes the precision of that
+        # time (docs/design/decisions.md, change 37).
         assert times(record, 'watch') == pytest.approx([1.000000005], abs=1e-12, rel=0)
 
 

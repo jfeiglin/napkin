@@ -211,9 +211,12 @@ statement fails, the run stops, and the stage commits nothing.
 | A value that a solver determines | Error: the value has two writers |
 | A value of a finished occurrence | The run stops: a finished occurrence is frozen |
 
-On a stock, `=`, `+=` and `-=` are exact. The engine calculates the new balance in exact rational
-arithmetic and checks it against the range of the stock. A new balance outside the range by more
-than the tolerance of the stock stops the run.
+On a stock, `=`, `+=` and `-=` calculate the new level in floats: a stock has one level, a float
+([numerics.md](numerics.md#contacts-and-placement)). The engine checks the new level against the
+range of the stock. A level outside the range by no more than the band of the stock at that bound
+goes on the bound. A level outside it by more stops the run. The band also takes the roundoff of the
+moves of the stock and of the change that the assignment writes, as for a move of that change:
+`x -= 5 L` and `move 5 L from x to y` test `x` alike.
 
 A number assigned to a `request` or a `capacity` replaces a formula. A later stage can give it a
 formula again with `=`. After the `=` of an assignment, a bare `in` is an error: write
@@ -237,9 +240,12 @@ mover:
 ```
 
 - The engine evaluates the amount once. It is finite and not below zero, in a unit of both stocks.
-- The engine checks both new balances against their ranges first. Then it debits and credits the
-  exact amount together.
-- A move that fails a check moves nothing, and the run stops with the stock and the amount.
+- The engine checks both new levels against their ranges first. Then it debits and credits the
+  amount, one float, together.
+- An end that the move leaves outside its range by no more than its band goes on its bound, and the
+  other end still moves the amount ([numerics.md](numerics.md#contacts-and-placement)).
+- A move that leaves an end outside its range by more moves nothing, and the run stops with the
+  stock and the amount.
 - Either end can be `readonly`. A formula or an input is no end.
 - A move of a nonzero amount at a stock of a finished occurrence is a write, and the run stops. A
   move of nothing goes on.

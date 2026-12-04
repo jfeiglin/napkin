@@ -467,11 +467,15 @@ At a contact that the engine admits, it puts the stock exactly on its bound or t
 
 1. The level of the stock's method at the contact misses the target by the **residue** of the contact
    (`Books.place`, `napkin/engine/timeline/books.py`).
-2. The engine tests the residue with the band of the stock at its target, the one test of a stock on
-   its bound (`numerics.bound_band`: the comparison factor times the largest of the stock's own
-   scale, the size of the target and the size of the level). A residue outside it stops the run
-   (`contact_residue`). Grouped contacts separate where a stock is outside that band
-   (`Way.separate_contacts`), so a contact that joins a moment is inside it.
+2. The engine tests the residue with the band of a residue (`numerics.residue_band`): the largest of
+   the band of the stock at its target, the one test of a stock on its bound (`numerics.bound_band`:
+   the comparison factor times the largest of the stock's own scale, the size of the target and the
+   size of the level), the roundoff of the amounts that made the level (`numerics.SUM_ROUNDOFF` times
+   what its legs carried since the books last read it and the amounts of its moves, `Books.traffic`),
+   and its net rate times the precision of the time of the contact (`Books.rate`). The last two are
+   read only for a residue outside the band of the stock. A residue outside the band of a residue
+   stops the run (`contact_residue`). Grouped contacts separate where a stock is outside the band of
+   the stock (`Way.separate_contacts`), so a contact that joins a moment is inside it.
 3. The stock takes its target, and its method continues from there (`contacts.put_bounds`,
    `Books.install`). The record holds the residue.
 4. A stock that meets two distinct targets at one moment keeps the level of its method, which must be
@@ -502,12 +506,18 @@ write of the round, the level that a contact placed, the trajectory of the metho
   tail.
 - **A stage.** A stage sees its own earlier writes (`Moment.stage_level`). `=`, `+=` and `-=` on a
   stock calculate on its level ([change 31](../design/decisions.md#change-31), amended by change 37),
-  and store a float. An assignment that misses a bound by less than the tolerance of the stock puts
-  the stock on the bound.
+  and store a float. An assignment that misses a bound by no more than the band of a residue of the
+  stock there puts the stock on the bound, and one that misses it by more stops the run: the test of
+  an end of a move of the change that the assignment writes (`Moment.assigned`, `Moment.ranged`).
 - **A move.** A `move` subtracts one float from its source and adds the same float to its destination
-  ([change 32](../design/decisions.md#change-32)). It checks both results against the ranges of the
-  stocks before it writes either. When a result is outside a range, the move fails and moves nothing.
-  A move whose amount is the source stock itself moves the whole level of that stock.
+  ([change 32](../design/decisions.md#change-32), amended by change 37). It checks both results
+  against the ranges of the stocks before it writes either (`Moment.ranged`). An end outside its
+  range by no more than the band of a residue there goes on its bound: the other end moves the
+  amount, and the commit books the difference as a residue of the end (`Books.book`). The band takes
+  the roundoff of the moves of the stock in the run so far (`Books.moved`, from the trace), those of
+  the stage and this one (`Moment.moved`). When a result is outside a range by more, the move fails
+  and moves nothing. A move whose amount is the source stock itself moves the whole level of that
+  stock.
 - **A new instance.** When a set is built again, the new instance starts from the level at which the
   old one left each stock (`Ways.retire`).
 
