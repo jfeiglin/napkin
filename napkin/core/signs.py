@@ -3,12 +3,15 @@ where it is zero, and None where the analysis does not know.
 
 `of(node, known)` is a fold of the expression (`fold`). The caller settles the nodes that it knows
 (`known`): a fixed value, the bounds of a stored number, a number written in place. The sign of each
-other node is by its operation, from the signs of its arguments, read from the left:
+other node is by its operation, from the signs of its arguments, read from the left. An operation
+has the sign of its linear rule (`ops.Operation.linear`, `RULES`), but for the functions that this
+module names:
 
-- `-x`, `+x`, `x + y`, `x - y` (the rule `sum` of `ops.LINEAR_RULES`): the sign of each argument
-  times 1 or -1 as `monotone` says; an argument of sign 0 adds nothing, and the others agree;
-- `x * y`: 0 where a factor is 0, else the product of the signs; `x / y`: 0 where the dividend is 0,
-  else the product of the signs (a divisor of sign 0 gives 0);
+- the rule `sum` (`-x`, `+x`, `x + y`, `x - y`): the sign of each argument times 1 or -1 as `monotone`
+  says; an argument of sign 0 adds nothing, and the others agree;
+- the rule `product` (`x * y`): 0 where a factor is 0, else the product of the signs; the rule
+  `quotient` (`x / y`): 0 where the dividend is 0, else the product of the signs (a divisor of sign 0
+  gives 0); the rule `choice` gives no sign;
 - `max`: 1 where an argument is never below zero; `min`: -1 where an argument is never above;
 - `sum(...)`, and `max` and `min` otherwise: the one sign of all the arguments;
 - `abs`: 1; `q`: the sign of its number (the scale of a unit is above zero).
@@ -99,22 +102,21 @@ def _unknown(_, node):
     return None
 
 
+# The sign of each rule of `ops.LINEAR_RULES`: a choice has none here.
+RULES = {'sum': _summed, 'product': _product, 'quotient': _quotient, 'choice': _unknown}
+if RULES.keys() != ops.LINEAR_RULES.keys():
+    raise LookupError(f'the signs of the linear rules: {sorted(RULES.keys() ^ ops.LINEAR_RULES.keys())}')
+# The handler of each operation is the sign of its linear rule, but for the functions below; an
+# operation with no rule has no sign here.
 TABLE = ops.handlers(
     'the sign of an expression',
     {
-        **dict.fromkeys(('neg', 'pos', 'add', 'sub'), _summed),
-        'mul': _product,
-        'div': _quotient,
+        **{name: RULES.get(operation.linear, _unknown) for name, operation in ops.OPERATIONS.items()},
+        'sum': _listed,
         'max': _extreme(1),
         'min': _extreme(-1),
-        'sum': _listed,
         'abs': _magnitude,
         'q': _quantity,
-        **dict.fromkeys(
-            ('not', 'and', 'or', 'eq', 'ne', 'lt', 'le', 'gt', 'ge', 'if', 'pow', 'any', 'all', 'clip'),
-            _unknown,
-        ),
-        **dict.fromkeys(('within', 'sqrt', 'exp', 'expm1', 'ln', 'log1p', 'erf'), _unknown),
     },
 )
 
