@@ -146,21 +146,10 @@ def _turn_sign(d, c, b, a, minimum):
     return (value > 0) - (value < 0)
 
 
-def _distinct_turn(level, sign, c, b, a, minimum):
-    """Does the extremum of a step starting on this face reach a different float?"""
-    direction = -1 if minimum else 1
-    neighbor = math.nextafter(level, direction * sign * math.inf)
-    if math.isinf(neighbor):
-        return True  # no finite neighboring face in this direction
-    # Compare the exact extremum with the midpoint, even when that midpoint is
-    # half the smallest subnormal. At the midpoint respect ties-to-even.
-    midpoint = (Fraction(neighbor) - Fraction(level)) * int(sign) / 2
-    side = _turn_sign(-midpoint, c, b, a, minimum)
-    return side == direction or (not side and float((Fraction(neighbor) + Fraction(level)) / 2) != level)
-
-
-def _first_arrival(initial, level, sign, c, b, a, start, end, last):
-    """First arrival from the negative side of one signed coordinate cubic."""
+def _first_arrival(initial, level, sign, c, b, a, start, end, last, band=0.0):
+    """First arrival from the negative side of one signed coordinate cubic. A piece that starts in the
+    band of its level, at the level or past it, has its first event by the rule of the band
+    (`_band_event`)."""
 
     d = (initial - level) * sign
     exact_d = None
@@ -185,38 +174,10 @@ def _first_arrival(initial, level, sign, c, b, a, start, end, last):
 
     before = start
     first = d if start == 0 else gap(start)
+    if 0 <= first < band:
+        return _band_event(initial, level, sign, c, b, a, start, end, last, band)
     stops = [(x, minimum) for x, minimum in _turns(c, b, a) if start < x < end]
     stops.append((end, None))
-    if start == 0 and initial == level:
-        # A cubic fitted at an existing contact can turn outward by less than
-        # half a representable stock value before really leaving inward. Arm a
-        # return only after a distinguishable departure. For a true outward
-        # departure, keep the mathematical root of the lobe that reaches it.
-        interior = None
-        for i, (x, minimum) in enumerate(stops):
-            if minimum is None and last is not None:
-                value, distinct = last, last != 0
-            else:
-                value = gap(x, minimum)
-                if minimum is not None:
-                    distinct = _distinct_turn(level, sign, c, b, a, minimum)
-                else:
-                    at = Fraction(x)
-                    distance = ((Fraction(a) * at + Fraction(b)) * at + Fraction(c)) * at
-                    try:
-                        distinct = float(Fraction(level) + int(sign) * distance) != level
-                    except OverflowError:
-                        distinct = True
-            if value < 0:
-                interior = i, x, value
-            if distinct:
-                if interior is None:
-                    return start
-                index, before, first = interior
-                stops = stops[index + 1 :]
-                break
-        else:
-            return None
     for after, minimum in stops:
         final = last if after == end and last is not None else gap(after, minimum)
         if before == start and first == 0 and final > 0:
@@ -239,25 +200,52 @@ def _first_arrival(initial, level, sign, c, b, a, start, end, last):
     return None
 
 
-def bound_crossings(output, start, end, rows, levels, directions, *, accepted_end=None):
+def _band_event(initial, level, sign, c, b, a, start, end, last, band):
+    """The first event of a signed coordinate cubic whose piece starts in the band of its level, at the
+    level or past it (`numerics.on_bound`): none at the start. The event is the first exit from the band
+    past the level, or, after an exit from the band on the inside, the first arrival at the level. So a
+    cubic fitted at a contact can turn outward by less than the band before it leaves inward, and a
+    cubic that stays in the band has no event."""
+    past = _first_arrival(
+        initial, level + sign * band, sign, c, b, a, start, end, None if last is None else last - band
+    )
+    if past is not None:
+        past = max(past, math.nextafter(start, math.inf))
+    inside = _first_arrival(
+        initial, level - sign * band, -sign, -c, -b, -a, start, end, None if last is None else -(last + band)
+    )
+    if inside is None or (past is not None and past <= inside):
+        return past
+    found = _first_arrival(initial, level, sign, c, b, a, inside, end, last)
+    return past if found is None else found
+
+
+def bound_crossings(output, start, end, rows, levels, directions, bands=None, *, accepted_end=None):
     """First outward arrivals at the supplied stock faces in a Radau step or subinterval.
 
     Return (physical time, position in rows), in chronological order. A repeated
     row can name both faces. Each candidate cubic is split at its extrema: its
     endpoints alone can miss a complete excursion. An exact tangency approached
     from the interior counts. A stationary face or an inward departure does not.
-    When supplied, accepted_end is the accepted full state at end.
+    `bands` gives the band of each face (`numerics.bound_band`; none where it is
+    not given): a row that starts in its band, at its face or past it, follows
+    the rule of the band (`_band_event`). When supplied, accepted_end is the
+    accepted full state at end.
     """
     if end <= start or not len(rows) or not hasattr(output, 'Q'):
         return []
     rows, levels, directions = np.asarray(rows), np.asarray(levels), np.asarray(directions)
+    bands = np.zeros(len(rows)) if bands is None else np.asarray(bands, dtype=float)
     coefficients = output.Q[rows]
     offsets = output.y_old[rows] - levels
     # On x in [0,1], the distance from y_old is at most the sum of the absolute
     # coefficients. Round the enclosure outward, then inspect just the nearby
     # moving rows (including ones whose accepted endpoint certifies a contact).
+    # A row in its band can leave it past its face: its band widens the enclosure.
     reach = np.abs(coefficients).sum(axis=1)
-    nearby = (reach > 0) & (np.abs(offsets) <= np.nextafter(reach * (1 + 4 * math.ulp(1.0)), np.inf))
+    nearby = (reach > 0) & (
+        np.abs(offsets) <= np.nextafter((reach + bands) * (1 + 4 * math.ulp(1.0)), np.inf)
+    )
     final = None
     if accepted_end is not None:
         final = (np.asarray(accepted_end)[rows] - levels) * directions
@@ -278,6 +266,7 @@ def bound_crossings(output, start, end, rows, levels, directions, *, accepted_en
             lo,
             hi,
             float(final[k]) if final is not None else None,
+            float(bands[k]),
         )
         if at is not None:
             if at == lo:

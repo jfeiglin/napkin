@@ -288,7 +288,7 @@ class Component:
         last = np.array(solution(found.end) if numerical is None else numerical.y[:, -1], dtype=float)
         if numerical is not None:
             if found.end <= start:
-                raise SimulationError('Integration made no progress at a boundary', kind='integration_failed')
+                raise SimulationError('Integration made no progress at a boundary', kind='no_progress')
             # The accepted points of the solver are checked too: a fine output cannot hide a state
             # outside its bounds.
             for k in range(len(numerical.t) - 1):

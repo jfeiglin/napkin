@@ -28,20 +28,23 @@ import numpy as np
 
 from .continuous import dense, highs
 from .failures import SimulationError
+from .numerics import bound_band, on_bound
 
 
 @dataclass(frozen=True)
 class ArmedFaces:
-    """Stock rows and directed levels watched throughout one numerical segment."""
+    """Stock rows and directed levels watched throughout one numerical segment, each with its band
+    (`dense.bound_crossings`): the band of the stock at its bound, and none for a release."""
 
     rows: np.ndarray
     levels: np.ndarray
     directions: np.ndarray
+    bands: np.ndarray
     kinds: tuple[str, ...]
 
     def crossings(self, output, start, end, accepted_end=None):
         for at, i in dense.bound_crossings(
-            output, start, end, self.rows, self.levels, self.directions, accepted_end=accepted_end
+            output, start, end, self.rows, self.levels, self.directions, self.bands, accepted_end=accepted_end
         ):
             yield at, int(self.rows[i]), self.kinds[i]
 
@@ -63,16 +66,10 @@ class StockFaces:
         self.high_floor = np.where(np.isfinite(upper), np.maximum(scales, np.abs(upper)), 0.0)
 
     def at_lower(self, i, value):
-        bound = self.lower[i]
-        return value <= bound or (
-            math.isfinite(bound) and value - bound <= self.factor * max(self.low_floor[i], abs(value))
-        )
+        return bool(on_bound(value, self.lower[i], -1, self.factor, self.low_floor[i]))
 
     def at_upper(self, i, value):
-        bound = self.upper[i]
-        return value >= bound or (
-            math.isfinite(bound) and bound - value <= self.factor * max(self.high_floor[i], abs(value))
-        )
+        return bool(on_bound(value, self.upper[i], 1, self.factor, self.high_floor[i]))
 
     def trial(self, values):
         """Extend the field to an integrator trial outside its physical domain."""
@@ -90,7 +87,7 @@ class StockFaces:
         distance = (target - value) / slope
         if distance <= 0:
             floor = self.low_floor[row] if lower else self.high_floor[row]
-            band = self.factor * max(floor, abs(value))
+            band = float(bound_band(self.factor, floor, value))
             if abs(value - target) > band:
                 raise SimulationError(
                     f'{name}: the accepted transfers move it past its bound at {at:g} h', kind='past_bound'
@@ -99,40 +96,55 @@ class StockFaces:
             distance = (beyond - value) / slope
         return max(math.nextafter(at, math.inf), at + distance)
 
+    def bands(self, rows, directions):
+        """The band of each stock of `rows` at its lower bound (direction -1) or its upper bound (1):
+        the comparison band of the stock there (`numerics.bound_band`)."""
+        lower = np.asarray(directions) < 0
+        floor = np.where(lower, self.low_floor[rows], self.high_floor[rows])
+        return bound_band(self.factor, floor, np.where(lower, self.lower[rows], self.upper[rows]))
+
     def armed(self, low, high, *, releases=None):
-        """Free stocks watch their finite bounds. A coordinate-based release watches
-        an inward displacement from the actual accepted level of its held stock."""
+        """Free stocks watch their finite bounds, each with its band (`bands`): a step that starts in
+        the band of a bound, at the bound or past it, has no event at its start
+        (`dense.bound_crossings`). A held stock (`releases`: the levels at which they are held) watches
+        the edge of the band of its bound on the inside, and at least the next float past its level:
+        past that edge, the stock is no longer on its bound (`numerics.on_bound`)."""
         free = ~(low | high)
         watches = [
-            (free & np.isfinite(self.lower), self.lower, -1, 'lower bound'),
-            (free & np.isfinite(self.upper), self.upper, 1, 'upper bound'),
+            (free & np.isfinite(self.lower), -1, 'lower bound'),
+            (free & np.isfinite(self.upper), 1, 'upper bound'),
         ]
         if releases is not None:
-            held, atol = releases
-            # A positive allowance can round away at a large accepted stock. Its
-            # release must still require a change in the inward direction.
-            above = np.maximum(held + atol, np.nextafter(held, np.inf))
-            below = np.minimum(held - atol, np.nextafter(held, -np.inf))
-            watches.extend(((low, above, 1, 'release'), (high, below, -1, 'release')))
-        rows, levels, directions, kinds = [], [], [], []
-        for mask, limits, direction, kind in watches:
+            watches.extend(((low, -1, 'release'), (high, 1, 'release')))
+        rows, levels, directions, bands, kinds = [], [], [], [], []
+        for mask, side, kind in watches:
             selected = np.flatnonzero(mask)
+            band = self.bands(selected, side)
+            bound = (self.lower if side < 0 else self.upper)[selected]
+            level, direction = bound, side
+            if kind == 'release':
+                past = np.nextafter(releases[selected], -side * np.inf)
+                edge = bound - side * band
+                level = np.maximum(edge, past) if side < 0 else np.minimum(edge, past)
+                band, direction = np.zeros(selected.size), -side
             rows.append(selected)
-            levels.append(limits[selected])
+            levels.append(level)
             directions.append(np.full(selected.size, direction, dtype=int))
+            bands.append(band)
             kinds.extend([kind] * selected.size)
         return ArmedFaces(
-            np.concatenate(rows), np.concatenate(levels), np.concatenate(directions), tuple(kinds)
+            np.concatenate(rows),
+            np.concatenate(levels),
+            np.concatenate(directions),
+            np.concatenate(bands),
+            tuple(kinds),
         )
 
     def flags(self, values, rows=slice(None)):
-        magnitude = np.abs(values)
-        low = np.isfinite(self.lower[rows]) & (
-            values - self.lower[rows] <= self.factor * np.maximum(self.low_floor[rows], magnitude)
-        )
-        high = np.isfinite(self.upper[rows]) & (
-            self.upper[rows] - values <= self.factor * np.maximum(self.high_floor[rows], magnitude)
-        )
+        """Whether each stock of `rows` is on its lower and on its upper bound (`numerics.on_bound`):
+        the flags that `departure.settle` starts from."""
+        low = on_bound(values, self.lower[rows], -1, self.factor, self.low_floor[rows])
+        high = on_bound(values, self.upper[rows], 1, self.factor, self.high_floor[rows])
         return low, high
 
 

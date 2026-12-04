@@ -6,18 +6,24 @@ The model: a tank whose two outflows are cut off when it is empty (`... if tank 
 an inflow that is less than what they ask. Above zero the tank falls; at zero the outflows stop and
 the tank rises. The oracles: the closed form of the time at which the tank empties, and the closed
 form of the same tank without the condition, whose outflows get what comes in when it is empty.
+
+A segment whose first event is at its start does not chatter: it stops with `no_progress`, and the
+message of `Sparse._failed` names that event.
 """
+
+import math
 
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.continuous import integrate
+from napkin.engine.continuous import dense, integrate
 from napkin.engine.continuous.integrate import Limit
 from napkin.engine.numerics import STALLED_STEPS
 from napkin.engine.timeline import sparse
 from napkin.program.build import SOURCE, Builder, endpoint, flow, formula, ifelse, input_, q, this, value
 from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
+from tests.audit.repro import ran
 
 DEMAND = 1e5  # people/h
 SHARES = (1 / 3, 2 / 7)
@@ -136,3 +142,21 @@ def test_a_segment_is_stalled_after_so_many_accepted_steps_in_a_row_that_are_too
         assert not limit.accepted(t, t + short)
         t += short
     assert limit.accepted(t, t + short)
+
+
+def test_a_segment_whose_first_event_is_at_its_start_stops_with_no_progress_and_names_the_event(monkeypatch):
+    """A segment whose first event is at its start stops the run with `no_progress`. The message says
+    what the solver did: the event, its stock, and the level of the stock against its bound and its
+    band. It does not list the conditions of the set. tank.level of tangent.scn (audit 4.3) leaves its
+    bound at 1000/sqrt(2) h. Here a step that starts on its bound has an event at its start, the rule
+    before the band (`dense._band_event` gives the start of the step)."""
+    monkeypatch.setattr(dense, '_band_event', lambda *arguments: arguments[6])
+    _, record = ran('tangent')
+    failure = record.failure
+    assert failure.detail('kind') == 'no_progress'
+    assert failure.t == pytest.approx(1000 / math.sqrt(2), rel=1e-9)
+    message = failure.detail('message')
+    assert 'Integration made no progress: the segment ends at its start' in message
+    assert 'a lower bound event of tank.level, whose level 1.0 is 0.0 from its lower bound 1.0' in message
+    assert 'against a band of 1e-09' in message
+    assert 'chattering' not in message

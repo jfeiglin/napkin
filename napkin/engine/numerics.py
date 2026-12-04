@@ -25,6 +25,25 @@ RELEASE_EXACT_FACTOR = Fraction(1, 10**12)
 SUM_ROUNDOFF = 32 * np.finfo(float).eps
 """The roundoff of a float sum, as a part of its gross size (of a row: of its largest term)."""
 
+
+# A stock on its bound (`allocation.StockFaces`), and the band of a bound that a step leaves
+# (`continuous.dense.bound_crossings`).
+
+
+def bound_band(factor, floor, level):
+    """The comparison band of a stock at one of its bounds (change 29): `factor`, the factor of the band
+    (`Numerics.comparison_factor`), times the larger of `floor` and the size of the level. `floor` is the
+    larger of the scale of the stock and the size of the bound. Also for arrays."""
+    return factor * np.maximum(floor, np.abs(level))
+
+
+def on_bound(level, bound, direction, factor, floor):
+    """Whether a level is on a finite bound: in the comparison band of the stock there (`bound_band`),
+    or past the bound. `direction` is -1 for a lower bound and 1 for an upper bound. This is the one test
+    of a stock on its bound. Also for arrays."""
+    return np.isfinite(bound) & (direction * (bound - level) <= bound_band(factor, floor, level))
+
+
 # Integration (`continuous.integrate`, `continuous.rate_guard`).
 
 ROOT_TOLERANCE = 4 * np.finfo(float).eps

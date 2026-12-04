@@ -48,6 +48,7 @@ napkin run docs/audit/repro/pulse.scn --value tank.seen --at 19h
 | `order_two_tanks.scn` | 4.4 | Lines | `src.f1.actual_rate` = 1.0 L/h, `src.f2.actual_rate` = 0.0 L/h. No failure. | |
 | `relay.scn` | 4.5 | Component | Stops at 5 h: "chattering: the rates switch back and forth at plant.stock; neither side of it holds". By design. | Stops at 5 h. The message has a second clause "chattering: …" about a condition that the model does not hold. |
 | `soft_request.scn` | 3.3 | Lines | `tank.fill.actual_rate` = 3.0 L/h at a request of 1.0 L/h. By design (D15). | |
+| `tangent.scn` | 4.3 | Sparse | At `b87e85c`: stops at 707.107 h, "Integration made no progress". The release takes a net rate of 1e-12 L/h. The cubic of the next step dips 2.5 units in the last place below the bound, and the search for a crossing gives the start of the step. | The same. |
 
 ## The scripts
 

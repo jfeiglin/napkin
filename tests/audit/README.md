@@ -19,7 +19,7 @@ a closed form, the reference interpreter, the reference of high precision
 
 | File | Reproductions |
 | --- | --- |
-| `test_repro_models.py` | `slide`, `order_one_tank`, `order_two_tanks`, `tier`, `big_legs`, `big_legs_scaled`, `refuse`, `remedy_formula`, `remedy_copy`, `soft_request` |
+| `test_repro_models.py` | `slide`, `order_one_tank`, `order_two_tanks`, `tier`, `big_legs`, `big_legs_scaled`, `refuse`, `remedy_formula`, `remedy_copy`, `soft_request`, `tangent` |
 | `test_repro_feedback.py` | `goal_plain`, `goal_max`, `logistic`, `relay` and the four `pulse` models, against the reference of high precision |
 | `test_repro_scripts.py` | `window.py`, `boundary_150.py`, `component_refusals.py`, `uncaught_refusals.py`, `front_ends.py`, `oracle_rises.py`, and a declared solver over 21 stocks that move (section 3.8) |
 | `test_repro_resume.py` | `resume.py` on washington_dc (a `deep` test), and `models/resume_rest.scn`, a small model with a Sparse set |
