@@ -13,10 +13,10 @@ import math
 
 import pytest
 
-import napkin.engine.continuous.integrate as integrate
 from napkin.engine import read, run
 from napkin.program.build import SINK, SOURCE, Builder, flow, formula, input_, q, this, value
 from napkin.program.config import Configuration, Numerics, Request
+from napkin.program.record import Key
 from tests.engine.test_threshold_transfer_placement import use_method
 
 YEAR_H = 8760.0
@@ -61,23 +61,17 @@ def closed_form(t):
     return CAPACITY / (1 + (CAPACITY / X0 - 1) * math.exp(-GROWTH * t))
 
 
-def population(cap, years, monkeypatch=None):
+def population(cap, years):
     """The population at the end of each of `years` in a run with the step cap `cap`, and the
-    lengths of the steps of its solver."""
-    lengths = []
-    if monkeypatch is not None:
-        original = integrate.radau
-
-        def counted(*args, **kwargs):
-            result = original(*args, **kwargs)
-            lengths.extend(float(b - a) for a, b in zip(result.t, result.t[1:], strict=False))
-            return result
-
-        monkeypatch.setattr(integrate, 'radau', counted)
+    lengths of the pieces of its record. The population moves all the time, so each piece is a curve:
+    each step of the solver gives one piece at least, and no two pieces of curves join (`record.py`).
+    So the pieces are at least as many as the steps, and none is longer than its step."""
     program = logistic()
     record = run(program, Configuration(Request(HORIZON), numerics=Numerics(max_step=cap)))
     assert record.failure is None
     (x,) = read(record, program, ['s.x'], [years_ * YEAR_H for years_ in years])
+    starts = [piece.t for piece in record.history(Key('s', ('x',))).pieces]
+    lengths = [b - a for a, b in zip(starts, [*starts[1:], HORIZON], strict=True)]
     return x.values, lengths
 
 
@@ -88,11 +82,12 @@ def test_a_coarse_cap_follows_the_closed_form_over_twenty_years():
 
 
 @pytest.mark.deep
-def test_the_cap_is_the_interval_of_the_checks_and_not_the_longest_step_of_the_solver(monkeypatch):
+def test_the_cap_is_the_interval_of_the_checks_and_not_the_longest_step_of_the_solver():
     """With a cap of 1 h, over twenty years of slow growth the solver takes steps of many hours where
-    its own control of the error allows them: far fewer steps than the hours of the run. The record
-    follows the closed form at the ends of the years and between them."""
+    its own control of the error allows them: far fewer steps than the hours of the run, and a piece
+    of the record longer than 100 h lies in one step. The record follows the closed form at the ends
+    of the years and between them."""
     years = (0.37, 1, 4.5, 5, 10, 13.21, 15, 20)
-    found, lengths = population(1, years, monkeypatch)
+    found, lengths = population(1, years)
     assert max(lengths) > 100 and len(lengths) < HORIZON / 20
     assert found == pytest.approx([closed_form(y * YEAR_H) for y in years], rel=1e-8)

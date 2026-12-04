@@ -16,10 +16,8 @@ Each test also states the property that makes it a test of the long steps: the s
 steps than the run has caps, or one of its steps holds the times that the test is about.
 """
 
-import functools
-import importlib
 import math
-from itertools import pairwise
+from dataclasses import replace
 
 import pytest
 from scipy.optimize import brentq
@@ -29,7 +27,7 @@ from napkin.engine.continuous.kernels import MatrixExponential
 from napkin.engine.timeline import Plan, Run
 from napkin.program import build
 from napkin.program.build import SOURCE, Builder, flow, formula, fsum, ifelse, input_, q, t, this, value
-from napkin.program.config import Configuration, Numerics, Request
+from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
 
 UNITS = {'h': {'time': 1}, 'day': ({'time': 1}, 24)}
@@ -55,20 +53,13 @@ def at(record, program, path, *times):
     return reading.values
 
 
-def solver_steps(program, hours):
-    """The steps (start, end) that the solver accepted in the numerical segments of the components
-    of a run, from a run of the components alone."""
-    made = Run(Plan.of(program, configured(hours)))
-    _, _, ways = made.prepare()
-    steps = []
-    for component in (way.component for way in ways if hasattr(way, 'component')):
-        while component.state.time < hours:
-            segment = component.next(hours)
-            if segment.numerical is not None:
-                times = segment.numerical.t
-                steps += list(pairwise(times))
-            component.proceed(segment)
-    return steps
+def moving_pieces(record, field, rows):
+    """The pieces of the record in which the value `field` of the cells of `rows` moves: each step of
+    the solver gives one piece at least where the value moves, a curve, and no two pieces of curves
+    join (`record.py`), so the count of these pieces is no less than the count of the steps in which
+    the values move."""
+    pieces = [piece for row in rows for piece in record.history(Key(f'cells[{row}]', (field,))).pieces]
+    return [piece for piece in pieces if piece.curve is not None]
 
 
 # ---- a crossing in a long quiet time ------------------------------------------------------------------
@@ -105,21 +96,21 @@ def test_a_crossing_in_a_long_quiet_time_is_where_the_closed_form_puts_it_with_f
         )
     lost = [at(record, program, f'cells[{row}].gone', 200 * DAY)[0] for row in range(len(starts))]
     assert lost == pytest.approx([start - mark for start in starts], rel=part)
-    steps = solver_steps(program, 200 * DAY)
-    assert 0 < len(steps) < sum(times) / 4
+    assert 0 < len(moving_pieces(record, 'level', range(len(starts)))) < sum(times) / 4
 
 
 # ---- a short pulse in a long quiet time ---------------------------------------------------------------
 
 
-def test_a_short_pulse_of_a_rate_in_a_long_quiet_time_is_not_jumped_over(monkeypatch):
+@pytest.mark.parametrize('method', [None, 'sparse'], ids=['component', 'sparse'])
+def test_a_short_pulse_of_a_rate_in_a_long_quiet_time_is_not_jumped_over(method):
     """The rate of each cell is a pulse of a tenth of an hour, or half of that, at one time of 42
     days, and nothing else: the cell ends at the area of its pulse. Before its pulse a cell does not
     move, so the solver takes steps of many caps there, and a step over the pulse reads the rate at
     no time inside it. The engine reads the rate at each half of a cap inside a long step and does
     not use the step. The pulses are at a whole cap, at a half, between the two, early in the run;
-    the last one is narrow, and in the middle between two whole caps. A solver that the cap limits
-    finds them all too, with more than twice as many steps."""
+    the last one is narrow, and in the middle between two whole caps. The area of each cell says that
+    no pulse is jumped over, on each method (the step cap has one meaning: `loop.Cap`)."""
     pulses = [(500.25, 0.1), (500.0, 0.1), (499.75, 0.1), (123.4, 0.1), (700.5, 0.05)]
     rate = build.call('exp', -(((t - this.center) / this.width) ** 2)) * q(1, '1/h')
     parts = (
@@ -130,17 +121,33 @@ def test_a_short_pulse_of_a_rate_in_a_long_quiet_time_is_not_jumped_over(monkeyp
     )
     program = cells(parts, [{'center': center, 'width': width} for center, width in pulses], total='filled')
     areas = [width * math.sqrt(math.pi) for _, width in pulses]
-    record = run(program, configured(42 * DAY))
+    record = run(program, replace(configured(42 * DAY), method=method))
     found = [at(record, program, f'cells[{row}].filled', 42 * DAY)[0] for row in range(len(pulses))]
     assert found == pytest.approx(areas, rel=1e-6)
     assert at(record, program, 'total', 42 * DAY) == pytest.approx([sum(areas)], rel=1e-7)
-    long = solver_steps(program, 42 * DAY)
-    # The same solver, with the step cap of the run as its longest step.
-    integrate = importlib.import_module('napkin.engine.continuous.integrate')
-    monkeypatch.setattr(integrate, 'radau', functools.partial(integrate.radau, max_step=Numerics().max_step))
-    limited = solver_steps(program, 42 * DAY)
-    assert max(b - a for a, b in limited) <= 1.0 + 1e-12 < max(b - a for a, b in long)
-    assert 0 < len(long) < len(limited) / 2
+
+
+@pytest.mark.parametrize('method', [None, 'sparse'], ids=['component', 'sparse'])
+def test_a_short_pulse_of_a_rate_that_reads_a_moving_level_is_not_jumped_over(method):
+    """The pulses of the test above, of a level that rises at 1 h/h from 0 h in place of the time: the
+    rate reads a store, so no guard of the rates of the clock sees the pulse between the points of a
+    step (`rate_guard`). Only the field at each half of the cap inside a long step sees it, on each
+    method (`loop.Cap`). The area of each cell is that of its pulse."""
+    pulses = [(500.25, 0.1), (500.0, 0.1), (499.75, 0.1), (123.4, 0.1), (700.5, 0.05)]
+    rate = build.call('exp', -(((this.level - this.center) / this.width) ** 2)) * q(1, '1/h')
+    parts = (
+        input_('center', 'h', 500),
+        input_('width', 'h', 0.1),
+        value('level', 'h', 0, scale=1),
+        value('filled', '', 0, scale=1),
+        flow('rise', SOURCE, this.level, request=q(1, 'h/h')),
+        flow('burst', SOURCE, this.filled, request=formula(rate)),
+    )
+    program = cells(parts, [{'center': center, 'width': width} for center, width in pulses], total='filled')
+    areas = [width * math.sqrt(math.pi) for _, width in pulses]
+    record = run(program, replace(configured(42 * DAY), method=method))
+    found = [at(record, program, f'cells[{row}].filled', 42 * DAY)[0] for row in range(len(pulses))]
+    assert found == pytest.approx(areas, rel=1e-6)
 
 
 # ---- a bound inside a long step ------------------------------------------------------------------------
@@ -171,7 +178,8 @@ def test_a_level_that_reaches_its_bound_inside_a_long_step_is_held_there_from_th
             [0, 0], abs=1e-9
         )
     assert at(record, program, 'total', 40 * DAY) == pytest.approx([3 * start], rel=1e-9)
-    assert 0 < len(solver_steps(program, 40 * DAY)) < sum(math.atan(start) / pace for pace in paces) / 4
+    steps = moving_pieces(record, 'level', range(len(paces)))
+    assert 0 < len(steps) < sum(math.atan(start) / pace for pace in paces) / 4
 
 
 def test_a_flow_whose_rate_goes_below_zero_inside_a_long_step_stops_the_run():
@@ -199,7 +207,7 @@ def test_a_flow_whose_rate_goes_below_zero_inside_a_long_step_stops_the_run():
     levels = [0.5 * math.exp(-pace * (0.4 * hours - rise * hours * hours / 2)) for rise in rises]
     found = [at(record, program, f'cells[{row}].level', hours)[0] for row in range(len(rises))]
     assert found == pytest.approx(levels, rel=200 * 1e-9)
-    assert 0 < len(solver_steps(program, hours)) < 3 * hours / 4
+    assert 0 < len(moving_pieces(record, 'level', range(len(rises)))) < 3 * hours / 4
     below = cells(parts, [{'rise': 0.0003}, {'rise': 0.001}])
     record = run(below, configured(hours))
     assert record.failure.detail('kind') == 'bad_setting'
