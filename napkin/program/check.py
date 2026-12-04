@@ -33,7 +33,8 @@ The codes:
 - `kind`: a record whose kind and contents disagree (a formula without a `Formula`, a range on a
   yes/no, a flow with legs and ends, a parameter with an initializer, an unknown rating, a reference
   to an occurrence that is no local of an event or starts from no path of an occurrence of its
-  event, `parts.OccurrenceType`).
+  event, `parts.OccurrenceType`; a stored value, an input or a formula that holds members, which
+  a link or a collection holds, or a distribution, which a distribution or an input holds).
 - `link_unset`, `no_value`: a member that leaves a link without a row, or a value with no starting
   value (D4).
 - `two_writers`: a value or a rate that a solver determines and a stage, a second solver or a flow
@@ -46,7 +47,8 @@ The codes:
 - `flow_end`, `parameter_end`, `route_end`, `flow_units`, `move_end`: a flow's end that is no stored
   number, or `SINK` as a source; a parameter as an end (D13); `SOURCE` or `SINK` at an end of a
   reversible route; ends of two dimensions, or a rate whose unit is not the end's per time; a
-  move's end that is no stored number.
+  move's end that is no stored number; a path to the outflow or the inflow of what is no stored
+  number, or of a side that no flow can meet and no setting sets (`Resolver.met`).
 - `formula_draws`: a draw in a formula, or in a condition that is read again (a
   trigger, a reset, a gate, a where, a status, an assertion, a solver).
 - `trigger_start`: a trigger that does anything but start its own event.
@@ -60,11 +62,15 @@ The codes:
 - `unit`, `type`: an expression that breaks a rule of units of its operations (`core.units`: `+`
   of litres and hours, `exp` of litres), or whose place takes another unit or type (an initializer,
   a bound, a request, a delay, an assignment, a test that is no yes/no); `unit` among numbers and
-  `type` otherwise. A bare zero has every unit of a number (`typed`).
+  `type` otherwise. A bare zero has every unit of a number (`typed`). Also `type`: a read of what
+  gives no value (a flow, an endpoint, an event, a solver, an allocation, `SOURCE` or `SINK`), a
+  sum, a min or a max of what are no numbers, and a `where` over flows that reads an end of a flow
+  other than in `==` or `!=` with a stored number or with the other end.
 - `cycle`: starting values that read each other: a value needs what its initializer reads, and a
   formula what it reads, member by member through the links of each row (`cycles`).
 - `collection`, `duplicate_literal`, `where_live`: one thing where a collection is needed or the
-  reverse; a member twice in a literal; a `where` that tests a member's live state.
+  reverse, or a projection of collections; a member twice in a literal; a `where` that tests a
+  member's live state.
 - `status_fallback`: a status display whose last case is not its one unconditional case; and
   `duplicate_name` for a template with a display and a part named `status`, which the record of a
   member's display takes (`member.status`).
@@ -123,6 +129,10 @@ ROOT_OWNER = ''  # the owner key of the root's values
 
 def _silent(code, part, message):
     """The refusals of a resolver that only looks."""
+
+
+class _NoValue(Exception):
+    """A read of an expression that gives no value (`_Checker.read_domains`), with its reason."""
 
 
 @dataclass(frozen=True)
@@ -197,7 +207,54 @@ def fixed(found):
     return found.kind == 'value' and found.part.kind in (p.INPUT, p.LINK)
 
 
+def _categorical(found):
+    """Whether a path names a value that holds a distribution of members of an enum."""
+    return (
+        found.kind == 'value'
+        and isinstance(found.part.type, p.DistributionType)
+        and not isinstance(found.part.type.of, p.Number)
+    )
+
+
+def _outside_end(found):
+    """Whether a property names an end of a flow, or of a leg of a route, that is SOURCE or SINK."""
+    parent, side = found.of, found.name
+    if side not in FIXED_PROPERTIES or parent.kind not in ('flow', 'leg') or parent.part is None:
+        return False
+    if parent.kind == 'leg' and parent.name == 'backward':
+        side = 'sink' if side == 'source' else 'source'
+    return isinstance(getattr(parent.part, side), p.Outside)
+
+
+# What each part that gives no value is, and what a read of it reads instead (`_no_value`).
+NO_VALUE = {
+    'flow': 'a flow is no value: read its actual_rate, request or capacity',
+    'legs': 'a flow with legs is no value: read its served_fraction, or the actual_rate of a leg',
+    'flows': 'the flows of an outflow or an inflow are no value: reduce them, or test their ends in a where',
+    'leg': 'a leg of a route is no value: read its actual_rate or request',
+    'endpoint': 'an outflow or an inflow is no value: read its actual_rate, request or capacity',
+    'event': 'an event is no value: read its occurrences, or since(...) of it',
+    'solver': 'a solver is no value: read one of the unknowns that it declares',
+    'allocation': 'an allocation is no value: it is set under the store, as outflow.allocation = priority(...)',
+}
+
+
+def _no_value(found):
+    """Why a read of what a path names gives no value, in words (`NO_VALUE`)."""
+    kind = found.kind
+    if kind == 'flow' and found.part is None:
+        kind = 'flows'
+    elif kind == 'flow' and found.part.kind == p.LEGS:
+        kind = 'legs'
+    elif kind == 'property' and found.name == 'allocation':
+        kind = 'allocation'
+    elif kind == 'property' and found.name in FIXED_PROPERTIES:
+        return f'the {found.name} of a flow of an endpoint is a store, which a where over flows compares'
+    return NO_VALUE.get(kind, f'{found.name or found.kind} gives no value')
+
+
 FLOW_PROPERTIES = ('actual_rate', 'request', 'capacity', 'source', 'sink')
+ENDS_COMPARED = 'an end of a flow is a store, compared with == or != to a stored number or to the other end'
 ROUTE_PROPERTIES = ('actual_rate', 'request', 'capacity')
 LEG_VIEW_PROPERTIES = ('actual_rate', 'request', 'source', 'sink')
 ENDPOINT_PROPERTIES = ('actual_rate', 'capacity', 'request', 'allocation')
@@ -233,6 +290,7 @@ class Resolver:
         self.fail = fail or _silent
         self.checks = fail is not None
         self._paths = paths
+        self._met = None  # (id of a stored number, side) that a flow can meet (`met`)
         self.templates = {template.name: template for template in program.templates}
         self.members = {}
         for template in program.templates:
@@ -261,9 +319,64 @@ class Resolver:
                 following = self.step(found, step)
                 if following is None:
                     self.fail('unknown_name', where, f'`{spelled(path)}`: {step!r} names nothing')
+                elif self.checks:
+                    self.stepped(found, following, path, where)
                 found = following
             chain.append(found)
         return tuple(chain)
+
+    def stepped(self, found, following, path, where):
+        """The rules of one step that names something: a projection of collections is no collection,
+        a store (a stored number) has the endpoints, and SOURCE and SINK hold no value."""
+        if found.many and following.kind == 'value' and isinstance(following.part.type, p.CollectionType):
+            self.fail(
+                'collection',
+                where,
+                f'`{spelled(path)}`: {following.part.name} is a collection on each member, and a projection '
+                'of collections is no collection: reduce it on the member, then reduce that value',
+            )
+        elif following.kind == 'endpoint' and found.part.kind != p.STATE:
+            self.fail(
+                'flow_end',
+                where,
+                f'`{spelled(path)}`: {found.part.name} is no stored number: a store has an outflow and an '
+                'inflow',
+            )
+        elif following.kind == 'property' and following.name in ('mean', 'std') and _categorical(found):
+            self.fail(
+                'type',
+                where,
+                f'`{spelled(path)}`: a categorical has no {following.name}: its outcomes are no numbers',
+            )
+        elif following.kind == 'property' and _outside_end(following):
+            self.fail('type', where, f'`{spelled(path)}` is SOURCE or SINK, which holds no value')
+        elif following.kind == 'endpoint' and not self.met(found.part, following.name):
+            self.fail(
+                'flow_end',
+                where,
+                f'`{spelled(path)}`: no flow meets the {following.name} of {found.part.name}, and it has no '
+                'settings: a stored number that a flow meets has an outflow and an inflow',
+            )
+
+    def met(self, value, side):
+        """Whether a flow can meet one side of a stored number, or the number sets that side: a flow
+        of a template meets the store that each of its ends names, a route both sides of each. A flow
+        of an event can meet any store, since its ends bind when it starts."""
+        if getattr(value, side) is not None:
+            return True
+        if self._met is None:
+            templates = self.program.templates
+            dynamic = any(isinstance(part, p.Flow) for t in templates for e in t.events for part in e.locals)
+            self._met = True if dynamic else set()
+            for template in () if dynamic else templates:
+                for flow in template.flows:
+                    for leg in flow.legs or (flow,):
+                        for end, sides in ((leg.source, ('outflow',)), (leg.sink, ('inflow',))):
+                            found = self.paths.found(end, Scope(template)) if isinstance(end, Path) else None
+                            if found is not None and found.kind == 'value':
+                                both = ('outflow', 'inflow') if flow.kind == p.REVERSIBLE else sides
+                                self._met.update((id(found.part), each) for each in both)
+        return self._met is True or (id(value), side) in self._met
 
     def start(self, start, scope, where, retained):
         if isinstance(start, This):
@@ -302,6 +415,8 @@ class Resolver:
                 inner = dataclasses.replace(scope, item=item)
                 self.check_expr(start.test, inner, where, retained or 'a where test')
                 self.fixed_test(start.test, inner, where)
+                if source.kind == 'flow' and isinstance(start.test, Expr):
+                    self.flow_ends(start.test, inner, where)
             return source
         if isinstance(start, By):
             if self.checks and self.step(dataclasses.replace(source, many=False), start.key) is None:
@@ -412,11 +527,8 @@ class Resolver:
                 collection = isinstance(value.type, p.CollectionType)
                 member = Found('member', self.templates.get(target), many=many or collection)
                 return self.step(member, name)
-            if isinstance(value.type, p.Number):
-                if name in ('outflow', 'inflow'):
-                    return Found('endpoint', value, found.owner, many, name)
-                if name in ('lower', 'upper') and getattr(value, name) is not None:
-                    return Found('property', many=many, name=name, of=found)
+            if isinstance(value.type, p.Number) and name in ('outflow', 'inflow'):
+                return Found('endpoint', value, found.owner, many, name)
             if isinstance(value.type, p.DistributionType) and name in ('mean', 'std'):
                 return Found('property', many=many, name=name, of=found)
             return None
@@ -486,6 +598,42 @@ class Resolver:
                 self.fail(
                     'where_live', where, f'`{name}` in a where is live state: put a formula on the member'
                 )
+
+    def flow_ends(self, test, scope, where):
+        """The test of a where over flows compares an end of its member (`item.source`, `item.sink`) by
+        `==` or `!=` with the other end or with a stored number, which each flow answers by identity
+        (spec, "Endpoints")."""
+
+        def end(node):
+            read = test.read(node.name) if isinstance(node, nodes.Ref) else None
+            return isinstance(read, Path) and read.start == ITEM and read.steps in (('source',), ('sink',))
+
+        def compared(node):
+            if isinstance(node, nodes.Compare) and any(end(part) for part in node.operands):
+                if list(node.ops) not in (['eq'], ['ne']) or not all(
+                    isinstance(part, nodes.Ref) for part in node.operands
+                ):
+                    self.fail('type', where, f'{nodes.notation(node)}: {ENDS_COMPARED}')
+                    return
+                for part in node.operands:
+                    read = None if end(part) else test.read(part.name)
+                    found = self.paths.found(read, scope) if isinstance(read, Path) else None
+                    if read is not None and not (
+                        found is not None
+                        and found.kind == 'value'
+                        and found.part.kind == p.STATE
+                        and isinstance(found.part.type, p.Number)
+                    ):
+                        self.fail(
+                            'type', where, f'`{spelled(read)}` beside an end of a flow: {ENDS_COMPARED}'
+                        )
+            elif end(node):
+                self.fail('type', where, f'`{spelled(test.read(node.name))}` alone: {ENDS_COMPARED}')
+            else:
+                for child in node.children:
+                    compared(child)
+
+        compared(test.node)
 
     def check_expr(self, expression, scope, where, retained=None):
         """Check an expression: its names, its constants, its units and each of its reads."""
@@ -630,8 +778,6 @@ class Resolver:
             return self.domain(p.OccurrenceType(found.owner.name, found.part.name))
         if found.kind == 'property':
             parent = found.of
-            if found.name in ('lower', 'upper'):
-                return self.domain(parent.part.type)
             if found.name in ('mean', 'std'):
                 return self.domain(parent.part.type.of)
             if found.name in ('started', 'done', 'active'):
@@ -645,13 +791,14 @@ class Resolver:
                 if isinstance(getattr(parent.part, side), Path):
                     # A flow has the unit of either store per hour (checked by rate_unit).
                     return self.domain(p.Number(parent.part.unit)).multiply(units.Unit((('time', 1),)))
+                raise KeyError(f'{found.name} is SOURCE or SINK')  # refused at its step (`stepped`)
             if found.name in ('actual_rate', 'request', 'capacity'):
                 if parent.part is None:
                     parent = parent.of  # any connection of this endpoint
                 if parent.kind == 'endpoint':
                     return self.domain(parent.part.type).multiply(units.Unit((('time', 1),)), divide=True)
                 return self.domain(p.Number(parent.part.unit))
-        raise units.ExpressionError(f'{found.name or found.kind!r} gives no value for an argument')
+        raise units.ExpressionError(_no_value(found))
 
     def named_domain(self, found):
         """The domain of a read of what a path names: a collection or a projection over one by the kind
@@ -980,6 +1127,25 @@ class _Checker(Resolver):
             self.fail('kind', where, f'endpoint settings on {value.name!r}, which is no stored number')
         if value.kind == p.LINK and not isinstance(value.type, p.EntityType):
             self.fail('kind', where, f'the link {value.name!r} names no template')
+        if (
+            isinstance(value.type, (p.EntityType, p.CollectionType))
+            and not parameter
+            and value.kind not in (p.LINK, p.COLLECTION)
+        ):
+            self.fail(
+                'kind',
+                where,
+                f'{value.name!r} ({value.kind}) holds members of {value.type.template}: a link holds a member, '
+                'and a collection its members',
+            )
+            return
+        if isinstance(value.type, p.DistributionType) and value.kind not in (p.INPUT, p.DISTRIBUTION):
+            self.fail(
+                'kind',
+                where,
+                f'{value.name!r} ({value.kind}) holds a distribution: a distribution or an input holds one',
+            )
+            return
         if isinstance(value.type, p.OccurrenceType) and (
             scope.event is None or parameter or value.kind != p.STATE or members is not None
         ):
@@ -1054,6 +1220,8 @@ class _Checker(Resolver):
         elif isinstance(init, Path):
             if value.kind == p.COLLECTION:
                 self.collection(init, scope, where, None)
+            elif isinstance(value.type, p.DistributionType):
+                self.drawn(init, scope, where)
             else:
                 self.resolve(init, scope, where)
         else:
@@ -1433,7 +1601,10 @@ class _Checker(Resolver):
                 or (found.kind == 'value' and isinstance(found.part.type, p.EntityType))
             ):
                 return units.NUMBER
-            element = self.result_domain(found)
+            try:
+                element = self.result_domain(found)
+            except units.ExpressionError:
+                element = units.Unit(kind=found.kind)
             if read.op in ('count', 'any', 'all'):
                 if element != units.BOOLEAN:
                     raise units.ExpressionError(f'{read.op} needs a projection of yes/no values')
@@ -1484,7 +1655,11 @@ class _Checker(Resolver):
             name for name, _ in expression.reads
         }:
             return None  # a name without its read has its own refusal
-        names = self.read_domains(expression, scope)
+        try:
+            names = self.read_domains(expression, scope)
+        except _NoValue as error:
+            self.fail('type', where, f'{what} reads {error}')
+            return None
         if names is None:
             return None
         try:
@@ -1510,12 +1685,16 @@ class _Checker(Resolver):
 
     def read_domains(self, expression, scope):
         """The domain of each read of an expression, or None when a read has none that an operation
-        can take: a path that names nothing, or a collection or a projection read whole."""
+        can take: a path that names nothing, or a collection or a projection read whole. A read of
+        what gives no value (`_no_value`), or a reduction of what are no numbers or no yes/no values,
+        raises `_NoValue` with its reason."""
         found = {}
         for name, read in expression.reads:
             try:
                 kind = self.read_domain(read, scope)
-            except (KeyError, units.ExpressionError, ArithmeticError):
+            except units.ExpressionError as error:
+                raise _NoValue(f'`{spelled(read)}`: {error}') from None
+            except (KeyError, ArithmeticError):
                 return None
             if kind is None or kind.kind.startswith(('projection', 'collection', 'untyped')):
                 return None

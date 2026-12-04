@@ -148,6 +148,29 @@ def priority_elsewhere(b):
 
 
 GO = 'tank.go.step[0].do[0]'  # the first statement of the first stage of `tank.go`
+DRAIN = flow('drain', this.water, SINK, request=q(1, 'L/h'))
+FILL = flow('fill', SOURCE, this.water, request=q(1, 'L/h'))
+FROM_F = formula(fsum(this.water.outflow.flows.where(item.source == this.f).actual_rate))
+OUT_OF_F = value('r', 'L/h', formula(this.f.outflow.actual_rate))
+STATIONS = builders.TemplateHandle('Station').instances
+PUMPS = builders.TemplateHandle('Pump').instances
+
+
+def with_categorical(b):
+    """A categorical distribution `d` over a new enum."""
+    kind = b.enum('Kind', 'A', 'B')
+    return (value('d', builders.dist_of(kind), categorical(kind, A=1, B=1)),)
+
+
+def pumps(b, *parts):
+    """Two members of `Pump`, a station of each, and the root's parts given."""
+    pump = b.template('Pump', input_('rate', 'L/h', 1))
+    b.member(pump, 'p1')
+    b.member(pump, 'p2')
+    station = b.template('Station', value('pumps', group_of('Pump'), literal(named('p1'), named('p2'))))
+    b.member(station, 's1')
+    b.root(*parts)
+
 
 # (code, what the case declares, the origin that the refusal names)
 CASES = [
@@ -376,6 +399,25 @@ CASES = [
         ),
         GO,
     ),
+    # What the plan refused at the start of a run, which the check of a program refuses now.
+    ('type', lambda b: tank(b, DRAIN, value('seen', 'L/h', formula(this.drain))), 'tank.seen'),
+    ('type', lambda b: tank(b, FILL, value('seen', 'L', formula(this.fill.source))), 'tank.seen'),
+    ('type', lambda b: tank(b, DRAIN, value('r', 'L/h', formula(this.water.outflow.flows))), 'tank.r'),
+    ('type', lambda b: tank(b, DRAIN, value('r', 'L/h', formula(this.water.outflow.allocation))), 'tank.r'),
+    ('type', lambda b: tank(b, DRAIN, value('r', 'L/h', formula(fsum(this.water.outflow.flows)))), 'tank.r'),
+    (
+        'type',
+        lambda b: tank(b, DRAIN, value('f', 'L', formula(q(1, 'L'))), value('r', 'L/h', FROM_F)),
+        'tank.r',
+    ),
+    ('type', lambda b: pumps(b, value('s', '', formula(fsum(PUMPS)))), 's'),
+    ('unknown_name', lambda b: tank(b, value('low', 'L', formula(this.water.lower))), 'tank.low'),
+    ('flow_end', lambda b: tank(b, value('f', 'L', formula(q(1, 'L'))), OUT_OF_F), 'tank.r'),
+    ('flow_end', lambda b: tank(b, value('r', 'L/h', formula(this.water.outflow.actual_rate))), 'tank.r'),
+    ('collection', lambda b: pumps(b, value('s', 'L/h', formula(fsum(STATIONS.pumps.rate)))), 's'),
+    ('kind', lambda b: pumps(b, value('e', ref_to('Pump'), named('p1'))), 'e'),
+    ('kind', lambda b: tank(b, value('d', builders.dist_of('L'), this.water)), 'tank.d'),
+    ('type', lambda b: b.entity('m', *with_categorical(b), value('s', '', formula(this.d.mean == 0))), 'm.s'),
 ]
 
 
@@ -516,6 +558,141 @@ def test_a_solver_that_names_one_value_twice_is_its_one_writer():
     solved_and_assigned(two)
     with pytest.raises(ProgramError, match=r'plan\.level has two writers: plan\.s, plan\.push'):
         two.finish()
+
+
+def filled(b, name, *values):
+    """A tank `name` whose store `water` a flow `fill` fills, with the settings of the store given."""
+    return b.entity(
+        name,
+        value('water', 'L', 1, lower=0, upper=20, **dict(values)),
+        flow('fill', SOURCE, this.water, capacity=q(5, 'L/h')),
+    )
+
+
+def read_by_two(read):
+    """Two tanks, each filled by a flow that a solver of its own determines (`a.own` the first's,
+    `b.own` the second's), and what `read(b, first, second)` adds, which may read the first's water."""
+
+    def make(b):
+        first = filled(b, 'first')
+        second = filled(b, 'second', *read(b, first, None, 'store'))
+        problem = read(b, first, second, 'problem')
+        for name, tank, extra in (('a', first, ()), ('b', second, problem)):
+            b.entity(
+                name,
+                solver(
+                    'own',
+                    given('x', tank.fill),
+                    *extra,
+                    solve_for(local.x.actual_rate),
+                    builders.maximize(local.x.actual_rate),
+                ),
+            )
+        read(b, first, second, 'entities')
+
+    return make
+
+
+def solver_reads(b, first, second, where):
+    if where != 'problem':
+        return ()
+    limit = builders.constraint(local.x.actual_rate <= local.level / q(1, 'h'))
+    return (given('level', first.water), limit)
+
+
+def request_reads(captured=False):
+    def read(b, first, second, where):
+        if where == 'entities':
+            request = first.water / q(1, 'h')
+            b.entity(
+                'drain', flow('out', second.water, SINK, request=request if captured else formula(request))
+            )
+        return ()
+
+    return read
+
+
+def formula_reads(b, first, second, where):
+    if where == 'entities':
+        gauge = b.entity('gauge', value('level', 'L', formula(first.water * 2)))
+        b.entity('drain', flow('out', second.water, SINK, request=formula(gauge.level / q(1, 'h'))))
+    return ()
+
+
+def endpoint_reads(b, first, second, where):
+    return (('inflow', endpoint(capacity=formula(first.water / q(1, 'h')))),) if where == 'store' else ()
+
+
+def storeless_reads(b, first, second, where):
+    if where == 'entities':
+        b.entity('pipe', flow('out', SOURCE, SINK, request=formula(first.water / q(1, 'h')), unit='L/h'))
+    return ()
+
+
+def unmoved_reads(b, first, second, where):
+    if where == 'problem':
+        still = b.entity('still', value('water', 'L', 3))
+        limit = builders.constraint(local.x.actual_rate <= local.level / q(1, 'h'))
+        return (given('level', still.water), limit)
+    return ()
+
+
+def solvers_of_no_flow(b):
+    """Two solvers that determine no flow, each with a relation that reads a store that a flow moves."""
+    first = filled(b, 'first')
+    for name in ('a', 'b'):
+        b.entity(
+            name,
+            value('pick', 'L', 0),
+            solver(
+                'own',
+                given('level', first.water),
+                solve_for(this.pick),
+                builders.constraint(this.pick <= local.level),
+                builders.maximize(this.pick),
+            ),
+        )
+
+
+JOINED = [
+    read_by_two(solver_reads),
+    read_by_two(request_reads()),
+    read_by_two(formula_reads),
+    read_by_two(endpoint_reads),
+    solvers_of_no_flow,
+]
+
+
+@pytest.mark.parametrize('make', JOINED, ids=['solver', 'request', 'formula', 'endpoint', 'no_flow'])
+def test_two_solvers_that_a_live_read_joins_are_refused_as_the_run_refuses_them(make, monkeypatch):
+    """A solver, or a formula of a request or a capacity of a flow or of an endpoint, that reads a
+    stored number that a flow moves joins that flow's set (`Plan.connect`): two solvers that such a
+    read joins are refused with both named. Unchecked, the run refuses the same at its start."""
+    from napkin.engine import run
+    from napkin.program import solvers
+
+    (found,) = refusals(make)
+    assert found.code == 'two_solvers' and 'a.own and b.own meet in one calculation' in found.message
+    monkeypatch.setattr(solvers, '_coupled', lambda program, paths: [])
+    b = Builder(UNITS)
+    make(b)
+    failure = run(b.finish(), Configuration(Request(1))).failure
+    assert failure.t == 0 and failure.detail('kind') == 'two_solvers', failure
+
+
+@pytest.mark.parametrize(
+    'read',
+    [request_reads(captured=True), storeless_reads, unmoved_reads],
+    ids=['captured', 'storeless', 'unmoved'],
+)
+def test_a_read_that_joins_no_moving_store_joins_no_solvers(read):
+    """A request captured once reads nothing live; the settings of a flow with no store at either end
+    join no set; a store that no flow moves joins nothing. The run joins none of them either."""
+    from napkin.engine import run
+
+    b = Builder(UNITS)
+    read_by_two(read)(b)
+    assert run(b.finish(), Configuration(Request(1))).failure is None
 
 
 def test_a_message_names_the_part():

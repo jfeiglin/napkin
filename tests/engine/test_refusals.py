@@ -108,6 +108,21 @@ def test_a_guard_that_reads_a_capacity_left_out_stops_the_run_at_the_stage():
     assert record.histories
 
 
+def test_a_formula_that_reads_a_capacity_left_out_among_flows_that_change_names_the_member():
+    """With a flow of an event, the flows of an endpoint change in the run, and the run projects
+    each of them as it reads them (`Plan.project`): the refusal says so, with no empty origin."""
+    b = Builder(UNITS)
+    tank(b)
+    b.entity(
+        'm',
+        value('seen', 'L/h', formula(fsum(named('s0').water.outflow.flows.capacity))),
+        event('spill', flow('out', named('s0').water, SINK, request=q(1, 'L/h')), after(q(1, 'h'))),
+    )
+    _, failure = failure_of(b.finish())
+    assert (failure.t, failure.detail('kind')) == (0, 'outside')
+    assert failure.detail('message') == f'a member of a collection that changes in the run: {LEFT_OUT}'
+
+
 def test_a_stage_that_assigns_a_collection_stops_the_run_at_its_start():
     b = Builder(UNITS)
     pump = b.template('Pump', input_('rate', 'L/h', 1))

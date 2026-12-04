@@ -29,7 +29,12 @@ of the part:
   named: one coordinating solver must own the joint decision. This is the oracle's rule of one
   solver for each calculation. The flows of entities and of events count, with ends resolved member
   by member through links; an end through an event's parameter is known only at a start, and the run
-  refuses two solvers that such a flow joins.
+  refuses two solvers that such a flow joins. What is read live joins sets too, as the run joins
+  them at its start (`Plan.connect`): a solver, or a formula of a request or a capacity of a flow or
+  of an endpoint at its ends, that reads a stored number which a flow of an entity moves joins that
+  flow's set, and two solvers that such reads join are refused with both named. A read through a
+  `where`, a `by` or a lookup, through a rate or a setting of a flow, or through the members of a
+  dynamic collection joins nothing here: the run refuses the solvers that it joins.
 
 What a read is for a solve: an unknown of the solver, or a stored value or a rate that it determines,
 is affine; anything else is known, a coefficient read at each solve (another solver's results are
@@ -41,6 +46,7 @@ check of participants is conservative: a rate of one member stands for the same 
 from __future__ import annotations
 
 import dataclasses
+from itertools import pairwise
 
 from ..core import expr as nodes
 from ..core import ops, signs
@@ -537,7 +543,8 @@ class _Decision:
 
 def _connected(program, paths):
     """`two_solvers`: the solvers whose determined rates lie in one connected set of flows and stores,
-    member by member. Nothing to do with fewer than two solvers on members."""
+    member by member, and, when none does, the solvers that what is read live joins (`_coupled`).
+    Nothing to do with fewer than two solvers on members."""
     instances = [
         (template, row, solver)
         for template in program.templates
@@ -598,7 +605,237 @@ def _connected(program, paths):
                         )
                     )
                     break  # one refusal for each solver
+    return out or _coupled(program, paths)
+
+
+def _coupled(program, paths):
+    """`two_solvers` by what is read live, at the start of a run, as `Plan.connect` joins: a flow of
+    an entity joins the stores at its ends and, unless it has no store at either end, the stores
+    that its settings read live (a formula of its request or its capacity, or of those of an
+    endpoint at its ends); a solver joins the flows that it determines and the stores that its
+    problem reads live (its relations, its objectives, and the domains, preferred values and scales
+    of its unknowns). A store joins a reader only when a flow of an entity moves it, and the stores
+    that one read reaches join each other. Each walk is exact (`_Rows` with `exact`), so each set
+    here lies in one set of the run, which refuses two solvers in one set."""
+    rows = _Rows(program, paths, exact=True)
+    reads = _Reads(program, paths, rows)
+    parent, joined, moving, settings = {}, {}, set(), []
+
+    def find(node):
+        parent.setdefault(node, node)
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    def union(a, b):
+        parent[find(a)] = find(b)
+
+    def join(found, node, kept=None):
+        """Join a node with the places of `found` (a frozenset), those of `kept` alone if given. The
+        places of one read are joined with each other once (`joined`), as the run joins them."""
+        key = (found, kept is None)
+        if key not in joined:
+            chosen = [place for place in found if kept is None or place in kept]
+            for a, b in pairwise(chosen):
+                union(a, b)
+            joined[key] = chosen[0] if chosen else None
+        if joined[key] is not None:
+            union(node, joined[key])
+
+    for template in program.templates:
+        scope = check.Scope(template)
+        for row in range(len(template.members)):
+            at = (template.name, row)
+            for flow in template.flows:
+                node, live = ('flow', *at, flow.name), []
+                find(node)
+                for connection in flow.legs if flow.kind == p.LEGS else (flow,):
+                    live += [
+                        (setting.expr, at, scope)
+                        for setting in (connection.request, connection.capacity)
+                        if isinstance(setting, Formula)
+                    ]
+                    ends = [(connection.source, 'outflow'), (connection.sink, 'inflow')]
+                    if flow.kind == p.REVERSIBLE:  # a route takes from and gives to both of its ends
+                        ends += [(connection.source, 'inflow'), (connection.sink, 'outflow')]
+                    for end, side in ends:
+                        if not isinstance(end, Path):
+                            continue
+                        for place in rows.walk(end, at, scope):
+                            if place[0] == 'value':
+                                moving.add(place)
+                                union(place, node)
+                                live += reads.endpoint(place, side)
+                if flow.kind != p.DIRECTED or any(isinstance(end, Path) for end in (flow.source, flow.sink)):
+                    settings.append((node, live))
+    for node, live in settings:
+        for expression, at, scope in live:
+            join(reads.of(expression, at, scope), node, moving)
+    for template in program.templates:
+        for solver in template.solvers:
+            scope = check.Scope(template, solver=solver)
+            problem = [
+                part
+                for part in (
+                    *(constraint.test for constraint in solver.constraints),
+                    *(objective.expr for objective in solver.objective),
+                    *(
+                        part
+                        for unknown in solver.unknowns
+                        for part in (unknown.init, unknown.lower, unknown.upper, unknown.scale)
+                    ),
+                )
+                if isinstance(part, Expr)
+            ]
+            # An entry that names the same places at every member is walked once.
+            shared = {entry: None for entry in solver.solve_for if not _own(entry, scope, paths)}
+            for row in range(len(template.members)):
+                at = (template.name, row)
+                node = ('solver', *at, solver.name)
+                find(node)
+                for entry in solver.solve_for:
+                    found = shared.get(entry)
+                    if found is None:
+                        found = frozenset(
+                            ('flow', *place[1:])
+                            for place in rows.walk(entry, at, scope)
+                            if place[0] == 'rate'
+                        )
+                        if entry in shared:
+                            shared[entry] = found
+                    join(found, node)
+                for expression in problem:
+                    join(reads.of(expression, at, scope), node, moving)
+    owners, out = {}, []
+    for template in program.templates:
+        for solver in template.solvers:
+            for row in range(len(template.members)):
+                name = f'{template.members[row].id}.{solver.name}'
+                other = owners.setdefault(find(('solver', template.name, row, solver.name)), name)
+                if other != name:
+                    out.append(
+                        check.Diagnostic(
+                            'two_solvers',
+                            solver.origin,
+                            f'{other} and {name} meet in one calculation through what is read live: a '
+                            'solver, or a formula of a request or a capacity, that reads a stored number '
+                            "which a flow moves joins that flow's set: one coordinating solver must own "
+                            'the joint decision',
+                        )
+                    )
+                    break  # one refusal for each solver
     return out
+
+
+class _Reads:
+    """What expressions read live at a member, for the sets of the start of a run (`_coupled`): the
+    places of the values that they read (`_Rows`, exact), through formulas (a template's body or a
+    member's own, in the scope of its owner) to the values that are no formula. A formula that reads
+    itself adds nothing more. An expression whose reads name the same places at every member
+    (`_own`) is read once; a chain of formulas of any length needs no recursion of Python."""
+
+    def __init__(self, program, paths, rows):
+        self.paths, self.rows = paths, rows
+        self.root = {value.name: value for value in program.root}
+        self.found, self.direct, self.owned = {}, {}, {}
+
+    def of(self, expression, at, scope):
+        """The places of the values that are no formula that an expression reads live at the member
+        `at` (a frozenset)."""
+        top = self._key(expression, at, scope)
+        if top in self.found:
+            return self.found[top]
+        open_ = {top: (expression, at, scope)}  # being read, in order: the last on top
+        while open_:
+            key = next(reversed(open_))
+            places, waiting = self._direct(key, *open_[key]), None
+            leaves, parts = set(), []
+            for place in places:
+                body = self.body(place)
+                if body is None:
+                    leaves.add(place)
+                    continue
+                inner = self._key(*body)
+                if inner in self.found:
+                    parts.append(self.found[inner])
+                elif inner not in open_:  # one that is open reads itself: it adds nothing more
+                    waiting = (inner, body)
+                    break
+            if waiting is not None:
+                open_[waiting[0]] = waiting[1]
+                continue
+            del open_[key]
+            if not leaves and len(parts) == 1:
+                self.found[key] = parts[0]  # one formula read through: its frozenset, shared
+            else:
+                self.found[key] = frozenset(leaves).union(*parts)
+        return self.found[top]
+
+    def body(self, place):
+        """The formula that a place of a value reads through, as (expression, member, scope), or
+        None: a value that is no formula, or a member's own value of a formula that is none."""
+        if place[0] != 'value':
+            return None
+        _, template_name, row, name = place
+        if not template_name:
+            value = self.root.get(name)
+            if value is None or value.kind != p.FORMULA or not isinstance(value.init, Formula):
+                return None
+            return value.init.expr, None, check.Scope()
+        template = self.rows.templates[template_name]
+        value = template.part(name)
+        if not isinstance(value, p.Value) or value.kind != p.FORMULA:
+            return None
+        own = template.members[row].value(name)
+        body = value.init if own is None else own
+        return (body.expr, (template_name, row), check.Scope(template)) if isinstance(body, Formula) else None
+
+    def endpoint(self, place, side):
+        """The live settings of the endpoint `side` of the store at a place: each formula of its
+        request and of its capacity, as (expression, member, scope)."""
+        _, template_name, row, name = place
+        if template_name:
+            template = self.rows.templates[template_name]
+            value, at, scope = template.part(name), (template_name, row), check.Scope(template)
+        else:
+            value, at, scope = self.root.get(name), None, check.Scope()
+        endpoint = getattr(value, side, None) if isinstance(value, p.Value) else None
+        if endpoint is None:
+            return []
+        return [
+            (setting.expr, at, scope)
+            for setting in (endpoint.request, endpoint.capacity)
+            if isinstance(setting, Formula)
+        ]
+
+    def _key(self, expression, at, scope):
+        """An expression read at a member, by the member only when its reads depend on it."""
+        held = (id(expression), id(scope.template), id(scope.solver))
+        own = self.owned.get(held)
+        if own is None:
+            own = self.owned[held] = any(_own(source, scope, self.paths) for source in _sources(expression))
+        return (*held, at if own else None)
+
+    def _direct(self, key, expression, at, scope):
+        """The places of the values that an expression reads at a member, without reading through."""
+        found = self.direct.get(key)
+        if found is None:
+            found = self.direct[key] = [
+                place
+                for source in _sources(expression)
+                for place in self.rows.walk(source, at, scope)
+                if place[0] == 'value'
+            ]
+        return found
+
+
+def _sources(expression):
+    """The paths that an expression reads: each path, and the source of each reduction."""
+    for _, read in expression.reads:
+        source = read.source if isinstance(read, Reduce) else read
+        if isinstance(source, Path):
+            yield source
 
 
 def _own(path, scope, paths):
@@ -624,12 +861,13 @@ class _Rows:
     """The places that a path names at one member: members as ('member', template, row), stored
     values as ('value', template, row, name) (the root's at row 0 of ''), flows as ('flow', template,
     row, name, flow), and their rates as ('rate', template, row, name). A `where`, a `by` and a
-    lookup stand for every member of their source. What the start and each step of a path name is
-    the checker's (`check.resolved`): the walk follows it on each member, through the member's links
-    and the members of its collections."""
+    lookup stand for every member of their source, or, in an `exact` walk, for none: an exact walk
+    names only places that the run names too. What the start and each step of a path name is the
+    checker's (`check.resolved`): the walk follows it on each member, through the member's links and
+    the members of its collections."""
 
-    def __init__(self, program, paths):
-        self.program, self.paths = program, paths
+    def __init__(self, program, paths, exact=False):
+        self.program, self.paths, self.exact = program, paths, exact
         self.templates = {template.name: template for template in program.templates}
 
     def join(self, flow, name, at, scope, find, parent):
@@ -669,7 +907,7 @@ class _Rows:
         if isinstance(start, Literal):
             return [place for item in start.items for place in self.walk(item, at, scope)]
         if isinstance(start, (Where, By, Lookup)):
-            return self.walk(start.source, at, scope)
+            return [] if self.exact else self.walk(start.source, at, scope)
         if isinstance(start, Local):
             bound = self.paths.bare(start.name, scope)
             if bound is not None and bound.kind == 'input':

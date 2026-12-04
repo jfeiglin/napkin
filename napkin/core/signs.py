@@ -8,12 +8,13 @@ has the sign of its linear rule (`ops.Operation.linear`, `RULES`), but for the f
 module names:
 
 - the rule `sum` (`-x`, `+x`, `x + y`, `x - y`): the sign of each argument times 1 or -1 as `monotone`
-  says; an argument of sign 0 adds nothing, and the others agree;
+  says; an argument of sign 0 adds nothing, and the others agree; `sum(...)` is the sum of its
+  arguments, each times 1;
 - the rule `product` (`x * y`): 0 where a factor is 0, else the product of the signs; the rule
   `quotient` (`x / y`): 0 where the dividend is 0, else the product of the signs (a divisor of sign 0
   gives 0); the rule `choice` gives no sign;
 - `max`: 1 where an argument is never below zero; `min`: -1 where an argument is never above;
-- `sum(...)`, and `max` and `min` otherwise: the one sign of all the arguments;
+- `max` and `min` otherwise: the one sign of all the arguments;
 - `abs`: 1; `q`: the sign of its number (the scale of a unit is above zero).
 
 Any other operation has no sign here. The interval of an expression (`intervals`) shows more, from the
@@ -39,16 +40,21 @@ def _shared(signs):
     return found.pop() if len(found) == 1 and None not in found else None
 
 
+def _added(signs):
+    """The sign of a sum of terms of these signs: a term of sign 0 adds nothing, and the others agree."""
+    terms = [sign for sign in signs if sign != 0]
+    if not terms:
+        return 0
+    return terms[0] if all(sign == terms[0] for sign in terms) else None
+
+
 def _summed(_, node):
     claims = ops.OPERATIONS[ops.operation_of(node)].monotone
     signs = []
     for arg, claim in zip(node.children, claims, strict=True):
         sign = yield arg
         signs.append(None if sign is None else sign * _WEIGHTS[claim])
-    terms = [sign for sign in signs if sign != 0]
-    if not terms:
-        return 0
-    return terms[0] if all(sign == terms[0] for sign in terms) else None
+    return _added(signs)
 
 
 def _product(_, node):
@@ -85,8 +91,8 @@ def _extreme(sure):
     return handler
 
 
-def _listed(_, node):
-    return _shared((yield from _arguments(node)))
+def _total(_, node):
+    return _added((yield from _arguments(node)))
 
 
 def _magnitude(_, node):
@@ -112,7 +118,7 @@ TABLE = ops.handlers(
     'the sign of an expression',
     {
         **{name: RULES.get(operation.linear, _unknown) for name, operation in ops.OPERATIONS.items()},
-        'sum': _listed,
+        'sum': _total,
         'max': _extreme(1),
         'min': _extreme(-1),
         'abs': _magnitude,
