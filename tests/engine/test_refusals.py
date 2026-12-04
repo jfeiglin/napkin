@@ -155,6 +155,28 @@ def test_a_formula_that_reads_itself_through_a_key_stops_the_run_with_the_failur
     assert record.histories == () and record.trace == (failure,)
 
 
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason='run.py (_starting) raises an AssertionError for a starting value that reads itself '
+    'through a key or a collection, which the check of the program passes (docs/known-issues.md)',
+)
+@pytest.mark.parametrize('through', ['key', 'collection'])
+def test_a_starting_value_that_reads_itself_stops_the_run_at_its_start(through):
+    """m0.start reads the start of the entry that the key 0 selects, or the sum of the starts of both
+    members, and m0 is one of them. The check of the program sees no cycle in a read of a collection,
+    so the run finds it as it makes the starting values: a failure of the kind `reads_itself`."""
+    b = Builder(UNITS)
+    node = b.template('Node', value('demand', '', 0), value('start', '', 0))
+    members = literal(named('m0'), named('m1'))
+    read = members.at(0).start if through == 'key' else fsum(members.start)
+    b.member(node, 'm0', demand=1, start=this.demand + read)
+    b.member(node, 'm1', demand=2)
+    _, failure = failure_of(b.finish())
+    assert (failure.t, failure.detail('kind')) == (0, 'reads_itself')
+    assert failure.detail('message').startswith('m0.start: ')
+
+
 def test_a_forced_method_is_kept_in_the_record_of_a_refusal():
     b = Builder(UNITS)
     tank(b)
