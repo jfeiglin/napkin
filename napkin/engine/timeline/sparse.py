@@ -254,10 +254,9 @@ class Vector:
 
     def _scheduled_reads(self, names):
         """The steps of the schedule of `names` (`schedule`), each with what it reads: a formula, its
-        names (`_names`) and what the scales of its comparisons read (`_scale_reads`); a reduction, its
-        entries; a store or a constant, nothing. None for a value that can change at each time: the
-        time, a rate of an earlier level, a value of another way (a trajectory), a keyed or a dynamic
-        read. Found once for the installed branches."""
+        names (`_names`); a reduction, its entries; a store or a constant, nothing. None for a value that
+        can change at each time: the time, a rate of an earlier level, a value of another way (a
+        trajectory), a keyed or a dynamic read. Found once for the installed branches."""
         key = tuple(names)
         found = self._step_reads.get(key)
         if found is None:
@@ -376,23 +375,6 @@ class Vector:
                     stack.extend(part.children)
                 else:
                     stack.extend((part.test, part.body if taken else part.orelse))
-            else:
-                stack.extend(part.children)
-        return found
-
-    def _scale_reads(self, node):
-        """What the scales of the comparisons of a node read (`Comparisons.control_names`), which the
-        node need not name, but in the test of an if that reads only constants (`_fixed`)."""
-        comparisons, found, stack = self.registry.comparisons, set(), [node]
-        while stack:
-            part = stack.pop()
-            if isinstance(part, nodes.Compare):
-                found |= comparisons.control_names(part.operands)
-            elif isinstance(part, nodes.Call) and part.function == 'within':
-                found |= comparisons.control_names(part.args)
-            if isinstance(part, nodes.IfElse):
-                taken = self._fixed(part.test)
-                stack.extend(part.children if taken is None else (part.body if taken else part.orelse,))
             else:
                 stack.extend(part.children)
         return found
