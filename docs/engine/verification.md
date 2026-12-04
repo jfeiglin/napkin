@@ -222,7 +222,7 @@ The summary then exits 2 and labels the 1.05 gate of that row as not verified. F
 guard, `--baseline-guard-run-seconds 7498.460` gives the earlier baseline time of `Run.run` in place of
 a new baseline sample.
 
-**The counters.** A diagnostic run counts `Allocation.allocated`, `Instant.values`, `Instant.settle`,
+**The counters.** A diagnostic run counts `Instant.values`, `Instant.settle`,
 and the accepted and the rejected Radau steps. It also counts the posts of stocks
 (`Run.post_stock`), the held and declared allocation work, and the amounts of the legs. Timing
 samples have no counters.

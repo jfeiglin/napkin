@@ -1,9 +1,8 @@
-"""The switching surfaces of a component (`continuous/integrate.py`, `switching_surfaces`,
-`switching_roots`).
+"""The switching surfaces of a moving set (`continuous/integrate.py`, `surfaces_of`).
 
 A rate with `min`, `max`, `clip`, `abs` or a comparison is smooth on each side of a surface and
-has a kink or a jump on it. A numerical segment ends on such a surface, so that no step of the
-solver has both sides in it. The surfaces are stated here by the rule, for one rate that has each
+has a kink or a jump on it. A step of the solver ends on such a surface, so that no step has both
+sides in it. The surfaces are stated here by the rule, for one rate that has each
 form; and a run whose rate has a kink at a time with a closed form ends a segment there.
 """
 
@@ -13,7 +12,6 @@ import pytest
 
 from napkin.core import expr
 from napkin.engine import read, run
-from napkin.engine.continuous.integrate import switching_surfaces
 from napkin.engine.timeline import Plan, Run
 from napkin.program import build
 from napkin.program.build import (
@@ -69,7 +67,7 @@ def test_the_surfaces_of_a_run_are_those_of_each_form_with_a_side_that_moves():
     people += [input_('mid', 'person', 4), input_('mark', 'person', 6), input_('gain', 'person/h', 2)]
     program, configuration = level_of(rate, *people)
     _, _, (way,) = Run(Plan.of(program, configuration)).prepare()
-    found = [(expr.text(a), expr.text(b_)) for a, b_ in switching_surfaces(way.system)]
+    found = [(expr.text(a), expr.text(b_)) for a, b_ in way.surfaces]
     assert len(found) == len(set(found))
     assert set(found) == {
         ('s.level', 's.cap'),

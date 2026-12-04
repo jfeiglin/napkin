@@ -740,10 +740,10 @@ class Sparse(MovingTransfers, Way):
             for name in sorted(plan.expansion_of(names).leaves)
             if name in plan.keyed and not plan.stepped(name) and plan.lookup_moves(name, place)
         ]
-        # The switching surfaces of the settings (`integrate.surfaces_of`), as a component has them:
-        # a step starts on the far side of one that its state crosses there (`_sides`), ends where
-        # one changes side (`_turns`), and a moment at the end of a step finds the ones that it
-        # reached there (`switched_at`). A surface's sides are read through their names.
+        # The switching surfaces of the settings (`integrate.surfaces_of`): a step starts on the far
+        # side of one that its state crosses there (`_sides`), ends where one changes side (`_turns`),
+        # and a moment at the end of a step finds the ones that it reached there (`switched_at`). A
+        # surface's sides are read through their names.
         formulas = {
             name: plan.values[name].node
             for name in formulas

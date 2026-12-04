@@ -234,7 +234,7 @@ PLACES = {
         '/x/napkin/engine/solve/highs.py',
         '/x/napkin/engine/timeline/network.py',
         '/x/napkin/engine/timeline/declared.py',
-        *(f'/x/napkin/engine/continuous/{name}.py' for name in ('fields', 'kernels', 'bounds', 'system')),
+        *(f'/x/napkin/engine/continuous/{name}.py' for name in ('kernels', 'system')),
     ],
     'solver': [
         '/x/napkin/engine/continuous/integrate.py',
@@ -250,7 +250,6 @@ PLACES = {
         '/x/napkin/engine/timeline/run.py',
         '/x/napkin/engine/timeline/component.py',
         '/x/napkin/engine/timeline/moment.py',
-        '/x/napkin/engine/continuous/segment.py',
     ],
     'reporting': ['/x/napkin/engine/report.py'],
     'other': [
@@ -317,7 +316,7 @@ def test_the_expression_file_is_split_between_analysis_and_evaluation():
 
 
 def test_a_helper_gives_its_time_to_the_functions_that_call_it():
-    field = ('/x/napkin/engine/continuous/fields.py', 5, 'rates')
+    field = ('/x/napkin/engine/continuous/kernels.py', 5, 'rates')
     scheduler = ('/x/napkin/engine/timeline/run.py', 7, 'settle')
     resolve = ('/x/napkin/model/model.py', 9, 'resolve')
     built_in = ('~', 0, '<built-in method builtins.sum>')
@@ -414,8 +413,8 @@ def test_a_function_that_the_profiler_gives_no_entry_of_its_own_keeps_its_time()
     def code(file, line, name):
         return SimpleNamespace(co_filename=file, co_firstlineno=line, co_name=name)
 
-    field = code('/x/napkin/engine/continuous/fields.py', 10, 'rates')
-    lost = code('/x/napkin/engine/continuous/fields.py', 352, 'solve_it')
+    field = code('/x/napkin/engine/continuous/kernels.py', 10, 'rates')
+    lost = code('/x/napkin/engine/continuous/kernels.py', 352, 'solve_it')
     helper = code('/x/site-packages/library.py', 5, 'helper')
     call = Entry(code=lost, callcount=3, reccallcount=0, inlinetime=2.0, totaltime=2.5, calls=None)
     entries = [
@@ -424,9 +423,9 @@ def test_a_function_that_the_profiler_gives_no_entry_of_its_own_keeps_its_time()
         Entry(code=helper, callcount=3, reccallcount=0, inlinetime=0.5, totaltime=0.5, calls=None),
     ]
     stats = measure.profile_stats(SimpleNamespace(getstats=lambda: entries))
-    key = ('/x/napkin/engine/continuous/fields.py', 352, 'solve_it')
+    key = ('/x/napkin/engine/continuous/kernels.py', 352, 'solve_it')
     assert stats[key][:4] == (3, 3, 2.0, 2.5)
-    assert stats[key][4] == {('/x/napkin/engine/continuous/fields.py', 10, 'rates'): (3, 3, 2.0, 2.5)}
+    assert stats[key][4] == {('/x/napkin/engine/continuous/kernels.py', 10, 'rates'): (3, 3, 2.0, 2.5)}
     found = measure.attribution(stats)
     assert found['seconds'] == pytest.approx(3.5)
     assert found['groups']['field']['own_seconds'] == pytest.approx(3.0)

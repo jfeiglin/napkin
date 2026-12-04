@@ -259,6 +259,8 @@ GUARDS = {
         'tests/engine/test_valve_allocation.py',
         'tests/engine/test_bound_balance.py',
         'tests/engine/test_dense_bounds.py',
+        'tests/engine/test_simultaneous_stock_bounds.py',
+        'tests/engine/test_timeline_bounds.py',
     ],
     'napkin/engine/departure.py': [
         'tests/engine/test_stock_departure_rule.py',
@@ -285,7 +287,6 @@ GUARDS = {
         'tests/engine/test_affine_switch_contact.py',
         'tests/engine/test_bound_release.py',
         'tests/engine/test_sparse_prefix.py',
-        'tests/engine/test_located_endpoint_bounds.py',
         'tests/engine/test_formula_failures.py',
     ],
     'napkin/engine/estimators.py': ['tests/engine/test_estimators.py'],
@@ -380,17 +381,10 @@ GUARDS = {
         'tests/engine/test_full_local_claims.py',
         'tests/engine/test_departure_once.py',
     ],
-    'napkin/engine/continuous/bounds.py': [
-        'tests/engine/test_moving_solver_bounds.py',
-        'tests/engine/test_simultaneous_stock_bounds.py',
-        'tests/engine/test_timeline_bounds.py',
-        'tests/engine/test_located_endpoint_bounds.py',
-    ],
     'napkin/engine/continuous/dense.py': [
         'tests/engine/test_turning_values.py',
         'tests/engine/test_moving_placement_capacity.py',
     ],
-    'napkin/engine/continuous/fields.py': ['tests/engine/test_pulse_methods.py'],
     'napkin/engine/continuous/integrate.py': ['tests/engine/test_resolution.py'],
     'napkin/engine/continuous/kernels.py': [
         'tests/engine/test_timeline_long_steps.py',

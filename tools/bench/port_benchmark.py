@@ -133,7 +133,6 @@ def primitives(machine, row):
 def instrument(stack, row):
     import scipy.integrate._ivp.radau as radau
 
-    from napkin.engine.allocation import Allocation
     from napkin.engine.timeline import Run
     from napkin.engine.timeline.declared import DeclaredWay
     from napkin.engine.timeline.family import Family
@@ -172,7 +171,6 @@ def instrument(stack, row):
 
         stack.enter_context(patch.object(owner, name, wrapped))
 
-    count(Allocation, 'allocated')
     count(Instant, 'values')
     count(Instant, 'settle')
     count(Family, '_start')

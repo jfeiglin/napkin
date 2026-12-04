@@ -2,8 +2,7 @@
 closed forms (docs/engine/methods.md, "How the plan chooses a method").
 
 - `Network`: what the closed forms read of a set (`continuous/kernels.py`): its stores and their
-  kinds and bounds, its flows with their rates and ends, and the formulas that the rates read, with
-  the values that do not move between moments as literals (`Network.of`).
+  kinds and bounds, its flows with their rates and ends, and the formulas that the rates read.
 - `ComponentWay`: the set as a way of a run. It is Sparse (`sparse.py`), with one difference: at the
   start of each segment, where the structure of the segment proves a closed form, the constant rates
   of `kernels.Affine` or the linear compartments of `kernels.MatrixExponential`, the segment is that
@@ -46,81 +45,35 @@ class NetQuantity:
 
 
 class Network:
-    """See the module. `kinds` gives each store the kind that the continuous engine reads: `stock`
-    (a store with a lower bound of zero that flows draw on), `cumulative` (a store that flows only
-    fill: it never falls) or `state`."""
+    """See the module. `kinds` gives each store the kind that the closed forms read: `stock` (a store
+    with a lower bound of zero that flows draw on), `cumulative` (a store that flows only fill: it
+    never falls) or `state`."""
 
-    def __init__(self, name, names, kinds, lower, upper, flows, computed, evolving, parameters, store_names):
-        self.name = name
+    def __init__(self, names, kinds, lower, upper, flows, computed):
         self.state_ids = tuple(names)
-        self.index = index = {name: i for i, name in enumerate(self.state_ids)}
+        self.index = {name: i for i, name in enumerate(self.state_ids)}
         self.quantities = {name: NetQuantity(kinds[name]) for name in names}
         self.lower, self.upper = np.array(lower, dtype=float), np.array(upper, dtype=float)
         self.monotone = np.array([kinds[name] == 'cumulative' for name in names], dtype=bool)
         self.flows = dict(flows)
         self.flow_ids = tuple(self.flows)
         self.computed = dict(computed)
-        self.evolving = set(evolving)
-        self.flow_matrix = np.zeros((len(names), len(self.flows)))
-        self.legs = {name: ([], [], []) for name in names}
+        self.evolving = set(names)
         self.flows_of = {name: [] for name in names}
         for key, flow in self.flows.items():
             for end in dict.fromkeys((flow.source, flow.target)):
                 if end:
                     self.flows_of[end].append((key, flow))
-        for j, flow in enumerate(self.flows.values()):
-            source, target = flow.source, flow.target
-            if source:
-                self.flow_matrix[index[source], j] -= 1
-                self.legs[source][0].append((j, target))
-                if not target:
-                    self.legs[source][2].append(j)
-            if target:
-                self.flow_matrix[index[target], j] += 1
-                self.legs[target][1].append((j, source))
-                if not source:
-                    self.legs[target][2].append(j)
-        self.abs_flow_matrix = np.abs(self.flow_matrix)
-        # The inputs and the other values that do not move between moments, which `of` reads.
-        self.parameters = tuple(parameters)
-        self.zero_floor_stocks = np.array(
-            [self.lower[i] == 0 and kinds[name] == 'stock' for i, name in enumerate(names)], dtype=bool
-        )
-        self.store_names = frozenset(store_names)
         # The names that each expression reads are found once.
         self._expanded, self._reads = {}, {}
 
-    def of(self, numerics, units, cap, atol, slack, values):
-        """The system of one run: its numerical settings, its step cap, the absolute tolerance and
-        the lower slack of each store, and the values of the inputs that it reads, which its
-        generated programs hold as literals."""
+    def of(self, numerics, units, atol):
+        """The system of one run: its numerical settings and the absolute tolerance of each store."""
         own = copy.copy(self)
         own.cfg, own.units = numerics, units
-        own.max_step = cap
-        own.atol, own.ledger_slack = np.array(atol, dtype=float), np.array(slack, dtype=float)
-        own.values = {name: values[name] for name in self.parameters}
-        hidden = set(self.state_ids) | self.store_names | set(self.computed) | {'t'}
-        own.known = {name: value for name, value in own.values.items() if name not in hidden}
+        own.atol = np.array(atol, dtype=float)
         own.analysis = {}
         return own
-
-    @property
-    def bounds(self):
-        return self.lower, self.upper, self.ledger_slack, self.atol
-
-    # The names that an expression reads through formulas, as the continuous engine reads them.
-    def read(self, name):
-        """The code of a generated program of the run, `program(Y, T, S, V, R)`, that reads a name that
-        is not a literal: the time T, an entry of the store S, a store of the state Y or an input of V."""
-        if name == 't':
-            return 'T', False
-        if name in self.store_names:
-            return f'S[{name!r}]', False
-        if name in self.index:
-            return f'Y[{self.index[name]}]', False
-        if name in self.values:
-            return f'V[{name!r}]', False
-        return f'_missing({name!r})', True
 
     def expanded_frozen(self, expr):
         """The names other than formulas that an expression reads, through formulas, as one shared
@@ -254,32 +207,22 @@ class ComponentWay(Sparse):
             known, missing = dict(captured[0]), dict(captured[1])  # what it had (`saved.py`)
         # What it read when it was built, which holds while it lasts and a checkpoint saves.
         self.captured = (known, missing)
-        parameters = sorted(known)
         network = Network(
-            stores[0],
             stores,
             kinds,
             [run.bounds[name][0] for name in stores],
             [run.bounds[name][1] for name in stores],
             flows,
             computed,
-            set(stores),
-            parameters,
-            stepped,
         )
         atol = [numerics.atol_factor * run.own_scale(name) for name in stores]
-        slack = [
-            a + (numerics.rtol * run.own_scale(name) if kinds[name] == 'cumulative' else 0.0)
-            for a, name in zip(atol, stores)
-        ]
-        self.system = network.of(numerics, plan.units, run.cap, atol, slack, known)
+        self.system = network.of(numerics, plan.units, atol)
         self.system.faces = self.faces
         self.context = Context(
             stores,
-            {name: known[name] for name in parameters},
+            {name: known[name] for name in sorted(known)},
             [(name, computed[name]) for name in connected.formulas],
             plan.units,
-            self.system.bounds,
             missing,
         )
         # The keyed reads by the time, which hold through the life of the set: a set whose keyed read

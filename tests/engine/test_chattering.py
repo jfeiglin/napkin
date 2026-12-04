@@ -1,6 +1,6 @@
 """A run whose rates switch back and forth at a condition stops with `chattering`
-(`napkin/engine/continuous/loop.py`, `stalled`, and the message of the method: for Sparse,
-`Sparse._failed`; for a component, `integrate.chattering`).
+(`napkin/engine/continuous/loop.py`, `stalled`, and the message of the method, `Sparse._failed`, for
+Sparse and for a component).
 
 The model: a tank whose two outflows are cut off when it is empty (`... if tank > 0 else 0`), with
 an inflow that is less than what they ask. Above zero the tank falls; at zero the outflows stop and

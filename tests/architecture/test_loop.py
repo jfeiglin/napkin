@@ -26,10 +26,7 @@ LOOP = 'napkin/engine/continuous/loop.py'
 SCIPY = 'napkin/engine/solvers.py'
 SOLVERS = ('Radau', 'solve_ivp')
 # The modules that make a solver outside the loop, until their method runs on the loop.
-MAKERS = {
-    'napkin/engine/continuous/integrate.py': "Component's numerical segment (`radau`)",
-    'napkin/engine/timeline/declared.py': "MovingDeclared's own driver (`_next`)",
-}
+MAKERS = {'napkin/engine/timeline/declared.py': "MovingDeclared's own driver (`_next`)"}
 # The classes of a method that step a solver themselves, until they run on the loop.
 STEPPERS = {'MovingDeclared': 'its own driver (`_next`)'}
 

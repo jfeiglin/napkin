@@ -282,7 +282,7 @@ step: the field and the conditions are read as often as on the other methods, or
 
 ## Branches and the comparison band
 
-These are the switching surfaces of a rate, when one side moves (`integrate.switching_surfaces`):
+These are the switching surfaces of a rate, when one side moves (`integrate.surfaces_of`):
 
 - each comparison other than `==` and `!=`;
 - each pair of operands of `min`, `max` and `clip`, and the operand of `abs` against zero;
@@ -303,7 +303,7 @@ One step never mixes two branches:
 - Between switches, each formula keeps the branch that its segment departed on
   (`integrate.branch_expression`). A held zero makes the strict comparisons false and the inclusive
   comparisons true through the whole segment, also at the trial states of the solver.
-- A held equality arms a root where its operands leave the band (`integrate.switching_roots`). A
+- A held equality arms a root where its operands leave the band (`integrate.exits_of_held_comparisons`). A
   departed contact arms a root for a later return.
 - Only a located switch changes a branch. A check over an accepted window reads the held branches
   (`Way.held_value`), never a fresh decision at each time.
