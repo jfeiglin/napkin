@@ -229,16 +229,24 @@ selects its answer.
 ## MovingDeclared
 
 `napkin/engine/timeline/declared.py`, `MovingDeclared`. The problem of the solver reads a moving stock
-or the time, so its rates follow the state. SciPy's Radau integrates the stocks. At each trial state
-of a step, the rates are the answer of the selection order there, by the solver of the set. The
-engine does not trace these trial solves.
+or the time, so its rates follow the state. The integration loop integrates the stocks
+(`continuous/loop.py`), as on Sparse. Its field is the answer of the selection order at each trial
+state of a step, by the solver of the set. The engine does not trace these trial solves.
 
-- The flags of the bounds hold through a segment. A segment ends where a stock reaches a bound, where
-  the answer would move a stock off its bound, or where a comparison changes branch.
-- The engine locates each contact on the incoming dense trajectory, and solves the problem there with
+- The flags of the bounds hold through a segment. A held stock moves at the rate that the departure
+  comparison gives it away from its bound (`MovingDeclared._moving`). A segment ends where a stock
+  reaches a bound, where a held stock leaves the band of its bound, or where a comparison changes
+  branch.
+- The engine finds each event on the dense solution of the step, and solves the problem there with
   the new flags.
-- A failure of an evaluation is placed at its time. The steps become shorter, by halves, until the
-  failure lies within the crossing tolerance of the last step that answered.
+- The rules of the loop hold: where an evaluation fails at a trial state, the loop makes the step
+  shorter; the step cap reads the field inside a long step; the stall rule and the progress rule stop
+  the run.
+- Past its switch, a branch that the segment holds can have no answer: a limit `<= fmax(0 L/h, x)`
+  held on `x`, where `x` falls below zero. Where an evaluation fails, the engine finds the first
+  switch on the straight line from the start of the step along the field there
+  (`MovingDeclared._edge`). The loop makes the step again to that switch, and the step ends there
+  with it (`loop.accept_step`).
 
 Each evaluation of the rates is a whole solve. The set has no limit of size: each evaluation counts
 against `Numerics.max_evaluations`, as on Component and Sparse, and a run that passes it stops with the
@@ -256,32 +264,27 @@ The scale of a stock is its declared `scale`, or else 1 in its unit.
 
 | Method | What the step cap does | Where |
 | --- | --- | --- |
-| Component, Sparse | The interval at which the engine reads the conditions and the field inside a long step. It does not limit the steps of the solver. | `loop.Cap`, `loop.reads` |
-| MovingDeclared | The longest step of the solver. | `declared.MovingDeclared` |
+| Component, Sparse, MovingDeclared | The interval at which the engine reads the conditions and the field inside a long step. It does not limit the steps of the solver. | `loop.Cap`, `loop.reads` |
 
-On Component and on Sparse, the control of the error of the solver decides its steps. Inside a step
-longer than the cap:
+The control of the error of the solver decides its steps. Inside a step longer than the cap:
 
 1. At each half of the cap, the engine compares the field with the rate of the dense solution
    (`loop.departure`). Their difference times the step must be inside the solver's tolerance. Else
    the engine does not use the step, and tries again from its start with a shorter limit. The engine
    reads at each half of the cap on the clock of the run, so a resumed run reads at the same times.
    It compares the stores that no bound holds, and each held store that the field moves off its
-   bound there. Where no rate of the set reads the time and the solution does not move in the step,
-   the field is the same at each half of the cap, so one read stands for all of them. A read
-   calculates again only the settings that read a value that can move in the step (a store that
-   moves, the time, a rate, a keyed or a dynamic read), also through the scale of a comparison. The
-   other settings keep their values from the first read of the step (`Vector.steady`).
+   bound there; on MovingDeclared, also the amount of each leg. On Component and Sparse, where no
+   rate of the set reads the time and the solution does not move in the step, the field is the same
+   at each half of the cap, so one read stands for all of them. There, a read calculates again only
+   the settings that read a value that can move in the step (a store that moves, the time, a rate, a
+   keyed or a dynamic read), also through the scale of a comparison. The other settings keep their
+   values from the first read of the step (`Vector.steady`). On MovingDeclared, each read is a solve.
 2. At each whole cap, the engine reads the conditions.
 
 After a fall to the cap, the solver waits before it tries a longer step again. The wait doubles with
 each fall in a row, to 32 steps of the cap at most (`loop.Limit`). A pulse of a rate that lasts less
 than half a cap can fall between two reads and stay unseen. A model with such a pulse sets a
 `resolution` shorter than the pulse.
-
-On MovingDeclared, no step of the solver is longer than the cap. The solver reads the field at the
-points of each step, which are less than half a step apart, and the conditions at the end of each
-step: the field and the conditions are read as often as on the other methods, or more often.
 
 ## Branches and the comparison band
 

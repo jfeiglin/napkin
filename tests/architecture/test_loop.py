@@ -7,9 +7,7 @@ rule follow. A method supplies its field, its watches and its booking.
 The tests here fail when a module of `napkin/` other than the loop and the module that holds the SciPy
 helpers today (`napkin/engine/solvers.py`) makes a Radau solver or calls `solve_ivp`, and when a class
 of a method (`ways.WAYS`), or a class that it inherits, steps a solver itself (`rate_guard.step`, or the
-`step` of a solver). The modules and the classes that still do so are listed below, each with the part
-of the repair that puts it on the loop. The lists only get shorter: a test fails when an entry has
-nothing left to allow.
+`step` of a solver).
 """
 
 import ast
@@ -17,18 +15,12 @@ import inspect
 import textwrap
 from pathlib import Path
 
-import pytest
-
 from napkin.engine.timeline.ways import WAYS
 
 ROOT = Path(__file__).resolve().parents[2]
 LOOP = 'napkin/engine/continuous/loop.py'
 SCIPY = 'napkin/engine/solvers.py'
 SOLVERS = ('Radau', 'solve_ivp')
-# The modules that make a solver outside the loop, until their method runs on the loop.
-MAKERS = {'napkin/engine/timeline/declared.py': "MovingDeclared's own driver (`_next`)"}
-# The classes of a method that step a solver themselves, until they run on the loop.
-STEPPERS = {'MovingDeclared': 'its own driver (`_next`)'}
 
 
 def _name(function):
@@ -77,13 +69,7 @@ def _modules():
 def test_only_the_loop_and_the_scipy_module_make_a_solver():
     making = {name for name, tree in _modules() if _made(tree)}
     assert LOOP in making
-    assert making - {LOOP, SCIPY} <= set(MAKERS), 'a solver is made outside the loop'
-
-
-@pytest.mark.parametrize('module', sorted(MAKERS))
-def test_a_module_listed_as_making_a_solver_still_makes_one(module):
-    tree = ast.parse((ROOT / module).read_text())
-    assert _made(tree), f'{module} makes no solver now: take it off MAKERS'
+    assert making <= {LOOP, SCIPY}, 'a solver is made outside the loop'
 
 
 def _classes():
@@ -102,8 +88,7 @@ def test_no_class_of_a_method_steps_a_solver_itself():
         for name, owner in _classes().items()
         if _steps(ast.parse(textwrap.dedent(inspect.getsource(owner))))
     }
-    assert stepping <= set(STEPPERS), 'a method steps a solver outside the loop'
-    assert stepping == set(STEPPERS), f'take {sorted(set(STEPPERS) - stepping)} off STEPPERS'
+    assert not stepping, f'{sorted(stepping)} step a solver outside the loop'
 
 
 def test_the_loop_steps_the_solver():
