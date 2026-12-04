@@ -24,8 +24,11 @@ At a time, rounds. One round is:
    outcomes (`chance.py`). A guard, an `if` and the guard of a case that were decided
    within tolerance of their boundary are marked in the entry of the commit (`near`, triggers.py);
    a stage whose guard was false so commits nothing, and has an entry `skip` for its near-ties.
-   A value that misses a bound by less than its tolerance is
-   put on the bound; one that misses it by more fails the run, and so does a move that does not fit.
+   A value that an assignment or a move gives a value outside its range within the band of the value
+   at its bound is put on the bound; one that misses it by more fails the run (`ranged`). The band of
+   a stock that a write tests, an assignment or an end of a move, also takes the roundoff of the moves
+   of the stock and of the write (`moved`). A move moves its amount: an end that it puts on its bound
+   has a residue of the difference (`books.py`).
    A rate or a result reads the last sharing at this time. Changes of the round, including a
    store meeting its bound, a switch and a keyed step, reach the rates at the settling. The setup
    cannot read them because no sharing has taken place (docs/design/decisions.md, change 27).
@@ -97,6 +100,7 @@ import math
 from collections import Counter
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import partial
 
 from ...core import expr as nodes
 from ...core.comparisons import against, recorded_number
@@ -229,6 +233,7 @@ class Tx:
         self.origin = ''
         self.writes = {}
         self.moves = []  # (source, destination, amount, origin)
+        self.residues = []  # (stock, residue) of an end that a move put on its bound
         self.starts = []  # (member, event, arguments, argument evidence)
         self.captures = {}  # actual reads of earlier captures of this firing
         self.argument_writes = {}  # parameters assigned by this stage, including equal-value writes
@@ -618,28 +623,40 @@ class Moment:
             raise SimulationError(f'{origin}: the target of an assignment is no value', kind='type_error')
         return point[1]
 
-    def checked(self, name, value, origin):
-        """A value that a write gives a value with bounds: on its bound when it misses it by less
-        than its tolerance, a failure when it misses it by more."""
-        exact = isinstance(value, Fraction)
-        bounds = self.run.stock_state.bounds(name) if exact else self.run.bounds.get(name)
-        if bounds is None or isinstance(value, bool) or not isinstance(value, int | float | Fraction):
-            return value
-        if not finite_number(value):
-            raise SimulationError(f'{origin}: {name} would take the value {value!r}', kind='not_finite')
-        if not exact:
-            value = float(value)
+    def ranged(self, name, value, bounds, traffic=None):
+        """A number that a write gives a value with the range `bounds`: the number inside the range;
+        the bound when it misses the range by no more than the band of the value there (`Books.band`),
+        as a value within its band of a bound is on it and only a breach past the band fails
+        (docs/design/decisions.md, change 29, rules 3 and 4; changes 31 and 32 under change 37); else
+        None. Past the band of the stock, `traffic()`, where given, gives the amounts in and out of the
+        stock that made the number, whose roundoff the band also takes. The one test of an assignment
+        (`checked`) and of each end of a move (`move`)."""
         lower, upper = bounds
         if lower <= value <= upper:
             return value
         nearest = lower if value < lower else upper
-        slack = self.run.amount_tolerance(name, float(value))
-        if abs(value - nearest) <= (rational(slack) if exact else slack):
-            return nearest
+        books = self.run.books
+        band = books.band(name, nearest, value)
+        if traffic is not None and abs(value - nearest) > band:
+            band = books.band(name, nearest, value, traffic())
+        return nearest if abs(value - nearest) <= band else None
+
+    def checked(self, name, value, origin, traffic=None):
+        """A value that an assignment gives a value with bounds: on its bound when it misses it by no
+        more than its band, a failure when it misses it by more (`ranged`). The band of a stock takes
+        the roundoff of `traffic()`, as for an end of a move (`assigned`)."""
+        bounds = self.run.bounds.get(name)
+        if bounds is None or isinstance(value, bool) or not isinstance(value, int | float):
+            return value
+        if not finite_number(value):
+            raise SimulationError(f'{origin}: {name} would take the value {value!r}', kind='not_finite')
+        kept = self.ranged(name, float(value), bounds, traffic)
+        if kept is not None:
+            return kept
         plan = self.plan
         raise SimulationError(
             f'{name} = {quantity(plan, name, value)} is outside its range '
-            f'{span(plan, name, lower, upper)} at t = {self.run.now:g} h',
+            f'{span(plan, name, *bounds)} at t = {self.run.now:g} h',
             kind='outside_range',
         )
 
@@ -682,16 +699,19 @@ class Moment:
         value = self.truth(statement.value, scope, statement.origin, tx)
         if name in self.plan.stocks:
             # A stock has one level, a float (docs/design/decisions.md, change 37): `=`, `+=` and `-=`
-            # calculate on it.
+            # calculate on it, and test it as a move of the change does (`assigned`).
             if not finite_number(value):
                 raise SimulationError(
                     f'{statement.origin}: {name} would take the value {value!r}', kind='not_finite'
                 )
             value = float(value)
+        change = None
         if statement.op != '=':
             current = run.value(name, tx=tx)
+            change = value
             value = current + value if statement.op == '+=' else current - value
-        tx.writes[name] = self.checked(name, value, statement.origin)
+        traffic = partial(self.assigned, name, tx, value, change) if name in self.plan.stocks else None
+        tx.writes[name] = self.checked(name, value, statement.origin, traffic)
         found = self.plan.values.get(name)  # none for a distribution-valued value
         if name in tx.defined or (found is not None and found.kind == FORMULA):
             # A request or a capacity that was a formula now holds the number (spec: "A scalar
@@ -700,11 +720,15 @@ class Moment:
 
     def move(self, statement, tx, scope):
         """`move amount from source to destination`: both inventories are checked before anything
-        changes, and the requested amount, a float, is debited and credited together. Two ends
-        that name one store (two arguments of an event that name one member) give and take the same
-        amount together: the debit and the credit cancel, and its inventory stays as it is. A move of
-        an amount at a store of a finished occurrence writes it, and fails; a move of nothing goes on
-        (`Occurrences.writable`)."""
+        changes, and the requested amount, a float, is debited and credited together. An end that the
+        move leaves outside its range within its band goes on its bound: the band of the stock there,
+        or the roundoff of the moves that made its level (`moved`, `numerics.residue_band`). The other
+        end moves by the amount: the difference is a residue of that end, which the commit books
+        (`ranged`; docs/design/decisions.md, change 32 under change 37). Past the band the move fails,
+        and nothing is moved. Two ends that name one store (two arguments of an event that name one
+        member) give and take the same amount together: the debit and the credit cancel, and its
+        inventory stays as it is. A move of an amount at a store of a finished occurrence writes it,
+        and fails; a move of nothing goes on (`Occurrences.writable`)."""
         run, origin, plan = self.run, statement.origin, self.plan
         node = run.occurrences.node(statement.amount, scope, origin)
         source = self.target(statement.source, scope, origin, tx)
@@ -725,18 +749,45 @@ class Moment:
             (source, self.stage_level(source, tx) - amount),
             (destination, self.stage_level(destination, tx) + amount),
         )
+        levels = []
         for name, after in endpoints:
-            low, high = run.bounds.get(name, (-math.inf, math.inf))
-            if not low <= after <= high or not finite_number(after):
+            bounds = run.bounds.get(name, (-math.inf, math.inf))
+            traffic = partial(self.moved, name, tx, amount)
+            level = self.ranged(name, after, bounds, traffic) if finite_number(after) else None
+            if level is None:
                 raise SimulationError(
                     f'{origin}: the move of {quantity(plan, source, amount)} from {source} to {destination} '
                     f'fails: {name} would hold {quantity(plan, name, after)}, outside its range '
-                    f'{span(plan, name, low, high)}; nothing is moved',
+                    f'{span(plan, name, *bounds)}; nothing is moved',
                     kind='outside_range',
                 )
-        for name, after in endpoints:
-            tx.writes[name] = after
+            levels.append((name, after, level))
+        for name, after, level in levels:
+            tx.writes[name] = level
+            if level != after:
+                tx.residues.append((name, level - after))
         tx.moves.append((source, destination, amount, origin))
+
+    def assigned(self, name, tx, value, change=None):
+        """The amounts that made the level `value` that an assignment gives the stock `name`: those of an
+        end of a move of its change (`moved`), the operand of `+=` and `-=`, and for `=` (`change` None)
+        the difference from the level of the stock in the stage. So `x -= 5 L` and `move 5 L from x to y`
+        give `x` one band (`ranged`)."""
+        if change is None:
+            change = value - self.stage_level(name, tx)
+        return self.moved(name, tx, abs(change))
+
+    def moved(self, name, tx, amount):
+        """The amounts that made the level that a write of `amount` gives a stock, an end of a move or an
+        assignment (`assigned`): the moves of the stock in the run so far (`Books.moved`), those of the
+        stage `tx` before this write, and this write. At a stage the books have just read the stock: its
+        legs carried nothing since."""
+        staged = sum(
+            moved
+            for source, destination, moved, _ in tx.moves
+            if source != destination and name in (source, destination)
+        )
+        return self.run.books.moved(name) + staged + amount
 
     def stage_level(self, store, tx):
         """The level of a stock in the stage `tx`: what the stage wrote, else its level now."""
@@ -884,6 +935,8 @@ class Moment:
             run.write(name, value)
         for member, event, args, evidence in tx.starts:
             run.occurrences.register(member, event, args, evidence)
+        for name, residue in tx.residues:  # last: a failure of the commit books none (`_Savepoint`)
+            run.books.book(name, residue)
         if tx.starts:
             run.recorder.refresh_needed()
 

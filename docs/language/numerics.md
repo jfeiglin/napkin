@@ -223,9 +223,22 @@ times. The engine locates it to the crossing tolerance in time.
 - A stock has one level: the float of the method that moves it. A `move` takes one float from its
   source and gives the same float to its destination. A read, a group of events or a located
   crossing moves no material.
+- A write that leaves a stock outside its range by no more than the band of a residue at that bound
+  puts the stock on the bound: an end of a `move`, or an assignment. That band is the band of the
+  stock there, or the roundoff of the arithmetic that made its level: 32 units of the float epsilon
+  times the amounts of the moves of the stock in the run so far and of this write. An assignment
+  writes its change, so `x -= 5 L` and `move 5 L from x to y` test `x` alike. The other end of a move
+  moves by the amount, and the difference is a residue of the end. A write that leaves a stock
+  outside its range by more stops the run (`outside_range`), and a move then moves nothing. A
+  leftover inside the range stays.
 - At a contact, the engine puts the stock exactly on its bound or threshold. The difference from the
-  level of its method is the **residue** of the contact. A residue outside the band of the stock at
-  that level stops the run (`contact_residue`). No correction on the legs puts a stock on a bound.
+  level of its method is the **residue** of the contact. A residue passes when it is within the band
+  of the stock at its target, within the roundoff of the arithmetic that made the level, or within
+  what the level moves in the precision of the time of the contact. The roundoff is 32 units of the
+  float epsilon times the amounts that the flows of the stock carried since the engine last read it
+  and the amounts of its moves. The engine locates the time of a contact to within 4 units of the
+  float epsilon times (1 h + the time), and the level may move its rate times that. Else the residue
+  stops the run (`contact_residue`). No correction on the legs puts a stock on a bound.
 - A stock held on its bound reads its bound: while it is held, its level does not change.
 - Conservation holds to roundoff, and the engine checks it. At each moment, the change of the level
   of each stock is the amount of its flows, to the residue of the step. The record holds the total

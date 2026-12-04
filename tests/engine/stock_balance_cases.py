@@ -54,6 +54,15 @@ def held(amount, magnitude):
     return max(1, round(amount / unit)) * unit
 
 
+def breach(magnitude):
+    """About ten bands of a stock at its bound `magnitude`, the band being 1e-9 of it
+    (`comparisons.factor`): a move that leaves the stock that far past its bound fails
+    (docs/design/decisions.md, change 32 under change 37). The power of two nearest 1e-8 of `magnitude`,
+    from 7 to 14 bands: an amount that the float of a stock up to twice `magnitude` holds exactly, as
+    its small multiples, in a few decimal digits."""
+    return Decimal(2) ** round(math.log2(1e-8 * float(magnitude)))
+
+
 def plus(*terms):
     """The exact sum of Decimals. A large stock and a unit in its last place need more digits than the 28
     of the default context."""
@@ -122,30 +131,43 @@ def _capacity(seed):
     replicas = 1 if not seed else rng.randint(1, 250)
     for magnitude, small in ((10**16, Decimal(1)), (4 * 10**6, Decimal('3e-10'))):
         base = Decimal(magnitude) * replicas
-        step = held(small, base)
         for shortage in ('destination', 'source'):
             destination_full = shortage == 'destination'
             bounds = f' in [0 L, {base} L]' if destination_full else f' in [{base} L,]'
-            fields = (('stock', base, bounds), ('supply', 4 * step, LOWER), ('receipt', 0, LOWER))
             first = ('stock', 'receipt') if destination_full else ('supply', 'stock')
             second = ('supply', 'stock') if destination_full else ('stock', 'receipt')
-            # The second stage includes an earlier valid move. Its entries and physical
-            # changes must roll back together if the last transfer is even one unit short.
-            stages = (
-                (_move(step, *first),),
-                (_move(step, 'supply', 'receipt'), _move(2 * step, *second)),
-            )
-            yield Case(
-                f'{shortage}.{magnitude}',
-                _model(fields, stages),
-                (
-                    ('stock', plus(base, -step) if destination_full else plus(base, step)),
-                    ('supply', 4 * step if destination_full else 3 * step),
-                    ('receipt', step if destination_full else 0),
-                ),
-                ((1, *first, step),),
-                refused=True,
-            )
+            # The last move leaves the stock one step past its bound, after an earlier valid move of its
+            # stage. Past the band of the stock there (`breach`), the move fails: the entries and the
+            # physical changes of the whole stage roll back together. Within the band, a few units in the
+            # last place, the stock goes on its bound and the other end still moves the whole amount
+            # (docs/design/decisions.md, change 32 under change 37).
+            for step, refused in ((breach(base), True), (held(small, base), False)):
+                fields = (('stock', base, bounds), ('supply', 4 * step, LOWER), ('receipt', 0, LOWER))
+                stages = (
+                    (_move(step, *first),),
+                    (_move(step, 'supply', 'receipt'), _move(2 * step, *second)),
+                )
+                if refused:
+                    balances = (
+                        ('stock', plus(base, -step) if destination_full else plus(base, step)),
+                        ('supply', 4 * step if destination_full else 3 * step),
+                        ('receipt', step if destination_full else 0),
+                    )
+                    moves = ((1, *first, step),)
+                else:
+                    balances = (
+                        ('stock', base),
+                        ('supply', step if destination_full else 2 * step),
+                        ('receipt', 2 * step if destination_full else 3 * step),
+                    )
+                    moves = ((1, *first, step), (2, 'supply', 'receipt', step), (2, *second, 2 * step))
+                yield Case(
+                    f'{shortage}.{magnitude}' + ('' if refused else '.within-band'),
+                    _model(fields, stages),
+                    balances,
+                    moves,
+                    refused=refused,
+                )
     principal = Decimal(4 * 10**6) * replicas
     leftover = held(Decimal('1e-10') if not seed else Decimal(rng.randint(1, 9)).scaleb(-11), principal)
     fields = (

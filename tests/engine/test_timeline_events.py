@@ -8,6 +8,8 @@ and instantaneous transfers").
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from napkin.engine import read, run
@@ -28,6 +30,7 @@ from napkin.program.build import (
     q,
     reset_when,
     start,
+    subtract,
     t,
     this,
     value,
@@ -131,12 +134,51 @@ def test_a_write_can_land_on_its_bound_and_a_move_preserves_the_authored_remaind
     program, record = yard(1 - 1e-12)
     assert record.failure is None, record.failure
     left, full, got = read(record, program, ['yard.left', 'yard.full', 'yard.got'], [1.0])
-    assert (left.values, full.values, got.values) == ((0.0,), (1e-12,), (0.999999999999,))
+    assert (left.values, got.values) == ((0.0,), (0.999999999999,))
+    # A stock holds a float (docs/design/decisions.md, change 37): the remainder is 1 less the float of
+    # 0.999999999999, a difference that floats hold exactly, and so it misses 1e-12 by the rounding of
+    # that float, at most half a unit in the last place of 1.
+    assert full.values == pytest.approx((1e-12,), rel=0, abs=math.ulp(1.0) / 2)
 
 
 def test_a_move_of_more_than_a_store_holds_fails():
     _, record = yard(1.5)
     assert 'fails' in record.failure.detail('message') and record.failure.t == 0
+
+
+@pytest.mark.parametrize('write', ['-=', '=', 'move'])
+def test_an_assignment_and_a_move_of_one_amount_have_one_band(write):
+    """1e8 L go through a store of 0.1 L and back: the float of its level is about 6e-9 L short of 0.1 L,
+    the roundoff of the bulk. Taking 0.1 L from it by `-=`, by `=` or by a move misses its lower bound by
+    as much, more than the band of the store at 0 but within the roundoff of the amounts that made its
+    level (docs/design/decisions.md, change 37): each write puts it on the bound (`Moment.ranged`)."""
+    taken = {
+        '-=': subtract(this.store, q(0.1, 'L')),
+        '=': assign(this.store, this.store - q(0.1, 'L')),
+        'move': move(q(0.1, 'L'), this.store, this.out),
+    }[write]
+    b = Builder(UNITS)
+    b.entity(
+        'yard',
+        value('store', 'L', 0.1, lower=0),
+        value('bulk', 'L', 10**8, lower=0),
+        value('out', 'L', 0, lower=0),
+        event(
+            'trip',
+            after(
+                q(1, 'h'),
+                move(q(10**8, 'L'), this.bulk, this.store),
+                move(q(10**8, 'L'), this.store, this.bulk),
+            ),
+            after(q(1, 'h'), taken),
+        ),
+    )
+    b.setup(start(named('yard').trip))
+    program = b.finish()
+    record = run(program, Configuration(Request(2)))
+    assert record.failure is None, record.failure
+    store, bulk = read(record, program, ['yard.store', 'yard.bulk'], [2.0])
+    assert (store.values, bulk.values) == ((0.0,), (1e8,))
 
 
 def test_stock_assignment_reads_the_prior_move_through_the_stages_live_formula():

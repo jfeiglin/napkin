@@ -8,11 +8,20 @@ the legs make no level: the books read them to test the levels.
 
 **A contact** (`place`) puts the level of a stock exactly on its bound, or on the threshold that a
 crossing implies. The method's level there misses that target by the residue of the contact. The books
-add it to the residue of the stock and test it with the band of the stock at its target, the one test
-of a stock on its bound (`numerics.bound_band`, with the comparison factor and the floor of the larger
-of the stock's own scale and the size of the target): a residue outside its band stops the run
-(`contact_residue`). A stock that meets distinct targets at once keeps its level, which must be in the
-band of each: a tie, which the record reports (a `settle` entry of the part `stock placement`).
+add it to the residue of the stock and test it with the band of a residue (`numerics.residue_band`):
+the largest of the band of the stock at its target, the one test of a stock on its bound
+(`numerics.bound_band`, with the comparison factor and the floor of the larger of the stock's own scale
+and the size of the target), the roundoff of its traffic (`traffic`: what its legs carried since the
+books last read it, and its moves so far), and what its level moves within the precision of the time of
+the contact (`rate`). A residue outside its band stops the run (`contact_residue`). A stock that meets
+distinct targets at once keeps its level, which must be in the band of each: a tie, which the record
+reports (a `settle` entry of the part `stock placement`).
+
+**A move** that leaves an end outside its range within the band of a residue of the stock at its bound,
+with the traffic of its moves (`moved`), puts that end on the bound, and the other end moves by the
+amount (`Moment.move`): the difference is a residue of the end, which the books add (`book`). An
+assignment takes the same test, as a move of the change that it writes (`Moment.assigned`); what it
+writes is the level of the stock, so it leaves no residue.
 
 **A step** (`step`, at each moment, before its stages; `retire`, where a set leaves its instance): the
 change of the level of each stock since the books last read it is the amount of its inflows less that
@@ -25,8 +34,10 @@ The record holds the residue of each stock that has one (`Manifest.residues`), a
 books (`saved.py`).
 """
 
+import math
+
 from ..failures import SimulationError
-from ..numerics import bound_band
+from ..numerics import bound_band, residue_band
 
 
 class Books:
@@ -46,11 +57,49 @@ class Books:
 
     # ---- contacts ----------------------------------------------------------------------------------
 
-    def band(self, name, target, level):
-        """The band of a stock at a target (`numerics.bound_band`)."""
+    def band(self, name, target, level, traffic=0.0, rate=0.0, t=0.0):
+        """The band of a residue of a stock at a target (`numerics.residue_band`), with the amounts
+        `traffic` in and out of the stock, and the rate `rate` of its level at a contact at t; with
+        neither, the band of the stock there."""
         run = self.run
         floor = max(run.own_scale(name), abs(target))
-        return float(bound_band(run.plan.units.comparisons.factor, floor, level))
+        return float(residue_band(run.plan.units.comparisons.factor, floor, level, traffic, rate, t))
+
+    def traffic(self, name, way, t):
+        """The amounts in and out of a stock of a set: what its legs carried from where the books last
+        read it to t, and its moves in the run so far (`moved`)."""
+        mark = self._mark(name)
+        into, out = self._amounts(way, mark[3], t)
+        return (into - mark[1]) + (out - mark[2]) + self.moved(name)
+
+    def moved(self, name):
+        """The amounts of the moves of a stock in the run so far, from the trace (`Moment.move`). A read
+        of the books tests what the legs carried, and takes the level that a move left as it is: the
+        roundoff of the move stays in the level."""
+        total = 0.0
+        for entry in self.run.recorder.trace:
+            if entry.kind == 'move':
+                ends = entry.detail('source'), entry.detail('destination')
+                if name in ends and ends[0] != ends[1]:
+                    total += entry.detail('amount')
+        return total
+
+    def rate(self, name, way, t):
+        """The rate of the level of a stock of a set on its incoming trajectory at t: what its inflows
+        carry less what its outflows carry, just before t. A method with a state of its step reads them
+        there, and starts no step (`Sparse.incoming_rates`); the others give the actual rates of the
+        legs (`Run.value`)."""
+        into, out = self._mark(name)[3]
+        before = math.nextafter(t, -math.inf) if t else t
+        incoming = getattr(way, 'incoming_rates', None)
+        if incoming is not None:
+            rates = incoming(before)
+        else:
+
+            def rates(leg):
+                return self.run.value(f'{leg}.actual_rate', before)
+
+        return sum(rates(leg) for leg in into) - sum(rates(leg) for leg in out)
 
     def place(self, levels, t):
         """Put the stocks of the targets `levels` (`contacts.Placements`) on them at t. Gives (the level
@@ -64,39 +113,51 @@ class Books:
                 decided[name] = target
                 placed.add(name)
                 continue
-            level = run.ways.instance_of(name).incoming_level(name, t)
+            way = run.ways.instance_of(name)
+            level = way.incoming_level(name, t)
             targets = (target, *others.get(name, ()))
+            traffic = rate = 0.0
+            if any(abs(each - level) > self.band(name, each, level) for each in targets):
+                # Read only past the band of the stock.
+                traffic, rate = self.traffic(name, way, t), self.rate(name, way, t)
             outside += [
-                (name, each, level) for each in targets if abs(each - level) > self.band(name, each, level)
+                (name, each, level, traffic, rate)
+                for each in targets
+                if abs(each - level) > self.band(name, each, level, traffic, rate, t)
             ]
             if len(targets) > 1:
                 decided[name] = level
-                ties.append((name, level, targets))
+                ties.append((name, level, targets, traffic, rate))
                 continue
             decided[name] = target
             placed.add(name)
             self.jump(name, target - level)
-            self.residues[name] = self.residues.get(name, 0.0) + (target - level)
+            self.book(name, target - level)
         if outside:
             outside.sort()
             readings = ', '.join(
                 f'{name} misses {target:.17g} by {target - level:.3g}, outside its band '
-                f'{self.band(name, target, level):.3g}'
-                for name, target, level in outside
+                f'{self.band(name, target, level, traffic, rate, t):.3g}'
+                for name, target, level, traffic, rate in outside
             )
             raise SimulationError(
                 f'a contact at {t:g} h cannot put its stocks on their levels: {readings}',
                 kind='contact_residue',
-                details={'placements': tuple(outside)},
+                details={'placements': tuple(found[:3] for found in outside)},
             )
-        for name, level, targets in sorted(ties):
+        for name, level, targets, traffic, rate in sorted(ties):
             # A tie, which the record reports (docs/design/decisions.md, change 29, rule 5).
             run.recorder.entry(
                 t,
                 'settle',
                 'stock placement',
                 near=tuple(
-                    (name, f'{name} == {each:.17g}', level - each, self.band(name, each, level))
+                    (
+                        name,
+                        f'{name} == {each:.17g}',
+                        level - each,
+                        self.band(name, each, level, traffic, rate, t),
+                    )
                     for each in targets
                 ),
                 placements=tuple((name, level, each) for each in targets),
@@ -122,6 +183,11 @@ class Books:
         legs."""
         if change:
             self._mark(name)[0] += change
+
+    def book(self, name, residue):
+        """Add a residue to the residue of a stock: of a contact, of a step, or of an end of a move that
+        a move put on its bound (`Moment.move`)."""
+        self.residues[name] = self.residues.get(name, 0.0) + residue
 
     def external(self, name, value, tx):
         """What an edit at a stop moves into a stock (`checkpoints.py`): its new level less its level
@@ -193,7 +259,7 @@ class Books:
                     f'is outside its band {band:.3g}',
                     kind='internal',
                 )
-            self.residues[name] = self.residues.get(name, 0.0) + residue
+            self.book(name, residue)
         mark[:3] = level, into, out
 
     # ---- the record ---------------------------------------------------------------------------------

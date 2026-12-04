@@ -26,8 +26,8 @@ SUM_ROUNDOFF = 32 * np.finfo(float).eps
 """The roundoff of a float sum, as a part of its gross size (of a row: of its largest term)."""
 
 
-# A stock on its bound (`allocation.StockFaces`), and the band of a bound that a step leaves
-# (`continuous.dense.bound_crossings`).
+# A stock on its bound (`allocation.StockFaces`), the band of a bound that a step leaves
+# (`continuous.dense.bound_crossings`), and the band of a residue (`timeline.books`).
 
 
 def bound_band(factor, floor, level):
@@ -42,6 +42,32 @@ def on_bound(level, bound, direction, factor, floor):
     or past the bound. `direction` is -1 for a lower bound and 1 for an upper bound. This is the one test
     of a stock on its bound. Also for arrays."""
     return np.isfinite(bound) & (direction * (bound - level) <= bound_band(factor, floor, level))
+
+
+def residue_band(factor, floor, level, traffic=0.0, rate=0.0, t=0.0):
+    """The band of a residue, by which the level of a stock may miss its target at a contact, or the
+    bound on which a write puts it, an end of a move or an assignment (docs/design/decisions.md, change
+    37): the largest of the band of the stock at the target (`bound_band`), the roundoff of the float
+    sums that made the level, and what the level moves within the precision of the time of a contact.
+
+    The sums add to the stock the amounts in and out of it, `traffic` in all. SUM_ROUNDOFF is the
+    roundoff of a float sum as a part of its gross size, as for the net rate of a stock at its bound
+    (`departure`): each addition rounds by at most half a unit in the last place of its result, so its
+    32 units of the epsilon bound 64 additions of the gross size, more than the terms of a step (the
+    twelve stages of an integrator and the level, or the terms of a closed form). The band of the stock
+    covers the size of the level, and the roundoff that of the amounts.
+
+    The time of a contact is a float, which its locator puts within ROOT_TOLERANCE of the root,
+    absolute and relative: brentq at that tolerance, the tightest relative one that it takes
+    (`integrate.crossing_time`, `dense.bound_crossings`), or closer, a bisection to adjacent instants
+    or a closed form. That is ROOT_TOLERANCE × (1 + |t|), 4 to 12 units in the last place of a time
+    from 1 h on, and a level that moves at `rate` there misses its target by up to `rate` times it.
+
+    Float limits, no modeling tolerance: 0 where nothing went through the stock and nothing moves it."""
+    return np.maximum(
+        np.maximum(bound_band(factor, floor, level), SUM_ROUNDOFF * traffic),
+        np.abs(rate) * ROOT_TOLERANCE * (1 + np.abs(t)),
+    )
 
 
 # Integration (`continuous.integrate`, `continuous.rate_guard`).
