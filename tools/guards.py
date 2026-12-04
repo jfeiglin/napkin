@@ -74,6 +74,41 @@ SOLVERS = [
     'tests/language/test_solvers.py',
 ]
 
+# The tests that run a declared method (DeclaredWay or MovingDeclared) and that no list above gives to
+# the solve library: a change of the solve path must run them (the four failures of the gate of
+# bb41436 were in test_allocation_bound_band.py). About 100 s with 2 workers.
+DECLARED = [
+    'tests/engine/test_affine_switch_contact.py',
+    'tests/engine/test_allocation_bound_band.py',
+    'tests/engine/test_audit_switch_departure.py',
+    'tests/engine/test_capacity_headroom_history.py',
+    'tests/engine/test_clock_stock_contacts.py',
+    'tests/engine/test_collection_model.py',
+    'tests/engine/test_connection_eligibility.py',
+    'tests/engine/test_contact_departures.py',
+    'tests/engine/test_contact_group_distance.py',
+    'tests/engine/test_differential.py',
+    'tests/engine/test_frozen_mixed_integrals.py',
+    'tests/engine/test_grouped_contacts.py',
+    'tests/engine/test_held_branch_velocity.py',
+    'tests/engine/test_inactive_guard_contacts.py',
+    'tests/engine/test_keyed_filter_membership.py',
+    'tests/engine/test_lazy_stock_posting.py',
+    'tests/engine/test_methods.py',
+    'tests/engine/test_moving_key_contact.py',
+    'tests/engine/test_moving_placement_capacity.py',
+    'tests/engine/test_placement_capacity.py',
+    'tests/engine/test_port_bound_sharing.py',
+    'tests/engine/test_record_claims.py',
+    'tests/engine/test_resolution.py',
+    'tests/engine/test_resting_stock_incidence.py',
+    'tests/engine/test_shared_placement_allowance.py',
+    'tests/engine/test_simultaneous_stock_bounds.py',
+    'tests/engine/test_switch_segments.py',
+    'tests/engine/test_threshold_transfer_placement.py',
+    'tests/engine/test_whole_stock_identity.py',
+]
+
 GUARDS = {
     # The package. Each module of its top folder is part of the public API (`tests/test_api.py`).
     'napkin/*.py': ['tests/test_api.py'],
@@ -411,6 +446,7 @@ GUARDS = {
     'napkin/engine/solve/*.py': [
         'tests/engine/solve/',
         *SOLVERS,
+        *DECLARED,
         'tests/reference/test_solver_memberships.py',
         'tests/engine/test_highs.py',
         # Local sharing solves a part that no closed form answers here (`network.Instant._general`).
@@ -492,6 +528,7 @@ GUARDS = {
     ],
     'napkin/engine/timeline/declared.py': [
         *SOLVERS,
+        *DECLARED,
         'tests/engine/test_declared_builder.py',
         'tests/engine/solve/test_ranks.py',
         'tests/engine/test_moving_solver_bounds.py',
@@ -522,6 +559,7 @@ GUARDS = {
     # The problem of a declared solver, which every run of declared.py forms.
     'napkin/engine/timeline/former.py': [
         *SOLVERS,
+        *DECLARED,
         'tests/engine/solve/test_ranks.py',
         'tests/engine/test_moving_solver_bounds.py',
         'tests/engine/test_frozen_numerical_prefix.py',
