@@ -624,6 +624,27 @@ def test_the_members_that_an_input_of_a_solver_selects_are_known():
 
 
 @pytest.mark.parametrize(
+    'line',
+    [
+        'ranked.at(1 L).drawn <= x * 1 h',  # the field that keys the members
+        'ranked.at(1 L).draw.actual_rate <= x',  # another field of the member that it selects
+    ],
+)
+def test_a_lookup_through_an_input_of_a_solver_selects_by_known_keys(line):
+    """An input keys its members in the scope of its template (`ranked = Taker.instances.by(drawn)`),
+    and a lookup through it selects by those keys: where the solver determines them, the lookup is
+    refused, as `Taker.instances.by(drawn).at(1 L)` is."""
+    inputs = '                takers = Taker.instances\n'
+    ranked = '                ranked = Taker.instances.by(drawn)\n'
+    text = MODEL.replace(inputs, inputs + ranked).format(section='constraints', line=line)
+    error = refused(text)
+    assert error.codes == ['solver_form'], error
+    (problem,) = error.problems
+    assert 'lookup' in problem.message, problem.message
+    assert problem.line == line_of(text, line)
+
+
+@pytest.mark.parametrize(
     ('entry', 'code', 'words'),
     [
         ('ok: bool', 'nonlinear', 'yes-or-no'),
