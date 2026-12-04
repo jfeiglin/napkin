@@ -279,7 +279,7 @@ def test_a_rate_that_jumps_at_the_start_of_a_step_follows_what_the_step_integrat
     nodes = 2 * C - 1
     smooth = 1 + 0.3 * np.concatenate(([-1.0], nodes)) ** 3
     rows = np.array([[0.0, 1.0, 1.0, 1.0], smooth]).T
-    (jumped,), (curved,) = collocated(5.0, 2.0, rows, [1e-10, 1e-10], jumps=True)
+    (jumped,), (curved,) = collocated(5.0, 2.0, rows, jumps=[1e-10, 1e-10])
     assert jumped == (5.0, 1.0, 0.0)
     t, value, curve = curved
     assert (t, value) == (5.0, smooth[0])

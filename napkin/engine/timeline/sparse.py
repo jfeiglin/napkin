@@ -1701,15 +1701,15 @@ class Sparse(MovingTransfers, Way):
                 for k in self.kept_stores:
                     yield self.stores[k], [(start, float(self.held_levels[k]), float(self.held_slopes[k]))]
         elif self.kept_stores:
-            tolerance = np.maximum(self.atol[self.kept_stores], 1e-300)
 
             def states(times):
                 return np.array([solution(at)[self.kept_stores] for at in times])
 
             if samples is not None:
                 times = solution.t_old + solution.h * np.concatenate(([0.0], C))
-                columns = collocated(solution.t_old, solution.h, states(times), tolerance)
+                columns = collocated(solution.t_old, solution.h, states(times))
             else:
+                tolerance = np.maximum(self.atol[self.kept_stores], 1e-300)
                 columns = fitted(states, start, end, tolerance, [self.stores[k] for k in self.kept_stores])
             for k, rows in zip(self.kept_stores, columns, strict=True):
                 yield self.stores[k], rows
@@ -1722,7 +1722,7 @@ class Sparse(MovingTransfers, Way):
             )
             if samples is not None:
                 rows = np.array([primary[self.kept_flows] for _, primary in samples])
-                columns = collocated(solution.t_old, solution.h, rows, tolerance, jumps=True)
+                columns = collocated(solution.t_old, solution.h, rows, jumps=tolerance)
                 for k, pieces in zip(self.kept_flows, columns, strict=True):
                     yield self.recorded[k], pieces
                 return
