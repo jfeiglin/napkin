@@ -478,7 +478,6 @@ class Former(Sharing):
         self.t = t
         self._begin()
         self.consulted.clear()
-        self.hard_incidence = None
         self._names = {}  # what each name that reads an unknown gives at this instant (`_name`)
         requests = self.asked(t)
         capped = [k for k, c in enumerate(self.connections) if c.capacity is not None]

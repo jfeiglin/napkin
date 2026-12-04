@@ -86,9 +86,19 @@ class Books:
 
     def rate(self, name, way, t):
         """The rate of the level of a stock of a set on its incoming trajectory at t: what its inflows
-        carry less what its outflows carry, just before t (`Way.incoming_rates`)."""
+        carry less what its outflows carry, just before t. A method with a state of its step reads them
+        there, and starts no step (`Sparse.incoming_rates`); the others give the actual rates of the
+        legs (`Run.value`)."""
         into, out = self._mark(name)[3]
-        rates = way.incoming_rates(math.nextafter(t, -math.inf) if t else t)
+        before = math.nextafter(t, -math.inf) if t else t
+        incoming = getattr(way, 'incoming_rates', None)
+        if incoming is not None:
+            rates = incoming(before)
+        else:
+
+            def rates(leg):
+                return self.run.value(f'{leg}.actual_rate', before)
+
         return sum(rates(leg) for leg in into) - sum(rates(leg) for leg in out)
 
     def place(self, levels, t):

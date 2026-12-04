@@ -319,6 +319,29 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - Sparse and Component read their collections through the one `Collection` object of the plan, as
   every other reader does; the plan's views of the reads by kind (`Plan.reductions`, `Plan.keyed`,
   `Plan.dynamic`) are deleted. No answer changes (audit 5.1) (F5).
+- Changed: each stock has one level, the float of its method: the state of its integrator, the line
+  of a line method, or the closed form of Component ([change 37](docs/design/decisions.md#change-37)).
+  An assignment stores a float, and a move takes one float from its source and gives it to its
+  destination. The books of the stocks (`napkin/engine/timeline/books.py`) check the level. A contact
+  puts it exactly on its bound or threshold, and the residue must lie within the band of the stock,
+  else the run stops with `contact_residue`. The residue of each step, the change of the level against
+  the amounts of the legs, must lie within the band of what went through the stock, else `internal`.
+  The record holds the total residue of each stock (`Manifest.residues`), and a checkpoint saves the
+  one level and the books. The hooks of the exact ledger leave the rate functions. Times read move by
+  a few units in the last place. A room held on its bound reads 0, where it read up to 1.6e-10 L. At a
+  cut inside a step, the dead count of heat_wave_blackout is the dense output of its step, 1.1e-8 more.
+  The timing cases take 29% less time (126.3 s to 89.9 s, back to back) (D2).
+- Fixed: a stock held on its bound no longer moves through it. Its rate is zero, so it reads its bound
+  (audit 3.7) (D2).
+- Fixed: big_legs and goal_max complete. They stopped on a residue of roundoff (`placement_refused`)
+  and on an undecided departure (`departure_unresolved`). Both agree with the reference interpreter
+  (audit 4.2, 3.1) (D2).
+- The exact ledger is deleted: its reconciliation (`stocks.py` from 1,025 to 116 lines), the decimal
+  amounts and the quadrature of `continuous/transfers.py`, the placement rows of declared solvers, its
+  shapes in the record (`BalancePoint`, `History.charged_pieces`, the `Fraction` pieces) and its fields
+  in the saved state of a checkpoint, and the test hooks `LEDGER_PROBE` and `probed()` (audit 6.4). The
+  budget of a history counts every piece. The tests that probed the ledger test the rules of every
+  record. No record changes (D2c).
 - `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
   `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
   heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).

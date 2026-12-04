@@ -32,7 +32,6 @@ ELSEWHERE = {
     'napkin.engine.timeline.plan._Unnamed': 'a signal',
     'napkin.engine.timeline.record._NeedsHistory': 'a signal',
     'napkin.engine.timeline.record._Pending': 'a signal',
-    'napkin.engine.timeline.declared._ChangingRow': 'a signal',
     'napkin.engine.timeline.sparse._RateSample': 'a signal',
     'napkin.engine.continuous.integrate._Exceeded': 'a signal',
     # The solve library imports nothing of the engine: it has its own failure, with its own names

@@ -12,7 +12,6 @@ import pytest
 
 from napkin.program.checkpoint import decode, encode
 from napkin.program.record import (
-    BalancePoint,
     ChangeHistory,
     Curve,
     Entry,
@@ -156,7 +155,7 @@ def test_boundary_rollback_keeps_only_prior_rounds_metadata_and_curve_bases():
         check_times=(0.0, 1.0, 2.0),
     )
     moving = Piece(0, 4, curve=Curve(1.25, (5, 1)))
-    rows = (moving, Piece(1.25, 2), BalancePoint(2, 2))
+    rows = (moving, Piece(1.25, 2))
     changes = ChangeHistory(hidden, (Piece(0, False), Piece(1, True)), (0.0, 1.0))
     transfers = History(ledger, (Piece(0.5, 1), Piece(1.5, 2)))
     trace = (
@@ -165,7 +164,7 @@ def test_boundary_rollback_keeps_only_prior_rounds_metadata_and_curve_bases():
         Entry(1, 2, 'start', 'tank.tick', new),
     )
     record = Record(manifest, (History(WATER, rows), changes, transfers), trace)
-    assert record.within(4) is record  # physical postings count, display-only endpoint does not
+    assert record.within(4) is record
     cut = record.within(2)
     assert cut.end == 1 and cut.failure.round == 0
     assert cut.trace == (trace[0], cut.failure)

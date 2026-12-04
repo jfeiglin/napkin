@@ -48,8 +48,7 @@ pieces of each value of a run:
   of pieces at its own time, never before.
 - **The time of a change** that `elapsed` reads starts with the value's creation time. The
   history of the value that `elapsed` reads carries the time of every commit that changed it
-  (`ChangeHistory`), including separate commits at one time and exact stock postings smaller than a
-  floating-point unit.
+  (`ChangeHistory`), including separate commits at one time.
 - **An occurrence that a failed commit started** holds no value in the record: the record holds the
   occurrences that its trace starts, and the commit that failed is not in it (`moment.py`).
 - **A formula, and a request or a capacity written as one,** where the recorder fits it, is fitted
@@ -66,8 +65,8 @@ pieces of each value of a run:
 the values that the request names and what their formulas read under each definition that the
 trace's commits gave them (`needed`), the ones that it keeps (`stored`); and the ledgers of the
 books, each history in the order of its key; a piece that starts at the record's end holds its
-value there (`_finished`). The budget counts the trajectory pieces and actual postings of the kept
-values, including postings at the cutoff; a value that the reader calculates uses none.
+value there (`_finished`). The budget counts every piece of the kept values, a piece at the cutoff
+too; a value that the reader calculates uses none.
 If the record exceeds the budget, use the latest check time whose completed prefix fits
 (`Record.within`). The prefix includes only pieces and rounds before that time. A piece from
 a solver that publishes later counts at its own start. The manifest keeps time zero and each
@@ -488,7 +487,7 @@ def _bend_times(layers, operand, start, end, tolerance, crossing):
 
 
 def _line_number(value):
-    return isinstance(value, (float, int, Fraction)) and not isinstance(value, bool)
+    return isinstance(value, (float, int)) and not isinstance(value, bool)
 
 
 def recorded_piece(t, value, rate):
@@ -531,14 +530,8 @@ def _compact(pieces):
             if not isinstance(rate, Curve) and rate == r0:
                 if rate == 0 and value == v0:
                     continue
-                if rate != 0 and _line_number(v0) and _line_number(value):
-                    continued = (
-                        v0 + rational(r0) * (rational(t) - rational(t0))
-                        if isinstance(v0, Fraction)
-                        else v0 + r0 * (t - t0)
-                    )
-                    if continued == value:
-                        continue
+                if rate != 0 and _line_number(v0) and _line_number(value) and v0 + r0 * (t - t0) == value:
+                    continue
         kept.append((t, value, rate))
     return kept
 
@@ -1108,7 +1101,7 @@ class Recorder:
             made = _finished(made)
         # At a provisional end the recorded outgoing slopes still count. At a true end
         # they become held points, as do the retained pieces when the budget ends a run.
-        # Record.within charges the trajectory and real postings, including at a pause.
+        # Record.within counts every piece, including at a pause.
         bounded = made.within(request.pieces)
         return bounded if bounded is made else requested(bounded, plan.program)
 

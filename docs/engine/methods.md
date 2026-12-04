@@ -337,8 +337,8 @@ One step never mixes two branches:
   comparisons true through the whole segment, also at the trial states of the solver.
 - A held equality arms a root where its operands leave the band (`integrate.exits_of_held_comparisons`). A
   departed contact arms a root for a later return.
-- Only a located switch changes a branch. A check over an accepted window reads the held branches
-  (`Way.held_value`), never a fresh decision at each time.
+- Only a located switch changes a branch. The trial states of a moving declared solver and the
+  problem that it forms read the held branches (`Run.in_region`), never a fresh decision at each time.
 
 Component, Sparse and MovingDeclared supply the same information to these functions. Family, Lines
 and Declared have no moving rate, so their branches change only at moments.
