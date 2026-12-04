@@ -510,6 +510,14 @@ GUARDS = {
         'tests/engine/test_clock.py',
         'tests/engine/test_named_collections.py',
     ],
+    'napkin/engine/timeline/books.py': [
+        'tests/engine/test_books.py',
+        'tests/engine/test_ledger_roundoff.py',
+        'tests/engine/test_grouped_contacts.py',
+        'tests/engine/test_simultaneous_stock_bounds.py',
+        'tests/engine/test_threshold_contacts.py',
+        'tests/engine/test_bound_balance.py',
+    ],
     'napkin/engine/timeline/chance.py': [
         'tests/engine/test_chance.py',
         'tests/engine/test_bounded_moments.py',

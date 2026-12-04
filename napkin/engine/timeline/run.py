@@ -72,6 +72,7 @@ from ...program.record import Entry, Manifest, Record, Unavailable
 from ..continuous.system import step_cap
 from ..continuous.walk import walked
 from ..failures import Outside, SimulationError, kind_of
+from .books import Books
 from .chance import Chance
 from .checkpoints import Breaks, Stopped
 from .collections import Members
@@ -139,6 +140,7 @@ class Run:
         self.started = False  # once true, `value_of` reads the present
         self.written = {}  # a store of a set that a commit of this moment wrote, and its value
         self.stock_state = Stocks(self)
+        self.books = Books(self)  # in shadow beside the ledger (`books.py`)
         self.frozen = {}  # a formula of a finished occurrence -> its value or `Unavailable` (D7)
         self.limit = plan.horizon  # the next moment that the run knows (`next_moment`)
         # Whether the last moment is the horizon and nothing else, which a longer run does not have
@@ -1135,8 +1137,13 @@ class Run:
                     through = math.nextafter(apart, -math.inf)
                 _, faces = contact_batch(self.bounds, instance.contacts_at(at, through))
                 faces.include(levels)
+                if Books.check:
+                    self.books.accepted(at)
                 if faces:
+                    own = self.books.place(faces, at)
                     levels = self.stock_state.place(faces, at)
+                    if Books.check:
+                        self.books.compare(faces, at, levels, own)
                 stores, rates, jumped = instance.step(levels) if levels else instance.step()
                 self.recorder.boundary(at, internal=True)
                 changed = set(stores) | set(rates)
@@ -1200,8 +1207,13 @@ class Run:
                         self.triggers.anchor(levels, *pair, moment, located)
                         self.consumed[tuple(map(nodes.text, pair))] = located, moment
             self.accepted = moment
+            if Books.check:
+                self.books.accepted(moment)
             if levels:
+                own = self.books.place(levels, moment)
                 decided = self.stock_state.place(levels, moment)
+                if Books.check:
+                    self.books.compare(levels, moment, decided, own)
                 self.bound_at = {name: decided[name] for name in self.stock_state.changed}
                 self.opening_levels.update(
                     (name, level) for name, level in decided.items() if name not in self.bound_at
