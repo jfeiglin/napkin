@@ -34,6 +34,7 @@ from napkin.program.build import (
     this,
     value,
 )
+from napkin.program.check import ProgramError
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
 from tests.reference.from_program import run_of, value_at
@@ -220,7 +221,7 @@ def test_the_ends_of_a_flow_and_of_a_leg_name_their_stores():
 
 
 def test_the_end_of_a_flow_at_the_outside_holds_no_value():
-    """SOURCE and SINK are no stores: a read of an end there is refused by name."""
+    """SOURCE and SINK are no stores: the check of the program refuses a read of an end there."""
     b = Builder(UNITS)
     b.entity(
         'm',
@@ -228,10 +229,8 @@ def test_the_end_of_a_flow_at_the_outside_holds_no_value():
         flow('fill', SOURCE, this.tank, request=rate(1)),
         value('from', 'L', formula(this.fill.source)),
     )
-    program = b.finish()
-    record = run(program, Configuration(Request(1)))
-    assert (record.failure.t, record.failure.detail('kind')) == (0, 'outside')
-    assert 'm.fill.source is SOURCE, which holds no value' in record.failure.detail('message')
+    with pytest.raises(ProgramError, match=r'`this\.fill\.source` is SOURCE or SINK, which holds no value'):
+        b.finish()
 
 
 @pytest.mark.parametrize(

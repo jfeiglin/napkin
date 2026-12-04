@@ -148,6 +148,23 @@ def priority_elsewhere(b):
 
 
 GO = 'tank.go.step[0].do[0]'  # the first statement of the first stage of `tank.go`
+DRAIN = flow('drain', this.water, SINK, request=q(1, 'L/h'))
+FILL = flow('fill', SOURCE, this.water, request=q(1, 'L/h'))
+FROM_F = formula(fsum(this.water.outflow.flows.where(item.source == this.f).actual_rate))
+OUT_OF_F = value('r', 'L/h', formula(this.f.outflow.actual_rate))
+STATIONS = builders.TemplateHandle('Station').instances
+PUMPS = builders.TemplateHandle('Pump').instances
+
+
+def pumps(b, *parts):
+    """Two members of `Pump`, a station of each, and the root's parts given."""
+    pump = b.template('Pump', input_('rate', 'L/h', 1))
+    b.member(pump, 'p1')
+    b.member(pump, 'p2')
+    station = b.template('Station', value('pumps', group_of('Pump'), literal(named('p1'), named('p2'))))
+    b.member(station, 's1')
+    b.root(*parts)
+
 
 # (code, what the case declares, the origin that the refusal names)
 CASES = [
@@ -376,6 +393,24 @@ CASES = [
         ),
         GO,
     ),
+    # What the plan refused at the start of a run, which the check of a program refuses now.
+    ('type', lambda b: tank(b, DRAIN, value('seen', 'L/h', formula(this.drain))), 'tank.seen'),
+    ('type', lambda b: tank(b, FILL, value('seen', 'L', formula(this.fill.source))), 'tank.seen'),
+    ('type', lambda b: tank(b, DRAIN, value('r', 'L/h', formula(this.water.outflow.flows))), 'tank.r'),
+    ('type', lambda b: tank(b, DRAIN, value('r', 'L/h', formula(this.water.outflow.allocation))), 'tank.r'),
+    ('type', lambda b: tank(b, DRAIN, value('r', 'L/h', formula(fsum(this.water.outflow.flows)))), 'tank.r'),
+    (
+        'type',
+        lambda b: tank(b, DRAIN, value('f', 'L', formula(q(1, 'L'))), value('r', 'L/h', FROM_F)),
+        'tank.r',
+    ),
+    ('type', lambda b: pumps(b, value('s', '', formula(fsum(PUMPS)))), 's'),
+    ('unknown_name', lambda b: tank(b, value('low', 'L', formula(this.water.lower))), 'tank.low'),
+    ('flow_end', lambda b: tank(b, value('f', 'L', formula(q(1, 'L'))), OUT_OF_F), 'tank.r'),
+    ('flow_end', lambda b: tank(b, value('r', 'L/h', formula(this.water.outflow.actual_rate))), 'tank.r'),
+    ('collection', lambda b: pumps(b, value('s', 'L/h', formula(fsum(STATIONS.pumps.rate)))), 's'),
+    ('kind', lambda b: pumps(b, value('e', ref_to('Pump'), named('p1'))), 'e'),
+    ('kind', lambda b: tank(b, value('d', builders.dist_of('L'), this.water)), 'tank.d'),
 ]
 
 
