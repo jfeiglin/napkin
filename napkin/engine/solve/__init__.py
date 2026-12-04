@@ -22,6 +22,7 @@ solvers' builder without constraints and objectives (`timeline.network.Instant._
 
 from .failures import (
     DISTANCE_BUDGET,
+    DROPPED,
     FAIR_BUDGET,
     INFEASIBLE,
     NUMERICAL,
@@ -33,6 +34,7 @@ from .solver import Answer, Solver
 
 __all__ = [
     'DISTANCE_BUDGET',
+    'DROPPED',
     'FAIR_BUDGET',
     'FLOW',
     'INFEASIBLE',

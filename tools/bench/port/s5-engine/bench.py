@@ -153,13 +153,12 @@ def timed(owner, name, label):
 
 def main():
     from napkin.engine.solve import Solver
-    from napkin.engine.timeline import declared, former
+    from napkin.engine.timeline import former
 
     phase_times = '--no-phase-times' not in sys.argv
     if phase_times:
         timed(Solver, 'solve', 'solve library')
         timed(former.Former, 'problem', 'forming')
-        timed(declared, 'polished', 'polish')
     sizes = [int(arg) for arg in sys.argv[1:] if arg != '--no-phase-times'] or [30000, 35000, 15000]
     clock = time.perf_counter()
     source, net = program(*sizes)

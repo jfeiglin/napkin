@@ -13,12 +13,13 @@ The code:
 | `napkin/engine/timeline/former.py` | Forms the problem of the set at an instant (`Former.problem`), and that of a coupled part of local sharing (`Sharing.program`). |
 | `napkin/engine/timeline/declared.py` | Runs the set between moments (`DeclaredWay`, `MovingDeclared`) and publishes the answer. |
 | `napkin/engine/solve/problem.py` | The problem: unknowns, affine rows, ranked objectives and claims, in the author's units. |
-| `napkin/engine/solve/solver.py` | The selection order on a fresh HiGHS instance for each solve, from the basis of the last solve (`Basis`), the repair of the fair levels, and the end checks of the answer. |
-| `napkin/engine/solve/scaled.py` | The working units of the problem. |
+| `napkin/engine/solve/solver.py` | The selection order on a fresh HiGHS instance for each program, from the basis of the last solve (`Basis`), the guard of a dropped term, and the end checks of the answer. |
+| `napkin/engine/solve/scaled.py` | The working units of the problem, by powers of two. |
 | `napkin/engine/solve/ranked.py` | The hard constraints and the written objectives, each optimum kept by pinning. |
 | `napkin/engine/solve/fair.py` | Fair sharing, tier by tier. |
 | `napkin/engine/solve/distance.py` | The two distance steps. |
-| `napkin/engine/solve/kept.py` | The HiGHS instance of a solve, and the QP of HiGHS. |
+| `napkin/engine/solve/kept.py` | The HiGHS instance of a program, the numbers of its final basis, and the QP of HiGHS. |
+| `napkin/engine/solve/exact.py` | One refined linear solve: the exact numbers of a basis and of an active set. |
 | `napkin/engine/solve/highs.py` | The engine's one access to HiGHS (`highspy`), and the linear programs of the allocation at a bound, as linprog solves them. |
 | `napkin/engine/solve/failures.py` | The named failures. |
 
@@ -131,16 +132,15 @@ Local sharing answers a coupled part that no closed form answers by the same sel
 constraints and objectives ([change 44](../design/decisions.md#change-44)). `Sharing.program`
 (`napkin/engine/timeline/former.py`), the builder that `Former` extends, forms the part's problem:
 its flows, the endpoints whose connections are all in the part, and the stores that couple them.
-`network.Instant._general` solves it on a `Solver` of its own and publishes the answer as a declared
-solver's (`declared.published`), with each row and bound of a change held to `SHARING_ROW`, as the
-departures from a bound read the rates. The answer depends only on the numbers of the problem, so the
-network keeps the answers by those numbers (`_numbers`): the parts of a large network repeat. A
-request at an endpoint that a route meets stops the run as above, with the kind `sharing_undefined`.
-A program with a coefficient that HiGHS drops (10⁻⁹ or less of the largest of its working row, and
-more than the roundoff of the row) stops the run with the kind `sharing_scale`
-(`solve.scaled.dropped`): its answer would leave that term out. A term above that and below the
-tolerance of HiGHS on its row can leave its claim above the level of the row (change 44, "A known
-limit").
+`network.Instant._general` solves it on a `Solver` of its own and publishes the answer as it is, as
+a declared solver does ([exact numbers](#exact-numbers)). The answer depends only on the numbers of
+the problem, so the network keeps the answers by those numbers (`_numbers`): the parts of a large
+network repeat. A request at an endpoint that a route meets stops the run as above, with the kind
+`sharing_undefined`. A program with a coefficient that HiGHS drops (10⁻⁹ or less of the largest of its
+working row, and more than the roundoff of the row) stops the solve with `dropped term`
+(`solve.scaled.dropped`), and local sharing stops the run with the kind `sharing_scale`: its answer
+would leave that term out. A term above that and below the tolerance of HiGHS on its row can leave
+its claim above the level of the row (change 44, "A known limit").
 
 ## The ranks
 
@@ -160,12 +160,17 @@ attained.
    1. the flows nearest their targets;
    2. with the flows fixed, the other unknowns nearest their references.
 
-Ranks 1 to 3 are linear programs on the HiGHS instance of the solve. The final distance is a convex
+Ranks 1 to 3 are linear programs, each on a fresh HiGHS instance. The final distance is a convex
 quadratic problem. Its criterion is strictly convex in the coordinates of each stage, so the answer is unique.
 
 **Fair sharing in parts.** The claims of a tier often fall into parts that share no row through the
 columns that the face leaves free. Each part gets its own level in one linear program. So the number
 of programs is that of the part with the most levels, not the sum over the parts.
+
+**A claim below the precision of HiGHS.** A claim whose request is 10⁻⁹ or less of the largest term
+of its row has a level that HiGHS cannot read: HiGHS drops the coefficient of the level in its row.
+So it is no claim of fair sharing and has no level (NaN). Its unknowns keep their targets in the last
+rank, and it gets what the others leave ([change 35](../design/decisions.md#change-35)).
 
 **The distance method** is a dual semismooth Newton method. It factorizes its Newton system by
 `qdldl` (LDL'). When a solve by LDL' is not accurate (backward error above 1e-10), or when LDL' refuses
@@ -175,59 +180,77 @@ converge within its Newton steps goes to the QP of HiGHS, the exact fallback.
 ## Pinning and tolerances
 
 After objective k, a column whose reduced cost is not zero goes to the bound that it rests on. A row
-whose dual is not zero becomes an equality on the side that it rests on (`ranked.pin`). With an optimal
-dual, this is the optimal face itself, and it adds no row.
+whose dual is not zero becomes an equality on the side that it rests on (`ranked.pin`). The side is
+the status of the column or the row in the final basis, and the dual is that of the basis. With an
+optimal dual, this is the optimal face itself, and it adds no row. A pin is an equality at a bound,
+which is a number of the problem: the face holds no number that a run rounded.
 
-Pinning is exact only with an optimal dual. So `ranked.exact` decides, for each objective and each fair
-program, whether an answer is exact enough to pin. It runs the program again at HiGHS's tightest
-tolerance (`HIGHS_TIGHT`, 1e-10) in two cases:
+### Exact numbers
 
-- a dual has the wrong sign by more than `RANKED_DUAL`;
-- the answer misses a row or a bound by more than `HIGHS_TIGHT`, in the working units of the program
-  (`missed_by`).
+HiGHS stops within its tolerance (10⁻⁷) of its answer. The library reads no number of a linear
+program from HiGHS. It reads the final basis, and it calculates the numbers of that basis
+(`kept.Kept._vertex`): the basic values and the duals, by one LU solve with the basis matrix, refined
+against residuals in extended precision (`solve/exact.py`). The working units are powers of two,
+which round no number (`scaled.power`). So these are the numbers of the author's problem: the fair
+level 10/11 of `repro:tier` comes out 0.9090909090909091, the float nearest to it. At `d3743ca`, in
+working units that were not powers of two, HiGHS gave 0.9090909090909103. The distance step ends with
+such solves on its active set (`distance._exact`). First, a solve of the rows alone gives the
+unknowns that the rows fix whatever the minimum (`distance._fixed`, by the decomposition of Dulmage
+and Mendelsohn). Then one refined solve of the conditions of the minimum gives the other unknowns.
+Thus a route that a held store keeps at zero is zero. (One solve of all the conditions together gave
+it the roundoff of the other numbers, -4.4·10⁻⁴³ L/h, and the store moved off its bound: seed 168
+with routes of `tests/engine/test_local_sharing.py`.) So the answer holds each row and bound that it
+rests on to the roundoff of its terms, and at a vertex it has the numbers of the vertex. The engine
+publishes the answer as it is.
 
-A held fair claim gets a lower bound at its level (`fair._hold`), the one contract of precision of
-fair sharing. A held claim cannot rise above its level without lowering a claim at that level, so the
-bound holds it as an equality would. A bound below the level would leave the distance step room
-beyond it: 1e-7 below, a share of 1/4 L/h came out 1.9e-7 L/h short. Where a later rank has no
-answer on the levels held so (`numerical` or `distance budget exceeded` after a level was held), the
-solve runs once more from the start with each level held `HIGHS_FEASIBILITY` below it (the repair,
-`Solver.solve`). An answer keeps each level to `HIGHS_FEASIBILITY` at most.
+Pinning is exact only with an optimal basis. So `ranked.exact` runs the program again from its basis
+at HiGHS's tightest tolerance (`HIGHS_TIGHT`, 1e-10) in two cases:
+
+- a dual of the basis has the wrong sign by more than `RANKED_DUAL`;
+- the numbers of the basis miss a row or a bound by more than `HIGHS_TIGHT`, in the working units of
+  the program (`missed_by`).
+
+**The fair levels.** A program of fair sharing holds its claims at its level t*. Rows that make their
+fractions equal hold the claims of one level together, and a claim served in full is held at its
+request, F_i · x ≥ 1 (`fair._Claims.hold`). On the optimal face of the program the equal fractions
+are t* (complementary slackness). So each level holds exactly in every later rank, and no rounded
+level enters the face: a level held as a bound at 10/11 + 1.2e-15, the value of HiGHS, left the
+distance step a face that was empty by 1.2e-15. A claim whose dual is `FAIR_DUAL` or less is not
+held. A later program of the tier can raise it, and then a held claim of its part falls by that
+dual times the rise, in served fraction (change 45 of `docs/design/decisions.md`).
 
 The tolerances of the library are in `napkin/engine/numerics.py`, with the other tolerances of the
 engine.
 
 | Constant | Value | Used in | What it decides |
 | --- | --- | --- | --- |
-| `HIGHS_FEASIBILITY` | 1e-7 | `solve/ranked.py`, `solve/fair.py`, `solve/distance.py`, `solve/solver.py`, `timeline/declared.py`, `timeline/network.py`, `timeline/sparse.py` | The primal feasibility tolerance of HiGHS (its default), relative to the magnitude of the terms: the precision of an answer. An optimum is kept to this, a held claim keeps its level to this where the later ranks have no answer at the level itself, a stalled distance method counts a row as met to this, and a net rate at a store within this of its traffic may be the roundoff of local sharing. |
+| `HIGHS_FEASIBILITY` | 1e-7 | `solve/ranked.py`, `solve/fair.py`, `timeline/declared.py`, `timeline/network.py`, `timeline/sparse.py` | The primal feasibility tolerance of HiGHS (its default), relative to the magnitude of the terms: the precision of an answer. An optimum is kept to this, and a net rate at a store within this of its traffic may be the roundoff of local sharing. |
 | `RANKED_DUAL` | 1e-9 | `solve/ranked.py` | A reduced cost or a dual above this is not zero. |
-| `RANKED_ON_BOUND` | 1e-9 | `solve/ranked.py` | A value this near its bound, relative to the bound, rests on it. |
-| `HIGHS_TIGHT` | 1e-10 | `solve/kept.py` | The tight primal tolerance of HiGHS. |
+| `HIGHS_TIGHT` | 1e-10 | `solve/kept.py`, `solve/ranked.py` | The tight primal tolerance of HiGHS, and the most by which the numbers of a basis can miss its program before a run with it. |
 | `HIGHS_MISS` | 10 | `solve/kept.py` | A run that misses its program by more than this times the primal tolerance, relative to the magnitude of its terms, is no answer: the solve stops with `numerical`. |
 | `FAIR_DUAL` | 1e-9 | `solve/fair.py` | A claim whose dual is above this is held at its level. |
 | `FAIR_FULL` | 1e-9 | `solve/fair.py` | A level within this of one serves every pending claim in full. |
-| `FAIR_BASIS_UPDATES` | 100 | `solve/fair.py` | HiGHS factorizes its basis again after this many updates. |
 | `DISTANCE_MET` | 1e-9 | `solve/distance.py` | A row is met when its residual is below this times one plus the magnitude of its terms. |
 | `DISTANCE_LDL_ERROR` | 1e-10 | `solve/distance.py` | An LDL' solve with a backward error above this goes to SuperLU. |
+| `EXACT_REFINEMENTS` | 2 | `solve/exact.py` | The steps of refinement of one exact solve, against residuals in extended precision. |
+| `EXACT_DENSE` | 64 | `solve/exact.py`, `solve/distance.py` | A system of at most this many unknowns is factorized dense, by LAPACK; a larger one by SuperLU. |
 | `ANSWER_CHECK` | 1e-6 | `solve/solver.py` | The end checks of a row, a bound and a fair level, relative to the magnitude of the terms. |
-| `SHARING_ROW` | 1e-9 | `timeline/network.py` | A change of an answer of local sharing holds each row and bound to this of the magnitude of its terms, and a rate of local sharing is known to this of itself at best. |
+| `SHARING_ROW` | 1e-9 | `timeline/network.py` | A rate of local sharing is known to this of itself at best. |
 
-**The instance of a solve.** One `solve.Solver` serves each declared solver for the whole run
-(`Ways.kept`). Local sharing solves each new problem on a `Solver` of its own. Each solve makes a
-fresh HiGHS instance from its problem (`kept.Kept`). The one state of a solver between two solves is
-data: the basis of its last solve, the status of each column and row by the key of its unknown or row
-(`solver.Basis`). The next solve starts from that basis where the keys stay. So an answer follows
-from the problem and that basis alone, and a checkpoint that holds the basis resumes the solver as it
-was. A run of HiGHS that gives a status that says nothing of the program, or an answer that misses
-the program, stops the solve with `numerical` (`Kept.run`).
+**The instance of a program.** One `solve.Solver` serves each declared solver for the whole run
+(`Ways.kept`). Local sharing solves each new problem on a `Solver` of its own. Each program of a
+solve gets a fresh HiGHS instance (`kept.Kept`): the objectives one instance, each fair program its
+own. The one state of a solver between two solves is data: the basis of its last program, the status
+of each column and row by the key of its unknown or row (`solver.Basis`). The next solve starts from
+that basis where the keys stay. So an answer follows from the problem and that basis alone, and a
+checkpoint that holds the basis resumes the solver as it was. A run of HiGHS that gives a status that
+says nothing of the program, a basis whose matrix is singular, or numbers that miss the program,
+stops the solve with `numerical` (`Kept.run`).
 
 **The end checks.** Before the solver gives an answer, it checks each kept optimum, each claim's
-served fraction against its level, and every bound and row. The engine then polishes the answer onto
-the bounds and rows that it holds, puts a route that it leaves near zero at zero, and clips it to its
-bounds (`declared.polished`, `published`). A polished answer replaces the solver's answer only
-where it passes the same checks and is no worse on any rank (`Answer.admits`). Local sharing holds
-the rows and bounds of a change to `SHARING_ROW`, 1e-9 of their terms, in place of `ANSWER_CHECK`:
-a served fraction 5.2e-7 below one, where a store's row holds it, is no rounding of one.
+served fraction against its level, and every bound and row, each to `ANSWER_CHECK` of the magnitude
+of its terms. The engine publishes the answer that passes them as it is: no change of an answer
+follows the solve.
 
 ## Scales
 
@@ -236,8 +259,10 @@ The ranks and the distance use the scales differently (`napkin/engine/solve/scal
 - **The physical ranks do not depend on a declared scale.** The hard constraints, the written
   objectives and fair sharing use physical coordinates. A flow is in its physical rate unit. A nonflow
   unknown is in its physical unit.
-- **Rows and objectives are normalized** after the engine chooses these coordinates. Each row is
-  normalized by its largest coefficient, and each objective to a largest coefficient of one.
+- **Rows and objectives are normalized** after the engine chooses these coordinates. Each row and
+  each objective is over a power of two near its largest coefficient. A flow is in a power of two
+  near its physical rate unit. A power of two rounds no number (`scaled.power`), so each number of
+  the working problem is the author's times a power of two.
 - **The flow distance** divides each flow by one canonical unit of its dimension. A served fraction
   uses the scale one. So the answer does not depend on the units in which a model writes its rates.
 - **The nonflow distance uses the declared scale.** The reference scale of a nonflow unknown is its
@@ -293,10 +318,11 @@ A solve gives the answer of the selection order, or raises a `SolveFailure` with
 | `unbounded` | A written objective has no finite optimum over the answers that keep the earlier optima. |
 | `fair-sharing budget exceeded` | Fair sharing used its budget of linear programs, with claims pending. |
 | `distance budget exceeded` | The distance method did not converge within its Newton steps, and the QP of HiGHS did not finish within its iterations. |
-| `numerical` | A contradiction that the problem does not hold: a later rank found no answer on a face that an earlier rank found feasible, also with the levels held `HIGHS_FEASIBILITY` below them, the answer lost a kept optimum, or HiGHS gave a status that is no answer. |
+| `dropped term` | A coefficient of the working matrix that HiGHS drops without a word: 10⁻⁹ or less of the largest of its row, and more than the roundoff of the row (`scaled.dropped`). HiGHS would solve another program. |
+| `numerical` | A contradiction that the problem does not hold: a later rank found no answer on a face that an earlier rank found feasible, the answer lost a kept optimum, HiGHS gave a status that is no answer, a basis whose matrix is singular, or numbers of a basis that miss the program. |
 
-The step names are `the hard constraints`, `objective k`, `fair sharing, tier k`,
-`distance of the flows` and `distance of the others`.
+The step names are `the working units`, `the hard constraints`, `objective k`,
+`fair sharing, tier k`, `distance of the flows` and `distance of the others`.
 
 These other stops of a solver set are not `SolveFailure` names. Each stops the run with a message
 that names the solver:
@@ -311,12 +337,15 @@ that names the solver:
 The same run, with the same code, configuration, seed and thread settings on one machine, gives the
 same answers bit for bit. One `Solver` for each declared solver of a run, a fresh one for each
 problem of local sharing, and no state outside them, make sure of this. The answers that the network
-keeps (`Instant._general`) are those that a fresh solve of the same numbers gives. Anything else
-agrees within the tolerances of the steps ([change 11](../design/decisions.md#change-11)). Examples
-are a sample alone or in a batch, a problem formed fresh against a kept one, and another platform.
+keeps (`Instant._general`) are those that a fresh solve of the same numbers gives. The numbers of an
+answer are those of its final basis and active set, not of the path to them: a solver that starts
+from another basis and ends on the same ones gives the same answer bit for bit
+(`tests/engine/solve/test_membership.py`). Anything else agrees within the tolerances of the steps
+([change 11](../design/decisions.md#change-11)). Examples are a sample alone or in a batch, a
+problem formed fresh against a kept one, and another platform.
 There a threshold at a tolerance boundary can decide differently. Such a threshold is a dual against
-`RANKED_DUAL` or `FAIR_DUAL`, a level against `FAIR_FULL`, a miss against `HIGHS_MISS`, or a
-residual against the stall rule. Then the work differs and the answers agree within the tolerances.
+`RANKED_DUAL` or `FAIR_DUAL`, a level against `FAIR_FULL`, or a miss against `HIGHS_MISS`. Then the
+work differs and the answers agree within the tolerances.
 A solve near a budget can pass in one setting and stop by name in another.
 
 ## Speed

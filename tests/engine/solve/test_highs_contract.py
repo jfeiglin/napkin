@@ -53,14 +53,9 @@ METHODS = (
     'setBasis',
     'getOptionValue',
     'setOptionValue',
-    'getRowEntries',
     'changeColsCost',
     'changeColsBounds',
     'changeRowBounds',
-    'addCols',
-    'addRows',
-    'deleteCols',
-    'deleteRows',
 )
 FIELDS = {
     'HighsLp': (

@@ -12,6 +12,7 @@ the entry says what replaced it.
 | Changes 30 to 35 | The decisions of the last round of the owner | after 2026-11-21 |
 | Changes 36 to 43 | The rulings of the owner on the decisions that [the audit of December 2026](../audit/README.md#8-decisions-that-the-owner-must-take) asked for | 2026-12-03 |
 | Change 44 | Package S1 of [the repair of the engine](../progress.md): merge 3 of the audit | 2026-12-04 |
+| Change 45 | Package S2 of [the repair of the engine](../progress.md): merge 5 of the audit | 2026-12-04 |
 
 Each change from 36 names the package of work that applies it, in
 [the repair of the engine](../progress.md). Until that package merges, the code follows the earlier
@@ -1197,3 +1198,81 @@ sharing that differ are one rounding apart, those of `selection.py` the floats n
 values (`_rational_lp` of `tests/reference/order.py`) and those of the library one rounding from
 them; the integration of the stocks carries that to a curve 8·10⁻¹⁰ apart and one check time more
 or less. Each of the 434 programs of the half-year run is within 1.2·10⁻¹⁴ of its exact answer.
+
+Amended by [change 45](#change-45).
+
+### Change 45
+
+**The solve library makes a fresh HiGHS instance for each program, and it calculates the numbers of
+an answer from the final basis.** Package S2 of [the repair of the engine](../progress.md) applies
+merge 5 of [the audit](../audit/README.md#75-stage-3-merge-the-copies) (its sections 5.4 and 7.5) and
+the remedies of review e6 (`docs/audit/reviews/e6-declared-solve.md`, F2 and F6).
+
+- **A fresh instance for each program.** Each program of a solve gets a new HiGHS instance from its
+  arrays (`solve/kept.py`): the objectives one instance, each program of fair sharing its own. The
+  one state of a solver between two solves is data: the basis of its last program, the status of
+  each column and row by the key of its unknown or row (`solver.Basis`). A checkpoint holds it
+  (`timeline/saved.py`), so a run that resumes answers as the run that did not stop
+  ([change 39](#change-39)). The edits of an instance in place go: the columns and rows that it
+  added and deleted, its renewal at a moment (`Ways.renew`), the copy of its working units in a new
+  order (`Scaled.reordered`), and the retries of a run that only a warm instance needed.
+- **Exact numbers in one step.** The library reads no number of a linear program from HiGHS. It
+  reads the final basis and calculates its numbers: the basic values and the duals by one LU solve
+  with the basis matrix, refined against residuals in extended precision (`solve/exact.py`,
+  `kept.Kept._vertex`). The working units are powers of two (`scaled.power`), which round no number,
+  so these are the numbers of the author's problem. The pins of an optimum come from the statuses
+  and the duals of that basis. Fair sharing holds the claims of one level by rows that make their
+  fractions equal, on the optimal face of the program, so no rounded level enters the face. The
+  distance step ends with such solves on its active set (`distance._exact`): first the unknowns that
+  its rows fix whatever the minimum, by a solve of those rows alone (`distance._fixed`), so that a
+  route that a held store keeps at zero is zero; then the others. The engine publishes the answer as
+  it is.
+- **What goes with it.** The tight programs of fair sharing and `FAIR_BASIS_UPDATES`; the second
+  solve with each level held `HIGHS_FEASIBILITY` below it (the repair of [change 44](#change-44));
+  the publication of a declared solver's answer (`declared.published`: the paired closed form, the
+  polish, the clip) and its rule of replacement (`Answer.admits`); the polish that put a route near
+  zero at zero (change 44); the second solve of a departure (`DeclaredWay._refined_answer`), whose
+  failure was swallowed: a rate at a face is now known to its own roundoff; and the rule of the
+  distance method that counted its rows as met to `HIGHS_FEASIBILITY` after a stall, since the ranks
+  met them only to that. `POLISH_ON_BOUND`, `RANKED_ON_BOUND`, `FAIR_BASIS_UPDATES`, `ANSWER_ROUNDOFF`
+  and `DISTANCE_STALL_STEPS` go from `numerics.py`.
+- **One guard of a dropped term.** A term of the working matrix that HiGHS would drop stops the
+  solve with the new name `dropped term` (`scaled.dropped`), for a declared solver and for local
+  sharing. Local sharing stops the run with the kind `sharing_scale`, as before.
+- **A claim below the precision of HiGHS.** A claim whose request is 10⁻⁹ or less of the largest
+  term of its row is no claim of fair sharing, as [change 35](#change-35) said: it has no level, and
+  it gets what the others leave. HiGHS drops the coefficient of the level in its row, so its program
+  reads the claim as served in full, and a level held exactly would hold that.
+- **The limit of change 44 that stays.** A claim whose dual is `FAIR_DUAL` (10⁻⁹) or less is not
+  held at its level. A later program of its tier can raise it, and then a held claim of its part
+  falls by that dual times the rise, in served fraction. The flow with legs of change 44, which
+  takes 2·10⁻⁹ or 10⁻⁷ L/h beside a use that asks 100 L/h, has a dual of 2·10⁻¹¹ or 10⁻⁹: it is
+  served in full, and the use gets about 2·10⁻⁹ or 10⁻⁷ L/h less than its share
+  (`tests/engine/test_program_units.py`, still marked xfail). From 10⁻⁶ L/h both get the exact
+  share. The duals of a basis are exact now, but HiGHS stops at a basis that is optimal to its
+  tolerance, so a dual of 10⁻⁹ or less does not prove that the claim is at its level.
+- **Each failure of the solve path has a name.** A singular basis, a status that says nothing of the
+  program, and numbers that miss the program stop the solve with `numerical`, with the size of the
+  program (`ranked.solve`).
+
+**What it amends.** [Change 44](#change-44): its second solve with each level held below it goes,
+and the library, not the publication, puts a route that a held store keeps at zero.
+
+**Why.** A floating-point simplex gives each rank only to 10⁻⁷, and a warm instance that the solve
+edits in place gives an answer that depends on the path of the instance. Twenty rungs of retry and
+fallback came from these (review e6, F2). In the verify sets at `d3743ca`, `repro:tier` held a fair
+level at 10/11 + 1.2·10⁻¹⁵, the value of HiGHS, and the distance step met a face that was empty by
+1.2·10⁻¹⁵: its method failed, and the QP of HiGHS answered. The five-year prototype went to the
+retry of the distance method 1,332 times and to the QP 334 times; now no case of the verify sets
+goes to either, or to the rule of a stall.
+
+**The answers that change** (`tools/verify.py` against `d3743ca`, the commit before the package): no
+case of `quick`. One case of `repro` by one rounding: the rate of f1 in `order_one_tank` at 0 h is
+now 0.8333333333333334, the float nearest its exact value 5/6 (the outflow capacity of the source,
+1 L/h, less the 1/6 L/h of f2), where it was 0.8333333333333333. In `repro:tier` the level of make is
+now 0.9090909090909091, the float nearest 10/11, the distance step needs no QP, and the record does
+not change. Three cases of `timing`, the prototype: the first answer of local sharing that differs is
+one rounding apart (`cna_access.work` beside `cna_target_development.develop`, 0.9950739822387392
+before and 0.9950739822387393 now), and each value of the 636 distinct programs of the half-year run
+is now the float nearest its exact value (`_rational_lp` of `tests/reference/order.py`). The
+integration of the stocks carries that to a curve 8·10⁻¹⁰ apart and to the times of a few checks.

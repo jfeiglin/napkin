@@ -111,7 +111,7 @@ yard.change.start()
         assert calls[1] == 0  # the held solver can reuse its released problem at the empty face
 
 
-def test_an_unresolved_numerical_departure_is_refined_and_reported_once(moving, monkeypatch):
+def test_an_unresolved_numerical_departure_is_refined_and_reported_once(moving):
     source = """scenario "A ranked answer on the edge of physical departure"
     horizon 1 h
 yard:
@@ -131,20 +131,10 @@ yard:
             3 * inlet.actual_rate <= 1.5000000000015 L/h
             7 * outlet.actual_rate <= 3.4999999999965 L/h
 """
-    checked = []
-    refine = DeclaredWay._refined_answer
-
-    def measured(self, arrays, requests):
-        rates = refine(self, arrays, requests)
-        checked.append(tuple(rates))
-        return rates
-
-    monkeypatch.setattr(DeclaredWay, '_refined_answer', measured)
     model = compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
     machine = Run(Plan.of(model.program, replace(model.configuration, method=METHOD[moving])))
     record = machine.run()
     assert record.failure is None, record.failure
-    assert checked
     way = machine.ways.instance_of('yard.a')
     assert way.resting_value('yard.a', 1) is not None
     assert machine.stock_balance('yard.a', 1) == (

@@ -158,9 +158,9 @@ def kept(lower=(0.0, 0.0)):
     [
         (lambda: kept(lower=(np.nan, 0.0)), 'program'),
         (lambda: kept().set_bounds(np.array([0]), np.array([np.nan]), np.array([1.0])), 'bounds of columns'),
-        (lambda: kept().add_cols(np.zeros(1), np.ones(1), sp.csc_array(np.array([[np.inf]]))), 'new columns'),
+        (lambda: kept().set_row_bounds(np.array([0]), np.array([np.nan]), np.array([1.0])), 'bounds of rows'),
     ],
-    ids=['program', 'bounds', 'columns'],
+    ids=['program', 'bounds', 'rows'],
 )
 def test_a_program_that_highs_refuses_is_a_named_failure_of_the_solve(change, refused):
     """HiGHS takes no bound that is not a number and no coefficient that is not finite."""

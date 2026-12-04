@@ -17,12 +17,15 @@ FAIR_BUDGET = 'fair-sharing budget exceeded'
 # The distance method did not converge within its Newton steps, and the exact fallback (the QP of
 # HiGHS) did not finish within its iterations.
 DISTANCE_BUDGET = 'distance budget exceeded'
+# A coefficient of the working matrix that HiGHS drops without a word (1e-9 or less of the largest of
+# its row, and more than the roundoff of the row, `scaled.dropped`): HiGHS would solve another program.
+DROPPED = 'dropped term'
 # The solver or an end check met a contradiction that the problem does not hold: a later rank that
 # found no answer on a face that an earlier rank found feasible, a kept optimum that the answer
 # lost, a status of HiGHS that is no answer.
 NUMERICAL = 'numerical'
 
-NAMES = (INFEASIBLE, UNBOUNDED, FAIR_BUDGET, DISTANCE_BUDGET, NUMERICAL)
+NAMES = (INFEASIBLE, UNBOUNDED, FAIR_BUDGET, DISTANCE_BUDGET, DROPPED, NUMERICAL)
 
 
 class SolveFailure(RuntimeError):

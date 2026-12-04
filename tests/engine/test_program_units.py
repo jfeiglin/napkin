@@ -206,9 +206,9 @@ def test_a_term_that_highs_drops_from_a_program_of_local_sharing_stops_the_run_b
                 leg,
                 marks=pytest.mark.xfail(
                     strict=True,
-                    reason='the solve library holds a row to its tolerance, 1e-7 of its largest '
-                    'coefficient, and a term below it does not hold its claim at the level of the row: '
-                    'buy is served 1.0 at 2e-9 and 0.0122 at 1e-7',
+                    reason='a claim whose dual is FAIR_DUAL (1e-9) or less is not held at its level '
+                    '(change 45): buy, whose dual is its share of the row, is served 1.0 at 2e-9 and at '
+                    '1e-7, and use gets less than its share by what buy takes more',
                 ),
             )
             for leg in (2e-9, 1e-7)
