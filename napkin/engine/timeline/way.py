@@ -1,5 +1,7 @@
-"""What an installed set publishes and reports when the timeline reaches a moment."""
+"""The interface of a method (`Way`), and what an installed set publishes and reports when the
+timeline reaches a moment."""
 
+from abc import ABC, abstractmethod
 from bisect import bisect_right
 from functools import cached_property
 from math import inf
@@ -145,8 +147,11 @@ class MovingTransfers:
         return self.amounts.prefix(row, t, mode, lambda: self._pending_amount(row, t))
 
 
-class Way:
-    """An engine supplies its answers on its installed trajectory and the contacts it located.
+class Way(ABC):
+    """The interface of a method: an instance runs one or more connected sets of a run between its
+    moments (`ways.py`), supplies its answers on its installed trajectory, and gives the contacts that
+    it located. Every method makes an instance in the same way (`__init__`) and does the eleven
+    operations below that are abstract.
 
     A way that moves between moments has two positions, which only its own methods move: the end of
     the transfers in its ledger (`commit_through`), and `recorded_through`, the end of the history
@@ -155,6 +160,71 @@ class Way:
     fit reads only booked transfers. A way that holds its values between moments has neither, and
     these methods do nothing."""
 
+    @abstractmethod
+    def __init__(self, run, sets, values, t, keys, saved=None):
+        """An instance of the method for the connected sets `sets` of a run (`plan.Connected`), with
+        the ids `keys` that the run gives them, one for each set, from time t on, where each of their
+        stores has its value in `values`. `saved` is None for a new instance; for an instance that a
+        checkpoint makes again, it is the state that the checkpoint saved (`saved.py`), and the
+        instance reads from it what it captured when the run first made it."""
+
+    @abstractmethod
+    def begin(self):
+        """Start at the time from which the instance runs: its first rates, lines or segment."""
+
+    @abstractmethod
+    def retire(self, key):
+        """The set `key` leaves the instance at the run's time: nothing of it moves from now on."""
+
+    @abstractmethod
+    def peek(self):
+        """The time of the next event inside the instance (inf for none): a store that reaches or
+        leaves a bound, the end of a segment or of a step of its solver."""
+
+    @abstractmethod
+    def step(self, levels=()):
+        """Commit the next event (`peek`), with the stores of `levels` placed at their values there.
+        Gives (the stores that change, the rates that change, whether an event ended the step)."""
+
+    @abstractmethod
+    def snap(self, t=None, through=None):
+        """Put the contacts that are due through `through` on their bounds at the moment's time t.
+        Gives (the names that change, the stores that met a bound)."""
+
+    @abstractmethod
+    def cut(self, t):
+        """The run stands at time t inside the next segment: commit it up to t. Gives the stores
+        that the cut brought to a bound, or None."""
+
+    @abstractmethod
+    def timing_events(self, through):
+        """The contacts located through `through`: (time, store or flow, kind)."""
+
+    @abstractmethod
+    def answers_at(self, t, incoming, flows):
+        """The numeric answers of the flows `flows` at time t, by engine name: of the incoming
+        segment (`incoming`), or of the one that the instance starts there."""
+
+    @abstractmethod
+    def level_at(self, store, t):
+        """The value of a store (or of a result of a declared solver) at a time t inside the present
+        window."""
+
+    @abstractmethod
+    def rate_at(self, name, t):
+        """What the instance gives of a flow at time t: an actual rate, a route's signed rate or a
+        served fraction."""
+
+    @abstractmethod
+    def linear(self, store):
+        """The line of a store until the next event: (value, rate, since), or None on a curve."""
+
+    # The name of the method (`plan.METHODS`), which the registry of the methods maps to its class and
+    # under which a checkpoint saves an instance (`ways.WAYS`).
+    method = None
+    # Whether the sets of one level that a build makes on the method run in one instance (the
+    # family's and the lines'), not each set in an instance of its own.
+    gathers = False
     sample_on_read = False
     probe_until = inf  # a held value or outgoing line supports the full just-after probe
     # Whether the way records its incoming step at a moment's opening, before the stages change the
@@ -170,11 +240,11 @@ class Way:
         ends of its solver's steps); none for a way whose values hold or follow one form."""
         return []
 
-    def commit_through(self, t):
+    def commit_through(self, t):  # noqa: B027 (a way that holds its values books nothing)
         """Book the transfers of the pending step through t, once: the booked position moves only
         forward."""
 
-    def record_through(self, t, recorder=None):
+    def record_through(self, t, recorder=None):  # noqa: B027 (nor records anything)
         """Give the recorder the history of the pending step through t, never past the booked position
         and never twice; into `recorder` (a projection, `Recorder.projection`), the live position stays."""
 
@@ -182,7 +252,7 @@ class Way:
         """Whether booked history through t has not reached the recorder."""
         return False
 
-    def record_accepted(self, t):
+    def record_accepted(self, t):  # noqa: B027
         """At a failure, record what was booked whose history can be read (Sparse only)."""
 
     def advance(self, t):
@@ -396,7 +466,7 @@ class Way:
             yield from met
         yield from self.cut(t) or ()
 
-    def lookahead(self, t, through):
+    def lookahead(self, t, through):  # noqa: B027
         """Inspect the rest of this time band when a prepared step ends inside it."""
 
     def switched_at(self, t):

@@ -82,7 +82,7 @@ from .collections import combined, dynamic_value, looked_up, selected
 from .contacts import put_bounds
 from .lines import asked_of, exempt_of
 from .network import IN, OUT, SIDES, Asked, Instant, network_of
-from .plan import DYNAMIC, FORMULA, LOOKUP, REDUCE
+from .plan import DYNAMIC, FORMULA, LOOKUP, REDUCE, SPARSE
 from .reads import lazily
 from .record import collocated, fitted
 from .region import Region, key_surfaces
@@ -544,18 +544,21 @@ def identifiable_network(net, connections, plan):
 
 class Sparse(MovingTransfers, Way):
     """Connected sets on the sparse integrator from the time `t` on (see the module), a way of a run
-    (`ways.py`): one set, or the sets of `sets` in the order of their levels (`levels`), where the
-    settings of a set read the rates of a set of an earlier level that move, so that they integrate
-    together. An independent group can prepare one dense step past a scheduled observation.
+    (`ways.py`): one set, or the sets of `sets` in the order of their levels (the run's levels of
+    their ids `keys`), where the settings of a set read the rates of a set of an earlier level that
+    move, so that they integrate together. An independent group can prepare one dense step past a scheduled observation.
     The run commits its incoming trajectory through each observation. Settlement retires a
     group whose equations changed and retains the others."""
 
-    def __init__(self, run, sets, values, t, key, levels=None, given=None):
+    method = SPARSE
+
+    def __init__(self, run, sets, values, t, keys, saved=None):
         plan = self.plan = run.plan
-        sets = list(sets)
-        levels = [0] * len(sets) if levels is None else list(levels)
-        self.sets, self.set_levels = sets, levels  # which a checkpoint names (`saved.py`)
-        self.key, self.alive = key, True
+        sets, keys = list(sets), list(keys)
+        # The level of each set, from the lowest (`ways.Ways.levels`).
+        levels = [run.ways.levels[key] - run.ways.levels[keys[0]] for key in keys]
+        self.sets, self.keys, self.set_levels = sets, keys, levels  # which a checkpoint names (`saved.py`)
+        self.key, self.alive = keys[0], True
         self.solver, self.pending = None, None
         self._history_end = None
         self._history_rows = None
@@ -615,7 +618,7 @@ class Sparse(MovingTransfers, Way):
             stores,
             self.selection,
             earlier,
-            given,
+            None if saved is None else saved['vector.constants'],
             self.following,
             {name for name in formulas if plan._is_rate(name)} | set(defined),
         )

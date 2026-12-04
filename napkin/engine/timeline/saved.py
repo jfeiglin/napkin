@@ -528,7 +528,7 @@ def _instance_fields(instance):
     """An instance of a way as data: its kind, its live sets' ids, and its fields."""
     if isinstance(instance, Family):
         rows = [k for k in range(len(instance.flows)) if not instance.dead[k]]
-        keys = [key for key, k in sorted(instance.keys.items(), key=lambda item: item[1])]
+        keys = instance.keys
         live = set(rows)
         due = [entry for entry in instance.due if entry[1] in live and entry[2] == instance.version[entry[1]]]
         return (
@@ -1002,7 +1002,7 @@ def _made_fields(run, kind, keys, data):
         y = np.array(data['y'], dtype=float)
         values = dict(zip(connected.stores, y.tolist(), strict=True))
         captured = (dict(data['known']), dict(data['missing']), tuple(data['rigid']))
-        instance = ComponentWay(run, connected, values, data['time'], keys[0], captured)
+        instance = ComponentWay(run, [connected], values, data['time'], list(keys), {'captured': captured})
         state = instance.component.state
         state.time, state.y = data['time'], y
         state.store.clear()
@@ -1028,9 +1028,8 @@ def _made_fields(run, kind, keys, data):
             sets,
             dict(zip(stores, y.tolist(), strict=True)),
             data['t'],
-            keys[0],
-            list(data['levels']),
-            given,
+            list(keys),
+            {'vector.constants': given},
         )
         instance.t, instance.y = data['t'], y
         instance.brief, instance.brief_from, instance.evaluations = (
@@ -1056,7 +1055,7 @@ def _made_fields(run, kind, keys, data):
         connected = _connected(data['set'])
         values = dict(zip(connected.stores, data['y'], strict=True))
         way = MovingDeclared if kind == 'moving' else DeclaredWay
-        instance = way(run, connected, values, data['t0'], keys[0])
+        instance = way(run, [connected], values, data['t0'], list(keys))
         instance.y = np.array(data['y'], dtype=float)
         instance.since, instance.slope = (
             np.array(data['since'], dtype=float),

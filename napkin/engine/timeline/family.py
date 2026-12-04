@@ -9,11 +9,9 @@ bound, or its sink at an upper bound. From then on the flow delivers nothing, as
 engine has it for one flow at a bound; a flow from a full store into a full store, which nothing
 drains, delivers nothing either (`network.py`: room). Each flow is a row of the family:
 
-- `begin(t)` evaluates the rates of every row as columns (`Columns`) and starts their lines;
+- `begin()` evaluates the rates of every row as columns (`Columns`) and starts their lines;
 - `peek()` and `step()` take, in time order, each row whose store reaches its bound: the store is put
-  on its bound exactly, and the flow stops;
-- `refresh(t)` evaluates the rates again at a key time and starts again the lines of the rows whose
-  rate changed.
+  on its bound exactly, and the flow stops.
 
 The recorder takes a piece of each store and of each actual rate at each change of its line, and a
 piece of a request or a capacity that is a formula at each change of its value: all are exact.
@@ -45,7 +43,7 @@ from ..failures import SimulationError
 from ..requests import requests, within_band
 from .collections import combined, looked_up
 from .contacts import continued_lines, put_bounds
-from .plan import FORMULA, LOOKUP, REDUCE, Pending
+from .plan import FAMILY, FORMULA, LOOKUP, REDUCE, Pending
 from .reads import Reads, lazily
 from .way import Way
 
@@ -223,11 +221,14 @@ class Family(Way):
     """Rows of the family of one run, from the time `t` on (see the module). `keys` are the ids that
     the run gives the sets, one for each row."""
 
-    def __init__(self, run, sets, values, t=0.0, keys=None):
+    method, gathers = FAMILY, True
+
+    def __init__(self, run, sets, values, t, keys, saved=None):
         plan = self.plan = run.plan
         self.t0 = float(t)
         self.sets = list(sets)  # its sets, one for each row, which a checkpoint names (`saved.py`)
-        self.keys = {key: k for k, key in enumerate(keys if keys is not None else range(len(sets)))}
+        self.keys = list(keys)
+        self.set_rows = {key: k for k, key in enumerate(keys)}
         self.run, self.recorder, self.columns = run, run.recorder, Columns(run)
         flows = [plan.flows[connected.flows[0]] for connected in sets]
         self.flows = [flow.name for flow in flows]
@@ -336,19 +337,11 @@ class Family(Way):
             if reach <= self.run.clock.apart(self.plan.horizon):
                 heapq.heappush(self.due, (reach, k, int(self.version[k]), bounded))
 
-    def begin(self, t=None):
-        """Every row from its start (or from time t)."""
-        t = self.t0 if t is None else t
+    def begin(self):
+        """Every row from its start."""
+        t = self.t0
         self.asked = self._asked(t)
         for k in range(len(self.flows)):
-            self._start(k, t)
-
-    def refresh(self, t):
-        """The rows whose rate changes at the key time t start again from t."""
-        asked = self._asked(t)
-        changed = np.flatnonzero((asked != self.asked) & ~self.dead)
-        self.asked = asked
-        for k in changed.tolist():
             self._start(k, t)
 
     # ---- the interface of a way (`ways.py`) ------------------------------------------------------
@@ -361,7 +354,7 @@ class Family(Way):
 
     def retire(self, key):
         """The set `key` leaves the family: its row has no event and no refresh from now on."""
-        k = self.keys[key]
+        k = self.set_rows[key]
         self.amounts.change(k, self.run.now, self.rate[k])
         self.dead[k] = True
         self.version[k] += 1

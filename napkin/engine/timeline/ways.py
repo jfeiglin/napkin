@@ -67,13 +67,16 @@ from .plan import (
     FAMILY,
     FORMULA,
     LINES,
-    MOVING_DECLARED,
     ROUTE,
     SPARSE,
     choose,
     method_of,
 )
 from .sparse import Sparse
+
+# The class of each method by its name (`plan.METHODS`), the name under which a checkpoint saves an
+# instance (`saved.py`).
+WAYS = {way.method: way for way in (Family, Lines, ComponentWay, Sparse, DeclaredWay, MovingDeclared)}
 
 
 def _moves(connected):
@@ -83,8 +86,6 @@ def _moves(connected):
 
 class Ways:
     """The instances of the ways of one run (see the module)."""
-
-    _check_continuation = None  # Verification can check the dense derivative against fresh rates.
 
     def __init__(self, run):
         self.run, self.plan = run, run.plan
@@ -417,10 +418,6 @@ class Ways:
     def restart_at_moment(self, affected, made, changed_names, joined, left):
         """Replace the region found by Moment.settle. Other installed Radau groups may continue."""
         run, t = self.run, self.run.now
-        check = self._check_continuation
-        if check is not None:
-            # Retired ways are marked dead. A replacement at the same time is a different object.
-            previous = tuple(self.instances)
         stay = set()
         if affected or made or left:
             for key in affected:
@@ -454,15 +451,6 @@ class Ways:
         if made:
             self.build(made, values, t)
         run.bound_at = {}
-        if check is not None:
-            for way in previous:
-                if (
-                    isinstance(way, Sparse)
-                    and way.alive
-                    and way.stores
-                    and (way.pending is not None or way.solver is not None)
-                ):
-                    check(way, t)
         return stay
 
     def retire(self, ids, t):
@@ -526,15 +514,7 @@ class Ways:
             members.sort(key=lambda index: level[index])
             keys = [self._register(made[index], level[index]) for index in members]
             self.grouped.update(keys)
-            low = level[members[0]]
-            instance = Sparse(
-                self.run,
-                [made[index] for index in members],
-                values,
-                t,
-                keys[0],
-                [level[index] - low for index in members],
-            )
+            instance = WAYS[SPARSE](self.run, [made[index] for index in members], values, t, keys)
             self._hold(instance, keys)
             created.append(instance)
         alone = {members[0] for members in joined if len(members) == 1}
@@ -547,22 +527,15 @@ class Ways:
                 members = groups.get(way, [])
                 if not members:
                     continue
-                if way in (FAMILY, LINES):
+                if WAYS[way].gathers:
                     keys = [self._register(made[index], depth) for index in members]
-                    kind = Family if way == FAMILY else Lines
-                    instance = kind(self.run, [made[index] for index in members], values, t, keys)
+                    instance = WAYS[way](self.run, [made[index] for index in members], values, t, keys)
                     self._hold(instance, keys)
                     created.append(instance)
                     continue
                 for index in members:
                     key = self._register(made[index], depth)
-                    if way == COMPONENT:
-                        instance = ComponentWay(self.run, made[index], values, t, key)
-                    elif way == DECLARED:
-                        kind = MovingDeclared if method_of(made[index]) == MOVING_DECLARED else DeclaredWay
-                        instance = kind(self.run, made[index], values, t, key)
-                    else:
-                        instance = Sparse(self.run, [made[index]], values, t, key)
+                    instance = WAYS[method_of(made[index])](self.run, [made[index]], values, t, [key])
                     self._hold(instance, [key])
                     created.append(instance)
         return created

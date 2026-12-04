@@ -90,7 +90,7 @@ from .network import (
     network_of,
     paired_rates,
 )
-from .plan import FORMULA, RATE
+from .plan import DECLARED, FORMULA, MOVING_DECLARED, RATE
 from .reads import lazily
 from .record import fitted
 from .region import Region, key_surfaces
@@ -105,11 +105,14 @@ class DeclaredWay(Way):
     """One connected set of a declared solver, as a way of a run (`ways.py`), from the time `t` on
     (see the module). Its rates hold between its events (`lines`)."""
 
+    method = DECLARED
     lines = True
 
-    def __init__(self, run, connected, values, t, key):
+    def __init__(self, run, sets, values, t, keys, saved=None):
+        (connected,) = self.sets = list(sets)
         plan = self.plan = run.plan
-        self.run, self.key, self.connected, self.t0 = run, key, connected, float(t)
+        self.run, self.key, self.keys, self.connected = run, keys[0], list(keys), connected
+        self.t0 = float(t)
         self.recorder = run.recorder
         self.declared = plan.solvers[connected.solver]
         stores = list(connected.stores)
@@ -780,10 +783,11 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
     requests at the state that it accepts (`_test_requests`), by the rule of their sign
     (`engine.requests`)."""
 
+    method = MOVING_DECLARED
     lines = False
 
-    def __init__(self, run, connected, values, t, key):
-        super().__init__(run, connected, values, t, key)
+    def __init__(self, run, sets, values, t, keys, saved=None):
+        super().__init__(run, sets, values, t, keys, saved)
         self.evaluations = 0  # the evaluations that the integrator asked for (`_integrated_rates`)
         self.time = self.t0
         self.held_comparisons = None
@@ -823,7 +827,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         self.held_problem = not (
             dependencies.time
             or dependencies.stepped
-            or connected.rates
+            or self.connected.rates
             or not dependencies.leaves.isdisjoint(self.plan.moving)
         )
         if self.held_problem:

@@ -72,6 +72,7 @@ from ..failures import SimulationError
 from .collections import node_of
 from .contacts import put_bounds
 from .network import paired_rates
+from .plan import COMPONENT
 from .region import Region
 from .way import MovingTransfers, Way
 
@@ -364,9 +365,13 @@ class ComponentWay(MovingTransfers, Way):
     the run reaches its end (`step`), or cut at a moment inside it (`cut`): the state there is the
     segment's at that time. The recorder takes the pieces of each segment as it is committed."""
 
-    def __init__(self, run, connected, values, t, key, captured=None):
+    method = COMPONENT
+
+    def __init__(self, run, sets, values, t, keys, saved=None):
         plan, numerics = run.plan, run.plan.numerics
-        self.run, self.key, self.connected = run, key, connected
+        (connected,) = self.sets = list(sets)
+        self.keys = list(keys)
+        self.run, self.key, self.connected = run, keys[0], connected
         self.stores, self.flows = list(connected.stores), list(connected.flows)
         self.alive, self.pending, self.still = True, None, 0
         self.bounded = False  # whether its state rests on the bounds that it found (`_settle`)
@@ -401,6 +406,7 @@ class ComponentWay(MovingTransfers, Way):
             leaves |= plan.field_inputs(plan.expansion(flow.rate)).leaves
         stepped = set(connected.stepped)
         known, missing = {name: values[name] for name in stores}, {}
+        captured = None if saved is None else saved['captured']
         if captured is None:
             for name in sorted(name for name in leaves if name not in stores and name not in stepped):
                 try:

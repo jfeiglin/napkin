@@ -13,6 +13,28 @@ from napkin.engine.timeline.sparse import Sparse
 from napkin.engine.timeline.ways import Ways
 
 RATE_TOLERANCE = 1e-4
+_RESTART = Ways.restart_at_moment
+
+
+def watched(check):
+    """`Ways.restart_at_moment`, which then calls `check(way, t)` for each sparse group that was
+    installed before the restart and goes on after it, with stores and a pending step or a live
+    solver. A retired way is marked dead, and a replacement at the same time is another object."""
+
+    def restart_at_moment(ways, affected, made, changed_names, joined, left):
+        previous, t = tuple(ways.instances), ways.run.now
+        stay = _RESTART(ways, affected, made, changed_names, joined, left)
+        for way in previous:
+            if (
+                isinstance(way, Sparse)
+                and way.alive
+                and way.stores
+                and (way.pending is not None or way.solver is not None)
+            ):
+                check(way, t)
+        return stay
+
+    return restart_at_moment
 
 
 class _MomentState(Run):
@@ -60,19 +82,19 @@ class _MomentState(Run):
 def _current_field(way, t):
     state = _MomentState(way.run, t)
     values = {store: state.value(store) for store in way.stores}
-    sets = [state.ways.sets[state.ways.set_of[part.flows[0]]][0] for part in way.sets]
-    fresh = Sparse(state, sets, values, t, way.key, levels=way.set_levels)
+    sets = [state.ways.sets[key][0] for key in way.keys]
+    fresh = Sparse(state, sets, values, t, way.keys)
     fresh._start()  # choose outgoing branches and allocate on the accepted stock faces
     return fresh.field(t, fresh.y)
 
 
 class Guard:
-    """Patch only the diagnostic callback in the restart decision. Report the first failed store."""
+    """Check each group that a restart keeps (`watched`). Report the first failed store."""
 
     def __init__(self):
         self.groups = self.stores = self.interiors = self.endpoints = 0
         self.first_failure = None
-        self._patch = patch.object(Ways, '_check_continuation', staticmethod(self.check_continuation))
+        self._patch = patch.object(Ways, 'restart_at_moment', watched(self.check_continuation))
         self._patch.start()
 
     def close(self):

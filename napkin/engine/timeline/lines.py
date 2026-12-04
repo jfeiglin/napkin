@@ -49,6 +49,7 @@ from ..requests import requests, within_band
 from .contacts import continued_lines, put_lines
 from .family import Columns, due_through
 from .network import BACKWARD, FORWARD, IN, OUT, SIDES, Asked, Instant, network_of
+from .plan import LINES
 from .way import Way
 
 
@@ -56,12 +57,13 @@ class Lines(Way):
     """Sets of one run that run on lines, from the time `t` on (see the module). `keys` are the
     ids that the run gives the sets."""
 
-    def __init__(self, run, sets, values, t=0.0, keys=None):
+    method, gathers = LINES, True
+
+    def __init__(self, run, sets, values, t, keys, saved=None):
         plan = self.plan = run.plan
         self.t0 = float(t)
         self.sets = list(sets)  # its sets, which a checkpoint names (`saved.py`)
-        keys = list(keys if keys is not None else range(len(sets)))
-        self.keys = keys
+        keys = self.keys = list(keys)
         self.run, self.recorder, self.columns = run, run.recorder, Columns(run)
         stores = [name for connected in sets for name in connected.stores]
         place = {name: k for k, name in enumerate(stores)}
@@ -264,9 +266,9 @@ class Lines(Way):
 
     # ---- moments ----------------------------------------------------------------------------------
 
-    def begin(self, t=None):
-        """Every set from its start (or from time t)."""
-        t = self.t0 if t is None else t
+    def begin(self):
+        """Every set from its start."""
+        t = self.t0
         self.asked = self._asked(t)
         count = len(self.stores)
         self.instant = Instant(self.net, self.asked, np.zeros(count, dtype=bool), np.zeros(count, dtype=bool))
@@ -277,23 +279,6 @@ class Lines(Way):
         for k, name in enumerate(self.recorded):
             self.recorder.add(name, t, float(self.value[k]), 0.0)
         self._lines(t, (), forced=range(count))
-
-    def refresh(self, t):
-        """At a key time: the parts of the flows and endpoints whose settings changed are solved again,
-        whole."""
-        asked = self._asked(t)
-        old = self.asked
-        net = self.net
-        changed = set(
-            net.of[np.flatnonzero((asked.request != old.request) | (asked.capacity != old.capacity))].tolist()
-        )
-        ends = np.argwhere((asked.end_request != old.end_request) | (asked.end_capacity != old.end_capacity))
-        for side, s in ends.tolist():
-            changed.update(net.of[net.ends[side].of(s)].tolist())
-        changed = {f for f in changed if not self.dead_flows[f]}
-        self.asked = asked
-        self.instant = Instant(net, asked, self.instant.lower, self.instant.upper)
-        self._moment(t, changed)
 
     def _moment(self, t, seeds, forced=()):
         """Solve again the parts of the flows `seeds` and of the stores that left a bound, or, where

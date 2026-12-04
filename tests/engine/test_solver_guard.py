@@ -13,7 +13,7 @@ from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, dumps, encode, loads
 from napkin.program.config import Configuration, Request
 from tests.comparison_bands import band_samples
-from tests.engine.solver_guard import install
+from tests.engine.solver_guard import install, watched
 
 SOURCE = """scenario "A latent capacity"
     horizon {horizon} h
@@ -62,7 +62,7 @@ def test_new_capacity_restarts_its_group_and_revises_the_crossing(model, monkeyp
             guard.check_continuation(way, t)
 
         with monkeypatch.context() as changes:
-            changes.setattr(Ways, '_check_continuation', staticmethod(observed))
+            changes.setattr(Ways, 'restart_at_moment', watched(observed))
             record = Run(Plan.of(model.program, model.configuration)).run()
     finally:
         guard.close()
@@ -107,7 +107,7 @@ def test_a_changed_capacity_discards_its_future_step_and_preserves_the_other_gro
         return retire(way, key)
 
     monkeypatch.setattr(Sparse, 'retire', retiring)
-    monkeypatch.setattr(Ways, '_check_continuation', staticmethod(lambda way, t: observe(continued, way)))
+    monkeypatch.setattr(Ways, 'restart_at_moment', watched(lambda way, t: observe(continued, way)))
     record = Run(Plan.of(model.program, model.configuration)).run()
     assert 'yard.water' in retired and 'yard.spare' in continued and 'yard.spare' not in retired
     assert record.failure is None
