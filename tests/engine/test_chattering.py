@@ -16,11 +16,23 @@ import math
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.continuous import dense, integrate
+from napkin.engine.continuous import dense
 from napkin.engine.continuous.integrate import Limit
 from napkin.engine.numerics import STALLED_STEPS
-from napkin.engine.timeline import sparse
-from napkin.program.build import SOURCE, Builder, endpoint, flow, formula, ifelse, input_, q, this, value
+from napkin.program.build import (
+    SOURCE,
+    Builder,
+    call,
+    endpoint,
+    flow,
+    formula,
+    ifelse,
+    input_,
+    q,
+    t,
+    this,
+    value,
+)
 from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
 from tests.audit.repro import ran
@@ -29,6 +41,7 @@ DEMAND = 1e5  # people/h
 SHARES = (1 / 3, 2 / 7)
 FILL = 0.9  # the inflow, as a part of what the outflows ask
 HORIZON = 40.0
+METHODS = ['component', 'sparse', 'declared']  # the ids of the methods of a moving set
 UNITS = {'h': {'time': 1}, 'people': {'people': 1}}
 
 
@@ -51,9 +64,9 @@ def tank(level, cut):
     return b.finish()
 
 
-def stopped(program, numerics=None):
+def stopped(program, numerics=None, method=None):
     """The failure of the run of `program`, which must stop."""
-    configuration = Configuration(Request(HORIZON), numerics=numerics or Numerics())
+    configuration = Configuration(Request(HORIZON), numerics=numerics or Numerics(), method=method)
     record = run(program, configuration)
     assert record.failure is not None
     return record.failure
@@ -100,25 +113,44 @@ def test_the_tank_without_the_condition_gives_its_outflows_what_comes_in_when_it
         assert end[1 + k] == pytest.approx(expected, rel=1e-9)
 
 
-def test_a_run_of_steps_too_short_to_tell_apart_stops_the_run_as_stalled(monkeypatch):
-    """Three accepted steps shorter than the crossing tolerance still name a stalled solver.
-    The emptying tank has a located physical switch, so it no longer takes short steps to find it.
-    Give Radau a known short first and maximum step to exercise the independent stall diagnostic."""
-    for user in (integrate, sparse):  # the modules that read the limit
-        monkeypatch.setattr(user, 'STALLED_STEPS', 3)
-    short = Numerics().crossing / 2
-    radau = sparse.Radau
+def stalled(method):
+    """The failure of a run whose steps are each too short to tell apart: a stock grows as exp(t), and
+    with a relative tolerance of 1e-12 each step of the solver is a few hundredths of an hour, shorter
+    than a crossing tolerance of a whole hour; there are more than `STALLED_STEPS` of them in 40 h."""
+    growth = q(DEMAND, 'people/h') * call('exp', t * q(1, '1/h'))
+    b = Builder(UNITS)
+    b.entity('s', value('stock', 'people', 0), flow('grow', SOURCE, this.stock, request=formula(growth)))
+    return stopped(b.finish(), Numerics(rtol=1e-12, crossing=1.0), method=method)
 
-    def short_steps(*args, **kwargs):
-        kwargs.update(first_step=short, max_step=short)
-        return radau(*args, **kwargs)
 
-    monkeypatch.setattr(sparse, 'Radau', short_steps)
-    failure = stopped(tank(5e4, cut=True))
-    message = failure.detail('message')
-    assert 'for 3 steps in a row' in message and 'chattering' in message
-    assert 's.tank' in message and 's.out0' in message and 's.out1' in message
-    assert f't = {3 * short:g} h' in message
+@pytest.mark.parametrize('method', [None, 'sparse', 'moving_declared'], ids=METHODS)
+def test_a_run_of_steps_too_short_to_tell_apart_stops_the_run_as_stalled(method):
+    """After `STALLED_STEPS` steps in a row that are each shorter than the time between two moments
+    that the run tells apart, the run stops with `chattering`, from the start of the first of them."""
+    failure = stalled(method)
+    assert failure.detail('kind') == 'chattering'
+    assert f'shorter than 1 h for {STALLED_STEPS} steps in a row, from t = 0 h' in failure.detail('message')
+
+
+AT_THE_START = pytest.mark.xfail(strict=True, reason='the failure is at the start of the segment (R1)')
+
+
+@pytest.mark.parametrize(
+    'method',
+    [
+        pytest.param(None, marks=AT_THE_START),
+        'sparse',
+        pytest.param('moving_declared', marks=AT_THE_START),
+    ],
+    ids=METHODS,
+)
+def test_a_stalled_run_stops_where_it_stalls(method):
+    """The failure of a stalled run is where its message says that the run stops, at its last accepted
+    steps, and not at the start of its segment."""
+    failure = stalled(method)
+    stop = float(failure.detail('message').removeprefix('The run stops at t = ').split(' h: ')[0])
+    assert 0 < stop < HORIZON
+    assert failure.t == pytest.approx(stop, abs=0.01)
 
 
 def test_a_segment_is_stalled_after_so_many_accepted_steps_in_a_row_that_are_too_short():

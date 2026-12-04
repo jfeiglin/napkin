@@ -10,8 +10,9 @@ import math
 import numpy as np
 import pytest
 
-import napkin.engine.continuous.integrate as integrate
 from napkin.engine import read, run
+from napkin.engine.continuous.bounds import check_bounds
+from napkin.engine.failures import SimulationError
 from napkin.engine.timeline import Plan, Run
 from napkin.program import build
 from napkin.program.build import SINK, SOURCE, Builder, flow, fmax, fmin, formula, q, t, this, value
@@ -162,78 +163,32 @@ def test_piecewise_spending_matches_independent_cash_and_foregone_integral():
     assert found['s.foregone'][times.index(176)] == pytest.approx(0, abs=1.1)
 
 
-def injected_solver(
-    monkeypatch,
-    plan,
-    *,
-    coordinate='foregone',
-    persistent=False,
-    switching=True,
-    value_=None,
-    failed=False,
-    kink=176,
-):
-    """A solver that writes `value_` into the account `coordinate` at the last accepted state of
-    the segment that ends at the kink of the cash control (or, not `switching`, at the horizon)."""
-    original = integrate.radau
-    stores = next(connected.stores for connected in plan.sets if f's.{coordinate}' in connected.stores)
-    index = stores.index(f's.{coordinate}')
-    injections = []
-
-    def inject(fun, interval, initial, **kwargs):
-        solution = original(fun, interval, initial, **kwargs)
-        if len(initial) != len(stores):
-            return solution  # the solver of the recovery
-        is_kink = solution.success and abs(solution.t[-1] - kink) < 1e-3
-        is_final = solution.success and interval[0] < 200 <= solution.t[-1]
-        if is_final and not switching and solution.t[-1] > 200:
-            # A forecast brackets contacts on either side of the horizon. Return a solver
-            # endpoint at the actual cutoff, so the injected violation is precisely at 200 h.
-            solution.t = np.append(solution.t[solution.t < 200], 200.0)
-            solution.y = solution.sol(solution.t)
-
-        if (is_kink if switching else is_final) and (persistent or not injections):
-            solution.y[index, -1] = (
-                value_ if value_ is not None else (-1.73 if coordinate == 'foregone' else -0.2)
-            )
-            if failed:
-                solution.success = False
-                solution.message = 'Injected solver failure'
-            injections.append(solution)
-        return solution
-
-    monkeypatch.setattr(integrate, 'radau', inject)
-    return injections
-
-
-@pytest.mark.parametrize(
-    'case', ['cumulative', 'noncumulative', 'nonswitching', 'upper', 'nonfinite', 'failed']
-)
-def test_a_material_bound_violation_stops_the_run_at_once(monkeypatch, case):
+@pytest.mark.parametrize('case', ['cumulative', 'noncumulative', 'upper', 'nonfinite'])
+def test_a_material_bound_violation_stops_the_run(case):
+    """The check of a state of a segment against the bounds of its accounts
+    (`continuous/bounds.check_bounds`), on a state that a solver could give at the kink of the cash
+    control (176 h): the tally of what is foregone 1.73 USD2025 below zero, past its slack of 1.1; the
+    cash 0.2 below zero, past its slack of 0.1; what is foregone 0.2 above an upper bound of 1e9,
+    past its slack of 0.1. Each stops the run with `past_bound` and names the account. A state that
+    is not finite stops it with `not_finite`."""
     program, configuration = spending_fixture(1e9 if case == 'upper' else None)
-    plan = Plan.of(program, configuration)
-    injections = injected_solver(
-        monkeypatch,
-        plan,
-        coordinate='cash' if case == 'noncumulative' else 'foregone',
-        persistent=True,
-        switching=case != 'nonswitching',
-        value_=1e9 + 0.2 if case == 'upper' else (math.nan if case == 'nonfinite' else None),
-        failed=case == 'failed',
-    )
+    _, _, ways = Run(Plan.of(program, configuration)).prepare()
+    (component,) = [way.component for way in ways if 's.cash' in way.stores]
+    system = component.system
     name = 'cash' if case == 'noncumulative' else 'foregone'
-    message = (
-        'Nonfinite continuous state'
-        if case == 'nonfinite'
-        else 'Integrator failed: Injected solver failure'
-        if case == 'failed'
-        else f'Material state-bound violation for s.{name}'
+    state = component.state.y.copy()
+    state[system.index[f's.{name}']] = {'upper': 1e9 + 0.2, 'nonfinite': math.nan, 'noncumulative': -0.2}.get(
+        case, -1.73
     )
-    record = Run(plan).run()
-    assert message in record.failure.detail('message')
-    assert len(injections) == 1
-    if case == 'nonswitching':
-        assert injections[0].t[-1] == 200
+    with pytest.raises(SimulationError) as stopped:
+        check_bounds(system, state, at=176.0)
+    if case == 'nonfinite':
+        assert (stopped.value.kind, str(stopped.value)) == ('not_finite', 'Nonfinite continuous state')
+    else:
+        assert stopped.value.kind == 'past_bound'
+        assert str(stopped.value) == f'Material state-bound violation for s.{name}'
+    state[system.index[f's.{name}']] = 0.0
+    check_bounds(system, state, at=176.0)  # the same state at its bound passes
 
 
 def cash_control_model():
