@@ -24,11 +24,12 @@ Prototype A3 adds two parts, where they are needed:
 Two changes to A3's method make it converge on the face that fair sharing leaves, where A3's did not
 (1,200 Newton steps at 3,000 places):
 
-- The line search stays exact with slacks too, where A3 used Armijo's. Each held claim has a width
-  of about 1e-7, the dual is nearly flat outside it, and every coordinate can rest on a bound, so the
-  Newton step is huge; Armijo's backtracking from a whole step stalls far from the maximum (the two
-  bottlenecks: no convergence in 200 steps), where the exact search, which does not depend on the
-  length of the step, converges in 3.
+- The line search stays exact with slacks too, where A3 used Armijo's. Each held claim had a width
+  of about 1e-7 (its level held that much below it, now the repair of `fair`) or less, the dual is
+  nearly flat outside it, and every coordinate can rest on a bound, so the Newton step is huge;
+  Armijo's backtracking from a whole step stalls far from the maximum (the two bottlenecks: no
+  convergence in 200 steps), where the exact search, which does not depend on the length of the
+  step, converges in 3.
 - The proximal weight starts at DISTANCE_FIRST_WEIGHT, the weight of a coordinate of the stage, and
   falls tenfold after each proximal problem that took at most DISTANCE_SETTLED_STEPS Newton steps,
   down to A3's DISTANCE_LAST_WEIGHT. With A3's weight from the start, a zero-weight level moves a

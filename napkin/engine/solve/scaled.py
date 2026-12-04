@@ -13,6 +13,8 @@ import copy
 import numpy as np
 import scipy.sparse as sp
 
+from ..continuous import highs
+from ..numerics import SUM_ROUNDOFF
 from .failures import NUMERICAL, SolveFailure
 from .problem import OTHER
 
@@ -76,6 +78,16 @@ def row_max(A):
         filled = np.diff(A.indptr) > 0
         out[filled] = np.maximum.reduceat(np.abs(A.data), A.indptr[:-1][filled])
     return out
+
+
+def dropped(A):
+    """The largest coefficient of a working matrix (each row over its largest coefficient, `Scaled.A`) that
+    HiGHS drops without a word (`highs.SMALLEST`, 1e-9, or less) while it is more than the roundoff
+    of its row (`SUM_ROUNDOFF`), or zero. A program with one leaves that term out of its answer: a
+    fraction whose leg asks 1e-10 of what its store's row moves is served in full where it can have
+    1%. Local sharing stops by name there (`network.Instant._general`)."""
+    size = np.abs(A.data)
+    return float(size[(size <= highs.SMALLEST) & (size > SUM_ROUNDOFF)].max(initial=0.0))
 
 
 def served_rows(F, request, scale=None):

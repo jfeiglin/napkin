@@ -31,11 +31,13 @@ import math
 
 import numpy as np
 import pytest
+import scipy.sparse as sp
 
 from napkin.engine import read
 from napkin.engine.continuous import highs
 from napkin.engine.failures import SimulationError
 from napkin.engine.numerics import SUM_ROUNDOFF
+from napkin.engine.solve.scaled import dropped
 from napkin.engine.timeline import Plan, Run, network, selection
 from napkin.program.build import SINK, SOURCE, Builder, call, flow, formula, legs, q, t, this, value
 from napkin.program.config import Configuration, Request
@@ -244,3 +246,74 @@ def test_a_term_that_no_unit_keeps_in_highs_range_stops_the_run_by_name(leg):
     rows.at_least([1.0, -1.0, -1e-6], 0.0)
     found = selection.select(rows, np.zeros(3), [1.0, math.inf, 1.0], tiers, [], [1.0, 100.0, 1.0])
     assert found[1:] == pytest.approx([100 / (100 + 1e-6), 1 / (100 + 1e-6)], rel=1e-9)
+
+
+def items(leg):
+    """An empty store of items that a rigid supply fills at 1 L/h, a use that asks 100 L/h of it, and
+    `buy`, a flow with legs that pays 1 L/h and takes `leg` L/h of the items: use and buy share the
+    items at one level, 1 / (100 + leg)."""
+    b = Builder(UNITS)
+    b.entity(
+        'shop',
+        value('items', 'L', 0, lower=0),
+        value('paid', 'L', 0),
+        flow('supply', SOURCE, this.items, request=q(1, 'L/h'), capacity=q(1, 'L/h')),
+        flow('use', this.items, SINK, request=q(100, 'L/h')),
+        legs(
+            'buy',
+            flow('pay', SOURCE, this.paid, request=q(1, 'L/h')),
+            flow('take', this.items, SINK, request=q(leg, 'L/h')),
+        ),
+    )
+    return b.finish()
+
+
+def test_a_term_that_highs_drops_is_its_share_of_its_row():
+    """A working matrix of the solve library holds each row over its largest coefficient, so a
+    coefficient that HiGHS drops (1e-9 or less, `test_highs_reads_a_coefficient_out_of_its_range_wrongly`)
+    is its share of its row; within the roundoff of the row it is nothing that a float tells from zero
+    (`solve.scaled.dropped`)."""
+    assert dropped(sp.csr_array([[1.0, 1e-10], [1.0, 1.0]])) == 1e-10
+    assert dropped(sp.csr_array([[1.0, -1e-9, 3e-10]])) == 1e-9
+    assert dropped(sp.csr_array([[1.0, 1.001e-9]])) == 0
+    assert dropped(sp.csr_array([[1.0, 1e-16]])) == 0
+
+
+@pytest.mark.parametrize('leg', [1e-10, 1e-12])
+def test_a_term_that_highs_drops_from_a_program_of_local_sharing_stops_the_run_by_name(leg, monkeypatch):
+    """Buy's term in the items' row is `leg` of the supply's (its fraction is in [0, 1], the rates in
+    L/h), which HiGHS drops: the answer would serve buy in full, and pay 1 L/h, where it can have 1%.
+    The run stops by name (`solve.scaled.dropped`)."""
+    general(monkeypatch)
+    record = Run(Plan.of(items(leg), Configuration(Request(1)))).run()
+    assert record.failure.detail('kind') == 'sharing_scale'
+    assert f'a term of {leg:g} of its row, which HiGHS drops' in record.failure.detail('message')
+
+
+@pytest.mark.parametrize(
+    'leg',
+    [
+        1e-6,
+        1e-4,
+        *[
+            pytest.param(
+                leg,
+                marks=pytest.mark.xfail(
+                    strict=True,
+                    reason='the solve library holds a row to its tolerance, 1e-7 of its largest '
+                    'coefficient, and a term below it does not hold its claim at the level of the row: '
+                    'buy is served 1.0 at 2e-9 and 0.0122 at 1e-7',
+                ),
+            )
+            for leg in (2e-9, 1e-7)
+        ],
+    ],
+)
+def test_a_small_term_holds_its_claim_at_the_level_of_its_row(leg, monkeypatch):
+    """Buy, whose leg takes `leg` L/h of the items, shares them with use at 1 / (100 + leg)."""
+    general(monkeypatch)
+    program = items(leg)
+    record = Run(Plan.of(program, Configuration(Request(1)))).run()
+    assert record.failure is None, record.failure.detail('message')
+    (buy,) = read(record, program, [Key('shop', ('buy', 'served_fraction'))], [0.5])
+    assert buy.values[0] == pytest.approx(1 / (100 + leg), rel=1e-9)

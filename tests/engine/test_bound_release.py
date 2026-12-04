@@ -7,13 +7,13 @@ name. A net rate within the accuracy of the rates is no departure.
 
 The model: a tank of 1 L that empties at 1 h, whose inflow and outflow are flows with legs. Local
 sharing at the empty tank has a closed form (groups in supply order); the test takes it from the
-general solver instead (`selection.select`), whose answers the rule must hold too. Its inflow reads a
-moving clock (the sparse integrator) or nothing that moves (lines). Held at its lower bound, the tank
-gives its outflow what comes in: 1 L/h of the 2 L/h that it asks.
+general solver instead (`network.Instant._general`, the solve library), whose answers the rule must
+hold too. Its inflow reads a moving clock (the sparse integrator) or nothing that moves (lines). Held
+at its lower bound, the tank gives its outflow what comes in: 1 L/h of the 2 L/h that it asks.
 
-The general solver holds each claim only to `numerics.SHARING_ROW` of its size. A wrapper of `select`
-gives the outflow's served fraction short by a part `slack` of itself, as the solver may, after the
-solver has measured its own answer, so that the slack is in no measured error:
+The general solver holds each claim only to `numerics.SHARING_ROW` of its size. A wrapper of the
+general solver gives the outflow's served fraction short by a part `slack` of itself, as the solver
+may, after the solver has measured its own answer, so that the slack is in no measured error:
 
 - within the solver's accuracy (1e-10), the tank stays on its bound in both methods, and the
   departure that the rates cannot decide is a near-tie of the trace;
@@ -68,22 +68,22 @@ tank:
 
 
 def with_slack(monkeypatch, slack):
-    """The general solver, giving each served fraction inside its bounds short by `slack` of itself
-    after the solver has measured its answer. Gives the number of such fractions of each call."""
+    """The general solver, giving each served fraction inside its bounds (0 and 1, its target 1)
+    short by `slack` of itself after the solver has measured its answer. Gives the number of such
+    fractions of each call."""
     monkeypatch.setattr(network.Instant, '_groups', lambda self, part: None)  # the general solver
-    real = network.select
+    real = network.Instant._general
     calls = []
 
-    def select(rows, lower, upper, tiers, prefs, target, own_scales=1.0, measure=None):
-        found = real(rows, lower, upper, tiers, prefs, target, own_scales, measure)
-        lower, upper, target = (np.asarray(x, dtype=float) for x in (lower, upper, target))
-        inside = (found != 0) & (found != lower) & (found != upper) & (found != target)
+    def general(self, part):
+        found = real(self, part)
+        inside = (found != 0) & (found != 1)
         calls.append(int(inside.sum()))
         found = found.copy()
         found[inside] *= 1 - slack
         return found
 
-    monkeypatch.setattr(network, 'select', select)
+    monkeypatch.setattr(network.Instant, '_general', general)
     return calls
 
 

@@ -74,8 +74,8 @@ from ..continuous.transfers import (
     polynomial_amount,
 )
 from ..failures import SimulationError
-from ..numerics import HIGHS_FEASIBILITY, POLISH_ON_BOUND, RELEASE_FACTOR, SUM_ROUNDOFF
-from ..solve import SolveFailure, Solver
+from ..numerics import ANSWER_CHECK, HIGHS_FEASIBILITY, POLISH_ON_BOUND, RELEASE_FACTOR, SUM_ROUNDOFF
+from ..solve import FLOW, SolveFailure, Solver
 from ..solve.scaled import served_rows
 from .contacts import continued_lines, put_bounds, put_lines
 from .family import due_through
@@ -1445,13 +1445,14 @@ class _Asked:
         self.request = request
 
 
-def published(arrays, found):
+def published(arrays, found, within=ANSWER_CHECK):
     """The answer that a solve publishes: its polish (`polished`) within the bounds, else the
     library's answer within the bounds, else the library's answer as it is. Each change of the
     answer after the solve is a candidate that takes its place only if it passes the solve's own end
     checks and is no worse on any rank (`solve.Answer.admits`: each kept optimum and each objective
     against the answer's, each claim's served fraction against its fair level and the answer's,
-    every row and bound), and a candidate that fails is dropped."""
+    every row and bound, to `within`), and a candidate that fails is dropped. Local sharing publishes
+    to SHARING_ROW (`network.Instant._general`)."""
     # A singleton authored equality fixes that unknown independently of any rank
     # or active face. Restore its specified value before testing the polished vector.
     fixed = {}
@@ -1461,13 +1462,13 @@ def published(arrays, found):
             if len(row.col) == 1:
                 fixed[row.col[0]] = float(rational(arrays.row_upper[i]) / rational(row.data[0]))
     pair = _paired_answer(arrays)
-    if pair is not None and found.admits(pair):
+    if pair is not None and found.admits(pair, within):
         return pair
     for answer in (polished(arrays, found.x, found.levels), found.x):
         candidate = np.clip(answer, arrays.lower, arrays.upper)
         for column, value in fixed.items():
             candidate[column] = value
-        if found.admits(candidate):
+        if found.admits(candidate, within):
             return candidate
     return found.x
 
@@ -1513,16 +1514,16 @@ def _paired_answer(arrays):
 
 def polished(arrays, x, levels):
     """The answer put exactly on the bounds and rows that it holds to within `POLISH_ON_BOUND` of their own
-    size, its claims that fair sharing held together at one level on one fraction, and its claims
-    served in full that it leaves at most at their requests on them, by the least change of the other
-    unknowns in the metric of the distance step, each over its reference scale, so that an answer that
-    the distance step projected stays its projection (the least-norm solution of those rows, by one
-    sparse factorization).
+    size, a route that it leaves near zero at zero, its claims that fair sharing held together at
+    one level on one fraction, and its claims served in full that it leaves at most at their requests
+    on them, by the least change of the other unknowns in the metric of the distance step, each over
+    its reference scale, so that an answer that the distance step projected stays its projection (the
+    least-norm solution of those rows, by one sparse factorization).
 
     The library meets its rows to 1e-9 of their size, keeps an optimum to 1e-7 of its size, which
-    the later ranks may take, and holds a claim that it cannot serve in full at its level less 1e-7
-    (`solve/fair.py`, HIGHS_FEASIBILITY), and one served in full at its request less as much, which
-    the distance step may take. In exact arithmetic the claims that one program of fair sharing holds rest on one
+    the later ranks may take, and holds a claim at its level, or where the later ranks have no
+    answer so, at its level less 1e-7 (`solve/fair.py`, HIGHS_FEASIBILITY), which the distance step
+    may take. In exact arithmetic the claims that one program of fair sharing holds rest on one
     level, which the rows that bind them give, and a claim served in full that is served no more
     rests on its request. So at a vertex the polished answer has the numbers of the vertex, and an
     event time that follows from its rates is what exact arithmetic gives. The polished answer is a
@@ -1533,9 +1534,12 @@ def polished(arrays, x, levels):
     the library serves in full keeps its request, which its claim's row then holds exactly, rather
     than a bound near it (`_served`): a requested delivery of 1e-7 L/h is no rounding of zero. So too
     the terms of a claim served in full that its terms on their bounds would serve short keep their
-    values (`_starved`): a delivery of 5e-7 L/h split between two pipes is none either. A row is near
-    its side by the sizes of its own terms, and a row that is an equality, such as the books of a
-    store held at both bounds, always holds exactly."""
+    values (`_starved`): a delivery of 5e-7 L/h split between two pipes is none either. A route is
+    near zero by its own size too, and idle there: zero is where the rates of its legs turn, and a
+    junction that a route at -6e-12 L/h meets moves off its bound (seed 168 with routes of
+    `tests/engine/test_local_sharing.py`). A row is near its side by the sizes of its own terms, and
+    a row that is an equality, such as the books of a store held at both bounds, always holds
+    exactly."""
     x = np.array(x, dtype=float)
     lower, upper = arrays.lower, arrays.upper
     size = _sizes(arrays)
@@ -1545,8 +1549,12 @@ def polished(arrays, x, levels):
     high = np.isfinite(upper) & (np.abs(x - upper) <= POLISH_ON_BOUND * size) & ~low & ~kept
     kept = _starved(arrays, x, levels, low, high)
     low, high = low & ~kept, high & ~kept
+    # A flow near zero inside its bounds (a route) is idle: zero is where its legs' rates turn.
+    idle = (arrays.kind == FLOW) & (lower < 0) & (upper > 0) & (np.abs(x) <= POLISH_ON_BOUND * size)
+    idle &= ~(low | high | kept)
     found = x.copy()
-    found[low], found[high] = lower[low], upper[high]
+    found[low], found[high], found[idle] = lower[low], upper[high], 0.0
+    low = low | idle
     blocks, sides = [], []
     A = arrays.A
     if A.shape[0]:

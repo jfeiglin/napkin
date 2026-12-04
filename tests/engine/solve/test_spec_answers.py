@@ -2,8 +2,9 @@
 solver", "Solver and execution contract" and the acceptance cases), from the selection order.
 
 The expected values are the spec's, worked by hand where it gives them as prose. The library holds a
-fair level to 1e-7 of each request (a held claim keeps its level as a lower bound with that slack,
-`numerics.HIGHS_FEASIBILITY`), so an answer is compared within 1e-6 of the size of its request.
+fair level to 1e-7 of each request at most (a held claim keeps its level as a lower bound at it, or
+with that slack, `numerics.HIGHS_FEASIBILITY`, where the later ranks have no answer so: `solve/fair.py`),
+so an answer is compared within 1e-6 of the size of its request.
 """
 
 import math

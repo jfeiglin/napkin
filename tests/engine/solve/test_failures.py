@@ -2,7 +2,9 @@
 
 A solve that cannot give the answer of the selection order raises `SolveFailure` with a name, the
 step that stopped and what it reached, and never gives another answer in its place (G0, D0). A
-budget is forced small here where a budget is meant. A run of HiGHS whose status says nothing of
+later rank that has no answer on the fair levels held exactly is solved once more with the levels
+held HIGHS_FEASIBILITY below them first (`fair`); such a rank is forced here. A budget is forced
+small here where a budget is meant. A run of HiGHS whose status says nothing of
 the program, or whose optimum misses it, is run again on fresh instances first (`kept.Kept.run`);
 such a status and such an optimum are forced here. Parts of a tier that share no row share its
 programs, so the budget counts the rounds; a distance stage whose solve by LDL' misses its accuracy
@@ -121,9 +123,10 @@ def test_parts_that_share_no_row_share_their_programs():
 
 
 def test_the_distance_step_stops_by_name_at_its_budget():
-    # the smallest budgets that a configuration takes: the method does not converge on the face of
-    # the two bottlenecks in one Newton step, and the QP of HiGHS does not finish in one iteration
-    stopped = failure(cases.bottlenecks(objective=False), newton_steps=1, qp_iterations=1)
+    # the smallest budgets that a configuration takes: the method does not converge on the face that
+    # the objective and the fair levels of the two bottlenecks leave in one Newton step, and the QP of
+    # HiGHS does not finish in one iteration
+    stopped = failure(cases.bottlenecks(objective=True), newton_steps=1, qp_iterations=1)
     assert (stopped.name, stopped.step) == (DISTANCE_BUDGET, 'distance of the flows')
     assert stopped.reached['newton steps'] == 1
 
@@ -162,6 +165,22 @@ def test_a_row_missed_by_a_step_is_a_numerical_failure(monkeypatch):
     monkeypatch.setattr(distance, 'select', lambda face, w, budgets: select(face, w, budgets) + 1.0)
     stopped = failure(cases.sum_one())
     assert (stopped.name, stopped.step) == (NUMERICAL, 'the end check')
+
+
+def test_a_later_rank_with_no_answer_on_the_levels_held_exactly_solves_once_more(monkeypatch):
+    # the first distance step has no answer on the levels that fair sharing held exactly (forced): the
+    # solve runs once more, with each level held HIGHS_FEASIBILITY below it (`fair`), and answers
+    select, steps = distance.select, []
+
+    def once(face, w, budgets):
+        steps.append(w)
+        if len(steps) == 1:
+            raise SolveFailure(NUMERICAL, 'distance of the flows', 'forced')
+        return select(face, w, budgets)
+
+    monkeypatch.setattr(distance, 'select', once)
+    bottlenecks_answered(Solver().solve(cases.bottlenecks(objective=False)))
+    assert len(steps) == 2
 
 
 def test_a_failure_leaves_the_kept_solver_usable():

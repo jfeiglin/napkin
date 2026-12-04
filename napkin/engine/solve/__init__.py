@@ -1,4 +1,4 @@
-"""The solve library: the selection order of a declared solver, on arrays.
+"""The solve library: the selection order of a declared solver and of local sharing, on arrays.
 
 A declared solver chooses an answer by the spec's selection order: the hard constraints, the written
 objectives in order, fair sharing of the claims in each priority tier, the flows nearest their
@@ -13,7 +13,8 @@ forms the problems from programs.
   configuration's (`napkin.program.config.Budgets`), which a `Solver` takes as they are.
 - `SolveFailure` (`failures`): a solve that cannot answer stops by name and never answers otherwise.
 
-Sharing at an endpoint outside a declared solver is local and is not done here.
+Local sharing answers here a coupled part that no closed form answers: the problem of the declared
+solvers' builder without constraints and objectives (`timeline.network.Instant._general`).
 """
 
 from .failures import (

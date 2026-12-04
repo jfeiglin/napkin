@@ -220,8 +220,8 @@ def solves(monkeypatch, source):
     found = []
     publish = declared.published
 
-    def spy(arrays, answer):
-        made = publish(arrays, answer)
+    def spy(arrays, answer, *within):
+        made = publish(arrays, answer, *within)
         found.append((arrays, answer, np.array(made)))
         return made
 

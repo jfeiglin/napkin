@@ -76,7 +76,7 @@ JUST_AFTER = 1e-6
 SHARING_LEVEL_KEPT = 1e-9
 """A claim rises above its fair level only by more than this part of it; a level at or below it is zero."""
 SHARING_ROW = 1e-9
-"""A row of local sharing holds to this part of the size of its terms."""
+"""A row of local sharing holds to this part of the size of its terms (`network.Instant._general`)."""
 SHARING_BREAK = 1e-12
 """Rank 4 of local sharing takes a row that the point breaks by more than this part of its terms."""
 SHARING_NOISE = 1e-2
@@ -95,8 +95,8 @@ CLAIM_FLOOR = float(np.finfo(float).tiny)
 
 # A declared solver (`timeline.declared`).
 
-# The library keeps each optimum and each fair level to about 1e-7 (HIGHS_FEASIBILITY), which the
-# distance step may take, and checks its answer to this (ANSWER_CHECK).
+# The library keeps each optimum to about 1e-7 (HIGHS_FEASIBILITY), which the distance step may take,
+# and each fair level to that at most (`solve.fair`), and checks its answer to this (ANSWER_CHECK).
 POLISH_ON_BOUND = 1e-6
 """An answer this near a bound or a row's side, relative to their size, holds it exactly (`polished`)."""
 
@@ -107,10 +107,10 @@ HIGHS_MISS = 10.0
 HIGHS_TIGHT = 1e-10
 """The tightest tolerances that HiGHS takes, for a second run whose duals must be exact (`Kept.tight`)."""
 # The precision of an answer of the solve library: an optimum is kept to it (`solve.ranked`), a held
-# claim keeps its level to it (`solve.fair`), a distance step that stalls meets the rows to it
-# (`solve.distance`), a declared solver reads its answers to it (`timeline.declared`), and a net rate
-# within it of its store's traffic may be the roundoff of local sharing (`network.Instant.face_rate`,
-# `sparse.Sparse._net`).
+# claim that the later ranks cannot hold at its level keeps it to it (`solve.fair`, the repair), a
+# distance step that stalls meets the rows to it (`solve.distance`), a declared solver reads its
+# answers to it (`timeline.declared`), and a net rate within it of its store's traffic may be the
+# roundoff of local sharing (`network.Instant.face_rate`, `sparse.Sparse._net`).
 HIGHS_FEASIBILITY = 1e-7
 """HiGHS's primal feasibility tolerance (its default), relative to the size of the terms."""
 RANKED_DUAL = 1e-9

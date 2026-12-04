@@ -22,10 +22,14 @@ from napkin.program.build import (
     endpoint,
     flow,
     formula,
+    given,
     legs,
+    local,
     priority,
     q,
     route,
+    solve_for,
+    solver,
     t,
     this,
     value,
@@ -230,17 +234,27 @@ def test_the_end_of_a_flow_at_the_outside_holds_no_value():
     assert 'm.fill.source is SOURCE, which holds no value' in record.failure.detail('message')
 
 
-def test_a_request_at_an_endpoint_that_a_route_meets_has_no_answer_and_names_the_endpoint():
+@pytest.mark.parametrize(
+    ('solved', 'kind', 'where'),
+    [(False, 'sharing_undefined', 'local sharing'), (True, 'solver_language', 'the solver plan.share')],
+)
+def test_a_request_at_an_endpoint_that_a_route_meets_has_no_answer_and_names_the_endpoint(
+    solved, kind, where
+):
     """The positive part of a route's rate in a claim would make fair sharing maximize a convex
-    function; the oracle does not settle it either: the run stops and names the endpoint."""
+    function (a maximized positive part is `nonlinear` in the language of a solver); the oracle does
+    not settle it either: the run stops and names the endpoint and the route, one rule in local
+    sharing and in a declared solver, with the kind of each."""
     b = Builder(UNITS)
     west = b.entity('west', value('water', 'L', 10, lower=0, outflow=endpoint(request=rate(1))))
     east = b.entity('east', value('water', 'L', 10, lower=0))
-    b.entity('channel', route('link', west.water, east.water, request=rate(1)))
+    channel = b.entity('channel', route('link', west.water, east.water, request=rate(1)))
+    if solved:
+        b.entity('plan', solver('share', given('link', channel.link), solve_for(local.link.actual_rate)))
     record = run(b.finish(), Configuration(Request(1)))
-    assert record.failure is not None
+    assert (record.failure.t, record.failure.detail('kind')) == (0, kind)
     message = record.failure.detail('message')
-    assert 'west.water.outflow' in message and 'channel.link' in message
+    assert 'west.water.outflow' in message and 'channel.link' in message and where in message
 
 
 def test_a_store_that_only_receives_elsewhere_can_be_an_end_of_a_route():

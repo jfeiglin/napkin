@@ -82,6 +82,7 @@ from .network import (
     carrying,
     claim_order,
     is_claim,
+    no_request,
     physical_capacities,
 )
 from .plan import DYNAMIC, FORMULA, LOOKUP, REDUCE
@@ -131,15 +132,30 @@ class Sharing:
     """The program of the selection order over the flows of a network at an instant, without
     constraints and objectives (see the module): the unknown of each flow, the rows of its legs, of
     the endpoints and of the stores that rest on a bound, the claims in their tiers, and the
-    preferred classes. A declared solver's `Former` adds its results, its constraints and its
-    objectives between the steps. `named` holds the flows that a solver determines; `where` names
-    the program in a diagnostic."""
+    preferred classes. Local sharing forms it for a coupled part (`program`), and a declared solver's
+    `Former` for its set, with its results, its constraints and its objectives between the steps.
+    `named` holds the flows that a solver determines (local sharing: none); `where` names the
+    program in a diagnostic."""
 
     named = None
     where = 'local sharing'
 
     def __init__(self, net):
         self.net = net
+
+    def program(self, flows, requests, capacity, carries, ends, stores, lower, upper):
+        """The program of local sharing on the flows `flows` of a coupled part (numbers of the
+        network), whose unknowns are its first columns in that order: the request and the capacity of
+        each connection (`capacity` may hold the part's connections only), the connections that can
+        carry flow, the endpoints `ends` whose connections are all in the part, {(side, store):
+        (request, capacity)}, and the stores `stores` that couple their connections, on the bounds
+        that `lower` and `upper` flag."""
+        self._begin()
+        self._instant(requests, capacity, carries)
+        claims, order = self._flows(flows)
+        preferred = self._endpoints(ends, claims, order)
+        self._stores(stores, lower, upper)
+        return self._finish(lower, upper, claims, order, preferred)
 
     def _begin(self):
         """Start a program: no unknown, no row and no positive part yet."""
@@ -222,12 +238,9 @@ class Sharing:
             if cap is not None and math.isfinite(cap):
                 self._relation(total.plus(cap, -1.0), '<=', ('end', store, SIDES[side]))
             if is_claim(wanted):
-                if any(int(net.roles[c]) in (FORWARD, BACKWARD) for c in here):
-                    raise SimulationError(
-                        f'{store}.{SIDES[side]}.request with a route at that endpoint, in {self.where}: '
-                        'a request on the positive parts of a route is not convex',
-                        kind='solver_language',
-                    )
+                route = next((c for c in here if int(net.roles[c]) in (FORWARD, BACKWARD)), None)
+                if route is not None:
+                    self._no_request(side, s, int(net.of[route]))
                 # An endpoint's claim is in the first layer; it is the solver's when the solver
                 # determines every connection of the endpoint that can carry flow.
                 claims.append((total.terms, wanted))
@@ -388,6 +401,11 @@ class Sharing:
             )
         self.rows.append((key, affine.terms, -affine.constant if op == '==' else -math.inf, -affine.constant))
 
+    def _no_request(self, side, s, route):
+        """A request at an endpoint that a route meets: the selection order has no answer, and local
+        sharing stops by name (`network.no_request`)."""
+        raise SimulationError(no_request(self.net, side, s, route, self.where), kind='sharing_undefined')
+
 
 class Former(Sharing):
     """The problem of a declared solver's set at an instant (see the module). One former serves an
@@ -443,6 +461,11 @@ class Former(Sharing):
 
     def _symbolic(self, node):
         return any(self.reads_unknown(name) for name in nodes.names(node) if name != 't')
+
+    def _no_request(self, side, s, route):
+        """A request at an endpoint that a route meets: a form that the language of a solver does not
+        have (`network.no_request`)."""
+        raise SimulationError(no_request(self.net, side, s, route, self.where), kind='solver_language')
 
     # ---- the problem -------------------------------------------------------------------------------
 

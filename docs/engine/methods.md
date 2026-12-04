@@ -154,19 +154,13 @@ stock is a straight line.
 - A part has a closed form where one holds (one flow, or groups in supply order). Groups in
   supply order hold flows with legs too: such a flow meets a group through its one leg there, and
   its other legs carry the same fraction of their requests. A part with a route, or with a flow
-  with legs in a group that also supplies an empty stock, has no closed form. Else
-  `selection.select` applies the selection order of local sharing. The order is the hard rows, fair
-  sharing tier by tier, the preferred routes, then the values nearest their targets.
-- Fair sharing and the preferred routes are linear programs of HiGHS, which refuses a coefficient of
-  10¹⁵ or more, drops one of 10⁻⁹ or less, and holds each row to an absolute tolerance. A program
-  reads each unknown in its own unit: a rate's target, raised to what the rows that it meets can ask
-  it to carry, within its bounds, and a served fraction's one. Each hard row is over its largest
-  term, so a coefficient is its term's share of its row, and each claim is in served fractions. A
-  claim of 10⁻⁹ or less of the largest term that it meets is no claim of fair sharing: HiGHS cannot
-  read its served fraction to its own precision, so it keeps its target in the last rank and gets
-  what the others leave, within 10⁻⁹ of what it meets. Each other claim is known to the roundoff of
-  what it meets (32 ε of it) over its request. A program that HiGHS would still not read as written
-  stops the run by name ([change 35](../design/decisions.md#change-35)).
+  with legs in a group that also supplies an empty stock, has no closed form. Else the selection
+  order of local sharing applies (`network.Instant._general`): the problem of the declared solvers'
+  builder without constraints and objectives, which the solve library answers in its own working
+  units ([the solver page](solver.md#local-sharing), [change 44](../design/decisions.md#change-44)).
+  The order is the hard rows, fair sharing tier by tier, the preferred routes, then the values
+  nearest their targets. A part whose problem has no answer stops the run by name
+  (`sharing_failed`).
 - Sometimes every flow is directed and rigid, and no endpoint has a capacity or a request. Then a
   moment solves only the groups downstream of the change, upstream first.
 

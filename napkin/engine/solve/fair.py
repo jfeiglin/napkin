@@ -17,16 +17,25 @@ holds at least one claim, and t* rises or stays. When t* reaches one, every pend
 in full. A claim whose columns the face has fixed reads one value in every answer, so it is held at
 that value without a program (a closed flow that keeps its request).
 
-A held claim gets a lower bound below t* by at most HIGHS_FEASIBILITY, never an equality: t* is
-known only to the feasibility tolerance of HiGHS, and an equality at the computed level made a later
-program infeasible at 30,000 places (A3). A held claim cannot rise above its level in the later
-programs without lowering a claim at that level, so the lower bound holds it. A claim of one column
-is held by a bound of that column, and any other claim by a row. The programs run at HiGHS's
-tightest primal tolerance, so that t* - HIGHS_FEASIBILITY can be reached: at the default 1e-7, t*
-came out high by more than HIGHS_FEASIBILITY on a random network of 8 places, the face that the
-distance step reads was empty at 1e-9, and its method could not converge. At 30,000 places with need x1.45,
-one of 1,287 programs at that tolerance ended on the kept instance with HiGHS's status kUnknown,
-which says nothing of the program; a fresh instance holding the same program answered it, as
+**The precision of a level**, the one rule of the engine's fair sharing (a declared solver's and
+local sharing's, `network.Instant._general`). A held claim gets a lower bound at its level t*: it
+cannot rise above its level in the later programs without lowering a claim at that level, so the
+bound holds it there, as an equality would. A claim of one column is held by a bound of that column,
+and any other claim by a row. The programs run at HiGHS's tightest primal tolerance (at the default
+1e-7, t* came out high by more than that on a random network of 8 places, the face that the distance
+step reads was empty at 1e-9, and its method could not converge), so a level is as exact as its
+program, and the answer keeps it to the precision to which the later ranks meet their rows: on the
+parts of local sharing, the oracle's levels (`tests/reference/order.py`) to roundoff. A bound below
+the level leaves the distance step that much room, which it takes where a target lies beyond the
+level: 1e-7 below, a share of 1/4 L/h came out 1.9e-7 L/h short and a route that has no share
+carried 1.2e-6 L/h (`tests/engine/test_local_sharing.py`, seed 8 with routes). A level is only as
+exact as its program, though: at 30,000 places, held exactly, it made a later program infeasible
+(A3). So where a later rank has no answer on the levels held exactly (NUMERICAL from a later
+program of fair sharing, the distance step or the end checks, or DISTANCE_BUDGET), the solve runs
+once more with each level held HIGHS_FEASIBILITY below it (`room`, `solver.Solver.solve`): an
+answer of that repair keeps each level to HIGHS_FEASIBILITY. At 30,000 places with need x1.45, one
+of 1,287 programs at that tolerance ended on the kept instance with HiGHS's status kUnknown, which
+says nothing of the program; a fresh instance holding the same program answered it, as
 `kept.Kept.run` does, with the same t*.
 
 A program of a tier takes few iterations, and HiGHS keeps updating one factorization of the basis
@@ -76,14 +85,14 @@ from .kept import INF, PRIMAL_SIMPLEX
 from .scaled import row_max
 
 
-def share(kept, face, w, budgets):
-    """The fair-sharing rank of every tier, in order, within the budget of `budgets`; gives the
-    level of each claim."""
+def share(kept, face, w, budgets, room=0.0):
+    """The fair-sharing rank of every tier, in order, within the budget of `budgets`, each held claim
+    `room` below its level (zero: at it; see the module); gives the level of each claim."""
     levels = np.full(len(w.request), np.nan)
     spent = _Spent(budgets.fair_programs)
     for tier in np.unique(w.tier).tolist():
         chosen = np.flatnonzero(w.tier == tier)
-        levels[chosen] = _tier(kept, face, sp.csr_array(w.F[chosen]), tier, spent)
+        levels[chosen] = _tier(kept, face, sp.csr_array(w.F[chosen]), tier, spent, room)
     return levels
 
 
@@ -94,9 +103,9 @@ class _Spent:
         self.budget, self.programs = budget, 0
 
 
-def _tier(kept, face, F, tier, spent):
-    """The max-min levels of the claims F of one tier, which the face then holds: one program a round
-    for all the parts of the tier (`_parts`), each with its own t."""
+def _tier(kept, face, F, tier, spent, room):
+    """The max-min levels of the claims F of one tier, which the face then holds `room` below them:
+    one program a round for all the parts of the tier (`_parts`), each with its own t."""
     K, width = F.shape
     levels = np.full(K, np.nan)
     fixed = face.lower == face.upper
@@ -195,7 +204,7 @@ def _tier(kept, face, F, tier, spent):
                 level = np.where(served, 1.0, found[part])[index]
                 levels[index] = level
                 pending[index] = False
-                _hold(kept, face, F, scale, first, index, single, level, width)
+                _hold(kept, face, F, scale, first, index, single, level, width, room)
     finally:
         kept.delete_rows(first)
         kept.delete_cols(t)
@@ -227,13 +236,16 @@ def _parts(kept, F, pending, free):
     return part
 
 
-def _hold(kept, face, F, scale, first, index, single, level, width):
-    """The lower bound at the claims' levels with the working tolerance: a bound for a claim of one
-    column, else a row."""
+def _hold(kept, face, F, scale, first, index, single, level, width, room):
+    """The lower bound at the claims' levels, or `room` below them (the repair, see the module): a
+    bound for a claim of one column, else a row."""
     kept.set_row_bounds(first[index], np.full(len(index), -INF), np.full(len(index), INF))
-    # HIGHS_FEASIBILITY is an allowance in the working row. In a row scaled up to measure the physical rate,
-    # a full HIGHS_FEASIBILITY of the fraction would allow the distance step to undo part of the sharing.
-    floor = np.nextafter(np.minimum(level, 1.0) - HIGHS_FEASIBILITY / np.maximum(1.0, scale[index]), -np.inf)
+    face.held = True
+    floor = np.minimum(level, 1.0)
+    if room:
+        # The room is an allowance in the working row. In a row scaled up to measure the physical
+        # rate, a full room of the fraction would allow the distance step to undo part of the sharing.
+        floor = np.nextafter(floor - room / np.maximum(1.0, scale[index]), -np.inf)
     one = single[index]
     if one.any():
         claims = index[one]

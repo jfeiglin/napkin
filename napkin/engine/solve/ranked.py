@@ -33,12 +33,14 @@ from .kept import OPTIMAL, Status
 
 class Face:
     """The feasible set as the ranks narrow it: the bounds of the columns and the rows of the
-    problem, and the rows that fair sharing adds (sparse rows over the columns, with their bounds)."""
+    problem, and the rows that fair sharing adds (sparse rows over the columns, with their bounds);
+    `held` tells whether fair sharing holds a claim at a level above zero on it (`fair._hold`)."""
 
     def __init__(self, w):
         self.lower, self.upper = w.lower.copy(), w.upper.copy()
         self.row_lower, self.row_upper = w.row_lower.copy(), w.row_upper.copy()
         self.extra = []
+        self.held = False
 
     def add(self, rows, lower, upper):
         self.extra.append((sp.csr_array(rows), np.asarray(lower, float), np.asarray(upper, float)))
