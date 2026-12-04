@@ -1,9 +1,9 @@
-"""Run independent filling tanks on a specified method and check their analytical solution."""
+"""Run independent filling tanks on a specified method (`Configuration.method`) and check their
+analytical solution."""
 
 import argparse
 import math
 import time
-from unittest.mock import patch
 
 from napkin.engine import read
 from napkin.engine.timeline import Plan, Run
@@ -39,27 +39,26 @@ def main():
     if options.tanks < 1 or options.hours <= 0 or options.repeat < 1:
         args.error('tanks, hours and repeat must be positive')
     model = program(options.tanks, options.compartment)
-    config = Configuration(Request(options.hours))
+    config = Configuration(Request(options.hours), method=options.method)
     times = [options.hours * f for f in (0.25, 0.5, 1)]
     paths = [f'tank{i}.water' for i in range(options.tanks)]
     elapsed = 0
-    with patch('napkin.engine.timeline.plan.COMPONENT_MOST_STORES', 0 if options.method == 'sparse' else 150):
-        for _ in range(options.repeat):
-            plan = Plan.of(model, config)
-            assert [group.way for group in plan.sets] == [options.method] * options.tanks
-            start = time.perf_counter()
-            record = Run(plan).run()
-            elapsed += time.perf_counter() - start
-            assert record.failure is None, record.failure
-            for i, row in enumerate(read(record, model, paths, times)):
-                for t, observed in zip(times, row.values):
-                    expected = -(100 + i) * math.expm1(-t / (4 + i))
-                    assert math.isclose(observed, expected, rel_tol=1e-8, abs_tol=1e-10), (
-                        i,
-                        t,
-                        observed,
-                        expected,
-                    )
+    for _ in range(options.repeat):
+        plan = Plan.of(model, config)
+        assert [group.way for group in plan.sets] == [options.method] * options.tanks
+        start = time.perf_counter()
+        record = Run(plan).run()
+        elapsed += time.perf_counter() - start
+        assert record.failure is None, record.failure
+        for i, row in enumerate(read(record, model, paths, times)):
+            for t, observed in zip(times, row.values):
+                expected = -(100 + i) * math.expm1(-t / (4 + i))
+                assert math.isclose(observed, expected, rel_tol=1e-8, abs_tol=1e-10), (
+                    i,
+                    t,
+                    observed,
+                    expected,
+                )
     print(
         f'{options.method}: {options.tanks} tanks, {options.hours:g} h, {options.repeat} runs, '
         f'run+record {elapsed:.9f} s, mean {elapsed / options.repeat:.9f} s'
