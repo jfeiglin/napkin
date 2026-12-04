@@ -1,4 +1,4 @@
-"""A problem in working units, in the order of the columns and rows of a kept HiGHS instance.
+"""A problem in working units, in the order of its columns and rows.
 
 Flow coordinates use their physical rate units. Nonflow unknowns enter the hard constraints,
 written ranks and fair-sharing problems in physical coordinates. Their declared reference scales
@@ -7,8 +7,6 @@ Rows and objectives are normalized after choosing these working coordinates.
 """
 
 from __future__ import annotations
-
-import copy
 
 import numpy as np
 import scipy.sparse as sp
@@ -20,7 +18,7 @@ from .problem import OTHER
 
 
 class Scaled:
-    """The working form of an `Arrays` record; `reordered` puts it in the order of an instance."""
+    """The working form of an `Arrays` record."""
 
     def __init__(self, arrays):
         self.arrays = arrays
@@ -47,28 +45,10 @@ class Scaled:
         self.request, self.tier = arrays.request, arrays.tier
         self.F = served_rows(arrays.F, self.request, s) if len(self.request) else sp.csr_array(arrays.F)
         self.F.sort_indices()
-        self.columns, self.rows = np.arange(arrays.n), np.arange(arrays.m)
-
-    def reordered(self, columns, rows):
-        """The same form with its columns and rows in the order `columns` and `rows` (positions in
-        this form)."""
-        other = copy.copy(self)
-        for name in ('scale', 'metric_scale', 'lower', 'upper', 'target', 'kind', 'columns'):
-            setattr(other, name, getattr(self, name)[columns])
-        for name in ('row_scale', 'row_lower', 'row_upper', 'rows'):
-            setattr(other, name, getattr(self, name)[rows])
-        other.A = sp.csr_array(self.A[rows][:, columns])
-        other.A.sort_indices()
-        other.costs = [cost[columns] for cost in self.costs]
-        other.F = sp.csr_array(self.F[:, columns])
-        other.F.sort_indices()
-        return other
 
     def author(self, xi):
-        """Working values in the order of the problem and in the units of its author."""
-        x = np.empty(self.n)
-        x[self.columns] = xi * self.scale
-        return x
+        """Working values in the units of the problem's author."""
+        return xi * self.scale
 
 
 def row_max(A):

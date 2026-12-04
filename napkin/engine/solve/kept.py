@@ -1,45 +1,26 @@
-"""One HiGHS instance that a run keeps, with its program and its basis, and the QP of HiGHS.
+"""One HiGHS instance for one solve, with its program and its basis, and the QP of HiGHS.
 
     min c.x   with   row_lower <= A x <= row_upper,   lower <= x <= upper
 
 This is HiGHS through its public Python interface, `highspy`, read through the names of
-`napkin/engine/solve/highs.py` (the one module that imports it), on one thread. A `Kept`
-instance belongs to one run of the engine and never to a compiled plan, so that its state follows
-from that run's own problems and the same run, repeated, answers bit for bit alike (`solver`, the
-owner's rule of reproducibility). Costs, bounds, columns and rows change in
-place, and each `run` starts from the basis of the last one. HiGHS marks its basis invalid after a
-deletion, so `delete_cols` and `delete_rows` carry it over by hand (prototype A3: 300 flows that join
-a kept program of 30,000 places cost 0.90 s, against 6.12 s for the program formed fresh).
+`napkin/engine/solve/highs.py` (the one module that imports it), on one thread. A solve makes its
+`Kept` instance fresh from its program and, as its warm start, a basis that it is given as data (the
+statuses of the columns and the rows, `solver.Basis`). So the answer of a solve follows from its
+problem and that basis alone, never from the path of an instance, and a run that resumes from a
+checkpoint, which holds the basis, answers as the run that did not stop (docs/design/decisions.md,
+change 39). Inside the solve, costs, bounds, columns and rows change in place (the pins of `ranked`,
+the programs of `fair`), and each `run` starts from the basis of the last one. HiGHS marks its basis
+invalid after a deletion, so `delete_cols` and `delete_rows` carry it over by hand.
 
 The signs of HiGHS for a minimum: the dual of a column is its reduced cost d = c - A'y, at least zero
 at a lower bound and at most zero at an upper bound; the dual y of a row is at least zero when the
 row rests on its lower side and at most zero on its upper side.
 
-A kept instance can fail where a fresh one holding the same program does not. HiGHS scales a program
-when it first solves it and extends those factors as columns and rows join, and it keeps its
-factorization of the basis from run to run, updating it at each iteration (up to 5,000 updates by
-default). Two failures at 30,000 places (`scratch/rewrite/b1/solve/bench.py` at af5428b) came from that state:
-
-- need x1.45: the 678th program of the run, a fair-sharing program at the tightest primal tolerance,
-  reached an optimal basis of the scaled program; on the program itself a bound then missed by
-  1.3e-7, the cleanup met a basis change that HiGHS had made taboo, and HiGHS stopped with the status
-  kUnknown. A fresh instance with the same program, scaled afresh, found that basis optimal with no
-  iteration, and the dual simplex and a cold solve gave the same optimum to 1e-14.
-- need x1.7: over runs of warm fair-sharing programs the values drifted from the rows that they
-  answer, up to 1.1e-4 on a balance row (3.4e-5 of the size of its terms) at the 145th, which HiGHS,
-  checking its own updated activities, reported as optimal; its t* was 3.4e-7 above that of the same
-  program solved cold on a fresh instance, the claims it held cut the face, and the 147th program
-  was infeasible. Fair sharing now refactorizes every 100 updates (`FAIR_BASIS_UPDATES`): the largest
-  drift over those programs was then 5.1e-8 of the size, and t* that of the fresh instance.
-
-So a run whose status says nothing of the program (not in STATED), or whose answer misses a row or
-a bound of the program by more than HIGHS_MISS times the primal tolerance of the run, relative to the size
-of its terms (a check of A x on the instance's own matrix, `Kept.A`), is made again on a fresh
-instance with the same program, options and basis, then on one with no basis (`Kept.run`). The
-program is the same, so the answer is the same; only the work grows.
-
-A program or a change of the program that HiGHS refuses stops the solve with a `SolveFailure`
-(`numerical`), as any other answer that is no answer does.
+A run whose status says nothing of the program (not in STATED), or whose answer misses a row or a
+bound of the program by more than HIGHS_MISS times the primal tolerance of the run, relative to the
+size of its terms (a check of A x on the instance's own matrix, `Kept.A`), is no answer (`Kept.run`),
+and the solve stops by name (`ranked.solve`). A program or a change of the program that HiGHS
+refuses stops the solve with a `SolveFailure` (`numerical`) too.
 
 `quadratic` solves the convex QP of a distance step on an instance of its own, the exact fallback of
 the distance method.
@@ -64,10 +45,10 @@ AT_LOWER = highs.HighsBasisStatus.kLower
 AT_UPPER = highs.HighsBasisStatus.kUpper
 AT_ZERO = highs.HighsBasisStatus.kZero
 ERROR = highs.HighsStatus.kError
-# The step that a `SolveFailure` names when HiGHS refuses a program or a change of the kept instance.
-STEP = 'the kept instance'
+# The step that a `SolveFailure` names when HiGHS refuses a program or a change of the instance.
+STEP = 'the instance of HiGHS'
 # The statuses that say something of the program. Any other (kUnknown, an error of HiGHS) says nothing
-# of it, and the run is made again on a fresh instance (`Kept.run`).
+# of it: the run is no answer (`Kept.run`).
 STATED = (OPTIMAL, EMPTY, Status.kInfeasible, Status.kUnbounded, Status.kUnboundedOrInfeasible)
 DUAL_SIMPLEX = 1  # HiGHS's simplex_strategy for the dual simplex
 PRIMAL_SIMPLEX = 4  # and for the primal simplex
@@ -127,9 +108,11 @@ def _model(A, row_lower, row_upper, lower, upper, cost):
 
 
 class Kept:
-    """One HiGHS instance with its program and basis (see the module text)."""
+    """One HiGHS instance with its program and basis (see the module text): the program `A`, its row
+    bounds and its column bounds, with no cost, and a basis to start from (`(column statuses, row
+    statuses)`, each status a number of `HighsBasisStatus`), or None."""
 
-    def __init__(self, A, row_lower, row_upper, lower, upper):
+    def __init__(self, A, row_lower, row_upper, lower, upper, basis=None):
         self.m, self.n = A.shape
         self.A = sp.csr_array(A)  # the matrix that the instance holds, for the check of each answer
         self.s = highs.Highs()
@@ -139,6 +122,8 @@ class Kept:
         # the bounds that the instance holds, so that a change sends only what differs
         self.lower, self.upper = _f64(lower).copy(), _f64(upper).copy()
         self.row_lower, self.row_upper = _f64(row_lower).copy(), _f64(row_upper).copy()
+        if basis is not None:
+            self._set_basis(*basis)
 
     # -- changes in place --------------------------------------------------------------------------
     def set_cost(self, cost):
@@ -295,31 +280,21 @@ class Kept:
             self._set_basis(cols, rows)
 
     def fresh(self):
-        """A fresh instance with this one's program and basis, made from the arrays that it holds:
-        what a solver starts from after a moment (`solver.Solver.renew`), on every path, and what a
-        restored run makes from the same arrays and basis as data."""
-        basis = self.s.getBasis()
-        return Kept.of(
-            self.A,
-            self.row_lower,
-            self.row_upper,
-            self.lower,
-            self.upper,
-            (list(basis.col_status), list(basis.row_status)) if basis.valid else None,
-        )
+        """A fresh instance with this one's program and basis, made from the arrays that it holds."""
+        return Kept(self.A, self.row_lower, self.row_upper, self.lower, self.upper, self.basis())
 
-    @classmethod
-    def of(cls, A, row_lower, row_upper, lower, upper, basis):
-        """An instance with a program and a basis (`(column statuses, row statuses)`, or None)."""
-        made = cls(A, row_lower, row_upper, lower, upper)
-        if basis is not None:
-            made._set_basis(*basis)
-        return made
+    def basis(self):
+        """The basis that HiGHS holds, as data: (column statuses, row statuses), each a number of
+        `HighsBasisStatus`; None where it holds none."""
+        basis = self.s.getBasis()
+        if not basis.valid:
+            return None
+        return [int(each) for each in basis.col_status], [int(each) for each in basis.row_status]
 
     def _set_basis(self, cols, rows):
         basis = highs.HighsBasis()
-        basis.col_status = cols
-        basis.row_status = rows
+        basis.col_status = [highs.HighsBasisStatus(each) for each in cols]
+        basis.row_status = [highs.HighsBasisStatus(each) for each in rows]
         basis.valid = True
         basis.alien = True  # HiGHS checks the basis and mends it where its matrix is singular
         self.s.setBasis(basis)
@@ -347,19 +322,9 @@ class Kept:
 
     # -- solve -------------------------------------------------------------------------------------
     def run(self):
-        """One run of HiGHS from the present basis. A run that is no answer (`_checked`) is made again
-        on a fresh instance with the basis that HiGHS holds, and then, if that one is no answer
-        either, on a fresh instance with no basis, by the dual simplex (see the module text). Gives
-        the last run; its `answered` tells whether it is one."""
-        run = self._checked(self._once())
-        if not run.answered:
-            self._renew(keep_basis=True)
-            run = self._checked(self._once())
-        if not run.answered:
-            self._renew(keep_basis=False)
-            with self.option('simplex_strategy', DUAL_SIMPLEX):
-                run = self._checked(self._once())
-        return run
+        """One run of HiGHS from the present basis, with `answered`: whether it is an answer
+        (`_checked`)."""
+        return self._checked(self._once())
 
     def _checked(self, run):
         """`run` with `answered`: its status says something of the program, and an optimum holds the
@@ -384,20 +349,6 @@ class Kept:
             (columns / (1.0 + np.abs(x))).max(initial=0.0),
         )
         return float(relative), float(max(rows.max(initial=0.0), columns.max(initial=0.0)))
-
-    def _renew(self, keep_basis):
-        """A fresh HiGHS instance in place of this one, with its program and options, and with its
-        basis where `keep_basis` is set and HiGHS holds one. HiGHS scales the program afresh (a
-        program that it is passed loses its scale factors) and starts its simplex data afresh."""
-        old = self.s
-        basis = old.getBasis() if keep_basis else None
-        s = highs.Highs()
-        s.passOptions(old.getOptions())
-        if s.passModel(old.getLp()) == ERROR:
-            raise SolveFailure(NUMERICAL, STEP, 'HiGHS refused the program')
-        if basis is not None and basis.valid:
-            s.setBasis(basis)
-        self.s = s
 
     def _once(self):
         """One run of HiGHS from the present basis, as it ends."""

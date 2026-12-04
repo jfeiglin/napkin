@@ -1,5 +1,5 @@
 """The selection order of a declared solver, and of local sharing (`network.Instant._general`), on
-one kept HiGHS instance (spec: "Solver and execution contract"):
+a fresh HiGHS instance for each solve (spec: "Solver and execution contract"):
 
 1. the hard constraints: the bounds and rows of the problem;
 2. the written objectives in order, each attained optimum kept (`ranked`);
@@ -9,12 +9,12 @@ one kept HiGHS instance (spec: "Solver and execution contract"):
    references (`distance`).
 
 A `Solver` belongs to one run of the engine, never to a compiled plan: the engine makes one for each
-declared solver of a run, so that the state of its kept instance (basis, factorization, scaling,
-fresh instances) follows from that run's own problems alone. Each `solve` takes the whole problem of
-the moment. The kept instance follows it by the keys of the unknowns and rows: what left is deleted,
-what joined is added at the end, and a row whose working coefficients changed is replaced. The
-instance then holds the program of the problem formed fresh, in another order, and starts warm from
-its last basis; each answer equals that of a fresh solve to the tolerances of the steps.
+declared solver of a run. Each `solve` takes the whole problem of the moment and makes its HiGHS
+instance fresh from it (`kept.Kept`), in the order of the problem. The one state of a solver between
+two solves is data: the basis of its last answer, the status of each column and row by the key of its
+unknown or row (`Basis`). The next solve starts from it, where the keys stay; what joined starts on a
+bound (a column) or basic (a row). So an answer follows from the problem and that basis alone, and a
+checkpoint that holds the basis resumes the solver as it was (`timeline/saved.py`).
 
 The answer is checked before it is given: each kept optimum, each fair level (each claim's served
 fraction against it), and every bound and row of the problem. A solve that cannot give the answer,
@@ -32,7 +32,7 @@ that carry 1, the first asking 1 and the second idle, never gives way to (0, 1).
 Reproducibility (the owner's rule): the same run, with the same code, configuration, seed and
 thread settings on one machine, gives the same answers bit for bit, which one `Solver` for each run
 and no state outside it ensure. Anything else agrees within the tolerances of the steps, not bit
-for bit: a sample alone and in a batch, a solver formed fresh against a kept one, another platform.
+for bit: a sample alone and in a batch, a solver with another basis to start from, another platform.
 A threshold at a tolerance boundary can fire differently there: a dual against RANKED_DUAL or
 FAIR_DUAL, t* against FAIR_FULL, a miss against HIGHS_MISS, a residual against the stall rule
 (`distance`); the work then differs, the answers agree within the tolerances, and a solve near a
@@ -41,16 +41,20 @@ budget can pass in one setting and stop by name in another.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
-import scipy.sparse as sp
 
 from ...program.config import Budgets
 from ..numerics import ANSWER_CHECK, ANSWER_ROUNDOFF, HIGHS_FEASIBILITY
 from . import distance, fair, ranked
 from .failures import DISTANCE_BUDGET, INFEASIBLE, NUMERICAL, SolveFailure
-from .kept import Kept
+from .kept import AT_LOWER, AT_UPPER, AT_ZERO, BASIC, Kept, _resting
 from .problem import FLOW, OTHER
 from .scaled import Scaled
+
+# The statuses of a basis as data (`Basis`): numbers of `HighsBasisStatus`.
+BASIC_STATUS, LOWER_STATUS, UPPER_STATUS, ZERO_STATUS = int(BASIC), int(AT_LOWER), int(AT_UPPER), int(AT_ZERO)
 
 
 class Answer:
@@ -81,114 +85,91 @@ class Answer:
         return self._checks(np.asarray(x, dtype=float), self.x, within) is None
 
 
+class Basis:
+    """The basis of a solve as data: the status of each column and row of its problem (a number of
+    `HighsBasisStatus`) by the key of its unknown or row. A solver starts its next solve from it
+    (`on`), and a checkpoint holds it (`timeline/saved.py`)."""
+
+    def __init__(self, columns, rows):
+        self.columns, self.rows = dict(columns), dict(rows)  # key -> status
+
+    @classmethod
+    def of(cls, arrays, statuses):
+        """The basis of `arrays` from the statuses of its columns and rows, in its order (None: none)."""
+        if statuses is None:
+            return None
+        columns, rows = statuses
+        return cls(zip(arrays.keys, columns[: arrays.n]), zip(arrays.row_keys, rows[: arrays.m]))
+
+    def on(self, w):
+        """The statuses with which the problem of `w` (`scaled.Scaled`) starts: each column and row
+        whose key this basis holds keeps its status where its bound is there to rest on; another
+        column rests on a bound (`kept._resting`), and another row is basic. HiGHS mends a basis whose
+        count of basic statuses is not the count of rows (an alien basis, `kept.Kept`)."""
+        columns = [
+            _kept(self.columns.get(key), low, high)
+            for key, low, high in zip(w.arrays.keys, w.lower.tolist(), w.upper.tolist())
+        ]
+        rows = [
+            _kept(self.rows.get(key, BASIC_STATUS), low, high)
+            for key, low, high in zip(w.arrays.row_keys, w.row_lower.tolist(), w.row_upper.tolist())
+        ]
+        return columns, rows
+
+
+def _kept(status, lower, upper):
+    """A status that a column or a row keeps, where its bounds still allow it, else the status of a
+    variable that rests (`kept._resting`)."""
+    if (
+        status == BASIC_STATUS
+        or (status == LOWER_STATUS and math.isfinite(lower))
+        or (status == UPPER_STATUS and math.isfinite(upper))
+        or (status == ZERO_STATUS and not math.isfinite(lower) and not math.isfinite(upper))
+    ):
+        return status
+    return int(_resting(lower, upper))
+
+
 class Solver:
-    """The selection order for one run, on one kept HiGHS instance (see the module text), within
-    the budgets of the run's configuration (`Budgets`; the defaults when none is given)."""
+    """The selection order for one run, on a fresh HiGHS instance for each solve (see the module
+    text), within the budgets of the run's configuration (`Budgets`; the defaults when none is given)."""
 
     def __init__(self, budgets=None):
         self.budgets = budgets or Budgets()
-        self._kept = None
-        self.stale = False  # the next solve starts on a fresh instance with the kept one's basis
-        self._columns, self._rows = [], []  # the keys of the instance's columns and rows, in its order
-        self._scale = np.zeros(0)  # the reference scale of each of its columns
-        self._A = sp.csr_array((0, 0))  # its working matrix
-
-    def renew(self):
-        """The next solve starts on a fresh instance with the program and the basis of the kept one
-        (`kept.Kept.fresh`): the state of the solver between two solves is then its program and its
-        basis, which a checkpoint holds as data, and nothing else of HiGHS."""
-        self.stale = self._kept is not None
+        self.basis = None  # the `Basis` of the last solve that answered: where the next one starts
 
     def solve(self, problem):
         """The answer of the selection order for `problem` (a `Problem`)."""
-        if self.stale:
-            self._kept, self.stale = self._kept.fresh(), False
         arrays = problem.arrays()
         _check_hard(arrays)
-        w = self._follow(Scaled(arrays))
+        w = Scaled(arrays)
         if not arrays.m and _fully_served_targets(arrays, w):
             return _answer(arrays, w, arrays.target.copy(), (), np.ones(len(arrays.request)))
+        start = None if self.basis is None else self.basis.on(w)
         face = ranked.Face(w)
         try:
-            return self._ranks(arrays, w, face, 0.0)
+            answer, basis = self._ranks(arrays, w, start, face, 0.0)
         except SolveFailure as failure:
             if not face.held or failure.name not in (NUMERICAL, DISTANCE_BUDGET):
                 raise
-        # The later ranks found no answer on the levels held exactly (a program with none, a distance
-        # step that did not meet the rows, an end check): a level is only as exact as its program, so
-        # the solve runs once more with each held HIGHS_FEASIBILITY below it (`fair`).
-        return self._ranks(arrays, w, ranked.Face(w), HIGHS_FEASIBILITY)
+            # The later ranks found no answer on the levels held exactly (a program with none, a
+            # distance step that did not meet the rows, an end check): a level is only as exact as its
+            # program, so the solve runs once more with each held HIGHS_FEASIBILITY below it (`fair`).
+            answer, basis = self._ranks(arrays, w, start, ranked.Face(w), HIGHS_FEASIBILITY)
+        self.basis = basis
+        return answer
 
-    def _ranks(self, arrays, w, face, room):
-        """Ranks 2 to 4 on the kept instance and the face `face`, with each claim that fair sharing
-        holds `room` below its level (`fair.share`), and the checked answer."""
-        kept = self._kept
-        try:
-            optima = ranked.optimize(kept, face, w)
-            levels = fair.share(kept, face, w, self.budgets, room)
-            xi = distance.select(face, w, self.budgets)
-        finally:
-            self._restore(w)
-        return _answer(arrays, w, arrays.positive_parts(w.author(xi)), optima, levels)
-
-    def _follow(self, w):
-        """Make the kept instance hold the program of `w`; gives `w` in the instance's order."""
-        if self._kept is None:
-            self._kept = Kept(w.A, w.row_lower, w.row_upper, w.lower, w.upper)
-            self._remember(w)
-            return w
-        kept = self._kept
-        keys, row_keys = w.arrays.keys, w.arrays.row_keys
-        at = {key: i for i, key in enumerate(self._columns)}
-        place = np.array([at.get(key, -1) for key in keys], dtype=np.int64)
-        same = place >= 0
-        same[same] = self._scale[place[same]] == w.scale[same]  # a new scale makes a new column
-        at = {key: i for i, key in enumerate(self._rows)}
-        row_place = np.array([at.get(key, -1) for key in row_keys], dtype=np.int64)
-        stays = row_place >= 0
-        if stays.any() and same.any():
-            # a row stays only with the same working coefficients on the columns that stay
-            new = sp.csr_array(w.A[np.flatnonzero(stays)][:, np.flatnonzero(same)])
-            old = sp.csr_array(self._A[row_place[stays]][:, place[same]])
-            change = sp.csr_array(new - old)
-            change.eliminate_zeros()
-            stays[np.flatnonzero(stays)[np.diff(change.indptr) > 0]] = False
-        kept_columns = np.sort(place[same])
-        kept_rows = np.sort(row_place[stays])
-        kept.delete_rows(np.setdiff1d(np.arange(kept.m), kept_rows))
-        kept.delete_cols(np.setdiff1d(np.arange(kept.n), kept_columns))
-        # the instance's order: what stays, in its old order, then what joins, in the problem's order
-        columns = np.r_[np.flatnonzero(same)[np.argsort(place[same])], np.flatnonzero(~same)].astype(np.int64)
-        rows = np.r_[np.flatnonzero(stays)[np.argsort(row_place[stays])], np.flatnonzero(~stays)].astype(
-            np.int64
-        )
-        joined, staying = np.flatnonzero(~same), rows[: len(kept_rows)]
-        if len(joined):
-            kept.add_cols(w.lower[joined], w.upper[joined], w.A[staying][:, joined])
-        added = np.flatnonzero(~stays)
-        if len(added):
-            kept.add_rows(w.row_lower[added], w.row_upper[added], w.A[added][:, columns])
-        w = w.reordered(columns, rows)
-        kept.bounds(w.lower, w.upper)
-        kept.row_bounds(w.row_lower, w.row_upper)
-        self._remember(w)
-        return w
-
-    def _remember(self, w):
-        self._columns = [w.arrays.keys[j] for j in w.columns.tolist()]
-        self._rows = [w.arrays.row_keys[i] for i in w.rows.tolist()]
-        self._scale, self._A = w.scale.copy(), w.A
-
-    def _restore(self, w):
-        """Take the ranks' rows, columns, bounds and costs out of the kept instance; its basis stays."""
-        kept = self._kept
-        if kept.m > w.m:
-            kept.delete_rows(np.arange(w.m, kept.m))
-        if kept.n > w.n:
-            kept.delete_cols(np.arange(w.n, kept.n))
-        kept.bounds(w.lower, w.upper)
-        kept.row_bounds(w.row_lower, w.row_upper)
-        kept.set_cost(np.zeros(kept.n))
+    def _ranks(self, arrays, w, start, face, room):
+        """Ranks 2 to 4 on a fresh instance of the problem that starts from the basis `start`, on the
+        face `face`, with each claim that fair sharing holds `room` below its level (`fair.share`):
+        the checked answer, and the basis of the problem's own program after its written objectives,
+        which the next solve starts from."""
+        kept = Kept(w.A, w.row_lower, w.row_upper, w.lower, w.upper, start)
+        optima = ranked.optimize(kept, face, w)
+        basis = Basis.of(arrays, kept.basis())
+        levels = fair.share(kept, face, w, self.budgets, room)
+        xi = distance.select(face, w, self.budgets)
+        return _answer(arrays, w, arrays.positive_parts(w.author(xi)), optima, levels), basis
 
 
 def _fully_served_targets(arrays, w):
@@ -255,7 +236,7 @@ def _end_checks(arrays, w, optima, levels):
     `Answer.admits`)."""
 
     def check(x, replaced=None, within=ANSWER_CHECK):
-        xi = x[w.columns] / w.scale
+        xi = x / w.scale
         lost = ranked.lost(w, optima, xi)
         if lost:
             k, value, best = lost[0]
@@ -265,7 +246,7 @@ def _end_checks(arrays, w, optima, levels):
                 f'the answer reads {value:.9g} against the optimum {best:.9g}',
                 {'lost': lost},
             )
-        before = None if replaced is None else replaced[w.columns] / w.scale
+        before = None if replaced is None else replaced / w.scale
         if before is not None:
             for k, cost in enumerate(w.costs):
                 size = np.abs(cost) @ (np.abs(before) + np.abs(xi))
@@ -321,9 +302,9 @@ def _end_checks(arrays, w, optima, levels):
         outside = np.maximum(w.lower - xi, xi - w.upper) - within * (1.0 + np.abs(xi))
         if (missed > 0).any() or (outside > 0).any() or not np.isfinite(xi).all():
             where = (
-                f'row {arrays.row_keys[w.rows[int(np.argmax(missed))]]!r}'
+                f'row {arrays.row_keys[int(np.argmax(missed))]!r}'
                 if (missed > 0).any()
-                else f'unknown {arrays.keys[w.columns[int(np.argmax(outside))]]!r}'
+                else f'unknown {arrays.keys[int(np.argmax(outside))]!r}'
             )
             return SolveFailure(NUMERICAL, 'the end check', f'the answer misses {where}', {'where': where})
         return None

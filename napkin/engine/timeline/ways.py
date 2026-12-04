@@ -291,12 +291,6 @@ class Ways:
         end (`switched_at(t)`); a way whose rates hold between moments reaches none."""
         return {flow for instance in self.instances for flow in instance.switched_at(t)}
 
-    def renew(self):
-        """A round's stages begin: each declared solver's next solve starts on a fresh instance with
-        its basis (`solve.Solver.renew`)."""
-        for solver in self.kept.values():
-            solver.renew()
-
     def finish(self, t, moment=True):
         """At the horizon: each instance stands there and the lines settle what left a bound. Where
         the horizon is a moment that a run that goes on has too (`moment`: a stage, a timer, a key

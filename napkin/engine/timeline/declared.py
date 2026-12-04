@@ -37,10 +37,11 @@ The polish, and the clip to the bounds, are candidates (`published`): one takes 
 place only where it passes the solve's end checks and is no worse on any rank
 (`solve.Answer.admits`), and the solver's checked answer is published otherwise.
 
-One `solve.Solver` serves each declared solver for the whole run (`Ways.kept`): its HiGHS instance
-follows the problem by the keys of its unknowns and rows, so members that join and leave the set add
-and delete columns and rows. Keys are engine names: `('flow', name)`, `('value', name)`, a positive
-part by the text of its node, a row by its store, endpoint, leg or relation.
+One `solve.Solver` serves each declared solver for the whole run (`Ways.kept`): each solve makes a
+fresh HiGHS instance from the problem, and starts from the basis of the last solve, which the solver
+holds by the keys of the unknowns and rows, so members that join and leave the set join and leave the
+basis. Keys are engine names: `('flow', name)`, `('value', name)`, a positive part by the text of its
+node, a row by its store, endpoint, leg or relation.
 
 A solve that cannot give the answer of the selection order (`SolveFailure`: infeasible, unbounded,
 a budget exceeded, a numerical failure) stops the run there, naming the solver, the step and the

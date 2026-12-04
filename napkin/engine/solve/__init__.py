@@ -7,10 +7,11 @@ numpy, scipy, the HiGHS solver of `highspy` and the LDL' factorization of `qdldl
 forms the problems from programs.
 
 - `Problem` (`problem`): unknowns, affine rows, ranked objectives and claims, in author units.
-- `Solver` (`solver`): the selection order on one HiGHS instance that a run keeps (`kept`), in
-  working units (`scaled`), with its steps in `ranked`, `fair` and `distance`.
-- `highs`: the engine's one access to HiGHS, which the kept instance, the working units, the
-  allocation at the bounds of a component and the saved state of a run read.
+- `Solver` (`solver`): the selection order on a fresh HiGHS instance for each solve (`kept`), which
+  starts from the basis of the solver's last answer, in working units (`scaled`), with its steps in
+  `ranked`, `fair` and `distance`.
+- `highs`: the engine's one access to HiGHS, which the instance of a solve, the working units and
+  the allocation at the bounds of a component read.
 - The budgets of fair sharing and of the distance steps, in deterministic work, are the
   configuration's (`napkin.program.config.Budgets`), which a `Solver` takes as they are.
 - `SolveFailure` (`failures`): a solve that cannot answer stops by name and never answers otherwise.

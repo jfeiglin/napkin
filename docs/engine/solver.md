@@ -13,12 +13,12 @@ The code:
 | `napkin/engine/timeline/former.py` | Forms the problem of the set at an instant (`Former.problem`), and that of a coupled part of local sharing (`Sharing.program`). |
 | `napkin/engine/timeline/declared.py` | Runs the set between moments (`DeclaredWay`, `MovingDeclared`) and publishes the answer. |
 | `napkin/engine/solve/problem.py` | The problem: unknowns, affine rows, ranked objectives and claims, in the author's units. |
-| `napkin/engine/solve/solver.py` | The selection order on one kept HiGHS instance, the repair of the fair levels, and the end checks of the answer. |
+| `napkin/engine/solve/solver.py` | The selection order on a fresh HiGHS instance for each solve, from the basis of the last solve (`Basis`), the repair of the fair levels, and the end checks of the answer. |
 | `napkin/engine/solve/scaled.py` | The working units of the problem. |
 | `napkin/engine/solve/ranked.py` | The hard constraints and the written objectives, each optimum kept by pinning. |
 | `napkin/engine/solve/fair.py` | Fair sharing, tier by tier. |
 | `napkin/engine/solve/distance.py` | The two distance steps. |
-| `napkin/engine/solve/kept.py` | The HiGHS instance that a run keeps, and the QP of HiGHS. |
+| `napkin/engine/solve/kept.py` | The HiGHS instance of a solve, and the QP of HiGHS. |
 | `napkin/engine/solve/highs.py` | The engine's one access to HiGHS (`highspy`), and the linear programs of the allocation at a bound, as linprog solves them. |
 | `napkin/engine/solve/failures.py` | The named failures. |
 
@@ -160,8 +160,8 @@ attained.
    1. the flows nearest their targets;
    2. with the flows fixed, the other unknowns nearest their references.
 
-Ranks 1 to 3 are linear programs on the kept HiGHS instance. The final distance is a convex quadratic
-problem. Its criterion is strictly convex in the coordinates of each stage, so the answer is unique.
+Ranks 1 to 3 are linear programs on the HiGHS instance of the solve. The final distance is a convex
+quadratic problem. Its criterion is strictly convex in the coordinates of each stage, so the answer is unique.
 
 **Fair sharing in parts.** The claims of a tier often fall into parts that share no row through the
 columns that the face leaves free. Each part gets its own level in one linear program. So the number
@@ -203,7 +203,7 @@ engine.
 | `RANKED_DUAL` | 1e-9 | `solve/ranked.py` | A reduced cost or a dual above this is not zero. |
 | `RANKED_ON_BOUND` | 1e-9 | `solve/ranked.py` | A value this near its bound, relative to the bound, rests on it. |
 | `HIGHS_TIGHT` | 1e-10 | `solve/kept.py` | The tight primal tolerance of HiGHS. |
-| `HIGHS_MISS` | 10 | `solve/kept.py` | A run that misses its program by more than this times the primal tolerance, relative to the magnitude of its terms, runs again on a fresh instance. |
+| `HIGHS_MISS` | 10 | `solve/kept.py` | A run that misses its program by more than this times the primal tolerance, relative to the magnitude of its terms, is no answer: the solve stops with `numerical`. |
 | `FAIR_DUAL` | 1e-9 | `solve/fair.py` | A claim whose dual is above this is held at its level. |
 | `FAIR_FULL` | 1e-9 | `solve/fair.py` | A level within this of one serves every pending claim in full. |
 | `FAIR_BASIS_UPDATES` | 100 | `solve/fair.py` | HiGHS factorizes its basis again after this many updates. |
@@ -212,12 +212,14 @@ engine.
 | `ANSWER_CHECK` | 1e-6 | `solve/solver.py` | The end checks of a row, a bound and a fair level, relative to the magnitude of the terms. |
 | `SHARING_ROW` | 1e-9 | `timeline/network.py` | A change of an answer of local sharing holds each row and bound to this of the magnitude of its terms, and a rate of local sharing is known to this of itself at best. |
 
-**The kept instance.** One `solve.Solver` serves each declared solver for the whole run
-(`Ways.kept`). Local sharing solves each new problem on a `Solver` of its own. Its HiGHS instance
-follows each new problem by the keys of its unknowns and rows. It deletes what left, adds what
-joined, and replaces a row that changed. Sometimes a run of HiGHS gives a status that says nothing
-of the program, or an answer that misses the program. Then the program runs again on a fresh
-instance with the same basis, then on one with no basis (`Kept.run`).
+**The instance of a solve.** One `solve.Solver` serves each declared solver for the whole run
+(`Ways.kept`). Local sharing solves each new problem on a `Solver` of its own. Each solve makes a
+fresh HiGHS instance from its problem (`kept.Kept`). The one state of a solver between two solves is
+data: the basis of its last solve, the status of each column and row by the key of its unknown or row
+(`solver.Basis`). The next solve starts from that basis where the keys stay. So an answer follows
+from the problem and that basis alone, and a checkpoint that holds the basis resumes the solver as it
+was. A run of HiGHS that gives a status that says nothing of the program, or an answer that misses
+the program, stops the solve with `numerical` (`Kept.run`).
 
 **The end checks.** Before the solver gives an answer, it checks each kept optimum, each claim's
 served fraction against its level, and every bound and row. The engine then polishes the answer onto

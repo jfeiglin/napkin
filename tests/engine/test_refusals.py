@@ -149,7 +149,7 @@ def test_a_forced_method_is_kept_in_the_record_of_a_refusal():
 
 
 def kept(lower=(0.0, 0.0)):
-    """A kept instance of x + y in [0, 1], each of x and y in [lower, 1]."""
+    """The instance of a solve of x + y in [0, 1], each of x and y in [lower, 1]."""
     return Kept(sp.csr_array(np.array([[1.0, 1.0]])), [0.0], [1.0], list(lower), [1.0, 1.0])
 
 
@@ -166,8 +166,8 @@ def test_a_program_that_highs_refuses_is_a_named_failure_of_the_solve(change, re
     """HiGHS takes no bound that is not a number and no coefficient that is not finite."""
     with pytest.raises(SolveFailure) as failure:
         change()
-    assert (failure.value.name, failure.value.step) == (NUMERICAL, 'the kept instance')
-    assert str(failure.value) == f'numerical in the kept instance: HiGHS refused the {refused}'
+    assert (failure.value.name, failure.value.step) == (NUMERICAL, 'the instance of HiGHS')
+    assert str(failure.value) == f'numerical in the instance of HiGHS: HiGHS refused the {refused}'
 
 
 def test_each_error_that_stops_a_run_has_its_kind():

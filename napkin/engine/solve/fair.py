@@ -33,16 +33,13 @@ exact as its program, though: at 30,000 places, held exactly, it made a later pr
 (A3). So where a later rank has no answer on the levels held exactly (NUMERICAL from a later
 program of fair sharing, the distance step or the end checks, or DISTANCE_BUDGET), the solve runs
 once more with each level held HIGHS_FEASIBILITY below it (`room`, `solver.Solver.solve`): an
-answer of that repair keeps each level to HIGHS_FEASIBILITY. At 30,000 places with need x1.45, one
-of 1,287 programs at that tolerance ended on the kept instance with HiGHS's status kUnknown, which
-says nothing of the program; a fresh instance holding the same program answered it, as
-`kept.Kept.run` does, with the same t*.
+answer of that repair keeps each level to HIGHS_FEASIBILITY.
 
 A program of a tier takes few iterations, and HiGHS keeps updating one factorization of the basis
 over many of them (5,000 updates by default). At 30,000 places with need x1.7 the values drifted
 from the rows by up to 3.4e-5 of their size, t* came out 3.4e-7 high, and the claims held there cut
-the face (`kept`). So the programs of a tier refactorize every FAIR_BASIS_UPDATES updates: the drift
-was then at most 5.1e-8, at no measured cost. `kept.Kept.run` checks each answer against its program as well.
+the face. So the programs of a tier refactorize every FAIR_BASIS_UPDATES updates: the drift was then
+at most 5.1e-8, at no measured cost. `kept.Kept.run` checks each answer against its program as well.
 
 The claims of a tier often fall into parts that share no row: claims and rows join only through
 columns that the face leaves free, and a column that the earlier ranks fixed joins nothing (a route
@@ -270,7 +267,7 @@ def _unserved(kept, F, claims, width, step, spent, check):
     """The claims of `claims` that no answer of the face serves: the largest F_i . x, by a program of
     its own, is at most FAIR_DUAL (a route's claim reads its signed rate in the direction of its request,
     which is below zero where it carries against it). The programs run on a fresh instance of the
-    kept program (`kept.Kept.fresh`), so that the basis and the factorization that the tier's own
+    tier's program (`kept.Kept.fresh`), so that the basis and the factorization that the tier's own
     programs go on from are the ones that they had. Each counts toward the budget of fair sharing
     (`check`)."""
     found, probe = [], kept.fresh()

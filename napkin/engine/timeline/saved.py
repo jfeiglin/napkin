@@ -28,8 +28,9 @@ An unaffected live Radau solver can continue its step across a moment. At a rest
 solver can reuse its last step size. A restored solver selects its first step. The two runs then
 agree as the resume guarantee says (`docs/language/numerics.md`, "Reproducibility"). The engine also
 starts a new moving-solver segment
-(`declared.MovingDeclared.cut`), renews the HiGHS instance with its basis (`solve.Solver.renew`),
-and calculates trigger predictions again. After a restore, the engine processes the sets in the
+(`declared.MovingDeclared.cut`) and calculates trigger predictions again. A declared solver makes a
+fresh HiGHS instance for each solve, from the basis that it holds as data (`solve.Solver`), so a
+restored solver answers as the solver that did not stop. After a restore, the engine processes the sets in the
 same order (`moment.Moment.settle`). A way is made again by its constructor from its arguments and
 its saved state (`_made`); what its class declares derived, the constructor and `Way.restored` make
 again from that state. The instances of the family and of the lines hold the rows of sets that left
@@ -37,9 +38,9 @@ them, and a restored instance holds the same rows, so each name in its saved led
 again. Caches are made again as the run reads.
 
 The data of each part is a tuple of (name, value) fields: numbers, texts, tuples, and the records of
-`napkin/program/checkpoint.py`. An array is a tuple of its numbers; a sparse matrix is (its shape,
-`indptr`, `indices`, `data`). A value of the state of a way is None, a yes/no, a number or a text as
-it is, and anything else a tuple of the name of its kind and its parts (`_state_data`).
+`napkin/program/checkpoint.py`. An array is a tuple of its numbers. A value of the state of a way is
+None, a yes/no, a number or a text as it is, and anything else a tuple of the name of its kind and its
+parts (`_state_data`).
 """
 
 from __future__ import annotations
@@ -51,16 +52,13 @@ from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
-import scipy.sparse as sp
 
 from ...core import expr as nodes
 from ...core.errors import ExpressionError
 from ...program.refs import Expr, Path
 from ..continuous.transfers import ClockLeg, HeldAmounts, MovingAmounts
 from ..failures import SimulationError
-from ..solve import highs
-from ..solve.kept import Kept
-from ..solve.solver import Solver
+from ..solve.solver import Basis, Solver
 from .network import Asked
 from .occurrences import Live
 from .plan import Connected
@@ -109,19 +107,6 @@ def _expressions(program):
 
 def _array(values):
     return tuple(np.asarray(values).tolist())
-
-
-def _matrix(matrix):
-    matrix = sp.csr_array(matrix)
-    return (tuple(matrix.shape), _array(matrix.indptr), _array(matrix.indices), _array(matrix.data))
-
-
-def _csr(data):
-    shape, indptr, indices, values = data
-    return sp.csr_array(
-        (np.array(values, dtype=float), np.array(indices, dtype=np.int32), np.array(indptr, dtype=np.int32)),
-        shape=tuple(shape),
-    )
 
 
 def _set(connected):
@@ -404,28 +389,12 @@ def _ways(ways):
 
 
 def _solver(solver):
-    """A declared solver's program and basis between two solves (`solve.Solver.renew`)."""
-    kept = solver._kept
-    instance = None
-    if kept is not None:
-        basis = kept.s.getBasis()
-        instance = (
-            _matrix(kept.A),
-            _array(kept.row_lower),
-            _array(kept.row_upper),
-            _array(kept.lower),
-            _array(kept.upper),
-            (tuple(int(each) for each in basis.col_status), tuple(int(each) for each in basis.row_status))
-            if basis.valid
-            else None,
-        )
-    return (
-        ('columns', tuple(solver._columns)),
-        ('rows', tuple(solver._rows)),
-        ('scale', _array(solver._scale)),
-        ('A', _matrix(solver._A)),
-        ('instance', instance),
-    )
+    """A declared solver's state between two solves: the basis that its next solve starts from
+    (`solve.Basis`), the status of each column and row by its key, or None."""
+    basis = solver.basis
+    if basis is None:
+        return None
+    return (('columns', tuple(basis.columns.items())), ('rows', tuple(basis.rows.items())))
 
 
 def _instance(instance):
@@ -709,24 +678,9 @@ def _restore_ways(run, found):
     ways.last = {solver: (digest, np.array(x, dtype=float)) for solver, digest, x in found['last']}
     for solver, saved in found['kept']:
         made = ways.kept[solver] = Solver(run.plan.configuration.budgets)
-        data = dict(saved)
-        made._columns, made._rows = list(data['columns']), list(data['rows'])
-        made._scale, made._A = np.array(data['scale'], dtype=float), _csr(data['A'])
-        if data['instance'] is not None:
-            A, row_lower, row_upper, lower, upper, basis = data['instance']
-            if basis is not None:
-                basis = (
-                    [highs.HighsBasisStatus(each) for each in basis[0]],
-                    [highs.HighsBasisStatus(each) for each in basis[1]],
-                )
-            made._kept = Kept.of(
-                _csr(A),
-                np.array(row_lower, dtype=float),
-                np.array(row_upper, dtype=float),
-                np.array(lower, dtype=float),
-                np.array(upper, dtype=float),
-                basis,
-            )
+        if saved is not None:
+            data = dict(saved)
+            made.basis = Basis(data['columns'], data['rows'])
 
 
 def _made(run, method, data, *, observe):

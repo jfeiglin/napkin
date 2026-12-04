@@ -178,8 +178,9 @@ def main():
     print(f'peak resident memory {peak / 1e9:.2f} GB; failure: {record.failure}')
     solves = [(entry.t, entry.round) for entry in record.entries('solve', 'operator.dispatch')]
     print(f'solves (t, round): {solves}')
-    work = engine.ways.kept['operator.dispatch']
-    print(f'kept HiGHS instance: {len(work._columns)} columns, {len(work._rows)} rows')
+    basis = engine.ways.kept['operator.dispatch'].basis
+    if basis is not None:
+        print(f'basis of the last solve: {len(basis.columns)} columns, {len(basis.rows)} rows')
     if record.failure is not None and record.failure.t == 0:
         return
     paths = [f'sites.p{i}.use.actual_rate' for i in range(3)] + ['sites.p0.level']

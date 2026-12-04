@@ -1,7 +1,8 @@
-"""Unknowns and rows that join and leave the problem of one kept solver.
+"""Unknowns and rows that join and leave the problem of one solver.
 
-A `Solver` keeps one HiGHS instance for a run and follows each problem by its keys. Each answer
-must equal that of the same problem solved fresh, and a sequence of problems must be answered alike
+A `Solver` makes a fresh HiGHS instance for each solve and starts it from the basis of its last
+answer, which it holds by the keys of the unknowns and rows. Each answer must equal that of the same
+problem solved by a new solver, and a sequence of problems must be answered alike
 whatever other solvers do beside it, both within the tolerances of the steps: a fair level is known
 to 1e-7 of its request (`numerics.HIGHS_FEASIBILITY`), so two answers agree within 1e-6 of the size of
 the problem (the owner's rule: only the same run, repeated, must agree bit for bit, and it does).
@@ -36,11 +37,11 @@ def test_occurrences_join_and_leave_a_shared_limit():
         answer = solver.solve(cases.shared_limit(occurrences))
         assert answer.x == pytest.approx(rates, abs=1e-6)
         same(answer, fresh(cases.shared_limit(occurrences)))
-    # the kept instance holds the last problem: its shared limit and no column
-    assert solver._kept.n == 0 and solver._kept.m == 1
+    # the last problem has no column, so HiGHS holds no basis of it: the next solve starts from none
+    assert solver.basis is None
 
 
-def test_a_route_that_closes_and_opens_changes_a_kept_row():
+def test_a_route_that_closes_and_opens_changes_a_row_that_stays():
     # the closure sets the route's pull to zero: a new coefficient in a row that stays
     solver = Solver()
     for up in (True, False, True, False):

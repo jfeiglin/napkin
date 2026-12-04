@@ -1,4 +1,5 @@
-"""Hard constraints and ranked objectives on one kept instance, each attained optimum kept by pinning.
+"""Hard constraints and ranked objectives on the instance of a solve, each attained optimum kept by
+pinning.
 
 After objective k, a column whose reduced cost is not zero goes to the bound it rests on, and a row
 whose dual is not zero becomes an equality on the side it rests on. By complementary slackness, the
@@ -59,11 +60,11 @@ class Face:
 
 
 def solve(kept, step, first=False):
-    """One run of the kept instance, or the named failure of its status. `first` marks the first
-    program of a solve, whose infeasibility is that of the hard constraints; a later program runs
-    on a face that an earlier one found feasible, so its infeasibility is numerical. A run that is no
-    answer (a status that says nothing of the program, or an optimum whose values miss it) is the last
-    of three: the kept instance, then two fresh ones (`kept.Kept.run`)."""
+    """One run of the instance of the solve, or the named failure of its status. `first` marks the
+    first program of a solve, whose infeasibility is that of the hard constraints; a later program
+    runs on a face that an earlier one found feasible, so its infeasibility is numerical. A run that
+    is no answer (a status that says nothing of the program, or an optimum whose values miss it,
+    `kept.Kept.run`) stops the solve by name."""
     run = kept.run()
     if run.status == OPTIMAL and run.answered:
         return run
@@ -75,7 +76,7 @@ def solve(kept, step, first=False):
             NUMERICAL,
             step,
             f'the optimum of HiGHS misses the program by {run.missed:.1e} of the size of its terms on a '
-            f'program of {kept.m} rows and {kept.n} columns, and so did two fresh instances of it',
+            f'program of {kept.m} rows and {kept.n} columns',
             reached,
         )
     if status == Status.kUnboundedOrInfeasible:
@@ -91,8 +92,7 @@ def solve(kept, step, first=False):
     raise SolveFailure(
         NUMERICAL,
         step,
-        f'HiGHS ended with the status {reached["status"]} on a program of {kept.m} rows and {kept.n} '
-        'columns, and so did two fresh instances of it, one with its basis and one with none',
+        f'HiGHS ended with the status {reached["status"]} on a program of {kept.m} rows and {kept.n} columns',
         reached,
     )
 
@@ -156,7 +156,7 @@ def _wrong(value, dual, lower, upper):
 
 
 def pin(kept, face, run):
-    """Narrow `face` and the kept instance to the optimal face of `run`: (columns, rows) pinned."""
+    """Narrow `face` and the instance to the optimal face of `run`: (columns, rows) pinned."""
     lower, upper = face.lower, face.upper
     width = len(lower)
     low, high = _sides(run.x[:width], lower, upper)

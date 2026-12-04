@@ -285,8 +285,7 @@ def test_independent_feasible_targets_serve_every_tier_and_keep_their_end_checks
     ranked_result = solver.solve(p)
     assert tuple(ranked_result.x) == pytest.approx((4, 6, 12, 0.7), abs=1e-6)
 
-    # A renewed instance still returns values and fair levels in the new problem's order.
-    solver.renew()
+    # A problem in another order gets its values and fair levels in its own order.
     reordered = Problem()
     second = reordered.unknown('second', 0, 12, FLOW, target=9, scale=2)
     first = reordered.unknown('first', 0, 12, FLOW, target=3, scale=0.5)
