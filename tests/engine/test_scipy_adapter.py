@@ -1,4 +1,4 @@
-"""The contract of each private part of SciPy that the engine uses (`napkin/engine/continuous/scipy_adapter.py`).
+"""The contract of each private part of SciPy that the engine uses (`continuous/scipy_adapter.py`).
 
 The project allows `scipy>=1.18,<2`. Each test here pins one function of the adapter, or one fact of
 SciPy that the engine reads outside it, against the installed SciPy: a release of SciPy that breaks a
@@ -14,7 +14,7 @@ from decimal import Decimal, localcontext
 import numpy as np
 import pytest
 import scipy.sparse as sp
-from scipy.integrate import DOP853, Radau
+from scipy.integrate import DOP853, OdeSolution, Radau
 
 from napkin.engine.continuous.scipy_adapter import (
     C,
@@ -336,6 +336,25 @@ def test_the_solution_of_a_step_is_the_polynomial_that_the_engine_reads(sparsity
             at = solver.t_old + x * dense.h
             form = dense.y_old + dense.Q @ np.array([x, x * x, x**3])
             np.testing.assert_allclose(dense(at), form, rtol=1e-14, atol=1e-14)
+
+
+def test_a_solution_of_steps_keeps_its_times_and_the_solution_of_each_step():
+    """MovingDeclared joins the solutions of the steps of a segment (`OdeSolution`) and reads back its
+    times (`ts`) and the solution of each step (`interpolants`, `declared.py`); the rate guard reads the
+    notes of each step through it (`rate_guard.mark`). Inside a step the whole is that step's solution."""
+    solver = stiff_solver(None)
+    times, steps = [solver.t], []
+    for _ in range(4):
+        solver.step()
+        times.append(solver.t)
+        steps.append(solver.dense_output())
+    solution = OdeSolution(times, steps)
+    assert solution.ts.tolist() == times
+    assert len(solution.interpolants) == len(steps)
+    assert all(kept is step for kept, step in zip(solution.interpolants, steps, strict=True))
+    for step in steps:
+        middle = 0.5 * (step.t_old + step.t)
+        np.testing.assert_array_equal(solution(middle), step(middle))
 
 
 def test_the_settings_of_the_constructor_are_attributes_that_the_engine_reads():

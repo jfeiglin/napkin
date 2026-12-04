@@ -26,7 +26,8 @@ attributes `t`, `y`, `t_old`, `t_bound` and `status`, and the settings of its co
 as SciPy makes it (`RadauDenseOutput`): `y_old + Q @ (x, x², x³)`, where `x` is the part of the step of
 length `h` from `t_old` that has passed, and the state `y_old` at the start of the last step of a solver.
 `dense_output()` gives the same object until the next step, and the engine keeps its own notes on it
-(the rate guard, `CollocationRates`). The contract test pins these too.
+(the rate guard, `CollocationRates`). MovingDeclared joins the solutions of the steps of a segment in an
+`OdeSolution` and reads back its times and steps (`ts`, `interpolants`). The contract test pins these too.
 """
 
 from __future__ import annotations
