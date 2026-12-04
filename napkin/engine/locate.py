@@ -1,0 +1,712 @@
+"""Where a surface of a run changes inside a step: one locator, `first_change`, with the rule of the band
+(docs/language/numerics.md, "The band rule" and "Where a change is placed"). Every root search, halving
+and closed-form crossing of the engine is here (tests/architecture/test_locate.py).
+
+A surface is a value g(t) whose side a way reads: a stock against its bound or against the level at which
+it is held (`allocation.StockFaces`, `bound_crossings`), the two sides of a switch inside a rate
+(`continuous.integrate.switch_time`, `timeline.sparse`), of a trigger's comparison (`timeline.triggers`)
+or of a held comparison (`integrate.exits_of_held_comparisons`), the entry that a keyed read selects
+(`Sparse._switch`), the amount of an occurrence against its allowance (`timeline.occurrences`).
+`first_change` gives the first time in a step (start, end] at which g passes an edge (`Edge`) that the
+step watches.
+
+**The band rule** (`rule`). A step holds one side of its surface, g > 0 (`held=1`, or -1 for g < 0), or
+its band, |g| <= band (`held=0`). In the sign of the side that it holds:
+
+- a step that starts on its side, g > 0, watches the arrival at the surface, g <= 0;
+- a step that starts on the band, at the surface or past it (-band <= g <= 0), makes no event at its
+  start. Its event is the first exit from the band past the surface (g < -band) or, after an exit from
+  the band on its own side (g > band), the first arrival at the surface;
+- a step that starts past the band on the far side (g < -band: a moment that groups a switch holds its
+  far side from up to the crossing tolerance before its time) watches the same edges, with the far
+  edge one band beyond its start;
+- a step that holds the band watches its exits, g < -band and g > band; one that starts outside the
+  band, the same, with the edge on that side one band beyond its start.
+
+**How a change is found**, from the most exact form that the caller gives:
+
+- `exact`: a time that the caller knows (the clock of a switch on the time alone); or g in closed form,
+  a line (`Line`: the time of a level is the line's start plus the distance over its rate, or the
+  secant of its two ends) or the cubic of a row of a Radau step (`Cubic`: split at its extrema, its
+  sign decided in exact arithmetic near zero, so a tangency counts and a miss narrower than the
+  rounding of its evaluation does not);
+- `motion`: a bound on how g moves over each piece of the step (`dense.Motion`), for a certified walk:
+  a piece whose edges are farther than g can move is skipped, a piece on which the rate of g keeps its
+  sign is decided by its ends, and any other piece is halved, to `PREDICTION_HALVINGS` halvings;
+- neither: the ends of the step decide; the caller reads g at times close enough (`loop.reads`).
+
+**How a change is placed**, once an edge is bracketed (`place`):
+
+- `ROOT`: the root of g, by Brent's method to ROOT_TOLERANCE, absolute and relative (`_root`), then by
+  halving to adjacent instants where the band of the operands asks for it (`within`);
+- `OUTSIDE`: the first instant past the edge, by halving (`_outside`); the exits of the band rule;
+- `CROSSING`: to within the crossing tolerance of the run, the first time read past the edge
+  (`_crossing`): a trigger's comparison, a keyed read;
+- a function `(edge, s, e, speed)`: the caller's own placement, which locates again with this module.
+
+`first_change` with `held=None` and no edges is the root of g between two times that bracket it
+(`crossing_time`). Also here: `bound_crossings`, the first changes of the rows of a Radau step at their
+faces; `inverse_level`, the representable level nearest the root of a residual of one store, and
+`next_to_root`, the level next to that root on the side that the run reached.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from fractions import Fraction
+
+import numpy as np
+from scipy.optimize import brentq
+
+from .failures import SimulationError
+from .numerics import DIFFERENCE_ROUNDOFF, PREDICTION_HALVINGS, ROOT_TOLERANCE
+
+# How a change is placed (see the module).
+ROOT, OUTSIDE, CROSSING = 'root', 'outside', 'crossing'
+# What a change is: an arrival at a level (`>=`), or an exit strictly past it (`>`).
+ARRIVAL, EXIT = 'arrival', 'exit'
+
+
+@dataclass(frozen=True)
+class Edge:
+    """A level that a surface passes when `sign * (g - level)` is at least zero (an arrival) or above
+    zero (an exit). The level is a number or a function of the time (a band that moves with what it
+    compares). `place` overrides the placement of the search (an exit of the band rule is placed
+    `OUTSIDE`), and `then` holds the edges that the step watches after this one: the edges of the band
+    rule after an exit from the band on the step's own side."""
+
+    level: object = 0.0
+    sign: int = -1
+    kind: str = ARRIVAL
+    place: str | None = None
+    then: tuple = field(default=(), compare=False)
+
+    def at(self, t):
+        return self.level(t) if callable(self.level) else self.level
+
+    def past(self, value, t):
+        """Whether a value of the surface at time t is past the edge."""
+        distance = self.sign * (value - self.at(t))
+        return distance > 0 if self.kind == EXIT else distance >= 0
+
+
+def _negated(band):
+    return (lambda t: -band(t)) if callable(band) else -band
+
+
+def rule(held, value, band, start_band=None):
+    """The edges that a step watches by the band rule (see the module), from the value of its surface at
+    its start in the sign of the side that it holds (`held=1`), or of its band (`held=0`). `band` is a
+    number or a function of the time; `start_band`, its value at the start (by default `band`): an edge
+    set by the start does not move."""
+    start_band = band if start_band is None else start_band
+    if held:
+        if value > 0:
+            return (Edge(0.0, -1, ARRIVAL),)
+        far = _negated(band) if value >= -start_band else value - start_band
+        inside = Edge(band, 1, EXIT, OUTSIDE, then=(Edge(0.0, -1, ARRIVAL),))
+        return (Edge(far, -1, EXIT, OUTSIDE), inside)
+    low = _negated(band) if value >= -start_band else value - start_band
+    high = band if value <= start_band else value + start_band
+    return (Edge(low, -1, EXIT, OUTSIDE), Edge(high, 1, EXIT, OUTSIDE))
+
+
+@dataclass(frozen=True)
+class Line:
+    """A surface on a line: `value` at the time `at`, moving at `rate`; or through two points, `value`
+    at `at` and `final` at `until` (`through`). `origin` is the level of the surface in the line's units:
+    g = the line - origin. The values can be fractions (a clock in exact arithmetic)."""
+
+    at: object
+    value: object
+    rate: object = None
+    origin: object = 0
+    until: object = None
+    final: object = None
+
+    @classmethod
+    def through(cls, at, value, until, final):
+        return cls(at, value, None, 0, until, final)
+
+    def slope(self):
+        return self.rate if self.rate is not None else self.final - self.value
+
+    def __call__(self, t):
+        """The value of the surface at time t: the line less its origin."""
+        if self.rate is not None:
+            return self.value + self.rate * (t - self.at) - self.origin
+        return self.value + (self.final - self.value) * ((t - self.at) / (self.until - self.at)) - self.origin
+
+    def root(self, level=0):
+        """The time at which the line reaches a level, in its own units: the start plus the distance over
+        the rate, or for a line through two points, their secant."""
+        if self.rate is None:
+            return self.at + (self.value - level) / (self.value - self.final) * (self.until - self.at)
+        return self.at + (level - self.value) / self.rate
+
+
+@dataclass(frozen=True)
+class Cubic:
+    """A row of a Radau step against a level: the row is `initial + c x + b x^2 + a x^3` in the fraction
+    `x` of the step, from `start` to `end`; the surface is `direction * (row - level)`, past the level
+    where it is positive (a face: an upper bound has direction 1). `last` is the accepted value of the
+    surface at the end of the step, which takes precedence over the cubic there."""
+
+    initial: float
+    level: float
+    direction: float
+    c: float
+    b: float
+    a: float
+    start: float
+    end: float
+    last: float | None = None
+
+
+def first_change(
+    g,
+    start,
+    end,
+    motion=None,
+    band=0.0,
+    exact=None,
+    *,
+    held=1,
+    edges=None,
+    place=ROOT,
+    side=None,
+    accepted=None,
+    within=None,
+    speed=None,
+    breaks=(),
+    crossing=0.0,
+    name='a surface',
+    settles=False,
+):
+    """The first change of the surface g on the step (start, end], or None (see the module).
+
+    - `g`: the value of the surface at a time (a float); `held`: the side that the step holds (1: g > 0,
+      -1: g < 0, 0: the band). `edges`, in that sign, replace those of the band rule (`rule`). `held=None`
+      with no edges asks for the root of g in the step, where the caller knows its sign changes (`side`:
+      the side that it leaves, if one; as `crossing_time`).
+    - `motion`, with `breaks`: a function (s, e) -> `dense.Motion` of g over a piece inside one form, and
+      the times inside the step at which a form changes, for the certified walk; `exact`: a known time,
+      a `Line` or a `Cubic`.
+    - `band`: a number or a function of the time. `place`: ROOT, OUTSIDE, CROSSING or a function
+      `(edge, s, e, speed)`; `within(t, g)`: whether a root is close enough for the operands' band;
+      `crossing`: the crossing tolerance, for CROSSING and for the shortest piece of the walk.
+    - `accepted`: the values of g at start and end that the step accepted, which take precedence over g
+      there; `speed`: a bound on the rate of g near its root (a monotone piece of the walk).
+    - `name`: what the walk names when it cannot certify a piece (`contact_uncertified`); `settles`: a
+      value that reaches zero at the end of a piece within its roundoff changes there (a store that
+      empties at a step's end, whose sign there depends on the platform's arithmetic).
+
+    A `Cubic` is located in the fraction of its step (`start` and `end` of the call are its own)."""
+    if isinstance(exact, Cubic):
+        return _on_cubic(exact, band)
+    if end <= start and not isinstance(exact, Line):
+        return None
+    read = {}
+    sampled = {} if accepted is None else {start: accepted[0], end: accepted[1]}
+
+    def value(t):
+        """g as its form gives it, read once at each time."""
+        found = read.get(t)
+        if found is None:
+            found = read[t] = g(t)
+        return found
+
+    if held is None and edges is None:
+        if isinstance(exact, Line):
+            at = exact.root(exact.origin)
+            return at if start < at <= end else None
+        return _root(value, start, end, side=side, exact=exact, speed=speed, within=within, ends=sampled)
+    sign = held if held in (1, -1) else 1
+    if side is None and edges is None and held:
+        side = held
+
+    def surface(t):
+        """The surface in the sign of the side that the step holds, with the accepted samples at its ends."""
+        found = sampled.get(t)
+        return sign * (value(t) if found is None else found)
+
+    width = band if callable(band) else None
+    if edges is None:
+        first = sign * exact(start) if isinstance(exact, Line) else surface(start)
+        edges = rule(held, first, band, width(start) if width else band)
+        if (
+            exact is not None
+            and not isinstance(exact, Line)
+            and edges[0].kind == ARRIVAL
+            and start < exact <= end
+        ):
+            return exact  # the time that the caller knows, of a surface that the step holds
+    if isinstance(exact, Line):
+        return _on_line(exact, edges, sign, start, end)
+    search = _Search(surface, value, sampled, place, side, within, crossing, name, settles)
+    if motion is not None:
+        return search.walk(start, end, edges, motion, breaks)
+    return search.ends(start, end, edges)
+
+
+def crossing_time(gap, start, end, *, accepted=None):
+    """The root of gap between start and end, where its sign changes (`first_change` with `held=None`):
+    the accepted samples at the ends take precedence over gap there."""
+    return first_change(gap, start, end, held=None, accepted=accepted)
+
+
+class _Search:
+    """The search of one surface on a step: by its ends, or by the certified walk (see the module)."""
+
+    def __init__(self, surface, value, sampled, place, side, within, crossing, name, settles):
+        self.surface, self.value, self.sampled, self.place, self.side = surface, value, sampled, place, side
+        self.within, self.crossing, self.name, self.settles = within, crossing, name, settles
+
+    def ends(self, start, end, edges):
+        """The first change where the ends decide: an edge past at the end, placed inside the step. An
+        exit on the step's own side cannot change it before the end: the next step watches what follows."""
+        last = self.surface(end)
+        found = [self.placed(edge, start, end) for edge in edges if not edge.then and edge.past(last, end)]
+        found = [at for at in found if at is not None]
+        return min(found, default=None)
+
+    def placed(self, edge, s, e, speed=None):
+        """The time of the change of one edge, which is past at e and not at s."""
+        place = edge.place or self.place
+        if callable(place):
+            return place(edge, s, e, speed)
+        if place == CROSSING:
+            return _crossing(lambda t: edge.past(self.surface(t), t), s, e, self.crossing)
+        if place == OUTSIDE:
+            return _outside(lambda t: edge.past(self.surface(t), t), s, e)
+        if callable(edge.level) or edge.level != 0:
+            return _root(lambda t: self.surface(t) - edge.at(t), s, e, side=-edge.sign, within=self.within)
+        return _root(self.value, s, e, side=self.side, speed=speed, within=self.within, ends=self.sampled)
+
+    def walk(self, start, end, edges, motion, breaks):
+        """The certified walk over the pieces between the breaks: each piece skipped, decided by its ends,
+        or halved. An edge with `then` is an exit on the step's own side: the walk goes on from it with
+        the edges that follow."""
+        points = [start, *(at for at in breaks if start < at < end), end]
+        offset = self.surface(start) - motion(start, points[1]).value
+        crossing = self.crossing
+        halvings = [0]
+
+        def first(s, e, edges):
+            piece = motion(s, e)
+            # The value at s is the form's sum and the parts that hold, which the read at the start
+            # gives: within twice the margin of what the run reads, and the roundoff of each.
+            at = piece.value + offset
+            band = max(abs(edge.at(s)) for edge in edges)
+            roundoff = DIFFERENCE_ROUNDOFF * (piece.size + abs(at) + abs(offset) + band)
+            reach = piece.change * (1 + DIFFERENCE_ROUNDOFF) + 2 * piece.margin + roundoff
+            near = [edge for edge in edges if abs(at - edge.at(s)) <= reach + abs(edge.at(e) - edge.at(s))]
+            if not near:
+                return None  # every edge is farther than the surface can move here
+            if piece.spread == 0 or abs(piece.rate) > piece.spread or e - s <= crossing:
+                # Its rate keeps its sign (or the piece is within the crossing tolerance): its ends decide.
+                last = self.surface(e)
+                if self.settles and abs(last) <= roundoff and abs(last) < abs(at):
+                    # It reaches zero at the end of the piece within its roundoff, whose sign depends on
+                    # the platform's arithmetic: a store that empties at a step's end. It crosses there.
+                    return e, None
+                changed = [edge for edge in near if edge.past(last, e)]
+                if not changed:
+                    return None
+                if self.place == CROSSING and e - s <= crossing:
+                    return e, changed[0]
+                speed = abs(piece.rate) + piece.spread if abs(piece.rate) > piece.spread else None
+                found = [(self.placed(edge, s, e, speed), edge) for edge in changed]
+                found = [item for item in found if item[0] is not None]
+                return min(found, key=lambda item: item[0], default=None)
+            halvings[0] += 1
+            if halvings[0] > PREDICTION_HALVINGS:
+                raise SimulationError(
+                    f'the first contact of {self.name} cannot be certified: its difference stays within '
+                    f'the roundoff of its threshold through {PREDICTION_HALVINGS} halvings of a step from '
+                    f't = {s:g} h; compare a value that moves away from its threshold, or use an '
+                    'inspection schedule',
+                    kind='contact_uncertified',
+                )
+            middle = 0.5 * (s + e)
+            found = first(s, middle, edges)
+            return found if found is not None else first(middle, e, edges)
+
+        k = 0
+        while k < len(points) - 1:
+            s, e = points[k], points[k + 1]
+            halvings[0] = 0
+            found = first(s, e, edges)
+            if found is None:
+                k += 1
+                continue
+            at, edge = found
+            if edge is None or not edge.then:
+                return at
+            # An exit on the step's own side: the rest of the step watches the edges that follow.
+            edges, points = edge.then, [at, *points[k + 1 :]]
+            k = 0
+            if at >= end:
+                return None
+        return None
+
+
+def _root(gap, start, end, *, side=None, exact=None, speed=None, within=None, ends=None):
+    """The root of gap in (start, end] (see `first_change`, `held=None`). A switch that holds `side` must
+    leave that open side there. At either end the accepted samples (`ends`: {time: value}) take precedence
+    over dense interpolation, which can round a bracket away there."""
+    ends = ends or {}
+    first = ends[start] if start in ends else gap(start)
+    if side is not None and first * side <= 0:
+        return None
+    if exact is not None and start < exact <= end:
+        return exact
+    last = ends[end] if end in ends else gap(end)
+    if side is not None and last * side > 0:
+        return None
+    if first == 0:
+        return start
+    if last == 0:
+        return end
+
+    def difference(at):
+        if at == start:
+            return first
+        if at == end:
+            return last
+        value = gap(at)
+        if speed is not None and value * first < 0:
+            # On a monotone piece a candidate on the outgoing side is already the physical
+            # crossing to the locator's time precision if the incoming side is that close.
+            width = ROOT_TOLERANCE * (1 + abs(at))
+            if abs(value) <= speed * width and (at - width <= start or gap(at - width) * first >= 0):
+                return 0.0
+        return value
+
+    at = brentq(difference, start, end, xtol=ROOT_TOLERANCE, rtol=ROOT_TOLERANCE)
+    if at == start and math.nextafter(start, end) >= end:
+        return end
+    if at == start:
+        # The absolute timestamp can round a positive interval to zero. Locate the short interval
+        # relative to its start; it occupies at least the following representable time.
+        length = brentq(
+            lambda h: difference(start + h),
+            0,
+            end - start,
+            xtol=math.ulp(start) if start else np.finfo(float).tiny,
+            rtol=ROOT_TOLERANCE,
+        )
+        at = max(math.nextafter(start, end), start + length)
+    if within is not None and not within(at, gap(at)):
+        # A narrow operand band can require a much tighter root than the time tolerance.
+        # Refine on the same dense trajectory down to adjacent representable instants.
+        low, high = start, end
+        while low < high:
+            mid = low + 0.5 * (high - low)
+            if mid in (low, high):
+                # A change is in (start, end]: next to a start, at the first instant past it.
+                return high if low == start else min((low, high), key=lambda t: abs(gap(t)))
+            residual = gap(mid)
+            if within(mid, residual):
+                return mid
+            if (residual > 0) == (first > 0):
+                low = mid
+            else:
+                high = mid
+    return at
+
+
+def _outside(outside, start, end):
+    """The first representable time at which `outside` holds, in a bracket where it does not hold at the
+    start and holds at the end."""
+    while (mid := start + 0.5 * (end - start)) not in (start, end):
+        if outside(mid):
+            end = mid
+        else:
+            start = mid
+    return end
+
+
+def _crossing(changed, low, high, crossing):
+    """The first time in (low, high] at which `changed` holds, where it does not at low and does at high,
+    to within the crossing tolerance: halving, which keeps the change between its ends."""
+    while high - low > crossing:
+        middle = 0.5 * (low + high)
+        if middle in (low, high):
+            break
+        if changed(middle):
+            high = middle
+        else:
+            low = middle
+    return high
+
+
+def _on_line(line, edges, sign, start, end):
+    """The first change of a surface on a line: the time of each edge in closed form, at least the next
+    instant after the start. An arrival is at the level; an exit, at the first float past it in the
+    line's units. A line moves one way, so an exit on the step's own side ends the search."""
+    slope = sign * line.slope()
+    found = []
+    for edge in edges:
+        if edge.then or edge.sign * slope <= 0:
+            continue  # it moves away from this edge, or out of the band on its own side
+        level = line.origin + sign * edge.at(start)
+        if edge.kind == EXIT:
+            level = math.nextafter(level, math.copysign(math.inf, edge.sign * sign))
+        at = max(math.nextafter(start, math.inf), line.root(level))
+        if at <= end:
+            found.append(at)
+    return min(found, default=None)
+
+
+def _turns(c, b, a):
+    """The extrema of c*x + b*x² + a*x³, each with whether it is a minimum."""
+    scale = max(abs(a), abs(b), abs(c))
+    if not scale:
+        return ()
+    # Normalize before forming squares. The q form of the quadratic retains
+    # the finite root when the cubic term approaches zero.
+    aa, bb, cc = 3 * (a / scale), b / scale, c / scale
+    if aa == 0:
+        return ((-cc / (2 * bb), b > 0),) if bb else ()
+    discriminant = bb * bb - aa * cc
+    if abs(discriminant) <= 8 * math.ulp(1.0) * (bb * bb + abs(aa * cc)):
+        # A double root of the derivative is a stationary inflection, not a turn.
+        exact = Fraction(b) ** 2 - 3 * Fraction(a) * Fraction(c)
+        if exact <= 0:
+            return ()
+        discriminant = float(exact / Fraction(scale) ** 2)
+    if discriminant <= 0:
+        return ()
+    q = -bb - math.copysign(math.sqrt(discriminant), bb)
+    left, right = sorted((q / aa, cc / q))
+    return ((left, a < 0), (right, a > 0))
+
+
+def _turn_sign(d, c, b, a, minimum):
+    """Sign of the cubic at the mathematical extremum, even for a double contact.
+
+    Substitution of a derivative root in the cubic gives (B ± 2*D**1.5)/(27*a²),
+    with B and D below. Comparing squares exactly distinguishes a touch from a
+    miss narrower than the error of evaluating the polynomial at a rounded time.
+    """
+    d, c, b, a = map(Fraction, (d, c, b, a))
+    if a == 0:
+        value = d - c * c / (4 * b)
+    else:
+        det = b * b - 3 * a * c
+        base = 27 * a * a * d - 9 * a * b * c + 2 * b**3
+        if minimum:
+            value = base * base - 4 * det**3 if base >= 0 else -1
+        else:
+            value = 4 * det**3 - base * base if base <= 0 else 1
+    return (value > 0) - (value < 0)
+
+
+def _signed(initial, level, sign, c, b, a):
+    """The signed coordinate `sign * (row - level)` of a cubic at x, rounded, or decided exactly where it
+    is within the roundoff of its terms (at an extremum: `minimum` says which), and its value at 0."""
+    d = (initial - level) * sign
+    exact_d = None
+
+    def gap(x, minimum=None):
+        nonlocal exact_d
+        value = ((a * x + b) * x + c) * x + d
+        size = ((abs(a) * x + abs(b)) * x + abs(c)) * x + abs(d)
+        if abs(value) > 8 * math.ulp(1.0) * size:
+            return value
+        if exact_d is None:
+            # Subtracting a small nonzero bound from a much larger initial
+            # value can lose the bound. Retain both original operands here.
+            exact_d = (Fraction(initial) - Fraction(level)) * int(sign)
+        if minimum is not None:
+            side = _turn_sign(exact_d, c, b, a, minimum)
+            return math.copysign(max(abs(value), math.ulp(0.0)), side) if side else 0.0
+        at = Fraction(x)
+        exact = ((Fraction(a) * at + Fraction(b)) * at + Fraction(c)) * at + exact_d
+        rounded = float(exact)
+        return rounded if rounded or not exact else math.copysign(math.ulp(0.0), 1 if exact > 0 else -1)
+
+    return gap, d
+
+
+def _first_arrival(initial, level, sign, c, b, a, start, end, last):
+    """First arrival from the negative side of one signed coordinate cubic in (start, end], or at the start
+    where it starts on its level and leaves it at once."""
+    gap, d = _signed(initial, level, sign, c, b, a)
+    before = start
+    first = d if start == 0 else gap(start)
+    stops = [(x, minimum) for x, minimum in _turns(c, b, a) if start < x < end]
+    stops.append((end, None))
+    for after, minimum in stops:
+        final = last if after == end and last is not None else gap(after, minimum)
+        if before == start and first == 0 and final > 0:
+            return before
+        if first < 0 <= final:
+            if final == 0:
+                return after
+
+            # The stored step endpoints can differ from the collocation curve by
+            # roundoff; preserve their signs at the ends of the monotone bracket.
+            def bracket(x):
+                if x == before:
+                    return first
+                if x == after:
+                    return final
+                return gap(x)
+
+            return brentq(bracket, before, after, xtol=math.ulp(0.0), maxiter=1100)
+        before, first = after, final
+    return None
+
+
+def _on_cubic(cubic, band):
+    """The first change of a face of a Radau row by the band rule: each edge is the first arrival of the
+    cubic at its level, in the direction in which it passes it. An exit past the band of a face is at
+    least the next instant after the start (with no band the face is exact: a row that starts on it and
+    leaves it changes at once)."""
+    initial, level, direction = cubic.initial, cubic.level, cubic.direction
+    c, b, a = cubic.c, cubic.b, cubic.a
+    start, end, last = cubic.start, cubic.end, cubic.last
+    gap, d = _signed(initial, level, direction, c * direction, b * direction, a * direction)
+    outward = d if start == 0 else gap(start)
+
+    def arrival(edge, x):
+        # The surface of the rule is -outward: `edge.sign * (surface - L) >= 0` is the arrival of the
+        # cubic at `level - L * direction` in the direction `sigma`.
+        sigma = -edge.sign * direction
+        shift = edge.at(x)
+        final = None if last is None else -edge.sign * (last + shift)
+        found = _first_arrival(
+            initial, level - shift * direction, sigma, c * sigma, b * sigma, a * sigma, x, end, final
+        )
+        if found is not None and edge.kind == EXIT and band > 0 and not edge.then:
+            found = max(found, math.nextafter(start, math.inf))
+        return found
+
+    # A row past the band of its face (which a free stock is not) changes only where it comes back.
+    edges = rule(1, -outward, band) if outward <= band else (Edge(0.0, -1, ARRIVAL),)
+    if len(edges) == 1:
+        return arrival(edges[0], start)
+    found = sorted((at, k) for k, edge in enumerate(edges) if (at := arrival(edge, start)) is not None)
+    if not found:
+        return None
+    at, k = found[0]
+    if not edges[k].then:
+        return at
+    after = arrival(edges[k].then[0], at)
+    return after if after is not None else next((t for t, j in found if j != k), None)
+
+
+def bound_crossings(output, start, end, rows, levels, directions, bands=None, *, accepted_end=None):
+    """First outward arrivals at the supplied stock faces in a Radau step or subinterval.
+
+    Return (physical time, position in rows), in chronological order. A repeated
+    row can name both faces. Each candidate cubic is split at its extrema: its
+    endpoints alone can miss a complete excursion. An exact tangency approached
+    from the interior counts. A stationary face or an inward departure does not.
+    `bands` gives the band of each face (`numerics.bound_band`; none where it is
+    not given): a row follows the band rule (`first_change`). When supplied,
+    accepted_end is the accepted full state at end.
+    """
+    if end <= start or not len(rows) or not hasattr(output, 'Q'):
+        return []
+    rows, levels, directions = np.asarray(rows), np.asarray(levels), np.asarray(directions)
+    bands = np.zeros(len(rows)) if bands is None else np.asarray(bands, dtype=float)
+    coefficients = output.Q[rows]
+    offsets = output.y_old[rows] - levels
+    # On x in [0,1], the distance from y_old is at most the sum of the absolute
+    # coefficients. Round the enclosure outward, then inspect just the nearby
+    # moving rows (including ones whose accepted endpoint certifies a contact).
+    # A row in its band can leave it past its face: its band widens the enclosure.
+    reach = np.abs(coefficients).sum(axis=1)
+    nearby = (reach > 0) & (
+        np.abs(offsets) <= np.nextafter((reach + bands) * (1 + 4 * math.ulp(1.0)), np.inf)
+    )
+    final = None
+    if accepted_end is not None:
+        final = (np.asarray(accepted_end)[rows] - levels) * directions
+        incoming = offsets * directions
+        nearby |= (incoming < 0) & (final >= 0)
+    lo, hi = (start - output.t_old) / output.h, (end - output.t_old) / output.h
+    found = []
+    for k in np.flatnonzero(nearby & np.isfinite(levels)).tolist():
+        c, b, a = coefficients[k].tolist()
+        cubic = Cubic(
+            float(output.y_old[rows[k]]),
+            float(levels[k]),
+            float(directions[k]),
+            c,
+            b,
+            a,
+            lo,
+            hi,
+            float(final[k]) if final is not None else None,
+        )
+        at = first_change(None, lo, hi, exact=cubic, band=float(bands[k]))
+        if at is not None:
+            if at == lo:
+                time = start
+            elif at == hi:
+                time = end
+            else:
+                # A positive elapsed time can round back to the absolute start
+                # of a late step. Retain forward progress in physical time.
+                time = max(math.nextafter(start, end), min(end, output.t_old + at * output.h))
+            found.append((float(time), k))
+    return sorted(found)
+
+
+def inverse_level(center, bounds, residual):
+    """The representable level nearest a located, locally invertible, single-store root."""
+    first = residual(center)
+    if first == 0:
+        return center
+    distance = math.ulp(center)
+    low = high = center
+    for _ in range(54):  # from one ulp through the scale of the contact
+        low, high = max(bounds[0], center - distance), min(bounds[1], center + distance)
+        a, b = residual(low), residual(high)
+        if a == 0:
+            return low
+        if b == 0:
+            return high
+        if (a > 0) != (b > 0):
+            while True:
+                mid = low + 0.5 * (high - low)
+                if mid in (low, high):
+                    return low if abs(a) <= abs(b) else high
+                gap = residual(mid)
+                if gap == 0:
+                    return mid
+                if (a > 0) == (gap > 0):
+                    low, a = mid, gap
+                else:
+                    high, b = mid, gap
+        distance *= 2
+    return center  # a tangent; the caller still verifies its residual at the located level
+
+
+def next_to_root(level, residual, reached):
+    """The level of one store next to the root of its residual, on the side of the level that the run
+    `reached` (the incoming level at the crossing): `level` or its neighbour across the root. None where
+    the root is not next to `level`. No level of the store is nearer the root: the residual there is the
+    roundoff of the values that it compares, which can exceed a band smaller than that roundoff (a
+    quotient, or a formula with no unit and a small scale)."""
+    here = residual(level)
+    if here == 0:
+        return level
+    if not math.isfinite(here):
+        return None
+    side = residual(reached)
+    if side == 0:
+        return reached
+    for toward in (-math.inf, math.inf):
+        neighbour = math.nextafter(level, toward)
+        there = residual(neighbour)
+        if there == 0:
+            return neighbour
+        if (there > 0) != (here > 0):
+            return neighbour if (side > 0) == (there > 0) else level
+    return None

@@ -134,9 +134,10 @@ from ...program.record import (
     Unavailable,
     charged,
 )
-from ..continuous.integrate import crossing_time, switch_layers, switch_pairs
+from ..continuous.integrate import switch_layers, switch_pairs
 from ..continuous.scipy_adapter import C
 from ..failures import SimulationError
+from ..locate import crossing_time
 from ..numerics import FIT_DEGREE, FIT_MOST_CUTS, FIT_RELATIVE, FIT_SAMPLED, FIT_SHORTEST
 from .collections import Members, at_or_below, known
 from .plan import (

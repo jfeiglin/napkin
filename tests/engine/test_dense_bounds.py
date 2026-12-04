@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from napkin.engine.continuous.dense import bound_crossings
+from napkin.engine.locate import bound_crossings
 
 
 def step(initial, coefficients):

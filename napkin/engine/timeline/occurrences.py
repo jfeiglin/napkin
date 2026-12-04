@@ -57,14 +57,13 @@ from fractions import Fraction
 from functools import cache
 from itertools import pairwise
 
-from scipy.optimize import brentq
-
 from ...core import expr as nodes
 from ...core.errors import ExpressionError
 from ...core.units import rational
 from ...program import parts as p
 from ...program.record import Unavailable
 from ..failures import SimulationError
+from ..locate import first_change
 from .moment import in_unit, quantity, span
 from .plan import DESCRIBED, FORMULA, RATE, RESULT, SIDES
 from .reads import lazily
@@ -499,7 +498,9 @@ class Occurrences:
                         elif excess(b) <= 0:
                             at = b
                         else:
-                            at = brentq(excess, a, b, xtol=1e-14)
+                            # The amount rises through the allowance: its root, placed as every
+                            # root of a crossing is (`locate.first_change`).
+                            at = first_change(excess, a, b, held=None)
                         # A leg that starts at zero can still cause this crossing. A permanently
                         # idle leg has no positive measure anywhere on the offending smooth span.
                         contributors = [c for c, part in zip(shares, portions) if sum(part) > 0]

@@ -349,7 +349,7 @@ and Declared have no moving rate, so their branches change only at moments.
 A stock can cross a bound and come back inside one step. So the engine reads the whole step, not only
 its two ends:
 
-- **On a Radau step** (`napkin/engine/continuous/dense.py`, `bound_crossings`). The dense output is a cubic in time.
+- **On a Radau step** (`napkin/engine/locate.py`, `bound_crossings`). The dense output is a cubic in time.
   The engine cuts each candidate cubic at its turns and finds the first outward arrival at each bound.
   An exact touch from inside counts. A stationary stock on its bound, or an inward departure, does not.
 - **From a bound: the band.** One test tells whether a stock is on its bound: its level is in the
@@ -357,13 +357,17 @@ its two ends:
   `numerics.bound_band`). The flags that `departure.settle` starts from use it
   (`StockFaces.flags`). A step that starts in the band of a bound, at the bound or past it, makes no
   event at its start. Its event is the first exit from the band past the bound, or, after an exit from
-  the band on the inside, the first arrival at the bound (`dense._band_event`). So a cubic that turns
-  outward by less than the band, as a cubic fitted at a contact can, is no event. A stock held on its
-  bound watches the edge of that band on the inside: past it, the stock is no longer on its bound
-  (`StockFaces.armed`). Sparse, MovingDeclared and the Radau steps of Component use these bands.
-- **On a held line** (`napkin/engine/allocation.py`, `StockFaces.contact`). The time of the next physically
-  distinct bound. A residue inside the band, already on its bound, cannot give the same root again.
-  Family, Lines, Declared and Component use it for a stock on a line.
+  the band on the inside, the first arrival at the bound (the band rule of `locate.first_change`). So
+  a cubic that turns outward by less than the band, as a cubic fitted at a contact can, is no event. A
+  stock held on its bound watches the edge of that band on the inside: past it, the stock is no longer
+  on its bound (`StockFaces.armed`). Sparse, MovingDeclared and the Radau steps of Component use these
+  bands.
+- **On a held line** (`napkin/engine/allocation.py`, `StockFaces.contact`). The time of the next
+  physically distinct bound, in closed form (`locate.Line`). A residue inside the band, already on its
+  bound, cannot give the same root again. Family, Lines, Declared and Component use it for a stock on
+  a line. Sparse, where the requests of a segment hold, watches its stocks on the lines of their held
+  rates, as its record holds them (`ArmedFaces.on_lines`): a tank at 5 L that drains at 2 L/h reaches
+  empty at 2.5 h exactly.
 
 ## Release from a bound
 

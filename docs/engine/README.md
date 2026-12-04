@@ -221,6 +221,19 @@ Between two moments each connected set runs on its method. The next moment is th
 - an event of a method (a stock that reaches a bound, the end of a segment) that changes what a
   condition or another set reads.
 
+Every surface that a step reads changes by one rule, and one locator finds where
+(`napkin/engine/locate.py`, `first_change`): a stock against its bound, a switch in a rate, a
+trigger's condition, the release of a held stock and the exit of a held comparison. A step that starts
+on the band of a surface makes no event at its start; its event is the first exit from the band, or the
+first arrival at the surface from off it ([the band rule](../language/numerics.md#the-band-rule)). The
+locator reads the most exact form of the surface that the method gives: a clock time, a line, the cubic
+of a Radau step, a bound on its motion over each piece, or else the reads of the step. It places an
+arrival at its root, an exit at the first float time past the band, and a trigger's condition to the
+crossing tolerance ([where a change is placed](../language/numerics.md#where-a-change-is-placed)). A
+contact of a condition puts the stock that it reads at the level of its root (`Triggers.anchor`): where
+the band of the condition is below the roundoff of its values, at the level next to the root, on the
+side that the run reached.
+
 A condition on a value that moves is watched step by step
 ([change 20](../design/decisions.md#change-20); `napkin/engine/timeline/triggers.py`). For a value on a line, the engine calculates the time of the
 crossing exactly. For a value on a curve, it reads the form of the method's solution over each step:
