@@ -63,7 +63,7 @@ BEFORE_SETUP = 'is read before'  # a result has no value until the setup commits
 # the flows or the endpoint; both find it where the flows first settle, after the setup's commit, from
 # the state that the setup leaves (`run.Run.prepare`).
 NO_ANSWER = ('local sharing: rule E has', 'a request at an endpoint that the route')
-# The networks where the test of the sweeps of rule E is not a proof (`test_local_sharing.SWEEP_LIMITS`).
+# The networks where the test of the sweeps of rule E is not a proof (`tests/engine/test_local_sharing.py`).
 SWEEP_LIMITS = {
     147: 'a ring of an empty store and two junctions carries any rate from 0 to 1 by rule E; the sweeps '
     'find 1 alone, and the oracle takes 0, the answer of one class at each endpoint',

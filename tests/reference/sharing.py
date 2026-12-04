@@ -81,6 +81,10 @@ The definition
     than min(L, D) with L without the offer of L2. When an outflow is cut at L2, each inflow of the
     stock is at a limit other than the faces (L2 and L3) of the same stock: its value is its L
     without the offers of L2 and L3 of that stock. The mirror holds for an inflow cut at L3.
+    A pull or a push makes the least raise that balances its stock (the ruling R1 under change 36):
+    at a stock on both bounds, only the side that asks less is raised. When the target of the pull
+    is at least the target of the push, the push raises no outflow: the value of each outflow is
+    min(L, D) with D without the ask of R3. Else the pull raises no inflow (the mirror).
 
 A fixed point is a set of values, with a state and a level of each point, that holds 1 to 11. Rule E
 gives the values of the fixed point where there is exactly one.
@@ -103,7 +107,9 @@ Where the spec and the ruling say nothing, this definition chooses, for these re
   route that a pull asks to move would stay at zero with the other direction chosen.
 - A stock does not raise itself (10): else a junction whose flows ask for nothing would carry any
   rate, its pull and its push each raising the other side.
-- 11: else the two faces of a junction would limit each other at any rate, down to zero.
+- 11: else the two faces of a junction would limit each other at any rate, down to zero. And the
+  least raise (R1): else the push of a junction could raise an outflow that asks for nothing while
+  the other outflows ask more than what comes in, at any rate up to a share of what comes in.
 - A flow with legs counts by its net rate at a stock on a bound (2): else a flow that fills and
   drains one empty stock at the same rate would limit itself at any fraction.
 
@@ -568,6 +574,18 @@ def _check(problem, fixed):
                         f'{stock.name}: a flow is cut at its {face} face, but {model.flows[i].name} is not at a '
                         f'limit of its own ({values[i]} < {limit})'
                     )
+        # 11: the least raise. At a stock on both bounds, only the side that asks less is raised.
+        pull, push = model.point('pull', stock.name), model.point('push', stock.name)
+        if pull is None or push is None:
+            continue
+        idle = push if _target(model, values, states, pull) >= _target(model, values, states, push) else pull
+        for k, _ in model.points[idle].members:
+            i = model.connections[k].flow
+            if values[i] != min(_bounds(model, states, i, (idle,))):
+                found.append(
+                    f'{stock.name}: its {model.points[idle].kind} raises {model.flows[i].name}, but the other '
+                    'side asks more'
+                )
     return found
 
 

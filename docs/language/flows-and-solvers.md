@@ -408,8 +408,11 @@ Each limit and each request is a point that some flows meet:
 - the full face of a stock at its upper bound: the stock takes in at most what goes out;
 - a request, of a flow or of an endpoint;
 - the pull of an empty stock and the push of a full stock: each raises the flows on the other side
-  of the stock until the stock balances. Such a flow can go above its request, but never above a
-  capacity.
+  of the stock until the stock balances, by the least raise that balances it. Such a flow can go
+  above its request, but never above a capacity. The push raises the flows that take out only by what
+  comes in beyond what they ask. The pull raises the flows that bring in only by what the flows that
+  take out ask beyond what comes in. So at a stock on both bounds (a junction), at most one of the two
+  is active: the side that asks less is raised to the other side.
 
 Each point shares by the allocation of its endpoint. A flow carries the most that its requests, pulls
 and pushes ask, but not more than the least that its limits offer. The rates are the state where all

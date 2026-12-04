@@ -13,10 +13,10 @@ names the flows or the endpoint. A ring of empty stores or of full stores is no 
 answers it where it has one fixed point.
 
 The test of one answer of rule E by sweeps (`napkin/engine/sharing.py`) is not a proof. With routes
-and legs, the sweeps can find one of several fixed points, or not settle. A junction passes what the
-side that wants more asks, with the raising point of the other side inactive, where rule E can let
-that point move a share between the flows that want more. `SWEEP_LIMITS` and `ROUTE_SWEEP_LIMITS`
-hold the networks where the engine and the oracle disagree for these reasons (`docs/known-issues.md`).
+and legs, the sweeps can find one of several fixed points, or not settle. `ROUTE_SWEEP_LIMITS` holds
+the networks where the engine and the oracle disagree for these reasons (`docs/known-issues.md`). At
+a junction, only the side that asks less is raised: the least raise (the ruling R1 under change 36),
+which the engine and the oracle follow.
 """
 
 from __future__ import annotations
@@ -157,17 +157,11 @@ NO_ANSWER = (
 )
 
 
-# The networks where the test of the sweeps is not a proof (see the module): without routes, and
-# with routes and legs.
-SWEEP_LIMITS = {
-    46: 'a junction passes 1 L/h to two outflows, and by rule E its push can raise the one that asks for '
-    'nothing to any rate from 0 to 1/4 L/h; the engine takes the push inactive, and the oracle has no answer',
-}
+# The networks with routes and legs where the test of the sweeps is not a proof (see the module).
 ROUTE_SWEEP_LIMITS = {
     96: 'the sweeps of one direction of the routes do not settle; the oracle has one fixed point',
     201: 'the oracle has two fixed points; the sweeps find one',
     217: 'the sweeps of each direction of the route do not settle; the oracle has one fixed point',
-    299: 'the oracle has fixed points without number; the sweeps find one',
 }
 
 
@@ -204,7 +198,7 @@ def compare(seed, routes=False):
             assert number == pytest.approx(float(expected), rel=1e-7, abs=1e-7), (seed, str(key), t)
 
 
-@pytest.mark.parametrize('seed', seeds(300, SWEEP_LIMITS))
+@pytest.mark.parametrize('seed', range(300))
 def test_a_small_random_network_shares_as_the_oracle_does(seed):
     compare(seed)
 
