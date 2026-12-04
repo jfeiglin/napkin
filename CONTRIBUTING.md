@@ -25,7 +25,9 @@ You need Python 3.12 or later. Do these steps in the root of the checkout:
 `requirements.lock` pins the libraries of the engine (numpy, scipy, highspy, jsonschema and qdldl)
 and the tools of the tests (pytest, pytest-xdist, Hypothesis, mpmath, PyYAML and ruff). The extra
 `dev` of `pyproject.toml` names the same tools. The editable install gives you the `napkin` command,
-and a change to `napkin/` has its effect at once.
+and a change to `napkin/` has its effect at once. To open the notebooks of the catalogue, also install
+`requirements-notebook.lock`. It pins a Jupyter host and Matplotlib (the extra `notebook`) and the
+libraries that they need.
 
 The distribution is `napkin-sim`. It is not on PyPI, and the PyPI project `napkin` is a different
 tool. Install napkin from a checkout or from a release wheel.

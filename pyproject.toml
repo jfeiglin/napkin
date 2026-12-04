@@ -15,6 +15,7 @@ dependencies = ["highspy>=1.12,<1.13", "jsonschema>=4.26,<5", "numpy>=2.5,<3", "
 [project.optional-dependencies]
 dev = ["pytest==9.1.1", "pytest-xdist==3.8.0", "mpmath==1.4.1", "hypothesis==6.168.0", "ruff==0.16.9",
        "PyYAML==6.0.3"]
+notebook = ["jupyterlab==4.6.7", "matplotlib==3.11.2"]
 
 [project.urls]
 Repository = "https://github.com/jfeiglin/napkin"
