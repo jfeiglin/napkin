@@ -1107,7 +1107,6 @@ class Recorder:
             request.horizon,
             request.everything,
             request.keys,
-            plan.units.comparisons.factor,
             tuple(sorted(plan.comparison_scales.items())),
             tuple(sorted(self.run.unchecked_time_rates.items())) if self.run is not None else (),
             (*self.fits.ends, end) if end > self.fits.ends[-1] else tuple(self.fits.ends),
@@ -1913,7 +1912,7 @@ class Reader:
         self.comparison_time = None
         self.units.comparisons = Comparisons(
             self.units,
-            record.manifest.comparison_factor,
+            record.manifest.numerics.comparison_factor,
             self._comparison_quantity,
         )
 
@@ -2016,11 +2015,8 @@ class Reader:
         if key.store is not None or not isinstance(self.value(key, t), (int, float)):
             return None
 
-        def read(node):
-            return lazily(node, lambda name: self.at(name, t), self.units, t)
-
         try:
-            return float(self.units.comparisons.floor(nodes.ref(name_of(key)), nodes.const(0.0), read))
+            return float(self.units.comparisons.floor(nodes.ref(name_of(key)), nodes.const(0.0)))
         except (*FAILURES, TypeError):
             return None
 
@@ -2234,17 +2230,37 @@ class Reader:
         return found
 
     def _comparison_quantity(self, name):
-        def latest(members):
-            visible = members.through(self.comparison_time)
-            return visible[-1] if visible else None
-
         binding = self.plan.comparison_quantity(
-            name, self.comparison_scales, self._comparison_value, latest=latest, units=self.units
+            name,
+            self.comparison_scales,
+            self._comparison_value,
+            visible=self._visible,
+            units=self.units,
+            given=self._given,
         )
         frozen = self.frozen_scales.get(name)
         if frozen and frozen[0] <= self.comparison_time:
             return binding._replace(floor=frozen[1], definition=None)
         return binding
+
+    def _visible(self, source, members):
+        """The members of a dynamic collection that had started at the time of a comparison."""
+        t = self.comparison_time
+        if source[0] == 'occurrences':
+            return members.through(t)
+        return [
+            point
+            for point in members
+            if (owner := self.plan.occurrence_of(point[1])) is None or self.starts.get(owner, math.inf) <= t
+        ]
+
+    def _given(self, name):
+        """The definitions that a value had up to the time of a comparison, the first included."""
+        found = self.definitions.get(name)
+        if found is None:
+            return [self.plan.original(name)]
+        place = bisect_right([at for at, _ in found], self.comparison_time)
+        return [made for _, made in found[: max(place, 1)]]
 
     def _comparison_value(self, name):
         if name not in self.plan.values:

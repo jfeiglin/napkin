@@ -61,10 +61,6 @@ class Columns:
         """The values of engine names at time t, as an array in their order."""
         return walked(self._at(list(names), float(t), _Known(), set()))
 
-    def reader(self, t):
-        """A function: the value of a node at time t."""
-        return lambda node: lazily(node, lambda name: self.one(name, t), self.plan.units, t)
-
     def _derived(self, name):
         """Whether a value is computed from others where it is read: a formula, or a read of resolved
         entries (a reduction or a keyed read)."""
@@ -178,7 +174,7 @@ class Columns:
             env = Reads(frozenset(columns), column)
             while True:
                 try:
-                    computed = arrays.values(first.shape, env, plan.units, len(members), columns, known.read)
+                    computed = arrays.values(first.shape, env, plan.units, len(members), columns)
                 except Pending as pending:
                     yield from self._found(pending.names, t, known, waiting)
                     continue
@@ -294,7 +290,7 @@ class Family(Way):
         if np.any(asked < 0):
             plan = self.plan
             of = [plan.flows[name].rate for name in self.flows]
-            within = within_band(plan.units.comparisons, of, self.columns.reader(t))
+            within = within_band(plan.units.comparisons, of)
             asked = requests(asked, t, self.flows, accepted=True, within=within)
         if self.recorded:
             names = [name for _, name in self.recorded]

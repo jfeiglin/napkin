@@ -177,12 +177,13 @@ from decimal import Decimal
 from fractions import Fraction
 from functools import cached_property
 
-from ..core.comparisons import DEFAULT_FACTOR, outside_authored_range
+from ..core.comparisons import outside_authored_range
 from ..core.expr import DEEPEST
 from ..core.fold import walked
 from ..core.literals import Literals
 from ..core.units import authored_decimal, dimension_power, rational, scale_of, support_fits
 from ..program.check import DISTRIBUTION_PARAMETERS, distribution_rule
+from ..program.config import Numerics
 from ..program.refs import MemberOrder, numeric_support
 from .language import nodes as n
 from .language import tables
@@ -2846,7 +2847,7 @@ class Resolver:
         if low is None and high is None:
             return
         floor = self.scale(value.type) if value.scale is None else self.exact(value.scale)
-        side = outside_authored_range(at, low, high, floor)
+        side = outside_authored_range(Numerics().comparison_factor, at, low, high, floor)
         if side is not None:
             shown = (
                 _written(found)
@@ -5396,7 +5397,7 @@ def _literal_parts(expression):
 
 
 def _literals(units):
-    return Literals(_literal_parts, lambda name: units.of(name)[1], DEFAULT_FACTOR)
+    return Literals(_literal_parts, lambda name: units.of(name)[1], Numerics().comparison_factor)
 
 
 def _fraction_text(number):

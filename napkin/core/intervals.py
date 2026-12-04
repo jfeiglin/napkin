@@ -32,7 +32,6 @@ import math
 from collections import ChainMap
 
 from . import evaluation, expr, ops
-from .comparisons import UnresolvedScale, against, numeric_gap_band
 from .errors import ExpressionError
 
 # Marks in a context: some narrowed interval has no value; a condition narrows an expression that is
@@ -262,23 +261,16 @@ class _Prover:
         flags = bool(context.get(EMPTY)), bool(context.get(GUARDED))
         return (bounds, nonzero, flags) if bounds or nonzero or any(flags) else ()
 
-    def known_value(self, node, context):
-        """Evaluate from the single-valued names of this branch, including a scale's selector."""
+    def constant_value(self, node, context):
+        """A fixed numeric threshold in this branch, from its single-valued names, else None."""
         env = {}
         for name in expr.names(node):
             pair = context.get(name)
             if isinstance(pair, tuple) and pair[0] == pair[1]:
                 env[name] = pair[0]
         try:
-            return evaluation.value(node, env, self.registry)
-        except (ExpressionError, ValueError, KeyError, OverflowError, ZeroDivisionError) as problem:
-            raise UnresolvedScale from problem
-
-    def constant_value(self, node, context):
-        """A fixed numeric threshold in this branch, else None."""
-        try:
-            result = self.known_value(node, context)
-        except UnresolvedScale:
+            result = evaluation.value(node, env, self.registry)
+        except (ExpressionError, ValueError, KeyError, OverflowError, ZeroDivisionError):
             return None
         return float(result) if isinstance(result, (int, float)) and not isinstance(result, bool) else None
 
@@ -317,7 +309,6 @@ class _Prover:
                         other,
                         context.get('t'),
                         self.registry.comparisons,
-                        lambda node: self.known_value(node, context),
                     )
                     if result is not None and result != positive:
                         return context.new_child({EMPTY: True})
@@ -338,28 +329,19 @@ class _Prover:
         if not positive:
             op = OPPOSITE.get(op)
         policy = self.registry.comparisons
-        read = lambda node: self.known_value(node, context)  # noqa: E731
         if policy.factor < 1 and op in ('gt', 'lt', 'ne'):
             # With one fixed operand, the closed comparison band is an interval.
             # All of this cell can be inside a large declared band even if its
             # ends lie on the strict side of the mathematical equality.
             ends = (upper,) if op == 'gt' else (lower,) if op == 'lt' else (lower, upper)
-            try:
-                if all(
-                    math.isfinite(x) and not policy.ordered(op, left, other, x, right, read) for x in ends
-                ):
-                    updated[EMPTY] = True
-                    return updated
-            except UnresolvedScale:
-                pass
+            if all(math.isfinite(x) and not policy.ordered(op, left, other, x, right) for x in ends):
+                updated[EMPTY] = True
+                return updated
         # For an inclusive predicate a nearby value on either side can also hold.
         # If |x| supplies the band, the outer edge is right / (1 - factor).
         near_low = near_high = right
         if op in ('ge', 'le', 'eq'):
-            try:
-                gap = policy.band(left, other, right, right, read=read)
-            except UnresolvedScale:
-                return context  # an unknown floor cannot narrow an inclusive condition
+            gap = policy.band(left, other, right, right)
             edge = right / (1 - policy.factor) if policy.factor < 1 else math.copysign(math.inf, right)
             near_low = min(right - gap, edge)
             near_high = max(right + gap, edge)
@@ -612,14 +594,7 @@ def _within(prover, node, context, seen):
     if low <= high:
         return (0, 1)
     policy = prover.registry.comparisons
-    try:
-        reversed_ = policy.ordered(
-            'gt', *node.args[1:], low, high, read=lambda n: prover.known_value(n, context)
-        )
-    except UnresolvedScale:
-        # Only the known operands give a guaranteed band across all possible choices.
-        reversed_ = against('gt', *numeric_gap_band(policy.factor, 0, low, high))
-    if reversed_:
+    if policy.ordered('gt', *node.args[1:], low, high):
         raise ExpressionError('Cannot prove the ends of a membership test are ordered')
     return (0, 1)
 

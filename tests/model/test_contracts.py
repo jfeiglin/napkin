@@ -63,22 +63,19 @@ class Counted(dict):
         return super().__getitem__(name)
 
 
-@pytest.mark.parametrize(
-    ('gate', 'ordered'), [((True, True), True), ((False, False), False), ((0, 1), False)]
-)
-def test_a_membership_proof_uses_the_scale_of_every_possible_selected_end(gate, ordered):
-    """Both lower ends hold 2e-12. The coarse one compares equal to zero.
-    The fine one exceeds zero, so its interval is reversed whenever it is selected."""
+@pytest.mark.parametrize('gate', [(True, True), (False, False), (0, 1)])
+def test_a_membership_proof_uses_the_largest_scale_of_the_ends_that_a_choice_can_select(gate):
+    """A choice of a coarse end and a fine end has the larger floor of the two, whichever end the gate
+    selects (docs/language/numerics.md). Lower ends of 2e-12 lie inside that band: the interval is
+    ordered for every gate. Lower ends of 2e-8 lie outside both bands: it is reversed for every gate."""
     units = UnitSystem({})
     units.comparisons.named = lambda name: (1, 1e-12 if name == 'fine' else 1)
-    ranges = {'gate': gate, 'coarse': (2e-12, 2e-12), 'fine': (2e-12, 2e-12)}
-    prove = intervals.prover(ranges, units)
     test = texts.read('within(0, coarse if gate else fine, 0)')
-    if ordered:
-        assert prove(test) == (0, 1)
-    else:
-        with pytest.raises(ExpressionError, match='ends of a membership test are ordered'):
-            prove(test)
+    inside = {'gate': gate, 'coarse': (2e-12, 2e-12), 'fine': (2e-12, 2e-12)}
+    assert intervals.prover(inside, units)(test) == (0, 1)
+    outside = {'gate': gate, 'coarse': (2e-8, 2e-8), 'fine': (2e-8, 2e-8)}
+    with pytest.raises(ExpressionError, match='ends of a membership test are ordered'):
+        intervals.prover(outside, units)(test)
 
 
 def test_each_entry_of_the_expressions_takes_a_node_or_a_number_and_refuses_a_text():

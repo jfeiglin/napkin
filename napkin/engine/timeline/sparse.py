@@ -265,7 +265,7 @@ class Vector:
             steps = []
             for name, kind, what in self.schedule(key):
                 if kind == _FORMULA:
-                    reads = frozenset(self._names(what[0]) | self._scale_reads(what[0]))
+                    reads = frozenset(self._names(what[0]))
                 elif kind == _REDUCTION:
                     reads = frozenset(self._depends(name))
                 else:
@@ -1037,10 +1037,7 @@ class Sparse(MovingTransfers, Way):
         (`engine.requests`): the band of zero of each request, and the request that the program
         writes, where the segment holds a branch."""
         units = self.plan.units
-        trial = _Evaluation(self.vector, t, y, rates)
-        within = within_band(
-            units.comparisons, self.request_nodes, lambda node: lazily(node, trial.value, units, t)
-        )
+        within = within_band(units.comparisons, self.request_nodes)
         authored = None
         if self.vector.nodes:
 

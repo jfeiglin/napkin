@@ -51,7 +51,7 @@ whatever the change (`invariants`): a list of texts, empty when each rule holds,
 fails and in a capture from before the rules. `compare`, `changed` and `check` give each violation of
 the new capture as a difference, in both modes. The rules read the record with the public readers only
 (`Record`, `Reader`, `declaration`). In the tolerances, `factor` is the comparison factor of the run
-(`Manifest.comparison_factor`, the larger of `rtol` and `atol_factor`), `atol` is the run's
+(`Numerics.comparison_factor` of `Manifest.numerics`, the larger of `rtol` and `atol_factor`), `atol` is the run's
 `Numerics.atol_factor`, and the scale of a value is its declared scale (the record keeps it), else one
 of its declared unit.
 
@@ -513,7 +513,7 @@ def invariants(model, record, numerics):
     from napkin.engine.timeline.record import Reader
 
     reader = Reader(record, model.program)
-    factor = float(record.manifest.comparison_factor)
+    factor = float(record.manifest.numerics.comparison_factor)
     scales = dict(record.manifest.comparison_scales)
     end = float(record.end)
     stocks = list(_stocks(record, model.program))

@@ -258,14 +258,18 @@ def direct_read(name):
 @pytest.mark.parametrize(
     ('source', 'level', 'opened', 'shut'),
     [
-        ("x.s * (m.mode == 'open') == 5e-10", 0, True, False),
-        ("x.s / (1 + 2 * (m.mode == 'open')) == 5e-10", 0, False, True),
+        ("x.s * (m.mode == 'open') == 5e-10", 0, True, True),
+        ("x.s * (m.mode == 'open') == 5e-9", 0, False, False),
+        ("x.s / (1 + 2 * (m.mode == 'open')) == 5e-10", 0, True, True),
+        ("x.s / (1 + 2 * (m.mode == 'open')) == 5e-9", 0, False, False),
         ("(m.mode == 'open') / x.s >= 0.25", 2, True, False),
     ],
 )
-def test_a_coefficient_used_by_a_comparison_reads_the_current_mode(source, level, opened, shut):
-    """At zero the first two expressions have scale floors of 1 or zero, and 1/3 or 1.
-    The last numerator gives 1/2 or zero. All programs read the mode anew at each call."""
+def test_a_coefficient_that_the_run_gives_counts_as_one_in_a_floor(source, level, opened, shut):
+    """A test of the mode is a number that the run gives: a floor counts it as one in either mode
+    (docs/language/numerics.md), where it read 1 or zero, and 1/3 or 1, of the mode. At zero the
+    first two expressions have the floor 1: 5e-10 lies inside its band, 5e-9 outside the bands of
+    both rules. The value of each program reads the mode anew at each call."""
     node = texts.read(source)
     for lean in (False, True):
         program = compile_program([], [node], units=REGISTRY, lean=lean)

@@ -294,34 +294,44 @@ def test_a_request_that_reads_an_actual_rate_of_its_own_set_needs_a_declared_sol
 
 
 @pytest.mark.parametrize('selective', [False, True])
-def test_held_formula_keeps_lazy_branches_scale_selectors_and_full_history(monkeypatch, selective):
+def test_held_formula_keeps_lazy_branches_and_full_history(monkeypatch, selective):
+    """A held formula records what the eager reads record. The choice of a fine and a coarse value has
+    the larger floor of the two in both branches (docs/language/numerics.md): a sample inside the
+    coarse band is positive at no time, and a sample outside both bands at each time."""
     from napkin.engine.timeline import Plan, Run
     from napkin.engine.timeline import record as recording
     from napkin.program.build import ifelse, start
 
     keys = tuple(Key('tank', (field,)) for field in ('positive', 'mix'))
     config = Configuration(Request(2, everything=not selective, keys=keys if selective else ()))
-    sample = 1e-8  # The addition to the stock stays the same in both branches.
+    inside = 1e-8  # The addition to the stock stays the same in both branches.
     (width,) = band_samples(config, 1, multiples=(10,))
-    fine_scale = sample / width
-    b = tank(
-        value('fine', 'L', sample, scale=fine_scale),
-        value('coarse', 'L', sample, scale=100 * fine_scale),
-        value('choose', BOOL, False),
-        value('chosen', 'L', formula(ifelse(this.choose, this.coarse, this.fine))),
-        value('positive', BOOL, formula(this.chosen > q(0, 'L'))),
-        value('mix', 'L', formula(this.chosen + this.water)),
-        event('switch', after(q(1, 'h'), assign(this.choose, True))),
-    )
-    b.setup(start(named('tank').switch))
-    program = b.finish()
-    actual = Run(Plan.of(program, config)).run()
+    fine_scale = inside / width
+
+    def program_of(sample):
+        b = tank(
+            value('fine', 'L', sample, scale=fine_scale),
+            value('coarse', 'L', sample, scale=100 * fine_scale),
+            value('choose', BOOL, False),
+            value('chosen', 'L', formula(ifelse(this.choose, this.coarse, this.fine))),
+            value('positive', BOOL, formula(this.chosen > q(0, 'L'))),
+            value('mix', 'L', formula(this.chosen + this.water)),
+            event('switch', after(q(1, 'h'), assign(this.choose, True))),
+        )
+        b.setup(start(named('tank').switch))
+        return b.finish()
+
+    programs = [program_of(sample) for sample in (inside, 100 * inside)]
+    actual = [Run(Plan.of(program, config)).run() for program in programs]
     monkeypatch.setattr(recording, '_held_formula', lambda *_: None)
-    eager = Run(Plan.of(program, config)).run()
+    eager = [Run(Plan.of(program, config)).run() for program in programs]
     assert actual == eager
-    assert actual.failure is None
-    assert at(actual, program, 'tank.positive', 0, 1, 2) == (True, False, False)
-    assert at(actual, program, 'tank.mix', 0, 1, 2) == pytest.approx((8.00000001, 5.00000001, 2.00000001))
+    assert all(record.failure is None for record in actual)
+    assert at(actual[0], programs[0], 'tank.positive', 0, 1, 2) == (False, False, False)
+    assert at(actual[1], programs[1], 'tank.positive', 0, 1, 2) == (True, True, True)
+    assert at(actual[0], programs[0], 'tank.mix', 0, 1, 2) == pytest.approx(
+        (8.00000001, 5.00000001, 2.00000001)
+    )
 
 
 def test_held_formula_only_reads_the_selected_unavailable_operand():

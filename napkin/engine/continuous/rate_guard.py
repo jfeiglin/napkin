@@ -72,12 +72,7 @@ def _bind(run, name, definition, fixed, aliases, operands, sides):
         # Keep the original comparison: a named operand's declared scale
         # can place the switch far from the mathematical equality. Supply
         # its value through the prover's ordinary ranges and aliases.
-        reads = set(expr.names(part))
-        if isinstance(part, expr.Compare):
-            # Selecting a named operand's scale can read the condition in its
-            # definition. Use the same controls as the expression evaluator.
-            reads.update(run.plan.units.comparisons.control_names(part.operands))
-        for read in sorted(reads - {'t'}):
+        for read in sorted(set(expr.names(part)) - {'t'}):
             ref = expr.ref(read)
             if moving(ref):
                 aliases[read] = bind(ref)
@@ -340,7 +335,7 @@ class RateGuard:
             return False
         return low >= 0 or high <= 0
 
-    def _order(self, op, left, right, time, policy, read):
+    def _order(self, op, left, right, time, policy):
         """Test two moving operands on the same clock. Keep their correlated change."""
         if not time or left not in self.operands or right not in self.operands:
             return None
@@ -353,7 +348,7 @@ class RateGuard:
             a, b = self._smooth(a, prove), self._smooth(b, prove)
             if a is None or b is None:
                 return None
-            low, high = policy.band_interval(left, right, prove(a), prove(b), read)
+            low, high = policy.band_interval(left, right, prove(a), prove(b))
             difference = expr.binary('sub', a, b)
             speed = max(map(abs, prove(derivatives.derivative(difference, 't', memo=self.memo))))
             radius = max(middle - start, end - middle)

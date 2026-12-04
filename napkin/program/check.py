@@ -90,9 +90,10 @@ from typing import Any
 
 from ..core import expr as nodes
 from ..core import ops, units
-from ..core.comparisons import DEFAULT_FACTOR, ORDER, outside_authored_range
+from ..core.comparisons import ORDER, outside_authored_range
 from ..core.literals import EXACT, Literals, node_parts
 from . import parts as p
+from .config import Numerics
 from .refs import (
     FAMILIES,
     ITEM,
@@ -1018,7 +1019,9 @@ class _Checker(Resolver):
         super().__init__(
             program, lambda code, part, message: self.diagnostics.append(Diagnostic(code, part, message))
         )
-        self.literals = Literals(node_parts, lambda unit: program.unit(unit).scale, DEFAULT_FACTOR)
+        self.literals = Literals(
+            node_parts, lambda unit: program.unit(unit).scale, Numerics().comparison_factor
+        )
         self.solved = {}  # the key of a value or a rate -> the origins of the solvers that set it
         self.assigned = {}  # the key of a value -> the origins of the statements that assign it
         self.ends = {}  # the key of a store -> the origins of the flows and moves that name it
@@ -1258,7 +1261,7 @@ class _Checker(Resolver):
         at = exact(init)
         if at is not None:
             floor = declared_unit.scale if value.scale is None else exact(value.scale)
-            side = outside_authored_range(at, low, high, floor)
+            side = outside_authored_range(Numerics().comparison_factor, at, low, high, floor)
             if side:
                 self.fail('range', where, f'the initial value is {side} the range of {value.name}')
 

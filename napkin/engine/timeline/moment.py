@@ -1036,9 +1036,7 @@ def split_ties(run, store, side):
     for k in range(len(classes) - 1):
         ahead += claims[k]
         difference = limit - ahead
-        band = plan.units.comparisons.band(
-            nodes.ref(operand), rate, limit, ahead, lambda n: lazily(n, run.value, plan.units, run.now)
-        )
+        band = plan.units.comparisons.band(nodes.ref(operand), rate, limit, ahead)
         if claims[k + 1] > band and against('eq', difference, band):
             served = [c for members in classes[: k + 1] for c in members]
             comparison = (
@@ -1126,7 +1124,7 @@ def near_ties(
                 if not ((a == b) if op == 'eq' else (a != b)):
                     return False, []
                 continue
-            difference, band = comparisons.gap_band(left, right, a, b, side)
+            difference, band = comparisons.gap_band(left, right, a, b)
             answer = against(op, difference, band)
             if band_entry is not None:
                 tie = []

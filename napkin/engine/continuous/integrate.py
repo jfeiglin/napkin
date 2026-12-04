@@ -96,7 +96,7 @@ def crossing_time(gap, start, end, *, side=None, accepted=None, exact=None, spee
 def comparison_side(pair, read, comparisons, values=None):
     """The comparison sign on either open side, or zero in the closed equality band."""
     a, b = values if values is not None else (read(node) for node in pair)
-    gap, band = comparisons.gap_band(*pair, a, b, read)
+    gap, band = comparisons.gap_band(*pair, a, b)
     if against('eq', gap, band):
         return 0
     return 1 if gap > 0 else -1
@@ -137,7 +137,7 @@ def contact_band(pair, reader, units):
 
     def within(t, gap):
         read = reader(t)
-        difference, width = units.comparisons.gap_band(*pair, *(read(node) for node in pair), read, gap)
+        difference, width = units.comparisons.gap_band(*pair, *(read(node) for node in pair), gap)
         return against('eq', difference, width)
 
     return within
@@ -756,13 +756,13 @@ def far_sides(
                 # While the stock stays in its band a booked residual cannot choose a
                 # departure. Exactly on the band's edge the physical direction decides
                 # whether the next open interval is still inside it.
-                gap, band = comparisons.gap_band(here_node, other, here, limit, side)
+                gap, band = comparisons.gap_band(here_node, other, here, limit)
                 if abs(gap) <= band:
                     # These time-steppers fit a dense accepted segment. Its incoming
                     # piece must end before an otherwise stationary comparison switches.
                     if watched is None:
                         watched = set()
-                    watched.add((i, limit, comparisons.band_floor(here_node, other, side)))
+                    watched.add((i, limit, comparisons.band_floor(here_node, other)))
                 if gap and abs(gap) == band:
                     if band_edges is None:
                         band_edges = {}
@@ -770,7 +770,7 @@ def far_sides(
             # At the switch means within its band, as every comparison reads it. An exact float
             # test here let a ledger balance one place short of the threshold choose the
             # incoming side by its raw sign.
-            gap, band = comparisons.gap_band(here_node, other, here, limit, side)
+            gap, band = comparisons.gap_band(here_node, other, here, limit)
             if not against('eq', gap, band):
                 continue  # away from the switch, or an edit replaced the stock or its threshold
             if held(i):

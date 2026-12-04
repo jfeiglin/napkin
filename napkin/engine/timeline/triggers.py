@@ -228,9 +228,7 @@ class Triggers:
                         raise ExpressionError(f'{nodes.notation(node)}: only == and != compare these values')
                 else:
                     if band or close is not None:
-                        difference, tolerance = plan.units.comparisons.gap_band(
-                            left, right, a, b, lambda n: self.side(n, t)
-                        )
+                        difference, tolerance = plan.units.comparisons.gap_band(left, right, a, b)
                     else:
                         difference, tolerance = float(a) - float(b), 0.0
                     if close is not None and against('eq', difference, tolerance):
@@ -299,10 +297,7 @@ class Triggers:
         )
 
     def gap_band(self, left, right, t, gap=None):
-        def read(node):
-            return self.side(node, t)
-
-        return self.plan.units.comparisons.gap_band(left, right, read(left), read(right), read, gap)
+        return self.plan.units.comparisons.gap_band(left, right, self.side(left, t), self.side(right, t), gap)
 
     def within(self, left, right, t, gap):
         return against('eq', *self.gap_band(left, right, t, gap))
@@ -688,19 +683,7 @@ class Triggers:
         one side that covers it is enough until that side ceases to do so. For a gap outside
         the edge, any side can admit it. A change schedules a fresh read of the whole assertion."""
         comparisons = self.plan.units.comparisons
-
-        def floor_control(node):
-            changing = self.moving_reads(node, through_rates=False)
-            if any(not self.run.ways.held_rate(name) for name in changing):
-                raise SimulationError(
-                    f'the first contact of {nodes.notation(left)} {_SPELLING[op]} {nodes.notation(right)} '
-                    f'cannot be certified: its comparison floor reads {nodes.notation(node)}, which moves '
-                    'between moments',
-                    kind='contact_uncertified',
-                )
-            return self.side(node, now)
-
-        fixed = comparisons.band_floor(left, right, floor_control)
+        fixed = comparisons.band_floor(left, right)
         # If just one operand moves, each signed edge is monotone in that operand for a factor < 1.
         if comparisons.factor < 1 and (not self.moving_reads(left) or not self.moving_reads(right)):
             return self._contact(left, op, right, moving, now, until, start)
@@ -876,7 +859,7 @@ class Triggers:
             levels.add(name, value, at=located)
             tx.writes[name] = value
             a, b = side(left), side(right)
-        gap, band = self.plan.units.comparisons.gap_band(left, right, a, b, side)
+        gap, band = self.plan.units.comparisons.gap_band(left, right, a, b)
         if levels is None:
             return not against('ne', gap, band)
         if against('ne', gap, band):
