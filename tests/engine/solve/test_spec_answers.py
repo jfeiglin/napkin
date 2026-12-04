@@ -8,6 +8,7 @@ so an answer is compared within 1e-6 of the size of its request.
 """
 
 import math
+import warnings
 from fractions import Fraction
 
 import pytest
@@ -152,6 +153,16 @@ def test_band_in_the_distance_step(kind):
 def test_sum_of_one_in_the_distance_step(kind):
     answer = solve(cases.sum_one(kind))
     assert (answer['x'], answer['y']) == pytest.approx((0.5, 0.5), abs=1e-9)
+
+
+def test_a_subnormal_target_in_the_distance_step_warns_of_nothing():
+    # a coordinate that a Newton step moves by a subnormal amount meets a bound only past every
+    # float: the line search takes that event as infinitely far, as for an infinite bound, and no
+    # overflow is reported (`distance._Dual.search`)
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        answer = solve(cases.subnormal_targets())
+    assert answer.x == pytest.approx([0.0, 0.0, 1.25], abs=TOLERANCE)
 
 
 def test_the_distance_cases_by_the_exact_fallback(monkeypatch):

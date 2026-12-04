@@ -1,4 +1,4 @@
-"""Section 3.2 of the audit: Sparse does not see a condition that changes inside one step.
+"""Section 3.2 of the audit: Sparse did not see a condition that changes inside one step.
 
 Usage, from the root of the repository:
 
@@ -8,10 +8,12 @@ A level rises and falls once. A flow counts the hours while the level is at or a
 
 one   feed -> level -> out. Each stock meets one flow on each side: the plan chooses Component.
 two   feed_a -> level and feed_b -> level, each with half of the feed. The level is the same
-      function of time. The stock has two inflows: the plan chooses Sparse.
+      function of time. At the audit the stock with two inflows went to Sparse, which counted
+      the hours wrong; since L3 the plan chooses Component for it too.
 
 DEPTH is the distance of the mark below the peak, as a fraction of the peak (default 2e-6: the
 level is above the mark for 12.6 h). Nothing is patched: the plan chooses each method itself.
+Sparse sees the window since repair 1 (R1); `Configuration.method` runs a model on it.
 """
 
 import math

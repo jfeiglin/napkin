@@ -176,13 +176,13 @@ A ratio below 1 means that the candidate is faster than the baseline.
 - **The baseline** is commit `6202824`. **The candidate** is commit `4b372a0`.
 - **The machine** was macOS 15.1 on arm64, with Python 3.13.16 and one thread for each library of
   linear algebra.
-- **The driver** is `tools/bench/port_benchmark.py`, in its phase `final`. It ran three matched pairs
-  for each workload, with the order alternating: the baseline first, then the candidate first, then
-  the baseline first.
+- **The driver** is `tools/bench/port_benchmark.py` (at commit `17271d5` in the history), in its
+  phase `final`. It ran three matched pairs for each workload, with the order alternating: the
+  baseline first, then the candidate first, then the baseline first.
 - **The ratio** of a pair is the time of the candidate divided by the time of the baseline. The table
   gives the middle of the three ratios.
 
-The workloads are scripts in `tools/bench/port/`:
+The workloads are scripts in `tools/bench/port/` (at commit `17271d5` in the history):
 
 | Workload | Script and arguments | What it calculates |
 | --- | --- | --- |

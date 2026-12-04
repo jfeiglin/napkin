@@ -11,15 +11,12 @@ So no module of `napkin` outside the collection object:
 
 - names a kind of a read of a collection (`REDUCE`, `LOOKUP`, `DYNAMIC`): the plan defines them, and
   gives the value of each read its kind (`Plan._collect`);
-- reads the plan's reads of collections by kind (`Plan.reductions`, `Plan.keyed`, `Plan.dynamic`): each
-  reads `Plan.collections`; the plan fills the views by kind (`Plan.__init__`, `Plan._collect`);
+- reads the reads of collections of a plan by kind (`plan.reductions`, `plan.keyed`, `plan.dynamic`, views
+  that the plan no longer has): each reads `Plan.collections`;
 - in the timeline, writes either rule again: a filter of entries by their tests that keeps an entry with
   no test, a filter of members by a where over flows (`MemberFilter.keeps`), a search of keys, of the
   starts of occurrences or of key times for the last at or below a key, or a tournament of keys in which
   a later entry replaces the one found so far.
-
-The modules in NOT_YET_MOVED still read the reads of collections by kind. The follow-up of package F5
-moves them once the package that owns them now (L2) is merged, then deletes the set.
 """
 
 import ast
@@ -36,13 +33,10 @@ TIMELINE = NAPKIN / 'engine' / 'timeline'
 HOME = TIMELINE / 'collections.py'
 PLAN = TIMELINE / 'plan.py'
 
-# The modules that still read the reads of collections by kind, until the follow-up of package F5.
-NOT_YET_MOVED = {TIMELINE / 'sparse.py', TIMELINE / 'component.py'}
-
 KINDS = {'REDUCE', 'LOOKUP', 'DYNAMIC'}
 VIEWS = {'reductions', 'keyed', 'dynamic'}
-# The methods of the plan that make the views by kind and give each value of a read its kind.
-PLAN_OWN = {'__init__', '_collect'}
+# The method of the plan that gives the value of each read its kind.
+PLAN_OWN = {'_collect'}
 # The searches of the selection rule.
 SEARCHES = {'bisect', 'bisect_right', 'bisect_left', 'searchsorted'}
 # What a search of the selection rule searches: the keys of entries, their sorted index, the starts of
@@ -63,8 +57,8 @@ def _where(path, node):
 
 
 def _skipped(path, tree):
-    """The nodes of plan.py that may name the kinds and the views: the definitions of the kinds, and the
-    methods that make the views and give each value its kind."""
+    """The nodes of plan.py that may name the kinds: their definitions, and the method that gives each
+    value its kind."""
     if path != PLAN:
         return set()
     skipped = set()
@@ -90,8 +84,6 @@ def _plan(node, path):
 def test_no_module_dispatches_on_the_kind_of_a_read_of_a_collection():
     found = []
     for path in _modules(NAPKIN):
-        if path in NOT_YET_MOVED:
-            continue
         tree = _tree(path)
         skipped = _skipped(path, tree)
         for node in ast.walk(tree):

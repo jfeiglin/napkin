@@ -113,6 +113,8 @@ GUARDS = {
     # The package. Each module of its top folder is part of the public API (`tests/test_api.py`).
     'napkin/*.py': ['tests/test_api.py'],
     'napkin/__init__.py': [
+        'tests/architecture/test_exports.py',
+        'tests/test_notebooks.py',
         'tests/test_package.py',
         'tests/test_examples.py',
         'tests/test_session.py',
@@ -170,6 +172,8 @@ GUARDS = {
     ],
     'napkin/store.py': [
         'tests/test_store.py',
+        'tests/test_api.py',
+        'tests/test_notebooks.py',
         'tests/test_result_cache.py',
         'tests/test_session.py',
         'tests/test_spread.py',
@@ -231,6 +235,7 @@ GUARDS = {
     ],
     # The compiler.
     'napkin/model/*.py': MODEL,
+    'napkin/model/__init__.py': ['tests/architecture/test_exports.py', 'tests/test_api.py'],
     'napkin/model/language/*.py': [*MODEL, 'scenarios/tests/test_scenario_files.py'],
     'napkin/model/evidence.py': [*EVIDENCE, 'scenarios/tests/test_assumption_review.py'],
     'napkin/model/identity.py': ['tests/publish/test_identity.py', 'tests/test_nested_packages.py'],
@@ -294,6 +299,7 @@ GUARDS = {
     'napkin/program/solvers.py': SOLVERS,
     # The engine: its studies, reports and estimators.
     'napkin/engine/*.py': ENGINE,
+    'napkin/engine/__init__.py': ['tests/architecture/test_exports.py', 'tests/test_api.py'],
     'napkin/engine/allocation.py': [
         'tests/engine/test_allocation_bound_band.py',
         'tests/engine/test_valve_allocation.py',
@@ -446,6 +452,8 @@ GUARDS = {
         'tests/engine/test_continuous_domains.py',
         'tests/engine/test_chattering.py',
         'tests/engine/test_dense_bounds.py',
+        'tests/architecture/test_scipy.py',
+        'tests/architecture/test_loop.py',
         *ENGINE,
     ],
     'napkin/engine/continuous/__init__.py': [
@@ -461,11 +469,26 @@ GUARDS = {
         'tests/engine/test_moving_placement_capacity.py',
     ],
     'napkin/engine/continuous/integrate.py': ['tests/engine/test_resolution.py'],
+    # The one integration loop: who makes and steps a solver, the step cap, the resumed steps.
+    'napkin/engine/continuous/loop.py': [
+        'tests/engine/test_checkpoints.py',
+        'tests/engine/test_timeline_long_steps.py',
+        'tests/engine/test_moving_reads.py',
+    ],
     'napkin/engine/continuous/kernels.py': [
         'tests/engine/test_timeline_long_steps.py',
         'tests/engine/test_turning_values.py',
     ],
     'napkin/engine/continuous/rate_guard.py': ['tests/engine/test_rate_guard.py'],
+    # The private parts of SciPy: the contract of each, their one home, and the tests of their readers.
+    'napkin/engine/continuous/scipy_adapter.py': [
+        'tests/engine/test_scipy_adapter.py',
+        'tests/architecture/test_scipy.py',
+        'tests/architecture/test_loop.py',
+        'tests/engine/test_radau_helpers.py',
+        'tests/engine/test_rate_guard.py',
+        'tests/engine/test_sparse_prefix.py',
+    ],
     'napkin/engine/continuous/transfers.py': [
         'tests/engine/test_rate_guard.py',
         'tests/engine/test_accepted_transfers.py',
@@ -682,6 +705,7 @@ GUARDS = {
         'tests/engine/test_cross_rate_dependencies.py',
         'tests/engine/test_rate_scope.py',
         'tests/engine/test_coupled_queue_boundaries.py',
+        'tests/program/test_check.py::test_two_solvers_that_only_the_run_joins_stop_the_run_with_their_kind',
     ],
     'napkin/engine/timeline/pools.py': [
         'tests/engine/test_collections.py',
@@ -829,8 +853,8 @@ GUARDS = {
     ],
     # The tools.
     'tools/__init__.py': ['tests/test_check.py'],
-    'tools/bench/*.py': ['tests/test_bench.py', 'tests/tools/test_port_benchmark.py'],
-    'tools/bench/port/*/*.py': ['tests/test_bench.py', 'tests/tools/test_port_benchmark.py'],
+    'tools/bench/*.py': ['tests/test_bench.py'],
+    'tools/bench/paired.py': ['tests/tools/test_paired_benchmark.py'],
     'tools/catalogue.py': [
         'tests/test_check.py',
         'tests/test_scenario_ownership.py',

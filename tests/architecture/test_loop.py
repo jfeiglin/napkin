@@ -4,9 +4,9 @@ The loop holds the construction of the solver of a moving method, and it accepts
 (`loop.accept_step`): the rate guard steps the solver, then the stall rule, the events and the progress
 rule follow. A method supplies its field, its watches and its booking.
 
-The tests here fail when a module of `napkin/` other than the loop and the module that holds the SciPy
-helpers today (`napkin/engine/solvers.py`) makes a Radau solver or calls `solve_ivp`, and when a class
-of a method (`ways.WAYS`), or a class that it inherits, steps a solver itself (`rate_guard.step`, or the
+The tests here fail when a module of `napkin/` other than the loop makes a Radau solver or calls
+`solve_ivp` (the adapter of the private parts of SciPy makes none, `test_scipy.py`), and when a class of
+a method (`ways.WAYS`), or a class that it inherits, steps a solver itself (`rate_guard.step`, or the
 `step` of a solver).
 """
 
@@ -19,7 +19,6 @@ from napkin.engine.timeline.ways import WAYS
 
 ROOT = Path(__file__).resolve().parents[2]
 LOOP = 'napkin/engine/continuous/loop.py'
-SCIPY = 'napkin/engine/solvers.py'
 SOLVERS = ('Radau', 'solve_ivp')
 
 
@@ -66,10 +65,9 @@ def _modules():
         yield path.relative_to(ROOT).as_posix(), ast.parse(path.read_text(), filename=str(path))
 
 
-def test_only_the_loop_and_the_scipy_module_make_a_solver():
+def test_only_the_loop_makes_a_solver():
     making = {name for name, tree in _modules() if _made(tree)}
-    assert LOOP in making
-    assert making <= {LOOP, SCIPY}, 'a solver is made outside the loop'
+    assert making == {LOOP}, 'a solver is made outside the loop'
 
 
 def _classes():

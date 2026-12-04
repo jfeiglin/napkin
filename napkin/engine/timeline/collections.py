@@ -431,7 +431,7 @@ class Collection:
         of its members (`Members`; of members that change in a run, with their `plan`). What the
         caller does not hold it finds from what it reads."""
         if self.source is not None:
-            return dynamic_value(self, members.entries, plan, read, t, units)
+            return _dynamic_value(self, members.entries, plan, read, t, units)
         if self.op != 'at':
             return reduced(self, read, units, None if members is None else members.entries)
         if members is not None and members.stepped is not None:
@@ -442,7 +442,7 @@ class Collection:
                 index = (members.index, members.entries)
             else:
                 index = self.index(read, units, members.entries)
-        return looked_up(self, read, units, t, index)
+        return _looked_up(self, read, units, t, index)
 
     def node(self, entries):
         """The node of a reduction over its kept entries (`node_of`)."""
@@ -534,7 +534,7 @@ def member_at(members, source, key, read, units, t, spelled, plan, keep=None, by
     return members[index]
 
 
-def dynamic_value(dynamic, members, plan, value, t, units):
+def _dynamic_value(dynamic, members, plan, value, t, units):
     """The value of a read of members that change in a run, from these members and `value(name)`."""
     op = dynamic.op
     if op == 'at':
@@ -592,7 +592,7 @@ def selected(keyed, value, units, t, index=None):
     return None if place is None else entries[place]
 
 
-def looked_up(keyed, value, units, t, index=None):
+def _looked_up(keyed, value, units, t, index=None):
     """The value of a keyed read of resolved entries at time t (the time matters to a key that reads
     it)."""
     found = selected(keyed, value, units, t, index)

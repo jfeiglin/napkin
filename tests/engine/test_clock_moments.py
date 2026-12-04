@@ -129,11 +129,12 @@ def test_the_reference_covers_at_least_the_seeds_that_it_covers_today(edit):
     assert covered >= COVERED
 
 
-@pytest.mark.parametrize(('method', 'seed'), [('sparse', 1218), ('sparse', 424)])
+@pytest.mark.parametrize('method', ['sparse', 'component'])
+@pytest.mark.parametrize('seed', [1218, 424])
 def test_a_retiring_group_closes_its_own_legs_before_an_occurrence_joins(method, seed):
     # These stops add ops.deliver#0.pipe at a capped endpoint. A correction on the
-    # incoming group can use only the legs it carried before the join. Component cannot hold
-    # the group: a stock of it has an endpoint setting.
+    # incoming group can use only the legs it carried before the join. Component holds the group
+    # too, with the endpoint setting of its stock.
     compare(seed, method=method)
     compare(seed, edit=True, method=method)
 

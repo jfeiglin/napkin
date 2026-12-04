@@ -56,7 +56,6 @@ from operator import itemgetter
 
 import numpy as np
 import scipy.sparse as sp
-from scipy.integrate._ivp.radau import C
 
 from ...core import expr as nodes
 from ...core.errors import ExpressionError
@@ -67,15 +66,16 @@ from ...program.record import Unavailable
 from .. import departure
 from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop
+from ..continuous.scipy_adapter import C
 from ..continuous.transfers import CollocationRates, MovingAmounts, radau_amount
 from ..failures import SimulationError
 from ..numerics import HIGHS_FEASIBILITY, bound_band
 from ..requests import within_band
-from .collections import combined, dynamic_value, looked_up, selected
+from .collections import Members, combined, selected
 from .contacts import put_bounds
 from .lines import asked_of, exempt_of
 from .network import IN, OUT, SIDES, Asked, Instant, network_of
-from .plan import DYNAMIC, FORMULA, LOOKUP, REDUCE, SPARSE
+from .plan import FORMULA, SPARSE
 from .reads import lazily
 from .record import collocated, fitted
 from .region import Region, key_surfaces
@@ -176,6 +176,7 @@ class Vector:
         if found is None:
             value = self.plan.values.get(name)
             kind = value.kind if value is not None else None
+            collection = self.plan.collections.get(name)
             if name in self.place:
                 found = 'store'
             elif name in self.rates:
@@ -187,14 +188,13 @@ class Vector:
             elif kind == FORMULA or (name in self.defined and value is not None and value.node is not None):
                 self.formulas[name] = value
                 found = 'member' if value.shape is not None else 'formula'
-            elif kind == DYNAMIC and self.defined:
-                dynamic = self.plan.dynamic[name]
-                members = tuple(self.plan.members(dynamic.source))
+            elif collection is not None and collection.dynamic and self.defined:
+                members = tuple(self.plan.members(collection.source))
                 self._entries[name] = members  # the installed membership, until the next sharing
                 found = 'dynamic'
-            elif kind == REDUCE:
+            elif collection is not None and not (collection.dynamic or collection.selects):
                 found = 'reduction'
-            elif kind == LOOKUP:
+            elif collection is not None and collection.indexed:
                 found = 'stepped' if self.plan.stepped(name) else 'lookup'
             else:
                 found = 'constant'
@@ -274,14 +274,14 @@ class Vector:
         if kind == 'member':
             return [bound for _, bound in self.formulas[name].binding if bound != 't']
         if kind == 'dynamic':
-            dynamic = plan.dynamic[name]
+            dynamic = plan.collections[name]
             members = self._entries[name]
             reads = dynamic.controls(members, plan)
             if dynamic.steps:
                 reads.update(plan.project(member, dynamic.steps) for member in members)
             return sorted(reads - {'t'})
         if kind == 'reduction':
-            reduction = plan.reductions[name]
+            reduction = plan.collections[name]
             return [] if reduction.names is None else [reduction.names[k] for k in self._kept(name)]
         if kind == 'stepped':
             return list(self.run.stepped_of(name).names)
@@ -350,7 +350,7 @@ class Vector:
         if kind in ('formula', 'member'):
             return sorted(self._names(self.node(name)) - {'t'})
         if kind == 'lookup' and name in self.held:
-            entry, keyed = self.held[name], self.plan.keyed[name]
+            entry, keyed = self.held[name], self.plan.collections[name]
             return [keyed.names[entry]] if entry is not None else sorted(nodes.names(keyed.key) - {'t'})
         if kind in ('reduction', 'dynamic', 'stepped'):
             return self._reads(name)
@@ -407,7 +407,7 @@ class Vector:
             level = name in way.stores or name in self.run.ways.result_of
             return (name, _TRAJECTORY, (way, level))
         if kind == 'reduction':
-            reduction = self.plan.reductions[name]
+            reduction = self.plan.collections[name]
             entries = self._kept(name)
             names = None if reduction.names is None else tuple(reduction.names[k] for k in entries)
             return (name, _REDUCTION, (reduction, len(entries), names))
@@ -418,11 +418,12 @@ class Vector:
         finds as it runs (`_Evaluation.value`)."""
         plan, t, read = self.plan, evaluation.t, evaluation.value
         if kind == 'dynamic':
-            return dynamic_value(plan.dynamic[name], self._entries[name], plan, read, t, plan.units)
+            dynamic = plan.collections[name]
+            return dynamic.value(read, plan.units, t, Members(self._entries[name]), plan)
         if kind == 'stepped':
             stepped = self.run.stepped_of(name)
             return read(stepped.name_at(self.held.get(name, t)))
-        keyed = plan.keyed[name]
+        keyed = plan.collections[name]
         if name in self.held:
             # The entry that the instance holds through its segment.
             entry = self.held[name]
@@ -430,7 +431,10 @@ class Vector:
                 x = float(lazily(keyed.key, read, plan.units, t))
                 raise ExpressionError(f'{keyed.spelled}: no member has a key at or below {x:g}')
             return read(keyed.names[entry])
-        return float(looked_up(keyed, read, plan.units, t, self.run.index_for(name)))
+        # Of keys that the inputs fix, the index that the run holds (`Run.index_for`).
+        found = self.run.index_for(name)
+        members = None if found is None else Members(found[1], found[0])
+        return float(keyed.value(read, plan.units, t, members))
 
 
 class _Environment(dict):
@@ -774,9 +778,12 @@ class Sparse(MovingTransfers, Way):
                     self.switches.setdefault(store, []).append(f)
         self.brief, self.brief_from = 0, None  # the steps in a row shorter than a moment (`_count`)
         self.switching = [
-            (name, self._selector(plan.keyed[name]))
+            (name, self._selector(plan.collections[name]))
             for name in sorted(plan.expansion_of(names).leaves)
-            if name in plan.keyed and not plan.stepped(name) and plan.lookup_moves(name, place)
+            if name in plan.collections
+            and plan.collections[name].indexed
+            and not plan.stepped(name)
+            and plan.lookup_moves(name, place)
         ]
         # The switching surfaces of the settings (`integrate.surfaces_of`): a step starts on the far
         # side of one that its state crosses there (`_sides`), ends where one changes side (`_turns`),
@@ -1158,7 +1165,7 @@ class Sparse(MovingTransfers, Way):
         if signs and self.region.lookups:
             rows = self.region.selected_rows(self.run, signs, self._side(self.t, self.y))
             for name, row in rows.items():
-                self.selection[name] = self.plan.keyed[name].names.index(row)
+                self.selection[name] = self.plan.collections[name].names.index(row)
 
     def _branch_rates(self, t, y):
         """An unresolved or held face cannot choose an outgoing branch from its booked roundoff."""
@@ -1479,7 +1486,7 @@ class Sparse(MovingTransfers, Way):
             )
             self.signs.update(ranks)
             for name, row in rows.items():
-                self.selection[name] = self.plan.keyed[name].names.index(row)
+                self.selection[name] = self.plan.collections[name].names.index(row)
             self.rank_switches = {
                 pair: {flow for name in names for flow in self.lookup_flows.get(name, ())}
                 for pair, names in self.region.rank_owners.items()
@@ -1506,7 +1513,7 @@ class Sparse(MovingTransfers, Way):
                 if kind == 'stepped':
                     pending.append(self.run.stepped_of(key).name_at(self.selection[key]))
                 elif self.selection[key] is not None:
-                    pending.append(self.plan.keyed[key].names[self.selection[key]])
+                    pending.append(self.plan.collections[key].names[self.selection[key]])
             elif kind != 'constant':
                 return False
         return True

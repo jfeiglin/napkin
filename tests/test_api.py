@@ -1,9 +1,11 @@
-"""The public Python API (`napkin/__init__.py`): compile, run, read, report, play, study, the
-members of a template and the dynamics, each the object of the module that defines it, loaded on
-first use (D-24).
+"""The public Python API (`napkin/__init__.py`): compile, run, read, report, play, study, the run
+store, the members of a template and the dynamics, each the object of the module that defines it,
+loaded on first use (D-24).
 
 `import napkin` loads no other module of the package, nor numpy, scipy or jsonschema: a property of a
-fresh interpreter, not a timing. The file names each export's module as text and imports none.
+fresh interpreter, not a timing. The file names each export's module as text and imports none. One
+helper, `napkin._exports`, gives the lazy names of the package and of `napkin.engine` and
+`napkin.model`.
 """
 
 from __future__ import annotations
@@ -21,21 +23,26 @@ import napkin
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# The public API, each with the module that defines it. `spread` and `dynamics` are modules.
+# The public API, each with the module that defines it, as its path in the package. `spread`, `store`
+# and `dynamics` are modules.
 API = {
-    'load_scenario': 'napkin.model.compile',
-    'load_package': 'napkin.package',
-    'run': 'napkin.engine.timeline',
-    'read': 'napkin.engine.timeline.record',
-    'report': 'napkin.engine.report',
-    'Lag': 'napkin.engine.report',
-    'Session': 'napkin.session',
-    'study': 'napkin.engine.study',
-    'monte_carlo': 'napkin.engine.uncertainty',
-    'spread': 'napkin.spread',
-    'instances': 'napkin.model.views',
-    'dynamics': 'napkin.dynamics',
+    'load_scenario': 'model.compile',
+    'load_package': 'package',
+    'run': 'engine.timeline',
+    'read': 'engine.timeline.record',
+    'report': 'engine.report',
+    'Lag': 'engine.report',
+    'Session': 'session',
+    'study': 'engine.study',
+    'edits_for': 'engine.study',
+    'monte_carlo': 'engine.uncertainty',
+    'spread': 'spread',
+    'store': 'store',
+    'instances': 'model.views',
+    'dynamics': 'dynamics',
 }
+# The modules of the API.
+MODULES = ('spread', 'store', 'dynamics')
 # The names of the old API that are gone: the old report, the old studies, and the player's actors,
 # which breakpoints and checkpoints replace (slice S7); the session is a client of the checkpoints.
 GONE = ('sample_result', 'evaluate_study', 'evaluate_uncertainty', 'uncertainty_report', 'actors')
@@ -88,13 +95,16 @@ def test_an_export_loads_its_module_on_first_use():
     assert 'napkin.engine.study' not in found
 
 
-def test_a_name_that_is_no_export_is_no_attribute_and_a_submodule_still_imports():
+def test_a_name_that_is_no_export_is_a_module_of_the_package_or_no_attribute():
     with pytest.raises(AttributeError, match='no attribute'):
         napkin.load_everything  # noqa: B018
+    with pytest.raises(AttributeError, match='no attribute'):
+        napkin._load_everything  # noqa: B018
     assert fresh('from napkin import store, paths; print(store.__name__, paths.__name__)') == [
         'napkin.store',
         'napkin.paths',
     ]
+    assert fresh('import napkin; print(napkin.paths.__name__)') == ['napkin.paths']
 
 
 def test_the_exports_are_the_api_and_the_old_names_are_gone():
@@ -108,9 +118,9 @@ def test_the_exports_are_the_api_and_the_old_names_are_gone():
 
 @pytest.mark.parametrize('name', list(API))
 def test_each_export_is_the_object_of_its_module(name):
-    module = importlib.import_module(API[name])
+    module = importlib.import_module(f'napkin.{API[name]}')
     value = getattr(napkin, name)
-    if name in ('dynamics', 'spread'):
+    if name in MODULES:
         assert value is module
     else:
         assert value is getattr(module, name) and value.__module__ == module.__name__
@@ -137,3 +147,30 @@ def test_load_scenario_accepts_a_package_folder(tmp_path):
         from_file = napkin.load_scenario(folder / 'model.scn')
         assert from_folder.artifact().data() == from_file.artifact().data()
         assert from_folder.configuration == from_file.configuration
+
+
+def test_a_script_keeps_its_runs_in_the_store_that_the_public_names_choose(tmp_path, monkeypatch):
+    """What a notebook of the catalogue uses (audit 4.6): `store.default_directory` gives the store that
+    `NAPKIN_STORE` names (None for `off`), `store.use` turns it on inside a block, and `edits_for` gives
+    an edit document for the model's revision, which `study` takes. The second study of the same runs
+    reads them from the store."""
+    model = napkin.load_scenario(ROOT / 'examples' / 'incident_response_tempo')
+    edits = napkin.edits_for(model, {'set': {'response.detection_delay': '5 h'}})
+    assert edits == {
+        'schema_version': napkin.SCHEMA_VERSION,
+        'model_hash': model.model_hash,
+        'set': {'response.detection_delay': '5 h'},
+    }
+    monkeypatch.setenv('NAPKIN_STORE', 'off')
+    assert napkin.store.default_directory() is None
+    monkeypatch.setenv('NAPKIN_STORE', str(tmp_path / 'runs'))
+    assert napkin.store.default_directory() == tmp_path / 'runs'
+    outside = napkin.store.current()
+    with napkin.store.use(napkin.store.default_directory()):
+        first = napkin.study(model, ['rapid_response'], edits)['rapid_response']
+        entries = sorted((tmp_path / 'runs').glob('??/*.run'))
+        again = napkin.study(model, ['rapid_response'], edits)['rapid_response']
+    assert napkin.store.current() == outside
+    assert len(entries) == 1 and sorted((tmp_path / 'runs').glob('??/*.run')) == entries
+    (blocked,) = napkin.read(again, model.program, ['attack.blocked'], [24])
+    assert blocked.values == (5.0,) and again == first

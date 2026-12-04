@@ -22,7 +22,7 @@ DISTANCE_BUDGET = 'distance budget exceeded'
 DROPPED = 'dropped term'
 # The solver or an end check met a contradiction that the problem does not hold: a later rank that
 # found no answer on a face that an earlier rank found feasible, a kept optimum that the answer
-# lost, a status of HiGHS that is no answer.
+# lost, a status of HiGHS that is no answer, an answer of its QP past a bound beyond roundoff.
 NUMERICAL = 'numerical'
 
 NAMES = (INFEASIBLE, UNBOUNDED, FAIR_BUDGET, DISTANCE_BUDGET, DROPPED, NUMERICAL)

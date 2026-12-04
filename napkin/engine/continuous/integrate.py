@@ -23,6 +23,7 @@ from ..numerics import (
     ROOT_TOLERANCE,
 )
 from . import affine
+from .scipy_adapter import error_estimate
 from .walk import walked
 
 # The other side of the surface of `abs(x)`: the number zero.
@@ -263,7 +264,7 @@ def _increments(t, y, h, rates, steps):
             raise SimulationError(
                 f'cannot resolve the departing switch at {t:g} h: {message}', kind='departure_unresolved'
             )
-        error += np.abs(solver._estimate_error(solver.K, solver.t - solver.t_old))
+        error += np.abs(error_estimate(solver))
     return solver.y, error
 
 

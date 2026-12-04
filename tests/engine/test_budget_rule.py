@@ -442,7 +442,7 @@ def test_fresh_stored_and_resumed_runs_of_a_request_have_one_outcome_and_one_set
         later = resumed(program, configuration, breakpoints, edits)
         assert cold == warm == alone, (seed, request, differences(alone, warm))
         times = sorted({0, horizon, *(round(rng.uniform(0, horizon), 3) for _ in range(5))})
-        assert_resume_parity(program, configuration, alone, later, sample_times=times)
+        assert_resume_parity(program, configuration, alone, later)
         expected = held(alone, program, times)
         for record in (warm, later):
             found = held(record, program, times)

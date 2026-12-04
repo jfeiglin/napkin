@@ -22,8 +22,9 @@ that exist, each with 2 workers. It does not run a changed test file for itself:
 
 --all retains the complete tests and catalogue publication comparison.
 --all --deep also runs exhaustive admission tests and replays three stored simulations.
---release adds release metadata, current declared spread studies and wheel checks and uses an
-empty run store. The current publication check covers briefs, readings, source dossiers and the source manifest.
+--release adds release metadata, current declared spread studies, the everyday tier on the oldest
+Python that napkin admits (`OLDEST`, --oldest-python PATH) and wheel checks and uses an empty run
+store. The current publication check covers briefs, readings, source dossiers and the source manifest.
 
 The run store reuses simulations, not compilation or rendering. A cache hit is not a
 promise of a fast full-catalogue check. Use targeted tests during development and run
@@ -50,7 +51,7 @@ SELECTION = 'NAPKIN_TEST_SCENARIOS'
 # One thread for the linear algebra of each process: the test workers already use every core.
 THREADS = {name: '1' for name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS')}
 # The folders and files that the full lint reads.
-LINTED = ('napkin', 'tools', 'tests', 'scenarios', 'conftest.py')
+LINTED = ('napkin', 'tools', 'tests', 'scenarios', 'docs', 'conftest.py')
 # The touched tier (--touched): its default base, its pytest workers, and the tests that it runs for
 # any change, when they exist.
 TOUCHED_BASE = 'claude/beautiful-mayer-k9x8gb'
@@ -58,6 +59,10 @@ TOUCHED_JOBS = 2
 ALWAYS = ('tests/audit/', 'tests/engine/test_differential.py')
 # A line that marks a test function `smoke` (the marker of pyproject.toml).
 SMOKE = re.compile(r'^\s*@pytest\.mark\.smoke\b', re.MULTILINE)
+# The oldest Python that `pyproject.toml` admits (`requires-python`): a release also runs the everyday
+# tier on it (`oldest`), which leaves out the catalogue test.
+OLDEST = (3, 12)
+CATALOGUE_TEST = 'scenarios/tests/test_catalogue.py'
 
 
 def run(command, cwd=ROOT, environment=None):
@@ -368,18 +373,13 @@ def wheel():
             if run(build, cwd=ROOT):
                 return 1
             remove_build_leftovers(ROOT)
-            isolated = {
-                key: None
-                for key in os.environ
-                if key.startswith('PYTHON') and key != 'PYTHONDONTWRITEBYTECODE'
-            }
 
             def fresh(command):
-                return run(command, cwd=temporary, environment=isolated)
+                return run(command, cwd=temporary, environment=isolated())
 
             if fresh([sys.executable, '-m', 'venv', environment]):
                 return 1
-            interpreter = environment / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+            interpreter = venv_python(environment)
             wheels = sorted(dist.glob('*.whl'))
             return (
                 fresh([interpreter, '-m', 'pip', 'install', '-c', ROOT / 'requirements.lock', *wheels])
@@ -388,6 +388,48 @@ def wheel():
             )
     finally:
         remove_build_leftovers(ROOT)
+
+
+def isolated():
+    """The environment of a command in a fresh environment of Python: without the `PYTHON*` variables
+    of this process, which would show it the modules of the checkout."""
+    return {key: None for key in os.environ if key.startswith('PYTHON') and key != 'PYTHONDONTWRITEBYTECODE'}
+
+
+def venv_python(environment):
+    """The interpreter of the virtual environment in the folder `environment`."""
+    return environment / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+
+
+def oldest(interpreter=None):
+    """The everyday tier on the oldest Python that `pyproject.toml` admits (`OLDEST`): `interpreter`, or
+    `python3.12` on the PATH. It makes a fresh environment outside the checkout with the locked
+    requirements, and runs the tests of the checkout there, with the run store off, so that each run
+    is calculated on that Python. An interpreter of another version, or none, fails the stage."""
+    version = '.'.join(map(str, OLDEST))
+    found = interpreter or shutil.which(f'python{version}')
+    if found is None:
+        print(f'No interpreter of Python {version} on the PATH: give one with --oldest-python PATH')
+        return 1
+    with tempfile.TemporaryDirectory(prefix='napkin-oldest-') as name:
+        temporary = Path(name)
+        environment = temporary / 'venv'
+        if run([found, '-m', 'venv', environment], cwd=temporary, environment=isolated()):
+            return 1
+        interpreter = venv_python(environment)
+        same = f'import sys; sys.exit(sys.version_info[:2] != {OLDEST!r})'
+        if run([interpreter, '-c', same], cwd=temporary, environment=isolated()):
+            print(f'{found} is not Python {version}')
+            return 1
+        install = [interpreter, '-m', 'pip', 'install', '-r', ROOT / 'requirements.lock']
+        if run(install, cwd=temporary, environment=isolated()):
+            return 1
+        everyday = ['-m', 'not deep', f'--ignore={CATALOGUE_TEST}']
+        options = ['-q', '-p', 'no:cacheprovider', '-n', 'auto', '--maxfail=1', *everyday]
+        return run(
+            [interpreter, '-B', '-m', 'pytest', *options],
+            environment={**isolated(), 'PYTHONPATH': str(ROOT), 'NAPKIN_STORE': 'off'},
+        )
 
 
 def stored_runs():
@@ -458,7 +500,12 @@ def main(argv=None):
     parser.add_argument(
         '--release',
         action='store_true',
-        help='The check of a release: notes, --deep, an empty store, the wheel',
+        help='The check of a release: notes, --deep, an empty store, the oldest Python, the wheel',
+    )
+    parser.add_argument(
+        '--oldest-python',
+        metavar='PATH',
+        help=f'With --release: the interpreter of Python {".".join(map(str, OLDEST))} (default: from the PATH)',
     )
     parser.add_argument(
         '--publish-jobs',
@@ -488,6 +535,8 @@ def main(argv=None):
         return stored_runs_again(args.verify_store)
     if args.base and not args.touched:
         parser.error('--base needs --touched')
+    if args.oldest_python and not args.release:
+        parser.error('--oldest-python needs --release')
     if args.touched:
         if args.all or args.scenario or args.tests or args.release or args.deep:
             parser.error(
@@ -554,6 +603,11 @@ def main(argv=None):
                 )
             ]
             if scope != () or args.tests
+            else []
+        ),
+        *(
+            [(f'Python tests on Python {".".join(map(str, OLDEST))}', lambda: oldest(args.oldest_python))]
+            if args.release
             else []
         ),
         *([('Evidence', lambda: evidence(scope))] if not paths_only and scope != () else []),

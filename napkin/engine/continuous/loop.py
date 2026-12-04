@@ -36,8 +36,9 @@ from ...core.errors import ExpressionError
 from ...program.config import Numerics
 from ..failures import SimulationError
 from ..numerics import STALLED_STEPS, STEP_AIM, STEP_LONGEST_WAIT, STEP_WORTH
-from ..solvers import radau_rate, retry_shorter
+from ..solvers import radau_rate
 from . import rate_guard
+from .scipy_adapter import end_at, next_step, retry_shorter, snapshot
 
 # What an evaluation of the rates raises where it fails: a value that cannot be evaluated, a setting that
 # the run refuses (a capacity below zero), a problem with no answer.
@@ -79,11 +80,8 @@ def solver(field, t, y, until, *, step, rtol, atol, sparsity):
 def extend(solver, until):
     """Let `solver` go on toward `until`, inside the time between two moments. Radau stops exactly at
     its bound: where only the window of the run ended there, the accepted state, the Jacobian and the
-    control of the step size stay valid."""
-    if solver.t_bound != until:
-        solver.t_bound = until
-        if solver.status == 'finished' and solver.t < until:
-            solver.status = 'running'
+    control of the step size stay valid (`scipy_adapter.end_at`)."""
+    end_at(solver, until)
 
 
 def stalled(counter, start, end, crossing):
@@ -198,11 +196,13 @@ class Cap:
     which the loop reads the field and the conditions of a segment inside a long step. It does not
     limit the steps of the solver: what its steps show sets the longest next step (`Limit`).
 
-    A step of the cap at most is used as it is. Inside a longer step, at each multiple of half the cap
-    on the clock of the run (a resumed run reads at the same times), the loop compares the field with
-    the rate of the dense solution (`departure`). Where they are too far apart, the loop does not use
-    the step: the solver goes back to the start of the step, with a shorter limit (`retry_shorter`). A
-    method reads its conditions at each multiple of the cap (`reads`).
+    A step of the cap at most is used as it is: one that ends at the start plus the cap on the clock, as
+    the solver adds the two, is such a step, also where the sum rounds up. The limit is the cap at the
+    least, so the solver always gets a step that the loop uses. Inside a longer step, at each multiple
+    of half the cap on the clock of the run (a resumed run reads at the same times), the loop compares
+    the field with the rate of the dense solution (`departure`). Where they are too far apart, the
+    loop does not use the step: the solver goes back to the start of the step, with a shorter limit
+    (`retry_shorter`). A method reads its conditions at each multiple of the cap (`reads`).
 
     `field(solution)` gives the field of the reads inside the step of the dense `solution`: a function
     of the time and the state. It can keep what does not move in that step (`Sparse._read_field`).
@@ -221,7 +221,7 @@ class Cap:
 
     def used(self, solution, start, end):
         """Whether the loop uses the step of the dense `solution` from `start` to `end`."""
-        if not end - start > self.interval:
+        if not end > start + self.interval:
             self.limit.short()
             return True
         field = self.field(solution)
@@ -310,19 +310,19 @@ def accept_step(
     while True:
         solver.max_step = min(ceiling if cap is None else cap.limit.allowed, shorter)
         # What the solver holds before the step: a step replaces it and changes nothing in place.
-        held = dict(vars(solver))
+        held = snapshot(solver)
         try:
             message = rate_guard.step(solver, guard)
         except FAILED as problem:
-            tried = min(solver.h_abs, solver.max_step)
+            tried = min(next_step(solver), solver.max_step)
             budget = getattr(problem, 'kind', None) == 'evaluation_budget'
             if not explained and not budget:
-                explained, start = True, held['t']
-                found = edge(start, held['y'], held['f'], min(start + tried, held['t_bound']))
+                explained, start = True, held.t
+                found = edge(start, held.y, held.rate, min(start + tried, held.t_bound))
                 if found is not None and found[0] > start:
                     located = found
                     retry_shorter(solver, held, solver.max_step)
-                    solver.t_bound = located[0]  # Radau ends a step exactly at its bound
+                    end_at(solver, located[0])  # the step that gets there ends exactly there
                     continue
             if tried > crossing and not budget:
                 shorter = tried / 2
@@ -347,7 +347,7 @@ def accept_step(
     if stalled(counter, start, end, crossing):
         raise SimulationError(failed(end, stall_reason(crossing, counter.brief_from)), kind='chattering')
     if end < solver.t_bound:
-        counter.last_step = float(solver.h_abs)
+        counter.last_step = float(next_step(solver))
     if capture is not None:
         capture.finish(solution)
     y = solution(end)

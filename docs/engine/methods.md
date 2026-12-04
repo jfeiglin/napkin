@@ -31,7 +31,8 @@ request or a capacity reads a moving stock or the time, through formulas, reduct
 reads. The plan gives each set its method by these rules, in this order:
 
 1. A set that a declared solver owns runs on Declared. When its problem reads a moving stock or the
-   time, it runs on MovingDeclared.
+   time, it runs on MovingDeclared. When it reads a rate or a result of another set that moves, it
+   runs on MovingDeclared too: the engine finds this when it builds the set (`Ways.integration`).
 2. A pipe with no stock at either end runs on Sparse when its inputs move, else on Lines.
 3. A set whose rates do not move runs on Family when it has one directed flow and no endpoint
    settings. Any other such set runs on Lines.
@@ -265,6 +266,17 @@ state of a step, by the solver of the set. The engine does not trace these trial
 Each evaluation of the rates is a whole solve. The set has no limit of size: each evaluation counts
 against `Numerics.max_evaluations`, as on Component and Sparse, and a run that passes it stops with the
 failure kind `evaluation_budget`.
+
+A problem that reads a rate or a result of another set that moves follows that set
+(`MovingDeclared.following`):
+
+- A segment ends at the end of the next step of each set that it follows, or before. Its trial states
+  read the rates of those sets on their steps.
+- Where a segment ends at the end of such a step, and at no event, the answer there is not traced. The
+  next segment starts from the state there, as after a cut. The solver of the next segment starts with
+  the last step of the loop (`loop.solver`).
+- A set of stores that reads the rates of a moving solver stops the run with the failure kind
+  `moving_read` ([known issues](../known-issues.md)).
 
 ## Integration tolerances
 

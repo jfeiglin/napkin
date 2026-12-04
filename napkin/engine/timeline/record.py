@@ -107,7 +107,6 @@ from operator import attrgetter, itemgetter
 
 import numpy as np
 from numpy.polynomial import chebyshev
-from scipy.integrate._ivp.radau import C
 
 from ...core import evaluation
 from ...core import expr as nodes
@@ -122,6 +121,7 @@ from ...program.parts import DistributionType, OccurrenceType
 from ...program.proofs import always
 from ...program.record import ChangeHistory, Curve, Entry, History, Key, Manifest, Piece, Record, Unavailable
 from ..continuous.integrate import crossing_time, switch_layers, switch_pairs
+from ..continuous.scipy_adapter import C
 from ..failures import SimulationError
 from ..numerics import FIT_DEGREE, FIT_MOST_CUTS, FIT_RELATIVE, FIT_SAMPLED, FIT_SHORTEST
 from .collections import Members, at_or_below, known

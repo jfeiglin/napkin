@@ -1,6 +1,8 @@
 """The models of the reproductions of the audit of December 2026 (`models/`, copies of
-`docs/audit/repro/`), compiled, and run with the method that the plan chooses."""
+`docs/audit/repro/`), compiled, and run with the method that the plan chooses or with one that a test
+names (`Configuration.method`)."""
 
+from dataclasses import replace
 from pathlib import Path
 
 from napkin.engine import read
@@ -20,10 +22,12 @@ def compiled(name):
     return compile_text((MODELS / f'{name}.scn').read_text(encoding='utf-8'), UNITS)
 
 
-def ran(name):
-    """The program of a model and the record of its run."""
+def ran(name, method=None):
+    """The program of a model and the record of its run, on the method that the plan chooses or on
+    `method`."""
     model = compiled(name)
-    return model.program, Run(Plan.of(model.program, model.configuration)).run()
+    configuration = model.configuration if method is None else replace(model.configuration, method=method)
+    return model.program, Run(Plan.of(model.program, configuration)).run()
 
 
 def values(program, record, path, times):

@@ -22,6 +22,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read, run
+from napkin.engine.timeline import Plan, Run, methods_for, resume
 from napkin.engine.timeline.record import Reader
 from napkin.program.build import (
     BOOL,
@@ -52,8 +53,10 @@ from napkin.program.build import (
     when,
 )
 from napkin.program.check import ProgramError
+from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
+from tests.engine.resume_parity import assert_resume_parity
 from tests.reference.from_program import run_of, value_at
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
@@ -373,9 +376,9 @@ def test_a_flow_that_joins_at_a_moment_and_follows_a_moving_rate_integrates_with
     )
 
 
-def test_a_set_that_follows_a_moving_solver_stops_the_run_by_name():
-    """The rate that a solver chooses follows its tank; the engine integrates the set of a moving
-    solver alone."""
+def test_a_set_of_stores_that_reads_a_moving_solver_stops_the_run_by_kind():
+    """The rate that a solver chooses follows its tank. A set of stores that reads it would integrate
+    with the set of the solver, which the engine does not do (docs/known-issues.md)."""
     b = Builder(UNITS)
     tank = b.entity(
         'tank',
@@ -395,9 +398,120 @@ def test_a_set_that_follows_a_moving_solver_stops_the_run_by_name():
         flow('take', SOURCE, this.count, request=formula(tank.fill.actual_rate)),
     )
     record = run(b.finish(), Configuration(Request(1)))
-    message = record.failure.detail('message')
     assert record.failure.t == 0
-    assert 'tank.fill.actual_rate' in message and 'integrates the set of a moving solver alone' in message
+    assert record.failure.detail('kind') == 'moving_read'
+    assert 'tank.fill.actual_rate' in record.failure.detail('message')
+
+
+def shared_follower(b, drained):
+    """east asks the rate of `drained`, a flow that moves, and west asks 5 L/h; a solver shares 4 L/h
+    between them. Where the two ask more than 4 L/h, fair sharing serves both by one fraction: east gets
+    4 r / (5 + r) L/h, where r is the rate of `drained`. A stage at 0.5 h reads east."""
+    east = b.entity(
+        'east',
+        value('stored', 'L', 0, lower=0),
+        flow('take', SOURCE, this.stored, request=formula(drained.actual_rate)),
+    )
+    west = b.entity(
+        'west', value('stored', 'L', 0, lower=0), flow('take', SOURCE, this.stored, request=q(5, 'L/h'))
+    )
+    b.entity(
+        'provider',
+        solver(
+            'share',
+            given('one', east.take),
+            given('two', west.take),
+            solve_for(local.one.actual_rate),
+            solve_for(local.two.actual_rate),
+            constraint(local.one.actual_rate + local.two.actual_rate <= q(4, 'L/h')),
+        ),
+    )
+    b.entity(
+        'watch', value('seen', 'L', 0), event('pause', after(q(0.5, 'h'), assign(this.seen, east.stored)))
+    )
+    b.setup(start(named('watch').pause))
+    return b.finish()
+
+
+def followed(program, configuration):
+    """The record of a run, and of the run stopped at the stage of `watch` at 0.5 h: resumed in this
+    process, and from the bytes of its checkpoint, each is the record bit for bit."""
+    record = run(program, configuration)
+    assert record.failure is None, record.failure.detail('message')
+    stopped = Run(Plan.of(program, configuration), (Breakpoint('watch.pause.step[0]'),))
+    checkpoint = stopped.run()
+    assert isinstance(checkpoint, Checkpoint) and checkpoint.stop.t == 0.5
+    assert_resume_parity(program, configuration, record, stopped.resume())
+    assert_resume_parity(program, configuration, record, resume(program, loads(dumps(checkpoint))))
+    return record
+
+
+def drained_east(times, scale):
+    """What east holds where r = e^(-t/scale): the integral of 4 r / (5 + r) from 0, which is
+    4 scale ln(6 / (5 + r)) L."""
+    return [4 * scale * math.log(6 / (5 + math.exp(-time / scale))) for time in times]
+
+
+def test_a_solver_that_reads_the_rate_of_a_moving_solver_follows_it():
+    """tank drains at a tenth of its water an hour, through a solver whose problem reads the tank: its
+    rate is r = e^(-t/10) L/h. A second solver shares 4 L/h with east, which asks r, so east holds
+    40 ln(6 / (5 + r)) L. The second solver follows the first: it reads r at each trial state of its
+    steps. Each solver solves once at 0 h in the trace. The configuration cannot force Declared on the
+    second solver."""
+    b = Builder(UNITS)
+    tank = b.entity(
+        'tank',
+        value('water', 'L', 10, lower=0),
+        flow('drain', this.water, SINK, request=formula(this.water / q(10, 'h'))),
+    )
+    b.entity('upstream', solver('share', given('d', tank.drain), solve_for(local.d.actual_rate)))
+    program = shared_follower(b, tank.drain)
+    configuration = Configuration(Request(2))
+    record = followed(program, configuration)
+    times = [0.5, 1, 2]
+    assert values(record, program, 'east.stored', times) == pytest.approx(drained_east(times, 10), rel=1e-9)
+    assert values(record, program, 'west.stored', times) == pytest.approx(
+        [4 * time - east for time, east in zip(times, drained_east(times, 10))], rel=1e-9
+    )
+    assert [entry.t for entry in record.entries('solve')] == [0, 0]
+    assert methods_for(program, configuration)['east.take'] == ('moving_declared',)
+    forced = run(program, Configuration(Request(2), method='declared'))
+    assert (forced.failure.t, forced.failure.detail('kind')) == (0, 'method_cannot_hold')
+
+
+def test_a_solver_follows_each_step_of_a_sparse_set_that_it_reads():
+    """tank, on the sparse integrator, drains at r = e^(-t/10) L/h, as above. A segment of the solver
+    ends with each step of the solver of tank, whose dense output it reads, and the next segment starts
+    from the state there, with no solve in the trace."""
+    b = Builder(UNITS)
+    tank = b.entity(
+        'tank',
+        value('water', 'L', 10, lower=0),
+        flow('drain', this.water, SINK, request=formula(this.water / q(10, 'h'))),
+    )
+    program = shared_follower(b, tank.drain)
+    record = followed(program, Configuration(Request(1), method='sparse'))
+    times = [0.25, 0.5, 1]
+    assert values(record, program, 'east.stored', times) == pytest.approx(drained_east(times, 10), rel=1e-9)
+    reader = Reader(record, program)
+    steps = reader.history(Key('tank', ('drain', 'actual_rate'))).pieces
+    assert len(steps) > 5
+    shared = reader.history(Key('east', ('take', 'actual_rate'))).pieces
+    assert {piece.t for piece in steps} <= {piece.t for piece in shared}
+    assert [entry.t for entry in record.entries('solve')] == [0]
+
+
+def test_two_solvers_that_read_the_rates_of_one_another_stop_the_run_by_kind():
+    """As in the test of a solver that follows a moving solver, but tank drains also a hundredth of
+    what east takes: each solver reads a rate that the other gives. One declared solver must own a
+    relation between rates (docs/known-issues.md)."""
+    b = Builder(UNITS)
+    drain = formula(this.water / q(10, 'h') + named('east').take.actual_rate / 100)
+    tank = b.entity('tank', value('water', 'L', 10, lower=0), flow('drain', this.water, SINK, request=drain))
+    b.entity('upstream', solver('share', given('d', tank.drain), solve_for(local.d.actual_rate)))
+    record = run(shared_follower(b, tank.drain), Configuration(Request(2)))
+    assert record.failure.t == 0
+    assert record.failure.detail('kind') == 'rate_relation'
 
 
 def test_a_moving_rate_that_reads_an_enum_value_runs_on_the_sparse_integrator():

@@ -318,11 +318,12 @@ class Ways:
 
     def moving_sources(self, sets):
         """The ids of the sets now whose rates move between moments and that the settings of the
-        connected sets `sets` read: they integrate with them (`build`)."""
+        connected sets `sets` of stores read: they integrate with them (`build`). A pipe and a declared
+        solver's set follow such a set where it is (`integration`)."""
         found = set()
         for connected in sets:
-            if not connected.stores and connected.solver is None:
-                continue  # an empty state follows its producer's installed trajectory
+            if connected.solver is not None or not connected.stores:
+                continue  # it follows its producer's installed trajectory
             for name in connected.rates:
                 key = self.result_of.get(name)
                 if key is None:
@@ -335,6 +336,20 @@ class Ways:
         """Whether the rates of a set now move between moments: by its way, or because it integrates
         with a set whose rates move."""
         return _moves(self.sets[key][0]) or key in self.grouped
+
+    def producers(self, names):
+        """{name: the instance that gives it}, in the order of the names, for each rate and result of
+        `names` that a set now gives (`_given`: a result, the rate of a flow, or of an endpoint of a
+        store) and whose rates move between moments: what a declared solver's set follows
+        (`MovingDeclared`)."""
+        found = {}
+        for name in sorted(names):
+            owners = {self.result_of.get(name), *(self.set_of.get(name.rsplit('.', n)[0]) for n in (1, 2))}
+            for key in sorted(owners - {None}):
+                connected, instance = self.sets[key]
+                if instance is not None and self.moving(key) and name in self._given(connected):
+                    found[name] = instance
+        return found
 
     def touched_outside(self, names, instance):
         """The ids of the sets that hold or read any of `names`, outside an instance: the sets that
@@ -486,11 +501,13 @@ class Ways:
     def integration(self, sets):
         """What `build` reads of new connected sets beyond each set alone: (the sets, their levels,
         the groups of the indexes of the sets that integrate in one instance, in the order of their
-        first sets, and whether each set integrates with another). A set of stores, or of a declared
-        solver, whose settings read a rate of another new set that moves between moments integrates
-        with it, in one instance; a pipe with no stock that reads such a rate, of a new set or of a
-        set that stays, integrates alone. A set that reads a moving rate of a set that stays, and a
-        declared solver's set that would integrate with another, stop the run."""
+        first sets, and whether each set integrates with another). A set of stores whose settings read
+        a rate of another new set that moves between moments integrates with it, in one instance. A
+        pipe with no stock that reads such a rate, of a new set or of a set that stays, integrates
+        alone, and follows the steps of that set (`Sparse`). A declared solver's set that reads such a
+        rate moves, and follows those steps too (`MovingDeclared`). A set of stores that reads a moving
+        rate of a set that stays, and one that reads a rate or a result of a declared solver's set that
+        moves, stop the run (`moving_read`)."""
         rate_sets = {}  # the rates and results of the sets that stay, by the set that gives each
         if any(connected.rates for connected in sets):
             for key, (connected, _) in self.sets.items():
@@ -547,35 +564,31 @@ class Ways:
             moving[index] = _moves(connected)
             for name in connected.rates:
                 owner = new_rates.get(name)
-                if not connected.stores and connected.solver is None:
-                    producer = rate_sets.get(name)
-                    moves = (
-                        moving[owner] if owner is not None else producer is not None and self.moving(producer)
-                    )
-                    if moves:
-                        integrates[index] = moving[index] = True
+                producer = rate_sets.get(name)
+                moves = moving[owner] if owner is not None else producer is not None and self.moving(producer)
+                if not moves:
+                    continue
+                if connected.solver is not None or not connected.stores:
+                    integrates[index] = moving[index] = True  # it follows the steps of the producer
                     continue
                 if owner is None:
-                    if name in rate_sets and self.moving(rate_sets[name]):
-                        raise SimulationError(
-                            f'{name}: a rate that moves, read by a set built again without its own set',
-                            kind='moving_read',
-                        )
-                    continue
-                if not moving[owner]:
-                    continue
-                moving[index] = True
-                found = made[owner]
-                if DECLARED in (found.way, connected.way):
                     raise SimulationError(
-                        f'{(connected.flows or (connected.solver,))[0]}: a request, a capacity or a '
-                        f'problem that reads {name}, a rate or a result of another connected set that '
-                        "moves between moments, where one of the two is a declared solver's: the engine "
-                        'integrates the set of a moving solver alone, so it does not run one that follows '
-                        'it or that it follows',
+                        f'{name}: a rate that moves, read by a set built again without its own set',
+                        kind='moving_read',
+                    )
+                moving[index] = True
+                if made[owner].way == DECLARED:
+                    raise SimulationError(
+                        f'{connected.flows[0]}: a request or a capacity of a set of stores reads {name}, a '
+                        "rate or a result of a declared solver's set that moves between moments. The "
+                        'engine does not integrate a set of stores with a moving solver (docs/known-issues.md)',
                         kind='moving_read',
                     )
                 together[root(index)] = root(owner)
+        for index, connected in enumerate(made):
+            if connected.way == DECLARED and moving[index] and not connected.moves:
+                # A declared solver's set that follows a set that moves moves too (`MovingDeclared`).
+                made[index] = replace(connected, moves=True, group=replace(connected.group, moves=True))
         joined = {}
         for index in range(len(made)):
             joined.setdefault(root(index), []).append(index)

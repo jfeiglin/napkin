@@ -282,6 +282,43 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   decides again after each cut of a step, about twice as long (L2).
 - `napkin`'s prediction of the deadlines of the groups of sets, which nothing read once each step
   ends at each moment, is deleted with the effects of stages that served it (L2).
+- Fixed: a step of the cap whose end the clock rounds up no longer repeats with no end. Past 64 h the
+  floats are twice as far apart, so a step of 1 h could end 7e-15 h past the cap; the cap read the
+  field inside it, did not use it, and the same step came again. A step that ends at the start plus the
+  cap, as the solver adds them, is a step of the cap (L2).
+- Changed: a declared solver whose flows read the rate of a set that moves between moments follows
+  that set, step by step, and the run goes on; it stopped with `moving_read`. A set of stores that
+  reads the rate of a moving declared solver still stops with `moving_read`, and two solvers that read
+  one another stop with `rate_relation` ([known issues](docs/known-issues.md)) (L2).
+- The parity tests of a resumed run ask for the record of the run with no stop, bit for bit (L2).
+- `napkin`, `napkin.engine` and `napkin.model` export their names through one helper,
+  `napkin._exports`, which `tests/architecture/test_exports.py` guards. `napkin.edits_for`,
+  `napkin.store.use` and `napkin.store.default_directory`, which the notebook of heat_wave_blackout
+  uses, are public ([docs/python-api.md](docs/python-api.md)) (audit 4.6) (Z2).
+- Changed: each refusal of a part of a declared solver has one code and one message in the language
+  and in `Builder`. An unknown that is a yes/no or a member of an enum gets the code `nonlinear`, an
+  unknown of another type the code `type`; `given` of `Builder` raises `ProgramError` (`solver_input`)
+  in place of `TypeError`, and the checker refuses a bound that is not an expression in place of
+  failing on it (Z2).
+- [docs/compiler.md](docs/compiler.md) names the joins of two solvers that only the run refuses, and
+  each has a test of its kind (Z2).
+- Changed: a coordinate of a distance solve past its bound by more than `EXACT_MET` stops the solve
+  with `numerical`, where it was clipped onto the bound; within that band it goes onto the bound. No
+  case of `tools/verify.py` reaches it. The overflow of a step below the smallest normal float is
+  filtered where it starts (Z2).
+- `tools/bench/paired.py` times the timing cases of `tools/verify.py` on two commits, in place of the
+  benchmark that wrapped eleven methods of the engine by name (audit 6.4). The release check also runs
+  the everyday tests on Python 3.12. `^n` is typeset as the model writes it. `CONTRIBUTING.md` lists
+  the one module of each mechanism with its guard, the tiers of tests and the tools (Z2).
+- The private parts of SciPy that the engine uses (the nodes of Radau, a snapshot and restore of a
+  solver, the end of its interval, a watch on its evaluations, the error estimate of DOP853) are in one
+  module, `napkin/engine/continuous/scipy_adapter.py`. Its contract test pins what each gives with the
+  installed SciPy, so a release of SciPy that breaks one fails that test, and
+  `tests/architecture/test_scipy.py` fails if another module of the engine uses a private part of SciPy.
+  No answer changes (audit 5.11) (A1).
+- Sparse and Component read their collections through the one `Collection` object of the plan, as
+  every other reader does; the plan's views of the reads by kind (`Plan.reductions`, `Plan.keyed`,
+  `Plan.dynamic`) are deleted. No answer changes (audit 5.1) (F5).
 - `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
   `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
   heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).

@@ -128,21 +128,6 @@ def number_reading(value):
     return mantissa + '×10' + str(int(power)).replace('-', '−') if e else mantissa
 
 
-def unit_reading(text):
-    """A unit: each `^n` after text that is not itself a power is the superscript n; any other `^n`
-    is text."""
-    out, piece, at = '', '', 0
-    for found in re.finditer(r'\^(-?[0-9]+)', text):
-        piece += text[at : found.start()]
-        at = found.end()
-        if piece:
-            out += piece + found.group(1).replace('-', '−')
-            piece = ''
-        else:
-            piece = found.group()
-    return out + piece + text[at:]
-
-
 class Reader:
     """The reading of a node: the texts of its parts, in reading order, as the module's text says
     they look. The bar of a fraction reads `/`, a radical `√` and a brace `{`."""
@@ -169,7 +154,7 @@ class Reader:
         if isinstance(node, Sym):
             return symbol(node.key)
         if isinstance(node, Num):
-            return number_reading(node.value) + ('' if node.unit is None else unit_reading(node.unit))
+            return number_reading(node.value) + (node.unit or '')
         if isinstance(node, Text):
             if isinstance(node.word, bool):
                 return 'true' if node.word else 'false'
@@ -572,31 +557,28 @@ def test_a_membership_has_its_interval_in_brackets_drawn_around_a_tall_end():
 
 
 def test_symbols_and_the_time_are_italic_and_the_rest_upright():
-    node = built('max(a, 3) * exp(t) + q(2, "m^2/s") + clip(b, 0, 1)')
+    node = built('max(a, 3) * exp(t) + q(2, "m/s") + clip(b, 0, 1)')
     atoms = atoms_of(node, lambda key: ('W', '', None))
     for atom in atoms:
         assert atom.italic == (atom.text in ('W', 't'))
     assert {atom.text for atom in atoms if atom.kind == 'function'} == {'max', 'exp', 'clip'}
-    assert [atom.text for atom in atoms if atom.kind == 'unit'] == ['m', '2', '/s']
+    assert [atom.text for atom in atoms if atom.kind == 'unit'] == ['m/s']
 
 
-def test_a_unit_follows_its_number_after_a_space_and_its_power_is_a_superscript():
-    atoms = atoms_of(Num(12, 'm^2'))
-    digits, unit, power = by_text(atoms, '12'), by_text(atoms, 'm'), by_text(atoms, '2')
+def test_a_unit_follows_its_number_after_a_space():
+    atoms = atoms_of(Num(12, 'person*year'))
+    digits, unit = by_text(atoms, '12'), by_text(atoms, 'person*year')
     assert unit.x > digits.box.right and not unit.italic
-    assert power.size < unit.size and power.y < unit.y and power.x >= unit.box.right
 
 
 @pytest.mark.parametrize('unit', UNITS)
-def test_a_unit_reads_as_its_text_with_each_power_after_text_a_superscript(unit):
+def test_a_unit_reads_as_its_text_on_the_line_of_its_number(unit):
+    """A unit of the language has no power: names joined by `*` and `/`, as the model writes them."""
     atoms = atoms_of(Num(12, unit))
-    assert ''.join(atom.text for atom in atoms) == '12' + unit_reading(unit)
+    assert ''.join(atom.text for atom in atoms) == '12' + unit
     pieces = [atom for atom in atoms if atom.kind == 'unit']
-    assert all(not atom.italic for atom in pieces)
-    for atom in pieces:
-        power = atom.size < atoms[0].size
-        assert power == (atom.y < atoms[0].y)
-        assert not power or re.fullmatch('−?[0-9]+', atom.text)
+    assert pieces and all(not atom.italic for atom in pieces)
+    assert all((atom.size, atom.y) == (atoms[0].size, atoms[0].y) for atom in pieces)
 
 
 def test_a_number_with_an_exponent_is_times_ten_with_a_superscript():

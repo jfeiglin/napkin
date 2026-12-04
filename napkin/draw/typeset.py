@@ -17,8 +17,8 @@ The look:
 - A symbol is italic. A subscript of one letter is italic; any other subscript (a word, a number) is
   upright. The prime follows the base, and the subscript follows the prime.
 - A number, a unit, a function's name, a named value and the words "if" and "otherwise" are upright. A
-  unit follows its number after a thin space; a power of a unit (`m^2`) is a superscript. A number with
-  an exponent is `1.5 × 10` with the exponent as a superscript.
+  unit follows its number after a thin space, as the model writes it (names joined by `*` and `/`). A
+  number with an exponent is `1.5 × 10` with the exponent as a superscript.
 - `*` is `·`, `-` is the minus sign `−`, `<=` is `≤`, `>=` is `≥`, `==` is `=`, `!=` is `≠`, `and`, `or`
   and `not` are `∧`, `∨` and `¬`, and a line of an event is `S ← v`. The time is an italic `t`. A
   membership test is `x ∈ [lo, hi]`, as the model writes it (`x in [lo, hi]`): `∈` is a relation, and
@@ -77,7 +77,6 @@ Every position is on the grid of 0.5 px (`layout.half`, `layout.up`), and so is 
 from __future__ import annotations
 
 import math
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -173,7 +172,6 @@ _CMP = {'<': '<', '<=': '≤', '>': '>', '>=': '≥', '==': '=', '!=': '≠'}
 _SIGNS = {'+': '+', '-': '−', '*': '·', '/': '/'}
 _LOGIC_SIGNS = {'and': '∧', 'or': '∨'}
 _LIST_NAMES = {'sum': 'Σ'}
-_POWER = re.compile(r'\^(-?[0-9]+)')
 _GREEK_SMALL = {
     'alpha': 'α',
     'beta': 'β',
@@ -499,24 +497,6 @@ def _number_text(value):
     return (mantissa, str(int(power))) if e else (text, None)
 
 
-def unit_parts(text):
-    """The parts of a unit, as `notation.unit` reads them: (text, power or None). A power after nothing,
-    or after a power, is text."""
-    parts, piece, at = [], '', 0
-    for found in _POWER.finditer(text):
-        piece += text[at : found.start()]
-        at = found.end()
-        if piece:
-            parts.append((piece, found.group(1)))
-            piece = ''
-        else:
-            piece = found.group()
-    piece += text[at:]
-    if piece:
-        parts.append((piece, None))
-    return parts
-
-
 def _minus(text):
     return text.replace('-', '−')
 
@@ -569,13 +549,8 @@ class _Setter:
         return _row(*parts)
 
     def unit(self, text, size):
-        parts = []
-        for piece, power in unit_parts(text):
-            run = _run(piece, size, 'unit')
-            if power is not None:
-                run = self.superscript(run, _run(_minus(power), scaled(size, SCRIPT), 'unit'), size)
-            parts.append(run)
-        return _row(*parts)
+        """A unit, as the model writes it: one upright run (`notation.unit`)."""
+        return _row(_run(text, size, 'unit'))
 
     def clock(self, letter, key, size):
         sub = _shift(self.symbol(key, scaled(size, SCRIPT)), half(SUB_DROP * size))
