@@ -241,16 +241,18 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - Changed: `sum(...)` has the sign of a sum, as `x + y` has, so a proof that a value never falls holds
   for `x += sum(a, 0)` with `a >= 0`. A refusal of a projection of a dynamic collection names the
   member (F6).
-- Changed: each comparison floor comes from the program and its declared scales, and reads no value
+- Changed: each comparison floor comes from the program and its declared scales, once for each plan,
+  and reads no value of the run; a declared scale that reads an input is evaluated once, at the start
   of the run. A read that can select among the arms of a conditional, the members of a keyed read, a
-  lookup or a `where` has the largest of their floors, whichever the run selects; a value that a
-  stage defines again, and a collection that grows in the run, take the largest floor of the
-  definitions and the members so far. A number that no quantity supplies scales a floor by the values
-  that the program gives it, and counts as one where the run gives it. The read plumbing of
-  the floors goes from the core and the engine, and the manifest of a record no longer holds
-  `comparison_factor`: readers take it from the manifest's numerics. No case of `tools/verify.py`
-  changes; a decision on a difference between the old floor and the new, larger one changes in 13
-  tests (decision D6; numerics.md; an amendment under change 40) (F6).
+  lookup or a `where` has the largest of their floors, whichever the run selects. A value that a stage
+  defines again, and a collection that grows in the run (the occurrences of an event, the flows of an
+  endpoint), take the largest floor of every definition and every member that the program can make; a
+  parameter or a local takes its declared scale, else the size of its unit. A number that no quantity
+  supplies scales a floor by the values that the program gives it, and counts as one where the run
+  gives it. The read plumbing of the floors and every clear of their cache go, and the manifest of a
+  record no longer holds `comparison_factor`: readers take it from the manifest's numerics. No case of
+  `tools/verify.py` changes; a decision on a difference between an old floor and a new, larger one
+  changes in 20 tests (decision D6; numerics.md; an amendment under change 40) (F6).
 - `napkin.dynamics` reads the engine through one module, `napkin/engine/field.py`: the rates of a run
   at a state and a time (`Field`) and the start of a run (`at_start`), with the method of
   `Configuration.method`. A run starts one way (`Run.prepare`): the second start that only the analyses
