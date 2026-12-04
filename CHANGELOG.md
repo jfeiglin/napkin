@@ -180,8 +180,9 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   fits each reduction from the histories of its entries, and the second, exact history of a reduction
   goes: no record changes (audit 5.1) (F5).
 - Changed: the checks of a declared solver refuse a lookup that its solver keys by a field that the
-  solver determines, `by(k).at(x).k` (`solver_form`). The run selected the member before the solve, by
-  the keys from before it, so the constraint could be false at the answer for the whole run (F5).
+  solver determines, `by(k).at(x).k`, also through an input of the solver (`solver_form`). The run
+  selected the member before the solve, by the keys from before it, so the constraint could be false
+  at the answer for the whole run; through an input, the run stopped on an internal assertion (F5).
 - `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
   `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
   heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).
