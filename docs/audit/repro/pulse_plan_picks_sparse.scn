@@ -1,6 +1,8 @@
 # Section 3.2 of the audit. pulse_three_answers.scn with an endpoint capacity that never binds.
-# The plan now chooses Sparse itself, and `seen` reads 0 L at 19 h in place of 2 L. No failure.
-scenario "The plan chooses Sparse, and the pulse is lost"
+# At the audit the capacity made the plan choose Sparse, and `seen` read 0 L at 19 h in place of
+# 2 L, with no failure. Since L3 the plan chooses Component; both read 2 L (Sparse since repair 1).
+# tests/audit/test_repro_feedback.py runs this model on Sparse too.
+scenario "A pulse beside an endpoint capacity that never binds"
     horizon 19 h
 
 tank:
