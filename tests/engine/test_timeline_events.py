@@ -15,6 +15,7 @@ import math
 import pytest
 
 from napkin.engine import read, run
+from napkin.engine.failures import SimulationError
 from napkin.engine.timeline import Plan, Run
 from napkin.program.build import (
     SINK,
@@ -321,3 +322,33 @@ def test_a_store_of_an_occurrence_finishes_empty_within_the_roundoff_of_its_traf
     assert record.failure is None, record.failure
     batch, bulk = read(record, program, ['yard.job#0.batch', 'yard.bulk'], [2.0])
     assert 1e-9 < batch.values[0] < 1e-8 and bulk.values == (1e8,)
+
+
+def ranged_entries():
+    """A run of a yard whose input `limit` and the parameter `amount` of its event `take` each have the
+    range [0 L, 10 L], at its start: the configuration sets the input to 5 L."""
+    b = Builder(UNITS)
+    b.entity(
+        'yard',
+        input_('limit', 'L', 0, lower=0, upper=10),
+        event('take', param('amount', 'L', lower=q(0, 'L'), upper=q(10, 'L')), after(q(1, 'h'))),
+    )
+    inputs = (InputValue('yard', 'limit', Quantity(5, 'L')),)
+    engine = Run(Plan.of(b.finish(), Configuration(Request(2), inputs=inputs)))
+    engine.prepare()
+    return engine
+
+
+@pytest.mark.parametrize('number', [math.inf, -math.inf, math.nan])
+def test_a_number_that_is_not_finite_is_outside_every_finite_range(number):
+    """The band of a range's end at an infinite number is infinite, and no number is within that of a
+    NaN: a number that is not finite has no band, as a start value has none (`Run.start_ranged`). An
+    input outside its range [0 L, 10 L] is refused (`Run.admitted`), and a parameter there stops the
+    run at the start of its occurrence. No program gives such a number: the configuration takes a
+    finite quantity, and an evaluation gives a finite number, so the run is given it directly here."""
+    engine = ranged_entries()
+    assert engine.admitted('yard.limit', *engine.bounds['yard.limit'], 10.000000005)
+    assert not engine.admitted('yard.limit', *engine.bounds['yard.limit'], number)
+    with pytest.raises(SimulationError) as stopped:
+        engine.occurrences.register('yard', 'take', (number,))
+    assert stopped.value.kind == 'outside_range'

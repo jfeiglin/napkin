@@ -460,9 +460,12 @@ class Run:
         return band_width(self.plan.units.comparisons.factor, self.own_scale(name), a, b)
 
     def admitted(self, name, low, high, value):
-        """An input or parameter is inside its declared range up to the comparison band."""
+        """An input or parameter is inside its declared range up to the comparison band. A number
+        that is not finite has no band: outside its range, it is past any band (`start_ranged`)."""
         if low <= value <= high:
             return True
+        if not math.isfinite(value):
+            return False
         end = low if value < low else high
         return abs(value - end) <= self.comparison_band(name, value, end)
 
