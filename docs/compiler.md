@@ -311,7 +311,7 @@ of napkin but `napkin.core`.
 | `program/refs.py` | What an expression reads: a `Path` from a start (`THIS`, `ROOT`, `ITEM`, `Named`, `Local`, a collection) through named steps, and the reads that the language writes as calls |
 | `program/config.py` | The configuration: inputs, mode, seed, limits, budgets, numerical settings and the request |
 | `program/record.py` | The record of a run: histories of pieces, the trace and the manifest |
-| `program/check.py` | The checker and the resolver of paths |
+| `program/check.py` | The checker, the resolver of paths, and the paths of a program resolved (`resolved`) |
 | `program/build.py` | The builder |
 | `program/canonical.py` | The canonical bytes of a program and of a configuration, and `decode`, which reads them back |
 | `program/artifact.py` | The program as a file, with its side table and its versions |
@@ -412,12 +412,35 @@ answer to build the program, or to give the message at the column of the operati
 | Rules of distribution parameters | Calls `check.distribution_rule` | `check.distribution` |
 | Order of an event's plain locals (D14) | None | `check.local_order` |
 | Forms of declared solvers | A yes/no or a member of an enum as an unknown or a determined value (`nonlinear`), where it is declared | `model/solvers.py`, `problems`. The checker refuses an unknown that is not a number (`kind`) |
+| What a path names, its type, and whether it is fixed for the run | Resolves the names of the text before any part exists: each read gets the type that the inference above needs, and a bare name is found from its place (a field of the member that a `where` tests, a capture, a local). A read is fixed by the rule of the text (`fixed_kind`: an input, a link, or a collection of fixed members), for the fields that a `where` tests, a keyed read and an assertion over inputs | `check.resolved(program)`, the one resolution of the paths of a program (below) |
 | Names, writes, lifetimes, ends of flows, links | Its own copy, at the line and the column | The checker's copy |
 
 The rules of the last row are written twice
 ([audit 3.9](audit/README.md#39-the-two-front-ends-accept-different-programs)). Each moves to the
 checker alone, one code at a time, when the refusal of the checker keeps its line, its column and its
 message.
+
+**The paths of a program, resolved.** `check.resolved(program)` gives a `check.Paths`, made once for
+each program and kept for the last programs that asked. `paths.of(path, scope)` gives each path of
+each scope once, as a `check.Resolved`: what its start and each of its steps name (`chain`, a
+`check.Found` each, from `Resolver.chain`), the type and unit of a read of it (`domain`, in the
+algebra of `core/units.py`), and whether it is fixed for the run (`fixed`). One rule says what is
+fixed (`check.fixed`): a member, an input and a link. A path is fixed when it names one of these
+through no occurrences of an event, and when each lookup on its way has a fixed key. A `where` may
+also read what is fixed for the life of its member: the ends of a flow, and the arguments and the
+start time of an occurrence (`where_live`). `paths.bare(name, scope)` gives what a bare name declares,
+and `paths.step(found, name)` what one step names. Its readers:
+
+- the checker: the type of each read (`typed`), and each second look at a path: a `where` test, the
+  end of a flow, the selector of a `switch`, a bare name of an event, the input of a solver;
+- the setup's reports (`check.reports`);
+- `program/proofs.py`: `Proofs` follows what each step names member by member. A link names its
+  member, a collection its members, an entity parameter each member of its template, and a reference
+  to an occurrence each occurrence of its event. A read is fixed when the table says so and when it
+  names one thing of one member.
+
+`program/reach.py`, `model/solvers.py` and the plan (`engine/timeline/plan.py`) make a `check.Resolver`
+of their own, and the plan also resolves each path again with its own resolver.
 
 ## Diagnostics
 

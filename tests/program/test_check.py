@@ -3,8 +3,9 @@
 Each case builds the smallest program that breaks one invariant that an engine relies on, and
 `finish()` refuses it with the code of that invariant and the origin of the part. Two cases that the
 builders cannot write (a node with a name that has no read, a constant None) change a record of a
-valid program. The last tests show what the rules permit: the forms that the spec gives as the right
-way to write what a refused case tried.
+valid program. The tests that follow show what the rules permit: the forms that the spec gives as the
+right way to write what a refused case tried. The last tests read the paths of a program resolved
+(`check.resolved`), the one table by which the checker and the proofs know what each path names.
 """
 
 import re
@@ -16,6 +17,7 @@ import pytest
 import napkin.program.build as builders
 import napkin.program.check as checker
 from napkin.core import expr as nodes
+from napkin.core import units
 from napkin.program import parts as p
 from napkin.program.build import (
     BOOL,
@@ -65,8 +67,10 @@ from napkin.program.build import (
     value,
     when,
 )
-from napkin.program.check import ProgramError, check
-from napkin.program.refs import Distribution, Expr, Formula
+from napkin.program.check import Found, ProgramError, Scope, check
+from napkin.program.config import Configuration, Request
+from napkin.program.proofs import Proofs
+from napkin.program.refs import THIS, Distribution, Expr, Formula, Local, Named, Path
 
 from .examples import UNITS
 
@@ -544,3 +548,96 @@ def test_a_flow_of_an_event_may_end_at_an_entity_parameters_store():
     )
     b.setup(start(keeper.pour, keeper))
     assert check(b.finish()) == ()
+
+
+def located_tank():
+    """A tank with an input, a link to a place, a flow, an event that takes a place and a solver
+    with two inputs; and two formulas that read the size of the place that a lookup by size finds,
+    by a fixed key and by a key that moves."""
+    b = Builder(UNITS)
+    place = b.template('Place', input_('size', 'L', 1), value('level', 'L', 0))
+    b.member(place, 'north', size=q(2, 'L'))
+    b.member(place, 'south', size=q(3, 'L'))
+    by_size = place.instances.by('size')
+    tank(
+        b,
+        input_('rate', 'L/h', 1),
+        link('home', 'Place'),
+        flow('drain', this.water, SINK, request=q(1, 'L/h')),
+        event('go', param('spot', ref_to('Place')), after(q(1, 'h'))),
+        value('steady', 'L', formula(by_size.at(this.home.size).size)),
+        value('moving', 'L', formula(by_size.at(this.water).size)),
+        solver(
+            's', given('cap', this.home.size), given('now', this.water), unknown('x', 'L'), minimize(local.x)
+        ),
+        home='north',
+    )
+    return b.finish()
+
+
+def formula_read(template, name):
+    """The one path that the formula `name` of a template reads."""
+    ((_, path),) = template.part(name).init.expr.reads
+    return path
+
+
+def test_the_paths_of_a_program_are_resolved_once():
+    """`check.resolved(program)`: what each path names in a scope, at its start and at each step
+    (`chain`), and the type and unit of a read of it (`domain`), found once for each program and read
+    by the checker and the proofs alike. What gives an expression no value, a flow, has no domain; a
+    path that names nothing ends in None, without a refusal."""
+    program = located_tank()
+    paths = checker.resolved(program)
+    assert checker.resolved(program) is paths
+    assert Proofs(program, Configuration(Request(1))).paths is paths
+    tank_, place = program.template('tank'), program.template('Place')
+    on_tank = Scope(tank_)
+    water = paths.of(Path(THIS, ('water',)), on_tank)
+    assert paths.of(Path(THIS, ('water',)), on_tank) is water
+    assert water.chain == (Found('member', tank_), Found('value', tank_.part('water'), tank_))
+    assert water.domain == units.Unit((('volume', 1),))
+    linked = Found('value', tank_.part('home'), tank_)
+    size = paths.of(Path(THIS, ('home', 'size')), on_tank)
+    assert size.chain[1:] == (linked, Found('value', place.part('size'), place))
+    assert paths.of(Path(THIS, ('home',)), on_tank).domain == units.Unit(kind='entity of Place')
+    rate = units.Unit((('time', -1), ('volume', 1)))
+    assert paths.of(Path(THIS, ('drain', 'request')), on_tank).domain == rate
+    assert paths.of(Path(THIS, ('drain',)), on_tank).domain is None
+    nowhere = paths.of(Path(THIS, ('nowhere',)), on_tank)
+    assert (nowhere.chain, nowhere.domain, nowhere.fixed) == ((Found('member', tank_), None), None, False)
+    # A bare name of a solver's input is its binding, and a path from it names what its source names.
+    in_solver = Scope(tank_, solver=tank_.part('s'))
+    assert paths.bare('cap', in_solver) == Found('input', tank_.part('s').inputs[0], tank_.part('s'))
+    assert paths.found(Path(Local('cap')), in_solver) == size.found
+
+
+def test_a_path_is_fixed_when_it_names_what_is_fixed_by_what_is_fixed():
+    """The one rule of fixedness. A path names what keeps one value for the run when it names a
+    member, an input or a link (`check.fixed`); it is fixed (`Resolved.fixed`) when it also selects
+    that by what is fixed: not through the occurrences of an event, which a start adds to, a lookup
+    by a fixed key, an input of a solver by a fixed source."""
+    program = located_tank()
+    paths = checker.resolved(program)
+    tank_ = program.template('tank')
+    on_tank, in_solver = Scope(tank_), Scope(tank_, solver=tank_.part('s'))
+    spot = Path(Named('tank'), ('go', 'occurrences', 'spot'))
+    # (path, scope, whether it names what is fixed, whether it is fixed)
+    cases = [
+        (Path(THIS), on_tank, True, True),  # a member
+        (Path(THIS, ('water',)), on_tank, False, False),  # a stored value
+        (Path(THIS, ('rate',)), on_tank, True, True),  # an input
+        (Path(THIS, ('home',)), on_tank, True, True),  # a link
+        (Path(THIS, ('home', 'size')), on_tank, True, True),  # an input of the member linked
+        (Path(THIS, ('home', 'level')), on_tank, False, False),
+        (Path(THIS, ('steady',)), on_tank, False, False),  # a formula, whatever it reads
+        (Path(THIS, ('drain',)), on_tank, False, False),
+        (formula_read(tank_, 'steady'), on_tank, True, True),  # found by a fixed key
+        (formula_read(tank_, 'moving'), on_tank, True, False),  # found by a key that moves
+        (spot, Scope(), True, False),  # the place that each occurrence of `go` takes
+        (Path(Local('cap')), in_solver, True, True),  # an input of a solver bound to an input
+        (Path(Local('now')), in_solver, False, False),
+        (Path(Local('x')), in_solver, False, False),  # an unknown of the solver
+    ]
+    for path, scope, names_fixed, fixed in cases:
+        resolved = paths.of(path, scope)
+        assert (checker.fixed(resolved.found), resolved.fixed) == (names_fixed, fixed), path

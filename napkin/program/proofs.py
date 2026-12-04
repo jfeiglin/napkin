@@ -78,6 +78,7 @@ from __future__ import annotations
 from copy import copy
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
+from functools import cached_property
 
 from ..core import expr as nodes
 from ..core.comparisons import Comparisons
@@ -85,6 +86,7 @@ from ..core.errors import ExpressionError
 from ..core.evaluation import checked_value
 from ..core.units import UnitSystem, rational
 from . import parts as p
+from .check import FIXED_PROPERTIES, Found, Scope, resolved
 from .reach import _Reach, reach
 from .record import Key
 from .refs import (
@@ -240,7 +242,8 @@ def _formula(point):
 @dataclass(frozen=True, eq=False)
 class _At:
     """Where an expression is read: its template and member (none for the root), and the event,
-    trigger or solver whose bare names it reads. In a predicate, item is its collection entry."""
+    trigger or solver whose bare names it reads. In a predicate, item is its collection entry, and
+    found what the checker resolves the entry to (`check.Scope.item`)."""
 
     template: p.Template | None = None
     member: p.Member | None = None
@@ -248,6 +251,12 @@ class _At:
     trigger: p.Trigger | None = None
     solver: p.Solver | None = None
     item: tuple | None = None
+    found: Found | None = None
+
+    @cached_property
+    def scope(self):
+        """The checker's scope of what is read here (`check.Scope`), by which a path is resolved."""
+        return Scope(self.template, self.event, self.trigger, self.solver, self.found)
 
     @property
     def owner(self):
@@ -321,6 +330,7 @@ class Proofs:
 
     def __init__(self, program, configuration, changes=()):
         self.program = program
+        self.paths = resolved(program)  # what each path names, as the checker resolves it
         self.rows = {
             member.id: (template, member) for template in program.templates for member in template.members
         }
@@ -375,28 +385,32 @@ class Proofs:
         """What a path names, member by member: [(point, whether it is the one)]. A point is a tuple
         whose first item is its kind: `member`, `root`, `value` (owner, part, scope), `flow` (owner,
         flow, scope), `leg` of a route, `rate` (a property of a flow), `event`, `occurrences`,
-        `occurrence`, `solver` or `other` (a description). A lookup whose key moves is `other`, but
-        with `moving`, which a writer's target takes, its members. A named collection is the
-        collection that it names (spec, "Collections, keys and projections"), of a member, of the root
-        or a local of an event: a path that steps into it reads its init, so a read over it is the
-        read over the collection written in its place. The walk goes on a stack of its own
-        (`_walked`): a chain of named collections, each read through the one before, of any length
-        needs no recursion of Python."""
+        `occurrence`, `solver` or `other` (a description). What the start and each step name is the
+        checker's (`check.resolved`): the proof follows it on each member, through the member's links,
+        each member of a collection or of an entity parameter's template, and the occurrences of an
+        event. A lookup whose key moves is `other`, but with `moving`, which a writer's target takes,
+        its members. A named collection is the collection that it names (spec, "Collections, keys
+        and projections"), of a member, of the root or a local of an event: a path that steps into it
+        reads its init, so a read over it is the read over the collection written in its place. The
+        walk goes on a stack of its own (`_walked`): a chain of named collections, each read through
+        the one before, of any length needs no recursion of Python."""
         return _walked(self._points(path, at, moving))
 
     def _points(self, path, at, moving, selection=None):
         """The computation of `points` (`_walked`). When building an evidence trail, keep the
         reads that select these points as well as the projected fields."""
-        found = yield self._start(path.start, at, moving, selection)
-        for step in path.steps:
+        chain = self.paths.of(path, at.scope).chain
+        found = yield self._start(path.start, chain[0], at, moving, selection)
+        for step, named in zip(path.steps, chain[1:], strict=True):
             after = []
             for point, one in found:
-                stepped = yield self._step(point, step, selection)
+                stepped = yield self._step(point, step, named, selection)
                 after += [(each, one and also) for each, also in stepped]
             found = after
         return found
 
-    def _start(self, start, at, moving, selection):
+    def _start(self, start, found, at, moving, selection):
+        """The points of the start of a path, which names `found` (`check.Found`)."""
         if isinstance(start, This):
             return [(('member', at.template, at.member), True)]
         if isinstance(start, Item) and at.item is not None:
@@ -409,26 +423,29 @@ class Proofs:
         if isinstance(start, Local):
             return (yield self._local(start.name, at, selection))
         if isinstance(start, Instances):
-            template = self.program.template(start.template)
-            return [(('member', template, member), True) for member in template.members]
+            return [(('member', found.part, member), True) for member in found.part.members]
         if isinstance(start, Literal):
-            found = []
+            points = []
             for item in start.items:
-                found += yield self._points(item, at, moving, selection)
-            return found
+                points += yield self._points(item, at, moving, selection)
+            return points
+        # The member that a `where` tests or a `by` keys is one of its source's, as the checker has it.
+        item = None if found is None else replace(found, many=False)
         if isinstance(start, By):
             source = replace(selection, keys=False) if selection is not None and selection.keys else selection
-            found = yield self._points(start.source, at, moving, source)
+            points = yield self._points(start.source, at, moving, source)
             if selection is not None and selection.keys:
-                for point, one in found:
-                    selection.reads.append((Path(ITEM, (start.key,)), replace(at, item=point), one))
-            return found
+                for point, one in points:
+                    selection.reads.append(
+                        (Path(ITEM, (start.key,)), replace(at, item=point, found=item), one)
+                    )
+            return points
         if isinstance(start, Where):
-            found = yield self._points(start.source, at, moving, selection)
+            points = yield self._points(start.source, at, moving, selection)
             if selection is not None:
-                for point, one in found:
-                    selection.expression(start.test, replace(at, item=point), one)
-            return [(point, False) for point, _ in found]
+                for point, one in points:
+                    selection.expression(start.test, replace(at, item=point, found=item), one)
+            return [(point, False) for point, _ in points]
         if isinstance(start, Lookup):
             if not moving and not (yield self._fixed(start.key.node, dict(start.key.reads), at)):
                 return [(('other', 'a keyed read whose key moves, which can select a smaller value'), True)]
@@ -437,8 +454,8 @@ class Proofs:
             if selection is not None:
                 selection.expression(start.key, at)
                 source = replace(selection, keys=True)
-            found = yield self._points(start.source, at, moving, source)
-            if not moving and any(point[0] == 'occurrences' for point, _ in found):
+            points = yield self._points(start.source, at, moving, source)
+            if not moving and any(point[0] == 'occurrences' for point, _ in points):
                 # A fixed cutoff fixes the time sought, not the set of occurrences already
                 # created at that time. A later start below the cutoff can change the selection.
                 return [
@@ -449,123 +466,118 @@ class Proofs:
                     ('occurrence', *point[1:4]) if point[0] == 'occurrences' and point[4] is None else point,
                     False,
                 )
-                for point, _ in found
+                for point, _ in points
             ]
         return [(('other', 'the member of a where'), True)]
 
     def _local(self, name, at, selection):
-        """A bare name: an input or an unknown of a solver, a capture of a trigger, or a parameter, a
-        local (a named collection: its members) or a flow of an event."""
-        if at.solver is not None:
-            for binding in at.solver.inputs:
-                if binding.name == name:
-                    return (yield self._points(binding.source, _At(at.template, at.member), False, selection))
-            if any(unknown.name == name for unknown in at.solver.unknowns):
-                return [(('other', f'{name}, an unknown of {at.solver.origin}'), True)]
-        if at.trigger is not None:
-            for capture in at.trigger.captures:
-                if capture.name == name:
-                    if selection is not None:
-                        selection.expression(capture.init, at)
-                    return [(('other', f'{name}, a capture of {at.trigger.origin}'), True)]
-        if at.event is not None:
-            for part in (*at.event.params, *at.event.locals):
-                if part.name != name:
-                    continue
-                if isinstance(part, p.Value) and part.kind == p.COLLECTION:
-                    return (yield self._points(part.init, at, True, selection))
-                if isinstance(part, p.Value) and isinstance(part.type, p.EntityType):
-                    # An entity parameter can pass any member of its template (D13).
-                    template = self.program.template(part.type.template)
-                    return [(('member', template, member), False) for member in template.members]
-                if isinstance(part, p.Value) and isinstance(part.type, p.OccurrenceType):
-                    # A reference names one occurrence of its event, of any member of the template:
-                    # a read through it reads that occurrence's field, as `.at(t)` does.
-                    template = self.program.template(part.type.template)
-                    event = template.part(part.type.event)
-                    return [(('occurrence', template, member, event), False) for member in template.members]
-                kind = 'value' if isinstance(part, p.Value) else 'flow'
-                return [((kind, at.owner, part, at), True)]
-        return [(('other', f'the bare name {name}'), True)]
+        """A bare name, by what it declares (`check.Paths.bare`): an input of a solver (the points of
+        its source), an unknown of a solver, a capture of a trigger, or a parameter, a local (a named
+        collection: its members) or a flow of an event."""
+        found = self.paths.bare(name, at.scope)
+        if found is None:
+            return [(('other', f'the bare name {name}'), True)]
+        if found.kind == 'input':
+            return (yield self._points(found.part.source, _At(at.template, at.member), False, selection))
+        if found.kind == 'unknown':
+            return [(('other', f'{name}, an unknown of {at.solver.origin}'), True)]
+        part = found.part
+        if isinstance(found.owner, p.Trigger):
+            if selection is not None:
+                selection.expression(part.init, at)
+            return [(('other', f'{name}, a capture of {at.trigger.origin}'), True)]
+        if found.kind == 'value' and part.kind == p.COLLECTION:
+            return (yield self._points(part.init, at, True, selection))
+        if found.kind == 'value' and isinstance(part.type, p.EntityType):
+            # An entity parameter can pass any member of its template (D13).
+            template = self.program.template(part.type.template)
+            return [(('member', template, member), False) for member in template.members]
+        if found.kind == 'value' and isinstance(part.type, p.OccurrenceType):
+            # A reference names one occurrence of its event, of any member of the template: a read
+            # through it reads that occurrence's field, as `.at(t)` does.
+            template, event = self.paths.resolver.occurrence_event(part.type)
+            return [(('occurrence', template, member, event), False) for member in template.members]
+        return [((found.kind, at.owner, part, at), True)]
 
-    def _step(self, point, name, selection=None):
-        """The points of one step of a path from a point (`_points`)."""
-        kind = point[0]
+    def _step(self, point, name, found, selection=None):
+        """The points of one step of a path from a point (`_points`): what the step names (`found`,
+        the checker's `Found`, None for nothing) on the point's member."""
+        kind, named = point[0], None if found is None else found.kind
         if kind == 'root':
-            part = self.program.root_value(name)
-            if part is None:
+            if named != 'value':
                 return [(('other', name), True)]
-            if part.kind == p.COLLECTION:
-                return (yield self._points(part.init, _At(), True, selection))
-            return [(('value', '', part, _At()), True)]
+            if found.part.kind == p.COLLECTION:
+                return (yield self._points(found.part.init, _At(), True, selection))
+            return [(('value', '', found.part, _At()), True)]
         if kind == 'member':
             _, template, member = point
-            part = template.part(name) if template is not None else None
             at = _At(template, member)
-            if isinstance(part, p.Value):
+            if named == 'value':
+                part = found.part
                 if part.kind == p.LINK:
                     target = self.program.template(part.type.template)
                     return [(('member', target, target.members[member.link(name)]), True)]
                 if part.kind == p.COLLECTION:
                     return (yield self._points(member.value(name) or part.init, at, True, selection))
                 return [(('value', member.id, part, at), True)]
-            if isinstance(part, p.Flow):
-                return [(('flow', member.id, part, at), True)]
-            if isinstance(part, p.Event):
-                return [(('event', template, member, part), True)]
-            if isinstance(part, p.Solver):
-                return [(('solver', template, member, part), True)]
+            if named == 'flow':
+                return [(('flow', member.id, found.part, at), True)]
+            if named in ('event', 'solver'):
+                return [((named, template, member, found.part), True)]
             return [(('other', name), True)]
         if kind == 'flow':
             _, owner, flow, at = point
-            if name in ('source', 'sink'):
-                end = getattr(flow, name)
+            if named == 'property' and found.name in FIXED_PROPERTIES:
+                end = getattr(flow, found.name)
                 return [] if isinstance(end, p.Outside) else (yield self._points(end, at, True, selection))
-            if name in ('forward', 'backward'):
-                return [(('leg', owner, flow, at, name), True)]
-            for leg in flow.legs:
-                if leg.name == name:
-                    return [(('flow', owner, leg, at), True)]
+            if named == 'leg':
+                return [(('leg', owner, flow, at, found.name), True)]
+            if named == 'flow':
+                return [(('flow', owner, found.part, at), True)]  # a leg of a flow with legs
             return [(('rate', owner, flow, name, at), True)]
         if kind == 'leg':
             _, owner, flow, at, side = point
-            if name in ('source', 'sink'):
-                end = flow.source if (side == 'forward') == (name == 'source') else flow.sink
+            if named == 'property' and found.name in FIXED_PROPERTIES:
+                end = flow.source if (side == 'forward') == (found.name == 'source') else flow.sink
                 return [] if isinstance(end, p.Outside) else (yield self._points(end, at, True, selection))
             return [(('network field', owner, flow, at, (side, name)), True)]
         if kind == 'event':
-            if selection is not None and name == 'occurrences':
+            if named != 'occurrence':
+                return [(('other', name), True)]
+            if selection is not None:
                 selection.reads.append((Path(Named(point[2].id), (point[3].name,)), _At(), True))
-            return (
-                [(('occurrences', *point[1:], None), True)]
-                if name == 'occurrences'
-                else [(('other', name), True)]
-            )
+            return [(('occurrences', *point[1:], None), True)]
         if kind == 'occurrences' and point[4] is None:
-            if selection is not None and name not in p.OCCURRENCE_PROPERTIES:
-                fields = yield self._step(('occurrence', *point[1:4]), name, selection)
+            if selection is not None and named != 'property':
+                fields = yield self._step(('occurrence', *point[1:4]), name, found, selection)
                 return [(field, False) for field, _ in fields]
             return [(('occurrences', *point[1:4], name), True)]
-        if kind == 'occurrence':
+        if kind == 'occurrence' and named in ('value', 'flow'):
             _, template, member, event = point
-            for part in (*event.params, *event.locals):
-                if part.name == name:
-                    at = _At(template, member, event)
-                    return [(('value' if isinstance(part, p.Value) else 'flow', at.owner, part, at), True)]
+            at = _At(template, member, event)
+            return [((named, at.owner, found.part, at), True)]
         if kind == 'value':
-            if selection is not None and name in ('outflow', 'inflow'):
+            if selection is not None and named == 'endpoint':
                 return [(('endpoint', point, name), True)]
             return [(('other', f'{point[2].origin}.{name}, a setting or a property of a value'), True)]
         if kind == 'endpoint':
             _, value, side = point
-            if name == 'flows':
+            if named == 'flow':  # its flows: the connections at the store's side
                 return self._incident(value, side)
             return [(('network field', *value[1:], (side, name)), True)]
-        if kind == 'solver' and any(u.name == name for u in point[3].unknowns):
+        if kind == 'solver' and named == 'unknown':
             return [(point, True)]  # a read of a declared result reads its solver
         if kind == 'other':
             return [(point, True)]  # what follows a part that the proof does not follow
         return [(('other', f'{name} of {kind}'), True)]
+
+    def _chain(self, found, steps):
+        """What each of some steps names from `found` on (`check.Paths.step`): [found, then one for
+        each step, None from a step that names nothing on]."""
+        chain = [found]
+        for step in steps:
+            chain.append(None if chain[-1] is None else self.paths.step(chain[-1], step))
+        return chain
 
     def _incident(self, value, side):
         """The connections on one side of a store, including the appropriate leg of each route."""
@@ -592,17 +604,17 @@ class Proofs:
         return _walked(self._fixed(node, reads, at))
 
     def _fixed(self, node, reads, at):
-        """The computation of `fixed` (`_walked`): the points of each read are found on the stack."""
+        """The computation of `fixed` (`_walked`): each read is fixed for the run by the checker's
+        rule (`check.Resolved.fixed`), and names one point on this member that the proof follows (a
+        lookup whose key moves here names none); the points are found on the stack."""
         for name in nodes.names(node):
             read = reads.get(name)
             if isinstance(read, EnumValue):
                 continue
-            if not isinstance(read, Path):
+            if not isinstance(read, Path) or not self.paths.of(read, at.scope).fixed:
                 return False
             found = yield self._points(read, at, False)
-            if len(found) != 1 or found[0][0][0] not in ('value', 'member'):
-                return False
-            if found[0][0][0] == 'value' and found[0][0][2].kind not in (p.INPUT, p.LINK):
+            if len(found) != 1 or found[0][0][0] == 'other':
                 return False
         return True
 
@@ -919,17 +931,24 @@ class Proofs:
         """The point of a value of an owner: a member, the root (`''`), or the occurrences of an event
         on a receiver (`tank.receive#`, `tank.receive#0`); None when it has no such value."""
         if '#' in owner:
-            receiver, event_name = owner.rsplit('#', 1)[0].rsplit('.', 1)
-            template, member = self.rows[receiver]
-            event = template.part(event_name)
+            template, member, event = self._occurrences(owner)
             at = _At(template, member, event)
-            part = next((each for each in (*event.params, *event.locals) if each.name == name), None)
+            found = self.paths.step(Found('occurrence', event, template), name)
         elif owner:
             template, member = self.rows[owner]
-            part, at = template.part(name), _At(template, member)
+            at = _At(template, member)
+            found = self.paths.step(Found('member', template), name)
         else:
-            part, at = self.program.root_value(name), _At()
-        return ('value', at.owner, part, at) if isinstance(part, p.Value) else None
+            at = _At()
+            found = self.paths.step(Found('root'), name)
+        return ('value', at.owner, found.part, at) if found is not None and found.kind == 'value' else None
+
+    def _occurrences(self, owner):
+        """(template, member, event) of the owner of the occurrences of an event on a receiver
+        (`tank.receive#`, `tank.receive#0`)."""
+        receiver, event_name = owner.rsplit('#', 1)[0].rsplit('.', 1)
+        template, member = self.rows[receiver]
+        return template, member, self.paths.step(Found('member', template), event_name).part
 
     def never_falls(self, key):
         """Whether the value of a record key never falls over the run (edited by the changes, if any),
@@ -1323,7 +1342,11 @@ class Proofs:
         places = self._places
         if owner and '#' not in owner and len(steps) == 1:
             template, member = self.rows[owner]
-            if steps == ('status',) and template.status is not None and template.part('status') is None:
+            if (
+                steps == ('status',)
+                and template.status is not None
+                and self.paths.step(Found('member', template), 'status') is None
+            ):
                 part = Part('status', template.status.origin, owner)
                 places.setdefault(part, (template.status, _At(template, member)))
                 return part
@@ -1336,20 +1359,20 @@ class Proofs:
             places.setdefault(part, point)
             return part
         if '#' in owner:
-            receiver, event_name = owner.rsplit('#', 1)[0].rsplit('.', 1)
-            template, member = self.rows[receiver]
-            event = template.part(event_name)
-            if len(steps) == 1 and steps[0] in p.OCCURRENCE_PROPERTIES:
-                return Part('event', event.origin, receiver)
+            template, member, event = self._occurrences(owner)
+            chain = self._chain(Found('occurrence', event, template), steps)
+            if len(steps) == 1 and chain[1] is not None and chain[1].kind == 'property':
+                return Part('event', event.origin, member.id)
             at = _At(template, member, event)
-            flow = next((each for each in event.locals if each.name == steps[0]), None)
-            points = [(('flow', at.owner, flow, at), True)] if isinstance(flow, p.Flow) else []
+            flow = chain[1] if chain[1] is not None and chain[1].kind == 'flow' else None
+            points = [] if flow is None else [(('flow', at.owner, flow.part, at), True)]
         else:
-            path = Path(Named(owner), steps[:1]) if owner else Path(Root(), steps[:1])
-            points = self.points(path, _At(), True)
+            start = Named(owner) if owner else Root()
+            points = self.points(Path(start, steps[:1]), _At(), True)
+            chain = self.paths.of(Path(start, steps), Scope()).chain
         if points and points[0][0][0] == 'flow':
-            for step in steps[1:]:
-                points = [entry for point, _ in points for entry in _walked(self._step(point, step))]
+            for step, found in zip(steps[1:], chain[2:], strict=True):
+                points = [entry for point, _ in points for entry in _walked(self._step(point, step, found))]
         parts = [part for point, _ in points for part in self._point_parts(point, places)]
         if not parts:
             raise KeyError(f'{key}: no value of the program')
@@ -1411,7 +1434,10 @@ class Proofs:
                 if name == 'actual_rate':
                     value = ('value', owner, declared, at)
                     for incident, definite in self._incident(value, side):
-                        for rate, _ in _walked(self._step(incident, name)):
+                        # A field of a flow, or of the leg of a route in its direction.
+                        direction = incident[4] if incident[0] == 'leg' else ''
+                        named = self.paths.step(Found(incident[0], incident[2], name=direction), name)
+                        for rate, _ in _walked(self._step(incident, name, named)):
                             parts = self._point_parts(rate, places)
                             edges.extend(parts)
                             if definite:
