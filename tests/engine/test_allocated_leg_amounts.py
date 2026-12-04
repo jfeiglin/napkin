@@ -7,28 +7,16 @@ import pytest
 
 from napkin.engine import read
 from napkin.engine.timeline import Plan, Run, dumps, loads
-from napkin.engine.timeline.component import ComponentWay
-from napkin.engine.timeline.declared import DeclaredWay, MovingDeclared
-from napkin.engine.timeline.lines import Lines
-from napkin.engine.timeline.sparse import Sparse
+from napkin.engine.timeline.ways import WAYS
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 from tests.engine.resume_parity import assert_resume_parity
 
-# The method that each test runs on (`Configuration.method`).
-METHOD = {
-    Lines: 'lines',
-    ComponentWay: 'component',
-    Sparse: 'sparse',
-    DeclaredWay: 'declared',
-    MovingDeclared: 'moving_declared',
-}
 
-
-@pytest.mark.parametrize('method', [Lines, ComponentWay, Sparse, DeclaredWay, MovingDeclared])
+@pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
 def test_accepted_leg_amounts_use_the_actual_allocation_through_resume(method):
-    moving = method in (ComponentWay, Sparse, MovingDeclared)
-    declared = method in (DeclaredWay, MovingDeclared)
+    moving = WAYS[method].moves
+    declared = method in ('declared', 'moving_declared')
     ceiling = 'formula(1 L/h + t * 1 L/h/h)' if moving else '1 L/h'
     source = f"""scenario "Constrained delivery"
     horizon 1 h
@@ -59,7 +47,7 @@ plant:
             main.actual_rate <= room
 """
     model = compile_text(source + 'plant.pause.start()\n', {'L': {'volume': 1}, 'h': {'time': 1}})
-    config = replace(model.configuration, method=METHOD[method])
+    config = replace(model.configuration, method=method)
     direct = Run(Plan.of(model.program, config))
     record = direct.run()
     assert record.failure is None, record.failure
@@ -78,7 +66,7 @@ plant:
             if at == 1:
                 assert_resume_parity(model.program, config, record, machine.resume())
             way = machine.ways.instance_of('plant.main')
-            assert type(way) is method
+            assert way.method == method
             for leg, amount in [('main', pay[k]), ('other', local[k])]:
                 posted = way.transferred(f'plant.{leg}', at)
                 assert float(posted) == pytest.approx(float(amount), rel=0, abs=1e-10)

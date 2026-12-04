@@ -28,7 +28,8 @@ from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
 from tests.comparison_bands import band_samples
 
-WAYS = {'component': 'ComponentWay', 'sparse': 'Sparse', 'declared': 'MovingDeclared'}
+# The method that each family of cases runs on (`Way.method`).
+WAYS = {'component': 'component', 'sparse': 'sparse', 'declared': 'moving_declared'}
 TIMES = (Fraction(1, 4), Fraction(3, 4), Fraction(1))
 VARIANTS = ('co-moving', 'crossing', 'inside-band', 'departure', 'late-separation', 'band-exit')
 
@@ -126,7 +127,7 @@ def check_switch_side(seed, family):
     case = (seed, family, variant, op.__name__, start, str(pace), str(origin), str(slope))
     # Each of the three methods counts its evaluations against max_evaluations (evaluation_budget).
     record = machine.run()
-    actual_way = type(machine.ways.instance_of('plant.meter')).__name__
+    actual_way = machine.ways.instance_of('plant.meter').method
     assert actual_way == WAYS[family], (case, actual_way)
     assert record.failure is None and record.end == 1, (case, record.end, record.failure)
 

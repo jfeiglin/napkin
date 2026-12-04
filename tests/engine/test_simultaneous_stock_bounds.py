@@ -40,16 +40,7 @@ yard:
     record = engine.run()
     assert record.failure is None, record.failure
     way = engine.ways.instance_of('yard.small')
-    assert (
-        type(way).__name__
-        == {
-            'lines': 'Lines',
-            'component': 'ComponentWay',
-            'sparse': 'Sparse',
-            'declared': 'DeclaredWay',
-            'moving_declared': 'MovingDeclared',
-        }[method]
-    )
+    assert way.method == method
     at = float(model.configuration.request.horizon)
     # The contact puts each stock on its bound, and each leg keeps the amount of its trajectory
     # (docs/design/decisions.md, change 37).

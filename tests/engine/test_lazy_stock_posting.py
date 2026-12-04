@@ -4,8 +4,6 @@ its stocks (docs/design/decisions.md, change 37)."""
 import pytest
 
 from napkin.engine.timeline import Plan, Run, dumps, loads, read
-from napkin.engine.timeline.family import Family
-from napkin.engine.timeline.lines import Lines
 from napkin.program.build import SOURCE, Builder, after, event, flow, move, named, q, start, this, value
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Configuration, Request
@@ -14,12 +12,12 @@ from tests.engine.test_threshold_transfer_placement import use_method
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
 
 
-@pytest.mark.parametrize('method', [Family, Lines])
+@pytest.mark.parametrize('method', ['family', 'lines'])
 def test_a_stage_moves_one_of_many_stocks_and_leaves_the_others_on_their_method(method):
     builder = Builder(UNITS)
     for i in range(96):
         legs = [flow('fill', SOURCE, this.water, request=q(1, 'L/h'))]
-        if method is Lines:
+        if method == 'lines':
             legs.append(flow('top_up', SOURCE, this.water, request=q(0.25, 'L/h')))
         builder.entity(f'tank{i}', value('water', 'L', 1, lower=0), *legs)
     bank = builder.entity(
@@ -33,11 +31,11 @@ def test_a_stage_moves_one_of_many_stocks_and_leaves_the_others_on_their_method(
     machine = Run(Plan.of(program, Configuration(Request(1))))
     record = machine.run()
     assert record.failure is None
-    assert isinstance(machine.ways.instance_of('tank1.fill'), method)
+    assert machine.ways.instance_of('tank1.fill').method == method
     for i in (95, 0, 95):
         assert machine.level(f'tank{i}.water', 1) > 0
     received, own, untouched = read(record, program, ['bank.received', 'tank0.water', 'tank95.water'], [1])
-    rate = 1 if method is Family else 1.25
+    rate = 1 if method == 'family' else 1.25
     assert (received.values[0], own.values[0], untouched.values[0]) == (1 + rate / 2, rate / 2, 1 + rate)
 
 

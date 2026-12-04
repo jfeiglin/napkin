@@ -7,10 +7,6 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine.timeline import Plan, Run, dumps, loads
-from napkin.engine.timeline.component import ComponentWay
-from napkin.engine.timeline.declared import DeclaredWay, MovingDeclared
-from napkin.engine.timeline.lines import Lines
-from napkin.engine.timeline.sparse import Sparse
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from tests.engine.resume_parity import assert_resume_parity
@@ -18,11 +14,6 @@ from tests.reference.from_program import run_of
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 ALLOWANCE = Fraction(1, 10)
-METHOD = {
-    ComponentWay: 'component',
-    Sparse: 'sparse',
-    MovingDeclared: 'moving_declared',
-}  # what each test runs on
 
 
 def reciprocal(method, held, mean, pause=False):
@@ -55,7 +46,7 @@ plant:
     source += '        after 3 h\n'
     if pause:
         source += '    cut = event():\n        after 1.25 h\n'
-    if method is MovingDeclared:
+    if method == 'moving_declared':
         source += """provider:
     share = solver:
         inputs:
@@ -67,7 +58,7 @@ plant:
     if pause:
         source += 'plant.cut.start()\n'
     model = compile_text(source, UNITS)
-    return replace(model, configuration=replace(model.configuration, method=METHOD[method]))
+    return replace(model, configuration=replace(model.configuration, method=method))
 
 
 def run(model, stops=()):
@@ -97,20 +88,20 @@ def assert_amount(record, mean, held):
             edge,
             method,
             held,
-            id=f'{label}-{method.__name__}-{held}',
+            id=f'{label}-{method}-{held}',
             # Retain both a successful single-leg and a failed mixed-leg
             # MovingDeclared run in regular. Sparse covers every mixed-leg edge.
             marks=pytest.mark.deep
-            if method is MovingDeclared and (edge, held) not in {(0, False), (1, True)}
+            if method == 'moving_declared' and (edge, held) not in {(0, False), (1, True)}
             else (),
         )
         for edge, label in [(-1, 'below'), (0, 'equal'), (1, 'above')]
         for method, held in [
-            (ComponentWay, False),
-            (Sparse, False),
-            (MovingDeclared, False),
-            (Sparse, True),
-            (MovingDeclared, True),
+            ('component', False),
+            ('sparse', False),
+            ('moving_declared', False),
+            ('sparse', True),
+            ('moving_declared', True),
         ]
     ],
 )
@@ -119,16 +110,16 @@ def test_numerical_leg_respects_the_exact_residual_allowance(method, held, edge)
     mean = repr(math.nextafter(limit, 0 if edge < 0 else math.inf) if edge else limit)
     model = reciprocal(method, held, mean)
     engine, record = run(model)
-    assert type(engine.ways.instance_of('plant.watch#0.curved')) is method
+    assert engine.ways.instance_of('plant.watch#0.curved').method == method
     assert_amount(record, mean, held)
 
 
 @pytest.mark.parametrize('mean', ['0.1', repr(math.nextafter(0.1, 1))])
 def test_an_interior_checkpoint_preserves_the_numerical_residual_decision(mean):
-    uninterrupted = reciprocal(Sparse, False, mean)
+    uninterrupted = reciprocal('sparse', False, mean)
     _, whole = run(uninterrupted)
     assert_amount(whole, mean, False)
-    model = reciprocal(Sparse, False, mean, pause=True)
+    model = reciprocal('sparse', False, mean, pause=True)
     machine, stop = run(model, (Breakpoint('plant.cut.step[0]'),))
     assert isinstance(stop, Checkpoint) and stop.stop.t == 1.25
     restored = Run.restored(Plan.of(model.program, model.configuration), loads(dumps(stop)))
@@ -285,16 +276,16 @@ plant:
     return compile_text(text + 'plant.retire.start()\nplant.watch.start()\n', UNITS)
 
 
-@pytest.mark.parametrize('method', [None, Lines, DeclaredWay], ids=['reference', 'held', 'declared'])
+@pytest.mark.parametrize('method', [None, 'lines', 'declared'], ids=['reference', 'held', 'declared'])
 def test_every_grouped_violation_is_ordered_and_the_text_truncates_at_five(method):
-    model = several_stocks(declared=method is DeclaredWay)
+    model = several_stocks(declared=method == 'declared')
     if method is None:
         reference, error = run_of(model.program, model.configuration)
         assert reference.view.t == 2
         violations, message = error.violations, str(error)
     else:
         engine, record = run(model)
-        assert type(engine.ways.instance_of('plant.watch#0.alpha_outflow_z')) is method
+        assert engine.ways.instance_of('plant.watch#0.alpha_outflow_z').method == method
         assert record.failure is not None and record.end == 2
         violations, message = record.failure.detail('violations'), record.failure.detail('message')
     expected = tuple(

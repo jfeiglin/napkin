@@ -183,7 +183,6 @@ def test_sparse_template_filters_each_member_at_its_own_scale(through_choice):
     zero. A signal outside both bands is zero on no row."""
     from napkin.engine.field import at_start
     from napkin.engine.timeline import Plan, Run
-    from napkin.engine.timeline.sparse import Sparse
     from napkin.program.build import endpoint, flow, ifelse, input_
 
     cfg = Configuration(Request(1), method='sparse')
@@ -218,7 +217,7 @@ def test_sparse_template_filters_each_member_at_its_own_scale(through_choice):
         b.table('cells', cell, [{'resolution': x} for x in (1, 0.001, 1, 0.001)])
         program = b.finish()
         timeline = Run(Plan.of(program, cfg))
-        assert all(isinstance(way, Sparse) for way in at_start(timeline)[2])
+        assert all(way.method == 'sparse' for way in at_start(timeline)[2])
         record = run(program, cfg)
         assert record.failure is None
         names = [Key(f'cells[{i}]', ('fill', 'actual_rate')) for i in range(4)]

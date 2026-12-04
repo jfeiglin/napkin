@@ -100,17 +100,7 @@ def observe(method, kind, mode, *, written=False, cap=CAP, cut=CUT, literal=Fals
         stop = run.resume()
     assert isinstance(stop, Checkpoint) and stop.stop.t == 1, stop
     way = run.ways.instance_of('yard.fill')
-    assert (
-        type(way).__name__
-        == {
-            'family': 'Family',
-            'lines': 'Lines',
-            'component': 'ComponentWay',
-            'sparse': 'Sparse',
-            'declared': 'DeclaredWay',
-            'moving_declared': 'MovingDeclared',
-        }[method]
-    )
+    assert way.method == method
     tank, donor = run.level('yard.tank', 1), run.level('yard.donor', 1)
     record = run.resume()
     assert record.end == 1 and record.failure is None

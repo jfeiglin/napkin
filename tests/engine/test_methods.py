@@ -15,10 +15,7 @@ from napkin.engine.continuous.kernels import Affine, MatrixExponential
 from napkin.engine.failures import SimulationError
 from napkin.engine.timeline import Plan, Run, dumps, loads, resume
 from napkin.engine.timeline.component import ComponentWay
-from napkin.engine.timeline.family import Family
-from napkin.engine.timeline.lines import Lines
 from napkin.engine.timeline.plan import SOLVED, Group, choose, holds
-from napkin.engine.timeline.sparse import Sparse
 from napkin.model.compile import compile_text
 from napkin.program.canonical import configuration_bytes
 from napkin.program.checkpoint import Breakpoint, Checkpoint
@@ -117,13 +114,12 @@ def test_a_configuration_with_no_method_has_the_bytes_of_one_before_the_field():
 def test_each_method_that_can_hold_the_set_gives_the_same_levels(request_, listed):
     model = compile_text(TANK.format(request=request_), UNITS)
     assert methods_for(model.program, model.configuration) == {'tank.drain': listed}
-    kinds = {'family': Family, 'lines': Lines, 'component': ComponentWay, 'sparse': Sparse}
     levels = {}
     for method in listed:
         machine = Run(Plan.of(model.program, replace(model.configuration, method=method)))
         record = machine.run()
         assert record.failure is None, (method, record.failure)
-        assert type(machine.ways.instance_of('tank.drain')) is kinds[method]
+        assert machine.ways.instance_of('tank.drain').method == method
         assert record.manifest.method == method
         (levels[method],) = read(record, model.program, ['tank.water'], [0.5, 2, 4])
     first = levels[listed[0]].values
@@ -178,7 +174,7 @@ def test_a_checkpoint_keeps_the_method_and_a_resumed_run_uses_it():
     checkpoint = loads(dumps(run(model.program, config, stop)))
     assert checkpoint.configuration.method == 'sparse'
     restored = Run.restored(Plan.of(model.program, checkpoint.configuration), checkpoint)
-    assert type(restored.ways.instance_of('tank.drain')) is Sparse
+    assert restored.ways.instance_of('tank.drain').method == 'sparse'
     record = resume(model.program, checkpoint)
     assert record.failure is None and record.manifest.method == 'sparse'
     assert_resume_parity(model.program, config, run(model.program, config), record)
@@ -397,7 +393,7 @@ def test_a_flow_is_rigid_where_its_capacity_gives_at_most_its_request_at_every_s
     assert record.failure is None, record.failure
     assert plan.rigid(plan.flows['tank.pipe'], machine.held) is rigid
     lines = machine.ways.instance_of('tank.pipe')
-    assert type(lines) is Lines and lines.closed is rigid
+    assert lines.method == 'lines' and lines.closed is rigid
     water, out = read(record, model.program, ['tank.water', 'tank.out.actual_rate'], [1, 2])
     assert water.values == pytest.approx([10 - rate, 10 - 2 * rate], rel=1e-12)
     assert out.values == pytest.approx([rate, rate], rel=1e-12)

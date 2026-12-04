@@ -854,7 +854,6 @@ def test_a_new_switched_request_keeps_its_moving_arithmetic_in_the_record():
 @pytest.mark.parametrize(('asked', 'capacity', 'answer'), [(5, 3, 3), (-1, 3, -1), (5, -2, -2)])
 def test_a_held_source_to_sink_pipe_has_its_own_set_on_lines(asked, capacity, answer):
     """With no endpoint claim the published rate is min(request, capacity)."""
-    from napkin.engine.timeline.lines import Lines
 
     b = Builder(UNITS)
     b.entity('tap', flow('pipe', SOURCE, SINK, unit='L/h', request=rate(asked), capacity=rate(capacity)))
@@ -864,7 +863,7 @@ def test_a_held_source_to_sink_pipe_has_its_own_set_on_lines(asked, capacity, an
     result = work.run()
     assert result.failure is None
     way = work.ways.instance_of('tap.pipe')
-    assert isinstance(way, Lines)
+    assert way.method == 'lines'
     assert [(part.stores, part.flows) for part in way.sets] == [((), ('tap.pipe',))]
     assert result.value(actual, 1) == answer
     assert result.history(key('tap.pipe.request')).at(1) == asked

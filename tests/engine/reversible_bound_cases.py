@@ -17,7 +17,8 @@ from tests.reference.from_program import run_of, values_at
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 KEYS = (Key('yard', ('a',)), Key('yard', ('b',)))
-METHODS = {'sparse': 'Sparse', 'component': 'ComponentWay', 'declared': 'MovingDeclared', 'secant': 'Lines'}
+# The method that each case runs on (`Way.method`).
+METHODS = {'sparse': 'sparse', 'component': 'component', 'declared': 'moving_declared', 'secant': 'lines'}
 DECLARED_EVALUATIONS = 1500
 
 
@@ -171,7 +172,7 @@ def _engine(model, method, case, times):
     machine = Run(Plan.of(model.program, configuration))
     record = machine.run()
     flow = 'yard.forward' if method == 'component' else 'yard.pipe'
-    way = type(machine.ways.instance_of(flow)).__name__
+    way = machine.ways.instance_of(flow).method
     errors = {}
     if way != METHODS[method]:
         errors['method'] = way, METHODS[method]

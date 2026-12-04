@@ -72,7 +72,7 @@ def test_an_observation_keeps_the_rest_of_the_step_and_books_and_records_it_once
     run = Run(Plan.of(model.program, model.configuration))
     at_start(run)
     way = run.ways.instance_of('tank.water')
-    assert isinstance(way, Sparse)
+    assert way.method == 'sparse'
     way.last_step = 1
     end = way.peek()
     start, _, solution, y, _ = way.pending
@@ -175,7 +175,7 @@ def test_a_checkpoint_at_the_second_round_of_a_moment_resumes_bit_for_bit(model)
     stop = live.run()
     assert (stop.stop.t, stop.stop.round) == (1, 2)
     way = live.ways.instance_of('tank.water')
-    assert isinstance(way, Sparse)
+    assert way.method == 'sparse'
     # The step ended at the moment (`Sparse.observe`): the books and the record hold it through there.
     assert way.amounts.through == way.t == stop.stop.t and not way.has_unrecorded(stop.stop.t)
     assert live.level('tank.water', stop.stop.t) == pytest.approx(10.875)

@@ -6,9 +6,6 @@ from dataclasses import replace
 import pytest
 
 from napkin.engine.timeline import Plan, Run, dumps, loads
-from napkin.engine.timeline.component import ComponentWay
-from napkin.engine.timeline.lines import Lines
-from napkin.engine.timeline.sparse import Sparse
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 from tests.engine.resume_parity import assert_resume_parity
@@ -61,10 +58,7 @@ plant.pause.start()
     config = replace(model.configuration, method='lines' if kind == 'held' else kind)
     machine = Run(Plan.of(model.program, config))
     direct = machine.run()
-    assert isinstance(
-        machine.ways.instance_of('plant.relay#0.there'),
-        {'held': Lines, 'component': ComponentWay, 'sparse': Sparse}[kind],
-    )
+    assert machine.ways.instance_of('plant.relay#0.there').method == config.method
     assert direct.failure is not None
     assert direct.failure.t == pytest.approx(failure_time, abs=5e-9, rel=0)
     details = ' '.join(str(item) for item in direct.failure.details)

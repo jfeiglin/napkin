@@ -16,7 +16,7 @@ def test_seed_zero_cross_rate_switch_delivers_eleven_eighths_of_a_litre(setting,
     case = case_for(0)
     model = compile_text(source_of(case, f'{selector}-{setting}', event), UNITS)
     path, stop, rows = engine_rows(model, (WATER,), (2,))
-    assert path == ('Sparse', {'yard.tap': 0, 'yard.pipe': 1}) and not stop
+    assert path == ('sparse', {'yard.tap': 0, 'yard.pipe': 1}) and not stop
     # Tap = 2t. It reaches 1 L/h after half an hour. Pipe delivers 2 L/h for
     # that half-hour and 1/4 L/h for the remaining hour and a half.
     reference, failure = run_of(model.program, model.configuration)

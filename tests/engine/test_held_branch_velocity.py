@@ -43,14 +43,7 @@ yard.inspect.start()
     record = machine.run()
     assert record.failure is None and record.end == 1
     way = machine.ways.instance_of('yard.meter')
-    assert (
-        type(way).__name__
-        == {
-            'component': 'ComponentWay',
-            'sparse': 'Sparse',
-            'moving_declared': 'MovingDeclared',
-        }[method]
-    )
+    assert way.method == method
     oracle, error = run_of(model.program, model.configuration)
     assert error is None and oracle.view.t == 1
     rate = 2 if leaves else 1
@@ -119,8 +112,8 @@ yard.inspect.start()
     machine = Run(Plan.of(model.program, model.configuration))
     record = machine.run()
     assert record.failure is None and record.end == 1
-    assert type(machine.ways.instance_of('yard.meter')).__name__ == (
-        'Sparse' if method == 'sparse' else 'MovingDeclared'
+    assert machine.ways.instance_of('yard.meter').method == (
+        'sparse' if method == 'sparse' else 'moving_declared'
     )
     oracle, error = run_of(model.program, model.configuration)
     assert error is None
