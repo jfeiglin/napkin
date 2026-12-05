@@ -166,7 +166,7 @@ class Way(ABC):
     faces = None  # the faces of its stocks (`allocation.StockFaces`)
     declared = None  # the declared solver of the set (`plan.Solver`)
     held_rates = frozenset()  # the rates of a way that moves that hold through the present segment
-    cap_turns = ()  # the times at which a request meets a hard limit (`capacity_turns`)
+    cap_turns = ()  # the times at which a request on the clock meets a hard limit on it (`capacity_turns`)
     following = MappingProxyType({})  # the ways whose stores a sparse group reads, by store
     # The amounts of the legs at the arrival of a restored run (`saved.restore`), which `_transferred`
     # reads at that time.
@@ -261,6 +261,12 @@ class Way(ABC):
         for event in self.timing_events(through):
             if self.run.clock.within(event[0], t):
                 yield event
+
+    def kink_at(self, t):
+        """Whether the pending step of the way ends at time t where its sharing changes which limit binds:
+        a time at which a request on the clock meets a hard limit on the clock (`cap_turns`), or, on the
+        integration loop, a kink that its step found (`Sparse.kink_at`)."""
+        return t in self.cap_turns
 
     def crossed_operands(self, t, through):
         """Operands of physical switches located in the moment's closed time window."""
@@ -446,9 +452,11 @@ class MovingTransfers(Way):
         return all(plan.values[name].kind == 'capture' for name in names)
 
     def capacity_turns(self, relations=()):
-        """The times when an affine-clock request meets an individual hard limit.
-        Even a continuous allocation can have a kink. Ending Radau's smooth step
-        there prevents its later, clipped samples from changing the incoming curve."""
+        """The times at which a request that is affine on the clock meets an individual hard limit that is
+        affine on it (a capacity of the flow, of an endpoint that it alone meets, or a relation of
+        `relations`), in closed form: the exact path of the kinks of the sharing (`turn_in`). There the
+        allocation is continuous and has a kink, and a step of the loop ends there (`loop.KINK`), so
+        that no piece of the record of a flow spans it."""
         plan = self.run.plan
         limits = list(relations)
         for name in self.leg_rows:
@@ -485,12 +493,14 @@ class MovingTransfers(Way):
                 roots.add(float((a[0] - b[0]) / (b[1] - a[1])))
         return sorted(roots)
 
-    def smooth_until(self, start, end):
+    def turn_in(self, start, end):
+        """The first time in (start, end] at which a request on the clock meets a hard limit on the clock
+        (`cap_turns`), or None."""
         if self.cap_turns:
             after = bisect_right(self.cap_turns, start)
-            if after < len(self.cap_turns):
-                return min(end, self.cap_turns[after])
-        return end
+            if after < len(self.cap_turns) and self.cap_turns[after] <= end:
+                return self.cap_turns[after]
+        return None
 
     def _pending_end(self):
         return self.pending.end

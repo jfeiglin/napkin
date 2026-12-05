@@ -318,6 +318,15 @@ and every method:
 A trigger's condition changes where the difference of its sides enters or leaves its band: `x >= 5 L`
 holds from `5 L` less the band.
 
+A limit of local sharing reads the same way: a capacity, a request or a floor of a flow, or a
+capacity or a request of an endpoint that several flows meet. Its surface is the rates that it limits,
+and its band is the comparison band of those rates. A limit binds where the rates meet it to the
+roundoff of their sum. A step that starts with the rates within the band of a limit makes no event
+there, and rates that stay in the band make none: a request that equals its capacity for hours ends
+no step. A limit that the rates meet after they were out of its band changes which limits bind: the
+rates are continuous there and have a kink, and the step ends at it. The segment goes on with its
+decision ([methods.md](../engine/methods.md#sparse)).
+
 ## Where a change is placed
 
 The engine finds the first change of a surface in a step from the most exact form that it has
@@ -332,6 +341,10 @@ The engine finds the first change of a surface in a step from the most exact for
   band is skipped. A piece on which the value moves one way is decided by its ends. Any other piece is
   halved, up to 4096 halvings of one step; past that, the run stops (`contact_uncertified`).
 - Else the reads of the step, at each multiple of the step cap inside it.
+- For a limit of local sharing: which limits bind where the step evaluated the rates, at its start,
+  at the three nodes of its Radau step and at the reads of the step cap inside a long step. Where a
+  request that is a line on the clock meets a hard limit that is a line on the clock, the time of the
+  kink is exact.
 
 Once the engine knows the two times between which a surface changes, it places the change:
 
@@ -343,7 +356,8 @@ Once the engine knows the two times between which a surface changes, it places t
   time read past the change.
 
 A change is after the start of its step: a root next to the start is placed at the first float time
-past it.
+past it. A step past a kink of local sharing is taken again from its start to the kink: the step ends
+there, and the rates past the kink are those of the next step.
 
 At a contact of a condition, the engine puts the stock that the condition reads at the level of its
 root. Where the band of the condition is below the roundoff of its values, no level of the stock holds

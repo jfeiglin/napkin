@@ -84,7 +84,8 @@ EXACT = {
     'napkin/engine/timeline/stocks.py::Stocks.open': OPENING,
     'napkin/engine/timeline/triggers.py::Triggers.fire': LITERAL,
     'napkin/engine/timeline/way.py::MovingTransfers.capacity_turns.affine': (
-        'an exact affine form of a captured value, for the time at which a request meets a hard limit'
+        'an exact affine form of a captured value, for the exact time of a kink of the sharing, where a '
+        'request on the clock meets a hard limit on the clock'
     ),
     'napkin/engine/timeline/way.py::Way.watch_leg': AMOUNT,
 }
