@@ -2844,7 +2844,7 @@ class Resolver:
         member, or else the enum of its outcomes in written order."""
         if node.args or not node.named:
             self.fail(
-                'arguments',
+                'distribution',
                 'categorical names each outcome with its weight: categorical(A: 0.7, B: 0.3)',
                 node,
             )
@@ -2874,7 +2874,7 @@ class Resolver:
             return self.categorical(node, unit)
         if len(node.args) not in ARITY[node.function]:
             counts = ' or '.join(str(count) for count in ARITY[node.function])
-            self.fail('arguments', f'{node.function} takes {counts} arguments', node)
+            self.fail('distribution', f'{node.function} takes {counts} arguments', node)
         found = [literal(arg) for arg in node.args]
         if any(item is None for item in found):
             # The program holds a distribution's parameters as numbers (`refs.Distribution`); a

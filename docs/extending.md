@@ -115,12 +115,13 @@ the tests that a new function needs. Do these steps in order:
 5. Check the analyses that the engine keeps of its own. The engine reads the rest from the
    contract: the linear form of a rate of compartments (`engine/continuous/kernels.py`), of a side
    of a watched comparison (`engine/timeline/triggers.py`) and of a value of a declared solver
-   (`engine/timeline/former.py`) is `core/linear.py`, and the corners that a run finds are the
+   (`engine/timeline/former.py`) is `core/linear.py`, the sign of a rate that is zero for a segment
+   (`engine/continuous/kernels.py`) is `core/signs.py`, and the corners that a run finds are the
    `switches` of the contract (`engine/continuous/integrate.py`, `engine/timeline/record.py`,
    `engine/surfaces.py`). These three name the functions that they read; any other function stays
-   right there, but can be slower (`REMAINING` in `tests/architecture/test_fold.py` holds the first
-   two):
-   - `Classifier._proven_zero` in `engine/continuous/kernels.py`: a rate that is zero for a
+   right there, but can be slower (`REMAINING` in `tests/architecture/test_fold.py` holds the
+   second):
+   - `Classifier._safe` in `engine/continuous/kernels.py`: a rate of sign zero has a value through a
      segment, so that the segment can take a closed form of compartments;
    - `_clock_polynomial` in `engine/continuous/transfers.py`: a rate that is a polynomial in the
      clock;
@@ -180,7 +181,8 @@ A collection operation is a call after a dot on a collection, such as `.where(..
    its form (today `('where', source, test)`, `('by', source, field)` and
    `('lookup', source, key)`), its member type and its key, and say if it is fixed for the run.
 3. Add a start dataclass to `program/refs.py` beside `Where`, `By` and `Lookup`, and its spelling to
-   `spelled`. Raise `FORMAT_VERSION`.
+   `_spelling`. `spelled` (the name of a read in a node) and `quoted` (a read in a message) both
+   use `_spelling`. Raise `FORMAT_VERSION`.
 4. Write it in `model/lowering.py`, and give the builder a handle for it in `program/build.py`.
 5. Resolve it in `program/check.py` (`Resolver`), with the code `collection` for a wrong use.
 6. Run it in the engine: `engine/timeline/plan.py` resolves the paths through a collection, and

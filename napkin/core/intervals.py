@@ -270,7 +270,7 @@ class _Prover:
                 env[name] = pair[0]
         try:
             result = evaluation.value(node, env, self.registry)
-        except (ExpressionError, ValueError, KeyError, OverflowError, ZeroDivisionError):
+        except (ExpressionError, ArithmeticError, ValueError, KeyError):
             return None
         return float(result) if isinstance(result, (int, float)) and not isinstance(result, bool) else None
 

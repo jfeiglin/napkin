@@ -346,7 +346,7 @@ class Occurrences:
                 continue
             try:
                 found[leaf] = run.value(leaf)
-            except (ExpressionError, ArithmeticError, ValueError, LookupError, SimulationError) as problem:
+            except (ExpressionError, ArithmeticError, SimulationError) as problem:
                 found[leaf] = problem
         return found
 
@@ -570,7 +570,7 @@ class Occurrences:
                 continue
             try:
                 frozen = run.value(name, observations=observations)
-            except (ExpressionError, ArithmeticError, ValueError, LookupError, SimulationError) as problem:
+            except (ExpressionError, ArithmeticError, SimulationError) as problem:
                 frozen = Unavailable(
                     f'{name} was not available when {made.id} finished at t = {digits(t)} h: {problem}'
                 )

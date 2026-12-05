@@ -678,6 +678,11 @@ def test_a_readonly_value_is_assigned_by_no_statement_and_a_move_still_changes_i
             'm:\n    go = event(amount: L):\n        flow f: amount -> SINK\n            request = 1 L/h\n        after 1 h\n',
             'parameter_end',
         ),
+        # The same rule at an end of a move, with the code of a builder program's (`check.move_end`).
+        (
+            'm:\n    water: L = 5 L in [0 L,]\n    go = event(amount: L):\n        after 1 h:\n            move 1 L from amount to this.water\n',
+            'parameter_end',
+        ),
         ('a:\n    x = 1\nm:\n    go = event():\n        target = a\n        after 0 h\n', 'link'),
         ('m:\n    go = event():\n        x: L\n        after 0 h\n', 'no_value'),
         ('m:\n    go = event(x: h):\n        x = 1\n        after 0 h\n', 'duplicate_name'),
@@ -703,6 +708,8 @@ def test_a_readonly_value_is_assigned_by_no_statement_and_a_move_still_changes_i
             'enum_member',
         ),
         ('m:\n    d = categorical(A: 1, B: -1)\n', 'distribution'),
+        # The arguments of a distribution, with the code of a builder program's (`check.distribution`).
+        ('m:\n    d = categorical()\n', 'distribution'),
         ('m:\n    x = 1\n    d = uniform(this.x, 2)\n', 'distribution'),
         ('m:\n    x = 1\nm.x += 1\n', 'syntax'),
     ],
