@@ -32,7 +32,7 @@ the issue. The rulings that the repair applies are changes 36 to 43 of
 
 | Defect | Fixed by |
 | --- | --- |
-| Some handlers catch each exception around reads that run method code (`moment.py`, `occurrences.py`, `integrate.py`). They can turn a fault of the engine into an answer of the model. No masked fault is known. | No package of the repair |
+| A handler of a failure of the model can take a Python error that a defect of the engine raises. A check of the engine on its own work raises `InternalFault`, which only the boundary of a run catches, and each handler that catches every exception raises it again, or raises the error at the read that takes it (Z3). An error that no check raises, such as a `KeyError` or a `ValueError` of a defect, can still be taken where a handler catches `LookupError`, `ValueError` or `ArithmeticError` (`loop.FAILED`, `record.FAILURES`, the captures of `occurrences.py`): the run then stops with the kind `evaluation` in place of `internal`, or the record shows the value as unavailable, with the error's message. No masked fault is known. | No package of the repair |
 
 ## Possible future features
 

@@ -25,29 +25,50 @@ and none is an `xfail` now.
 | 3 | Component stops a model that Sparse calculates (3.3) | L2, L3 | `refuse.scn` and the models of `component_refusals.py` complete; the size limit of 150 stocks is gone |
 | 4 | The reference interpreter gives a wrong answer (3.4) | V3 | `oracle_rises.py`: the reference and the engine agree |
 | 5 | A checkpoint does not resume from its saved state (3.5) | L2, D2, Z1 | `resume.py` resumes washington_dc bit for bit, from saved state only; there is no replay |
-| 6 | Refusals leave `run()` as exceptions (3.6) | V2 | `uncaught_refusals.py`: each refusal is a failure with a kind |
+| 6 | Refusals leave `run()` as exceptions (3.6) | V2, Z3 | `uncaught_refusals.py`: each refusal is a failure with a kind; a check of the engine on its own work that fails is a failure of the kind `internal` |
 | 7 | A stock held on its bound drifts through it (3.7) | D2 | The empty pool of `tier.scn` reads 0 L for the whole run |
 | 8 | MovingDeclared stops a run for its size (3.8) | R1 | A declared solver over 21 moving stocks runs |
-| 9 | The two front ends accept different programs (3.9) | F2 | `Builder` refuses litres plus hours, as the compiler does |
+| 9 | The two front ends accept different programs (3.9) | F2, F2b | `Builder` refuses litres plus hours, as the compiler does, and each rule of refusal is written once |
 | 10 | A store cannot slide on its bound (4.1) | E2 | `slide.scn` gives 1 and 1 L/h, by rule E (change 36) |
 | 11 | "Incompatible crossing levels" (4.2) | D2, D2f | `big_legs.scn` completes, with one float level (change 37) |
 | 12 | "Integration made no progress" (4.3) | N2, C1 | `tangent.scn` and the variants of its small model complete |
 | 13 | Fair sharing across a tier (4.4) | E2 | `tier.scn` shares by each endpoint, 1/2 L/h to each claim; `order_one_tank` and `order_two_tanks` give 5/6 and 1/6 L/h |
 
 The relay of 4.5 rests on its switch at the average rate (change 38): `relay.scn` holds 10 L with
-make = 2 L/h. P1, L1 and X1 fix the smaller defects of 3.10 but one, which stays a known issue:
-some handlers catch each exception around reads that run method code. The notebook of 4.6 reads
-only public names (Z2) and runs to its end.
+make = 2 L/h. P1, L1, X1 and Z3 fix the smaller defects of 3.10 but one, which stays a known issue
+in a narrower form: a check of the engine that fails now raises `InternalFault`, which no handler of
+a failure of the model takes (Z3), but a Python error of a defect that no check raises can still be
+taken as a failure of the model's evaluation. The notebook of 4.6 reads only public names (Z2) and
+runs to its end.
 
 The main mechanisms of 5.1 have one implementation each now, and a test in `tests/architecture/` fails
 if a second one appears: local sharing (`test_sharing.py`), the integration loop (`test_loop.py`), the
 search for a crossing (`test_locate.py`), the sides of a switch and the bound of a stock
-(`test_surfaces.py`), the level of a stock (`test_levels.py`), the resolution of a path
-(`test_paths.py`), the walks of an expression (`test_fold.py`), the read of a collection
+(`test_surfaces.py`), the level of a stock (`test_levels.py`), the resolution of a path of a
+program (`test_paths.py`), the walks of an expression (`test_fold.py`), the read of a collection
 (`test_collections.py`), the interface of a method (`test_ways.py`), failures (`test_failures.py`),
-tolerances (`test_numerics.py`), the private parts of SciPy (`test_scipy.py`) and the state of a run
-(`test_state.py`). [The progress page](../progress.md) says which package merged which copies, and
-[the known issues](../known-issues.md) list what the repair left.
+tolerances (`test_numerics.py`), the private parts of SciPy (`test_scipy.py`), the state of a run
+(`test_state.py`), the rules that refuse a program (`test_front_ends.py`), the lazy names of a
+package (`test_exports.py`) and the interfaces that `napkin.dynamics` reads (`test_dynamics.py`);
+`test_hooks.py` fails if a hook for a test comes back (6.4). Two guards name what stays outside
+them, with the reason of each: the analysis of a text keeps its own inference of types and units and
+its own resolution of names, which build the program before the checker can read it
+(`test_front_ends.py`), and two modules keep a walk of an expression of their own (`test_fold.py`).
+[The progress page](../progress.md#what-the-repair-leaves) says which package merged which copies
+and which parts of the plan the repair leaves, and [the known issues](../known-issues.md) list what a
+model can still meet.
+
+The audit did not run the deep tier of the tests (2.3). The repair ran it whole at its end, and it
+found five problems that the other tiers did not, each fixed before the repair ended (the row "After
+10" of [the progress page](../progress.md)): a closed pipe changed the search of rule E (E3); the
+record of the rate of a flow missed a kink where the sharing changes which limit binds, by up to
+2.6e-5 of the rate, in 12 seeds that failed before the repair too (K1); roundoff alone could stop a
+long run with the kind `internal` (B1); a deep variant of a test of contacts still expected the books
+of the old ledger (9b9efe3); and a trigger on a chain of 5,000 formulas ran out of memory, because the
+plan kept the expansion of every node that it was asked about (M2). With them fixed, the deep
+tests passed: the 88,000 of port invariance at b7f5a97, the 15,852 of sharing, the solvers and the
+differential test at a0d2f1b, and the 12,118 others at 380c026, with the chain of 5,000 links at
+b7f5a97 ([the progress page](../progress.md#the-checks-of-each-wave) gives each).
 
 ## Contents
 

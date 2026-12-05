@@ -391,6 +391,28 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   which ran out of memory on a machine of 16 GB, completes in 4.5 GB and 96 s (before the repair:
   5.3 GB and 126 s). A sum over 1,600 tanks that every request reads plans in 0.91 s, from 1.03 s.
   No record changes (M2).
+- Each rule that refuses a program is written once. The compiler's analysis
+  (`napkin/model/semantic.py`) kept its own copy of about 25 rules of the program checker
+  (`napkin/program/check.py`). Now it leaves each rule to the checker, which refuses a model text at
+  the same code, line and column, or, where it must refuse before the program exists, it calls the
+  checker's rule. It keeps a rule of its own only where the checker cannot apply one, such as the
+  inference of types and units and the resolution of names ([docs/compiler.md](docs/compiler.md)).
+  A text with errors of both kinds shows the checker's refusals once the analysis's are fixed.
+  `Builder` now also refuses a leg named `served_fraction`, `actual_rate`, `request` or `capacity`,
+  a priority that names one flow twice, and categorical weights that are all zero. Some refusals
+  have new words, with the same names, numbers and advice. `tests/architecture/test_front_ends.py`
+  fails if the analysis refuses with a code of the checker by a rule of its own (F2b).
+- A check of the engine on its own work that fails raises `InternalFault`
+  (`napkin/engine/failures.py`), and the run stops with a failure of the kind `internal`, at 0 h
+  where the plan meets it. About 45 such checks raised `AssertionError` or `ValueError`, which left
+  `run()` as a Python exception. No handler of a failure of the model takes an `InternalFault`: no
+  step is tried again, no value captures it, and no fallback hides it
+  (`tests/architecture/test_failures.py`). A configuration refuses, when it is made, a setting
+  that a run cannot take: a count of `Limits`, `Budgets` or `max_evaluations` must be a whole
+  number from 1, and `rtol`, `atol_factor`, `max_step` and `crossing` finite and above zero.
+  `Numerics(max_step=inf)` was accepted and then stopped the run with a `ValueError`.
+  `napkin.dynamics` reads the rates of a method at a state through the interface of a method,
+  `Way.rates`, and no longer reads the internals of a method (Z3).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
