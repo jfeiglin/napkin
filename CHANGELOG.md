@@ -278,6 +278,10 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   empties inside a long step no longer drift there: in heat_wave_blackout (rapid_fixed_inspections)
   near 27.99 h they were off by up to 8%, and by 118% for one group; they are now within 4e-7 of a
   converged run (Z2c).
+- Fixed: a step whose dense solution ends just inside a bound, and whose accepted state ends just past
+  it, meets the bound at its end: the watches read the accepted state. A step taken again to its
+  event could start the next step past the bound and stop the run with `contact_residue`
+  (`test_port_transform`, seeds 24 and 200) (Z2c).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
