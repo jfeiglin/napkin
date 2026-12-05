@@ -404,16 +404,21 @@ def test_a_where_over_an_endpoints_flows_compares_their_ends_as_the_builder_writ
         ('sink == clinic', 'type', 'not to a member of clinic'),
         ('sink', 'type', 'where takes a yes/no, not an end of a flow'),
         ('sink + 1 L == clinic.water', 'type', 'an end of a flow'),
-        ('request > 1 L/h', 'where_live', 'the request of a flow is not'),
-        ('actual_rate > 0 L/h', 'where_live', 'the actual_rate of a flow is not'),
+        ('request > 1 L/h', 'where_live', 60),
+        ('actual_rate > 0 L/h', 'where_live', 60),
         ('sink == clinic.water.inflow', 'type', 'is no value'),
-        ('sink.outflow.actual_rate > 0 L/h', 'where_live', 'sink.outflow is not read there'),
+        ('sink.outflow.actual_rate > 0 L/h', 'where_live', 64),
     ],
 )
 def test_a_where_over_flows_tests_their_ends_by_identity_and_nothing_live(test, code, words):
+    """`words` is, for a refusal in the program's words, which the test does not read, its column: the
+    read inside the test."""
     text = DELIVERIES.replace('where(sink == clinic.water)', f'where({test})')
     found = refused(text, code, 14)
-    assert words in found.message, found
+    if isinstance(words, int):
+        assert found.column == words, found
+    else:
+        assert words in found.message, found
 
 
 def test_a_where_over_flows_compares_an_end_with_a_store_of_their_quantity():
@@ -450,24 +455,32 @@ STORE = 'tank:\n    water: L = 10\n{settings}    flow a: this.water -> SINK\n{re
 
 
 @pytest.mark.parametrize(
-    ('settings', 'rest', 'code', 'line', 'words'),
+    ('settings', 'rest', 'code', 'line', 'column', 'words'),
     [
-        ('        outflow.size = 1 L/h\n', '', 'property', 3, 'no setting of a store'),
-        ('        flows = 1\n', '', 'property', 3, 'no setting of a store'),
-        ('        outflow.capacity = 1 L\n', '', 'unit', 3, 'a rate in L/h, not L'),
-        ('        outflow.capacity = 2\n', '', 'unit', 3, 'a rate in L/h'),
-        ('        inflow.request = 1 L/h\n        inflow.request = 2 L/h\n', '', 'property', 4, 'twice'),
-        ('        outflow.allocation = 3\n', '', 'allocation', 3, 'priority(...) or proportional()'),
-        ('        outflow.allocation = priority()\n', '', 'arguments', 3, 'names the flows'),
-        ('        outflow.allocation = proportional(this.a)\n', '', 'arguments', 3, 'takes no argument'),
-        ('        outflow.allocation = priority(this.a, this.a)\n', '', 'priority_item', 3, 'each flow once'),
-        ('        outflow.allocation = priority(this.water)\n', '', 'priority_item', 3, 'not L'),
+        ('        outflow.size = 1 L/h\n', '', 'property', 3, 0, 'no setting of a store'),
+        ('        flows = 1\n', '', 'property', 3, 0, 'no setting of a store'),
+        ('        outflow.capacity = 1 L\n', '', 'unit', 3, 9, 'a rate in L/h, not L'),
+        ('        outflow.capacity = 2\n', '', 'unit', 3, 9, 'a rate in L/h'),
+        ('        inflow.request = 1 L/h\n        inflow.request = 2 L/h\n', '', 'property', 4, 0, 'twice'),
+        ('        outflow.allocation = 3\n', '', 'allocation', 3, 30, 'priority(...) or proportional()'),
+        ('        outflow.allocation = priority()\n', '', 'arguments', 3, 30, 'names the flows'),
+        ('        outflow.allocation = proportional(this.a)\n', '', 'arguments', 3, 30, 'takes no argument'),
+        (
+            '        outflow.allocation = priority(this.a, this.a)\n',
+            '',
+            'priority_item',
+            3,
+            30,
+            'each flow once',
+        ),
+        ('        outflow.allocation = priority(this.water)\n', '', 'priority_item', 3, 43, None),
         (
             '        outflow.allocation = priority(this.water.outflow.flows)\n',
             '',
             'priority_item',
             3,
-            "an endpoint's collection of flows",
+            57,
+            None,
         ),
         # Incidence is the program's rule: the checker's refusal is given at the line of the setting.
         (
@@ -475,63 +488,76 @@ STORE = 'tank:\n    water: L = 10\n{settings}    flow a: this.water -> SINK\n{re
             'other:\n    w: L = 1\n    flow b: this.w -> SINK\n',
             'priority_item',
             3,
+            9,
             'not at this endpoint',
         ),
-        ('', '    x = priority(this.a)\n', 'allocation', 4, 'is an allocation, no value'),
-        ('', '    x = formula(this.water.outflow)\n', 'type', 4, 'is no value'),
-        ('', '    x = formula(this.water.outflow.allocation)\n', 'allocation', 4, 'is no value'),
-        ('', '    x = formula(this.water.outflow.share)\n', 'unknown_name', 4, 'not share'),
-        ('', '    x = this.water.inflow.flows\n', 'collection', 4, 'collection of flows'),
-        ('', '    x = formula(this.water.inflow.flows)\n', 'formula', 4, 'not a member or a collection'),
+        ('', '    x = priority(this.a)\n', 'allocation', 4, 9, 'is an allocation, no value'),
+        ('', '    x = formula(this.water.outflow)\n', 'type', 4, 27, 'is no value'),
+        ('', '    x = formula(this.water.outflow.allocation)\n', 'allocation', 4, 35, 'is no value'),
+        ('', '    x = formula(this.water.outflow.share)\n', 'unknown_name', 4, 35, 'not share'),
+        ('', '    x = this.water.inflow.flows\n', 'collection', 4, 5, 'collection of flows'),
+        ('', '    x = formula(this.water.inflow.flows)\n', 'formula', 4, 5, 'not a member or a collection'),
     ],
 )
-def test_a_setting_or_a_read_of_an_endpoint_is_refused_with_its_code(settings, rest, code, line, words):
+def test_a_setting_or_a_read_of_an_endpoint_is_refused_with_its_code(
+    settings, rest, code, line, column, words
+):
+    """Each refusal by its code and its place; `words`, where the test gives them, are in its message."""
     found = refused(STORE.format(settings=settings, rest=rest), code, line)
-    assert words in found.message, found
+    assert found.column == column, found
+    assert words is None or words in found.message, found
 
 
+# Each refusal by its code and its place; `words`, where the test gives them, are in its message.
 @pytest.mark.parametrize(
-    ('text', 'code', 'line', 'words'),
+    ('text', 'code', 'line', 'column', 'words'),
     [
         (
             'tank:\n    input water: L = 10\n        outflow.capacity = 1 L/h\n',
             'property',
             3,
+            0,
             'no stored number',
         ),
         (
             'tank:\n    input water: L = 10\n    x = formula(this.water.outflow.actual_rate)\n',
             'flow_end',
             3,
+            27,
             'no stored number',
         ),
         (
             'Tank:\n    water: L = 10\nsink:\n    flow f: Tank.instances.water -> SINK\n        request = 1 L/h\n',
             'flow_end',
             4,
-            'is a projection',
+            5,
+            None,
         ),
         (
             'tank:\n    input water: L = 10\n    flow f: this.water -> SINK\n        request = 1 L/h\n',
             'flow_end',
             3,
+            5,
             'no stored number',
         ),
         (
             'tank:\n    water: L = 10\n    flow f: this.water -> SINK\n        outflow.capacity = 1 L/h\n',
             'property',
             4,
+            9,
             'takes request and capacity',
         ),
         (
             'Place:\n    power: Wh = 0\nRoute:\n    origin: Place\n    flow f: this.origin.pwr -> SINK\n',
             'flow_end',
             5,
-            'this.origin.pwr is no stored number of Place',
+            5,
+            None,
         ),
         (
             'Place:\n    power: Wh = 0\nRoute:\n    origin: Place\n    flow f: this.orign.power -> SINK\n',
             'unknown_name',
+            5,
             5,
             'did you mean origin',
         ),
@@ -539,10 +565,12 @@ def test_a_setting_or_a_read_of_an_endpoint_is_refused_with_its_code(settings, r
             'tank:\n    water: L = 10\n    flow f: this.water -> pump.water\n',
             'unknown_name',
             3,
+            5,
             'names nothing',
         ),
     ],
 )
-def test_a_wrong_end_of_a_flow_is_refused_with_its_code(text, code, line, words):
+def test_a_wrong_end_of_a_flow_is_refused_with_its_code(text, code, line, column, words):
     found = refused(text, code, line)
-    assert words in found.message, found
+    assert found.column == column, found
+    assert words is None or words in found.message, found

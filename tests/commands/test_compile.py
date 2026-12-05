@@ -13,9 +13,9 @@ def test_compile_reports_a_diagnostic_with_its_place(tmp_path, capsys):
     found = napkin(capsys, 'compile', model)
     assert found.code == 1
     assert found.out == ''
-    assert found.err.splitlines() == [
-        f'{model / "model.scn"}:8:5: error: tank.wate is no stored number of tank [flow_end]'
-    ]
+    # One line: the place, the message (which the test does not read) and the code.
+    (line,) = found.err.splitlines()
+    assert line.startswith(f'{model / "model.scn"}:8:5: error: ') and line.endswith(' [flow_end]'), line
     as_json = napkin(capsys, 'compile', model, '--json')
     assert as_json.code == 1
     (problem,) = as_json.doc['diagnostics']

@@ -223,8 +223,9 @@ _ORIGIN = re.compile(r'[A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[\d+\])+')
 def _located(model, item, columns=None):
     """A diagnostic of the program at the line and the column of the declared part whose path is its
     origin, or of a part above it (`tank.water.outflow` is about `tank.water`): the column of the
-    first word of that line (`columns`, by `_columns`). A row's line is in the file of its table, which
-    has no column. Each other part that the message names by its origin is given with its place
+    first word of that line (`columns`, by `_columns`), or the column of the place of a part that the
+    program names under its owner (`tank.out.request`, `semantic.DeclaredPlace`). A row's line is in
+    the file of its table, which has no column. Each other part that the message names by its origin is given with its place
     (`_named_place`), since a part with no name of its own, as `plan.push.step[0].do[1]`, is found in
     no text by its origin."""
     path = item.part
@@ -234,7 +235,8 @@ def _located(model, item, columns=None):
     line, file = getattr(found, 'line', 0), getattr(found, 'file', '')
     if columns is None:
         columns = _columns(model.tree)
-    column = columns.get(line, 0) if line and not file else 0
+    # The place of a part under its owner (`semantic.DeclaredPlace`) has its own column.
+    column = (getattr(found, 'column', 0) or columns.get(line, 0)) if line and not file else 0
     # A part between backquotes is a path as it is written, which keeps its spelling.
     pieces = item.message.split('`')
     for k in range(0, len(pieces), 2):

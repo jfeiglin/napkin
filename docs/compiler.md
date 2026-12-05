@@ -387,10 +387,12 @@ except ProgramError as error:
 # unknown_name clinic.delivery `tank.wter`: 'wter' names nothing
 ```
 
-`check.py` is the only place that states what an engine can rely on. The front end refuses most
-problems earlier, with its own message at the line. The checker refuses these problems in a program
-that the builder makes, also the units and the types of expressions and the cycles of starting
-values. The codes of the checker are in the module docstring of `program/check.py`. They include
+`check.py` is the only place that states what an engine can rely on. The checker refuses every
+program that breaks one of its rules, the builder's and a model text's, also by the units and the
+types of expressions and the cycles of starting values. The analysis of a model text refuses some of
+these problems earlier, by the same rule and with the same words, at the line and the column of the
+text ([One set of rules](#one-set-of-rules)). The codes of the checker are in the module docstring
+of `program/check.py`. They include
 `unknown_name`, `unknown_unit`, `duplicate_name`, `range`, `kind`, `link_unset`, `no_value`,
 `two_writers`, `readonly_write`, `fixed_write`, `result_write`, `assign_value`, `flow_end` and
 `parameter_end`. They also include `route_end`, `flow_units`, `move_end`, `formula_draws`,
@@ -402,23 +404,32 @@ values. The codes of the checker are in the module docstring of `program/check.p
 
 Both authoring paths end in `Builder.finish`, which runs the checker and the checks of the declared
 solvers. So each rule that a program can express is checked on every program, wherever it was
-written. The analysis of a model text checks some of them again, earlier, because it needs their
-answer to build the program, or to give the message at the column of the operation:
+written. The analysis of a model text refuses some of them earlier, because it needs their answer
+to build the program, or to give the refusal at the column of the operation. It then refuses by the
+checker's rule: a function of `check` gives the code and the words, and the analysis the place in
+the text. A few rules are the analysis's own, because they are about what only the text writes:
 
 | Rule | Model text (`model/semantic.py`) | Every program (`Builder.finish`) |
 | --- | --- | --- |
-| Units and types of expressions | Infers them before construction: a value with no declared type takes its initializer's (`y = formula(a + b)`), a bare number takes the declared unit, an enum member is found from its place. Refuses at the operation | `check.typed`: the rules of `core/units.py` (`unit_of`) over the type of each read, and the type that each place takes (`unit`, `type`) |
-| Cycles of starting values | `semantic.Order`, member by member, also through collections, `where` and fixed keys | `check.cycles`, member by member through `this`, the root, ids and links. The plan refuses a formula that reads itself through a collection |
-| Rules of distribution parameters | Calls `check.distribution_rule` | `check.distribution` |
+| Units and types of expressions | Infers them before construction: a value with no declared type takes its initializer's (`y = formula(a + b)`), a bare number takes the declared unit, an enum member is found from its place. Refuses at the operation, by its own rules (`unit`, `type`): a program holds its types declared | `check.typed`: the rules of `core/units.py` (`unit_of`) over the type of each read, and the type that each place takes (`unit`, `type`) |
+| Cycles of starting values | `semantic.Order`, member by member, also through collections, `where` and fixed keys, by `check.values_cycle`. A value of a template whose type its own resolution needs is its own rule (`cycle`): only the analysis infers types | `check.cycles`, member by member through `this`, the root, ids and links. The plan refuses a formula that reads itself through a collection |
+| Rules of distribution parameters | Refuses at the distribution by `check.numbers_in_place`, `check.categorical_weights` and `check.parameter_rule` (the rule of each family, `check.distribution_rule`) | `check.distribution`, by the same functions |
 | Order of an event's plain locals (D14) | None | `check.local_order` |
 | Forms of declared solvers | Where each part is declared: an unknown that is no number, an entry of `solve_for` that a solver cannot determine, and an input that names no path. A yes/no or a member of an enum that a solver would choose is `nonlinear`. The codes and the words are those of `check.SOLVER_PARTS` | `program/solvers.py`, `problems`, the one definition of the rules of a solver (below). The checker refuses an unknown and an entry of `solve_for`, and the builder an input (`build.given`), with the same code and the same message as the model text (`check.SOLVER_PARTS`) |
-| What a path names, its type, and whether it is fixed for the run | Resolves the names of the text before any part exists: each read gets the type that the inference above needs, and a bare name is found from its place (a field of the member that a `where` tests, a capture, a local). A read is fixed by the rule of the text (`fixed_kind`: an input, a link, or a collection of fixed members), for the fields that a `where` tests, a keyed read and an assertion over inputs | `check.resolved(program)`, the one resolution of the paths of a program (below) |
-| Names, writes, lifetimes, ends of flows, links | Its own copy, at the line and the column | The checker's copy |
+| What a path names, its type, and whether it is fixed for the run | Resolves the names of the text before any part exists: each read gets the type that the inference above needs, and a bare name is found from its place (a field of the member that a `where` tests, a capture, a local). A read is fixed by the rule of the text (`fixed_kind`: an input, a link, or a collection of fixed members), for the fields that a `where` tests, a keyed read and an assertion over inputs. A name that it cannot resolve is its own rule (`unknown_name`): a program holds its paths resolved | `check.resolved(program)`, the one resolution of the paths of a program (below) |
+| The writes of a statement, a draw in what is read again, lifetimes, the names of legs, a local of an event with no starting value, the range of an input that draws | None: the program holds them as the text writes them, and the checker refuses them at the line and the column of the part (`semantic.DeclaredPlace` places a setting, a reset and the test of a constraint) | `fixed_write`, `readonly_write`, `result_write`, `assign_value`, `lifetime`, `formula_draws`, `reserved`, `no_value`, `range` |
+| Names declared twice, the ends and the units of flows, priorities, what a member leaves out, starting values outside their range, reversed intervals, members of enums, literals, wheres, starts of events | At the column of the text, by `check.declared_twice`, `fixed_end`, `no_store`, `parameter_end`, `no_endpoint`, `unitless_rate`, `route_claim`, `legs_claim`, `no_claim`, `claimed_twice`, `no_value`, `member_no_value`, `link_unset`, `outside_range`, `reversed_interval`, `not_member`, `literal_item`, `literal_templates`, `literal_twice`, `no_collection`, `nested_collection`, `live_in_where` and `start_arguments` | The same functions |
+| The arguments of a call | Its own rule (`arguments`): a program holds a history, a reduction, a filter, a distribution, a draw and a priority by their parts, with no call. It counts the arguments of a distribution as of any call | `arguments` of an operation and of a start; `distribution` for the number of the parameters of a distribution |
+| The types of collections | Its own rules (`collection`): an empty literal takes its type from its place, a reduction reduces a projection, a collection is no input, and an end of the flows of a collection is read as a store. A program holds its collections typed | `collection` of what a program holds |
+| A bare member of an enum | Its own rule (`enum_member`): a bare member takes its enum from its place, which only the analysis infers | `enum_member` of a member that its enum does not have |
+| A read of an end of a flow (`f.source`) | Its own rules (`flow_end`): the analysis writes the read as the path of the store, so a program has no such read | None |
+| A range or a scale on what is no number, or on a member | Its own rule (`range`): a program holds a range only on a number value | None |
 
-The rules of the last row are written twice
-([audit 3.9](audit/README.md#39-the-two-front-ends-accept-different-programs)). Each moves to the
-checker alone, one code at a time, when the refusal of the checker keeps its line, its column and its
-message.
+Each rule is written once
+([audit 3.9](audit/README.md#39-the-two-front-ends-accept-different-programs)): the analysis refuses
+by a rule of the program only through a function of `check`, or by a rule of its own of the table.
+`tests/architecture/test_front_ends.py` lists the rules of the analysis's own, with the reason of
+each, and fails when the analysis refuses with a code of the checker's in another way.
 
 **The rules of a declared solver.** `program/solvers.py` defines them once, and `Builder.finish`
 applies them to every program:
@@ -518,11 +529,14 @@ full list.
 | Lex | `model/language/lex.py` | `tab`, `indent`, `bracket`, `text`, `number` |
 | Parse | `model/language/parse.py` | `syntax`, `reserved`, `layout`, `route_end` |
 | Tables | `model/language/tables.py` | `table` |
-| Declare | `model/semantic.py` | `unknown_name`, `type`, `unit`, `range`, `cycle`, `link`, `property`, `flow_end`, `move_end`, `fixed_write`, `readonly_write`, `result_write`, `formula_draws`, `lifetime`, `draw`, `distribution`, `arguments`, `status` |
-| Check | `program/check.py`, from `Builder.finish` | See [The builder](#the-builder-the-second-authoring-path) |
+| Declare | `model/semantic.py` | `unknown_name`, `type`, `unit`, `range`, `cycle`, `link`, `property`, `flow_end`, `move_end`, `fixed_write`, `duplicate_name`, `priority_item`, `no_value`, `draw`, `distribution`, `arguments`, `status` |
+| Check | `program/check.py`, from `Builder.finish` | `readonly_write`, `result_write`, `assign_value`, `formula_draws`, `lifetime`, and the others of [The builder](#the-builder-the-second-authoring-path) |
 | Solvers | `program/solvers.py`, from `Builder.finish` | `solver_form`, `nonlinear`, `participant`, `two_solvers` |
 | Runs and edits | `model/runs.py` | `run`, `schema`, `model_hash`, `reference`, `input`, `value`, `bool`, `unit`, `meeting` |
 | Warnings | `model/support.py`, `program/check.py` | `no_record`, `datum`, `equal_keys`, `below_first_key` |
+
+The checker runs on a program, so `declare` refuses first: a text with problems of both steps shows
+those of the analysis, and the checker's refusals once they are fixed.
 
 The warnings refuse nothing:
 
