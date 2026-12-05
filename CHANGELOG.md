@@ -356,6 +356,13 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   richmond) and the readings of five of them change: 82 printed numbers move in their sixth
   significant digit, by at most 8.0e-6 of the value, within the tolerance of the runs. The other
   summaries are current.
+- Fixed: a connection that cannot carry (a capacity of zero, its own or that of an endpoint that it
+  meets, or a leg that asks nothing) still changed the search of rule E in a part that it did not
+  belong to. In three networks of the deep tests, adding a closed pipe changed the reason of a stop at
+  0 h, or stopped a run at 2.5 h that went on without the pipe. Now such a connection is in no part,
+  point or group of rule E and does not count at its endpoints (`network.Instant`: `carries`,
+  `counts`, `ends_of`), and the reference of rule E has the same rule. The three networks are
+  everyday tests. No case of the verification sets changes (E3).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
