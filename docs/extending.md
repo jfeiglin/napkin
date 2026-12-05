@@ -117,9 +117,9 @@ the tests that a new function needs. Do these steps in order:
    of a watched comparison (`engine/timeline/triggers.py`) and of a value of a declared solver
    (`engine/timeline/former.py`) is `core/linear.py`, and the corners that a run finds are the
    `switches` of the contract (`engine/continuous/integrate.py`, `engine/timeline/record.py`,
-   `engine/surfaces.py`). Each of these three names the functions that it reads, and leaves any other
-   function as it is, which stays right but can be slower. `REMAINING` in
-   `tests/architecture/test_fold.py` holds the first two.
+   `engine/surfaces.py`). These three name the functions that they read; any other function stays
+   right there, but can be slower (`REMAINING` in `tests/architecture/test_fold.py` holds the first
+   two):
    - `Classifier._proven_zero` in `engine/continuous/kernels.py`: a rate that is zero for a
      segment, so that the segment can take a closed form of compartments;
    - `_clock_polynomial` in `engine/continuous/transfers.py`: a rate that is a polynomial in the
