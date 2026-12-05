@@ -72,7 +72,7 @@ from .refs import (
     Root,
     This,
     Where,
-    spelled,
+    quoted,
 )
 
 # What an expression is for a solve, in rising order: known for the solve; affine in what the solver
@@ -537,7 +537,7 @@ class _Decision:
         if rate not in self.rates:
             raise _Refused(
                 'participant',
-                f'`{spelled(path)}` takes part in the decision of {self.solver.origin}, which does not '
+                f'`{quoted(path)}` takes part in the decision of {self.solver.origin}, which does not '
                 f'determine {rate[1]}.{rate[2]}: name its rate under solve_for',
             )
 
