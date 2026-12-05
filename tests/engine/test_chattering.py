@@ -149,16 +149,16 @@ def test_the_tank_without_the_condition_gives_its_outflows_what_comes_in_when_it
 
 def stalled_run(method, monkeypatch):
     """The failure of a run whose steps are each too short to tell apart, and each stall that the stall
-    rule finds (`loop.stalled`): the start of the first short step and the end of the last. A stock
-    grows as exp(t), and with a relative tolerance of 1e-12 each step of the solver is a few hundredths
-    of an hour, shorter than a crossing tolerance of a whole hour; there are more than `STALLED_STEPS`
-    of them in 40 h."""
+    rule finds (`loop.stalled`): the start of the first short step, and the start and the end of the
+    last. A stock grows as exp(t), and with a relative tolerance of 1e-12 each step of the solver is a
+    few hundredths of an hour, shorter than a crossing tolerance of a whole hour; there are more than
+    `STALLED_STEPS` of them in 40 h."""
     stalls = []
 
     def counted(counter, start, end, crossing):
         found = stalled(counter, start, end, crossing)
         if found:
-            stalls.append((counter.brief_from, float(end)))
+            stalls.append((counter.brief_from, float(start), float(end)))
         return found
 
     monkeypatch.setattr(loop, 'stalled', counted)
@@ -171,19 +171,19 @@ def stalled_run(method, monkeypatch):
 @pytest.mark.parametrize('method', [None, 'sparse'], ids=METHODS)
 def test_a_run_of_steps_too_short_to_tell_apart_stops_the_run_as_stalled(method, monkeypatch):
     """After `STALLED_STEPS` steps in a row that are each shorter than the time between two moments
-    that the run tells apart, the run stops with `chattering`, from the start of the first of them; its
-    message is the stall rule's (`loop.stall_reason`) at the end of the last of them."""
-    failure, [(first, end)] = stalled_run(method, monkeypatch)
+    that the run tells apart, counted from the start of the first of them, the run stops with
+    `chattering` where it stands: at the start of the last of them, which it does not keep."""
+    failure, [(first, start, _)] = stalled_run(method, monkeypatch)
     assert failure.detail('kind') == 'chattering'
     assert first == 0
-    assert failure.detail('message') == loop.stopped(end, loop.stall_reason(1.0, first))
+    assert failure.t == start
 
 
 @pytest.mark.parametrize('method', [None, 'sparse'], ids=METHODS)
 def test_a_stalled_run_stops_where_it_stalls(method, monkeypatch):
     """The failure of a stalled run is where the stall rule stops it, at its last accepted steps, and
     not at the start of its segment."""
-    failure, [(_, end)] = stalled_run(method, monkeypatch)
+    failure, [(_, _, end)] = stalled_run(method, monkeypatch)
     assert 0 < end < HORIZON
     assert failure.t == pytest.approx(end, abs=0.01)
 

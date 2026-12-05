@@ -950,10 +950,9 @@ class Former(Sharing):
             return (yield nodes.ref(held))
         entry = selected(collection, self._reader(), self.plan.units, self.t)
         if entry is None:
+            # As the same read of known numbers (`collections._looked_up`): the run stops with `evaluation`.
             x = float(lazily(collection.key, self._reader(), self.plan.units, self.t))
-            raise SimulationError(
-                f'{collection.spelled}: no member has a key at or below {x:g}', kind='no_member'
-            )
+            raise ExpressionError(f'{collection.spelled}: no member has a key at or below {x:g}')
         return (yield nodes.ref(collection.names[entry]))
 
     def _reduced(self, op, names, spelled):
@@ -981,7 +980,8 @@ class Former(Sharing):
             for name in names:
                 values.append((yield nodes.ref(name)))
             if not values:
-                raise SimulationError(f'{spelled} reads an empty collection', kind='no_member')
+                # As `max` of known numbers (`collections.combined`): the run stops with `evaluation`.
+                raise ExpressionError(f'{spelled}: max of an empty collection has no value')
             return self._epigraph(values, [('max', spelled, name) for name in names[1:]], every=True)
         raise self._unchecked(f'{spelled}: {op} of an unknown')
 

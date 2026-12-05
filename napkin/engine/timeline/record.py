@@ -56,7 +56,8 @@ pieces of each value of a run:
   one piece in the record: from its finish, the frozen value that the run gave it (D7). Between two
   times at which one of what it reads has a piece, a fitted formula is one piece
   where each of them holds its value, else it is fitted as a curve is, and a yes/no takes a piece at
-  each change, located to within the crossing tolerance of the run (`Numerics.crossing`). A formula
+  each change, which the locator places to within the crossing tolerance of the run
+  (`locate.first_change`, `Numerics.crossing`). A formula
   that only names another value has that value's history. A formula that cannot be evaluated holds
   `Unavailable` with the reason, from where it cannot be, found as a change of a yes/no is, also
   inside a piece (a membership whose moving end passes the other): its values before are kept.
@@ -138,7 +139,7 @@ from ...program.record import (
 from ..continuous.integrate import corners, switch_layers
 from ..continuous.scipy_adapter import C
 from ..failures import SimulationError
-from ..locate import crossing_time
+from ..locate import CROSSING, crossing_time, first_change
 from ..numerics import FIT_DEGREE, FIT_MOST_CUTS, FIT_RELATIVE, FIT_SAMPLED, FIT_SHORTEST
 from .collections import Members, at_or_below, known
 from .plan import (
@@ -1417,22 +1418,23 @@ def _order(history):
 
 
 def _switches(at, a, b, first, crossing):
-    """The pieces of a yes/no or a text from a to b: one at a, and one at each change, which
-    bisection locates between the points of a fit to within the crossing tolerance. `Unavailable` is
-    one value whatever its reason: a stretch where the value cannot be evaluated keeps the reason
-    that it has where it starts."""
+    """The pieces of a yes/no or a text from a to b: one at a, and one at each change, which the
+    locator places between the points of a fit to within the crossing tolerance
+    (`locate.first_change`). `Unavailable` is one value whatever its reason: a stretch where the
+    value cannot be evaluated keeps the reason that it has where it starts."""
     pieces, value = [(a, first, 0.0)], first
     points = np.concatenate([[a], _times(a, b, _CHECKS[1:-1]), [b]])
     for before, after in pairwise(points):
         if _same(at(after), value):
             continue
-        left, right = before, after
-        while right - left > crossing:
-            middle = 0.5 * (left + right)
-            if _same(at(middle), value):
-                left = middle
-            else:
-                right = middle
+
+        def kept(t, held=value):
+            return 1.0 if _same(at(t), held) else -1.0
+
+        # The value that the piece holds at before, another at after. Two points of a span of a few
+        # floats can be one time, which holds no change: the change is at it.
+        found = first_change(kept, before, after, place=CROSSING, crossing=crossing, accepted=(1.0, -1.0))
+        right = after if found is None else found
         value = at(right)
         pieces.append((right, value, 0.0))
     return pieces

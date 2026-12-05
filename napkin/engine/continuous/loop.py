@@ -24,7 +24,7 @@ events of a step) and its booking. The loop owns what is the same for every meth
   at each cap (`reads`);
 - the stall rule (`stalled`): after `STALLED_STEPS` accepted steps in a row, each shorter than the
   time between two moments that the run tells apart (`Numerics.crossing`), the run stops with the kind
-  `chattering`;
+  `chattering` where it stands, at the start of the last of them;
 - the events: each watch reads the dense solution of the step and the state that the solver accepted at
   its end, where the next step starts, and the first event ends the step. The loop takes a step that
   an event ends before the end of the solver's step, and whose nodes past the event read a field of
@@ -298,8 +298,9 @@ def accept_step(
       of the step hold (`capture`), so that its limit counts each step once. A step that it does not
       use is made again from its start, shorter.
     - The stall rule counts the step on `counter` (`stalled`), which a checkpoint keeps: the count
-      goes on across the segments and through a resume. A stalled solver stops the run with the
-      kind `chattering`, and `failed(t, why)` says what the method did.
+      goes on across the segments and through a resume. A stalled solver stops the run where it
+      stands, at the start of the step that stalls it, with the kind `chattering`, and `failed(t, why)`
+      says what the method did there.
     - After a step that ends before the bound of the solver, the size that the solver chose for its
       next step goes to `counter.last_step`: the first step of the next solver of the way (`solver`),
       which a checkpoint keeps. A step that its bound cuts (the end of a window, a moment) does not
@@ -346,7 +347,7 @@ def accept_step(
     if cap is None:
         solver.max_step = ceiling  # a failed evaluation shortens its own step only
     if stalled(counter, start, end, crossing):
-        raise SimulationError(failed(end, stall_reason(crossing, counter.brief_from)), kind='chattering')
+        raise SimulationError(failed(start, stall_reason(crossing, counter.brief_from)), kind='chattering')
     if end < solver.t_bound:
         counter.last_step = float(next_step(solver))
     y = solution(end)
