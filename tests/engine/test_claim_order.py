@@ -14,8 +14,13 @@ objective and no relation. Neither compares with the oracle: each compares the e
 
 1. A requesting flow that the solver does not name is served as when the solver names nothing
    (spec, "What a solver decides": "A flow that the solver does not name keeps the local sharing of
-   its endpoints"). Where the solver's answer moves a store off its bound, and local sharing with the
-   store free gives those flows other values, no answer holds and the run stops by name
+   its endpoints"), at the bounds that the problem holds (R4). Where the solver's answer moves off its
+   bound a store that local sharing holds there, the problem holds the store free, and those flows
+   take their rates of local sharing with it free: where the runs part at 0 h, the test compares them
+   there with the rates of the network with that store free (seed 422: the outflow of s2 ranks f3
+   first, which takes all of its 3 L/h, so only f0 brings water into the full s0, and the drain f4
+   takes its request of 1 L/h; s0 leaves its bound, and f0 brings its request of 1 L/h, not 4/9).
+   Where those rates move the store back past its bound, no answer holds and the run stops by name
    (`chattering`); where their values leave the solver's rows no answer, it stops with `solve_failed`.
 2. Where an endpoint ranks a pipe ahead of another, closing the other (its capacity zero) raises the
    first's rate with the flows named only where it does with none named: naming flows never lets a
@@ -46,6 +51,7 @@ import pytest
 
 from napkin.engine import read, run
 from napkin.engine.timeline import former
+from napkin.engine.timeline.declared import DeclaredWay
 from napkin.engine.timeline.network import solver_layers
 from napkin.program.build import (
     SINK,
@@ -106,7 +112,7 @@ def drawn(seed, routes=False):
     return rng, kinds, pipes, links, restores
 
 
-def network(seed, routes=False, named_flows=(), closed=(), ranking=False, extra=None, solved=True):
+def network(seed, routes=False, named_flows=(), closed=(), ranking=False, extra=None, solved=True, free=()):
     """A random program of local sharing (as `test_local_sharing.network`), with the pipes `closed`
     (their numbers) at capacity zero, a closed tap into each store and a provider's solver that names
     the taps and `named_flows`: (program, the keys of the requesting flows by name, the ranked pairs
@@ -115,7 +121,8 @@ def network(seed, routes=False, named_flows=(), closed=(), ranking=False, extra=
     `ranking`, nearly every endpoint has a setting, a priority where it has two connections and a
     capacity, so that ranked flows compete. `extra` adds a closed pipe (source, sink, request), store
     numbers or None, as the flow `x.pipe`; `solved` False leaves out the taps and the solver: local
-    sharing."""
+    sharing. The stores `free` (their numbers) have the bound that they start on 100 L further out, so
+    that they start free."""
     rng, kinds, pipes, links, restores = drawn(seed, routes)
     ends = list(range(len(kinds)))
     incident = {(s, side): [] for s in ends for side in ('outflow', 'inflow')}
@@ -142,6 +149,9 @@ def network(seed, routes=False, named_flows=(), closed=(), ranking=False, extra=
     ranked, asks = set(), {}
     for s, kind in enumerate(kinds):
         start, lower, upper = STORES[kind]
+        if s in free:
+            lower = lower - 100 if start == lower else lower
+            upper = upper + 100 if start == upper else upper
         settings = {}
         for side in ('outflow', 'inflow'):
             if rng.random() < (0.9 if ranking else 0.4):
@@ -243,34 +253,62 @@ def close(found, expected):
 STOPS = ('chattering', 'solve_failed')
 
 
-def unnamed_keep_local_sharing(seed, routes):
+def held_at_start(program, keys, monkeypatch):
+    """`rates` of `keys` in a run of `program`, and the numbers of the stores that the first answer of
+    its solver, at 0 h, holds on a bound (the flags that `DeclaredWay._settled` gives)."""
+    held = []
+    original = DeclaredWay._settled
+
+    def settle(way, t, low, high):
+        answer, low, high, arrays = original(way, t, low, high)
+        if not held:
+            held.append({int(name.split('.')[0][1:]) for name, on in zip(way.stores, low | high) if on})
+        return answer, low, high, arrays
+
+    with monkeypatch.context() as patch:
+        patch.setattr(DeclaredWay, '_settled', settle)
+        found = rates(program, keys)
+    return found, held[0] if held else set()
+
+
+def unnamed_keep_local_sharing(seed, routes, monkeypatch):
     program, keys, _, names = network(seed, routes)
-    alone = rates(program, keys)
+    alone, held = held_at_start(program, keys, monkeypatch)
     if alone is None:
         return  # no answer here (a ring, a request at a route's endpoint)
     mine = chosen(seed, names)
     program = network(seed, routes, mine)[0]
-    solved = rates(program, keys)
+    solved, kept = held_at_start(program, keys, monkeypatch)
     if solved is None:
         failure = run(program, Configuration(Request(TIMES[-1]))).failure
         assert failure.detail('kind') in STOPS, (seed, sorted(mine), failure.detail('message'))
         return
-    for name in keys:
-        if name not in mine:
-            assert close(solved[name], alone[name]), (seed, sorted(mine), name, solved[name], alone[name])
+    unnamed = [name for name in keys if name not in mine]
+    if all(close(solved[name], alone[name]) for name in unnamed):
+        return
+    # The runs part at 0 h, where the answer moves off its bound a store that local sharing holds
+    # there, and the problem holds it free (R4): the flows that the solver does not name take their
+    # rates of local sharing with that store free (seed 422).
+    parted = [name for name in unnamed if not close(solved[name][:1], alone[name][:1])]
+    freed = held - kept
+    assert parted and freed, (seed, sorted(mine), {name: (solved[name], alone[name]) for name in unnamed})
+    free = rates(network(seed, routes, free=freed)[0], keys)
+    assert free is not None, (seed, sorted(freed))
+    for name in unnamed:
+        assert close(solved[name][:1], free[name][:1]), (seed, sorted(mine), sorted(freed), name, free[name])
 
 
 @pytest.mark.parametrize('seed', range(60))
 @pytest.mark.parametrize('routes', [False, True], ids=['pipes', 'routes'])
-def test_a_flow_that_the_solver_does_not_name_keeps_its_local_sharing(seed, routes):
-    unnamed_keep_local_sharing(seed, routes)
+def test_a_flow_that_the_solver_does_not_name_keeps_its_local_sharing(seed, routes, monkeypatch):
+    unnamed_keep_local_sharing(seed, routes, monkeypatch)
 
 
 @pytest.mark.deep
 @pytest.mark.parametrize('seed', range(60, 1060))
 @pytest.mark.parametrize('routes', [False, True], ids=['pipes', 'routes'])
-def test_more_flows_that_the_solver_does_not_name_keep_their_local_sharing(seed, routes):
-    unnamed_keep_local_sharing(seed, routes)
+def test_more_flows_that_the_solver_does_not_name_keep_their_local_sharing(seed, routes, monkeypatch):
+    unnamed_keep_local_sharing(seed, routes, monkeypatch)
 
 
 def priorities_hold(seed, routes, monkeypatch):
