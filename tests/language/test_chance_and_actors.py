@@ -106,7 +106,7 @@ def test_the_bounded_forms_take_their_bounds_in_order_and_their_shape_plain():
     [
         ('input end: h = uniform(1 L, 3 L).draw()', 'unit'),
         ('input end: h = uniform(1 h, 3 h).draw() in [2 h, 12 h]', 'range'),
-        ('input end: h = uniform(1 h, 2 h, 3 h).draw()', 'arguments'),
+        ('input end: h = uniform(1 h, 2 h, 3 h).draw()', 'distribution'),
         # No argument by name (the old `normal(2 h, sd=40 h)`): the bounded form is positional.
         ('input end: h = normal(2 h, sd = 40 h).draw()', 'syntax'),
         # A distribution's parameters are numbers written in place; a run changes an input that

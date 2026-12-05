@@ -46,9 +46,13 @@ KEPT = {
     'unknown_name': (NAMES, None),
     'arguments': (
         'the analysis reads a call by its function, and a program holds a history, a reduction, a '
-        'filter, a distribution, a draw and a priority by their parts, with no call to count the '
-        'arguments of',
-        {'history', 'call', 'reduction', 'keyed', 'categorical', 'distribution', 'drawn', 'allocation'},
+        'filter, a draw and a priority by their parts, with no call to count the arguments of',
+        {'history', 'call', 'reduction', 'keyed', 'drawn', 'allocation'},
+    ),
+    'distribution': (
+        'the analysis counts the arguments of the call of a distribution as the text writes them, and '
+        'the outcomes of a categorical by their names; a program holds the parameters of a distribution',
+        {'categorical', 'distribution'},
     ),
     'collection': (
         'the analysis types collections: an empty literal takes its type from its place, a reduction '
