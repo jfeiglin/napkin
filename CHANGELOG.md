@@ -372,6 +372,13 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   its sweeps once for each direction of its routes. Before, it searched again for each direction of
   a route at rate zero. Seed 2 of the edit test of `test_local_sharing_rule.py` takes 3.3 s in place
   of 6 s (E2).
+- Fixed: the exact search of rule E is fast again where some flows of a set cannot carry. Before it
+  searches the whole set, the engine removes each flow whose capacity is zero and each capacity that
+  its flows cannot fill, and searches each group of the flows that are left. Where each group has one
+  state, that state is the answer. Five cases of iv_fluid_shortage (subpar_persistent,
+  fixed_quality_review, followup_quality_review, minimal_persistent and expedited_quality_review) took
+  5 to 10 s, with a note at other_care_reserve.use that the set was past the limit of the search. Now
+  they take 0.2 to 0.4 s, with the same values and no note (E2).
 - Fixed: the random networks of the tests where the sweeps of rule E did not prove the answer take the
   answer of the oracle: 13 everyday cases, which were strict xfails of `test_local_sharing.py`,
   `test_local_sharing_rule.py` and `test_stale_rates.py`, and 25 of the 27 deep cases of
