@@ -235,7 +235,7 @@ def test_sparse_template_rows_keep_their_own_branches():
     )
 
 
-@pytest.mark.parametrize('way', ['ComponentWay', 'Sparse'])
+@pytest.mark.parametrize('way', ['component', 'sparse'])
 @pytest.mark.parametrize(
     ('guard', 'gap'),
     [('clock', gap) for gap in (-2, -1, 0, 1, 2)] + [('level', gap) for gap in (-2, -0.5, 0, 0.5, 2)],
@@ -249,7 +249,7 @@ def test_a_located_switch_belongs_to_the_scheduled_moment_only_inside_its_time_b
     builder = Builder(UNITS)
     builder.entity(
         'tank',
-        value('water', 'L', 0, lower=0, inflow=endpoint(capacity=rate(10)) if way == 'Sparse' else None),
+        value('water', 'L', 0, lower=0, inflow=endpoint(capacity=rate(10)) if way == 'sparse' else None),
         value('incoming', 'L/h', -1),
         value('outgoing', 'L/h', -1),
         flow('fill', SOURCE, this.water, request=formula(ifelse(condition, rate(1), rate(3)))),
@@ -260,11 +260,11 @@ def test_a_located_switch_belongs_to_the_scheduled_moment_only_inside_its_time_b
         ),
     )
     builder.setup(start(named('tank').look))
-    method = 'sparse' if way == 'Sparse' else None
+    method = 'sparse' if way == 'sparse' else None
     program = builder.finish()
     config = Configuration(Request(2), numerics=Numerics(crossing=crossing), method=method)
     _, _, (instance,) = at_start(Run(Plan.of(program, config)))
-    assert type(instance).__name__ == way
+    assert instance.method == way
     record = run(program, config)
     assert record.failure is None
     oracle, error = run_of(program, config)
@@ -645,7 +645,7 @@ def test_an_authored_negative_request_on_the_new_side_still_fails(capped):
     record = run(builder.finish(), Configuration(Request(2), method='sparse' if capped else None))
     assert record.failure is not None
     assert record.failure.t == pytest.approx(1, abs=1e-8)
-    assert 'Negative flow rates' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'bad_setting'
     assert 'tank.fill' in record.failure.detail('message')
 
 

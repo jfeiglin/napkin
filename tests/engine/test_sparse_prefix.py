@@ -164,7 +164,7 @@ def test_a_moment_that_does_not_change_a_way_keeps_its_step_through_a_checkpoint
     again = Run.restored(Plan.of(program, configuration), loads(dumps(stop)))
     assert again.ways.instance_of('pond.water').kept == way.kept
     for resumed in (live.resume(), again.resume()):
-        assert_resume_parity(program, configuration, straight, resumed)
+        assert_resume_parity(straight, resumed)
         assert resumed == straight
 
 

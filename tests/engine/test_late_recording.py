@@ -88,8 +88,8 @@ def test_a_checkpoint_between_siblings_sees_the_newly_needed_stock(tmp_path):
     cached = live.recorder._histories.get('yard.meter')
     assert cached is None or all(piece.t != 0.3 for piece in cached.pieces)
     continuation = live.resume()
-    assert_resume_parity(program, selected, straight, continuation)
-    assert_resume_parity(program, selected, straight, in_a_fresh_process(program, checkpoint, tmp_path))
+    assert_resume_parity(straight, continuation)
+    assert_resume_parity(straight, in_a_fresh_process(program, checkpoint, tmp_path))
 
 
 def test_skipped_stock_remains_identifiable_after_its_sparse_producer_retires(tmp_path):
@@ -114,8 +114,8 @@ yard:
         e.kind == 'finish' and e.owner == 'yard.pump#0' and e.t == 0.2 for e in before_join.record.trace
     )
     result = live.resume()
-    assert_resume_parity(program, selected, run(program, selected), result)
-    assert_resume_parity(program, selected, result, in_a_fresh_process(program, before_join, tmp_path))
+    assert_resume_parity(run(program, selected), result)
+    assert_resume_parity(result, in_a_fresh_process(program, before_join, tmp_path))
     # Kept from 0 h: meter' = 2 meter while the pump runs, from 1 L.
     stock = result.history(key_of(program, 'yard.meter'))
     assert stock.pieces[0].t == 0

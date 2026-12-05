@@ -163,21 +163,25 @@ stock is a straight line.
 - A part has a closed form where one holds (one flow, or groups in supply order). Groups in
   supply order hold flows with legs too: such a flow meets a group through its one leg there, and
   its other legs carry the same fraction of their requests. A part with a route, or with a flow
-  with legs in a group that also supplies an empty stock, has no closed form. Else the selection
-  order of local sharing applies (`network.Instant._general`): the problem of the declared solvers'
-  builder without constraints and objectives, which the solve library answers in its own working
-  units ([the solver page](solver.md#local-sharing), [change 44](../design/decisions.md#change-44)).
-  The order is the hard rows, fair sharing tier by tier, the preferred routes, then the values
-  nearest their targets. A part whose problem has no answer stops the run by name
-  (`sharing_failed`).
+  with legs in a group that also supplies an empty stock, has no closed form. Else rule E gives its
+  values by its general path (`sharing.share`, `sharing.general`;
+  [change 36](../design/decisions.md#change-36)): each point shares by its own allocation, and a flow
+  gets the least offer of its points. Sweeps of the points reach the one fixed point of a part with
+  no route and no cycle; any other part goes to an exact search of its fixed points. Where it finds
+  several, the part takes the greatest, else the one that one class at each endpoint gives; a part
+  too large for the search takes the state that its sweeps reach. Each of these answers has a note
+  in the trace. A part with none of them stops the run by name (`sharing_undetermined`).
 - Sometimes every flow is directed and rigid, and no endpoint has a capacity or a request. Then a
   moment solves only the groups downstream of the change, upstream first. A flow is rigid where its
   capacity gives at most its request at every state (`Plan.rigid`): a capacity that names the request
   (`formula(this.use.request)`) or repeats its formula, or a capacity at most the request where both
   hold between moments (captured values or inputs).
 
-Where local sharing has no defined answer, the run stops and names the stocks. This occurs for a
-ring of empty stocks that feed one another, and for a ring of full stocks that pass room around.
+A ring of empty stocks that feed one another, or of full stocks that pass room around, can carry a
+rate around it. Where its flows have a capacity, the part takes the greatest such rate, with a note in
+the trace. Where they have none, any rate holds and none is the greatest: the run stops and names the
+stocks and the flows (`sharing_undetermined`). A request at an endpoint that a route meets has no
+answer either (`sharing_undefined`).
 
 ## Component
 

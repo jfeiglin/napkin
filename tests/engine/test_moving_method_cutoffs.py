@@ -60,7 +60,7 @@ yard.pause.start()
 
     whole = live.resume()
     assert whole.failure is None, whole.failure
-    assert_resume_parity(model.program, model.configuration, whole, restored.resume())
+    assert_resume_parity(whole, restored.resume())
     assert [(e.t, e.round, e.part) for e in whole.entries('commit')] == [
         (0.5, 1, 'yard.pause.step[0]'),
         (0.5, 2, 'yard.pause.step[1]'),

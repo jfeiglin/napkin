@@ -26,9 +26,9 @@ loads its file sees it: the first line of the file, then the checkpoint as JSON,
 its digest and the saved state as text (`_checkpoint`). A checkpoint holds the hash of the engine's
 code (`Checkpoint.engine`), which every edit of the engine changes: the capture checks that the hash is
 the one of the code that made it, and keeps the checkpoint with that field blanked. A capture of this
-version holds `capture: 2`. One of the first version, made before the checkpoint file of canonical
-bytes, left out of its JSON the fields of a manifest or of a configuration that held their defaults;
-read (`_load`), it holds them.
+version holds `capture: 2`, and the comparisons read no other (`_load`). A `baseline` runs this file in
+the tree of its commit, so the commit has the checkpoint file of canonical bytes and the one digest of
+the engine, as each commit of this version has.
 
 A capture also holds **the readings** of the record and of the resumed record: what `read` gives of each
 value that the record lists (`commands.run.held`), at up to 64 of its check times and 65 even times. A
@@ -53,12 +53,11 @@ differs.
 
 **The invariants.** A capture also holds the violations of the rules that each record must obey,
 whatever the change (`invariants`): a list of texts, empty when each rule holds, None for a case that
-fails and in a capture from before the rules. `compare`, `changed` and `check` give each violation of
-the new capture as a difference, in both modes. The rules read the record with the public readers only
-(`Record`, `Reader`, `declaration`). In the tolerances, `factor` is the comparison factor of the run
-(`Numerics.comparison_factor` of `Manifest.numerics`, the larger of `rtol` and `atol_factor`), `atol` is the run's
-`Numerics.atol_factor`, and the scale of a value is its declared scale (the record keeps it), else one
-of its declared unit.
+fails. `compare`, `changed` and `check` give each violation of the new capture as a difference, in both
+modes. The rules read the record with the public readers only (`Record`, `Reader`, `declaration`). In
+the tolerances, `factor` is the comparison factor of the run (`Numerics.comparison_factor` of
+`Manifest.numerics`, the larger of `rtol` and `atol_factor`), `atol` is the run's `Numerics.atol_factor`,
+and the scale of a value is its declared scale (the record keeps it), else one of its declared unit.
 
 - **bounds**: a stored number stays in its constant range at the start and the end of each piece of its
   history and at each extreme of a curved piece, within the comparison band of the run,
@@ -109,7 +108,7 @@ import sys
 import tempfile
 import time
 from bisect import bisect_right
-from dataclasses import MISSING, dataclass, fields, is_dataclass, replace
+from dataclasses import dataclass, fields, is_dataclass, replace
 from decimal import Decimal
 from fractions import Fraction
 from itertools import pairwise
@@ -445,33 +444,18 @@ def _readings(model, record):
 
 
 def _reader(record, program):
-    """The reader of a record, which every read of it shares (`Reader.of`). The tree of a commit before
-    it (a `baseline` of an older commit runs this file there) makes one."""
+    """The reader of a record, which every read of it shares (`Reader.of`)."""
     from napkin.engine.timeline.record import Reader
 
-    return Reader.of(record, program) if hasattr(Reader, 'of') else Reader(record, program)
-
-
-def _engine_digest():
-    """The digest of the engine that runs (`napkin/engine/digest.py`). The tree of a commit before the
-    one digest (a `baseline` of an older commit runs this file there) has only the hash of its
-    checkpoints."""
-    try:
-        from napkin.engine.digest import engine_digest
-    except ImportError:
-        from napkin.engine.timeline.checkpoints import _engine_version as engine_digest
-    return engine_digest()
+    return Reader.of(record, program)
 
 
 def capture_one(case):
     from napkin.engine import run
+    from napkin.engine.digest import engine_digest
+    from napkin.engine.timeline import dumps, loads
     from napkin.program.checkpoint import Breakpoint
     from napkin.session import Session
-
-    try:
-        from napkin.engine.timeline import dumps, loads
-    except ImportError:  # the tree of a commit before the checkpoint file of canonical bytes (`baseline`)
-        from napkin.program.checkpoint import dumps, loads
 
     os.environ.setdefault('NAPKIN_STORE', 'off')
     data = {
@@ -496,7 +480,7 @@ def capture_one(case):
         data['invariants'] = _invariants(model, record, configuration.numerics)
         spent = time.perf_counter() - began
         if case.breakpoints:
-            engine = _engine_digest()
+            engine = engine_digest()
             session = Session(model.program, configuration, [Breakpoint(at) for at in case.breakpoints])
             checkpoint = session.advance()
             while checkpoint is not None:
@@ -530,7 +514,7 @@ def capture(out, chosen, jobs, numerics=()):
     with concurrent.futures.ProcessPoolExecutor(max_workers=jobs) as pool:
         for data in pool.map(capture_one, found):
             _file(out, data['case']).write_bytes(gzip.compress(json.dumps(data).encode()))
-            broken = data.get('invariants')
+            broken = data['invariants']
             said = f'{len(broken)} invariants broken: {broken[0][:120]}' if broken else ''
             print(f'{data["seconds"]:8.2f}s  {data["case"]}  {data["error"] or said}', flush=True)
     return out
@@ -885,44 +869,12 @@ def _limits(program, reader, factor, crossing, end):
 
 
 def _load(path):
-    """A capture; one of the first version with each field that its JSON left out (`_whole`)."""
+    """A capture of this version (`CAPTURE`). The JSON of another version is not the one that the
+    comparisons read, so its capture is refused: capture its commit again (`baseline`)."""
     data = json.loads(gzip.decompress(Path(path).read_bytes()))
-    if data.get('capture') == CAPTURE:
-        return data
-
-    def whole(text):
-        if text is None:
-            return None
-        head, newline, body = text.rpartition('\n')  # a checkpoint's first line, then its JSON
-        return head + newline + json.dumps(_whole(json.loads(body)), allow_nan=False, separators=(',', ':'))
-
-    record, resumed = (whole(data[name]) for name in ('record', 'resumed'))
-    checkpoints = [whole(text) for text in data['checkpoints']]
-    return {**data, 'record': record, 'resumed': resumed, 'checkpoints': checkpoints}
-
-
-def _whole(data):
-    """The JSON of a value of a capture of the first version, with each field of a configuration or a
-    manifest that it left out because it held its default (the method that the engine chooses, no
-    residues, no coverage note) at that default, in the order of the fields."""
-    from napkin.program.config import Configuration
-    from napkin.program.record import Manifest
-
-    if isinstance(data, list):
-        return [_whole(item) for item in data]
-    if not isinstance(data, dict):
-        return data
-    data = {name: _whole(item) for name, item in data.items()}
-    kind = {'Configuration': Configuration, 'Manifest': Manifest}.get(data.get('$'))
-    if kind is None:
-        return data
-    made = {'$': data['$']}
-    for item in fields(kind):
-        if item.name in data:
-            made[item.name] = data[item.name]
-        else:
-            made[item.name] = _view(item.default_factory() if item.default is MISSING else item.default)
-    return {**made, **data}  # a field that the class no longer has stays, at the end
+    if data.get('capture') != CAPTURE:
+        raise SystemExit(f'{path} is not a capture of version {CAPTURE}: capture its commit again')
+    return data
 
 
 def _number(value):
@@ -1186,7 +1138,7 @@ def _identity(violation):
 def _broken(base, other):
     """The invariants that the new capture breaks, each a difference (the base can break it too); the
     ones that only the base breaks, as notes."""
-    new, old = other.get('invariants') or [], base.get('invariants') or []
+    new, old = other['invariants'] or [], base['invariants'] or []
     before = {_identity(line) for line in old}
     now = {_identity(line) for line in new}
     too = ' (the base breaks it too)'

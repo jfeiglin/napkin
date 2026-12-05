@@ -65,7 +65,7 @@ def test_an_older_occurrence_selected_at_a_tied_start_keeps_its_own_reads_after_
     assert isinstance(stop, Checkpoint) and stop.stop.t == 2
     saved = load_checkpoint(dumps(stop))
     physical = Run.restored(Plan.of(source_model.program, config), saved).resume()
-    assert_resume_parity(source_model.program, config, machine.resume(), physical)
+    assert_resume_parity(machine.resume(), physical)
     assert physical.failure is None
 
     # Freshly decoded program objects make the reader build its plan from the record, with the

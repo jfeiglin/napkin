@@ -116,8 +116,9 @@ class Budgets:
 class Numerics:
     """The numerical settings: the relative tolerance of integration, the absolute tolerance of a
     store as a factor of its scale, the longest step (h), the most evaluations of one run, and the
-    tolerance in time of a crossing (h), which is also the time between two moments that the engine
-    tells apart."""
+    least time between two moments that the engine tells apart (h, `crossing`). A change of a
+    trigger's condition or of a keyed read is placed to within `crossing`, and the arrival of a store
+    at a bound closer, at its root (docs/python-api.md, "The time between two moments")."""
 
     rtol: float = 1e-9
     atol_factor: float = 1e-10

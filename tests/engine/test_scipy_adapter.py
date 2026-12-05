@@ -113,22 +113,9 @@ def test_a_step_changes_no_value_that_the_solver_held(sparsity):
     solver = stiff_solver(sparsity)
     for _ in range(30):
         held = snapshot(solver)
-        before = {name: frozen(value) for name, value in held.attributes.items()}
+        before = {name: frozen(value) for name, value in held.items()}
         solver.step()
-        assert {name: frozen(value) for name, value in held.attributes.items()} == before
-
-
-@JACOBIANS
-def test_a_snapshot_gives_the_start_of_the_next_step(sparsity):
-    """`snapshot` gives the time, the state and the end of the interval of the solver, and the rates at
-    that state, which the solver evaluated there: the same floats as an evaluation of the field."""
-    solver = stiff_solver(sparsity)
-    for _ in range(5):
-        held = snapshot(solver)
-        assert held.t == solver.t and held.t_bound == solver.t_bound
-        np.testing.assert_array_equal(held.y, solver.y)
-        np.testing.assert_array_equal(held.rate, stiff(solver.t, solver.y))
-        solver.step()
+        assert {name: frozen(value) for name, value in held.items()} == before
 
 
 @JACOBIANS
@@ -139,14 +126,14 @@ def test_a_step_taken_again_from_its_snapshot_is_the_same_step(sparsity):
     solver = stiff_solver(sparsity)
     kept_factors = 0
     for _ in range(40):
-        held = snapshot(solver)
+        start, held = solver.t, snapshot(solver)
         kept_factors += solver.LU_real is not None
         solver.step()
         first = (solver.t, solver.y.tobytes(), solver.dense_output().Q.tobytes(), next_step(solver))
         counts = (solver.nfev, solver.njev, solver.nlu)
         retry_shorter(solver, held, math.inf)
         assert (solver.nfev, solver.njev, solver.nlu) == counts
-        assert solver.t == held.t and solver.status == 'running'
+        assert solver.t == start and solver.status == 'running'
         solver.step()
         assert (solver.t, solver.y.tobytes(), solver.dense_output().Q.tobytes(), next_step(solver)) == first
         assert solver.nfev > counts[0]
@@ -159,13 +146,13 @@ def test_a_step_taken_again_is_no_longer_than_its_limit():
     solver = stiff_solver(None)
     for _ in range(5):
         solver.step()
-    held = snapshot(solver)
+    start, state, held = solver.t, solver.y.copy(), snapshot(solver)
     solver.step()
     limit = (solver.t - solver.t_old) / 4
     retry_shorter(solver, held, limit)
     solver.step()
-    assert solver.t_old == held.t and solver.t - solver.t_old <= limit
-    np.testing.assert_array_equal(solver.dense_output()(held.t), held.y)
+    assert solver.t_old == start and solver.t - solver.t_old <= limit
+    np.testing.assert_array_equal(solver.dense_output()(start), state)
 
 
 @JACOBIANS
@@ -183,7 +170,7 @@ def test_a_step_taken_again_from_its_own_stage_values_starts_newton_there(sparsi
 
     solver = Radau(field, 0.0, [0.0, 1.0, 0.5], 10.0, rtol=1e-8, atol=1e-10, jac_sparsity=sparsity)
     for _ in range(6):
-        held = snapshot(solver)
+        begin, held = solver.t, snapshot(solver)
         solver.step()
         solution = solver.dense_output()
         end = solver.t
@@ -191,8 +178,8 @@ def test_a_step_taken_again_from_its_own_stage_values_starts_newton_there(sparsi
         restart_newton(solver, solution)
         start = len(calls)
         solver.step()
-        assert solver.t_old == held.t and solver.t == pytest.approx(end, rel=4e-16)
-        nodes = held.t + solution.h * C
+        assert solver.t_old == begin and solver.t == pytest.approx(end, rel=4e-16)
+        nodes = begin + solution.h * C
         for (t, y), node in zip(calls[start : start + 3], nodes, strict=True):
             assert t == pytest.approx(node, rel=4e-16)
             np.testing.assert_allclose(y, solution(node), rtol=1e-12, atol=1e-14)
@@ -283,13 +270,13 @@ def test_a_solver_ends_exactly_at_the_end_of_its_interval_and_goes_on_past_it(sp
     np.testing.assert_array_equal(solver.dense_output()(0.7), state)
     assert solver.t - solver.t_old <= min(tried, 1.9 - 0.7) + 4 * np.spacing(1.9)
     # As the loop does at an event inside a step that failed: the step again, to the event.
-    held = snapshot(solver)
+    start, held = solver.t, snapshot(solver)
     solver.step()
-    cut = held.t + (solver.t - held.t) / 3
+    cut = start + (solver.t - start) / 3
     retry_shorter(solver, held, math.inf)
     end_at(solver, cut)
     solver.step()
-    assert solver.t_old == held.t and solver.t == cut
+    assert solver.t_old == start and solver.t == cut
     end_at(solver, 1.9)
     while solver.status == 'running':
         solver.step()

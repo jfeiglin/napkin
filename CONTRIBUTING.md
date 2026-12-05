@@ -107,6 +107,9 @@ fails when another module does the work of the mechanism itself or reaches aroun
 | A read of a collection: the entries that a `where` keeps, and the entry that a key selects | `napkin/engine/timeline/collections.py` | `test_collections.py` |
 | The methods of the timeline: their interface and their registry | `napkin/engine/timeline/way.py`, `ways.py` | `test_ways.py` |
 | The integration loop of a moving method | `napkin/engine/continuous/loop.py` | `test_loop.py` |
+| The search for a crossing: where a surface changes in a step, and where the change is placed | `napkin/engine/locate.py` | `test_locate.py` |
+| The side of a switch (a crossing, a rest with the α of Filippov, the side rule) and the release of a stock from its bound | `napkin/engine/surfaces.py` | `test_surfaces.py` |
+| The state of a run: a plan that its constructor makes, and the time of a run, which only the run moves | `napkin/engine/timeline/plan.py`, `run.py` | `test_state.py` |
 | The private parts of SciPy (a step taken again, the end of the interval of a solver, the nodes of Radau) | `napkin/engine/continuous/scipy_adapter.py` | `test_scipy.py` |
 | The level of a stock: one float of its method, and the checks of its books | `napkin/engine/timeline/books.py` | `test_levels.py` |
 | The field of a run and the ranges of its values, which the analysis of the dynamics reads | `napkin/engine/field.py` | `test_dynamics.py` |

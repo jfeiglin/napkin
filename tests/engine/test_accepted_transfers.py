@@ -311,7 +311,7 @@ def test_individual_clock_legs_preserve_exact_prefixes_in_mixed_groups(
     for run in (stopped, restored):
         way = run.ways.instance_of('plant.delivery')
         assert tuple(way.transferred(name, 0.5) for name in names) == expected[0.5][: len(names)]
-        assert_resume_parity(program, config, straight, run.resume())
+        assert_resume_parity(straight, run.resume())
 
 
 @pytest.mark.parametrize('method', ['component', 'sparse'])

@@ -39,7 +39,7 @@ from scipy.integrate import Radau
 
 from ...core.errors import ExpressionError
 from ...program.config import Numerics
-from ..failures import SimulationError
+from ..failures import SimulationError, digits
 from ..numerics import STALLED_STEPS, STEP_AIM, STEP_LONGEST_WAIT, STEP_WORTH
 from ..solvers import radau_rate
 from . import rate_guard
@@ -63,15 +63,16 @@ class Step(NamedTuple):
 
 def stopped(t, why):
     """How a method says that the run stops at time t, and why. The time has the digits that tell it
-    from every other float (`repr`), with no `.0` after a whole number: `5 h`, `5.000000000000001 h`."""
-    return f'The run stops at t = {repr(float(t)).removesuffix(".0")} h: {why}'
+    from every other time (`digits`): `5 h`, `5.000000000000001 h`."""
+    return f'The run stops at t = {digits(t)} h: {why}'
 
 
 def stall_reason(crossing, first):
-    """Why a stalled solver stops the run: the one wording of the stall rule."""
+    """Why a stalled solver stops the run: the one wording of the stall rule, with its times as `stopped`
+    writes them."""
     return (
-        f'the steps of the solver stayed shorter than {crossing:g} h for '
-        f'{STALLED_STEPS} steps in a row, from t = {first:g} h'
+        f'the steps of the solver stayed shorter than {digits(crossing)} h for '
+        f'{STALLED_STEPS} steps in a row, from t = {digits(first)} h'
     )
 
 
@@ -263,7 +264,7 @@ def _shorter(problem, tried, crossing, at):
         return tried / 2
     if isinstance(problem, SimulationError):
         raise problem
-    raise SimulationError(f'Rate evaluation failed at {at:g} h: {problem}', kind='evaluation') from None
+    raise SimulationError(f'Rate evaluation failed at {digits(at)} h: {problem}', kind='evaluation') from None
 
 
 def accept_step(

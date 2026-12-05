@@ -155,7 +155,7 @@ def test_an_opening_checkpoint_restores_the_crumb_of_its_stock_and_resumes_as_th
     edited = machine.edit(*edit)
     restored = Run.restored(Plan.of(program, config), loads(dumps(edited)))
     assert restored.level('s1.water', 2) == crumb
-    assert_resume_parity(program, config, machine.resume(), restored.resume())
+    assert_resume_parity(machine.resume(), restored.resume())
 
 
 @pytest.mark.deep

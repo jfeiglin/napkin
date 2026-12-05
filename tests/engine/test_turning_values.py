@@ -215,13 +215,13 @@ def test_a_resumed_run_crosses_where_the_run_straight_through_does_three_ways(wa
     stops, final, made = in_one_process(case)
     assert {connected.way for connected, _ in made.ways.sets.values()} == case.ways
     assert [stop.stop.t for stop in stops] == pytest.approx([0.2, 0.4054, 0.40547, 1, 2])
-    assert_resume_parity(case.program, case.configuration, straight, final)
+    assert_resume_parity(straight, final)
     (at,) = fired(final, 'reservoir.high.when[0]')
     assert at == pytest.approx(RISE, abs=1e-6) and stops[1].stop.t < at < stops[2].stop.t
     assert fired(final, 'reservoir.low.when[0]') == pytest.approx([0, FALL], abs=1e-6)
     results = in_a_fresh_process(case.program, stops, tmp_path)
     for expected, actual in zip([*stops[1:], final], results, strict=True):
-        assert_resume_parity(case.program, case.configuration, expected, actual)
+        assert_resume_parity(expected, actual)
 
 
 def test_the_motion_of_a_step_is_the_cubic_of_its_dense_output():

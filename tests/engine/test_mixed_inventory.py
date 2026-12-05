@@ -78,8 +78,8 @@ def test_fifty_millilitres_can_be_refunded_after_a_four_million_litre_withdrawal
     stopped = Run(Plan.of(program, config), (Breakpoint('yard.cycle.step[1]'),))
     checkpoint = stopped.run()
     assert isinstance(checkpoint, Checkpoint)
-    assert_resume_parity(program, config, record, stopped.resume())
-    assert_resume_parity(program, config, record, resume(program, loads(dumps(checkpoint))))
+    assert_resume_parity(record, stopped.resume())
+    assert_resume_parity(record, resume(program, loads(dumps(checkpoint))))
 
 
 @pytest.mark.parametrize('deposit,count', [pytest.param(0.001, 1000, marks=ROUNDOFF), (0.05, 100)])
@@ -143,10 +143,8 @@ def frozen_flow(request, scale, split):
         paused = Run(Plan.of(model.program, model.configuration), (Breakpoint('plant.watch.step[1]'),))
         checkpoint = paused.run()
         assert isinstance(checkpoint, Checkpoint)
-        assert_resume_parity(model.program, model.configuration, record, paused.resume())
-        assert_resume_parity(
-            model.program, model.configuration, record, resume(model.program, loads(dumps(checkpoint)))
-        )
+        assert_resume_parity(record, paused.resume())
+        assert_resume_parity(record, resume(model.program, loads(dumps(checkpoint))))
     return model, record
 
 
@@ -218,7 +216,7 @@ def test_a_small_deposit_on_a_large_stock_is_refunded_after_a_resume_or_an_edit_
     if replace_balance:
         checkpoint = live.edit('yard.tank', 10_000_000.001)
     record = live.resume()
-    assert_resume_parity(program, config, record, resume(program, loads(dumps(checkpoint))))
+    assert_resume_parity(record, resume(program, loads(dumps(checkpoint))))
     assert record.failure is None, record.failure
     assert record.entries('move')[-1].detail('amount') == 0.0010000001
     (tank,) = read(record, program, ['yard.tank'], [3])

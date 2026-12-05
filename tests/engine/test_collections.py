@@ -13,11 +13,14 @@ from __future__ import annotations
 import math
 from fractions import Fraction
 
+import numpy as np
 import pytest
 
+from napkin.core.errors import ExpressionError
 from napkin.engine import read, run
+from napkin.engine.failures import digits
 from napkin.engine.timeline import Plan
-from napkin.engine.timeline.collections import Collection
+from napkin.engine.timeline.collections import Collection, Stepped
 from napkin.program.build import (
     BOOL,
     SINK,
@@ -324,6 +327,20 @@ def test_a_keyed_read_below_its_first_key_has_no_value_and_a_rate_that_reads_it_
     failing = readings_program(rows)
     record = run(failing, configured(2))
     assert record.failure.detail('kind') == 'evaluation' and record.failure.t == 0
+
+
+def test_a_read_below_the_first_key_gives_the_key_with_the_digits_that_tell_it_apart():
+    """`:g` writes two keys one rounding apart alike; the reason of a read below the first key gives each
+    with its digits (`failures.digits`)."""
+    stepped = Stepped('readings.by(hour).at(t)', np.array([1.0, 2.0]), ('r0.factor', 'r1.factor'))
+    below = [math.nextafter(1.0, 0.0), math.nextafter(math.nextafter(1.0, 0.0), 0.0)]
+    reasons = []
+    for x in below:
+        with pytest.raises(ExpressionError) as refused:
+            stepped.place(x)
+        reasons.append(str(refused.value))
+    assert len(set(reasons)) == 2
+    assert all(digits(x) in reason for x, reason in zip(below, reasons, strict=True))
 
 
 # ---- literals, assertions, initializers -------------------------------------------------------------

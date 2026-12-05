@@ -216,6 +216,7 @@ GUARDS = {
     'napkin/core/comparisons.py': ['tests/test_brief_comparisons.py'],
     # The one walk driver: the engine reaches it through continuous/walk.py.
     'napkin/core/fold.py': [
+        'tests/architecture/test_fold.py',
         'tests/engine/test_deep_graphs.py',
         'tests/engine/test_deep_engine_paths.py',
     ],
@@ -356,8 +357,8 @@ GUARDS = {
         'tests/reference/test_collection_keys.py',
     ],
     'napkin/engine/expectations.py': ['tests/engine/test_expectations.py'],
-    # The band rule: where the side that a step holds changes.
-    'napkin/engine/locate.py': SWITCH_SIDES,
+    # The band rule: where the side that a step holds changes; the guard of its home.
+    'napkin/engine/locate.py': ['tests/architecture/test_locate.py', *SWITCH_SIDES],
     # The tolerances of the engine: the guard of their home and the tests that read them by name.
     'napkin/engine/numerics.py': [
         'tests/architecture/test_numerics.py',
@@ -436,6 +437,7 @@ GUARDS = {
         'scenarios/cyber_learning_loop/tests/test_rest_points.py',
     ],
     'napkin/engine/surfaces.py': [
+        'tests/architecture/test_surfaces.py',
         'tests/engine/test_surfaces.py',
         'tests/engine/test_chattering.py',
         'tests/engine/test_affine_switch_contact.py',
@@ -727,6 +729,7 @@ GUARDS = {
         'tests/engine/test_selected_stage_writes.py',
     ],
     'napkin/engine/timeline/plan.py': [
+        'tests/architecture/test_state.py',
         'tests/architecture/test_paths.py',
         'tests/engine/test_methods.py',
         'tests/engine/test_refusals.py',
@@ -806,6 +809,7 @@ GUARDS = {
         *SWITCH_SIDES,
     ],
     'napkin/engine/timeline/run.py': [
+        'tests/architecture/test_state.py',
         'tests/engine/test_refusals.py',
         'tests/commands/test_run.py',
         'tests/commands/test_run_report.py',

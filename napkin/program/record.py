@@ -89,7 +89,9 @@ KINDS = (
     'edit',
     'pause',
     'failure',
-    # Near-ties that no other entry carries, each written only with its `near` detail.
+    # Near-ties that no other entry carries, each with its `near` detail: a contact also with the time
+    # that the engine located, a stock departure also with its `departure`. A 'settle' with no `near`
+    # notes an answer of rule E that is not its one fixed point, in its `sharing` detail.
     'miss',
     'skip',
     'release',

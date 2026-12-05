@@ -1,5 +1,6 @@
-# Section 4.5 of the audit. By design: a rate that switches on a level, with no side that holds.
-# The run stops at 5 h: "chattering".
+# Section 4.5 of the audit. A rate that switches on a level, with no side that holds. At the audit the
+# run stopped at 5 h: "chattering". Now the stock holds 10 L from 5 h, and `make` runs at the average
+# of Filippov, 2 L/h, what `sell` takes (docs/design/decisions.md, change 38).
 scenario "Make while the stock is at or below a level"
     horizon 24 h
 

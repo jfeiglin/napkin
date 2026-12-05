@@ -214,6 +214,7 @@ def test_a_part_that_fails_fails_again_at_the_next_instant_of_its_structure():
     network = None
     for request in (3.0, 4.0):
         network, instant = ring(request, INF, network)
-        with pytest.raises(SimulationError, match='rule E has more than one answer'):
+        with pytest.raises(SimulationError) as stopped:
             instant.values()
+        assert stopped.value.kind == 'sharing_undetermined' and sharing.MANY in str(stopped.value)
         assert network.plans == {}

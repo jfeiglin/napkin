@@ -396,7 +396,7 @@ def test_a_resumed_run_is_the_run_straight_through_three_ways(name, tmp_path):
     stops, final, made = in_one_process(case)
     assert stops
     assert {connected.way for connected, _ in made.ways.sets.values()} == case.ways
-    assert_resume_parity(case.program, case.configuration, straight, final)
+    assert_resume_parity(straight, final)
     for checkpoint in stops:
         # The record so far is the run's to the stop, with the entry of the stop at its end.
         assert_trace_prefix(case.program, case.configuration, straight, checkpoint.record)
@@ -404,7 +404,7 @@ def test_a_resumed_run_is_the_run_straight_through_three_ways(name, tmp_path):
         assert loads(dumps(checkpoint)) == checkpoint
     fresh_results = in_a_fresh_process(case.program, stops, tmp_path)
     for expected, actual in zip([*stops[1:], final], fresh_results, strict=True):
-        assert_resume_parity(case.program, case.configuration, expected, actual)
+        assert_resume_parity(expected, actual)
 
 
 def bounds_of(made):
@@ -452,7 +452,7 @@ def test_a_component_that_rests_on_its_bound_at_a_stop_is_restored_on_it(tmp_pat
     straight = run(case.program, configuration)
     (fresh,) = in_a_fresh_process(case.program, [stop], tmp_path)
     for final in (made.resume(), again.resume(), fresh):
-        assert_resume_parity(case.program, configuration, straight, final)
+        assert_resume_parity(straight, final)
     found = read(straight, case.program, ['tank.seen', 'tank.late', 'tank.at', 'tank.water'], [2])
     assert [reading.values[0] for reading in found] == [
         0,
@@ -490,9 +490,7 @@ def test_a_stop_after_its_moment_booked_a_resting_component_reads_its_bound():
     (way,) = live.ways.instances
     assert stop.stop.t == way.amounts.through == 1.5
     assert live.level('tank.water') == 0
-    assert_resume_parity(
-        program, configuration, run(program, configuration), resume(program, loads(dumps(stop)))
-    )
+    assert_resume_parity(run(program, configuration), resume(program, loads(dumps(stop))))
 
 
 def test_a_restored_group_starts_its_solver_again_with_the_size_of_its_last_step():
@@ -658,7 +656,7 @@ def test_a_stop_keeps_what_its_moment_committed_before_the_stage_and_holds_the_r
         ('actor.following#0', 'actor.following.step[0]'),
     )
     final = made.resume()
-    assert_resume_parity(program, configuration, straight, final)
+    assert_resume_parity(straight, final)
     assert [reading.values[0] for reading in read(final, program, ['actor.chosen'], [4])] == [2]
 
 
@@ -767,4 +765,4 @@ def test_a_checkpoint_resumes_only_its_own_run():
     with pytest.raises(CheckpointError, match='its saved state does not make its state again'):
         resume(case.program, changed)
     stops, _, _ = in_one_process(case)
-    assert_resume_parity(case.program, case.configuration, stops[1], resume(case.program, checkpoint))
+    assert_resume_parity(stops[1], resume(case.program, checkpoint))

@@ -444,8 +444,8 @@ def followed(program, configuration):
     stopped = Run(Plan.of(program, configuration), (Breakpoint('watch.pause.step[0]'),))
     checkpoint = stopped.run()
     assert isinstance(checkpoint, Checkpoint) and checkpoint.stop.t == 0.5
-    assert_resume_parity(program, configuration, record, stopped.resume())
-    assert_resume_parity(program, configuration, record, resume(program, loads(dumps(checkpoint))))
+    assert_resume_parity(record, stopped.resume())
+    assert_resume_parity(record, resume(program, loads(dumps(checkpoint))))
     return record
 
 
@@ -643,8 +643,8 @@ def test_a_run_resumes_through_the_join_of_a_flow_that_reads_members_that_change
         stopped = Run(Plan.of(program, configuration), (Breakpoint(stop),))
         checkpoint = stopped.run()
         assert isinstance(checkpoint, Checkpoint) and checkpoint.stop.t == at
-        assert_resume_parity(program, configuration, record, stopped.resume())
-        assert_resume_parity(program, configuration, record, resume(program, loads(dumps(checkpoint))))
+        assert_resume_parity(record, stopped.resume())
+        assert_resume_parity(record, resume(program, loads(dumps(checkpoint))))
 
 
 def leaking(spelling, lasts):

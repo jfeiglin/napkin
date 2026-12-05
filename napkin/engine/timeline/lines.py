@@ -310,7 +310,9 @@ class Lines(Way):
         return touched
 
     def _noted(self, t):
-        """Trace each answer of local sharing that one class at each point chose (`Instant.notes`)."""
+        """Trace each answer of rule E that is not its one fixed point, with the words of its note
+        (`Instant.notes`, `sharing.general`): the greatest of several, the one that one class at each
+        endpoint gives, or the state that the sweeps of a part too large for the exact search reach."""
         for f, words in self.instant.notes:
             self.recorder.entry(t, 'settle', self.flows[f], sharing=words)
         self.instant.notes.clear()

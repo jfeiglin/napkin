@@ -4,7 +4,8 @@ stops").
 A run that cannot go on stops with a `SimulationError`. Its message tells in words what stopped the
 run. Its `kind` names the rule that stopped it: one of `KINDS`, one kind for each rule, whichever part
 of the engine finds it. Its `details` hold what the failure found, as data. The failure entry of the
-record keeps the message and the kind. A test reads the kind, not the words.
+record keeps the message and the kind. A test reads the kind, not the words. A message writes a time
+with the digits that tell it from every other time (`digits`).
 
 `Outside` refuses a part of a program that the engine does not run. A run that meets one stops with a
 failure of its kind (`kind_of`), as it stops with a `SimulationError`: no exception of the engine
@@ -165,3 +166,10 @@ def kind_of(problem):
     if isinstance(problem, Outside):
         return 'outside'
     return 'evaluation'
+
+
+def digits(number):
+    """A number as a message writes it, a time above all: the digits that tell it from every other float
+    (`repr`), with no `.0` after a whole number (`5`, `5.000000000000001`, `1e-08`). `:g` writes two
+    times one rounding apart alike."""
+    return repr(float(number)).removesuffix('.0')
