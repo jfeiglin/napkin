@@ -38,14 +38,6 @@ FINDERS = {
     'toms748',
 }
 
-# The bisections of the engine outside locate.py, by module and function, with the reason of each.
-EXEMPT = {
-    ('napkin/engine/timeline/record.py', '_switches'): (
-        'the reader of a record locates a change of a recorded yes/no or text between the points of its '
-        'fit, after the run: a search of the record, which the run does not read'
-    ),
-}
-
 
 def _modules(root='napkin'):
     for path in sorted((ROOT / root).rglob('*.py')):
@@ -186,17 +178,8 @@ def test_the_engine_bisects_only_in_the_locator():
         for path, tree in _modules('napkin/engine')
         if path != HOME
         for line, function in _bisections(tree)
-        if (path, function) not in EXEMPT
     ]
     assert not found, 'a bisection outside locate.py:\n' + '\n'.join(found)
-
-
-def test_each_exemption_is_still_a_bisection():
-    """An exemption that names no bisection any more goes from the list."""
-    present = {
-        (path, function) for path, tree in _modules('napkin/engine') for _, function in _bisections(tree)
-    }
-    assert set(EXEMPT) <= present, sorted(set(EXEMPT) - present)
 
 
 def test_the_guard_finds_the_searches_that_it_forbids():

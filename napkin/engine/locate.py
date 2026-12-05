@@ -6,7 +6,8 @@ A surface is a value g(t) whose side a way reads: a stock against its bound or a
 it is held (`allocation.StockFaces`, `bound_crossings`), the two sides of a switch inside a rate
 (`continuous.integrate.switch_time`, `timeline.sparse`), of a trigger's comparison (`timeline.triggers`)
 or of a held comparison (`integrate.exits_of_held_comparisons`), the entry that a keyed read selects
-(`Sparse._switch`), the amount of an occurrence against its allowance (`timeline.occurrences`).
+(`Sparse._switch`), the amount of an occurrence against its allowance (`timeline.occurrences`), and,
+after the run, a recorded yes/no or text between the points of its fit (`record._switches`).
 `first_change` gives the first time in a step (start, end] at which g passes an edge (`Edge`) that the
 step watches.
 
@@ -41,7 +42,7 @@ its band, |g| <= band (`held=0`). In the sign of the side that it holds:
   halving to adjacent instants where the band of the operands asks for it (`within`);
 - `OUTSIDE`: the first instant past the edge, by halving (`_outside`); the exits of the band rule;
 - `CROSSING`: to within the crossing tolerance of the run, the first time read past the edge
-  (`_crossing`): a trigger's comparison, a keyed read;
+  (`_crossing`): a trigger's comparison, a keyed read, a recorded yes/no or text;
 - a function `(edge, s, e, speed)`: the caller's own placement, which locates again with this module.
 
 `first_change` with `held=None` and no edges is the root of g between two times that bracket it
