@@ -272,6 +272,12 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - Fixed: a trigger on `any(...)` or `all(...)` of the occurrences of an event fires where a member first
   meets its condition, not at the next moment: a tank of 10 L that drains at 1 L/h with `low = water
   <= 3 L` fires at 7 h, not at 10 h (F8).
+- Fixed: a step of Sparse that an event ends inside the solver's step, and past whose event a flow
+  stops (a request below zero counts as zero at a trial state), is taken again from its start to the
+  event, so that its books and its record read no rate past the event. The rates of a stock that
+  empties inside a long step no longer drift there: in heat_wave_blackout (rapid_fixed_inspections)
+  near 27.99 h they were off by up to 8%, and by 118% for one group; they are now within 4e-7 of a
+  converged run (Z2c).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
