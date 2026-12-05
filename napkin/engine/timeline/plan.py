@@ -2879,8 +2879,10 @@ class Plan:
 
     def reads_now(self, found):
         """An expansion with what the members of its dynamic reads project now, and what those read,
-        beside the names of the dynamic reads themselves."""
+        beside the names of the dynamic reads themselves: the expansion itself, where it has none."""
         seen, pending = set(), [leaf for leaf in found.leaves if self._changing(leaf)]
+        if not pending:
+            return found
         parts = [found]
         while pending:
             name = pending.pop()
@@ -2908,44 +2910,38 @@ class Plan:
         return known
 
     def _none_in_node(self, node, names, found):
-        """The computation of `reads_none_of` for a node (`walked`): the time, then each of its names."""
+        """The computation of `reads_none_of` for a node (`walked`): the time, then its names."""
         read = nodes.names(node)
         known = not ('t' in read and 't' in names)
-        for name in sorted(read - {'t'}) if known else ():
-            part = found.get(name)
-            if part is None:
-                part = yield self._none_in_name(name, names, found)
-            if not part:
-                known = False
-                break
+        if known:
+            known = yield from self._none_in_names(sorted(read - {'t'}), names, found)
         found[node] = known
         return known
 
-    def _none_in_name(self, name, names, found):
-        """The computation of `reads_none_of` for a name (`walked`): of a formula, its definition; of a
-        reduction, each of its reads; of any other value (a leaf of its own, a keyed read), each leaf
-        of its expansion, through what that leaf reads now (`reads_now`, `field_inputs`)."""
-        expanded = self.expanded(name)
-        if name not in expanded.formulas:  # no formula and no reduction (`_expansion_of`)
-            known = not (expanded.time and 't' in names) and all(
-                self._none_in_leaf(leaf, names) for leaf in sorted(expanded.leaves)
-            )
-        elif name not in self.collections:  # a formula
-            definition = self.values[name].node
-            known = found.get(definition)
+    def _none_in_names(self, read, names, found):
+        """The computation of `reads_none_of` for the names `read` (`walked`), each kept in `found`: of a
+        formula, its definition; of a reduction, each of its reads (both found after them); of any
+        other value (a leaf of its own, a keyed read), each leaf of its expansion, through what that
+        leaf reads now (`reads_now`, `field_inputs`), found at once."""
+        for name in read:
+            known = found.get(name)
             if known is None:
-                known = yield self._none_in_node(definition, names, found)
-        else:  # a reduction
-            known = True
-            for read in sorted(self.reads(name)):
-                part = found.get(read)
-                if part is None:
-                    part = yield self._none_in_name(read, names, found)
-                if not part:
-                    known = False
-                    break
-        found[name] = known
-        return known
+                expanded = self.expanded(name)
+                if name not in expanded.formulas:  # no formula and no reduction (`_expansion_of`)
+                    known = not (expanded.time and 't' in names) and all(
+                        self._none_in_leaf(leaf, names) for leaf in sorted(expanded.leaves)
+                    )
+                elif name not in self.collections:  # a formula
+                    definition = self.values[name].node
+                    known = found.get(definition)
+                    if known is None:
+                        known = yield self._none_in_node(definition, names, found)
+                else:  # a reduction
+                    known = yield self._none_in_names(sorted(self.reads(name)), names, found)
+                found[name] = known
+            if not known:
+                return False
+        return True
 
     def _none_in_leaf(self, leaf, names):
         """Whether what a leaf of an expansion reads now (`reads_now`, `field_inputs`) holds none of
