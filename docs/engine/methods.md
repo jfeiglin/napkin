@@ -211,9 +211,10 @@ move more than 100 stocks runs on the loop. The size of the set does not matter:
 set whose moving stocks are few takes its closed form.
 
 A closed form ends at the horizon or where a stock reaches a bound. A moment of the run that does not
-change the set keeps the rest of the closed form, as it keeps the rest of a step of the loop, and a
-run resumed from that moment does the same (`Sparse.cut`, `Sparse.kept`). The next segment starts
-from the state at the end of the closed form.
+change the set keeps the rest of the closed form, as it keeps the rest of a step of the loop, a later
+moment inside it leaves the set as it stands, and a run resumed from such a moment does the same
+(`Sparse.cut`, `Sparse.stands`, `Sparse.kept`). The next segment starts from the state at the end of
+the closed form, with its decision where no contact ends the closed form there (`Sparse.step`).
 Else the integration loop integrates the segment, as on Sparse: with the field of Sparse, its local
 sharing at the bounds (`network.Instant.settle`), and the rules of the loop (`continuous/loop.py`).
 

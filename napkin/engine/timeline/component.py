@@ -295,6 +295,10 @@ class ComponentWay(Sparse):
             contacts.append((end, i, 'lower bound' if limit == s.lower[i] else 'upper bound'))
         return loop.Step(self.t, end, solution, y, bool(contacts)), contacts
 
+    def _collocated(self, solution):
+        """A closed form gives the recorder what the network gives on its interval (`Sparse._record`)."""
+        return not isinstance(solution, (Affine, MatrixExponential)) and super()._collocated(solution)
+
     def _accept(self, solution, start, end):
         if not isinstance(solution, (Affine, MatrixExponential)):
             super()._accept(solution, start, end)

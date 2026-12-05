@@ -151,15 +151,18 @@ def alarms_beside_a_pond(method=SPARSE, drain='root'):
 def test_a_moment_that_does_not_change_a_way_keeps_its_step_through_a_checkpoint(alarm, method, drain, form):
     """The alarms of the tank do not change the pond: its step, a step of its solver or a closed form,
     goes on through each of them with no solver (`Sparse.cut`), and the checkpoint at the stage of an
-    alarm holds that step as plain data (`Sparse.kept`). The run that resumes there, in place or from
-    the checkpoint, gives the record of the run that did not stop, bit for bit."""
+    alarm holds that step as plain data (`Sparse.kept`). The first alarm inside the step books and
+    records the pond to its time; a later one leaves the pond as it stands (`Sparse.stands`). The run
+    that resumes there, in place or from the checkpoint, gives the record of the run that did not stop,
+    bit for bit."""
     program, configuration = alarms_beside_a_pond(method, drain)
     straight = Run(Plan.of(program, configuration)).run()
     live = Run(Plan.of(program, configuration), (Breakpoint(f'tank.{alarm}.step[0]'),))
     stop = live.run()
     way = live.ways.instance_of('pond.water')
     assert way.solver is None and way.pending[0] < stop.stop.t < way.pending[1]
-    assert way.amounts.through == way.t == way.recorded_through == stop.stop.t
+    assert way.pending[0] < way.amounts.through == way.t == way.recorded_through <= stop.stop.t
+    assert way.stands(stop.stop.t) == (way.t < stop.stop.t)
     assert plain(way.kept) and dict(way.kept)['solution'][0] == form
     again = Run.restored(Plan.of(program, configuration), loads(dumps(stop)))
     assert again.ways.instance_of('pond.water').kept == way.kept
@@ -191,7 +194,35 @@ def test_a_checkpoint_at_the_second_round_of_a_moment_resumes_bit_for_bit(model)
         assert record == direct
 
 
-def test_new_rate_evaluations_after_restore_use_the_remaining_allowance(model):
+@pytest.fixture
+def curved():
+    """The model whose drain follows the level of the tank: the solver takes steps of its own length,
+    so the tank, which the pause leaves as it stands (`Sparse.stands`), steps again after the pause."""
+    return on_sparse(
+        compile_text(
+            """scenario "Two metered pipes, one curved"
+    horizon 2 h
+tank:
+    water: L = 10 L
+    flow fill: SOURCE -> this.water
+        request = formula(1 L/h + t * 1 L/h/h)
+    flow drain: this.water -> SINK
+        request = formula(this.water / 2 h)
+    tick = event():
+        after 1 h:
+            this.pause.start()
+    pause = event():
+        after 0 h
+tank.tick.start()
+""",
+            {'L': {'volume': 1}, 'h': {'time': 1}},
+        )
+    )
+
+
+def test_new_rate_evaluations_after_restore_use_the_remaining_allowance(curved):
+    model = curved
+
     def restore(config):
         live = Run(Plan.of(model.program, config), (Breakpoint('tank.pause.step[0]'),))
         stop = live.run()
@@ -229,7 +260,9 @@ def test_failure_beyond_an_earlier_stop_waits_until_the_failed_interval(model, m
     live = Run(Plan.of(model.program, model.configuration), (Breakpoint('tank.pause.step[0]'),))
     stop = live.run()
     assert stop.stop.t == 1
-    assert not failed_at  # no step goes past the moment of the stop
+    # A step can try past the moment of the stop, which leaves the tank as it stands (`Sparse.stands`):
+    # an evaluation that fails there makes the step shorter (`loop._take`), and the run stops first.
+    assert all(t > 1.1 for t in failed_at)
     finished = live.resume()
     assert failed_at and finished.failure is not None
     assert finished.end >= stop.stop.t

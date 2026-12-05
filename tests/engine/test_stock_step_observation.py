@@ -225,6 +225,9 @@ def test_private_prefix_uses_the_same_joint_fit_as_the_completed_step(model):
     solution = step_solution(
         start, end, np.array([10.0, 4.0]), np.array([[0.0, 0.0, 0.0], [0.5, 0.25, 0.25]])
     )
+    # A step whose books did not sample the network (`CollocationRates.finish`): the record fits it
+    # (`Sparse._collocated`).
+    solution.samples = None
     run = Run(Plan.of(model.program, model.configuration))
     at_start(run)
     way = run.ways.instance_of('tank.water')

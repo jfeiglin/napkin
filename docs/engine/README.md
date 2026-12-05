@@ -231,16 +231,24 @@ steps through it and is asked again, and the predictions of the conditions that 
 are made again (`Triggers.predict`). The event is a moment of its own when another set or a watched
 condition reads what it changed.
 
-**What a moment touches.** At a moment every instance stands at the moment's time. Each books its
-transfers through it, and a step of a method that moves ends there, or, where the step goes on past
-the band of the moment and the moment does not build its set again, keeps the rest of its span
-(`Sparse.cut`): its next step starts a new solver at its end, as a resumed run does. Every condition
+**What a moment touches.** A step of the sparse integrator or of the component method ends only at
+an event of its own set and at the band of the horizon, not at the moments of other sets
+(`Sparse.peek`). The first moment inside such a step books and records it through the moment's time
+and keeps the rest of its span (`Sparse.cut`), with the decision of its segment: at its end the next
+step starts a new solver, as a resumed run does, and goes on with that decision unless a contact ends
+the step there (`Sparse.step`). A later moment inside the same step whose band holds no contact of the
+set leaves the set as it stands (`Way.stands`): the moment neither books, records, cuts nor decides it
+again, and reads its values on the kept step; a checkpoint there saves the step as it is
+(`Sparse.kept`). Every other instance stands at the moment's time: each books its transfers
+through it, and a step of a method that moves ends there. The settling builds again the sets that the
+round touched (`Moment._region`): a stage that writes what a set reads, a flow that joins or leaves
+it, or a keyed read that changes there builds the set again, whether it stood or not. Every condition
 is read on the settled state of each round, and every prediction is made again from the moment once
-the rounds are done. The settling builds again only the sets that the round touched
-(`Moment._region`). So two parts of a model that read nothing of each other still share their
-moments: a moment of one ends a step of the other and moves its numbers in the last digits, within
-the tolerances, and a model of many independent members pays at each moment of one member for every
-member.
+the rounds are done. So two parts of a model that read nothing of each other still share their
+moments, but a moment of one moves the numbers of the other only where it is the first inside one of
+its steps. A model of many independent members still pays, at each moment of one member, for each
+member's prediction (`Triggers.predict_all`), for the books' read of each stock (`Books.step`) and
+for a look at each instance's next event (`Ways.peek`).
 
 Every surface that a step reads changes by one rule, and one locator finds where
 (`napkin/engine/locate.py`, `first_change`): a stock against its bound, a switch in a rate, a

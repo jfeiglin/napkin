@@ -1112,7 +1112,10 @@ Package Z1 applies it, with packages L1, L2 and X1.
   serializer saves and loads each declared state.
 - Nothing replays a run: not the plan, not a session, and not the reader of a record.
 - The live run and the resumed run start the integrator again at the same points. So a run that
-  resumes with no edit gives the record of the run that did not stop, bit for bit.
+  resumes with no edit gives the record of the run that did not stop, bit for bit. A moment that
+  leaves a set as it stands starts no solver of the set: the step that an earlier moment kept goes
+  on to its end, where both runs start the next solver with the decision of that step unless a
+  contact ends it there (`Sparse.stands`, `Sparse.step`, package M1b).
 - `napkin play --from` loads a checkpoint and continues from it.
 
 `tests/audit/test_repro_resume.py` checks the rule on a catalogue model and on a small model with a
