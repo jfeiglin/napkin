@@ -213,7 +213,7 @@ yard.change_policy.start()
         assert 'yard.child' in record.failure.detail('message')
         assert not any(e.kind == 'commit' and e.part == 'yard.change_policy.step[0]' for e in record.trace)
         assert engine.plan.rankings == before
-        assert not any(entry[0] == 'allocate' for entry in engine.plan.log)
+        assert dict(dict(engine.plan.run_state())['rankings']) == before  # what a checkpoint saves
         left, right, ceiling = read(
             record,
             program,

@@ -8,10 +8,10 @@ The digest covers every file whose change can change a run: each `*.py` file in 
 `program/` and `core/` of the package, and the files `__init__.py`, `distributions.py`,
 `expressions.py` and `session.py` at the top of the package (`FOLDERS`, `FILES`, `files`). These
 files hold the code of a run from its program and its configuration, of a resume from a checkpoint,
-and of the play of a log of edits (`session.py`). They also hold code that a run does not import (the
-studies and the report of `engine/`, the builder of `program/`): a change there is a miss too. The
-compiler (`model/`), the commands and the store are outside the digest: a run reads its program, not
-the text that the compiler read.
+and of a session that plays a run through its checkpoints (`session.py`). They also hold code that a
+run does not import (the studies and the report of `engine/`, the builder of `program/`): a change
+there is a miss too. The compiler (`model/`), the commands and the store are outside the digest: a run
+reads its program, not the text that the compiler read.
 
 The files are read once, when this module is first imported. So the digest names the code that the
 process loaded, also when its files change while a long process runs.

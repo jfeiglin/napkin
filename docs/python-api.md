@@ -133,10 +133,10 @@ the numerical settings of the run (`record.manifest.numerics`), and a reader of 
 them: a value that the reader works out has the bands and the tolerances of the run.
 
 A `Checkpoint` has the `program`, the `engine` that ran it, the `configuration`, the `breakpoints`, the
-`stop`, the logical `state` at the stop, the `record` so far, the `edits`, the `saved` state of the
-engine (bytes) and the `stops` so far. `napkin.engine.timeline.dumps(checkpoint)` gives the bytes of its
-file, and `napkin.engine.timeline.loads(data)` gives the checkpoint again, in this process or in
-another: it makes the run again from the saved state, which gives the state and the record. A
+`stop`, the logical `state` at the stop, the `record` so far, the `edits` and the `saved` state of the
+engine (bytes). `napkin.engine.timeline.dumps(checkpoint)` gives the bytes of its file, and
+`napkin.engine.timeline.loads(data)` gives the checkpoint again, in this process or in another: it
+makes the run again from the saved state, which gives the state and the record. A
 [`Session`](#session) saves and loads with them.
 
 ```python
@@ -333,7 +333,7 @@ the lag of tunings_done at 0 h reads it from -1460 h, before the run starts at 0
 ## Session
 
 ```text
-napkin.Session(program, configuration, breakpoints=(), *, table=None, log=None)
+napkin.Session(program, configuration, breakpoints=(), *, table=None)
 napkin.Session.load(path, program, *, configuration=None, table=None)
 ```
 
@@ -350,17 +350,20 @@ session ([cli.md](cli.md#napkin-play)).
 | `edit(path, value)` | Give a live stored value a new value at the stop, in its declared unit. The engine checks the type and the bounds |
 | `save(path)` | Write the checkpoint, with its edits, to a file |
 | `Session.load(path, program, ...)` | Go on from a saved checkpoint, in this process or a fresh one |
-| `checkpoint`, `record`, `stops`, `log` | The present checkpoint, the record at the end, the stops so far, and the log of the session |
+| `checkpoint`, `record` | The present checkpoint, with the edits so far, and the record at the end |
 
 A session refuses an unknown location and a location in the body of a trigger with
 `napkin.program.checkpoint.CheckpointError`. It refuses a checkpoint of another program, another
 engine or another configuration by name.
 
 The file that `save` writes (`napkin.engine.timeline.dumps`) holds the program's file, the run's
-configuration, breakpoints, stops and edits, and the saved state of the engine, each in canonical bytes
+configuration, breakpoints, stop and edits, and the saved state of the engine, each in canonical bytes
 (`napkin/program/canonical.py`). It holds no copy of the record or of the logical state:
 `Session.load` (`napkin.engine.timeline.loads`) makes the run again from the saved state, and the run
-gives them. A file of another format or of another version of the engine is refused by name.
+gives them. Nothing before the stop runs again, and a session keeps no log of its stops and edits: it
+goes on from its checkpoint, and a resumed session with no further edit gives the record of the run
+that did not stop, bit for bit ([numerics.md](language/numerics.md#reproducibility)). A file of
+another format or of another version of the engine is refused by name.
 
 ```python
 import napkin

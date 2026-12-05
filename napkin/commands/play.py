@@ -365,7 +365,7 @@ def ended(model, args, session, configuration, paths, entry):
     print()
     print(f'The run ends at {common.number(found.end)} h.')
     full_list = (
-        'For every entry, replay the same stops and edits in Python and read session.record.near_ties().'
+        'For every entry, play the same stops and edits in Python and read session.record.near_ties().'
     )
     for row in running.lines(model, record, configuration, times, found, full_list=full_list):
         print(row)
