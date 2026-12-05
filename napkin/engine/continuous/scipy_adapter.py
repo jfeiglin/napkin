@@ -34,7 +34,6 @@ length `h` from `t_old` that has passed, and the state `y_old` at the start of t
 from __future__ import annotations
 
 import math
-from typing import Any, NamedTuple
 
 import numpy as np
 from scipy.integrate._ivp.radau import RadauDenseOutput
@@ -49,24 +48,11 @@ C = np.array([(4 - 6**0.5) / 10, (4 + 6**0.5) / 10, 1])
 _COUNTS = ('nfev', 'njev', 'nlu')
 
 
-class Held(NamedTuple):
-    """What a solver holds at the start of a step (`snapshot`): its time `t`, its state `y`, the rates
-    `rate` at that state, which the solver evaluated there, and the end of its interval `t_bound`.
-    `retry_shorter` puts the solver back to it (`attributes`)."""
-
-    t: float
-    y: np.ndarray
-    rate: np.ndarray
-    t_bound: float
-    attributes: dict[str, Any]
-
-
 def snapshot(solver):
-    """What `solver` holds now, before its next step (`Held`). A step of SciPy's Radau gives the solver
-    new values and changes none of the values that it held in place (`Radau._step_impl`), so a copy of
-    its attributes is all of its state."""
-    attributes = dict(vars(solver))
-    return Held(attributes['t'], attributes['y'], attributes['f'], attributes['t_bound'], attributes)
+    """What `solver` holds now, before its next step: a copy of its attributes, which `retry_shorter`
+    puts back. A step of SciPy's Radau gives the solver new values and changes none of the values that
+    it held in place (`Radau._step_impl`), so a copy of its attributes is all of its state."""
+    return dict(vars(solver))
 
 
 def retry_shorter(solver, held, max_step):
@@ -80,7 +66,7 @@ def retry_shorter(solver, held, max_step):
     counts = {name: getattr(solver, name) for name in _COUNTS}
     state = vars(solver)
     state.clear()
-    state.update(held.attributes)
+    state.update(held)
     state.update(counts)
     solver.LU_real = solver.LU_complex = None
     solver.max_step = max_step
