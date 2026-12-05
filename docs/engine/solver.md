@@ -38,6 +38,8 @@ A solver decides only what it names ([change 19](../design/decisions.md#change-1
   of the part (`Former.kept_notes`, `DeclaredWay._trace_answer`). These are the notes of the problem
   of that answer. The solver can form a problem with a store released and then not answer it
   (`DeclaredWay._settled`): the trace does not show the notes of that problem (`DeclaredWay._formed`).
+  The test of a tie of an answer at the bound of a store reads the problem of that answer too: a rate
+  that this problem holds fixed is exact (`DeclaredWay._face_rates`).
 - If these fixed rates leave the hard rows of the solver no answer, the run stops with the kind
   `solve_failed`. The message names the solver, each flow that it does not name with its rate, and
   the rows that those flows meet (`Former.kept_words`). If local sharing has no rate for such a

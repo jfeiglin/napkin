@@ -431,6 +431,10 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - Fixed: each answer of a declared solver shows in the trace the branch inputs and the notes of rule E
   of its own problem. Before, it showed those of the last problem that the solver formed, which can be
   a problem with a store released that the solver did not answer (E2).
+- Fixed: the test of a tie of a declared solver at the bound of a store reads the problem of the answer
+  that it tests. Before, it read the last problem that the solver formed, which can be a problem with a
+  store released that the solver did not answer. At the edge of the release test, the store then kept
+  its bound with a tie in the trace where the values of its own problem release it (E2).
 - Removed: rule T, the order of the claims across a coupled part (`network.claim_order`, `Claim`, and
   the supply and room depths of the stores), from the engine and from the reference interpreter. The
   row of docs/known-issues.md on the sweeps of rule E goes, and a row on the limit of the exact search
