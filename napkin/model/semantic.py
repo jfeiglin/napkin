@@ -174,7 +174,6 @@ import difflib
 import math
 import re
 from dataclasses import dataclass, field, replace
-from decimal import Decimal
 from fractions import Fraction
 from functools import cached_property
 
@@ -188,12 +187,15 @@ from ..program.check import (
     chosen_kind,
     claimed_twice,
     declared_twice,
+    exact_text,
     fixed_end,
+    legs_claim,
     link_unset,
     literal_item,
     literal_templates,
     literal_twice,
     live_in_where,
+    member_no_value,
     nested_collection,
     no_claim,
     no_collection,
@@ -206,6 +208,7 @@ from ..program.check import (
     parameter_end,
     parameter_rule,
     reversed_interval,
+    route_claim,
     solver_part,
     start_arguments,
     unitless_rate,
@@ -1770,7 +1773,7 @@ class Resolver:
         return Apply(
             'pow',
             (left, right),
-            self.raised(left.type, exponent, node, f'{left.type} ** {_fraction_text(exponent)}'),
+            self.raised(left.type, exponent, node, f'{left.type} ** {exact_text(exponent)}'),
         )
 
     def product(self, op, left, right, node):
@@ -1799,7 +1802,7 @@ class Resolver:
                 rule = (
                     'a square root needs each power of it even, as in h*h or h*day'
                     if exponent == Fraction(1, 2)
-                    else f'each power of it times {_fraction_text(exponent)} must be whole'
+                    else f'each power of it times {exact_text(exponent)} must be whole'
                 )
                 self.fail(
                     'unit', f'{what}: its dimension is {_dimension_text(kind.dimension)}, and {rule}', node
@@ -2054,7 +2057,7 @@ class Resolver:
         if isinstance(scope.item, FlowOf) and name in (*ENDS, *FLOW_READS):
             # A bare name of a flow's own in the test of a where over flows is the member's.
             if name in FLOW_READS:
-                self.fail(*live_in_where(name), node)
+                self.fail(*live_in_where(name, flows=True), node)
             return Read(('item',), (name,), FlowEnd(scope.item.rate), True)
         if self.item_field(scope, name):
             return self.step(Read(('item',), (), scope.item, True), name, node)
@@ -2144,7 +2147,7 @@ class Resolver:
         inner = kind.of if many else kind
         steps = (*base.steps, name)
         if isinstance(inner, FlowEnd):
-            self.fail(*live_in_where(f'{base.steps[-1]}.{name}'), node)
+            self.fail(*live_in_where(f'{base.steps[-1]}.{name}', flows=True), node)
         if isinstance(inner, Ent):
             template = inner.template
             path = f'{template}.{name}'
@@ -2340,7 +2343,7 @@ class Resolver:
         """Filter a collection, set its numeric key, or select one member."""
         source = self.path(node.base, scope)
         if not (isinstance(source.type, Many) and isinstance(source.type.of, (Ent, FlowOf, Occ))):
-            self.fail(*no_collection(written_as(node.base)), node)
+            self.fail(*no_collection(written_as(node.base), str(source.type), f'.{node.name}(...)'), node)
         of, key = source.type.of, source.type.key
         if len(node.args) != 1:
             self.fail('arguments', f'.{node.name}(...) takes one argument', node)
@@ -2350,7 +2353,7 @@ class Resolver:
             self.want_bool(test, node, 'where')
             for read in reads_of(test):
                 if read.start == ('item',) and not self.filter_field(read):
-                    self.fail(*live_in_where('.'.join(read.steps)), node)
+                    self.fail(*live_in_where('.'.join(read.steps), isinstance(of, FlowOf)), node)
             return Read(('where', source, test), (), source.type, source.fixed and fixed(test))
         if node.name == 'by':
             if not isinstance(arg, n.Name):
@@ -2829,7 +2832,7 @@ class Resolver:
             shown = (
                 _written(found)
                 if isinstance(found, Const)
-                else (f'{_fraction_text(at / self.scale(value.type))} {value.type.unit}'.strip())
+                else (f'{exact_text(at / self.scale(value.type))} {value.type.unit}'.strip())
             )
             self.fail(*outside_range(shown, side, value.name), node)
 
@@ -2844,18 +2847,18 @@ class Resolver:
                 node,
             )
         weights = []
-        for _, arg in node.named:
+        for name, arg in node.named:
             found = literal(arg)
             if found is None or isinstance(found[1], n.Quantity):
-                self.fail(*numbers_in_place(node.function), arg)
+                self.fail(*numbers_in_place(node.function, name), arg)
             weight = _parameter(found[0], decimal(arg))
             if weight < 0:
-                self.fail(*categorical_weights((weight,)), arg)
+                self.fail(*categorical_weights((weight,), (name,)), arg)
             weights.append(weight)
-        refusal = categorical_weights(weights)
+        outcomes = tuple(name for name, _ in node.named)
+        refusal = categorical_weights(weights, outcomes)
         if refusal is not None:
             self.fail(*refusal, node)
-        outcomes = tuple(name for name, _ in node.named)
         enum = expected if isinstance(expected, EnumOf) else EnumOf(outcomes)
         for name in outcomes:
             if name not in enum.members:
@@ -2911,7 +2914,7 @@ class Resolver:
                 self.fail(
                     'number', f'argument {k + 1} of {node.function} overflows in {target}', node.args[k]
                 )
-        refusal = parameter_rule(node.function, params)
+        refusal = parameter_rule(node.function, params, written_as(node))
         if refusal is not None:
             self.fail(*refusal, node)
         return Distribution(node.function, tuple(params), Dist(target))
@@ -2988,7 +2991,7 @@ class Resolver:
         for side, end in (('source', node.source), ('sink', node.sink)):
             if end not in (('SOURCE',), ('SINK',)):
                 return self.per_hour(self.store(end, owner, node, f'the {side} of {node.name!r}').type)
-        self.fail(*unitless_rate(node.name), node)
+        self.fail(*unitless_rate(node.name, '.'.join(node.source), '.'.join(node.sink)), node)
 
     def store(self, end, owner, node, what):
         """The `Read` of the number that an end of a flow (`what`) names, in the scope of the flow's
@@ -3005,13 +3008,13 @@ class Resolver:
         if len(end) > 1:
             kind = found.type.of if isinstance(found.type, Many) else found.type
             if isinstance(kind, Ent) and f'{kind.template}.{end[-1]}' not in self.syntax:
-                self.fail(*no_store('flow_end', what, spelled), node)
+                self.fail(*no_store('flow_end', what, spelled, template=kind.template), node)
             found = self.step(found, end[-1], node)
         if not isinstance(found.type, Num):
             local = found.start[0] == 'local' and not found.steps
             if local and isinstance(self.syntax[found.part][1], n.Param):
                 self.fail(*parameter_end(what, spelled), node)
-            self.fail(*no_store('flow_end', what, spelled), node)
+            self.fail(*no_store('flow_end', what, spelled, projection=isinstance(found.type, Many)), node)
         return found
 
     def flow(self, path, owner, node):
@@ -3211,14 +3214,20 @@ class Resolver:
             self.fail('arguments', 'priority(...) names the flows that it serves first, in order', node)
         items = []
         for arg in node.args:
-            # The program's rules of an item (`check.no_claim`, `check.claimed_twice`), refused at
-            # the item, inside its line: the checker places a refusal at the first word of a line.
+            # The program's rules of an item (`check.route_claim`, `check.legs_claim`, `check.no_claim`,
+            # `check.claimed_twice`), refused at the item, inside its line: the checker places a
+            # refusal at the first word of a line.
             if not isinstance(arg, (n.Name, n.Member, n.Method)):
-                self.fail(*no_claim(written_as(arg)), arg)
+                self.fail(*no_claim(f'`{written_as(arg)}`'), arg)
             found = self.path(arg, scope)
             kind = found.type.of if isinstance(found.type, Many) else found.type
+            if isinstance(kind, RouteOf):
+                self.fail(*route_claim(written_as(arg)), arg)
+            if isinstance(kind, LegsOf):
+                self.fail(*legs_claim(written_as(arg)), arg)
             if not isinstance(kind, FlowOf) or not kind.flow:
-                self.fail(*no_claim(written_as(arg)), arg)
+                named = "an endpoint's collection of flows" if isinstance(kind, FlowOf) else str(found.type)
+                self.fail(*no_claim(named), arg)
             items.append(found)
         if len(set(items)) < len(items):
             self.fail(*claimed_twice(), node)
@@ -3267,7 +3276,7 @@ class Resolver:
         seen = {}
         for item in (*node.params, *node.locals):
             if item.name in seen:
-                what = f'a parameter or a local of {node.name}'
+                what = f'a parameter or a local of {path}'
                 self.fail(*declared_twice(what, item.name, self.on_line(seen[item.name])), item)
             seen[item.name] = item.line
         params = tuple(self.value(f'{path}.{item.name}') for item in node.params)
@@ -3425,7 +3434,8 @@ class Resolver:
             self.fail('start', f'.start(...) starts an event, not {event.type}', node)
         params = [self.value(f'{kind.event}.{item.name}') for item in self.syntax[kind.event][1].params]
         if len(call.args) != len(params):
-            self.fail(*start_arguments(written_as(call.base), len(params), len(call.args)), node)
+            names = [param.name for param in params]
+            self.fail(*start_arguments(kind.event, names, len(call.args)), node)
         args = []
         for arg, param in zip(call.args, params):
             found = self.expression(arg, scope, param.type if isinstance(param.type, EnumOf) else None)
@@ -3502,7 +3512,7 @@ class Resolver:
         unknowns = [entry for entry in node.solve_for if isinstance(entry, n.Unknown)]
         for item in (*node.inputs, *unknowns):
             if item.name in seen:
-                what = f'a name of the solver {node.name}'
+                what = f'a name of the solver {path}'
                 self.fail(*declared_twice(what, item.name, self.on_line(seen[item.name])), item)
             seen[item.name] = item.line
         scope = self.scopes[path]
@@ -3792,9 +3802,12 @@ class Resolver:
                 continue
             if value.init is not None:
                 continue
-            # The program's rules (`check.link_unset`, `check.no_value`), at the member's line with no
-            # column, as a member is refused for what it does not write.
-            refusal = link_unset(value.name) if value.kind == LINK else no_value(value.name)
+            # The program's rules (`check.link_unset`, `check.member_no_value`), at the member's line
+            # with no column, as a member is refused for what it does not write.
+            if value.kind == LINK:
+                refusal = link_unset(member.path, value.name)
+            else:
+                refusal = member_no_value(member.path, value.name, member.template)
             self.report(*refusal, member.line, 0, member.file)
 
     # ---- tables ------------------------------------------------------------------------------------
@@ -3968,7 +3981,7 @@ class Resolver:
             return False, Given(column.name, Const(text, TEXT), cites, line)
         if isinstance(value.type, EnumOf):
             if text not in value.type.members:
-                self.fail(*not_member(text, value.type, value.type.members))
+                self.fail(*not_member(text, value.type, value.type.members, column.name))
             return False, Given(column.name, Const(text, value.type), cites, line)
         try:
             node = _cell_number(text) or parse_expression(text)
@@ -5004,7 +5017,7 @@ def _written(value):
     number = value.value
     if value.exact is not None and rational(number) != value.exact:
         number = value.exact
-    shown = _fraction_text(number) if isinstance(number, Fraction) else str(number)
+    shown = exact_text(number) if isinstance(number, Fraction) else str(number)
     return f'{shown} {value.type.unit}'.strip()
 
 
@@ -5142,25 +5155,6 @@ def _literal_parts(expression):
 
 def _literals(units):
     return Literals(_literal_parts, lambda name: units.of(name)[1], Numerics().comparison_factor)
-
-
-def _fraction_text(number):
-    """An exact terminating decimal for a message, otherwise its fraction."""
-    number = Fraction(number)
-    denominator = number.denominator
-    if denominator == 1:
-        return str(number.numerator)
-    twos = (denominator & -denominator).bit_length() - 1
-    remaining = denominator >> twos
-    fives = 0
-    while remaining % 5 == 0:
-        remaining //= 5
-        fives += 1
-    if remaining != 1:
-        return str(number)
-    places = max(twos, fives)
-    coefficient = number.numerator * (10**places // denominator)
-    return str(Decimal(f'{coefficient}e-{places}'))
 
 
 def _dimension_text(dimension):
