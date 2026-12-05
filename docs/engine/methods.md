@@ -340,7 +340,12 @@ One step never mixes two branches:
   it: its two sides are equal to the roundoff of their size (`surfaces.on_switch`), the step before
   located it, or the segment before rests on it. Elsewhere in its band, it holds its band, as its
   comparison does there, and the segment ends at its first exit from the band (the band rule in
-  [numerics.md](../language/numerics.md)).
+  [numerics.md](../language/numerics.md)). The order of two keys of a keyed read that move has the
+  same rule (`Region.rank_members`, `surfaces.departing`). On their switch, or where the step before
+  located it or the run consumed its contact at the moment, they take the order to which they move
+  apart along the field. Elsewhere in their band, the two keys are equal, and the member that the
+  model creates later ranks first ([values-and-types.md](../language/values-and-types.md)) to the
+  first exit from the band. No segment rests on a rank.
 - A switch whose rates do not step (of `min`, `max`, `clip` or `abs`) has one rate on its two sides at
   a contact, anywhere in its band: the segment takes the side to which that rate moves the state
   (`surfaces.leaving`), and where it moves to neither side, it starts on the threshold and the root at

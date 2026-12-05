@@ -348,3 +348,54 @@ def test_a_comparison_holds_its_band_off_its_switch_and_takes_its_side_on_it(met
     assert record.failure is None
     (delivery,) = read(record, model.program, ['plant.delivery'], [0.2, 0.5, 1.0])
     assert delivery.values == pytest.approx([max(t - opens, 0.0) for t in (0.2, 0.5, 1.0)], abs=1e-9)
+
+
+KEYS = """scenario "Two keys of a keyed read that move apart inside their band"
+    horizon 1 h
+Tank:
+    input price: L/h = 1 L/h
+    level: L = 10 L in [0,] scale 100000 L
+first: Tank
+    price = 3 L/h
+second: Tank
+    price = 5 L/h
+    level = {second} L
+yard:
+    total: L = 0 L
+    flow meter: SOURCE -> this.total
+        request = formula(Tank.instances.by(level).at(100 L).price)
+    flow shift: second.level -> first.level
+        request = 0.00015 L/h
+"""
+KEYS_SOLVER = """owner:
+    share = solver:
+        inputs:
+            meter = yard.meter
+            shift = yard.shift
+        solve_for:
+            meter.actual_rate
+            shift.actual_rate
+"""
+
+
+@pytest.mark.parametrize('solver', [False, True], ids=['sparse', 'moving_declared'])
+@pytest.mark.parametrize(
+    ('second', 'totals'),
+    [('10.00005', (1.25, 3.25, 4.0)), ('10', (0.75, 2.25, 3.0)), ('10.0000000000001', (0.75, 2.25, 3.0))],
+    ids=['in-their-band', 'on-their-switch', 'on-their-switch-to-roundoff'],
+)
+def test_two_moving_keys_are_equal_in_their_band_off_the_switch_and_take_their_side_on_it(
+    solver, second, totals
+):
+    """The meter asks the price of the greatest level; of equal levels, of the later tank (second). The
+    band of the two levels is 1e-4 L (the scale 1e5 L), and g = first - second rises at 3e-4 L/h: σ− =
+    σ+ = 3e-4 L/h, as the meter moves neither level. From g = -5e-5 L, half the band below the switch,
+    the levels are equal until g leaves the band at 1e-4 L at 0.5 h: 5 L/h, then 3 L/h, so the total is
+    1.25, 3.25 and 4 L at 0.25, 0.75 and 1 h (the side of σ gives 3 L/h from 0 h). On the switch, or a
+    roundoff from it, the levels cross at once (change 38): 3 L/h from 0 h."""
+    text = KEYS.format(second=second) + (KEYS_SOLVER if solver else '')
+    model = compile_text(text, UNITS)
+    record = run(model.program, model.configuration)
+    assert record.failure is None
+    (total,) = read(record, model.program, ['yard.total'], [0.25, 0.75, 1.0])
+    assert total.values == pytest.approx(totals, abs=1e-9)

@@ -799,6 +799,8 @@ GUARDS = {
         'tests/engine/test_held_branch_velocity.py',
         'tests/engine/test_switching_surfaces.py',
         'tests/engine/test_keyed_records.py',
+        'tests/engine/test_surfaces.py',
+        'tests/engine/test_moving_key_contact.py',
         *SWITCH_SIDES,
     ],
     'napkin/engine/timeline/run.py': [

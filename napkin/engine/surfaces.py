@@ -361,11 +361,12 @@ def difference(pair, side_at, t, y, rates, factor):
     return (left - right) / (2 * h), (factor * (abs(left) + abs(right)) + roundoff) / (2 * h)
 
 
-def departing(pair, t, y, side_at, rates, comparisons):
+def departing(pair, t, y, side_at, rates, comparisons, located=False):
     """The side of a comparison of two values that move at time t and the state y: off its band, the side
-    where it is; in its band, the sign of its change over a short time along the field `rates(t, y)`
-    (`leaving`, by differences: `difference`); 0 where that is in its band too, and None where the state
-    cannot read it."""
+    where it is; on the switch (`on_switch`, or `located`: the step before located it), the sign of its
+    change over a short time along the field `rates(t, y)` (`leaving`, by differences: `difference`), 0
+    where that is in its band too; elsewhere in its band 0: the two values are equal there, to the first
+    exit from the band (the band rule). None where the state cannot read it."""
     side = side_at(t, y)
     factor = comparisons.factor
 
@@ -375,7 +376,7 @@ def departing(pair, t, y, side_at, rates, comparisons):
     try:
         values = side(pair[0]), side(pair[1])
         found = comparison_side(pair, side, comparisons, values)
-        if found:
+        if found or not (located or on_switch(pair, values, comparisons)):
             return found
         ((way, _),) = leaving((slope,), rates, t, y, rates(t, y))
         return way

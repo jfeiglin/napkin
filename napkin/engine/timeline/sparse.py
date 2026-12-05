@@ -1889,7 +1889,14 @@ class Sparse(MovingTransfers, Way):
         if not self.region.lookups:
             return
         rows, ranks = self.region.rank_members(
-            self.run, self.signs, self.t, self.y, self._side, self._branch_rates, self.node_moves
+            self.run,
+            self.signs,
+            self.t,
+            self.y,
+            self._side,
+            self._branch_rates,
+            self.node_moves,
+            self.contacted,
         )
         self.signs.update(ranks)
         for name, row in rows.items():
