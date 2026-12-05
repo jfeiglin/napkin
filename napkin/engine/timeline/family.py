@@ -21,7 +21,7 @@ template share is evaluated once over the rows (`napkin/core/arrays.values`) wit
 read as a column when the evaluation first reads it, and any other value is read from the start of
 the run, or from the keyed read by the time that holds it. A column with no value for a row that
 another row's branch reads makes each row evaluate by itself, reading only its own branch
-(`reads.py`). The values are found with no recursion (`walk.walked`): an evaluation that reads a
+(`reads.py`). The values are found with no recursion (`fold.walked`): an evaluation that reads a
 formula, a reduction, a keyed read or a column that this read has not found yet asks for it
 (`Pending`), which is found first on the driver's stack, and evaluates again with the reads that it
 made kept; so a chain of formulas of any length is read to its end, and each value once in a read.
@@ -36,10 +36,10 @@ import numpy as np
 
 from ...core import arrays
 from ...core.errors import ExpressionError
+from ...core.fold import walked
 from .. import sharing
 from ..allocation import StockFaces
 from ..continuous.transfers import HeldAmounts
-from ..continuous.walk import walked
 from ..failures import SimulationError
 from ..requests import requests, within_band
 from .contacts import put_bounds
@@ -72,7 +72,7 @@ class Columns:
         return value is not None and value.kind == FORMULA
 
     def _one(self, name, t, known, waiting):
-        """The computation of `one` (`walk.walked`). `known` keeps what this read found, a value or
+        """The computation of `one` (`fold.walked`). `known` keeps what this read found, a value or
         the error that it raised (`_Failed`), which a later read of it raises again; a value that
         waits for itself (`waiting`) reads itself."""
         plan, run = self.plan, self.run
@@ -148,7 +148,7 @@ class Columns:
                 known[each] = _Failed(problem)
 
     def _at(self, names, t, known, waiting):
-        """The computation of `at` (`walk.walked`)."""
+        """The computation of `at` (`fold.walked`)."""
         plan = self.plan
         unique = list(dict.fromkeys(names))
         found, groups = {}, {}

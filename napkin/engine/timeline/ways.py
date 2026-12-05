@@ -56,7 +56,7 @@ from bisect import insort
 from dataclasses import replace
 
 from ...core import expr as nodes
-from ..continuous.walk import walked
+from ...core.fold import walked
 from ..failures import SimulationError
 from .component import ComponentWay
 from .declared import DeclaredWay, MovingDeclared
@@ -563,7 +563,7 @@ class Ways:
         level = [None] * len(made)
 
         def level_of(index, path):
-            """The level of a new set, as a computation of `walk.walked`, so that a chain of sets that
+            """The level of a new set, as a computation of `fold.walked`, so that a chain of sets that
             read the rates of the next is no limit: each new set whose rates it reads is one that it
             yields. `path` holds the sets on the way to it, which the driver walks depth first."""
             if level[index] is not None:

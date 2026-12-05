@@ -135,7 +135,7 @@ from ...program.record import (
     Unavailable,
     charged,
 )
-from ..continuous.integrate import switch_layers, switch_pairs
+from ..continuous.integrate import corners, switch_layers
 from ..continuous.scipy_adapter import C
 from ..failures import SimulationError
 from ..locate import crossing_time
@@ -354,14 +354,9 @@ def _fitted_value(value, start, end, tolerance):
 
 
 def _layers(node):
-    """The operands of each min, max, clip and abs of a node, in layers (`switch_layers`): the corners
-    that a fit of the node finds first (`_bend_times`)."""
-    pairs = dict.fromkeys(
-        pair
-        for branch in nodes.breadth_first(node)
-        if isinstance(branch, nodes.Call) and branch.function in ('min', 'max', 'clip', 'abs')
-        for pair in switch_pairs(branch)
-    )
+    """The corners of the operations of a node that are made of smooth pieces (`integrate.corners`), in
+    layers (`switch_layers`): the corners that a fit of the node finds first (`_bend_times`)."""
+    pairs = dict.fromkeys(pair for branch in nodes.breadth_first(node) for pair in corners(branch))
     return switch_layers(tuple(pairs), {})
 
 

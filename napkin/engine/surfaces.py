@@ -67,7 +67,7 @@ from ..core.derivatives import ONE, TABLE, ZERO
 from ..core.fold import PARTS, fold
 from ..core.units import rational
 from ..expressions import ExpressionError, names_in
-from .continuous.integrate import comparison_side, switch_pairs
+from .continuous.integrate import comparison_side, steps, switched
 from .continuous.loop import stopped
 from .failures import SimulationError
 from .numerics import EPSILON, RELEASE_EXACT_FACTOR, RELEASE_FACTOR, SLIDING_CONDITION, SUM_ROUNDOFF
@@ -147,10 +147,11 @@ def leaving(slopes, rates, t, y, first):
 
 
 def stepping(sources, formulas, keyed=()):
-    """The switches at which a rate steps: the operand pairs of the comparisons and of the memberships of
-    some expressions and of the formulas that they read (`formulas`: a name -> its node), and the
-    switches of keyed reads (`keyed`: their keys and their filters), where the row that a read selects
-    changes. The switches of `min`, `max`, `clip` and `abs` do not step."""
+    """The switches at which a rate steps: those of the operations whose value is a yes/no (`integrate.steps`:
+    a comparison, a membership) in some expressions and in the formulas that they read (`formulas`: a
+    name -> its node), and the switches of keyed reads (`keyed`: their keys and their filters), where the
+    row that a read selects changes. The corners of an operation made of pieces (`min`, `max`, `clip`,
+    `abs`) do not step."""
     found, seen, pending = set(keyed), set(), list(sources)
     while pending:
         source = pending.pop()
@@ -159,8 +160,7 @@ def stepping(sources, formulas, keyed=()):
         seen.add(source)
         pending += [formulas[name] for name in names_in(source) if name in formulas]
         for node in nodes.breadth_first(source):
-            if isinstance(node, nodes.Compare) or nodes.membership(node) is not None:
-                found.update(switch_pairs(node))
+            found.update(steps(node))
     return frozenset(found)
 
 
@@ -247,8 +247,6 @@ def _value(read, node):
 # The size of a part of a derivative of a switch, written out (each node of it each time that it
 # appears), from which the part is read by a name of its own (`Parts`).
 PART_SIZE = 32
-# The calls whose operands are the sides of switches (`integrate.branch_expression`).
-_SIDED = frozenset({'abs', 'min', 'max', 'clip', 'within'})
 # The name of each part that a reader reads by its name (`Parts`), while its node lives: the names of a
 # model have no spaces and no angle brackets.
 _NAMES = weakref.WeakKeyDictionary()
@@ -292,7 +290,7 @@ class Parts:
             if node in made:
                 continue
             if isinstance(node, (nodes.Ref, nodes.Const, nodes.Compare)) or (
-                isinstance(node, nodes.Call) and node.function in _SIDED
+                isinstance(node, nodes.Call) and switched(node)
             ):
                 made[node] = node
             elif not ready:

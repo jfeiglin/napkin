@@ -105,11 +105,11 @@ from functools import partial
 from ...core import expr as nodes
 from ...core.comparisons import against, recorded_number
 from ...core.errors import ExpressionError
+from ...core.fold import walked
 from ...core.units import finite_number, rational
 from ...expressions import UnitSystem
 from ...program import parts as p
 from ...program.refs import Distribution, Formula, Lookup, spelled
-from ..continuous.walk import walked
 from ..failures import Outside, SimulationError, kind_of
 from ..numerics import on_bound
 from .collections import kept, member_at
@@ -1103,7 +1103,7 @@ def near_ties(
 
     def decided(part):
         """(the answer of a part, the near-ties of the comparisons that decide it), as a computation
-        of `walk.walked`: each part through a boolean formula is one that it yields, so a chain of
+        of `fold.walked`: each part through a boolean formula is one that it yields, so a chain of
         them is no limit of Python's."""
         if isinstance(part, nodes.Ref):
             value = definition(part.name)

@@ -13,7 +13,9 @@ of a run, the near-ties of a test, the formulas of a component).
 
 - `known(node)`: the value of a node that the consumer settles by itself (a constant, a reference,
   a part that it knows from elsewhere), or `PARTS` for a node whose value its operation gives from the
-  values of its parts. A constant and a reference are always settled here.
+  values of its parts. A constant and a reference are always settled here. `known` can also give a
+  computation, as a handler does (below): so the value of a reference to a formula can be the value of
+  the formula's definition, folded in its place.
 - `table`: the handler of each operation, by its name (`ops.operation_of`), which `ops.handlers`
   checks. A handler `handler(context, node)` returns the value of the node. A handler that needs the
   value of a part is a generator: it yields the part and is sent its value, so it asks only for the

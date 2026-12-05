@@ -7,15 +7,19 @@ switch, and the rest on it, is in `surfaces.py`."""
 from __future__ import annotations
 
 import math
+import weakref
 
 from ...core import expr as nodes
+from ...core import ops
 from ...core.comparisons import against, band_from_floor_width
+from ...core.fold import walked
 from ...expressions import ExpressionError, names_in
 from ..locate import EXIT, OUTSIDE, Edge, first_change
-from .walk import walked
 
 # The other side of the surface of `abs(x)`: the number zero.
 ZERO = nodes.const(0)
+# The switches of each expression (`_switches_in`), while its node lives.
+_SWITCHES = weakref.WeakKeyDictionary()
 
 
 def comparison_side(pair, read, comparisons, values=None):
@@ -72,9 +76,9 @@ def contact_band(pair, reader, units):
 
 def surfaces_of(sources, formulas, moving):
     """The switching surfaces of some expressions and of the formulas that they read (`formulas`: a
-    name -> the node that computes it), in their first order: each pair of the arguments of min, max,
-    clip and abs, and of the sides of a comparison or of a membership's ends, of which one side moves
-    (`moving(node)`: whether it reads the time or a quantity that moves, through formulas)."""
+    name -> the node that computes it), in their first order: each pair of operands whose order selects
+    a piece or a yes/no of an operation (`switch_pairs`), of which one side moves (`moving(node)`:
+    whether it reads the time or a quantity that moves, through formulas)."""
     found, seen, pending = [], set(), list(sources)
     while pending:
         expr = pending.pop()
@@ -85,32 +89,64 @@ def surfaces_of(sources, formulas, moving):
         pending += [formulas[n] for n in names_in(expr) if n in formulas]
     surfaces = {}
     for expr in found:
-        for node in nodes.breadth_first(expr):
-            for a, b in switch_pairs(node):
-                if moving(a) or moving(b):
-                    surfaces[(a, b)] = None
+        for a, b in _switches_in(expr):
+            if moving(a) or moving(b):
+                surfaces[(a, b)] = None
     return tuple(surfaces)
 
 
+def _switches_in(expr):
+    """The switches of each node of an expression (`switch_pairs`), level by level
+    (`nodes.breadth_first`): found once for a node while it lives."""
+    found = _SWITCHES.get(expr)
+    if found is None:
+        found = _SWITCHES[expr] = tuple(
+            pair for node in nodes.breadth_first(expr) for pair in switch_pairs(node)
+        )
+    return found
+
+
 def switch_pairs(node):
-    """Operand pairs whose ordering selects a piece of this operation."""
+    """The operand pairs whose order selects a piece or a yes/no of the operation of a node: its
+    switches, data of its contract (`ops.Operation.switches`); of a chain of comparisons, those of
+    each of its comparisons. A node with no operation, or with arguments that its operation does not
+    take, has none."""
     if isinstance(node, nodes.Compare):
-        return [
-            (left, right)
-            for left, op, right in zip(node.operands, node.ops, node.operands[1:])
-            if op not in ('eq', 'ne')
-        ]
-    if isinstance(node, nodes.Call):
-        args = node.args
-        if node.function in ('min', 'max'):
-            return [(a, b) for k, a in enumerate(args) for b in args[k + 1 :]]
-        if node.function == 'clip' and len(args) == 3:
-            return [(args[0], args[1]), (args[0], args[2])]
-        if node.function == 'abs' and len(args) == 1:
-            return [(args[0], ZERO)]
-        if nodes.membership(node) is not None:
-            return [(args[1], args[0]), (args[0], args[2])]
-    return ()
+        found = []
+        for op, left, right in zip(node.ops, node.operands, node.operands[1:]):
+            switches = ops.OPERATIONS[op].switches
+            if switches is not None:
+                found += switches(left, right)
+        return found
+    operation = ops.OPERATIONS.get(ops.operation_of(node))
+    if operation is None or operation.switches is None:
+        return ()
+    args = node.children
+    return operation.switches(*args) if ops.arity_holds(operation, len(args)) else ()
+
+
+def switched(node):
+    """Whether the operation of a node has switches (`ops.Operation.switches`): its operands are the
+    sides of switches (`branch_expression`)."""
+    operation = ops.OPERATIONS.get(ops.operation_of(node))
+    return operation is not None and operation.switches is not None
+
+
+def corners(node):
+    """The switches of the operation of a node where it is made of smooth pieces (`ops.KINKS`,
+    'corner'): the pairs whose order selects its piece; none for any other node."""
+    return _of_kind(node, 'corner')
+
+
+def steps(node):
+    """The switches of the operation of a node where its value is a yes/no (`ops.KINKS`, 'step'): the
+    pairs whose order changes its answer; none for any other node."""
+    return _of_kind(node, ops.STEP)
+
+
+def _of_kind(node, kinks):
+    operation = ops.OPERATIONS.get(ops.operation_of(node))
+    return switch_pairs(node) if operation is not None and operation.kinks == kinks else ()
 
 
 def switch_layers(surfaces, formulas):

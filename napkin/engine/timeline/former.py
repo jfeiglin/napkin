@@ -46,12 +46,12 @@ them: a reversed interval stops the run by the name of its failure, `ops.REVERSE
 parts (`max` of an unknown is `a + max(0, b - a)`, one INTERNAL unknown of the library for each),
 where they are convex: minimized, or on the small side of `<=`. A strict relation, `!=`, `or`,
 `any`, `not` of a relation, a relation under a condition, `min` of an unknown, a product of two
-unknowns, a division by one, and a selection or a count of members by one are refused by the checks
-of every program before it runs (`program/solvers.py`): the run asserts that it meets none of them.
-Another function of one, and a request or a capacity of the set that reads one, fail the run with a
-diagnostic that names the solver and the form. An expression is read
-with no recursion (`walk.walked`): a chain of formulas that read an unknown is followed to its end,
-each formula once at an instant.
+unknowns, a division by one, another function of one, and a selection or a count of members by one
+are refused by the checks of every program before it runs (`program/solvers.py`): the run asserts
+that it meets none of them. A request or a capacity of the set that reads one fails the run with a
+diagnostic that names the solver and the form. An expression is a fold (`fold.fold`) whose
+arithmetic is the linear form of the core (`core/linear.py`), with no recursion: a chain of formulas
+that read an unknown is followed to its end, each formula once at an instant.
 """
 
 from __future__ import annotations
@@ -63,11 +63,12 @@ import numpy as np
 import scipy.sparse as sp
 
 from ...core import expr as nodes
+from ...core import linear as forms
 from ...core import ops
 from ...core.comparisons import collapsed_interval
 from ...core.errors import ExpressionError
+from ...core.fold import PARTS
 from ...program.proofs import always
-from ..continuous.walk import walked
 from ..failures import SimulationError
 from ..requests import within_band
 from ..solve import FLOW, OTHER, Problem
@@ -429,6 +430,7 @@ class Former(Sharing):
         self.consulted = set()
         self._reads = {}
         self._names = {}  # what each name that reads an unknown gives at the instant (`_name`)
+        self._table = self._handlers()  # the handler of each operation in a value (`value`)
         self._touch = None  # the place of each store in the oracle's order (`_place`)
         # The rule of the sign of a request (`engine.requests`): whether the problem is made at a
         # state that the way accepts (a trial state of `MovingDeclared` is none), and whether a
@@ -715,92 +717,157 @@ class Former(Sharing):
             node = self.region.expression(node)
         return lazily(node, read, self.plan.units, self.t)
 
-    def value(self, node, label=()):
+    def value(self, node):
         """The value of a node at the instant: a number, a yes/no or a text where it reads no
-        unknown; else an `Affine`, or the relations of a test (a list of (Affine, op, label)). It is
-        found with no recursion (`walk.walked`): each part of the node, and each formula that it reads
-        and that reads an unknown, is a computation on the driver's stack, so a chain of formulas of
-        any length reads the unknown at its end; what each such name gives is found once at the
-        instant."""
-        return walked(self._value(node, label))
-
-    def _value(self, node, label):
-        """The computation of `value` (`walk.walked`): it yields the computation of each part."""
+        unknown; else an `Affine` (a number where its unknowns cancel), or the relations of a test (a
+        list of (Affine, op, label)). It is a fold of the node (`fold.fold`) whose arithmetic is the
+        linear form of the core (`core/linear.py`), with the solver's own analyses on top (`_table`):
+        a name that reads an unknown (`_name`), the relations of a comparison, a conjunction and a
+        membership, `max` as an epigraph, and the forms that the language of a solver refuses. Each
+        formula that reads an unknown is folded in the place of its name, with no recursion, so a
+        chain of formulas of any length reads the unknown at its end; what each such name gives is
+        found once at the instant."""
         if not self._symbolic(node):
             return self._known_value(node, self._reader())
+        return _plain(forms.form(node, self._known, self._constant, self._test, self._table))
+
+    def _known(self, node):
+        """What the fold of a value (`value`) settles: a part that reads no unknown is its value at the
+        instant (a number as its form), a name that reads one what the name gives (`_name`)."""
+        if not self._symbolic(node):
+            return _form(self._known_value(node, self._reader()))
         if isinstance(node, nodes.Ref):
-            return (yield self._name(node.name))
-        if isinstance(node, nodes.Unary):
-            found = yield self._value(node.operand, label)
-            if node.op == 'neg':
-                return _affine(found).times(-1.0) if isinstance(found, Affine) else -found
-            if node.op == 'pos':
-                return found
-            raise self._unchecked('not of a relation or of an unknown')
-        if isinstance(node, nodes.Binary):
-            left = yield self._value(node.left, label)
-            right = yield self._value(node.right, label)
-            if isinstance(left, list) or isinstance(right, list):
+            return self._name(node.name)
+        return PARTS
+
+    def _constant(self, node):
+        """The number of a factor or a divisor that reads no unknown, from its form."""
+        return forms.number((yield node))
+
+    def _test(self, node):
+        """The yes/no of the test of a conditional, which reads no unknown (the checks refuse a
+        relation under a condition)."""
+        test = _plain((yield node))
+        if isinstance(test, list | Affine):
+            raise self._unchecked('a relation under a condition')
+        return bool(test)
+
+    def _handlers(self):
+        """The handler of each operation in a value (`value`): an operation with a linear rule
+        (`ops.Operation.linear`) by that rule of the core, the arithmetic with the solver's checks on
+        top (`_arithmetic`) and the branch of a test; the relations of a comparison, of `and`, of
+        `all(...)` and of a membership, `max` as an epigraph; each other operation of an unknown is
+        one that the checks refuse."""
+
+        def unchecked(what):
+            def handler(_, node):
+                raise self._unchecked(what if isinstance(what, str) else what(node))
+
+            return handler
+
+        rules = {
+            'sum': self._arithmetic('sum'),
+            'product': self._arithmetic('product'),
+            'quotient': self._arithmetic('quotient'),
+            'choice': forms.RULES['choice'],
+        }
+        table = dict.fromkeys(
+            ops.OPERATIONS, unchecked(lambda node: f'the function {node.function} of an unknown')
+        )
+        table.update(
+            {
+                **{
+                    name: rules[operation.linear]
+                    for name, operation in ops.OPERATIONS.items()
+                    if operation.linear is not None
+                },
+                'not': unchecked('not of a relation or of an unknown'),
+                'pow': unchecked(lambda node: f'the operation {node.op} of an unknown'),
+                **dict.fromkeys(('eq', 'ne', 'lt', 'le', 'gt', 'ge'), self._compared),
+                **dict.fromkeys(('and', 'or'), self._joined),
+                'all': self._all,
+                'within': self._membership,
+                'max': self._greatest,
+                'min': unchecked('min of an unknown'),
+            }
+        )
+        return ops.handlers('the value of a declared solver', table)
+
+    def _arithmetic(self, rule):
+        """The handler of an operation whose form is a rule of the core (`core/linear.py`, `rule`), with
+        the checks of the solver before it: no arithmetic on a relation, a number where one is
+        expected, no product of two unknowns, no division by an unknown or by zero."""
+        core = forms.RULES[rule]
+
+        def handler(hooks, node):
+            found = []
+            for part in node.children:
+                found.append((yield part))
+            if any(isinstance(value, list) for value in found):
                 raise self._unchecked('arithmetic on a relation')
-            if node.op == 'add':
-                return _affine(left).plus(right)
-            if node.op == 'sub':
-                return _affine(left).plus(right, -1.0)
-            if node.op == 'mul':
-                if isinstance(left, Affine) and isinstance(right, Affine):
-                    raise self._unchecked('a product of two unknowns')
-                return left.times(right) if isinstance(left, Affine) else right.times(left)
-            if node.op == 'div':
-                if isinstance(right, Affine):
+            for value in found:
+                _numeric(value)
+            if rule == 'product' and all(forms.number(value) is None for value in found):
+                raise self._unchecked('a product of two unknowns')
+            if rule == 'quotient':
+                divisor = forms.number(found[1])
+                if divisor is None:
                     raise self._unchecked('a division by an unknown')
-                if _number(right) == 0:
+                if divisor == 0:
                     raise SimulationError(
                         f'a division by zero in the solver {self.declared.id}', kind='evaluation'
                     )
-                return left.times(1.0 / right)
-            raise self._unchecked(f'the operation {node.op} of an unknown')
-        if isinstance(node, nodes.Compare):
-            values = []
-            for part in node.operands:
-                values.append((yield self._value(part, label)))
-            return self._chain(node, values, label)
-        if isinstance(node, nodes.BoolOp):
-            found = []
-            for part in node.values:
-                value = yield self._value(part, label)
-                if node.op == 'or' and isinstance(value, list | Affine):
-                    raise self._unchecked('a disjunction')
-                if isinstance(value, list):
-                    found += value
-                elif node.op == 'and' and not value:
-                    return [(Affine({}, 1.0), '<=', label)]  # false can never hold
-                elif node.op == 'or' and value:
-                    return True
-            return found if node.op == 'and' else False
-        if isinstance(node, nodes.IfElse):
-            test = yield self._value(node.test, label)
-            if isinstance(test, list | Affine):
-                raise self._unchecked('a relation under a condition')
-            return (yield self._value(node.body if test else node.orelse, label))
-        if isinstance(node, nodes.Call):
-            if node.function == 'within':
-                return (yield self._membership(node, label))
-            if node.function == 'max':
-                values = []
-                for part in node.args:
-                    values.append((yield self._value(part, label)))
-                best = values[0]
-                for k, value in enumerate(values[1:], 1):
-                    if isinstance(best, Affine) or isinstance(value, Affine):
-                        gap = _affine(value).plus(best, -1.0)
-                        best = _affine(best).plus(self._positive(('max', nodes.text(node), k), gap))
-                    else:
-                        best = max(best, value)
-                return best
-            if node.function == 'min':
-                raise self._unchecked('min of an unknown')
-            raise self._refused(f'the function {node.function} of an unknown')
-        raise self._unchecked(f'an expression of kind {type(node).__name__}')
+            return (yield from core(hooks, node))
+
+        return handler
+
+    def _compared(self, _, node):
+        values = []
+        for part in node.operands:
+            values.append(_plain((yield part)))
+        return self._chain(node, values, ())
+
+    def _joined(self, _, node):
+        return (yield from self._each(node.values, node.op))
+
+    def _all(self, _, node):
+        return (yield from self._each(node.args, 'and'))
+
+    def _each(self, parts, op):
+        """`and` (or `all(...)`) of relations and yes/no values: their relations, a no that can never
+        hold; `or` of yes/no values (the checks refuse a disjunction of relations)."""
+        found = []
+        for part in parts:
+            value = _plain((yield part))
+            if op == 'or' and isinstance(value, list | Affine):
+                raise self._unchecked('a disjunction')
+            if isinstance(value, list):
+                found += value
+            elif op == 'and' and not value:
+                return [(Affine({}, 1.0), '<=', ())]  # false can never hold
+            elif op == 'or' and value:
+                return True
+        return found if op == 'and' else False
+
+    def _greatest(self, _, node):
+        values = []
+        for part in node.args:
+            values.append((yield part))
+        keys = [('max', nodes.text(node), k) for k in range(1, len(values))]
+        return self._epigraph(values, keys, every=False)
+
+    def _epigraph(self, values, keys, every):
+        """The greatest of `values` (of the fold): each next one as the greatest before it plus the
+        positive part of their gap (`_positive`), an INTERNAL unknown of the library where the gap
+        reads one (each with its key of `keys`); of two numbers, the greater, unless `every`."""
+        best = values[0]
+        for key, value in zip(keys, values[1:]):
+            if every or _unknown(best) or _unknown(value):
+                gap = forms.added(_numeric(value), forms.scaled(_numeric(best), -1))
+                best = forms.added(_numeric(best), _form(self._positive(key, _affine_of(gap))))
+            else:
+                best = _form(max(_plain(best), _plain(value)))
+        return best
 
     def _chain(self, node, values, label):
         """The relations of a chain of comparisons of `values`, each pair once (`_compare`)."""
@@ -809,7 +876,7 @@ class Former(Sharing):
             found += _compare(op, a, b, left, right, label, self)
         return found
 
-    def _membership(self, node, label):
+    def _membership(self, _, node):
         """A membership `x in [lo, hi]` that reads an unknown (`expr.membership`): x and its ends are
         read once, the ends that the instant knows are checked as every evaluation of a membership
         checks them (a reversed interval is an error that names itself, `ops.REVERSED`; spec: "Reversed
@@ -817,19 +884,14 @@ class Former(Sharing):
         chain, _, _ = nodes.membership(node)
         values = []
         for part in node.args:
-            values.append((yield self._value(part, label)))
+            values.append(_plain((yield part)))
         x, low, high = values
         if not isinstance(low, Affine | list) and not isinstance(high, Affine | list):
             if self.plan.units.comparisons.ordered('gt', node.args[1], node.args[2], low, high):
                 raise ExpressionError(f'{ops.REVERSED}: [{low!r}, {high!r}]')
             if low > high:
                 low = high = high + (low - high) / 2
-        return self._chain(chain, [low, x, high], label)
-
-    def _refused(self, what):
-        return SimulationError(
-            f'unsupported in the solver {self.declared.id}: {what}', kind='solver_language'
-        )
+        return self._chain(chain, [low, x, high], ())
 
     def _unchecked(self, what):
         """The fault of a form that the checks of every program refuse before it runs
@@ -839,23 +901,23 @@ class Former(Sharing):
         )
 
     def _name(self, name):
-        """A name that reads an unknown: the unknown, or what a formula, a reduction or a dynamic
-        read gives of it (a computation of `walk.walked`), found once at the instant."""
+        """What a name that reads an unknown gives (the unknown, or what a formula, a reduction or a
+        dynamic read gives of it: a computation of the fold of `value`), found once at the instant."""
         if self.conditional:
             self.consulted.add(name)
         found = self._names.get(name)
         if found is None:
-            found = self._names[name] = yield self._named(name)
+            found = self._names[name] = yield from self._named(name)
         return found
 
     def _named(self, name):
         if name in self.undecided:
             raise self._unchecked(f'{name}, which it does not determine')
         if name in self.cols:
-            return Affine({self.cols[name]: 1.0})
+            return {self.cols[name]: (1.0, 1.0)}
         value = self.plan.values[name]
         if value.kind == FORMULA or (self.region and name in self.region.defined):
-            found = yield self._value(value.node, ())
+            found = yield value.node
             if isinstance(found, list):
                 return [(affine, op, (name, *label)) for affine, op, label in found]
             return found
@@ -870,14 +932,14 @@ class Former(Sharing):
             read, units = self._reader(), self.plan.units
             if collection.selects:
                 point = collection.member_at(members, self.plan, read, self.t, units)
-                return (yield self._value(nodes.ref(self.plan.project(point, collection.steps)), ()))
+                return (yield nodes.ref(self.plan.project(point, collection.steps)))
             members = collection.selected(members, read, units, self.t, self.plan)
             names = [self.plan.project(point, collection.steps) for point in members]
-            return (yield self._reduced(collection.op, names, collection.spelled))
+            return (yield from self._reduced(collection.op, names, collection.spelled))
         if not collection.selects:
             # A reduction of resolved entries: the values of the entries that its where keeps.
             names = collection.asked(collection.present(self.run))
-            return (yield self._reduced(collection.op, names, collection.spelled))
+            return (yield from self._reduced(collection.op, names, collection.spelled))
         # A keyed read that selects its member from known numbers reads that member's value.
         if self._symbolic(collection.key) or any(
             self.reads_unknown(read) for read in collection.reads() - set(collection.names)
@@ -885,30 +947,30 @@ class Former(Sharing):
             raise self._unchecked(f'{collection.spelled}: a lookup keyed by an unknown')
         held = self.region.keyed(name) if self.region is not None else None
         if held is not None:
-            return (yield self._value(nodes.ref(held), ()))
+            return (yield nodes.ref(held))
         entry = selected(collection, self._reader(), self.plan.units, self.t)
         if entry is None:
             x = float(lazily(collection.key, self._reader(), self.plan.units, self.t))
             raise SimulationError(
                 f'{collection.spelled}: no member has a key at or below {x:g}', kind='no_member'
             )
-        return (yield self._value(nodes.ref(collection.names[entry]), ()))
+        return (yield nodes.ref(collection.names[entry]))
 
     def _reduced(self, op, names, spelled):
-        """What a sum, an `all` or a `max` of the values of `names` gives (a computation of
-        `walk.walked`)."""
+        """What a sum, an `all` or a `max` of the values of `names` gives (a computation of the fold of
+        `value`)."""
         if op == 'sum':
-            total = Affine()
+            total = {}
             for name in names:
-                found = yield self._value(nodes.ref(name), ())
+                found = yield nodes.ref(name)
                 if isinstance(found, list):
                     raise self._unchecked(f'{spelled}: a sum of relations')
-                total = total.plus(found)
+                total = forms.added(total, _numeric(found))
             return total
         if op == 'all':
             found = []
             for name in names:
-                value = yield self._value(nodes.ref(name), ())
+                value = _plain((yield nodes.ref(name)))
                 if isinstance(value, list):
                     found += [(affine, o, label or (name,)) for affine, o, label in value]
                 elif not value:
@@ -917,15 +979,51 @@ class Former(Sharing):
         if op == 'max':
             values = []
             for name in names:
-                values.append((yield self._value(nodes.ref(name), ())))
+                values.append((yield nodes.ref(name)))
             if not values:
                 raise SimulationError(f'{spelled} reads an empty collection', kind='no_member')
-            best = values[0]
-            for name, value in zip(names[1:], values[1:]):
-                gap = _affine(value).plus(best, -1.0)
-                best = _affine(best).plus(self._positive(('max', spelled, name), gap))
-            return best
+            return self._epigraph(values, [('max', spelled, name) for name in names[1:]], every=True)
         raise self._unchecked(f'{spelled}: {op} of an unknown')
+
+
+def _form(value):
+    """A value as the fold of `Former.value` holds it: a number or an `Affine` as its linear form
+    (`core/linear.py`, the constant times `ONE`), anything else as itself."""
+    if isinstance(value, Affine):
+        found = {column: (v, v) for column, v in value.terms.items()}
+        if value.constant:
+            found[forms.ONE] = (value.constant, value.constant)
+        return found
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return value
+    return {forms.ONE: (float(value), float(value))}
+
+
+def _plain(value):
+    """A value of the fold as `Former` reads it: a form that reads an unknown is an `Affine`, one that
+    reads none its number; a relation, a yes/no or a text is itself."""
+    if not isinstance(value, dict):
+        return value
+    affine = _affine_of(value)
+    return affine if affine.terms else affine.constant
+
+
+def _affine_of(form):
+    """The `Affine` of a form of the fold."""
+    return Affine(
+        {column: lo for column, (lo, _) in form.items() if column is not forms.ONE},
+        form.get(forms.ONE, forms.NONE)[0],
+    )
+
+
+def _unknown(value):
+    """Whether a value of the fold reads an unknown."""
+    return isinstance(value, dict) and any(column is not forms.ONE for column in value)
+
+
+def _numeric(value):
+    """A value of the fold that arithmetic reads: a form, or a number where one is expected."""
+    return value if isinstance(value, dict) else _form(_number(value))
 
 
 def _compare(op, a, b, left, right, label, former):
@@ -942,10 +1040,15 @@ def _compare(op, a, b, left, right, label, former):
         spelling = {'lt': '<', 'gt': '>', 'ne': '!='}[op]
         raise former._unchecked(f'the relation {spelling}')
     if op == 'le':
-        return [(_affine(a).plus(b, -1.0), '<=', label)]
+        return [(_difference(a, b), '<=', label)]
     if op == 'ge':
-        return [(_affine(b).plus(a, -1.0), '<=', label)]
-    return [(_affine(a).plus(b, -1.0), '==', label)]
+        return [(_difference(b, a), '<=', label)]
+    return [(_difference(a, b), '==', label)]
+
+
+def _difference(a, b):
+    """The `Affine` of `a - b`, for an `Affine` or a number each (`core/linear.py`)."""
+    return _affine_of(forms.added(_numeric(_form(a)), forms.scaled(_numeric(_form(b)), -1)))
 
 
 def _relations(found, origin):

@@ -16,11 +16,12 @@ from dataclasses import dataclass
 import numpy as np
 
 from ...core import expr as nodes
+from ...core import linear as forms
+from ...core import ops
 from ...core.errors import ExpressionError
+from ...core.fold import PARTS, walked
 from ...expressions import evaluate, names_in
 from ..numerics import EXPONENTIAL_MOST_STORES
-from . import affine as affine_forms
-from .walk import walked
 
 # The coefficients of the [13/13] Pade approximant of the exponential, and the largest 1-norm for
 # which it holds to double precision (Higham 2005, table 2.3).
@@ -161,7 +162,7 @@ class Classifier:
     """What moves in one segment. A flow that carries nothing in the current discrete mode leaves its
     quantities stationary; an expression that reads only stationary names does not move. The
     classification is syntactic: no probe guesses it. Its proofs follow the formulas that an
-    expression reads on the driver of every walk of the graph (`walk.walked`), as the compartment's
+    expression reads on the driver of every walk of the graph (`fold.walked`), as the compartment's
     affine forms do, so a chain of formulas is no limit."""
 
     def __init__(self, system, run, environment):
@@ -279,7 +280,7 @@ class Classifier:
 
     def proven_zero(self, expr):
         """Whether an expression (a node) is proved zero in this segment. The formulas that it reads
-        are followed with no recursion (`walk.walked`), so a chain of them is no limit."""
+        are followed with no recursion (`fold.walked`), so a chain of them is no limit."""
         return walked(self._zero_of(expr, frozenset()))
 
     def _zero_of(self, node, assumptions):
@@ -298,7 +299,7 @@ class Classifier:
 
     def _proven_zero(self, node, assumptions):
         """Prove inactive rates zero while preserving arithmetic domains, as a computation of
-        `walk.walked`: each part, and each formula that a part reads, is one that it yields."""
+        `fold.walked`: each part, and each formula that a part reads, is one that it yields."""
         s = self.system
         units, index, lower, computed = s.units, s.index, s.lower, s.computed
         env = self.env
@@ -417,7 +418,7 @@ class Classifier:
 
     def dynamic(self, expr):
         """Whether ``expr`` can change between moments in this segment. The formulas that it reads
-        are followed with no recursion (`walk.walked`)."""
+        are followed with no recursion (`fold.walked`)."""
         return walked(self._moves(expr, set()))
 
     def _moves(self, expr, seen):
@@ -509,6 +510,19 @@ def repayment_shapes(system):
     return s.analysis['repayment']
 
 
+def _kept(form):
+    """A form of a rate (`core/linear.py`) without the terms whose coefficient is zero; its constant
+    (the term `ONE`) stays."""
+    return {term: bounds for term, bounds in form.items() if term is forms.ONE or bounds[0] != 0}
+
+
+def _affine(form):
+    """(the constant, {row: coefficient}) of a form of a rate whose coefficients are numbers."""
+    return form.get(forms.ONE, forms.NONE)[0], {
+        term: lo for term, (lo, _) in form.items() if term is not forms.ONE
+    }
+
+
 def compartment_solution(system, run, field, classifier, end, descriptors):
     """Exact positive linear compartment kernel, established structurally.
 
@@ -573,78 +587,78 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
         if certificate:
             repayment_certificates[node] = certificate
 
-    def fixed(expr):
-        """Whether an expression reads only names that the segment does not move, through formulas."""
-        return s.expanded_frozen(expr) <= static_names
+    def known(node):
+        """What the form of a rate (`linear`) settles itself: a part that the segment does not move is
+        its number, a store its row, and a formula the form of its expression, in its place."""
+        if s.expanded_frozen(node).isdisjoint(dynamic_dependencies):
+            value = float(evaluate(node, env, units))
+            return {forms.ONE: (value, value)}
+        if isinstance(node, nodes.Ref):
+            if node.name in aliases and node.name not in inlined:
+                return formula(node.name)
+            if node.name in index:
+                return {index[node.name]: (1.0, 1.0)}
+            raise forms.Nonlinear(node.name)
+        return PARTS
+
+    inlined = set()  # the formulas on the way to this one: a guard, as a plan has no cycle
+
+    def formula(name):
+        """The form of a formula's expression: none where the expression is proved zero, else its terms
+        that are not zero."""
+        if proven_zero(aliases[name]):
+            return {}
+        inlined.add(name)
+        try:
+            found = yield aliases[name]
+        finally:
+            inlined.discard(name)
+        return _kept(found)
+
+    def number(node):
+        """The number of a factor of a product or of a divisor: its form, where it has no term."""
+        return forms.number((yield node))
+
+    def test(node):
+        """The yes/no of a test that reads only what the segment does not move."""
+        return bool(evaluate(node, env, units)) if s.expanded_frozen(node) <= static_names else None
+
+    def capped(_, node):
+        """A selection of a branch on top of the form (`forms.form`): a `min` is the arm that a repayment
+        certificate gives, or its arm that holds below a constant cap now and is never below zero
+        (`decreasing_caps` keeps it below the cap through the segment)."""
+        certificate = repayment_certificates.get(node)
+        if certificate:
+            return {column: (value, value) for column, value in certificate[1].items()}
+        if len(node.args) != 2:
+            raise forms.Nonlinear(nodes.notation(node))
+        first = yield node.args[0]
+        second = yield node.args[1]
+        if forms.number(first) is not None and forms.number(second) is None:
+            cap, arm = first, second
+        elif forms.number(second) is not None and forms.number(first) is None:
+            cap, arm = second, first
+        else:
+            raise forms.Nonlinear(nodes.notation(node))
+        constant, coefficients = _affine(arm)
+        value = constant + sum(v * state[k] for k, v in coefficients.items())
+        if value <= forms.number(cap) and constant >= 0 and all(v >= 0 for v in coefficients.values()):
+            decreasing_caps[node] = constant, coefficients
+            return arm
+        raise forms.Nonlinear(nodes.notation(node))
+
+    table = ops.handlers('the form of a rate of compartments', {**forms.TABLE, 'min': capped})
 
     def linear(expr):
-        """Extract affine coefficients algebraically, preserving each live branch; the formulas that
-        an expression reads are followed with no recursion (`walk.walked`)."""
-        return walked(affine(expr, frozenset()))
-
-    def affine(expr, visiting):
-        """The computation of `linear`: each part, and each formula that it reads, is one that it
-        yields; `visiting` holds the formulas on the way to this one."""
+        """The affine form of a rate (`core/linear.py`): (its constant, {row: coefficient}), with each
+        live branch, or None where no affine form writes it. The formulas that it reads are followed
+        with no recursion (`fold.fold`)."""
         if proven_zero(expr):
             return 0.0, {}
-
-        def walk(node):
-            if not (s.expanded_names(node) & dynamic_dependencies):
-                return float(evaluate(node, env, units)), {}
-            if isinstance(node, nodes.Ref):
-                name = node.name
-                if name in aliases and name not in visiting:
-                    return (yield affine(aliases[name], visiting | {name}))
-                if name in index:
-                    return 0.0, {index[name]: 1.0}
-                return None
-            if isinstance(node, nodes.IfElse):
-                if not fixed(node.test):
-                    return None
-                branch = node.body if evaluate(node.test, env, units) else node.orelse
-                return (yield walk(branch))
-            if isinstance(node, nodes.Unary) and node.op in ('pos', 'neg'):
-                value = yield walk(node.operand)
-                if value is None:
-                    return None
-                return affine_forms.scale(value, -1 if node.op == 'neg' else 1)
-            if isinstance(node, nodes.Binary):
-                a = yield walk(node.left)
-                b = yield walk(node.right)
-                if a is None or b is None:
-                    return None
-                combined = affine_forms.binary(node.op, a, b)
-                if combined is not None:
-                    return combined
-            certificate = repayment_certificates.get(node)
-            if certificate:
-                return certificate
-            if isinstance(node, nodes.Call) and node.function == 'min' and len(node.args) == 2:
-                a = yield walk(node.args[0])
-                b = yield walk(node.args[1])
-                if a is not None and b is not None:
-                    if b[1] and not a[1]:
-                        constant_arm, variable_arm = a, b
-                    elif a[1] and not b[1]:
-                        constant_arm, variable_arm = b, a
-                    else:
-                        return None
-                    value = variable_arm[0] + sum(v * state[k] for k, v in variable_arm[1].items())
-                    if (
-                        value <= constant_arm[0]
-                        and variable_arm[0] >= 0
-                        and all(v >= 0 for v in variable_arm[1].values())
-                    ):
-                        decreasing_caps[node] = variable_arm
-                        return variable_arm
-            if fixed(node):
-                return float(evaluate(node, env, units)), {}
+        try:
+            return _affine(_kept(forms.form(expr, known, number, test, table)))
+        except forms.Nonlinear:
             return None
-
-        value = yield walk(expr)
-        if value is None:
-            return None
-        return value[0], {k: v for k, v in value[1].items() if v != 0}
 
     dimension = len(state)
     matrix = np.zeros((dimension + 1, dimension + 1))

@@ -124,13 +124,14 @@ from fractions import Fraction
 from itertools import pairwise
 
 from ...core import expr as nodes
+from ...core import linear as forms
 from ...core.comparisons import against, signed_gap
 from ...core.errors import ExpressionError
+from ...core.fold import PARTS, walked
 from ...program.record import Unavailable
 from ..continuous import dense
 from ..continuous.dense import Motion
 from ..continuous.integrate import switch_time
-from ..continuous.walk import walked
 from ..failures import SimulationError
 from ..locate import ARRIVAL, CROSSING, EXIT, Edge, Line, first_change, inverse_level, next_to_root
 from ..numerics import JUST_AFTER
@@ -190,7 +191,7 @@ class Triggers:
         """The truth of a condition at time t; a comparison read on the way whose sides differ by no
         more than the widest tolerance of the run is added to `close`, when it is given, so that a
         condition with none has no near-tie to look for. It is read through boolean formulas with no
-        recursion (`walk.walked`)."""
+        recursion (`fold.walked`)."""
         return walked(self._truth_of(node, t, band, close))
 
     def _truth_of(self, node, t, band, close):
@@ -529,7 +530,7 @@ class Triggers:
 
     def _atoms(self, node):
         """The comparisons of a condition, through its boolean formulas, each with its polarity
-        (whether `not` turns it over), found with no recursion (`walk.walked`)."""
+        (whether `not` turns it over), found with no recursion (`fold.walked`)."""
         return walked(self._atoms_of(node, True))
 
     def _atoms_of(self, node, positive):
@@ -545,10 +546,11 @@ class Triggers:
             ):
                 return (yield self._atoms_of(value.node, positive))
             reduction = self.plan.collections.get(node.name)
-            if reduction is not None and not reduction.dynamic and reduction.op in ('any', 'all'):
-                # `any` or `all` of yes/no values changes only where one of its members does.
+            if reduction is not None and reduction.op in ('any', 'all'):
+                # `any` or `all` of yes/no values changes only where one of its members does: its
+                # members now, also of a read of members that change in a run (`Collection.asked`).
                 atoms = []
-                for name in reduction.asked(reduction.present(self.run)):
+                for name in reduction.asked(reduction.present(self.run), self.plan):
                     atoms += yield self._atoms_of(nodes.ref(name), positive)
                 return atoms
             return []
@@ -1001,7 +1003,8 @@ class Triggers:
         inside the window at which a form changes; (None, ()) for one store that only rises or only
         falls, of a way that gives no form. What the engine cannot bound stops the run by name."""
         plan, ways = self.plan, self.run.ways
-        if not (_affine(left, moving, plan) and _affine(right, moving, plan)):
+        still = {}  # which parts hold, for the four forms of the sides now (`_form`)
+        if not (_affine(left, moving, plan, still) and _affine(right, moving, plan, still)):
             raise SimulationError(
                 f'the first contact of {spelled} cannot be certified: a side is no sum of what moves '
                 'between moments with weights that hold between them (it multiplies, divides by or '
@@ -1009,8 +1012,8 @@ class Triggers:
                 'compare such a sum, or use an inspection schedule',
                 kind='contact_uncertified',
             )
-        weights = self._weights(left, moving, now)
-        for name, weight in self._weights(right, moving, now).items():
+        weights = self._weights(left, moving, now, still)
+        for name, weight in self._weights(right, moving, now, still).items():
             weights[name] = weights.get(name, 0.0) - weight
         live = [name for name, weight in weights.items() if weight != 0]
         lines, curved, formless = [], {}, []  # lines: (weight, value, rate, since)
@@ -1063,46 +1066,21 @@ class Triggers:
 
         return motion, breaks
 
-    def _weights(self, node, moving, t):
-        """The weight of each moving name in an affine node (`_affine`), through formulas and the sums
-        of their kept entries: {name: weight}, with what holds between moments read at time t, found
-        with no recursion (`walk.walked`)."""
-        found = {}
-        walked(self._weights_of(node, moving, t, 1.0, found))
-        return found
-
-    def _weights_of(self, node, moving, t, scale, found):
-        """The computation of `_weights`: each part through a formula or a sum is one that it yields."""
-        plan = self.plan
-        if not (_reads(node, plan) & (moving | {'t'})):
-            return
-        if isinstance(node, nodes.Ref):
-            value = plan.values.get(node.name)
-            if node.name in moving or node.name == 't':
-                found[node.name] = found.get(node.name, 0.0) + scale
-            elif (
-                value is not None
-                and value.kind in (FORMULA, RATE)
-                and value.node is not None
-                and node.name not in self.run.frozen
-            ):
-                yield self._weights_of(value.node, moving, t, scale, found)
-            elif (reduction := plan.collections.get(node.name)) is not None and not reduction.selects:
-                # A sum, which `_affine` admits: the weights of its kept entries, or of what the
-                # members of a read of members that change in a run project now.
-                for name in reduction.asked(reduction.present(self.run), plan):
-                    yield self._weights_of(nodes.ref(name), moving, t, scale, found)
-        elif isinstance(node, nodes.Unary):
-            yield self._weights_of(node.operand, moving, t, -scale if node.op == 'neg' else scale, found)
-        elif node.op in ('add', 'sub'):
-            yield self._weights_of(node.left, moving, t, scale, found)
-            yield self._weights_of(node.right, moving, t, -scale if node.op == 'sub' else scale, found)
-        elif node.op == 'div':
-            yield self._weights_of(node.left, moving, t, scale / float(self.side(node.right, t)), found)
-        elif _reads(node.left, plan) & (moving | {'t'}):  # a product with one side that holds
-            yield self._weights_of(node.left, moving, t, scale * float(self.side(node.right, t)), found)
-        else:
-            yield self._weights_of(node.right, moving, t, scale * float(self.side(node.left, t)), found)
+    def _weights(self, node, moving, t, still=None):
+        """The weight of each moving name in an affine node (`_affine`): its linear form (`_form`)
+        through the formulas that are not frozen and the sums of their kept entries, with what holds
+        between moments read at time t: {name: weight}."""
+        run, plan = self.run, self.plan
+        form = _form(
+            node,
+            moving,
+            plan,
+            lambda reduction: reduction.asked(reduction.present(run), plan),
+            followed=lambda name: name not in run.frozen,
+            number=lambda part: float(self.side(part, t)),
+            still=still,
+        )
+        return {name: weight for name, (weight, _) in form.items()}
 
     def _exact_root(self, left, right, moving, now):
         """The root of a comparison whose only moving read is the time (`t`, `since(e)` or
@@ -1203,61 +1181,88 @@ def _edge(edge, before, width):
     return Edge(width, 1, EXIT) if before else Edge(width, -1, ARRIVAL)
 
 
-def _affine(node, moving, plan):
-    """Whether a node is affine in the moving names that it reads, through formulas, found with no
-    recursion (`walk.walked`)."""
-    return walked(_affine_of(node, moving, plan))
+def _affine(node, moving, plan, still=None):
+    """Whether a node is affine in the moving names that it reads: whether it has a linear form
+    (`_form`) through its formulas and through every entry of a sum of resolved entries (not only
+    those that its where keeps now), or what each member of a read of members that change in a run
+    projects now, where no where keeps them."""
+
+    def members(reduction):
+        if reduction.dynamic and reduction.keep is None:
+            return [plan.project(point, reduction.steps) for point in plan.members(reduction.source)]
+        return reduction.names
+
+    try:
+        _form(node, moving, plan, members, still=still)
+    except forms.Nonlinear:
+        return False
+    return True
 
 
-def _affine_of(node, moving, plan):
-    """The computation of `_affine`: each part through a formula or a sum is one that it yields."""
-    if isinstance(node, nodes.Const):
-        return True
-    if isinstance(node, nodes.Ref):
-        value = plan.values.get(node.name)
-        collection = plan.collections.get(node.name)
-        if collection is not None:
-            # A sum of affine values is affine: of the entries that the plan resolved, or of what the
-            # members of a read of members that change in a run project now, which change only at
-            # moments. A count, a least or a greatest value steps or bends, a keyed read is a step in
-            # what it reads, and a where keeps such members by their values: affine only where
-            # nothing that it reads now moves.
-            summed = collection.names
-            if collection.dynamic and collection.op == 'sum' and collection.keep is None:
-                summed = [plan.project(point, collection.steps) for point in plan.members(collection.source)]
-            if collection.op == 'sum' and summed is not None:
-                for name in summed:
-                    if not (yield _affine_of(nodes.ref(name), moving, plan)):
-                        return False
-                return True
-            return not (_reads(node, plan) & (moving | {'t'}))
-        if (
-            node.name in moving
-            or node.name == 't'
-            or value is None
-            or value.node is None
-            or value.kind not in (FORMULA, RATE)
-        ):
-            return True
-        return (yield _affine_of(value.node, moving, plan))
-    if isinstance(node, nodes.Unary) and node.op in ('neg', 'pos'):
-        return (yield _affine_of(node.operand, moving, plan))
-    if isinstance(node, nodes.Binary):
-        if node.op in ('add', 'sub'):
-            return bool((yield _affine_of(node.left, moving, plan))) and bool(
-                (yield _affine_of(node.right, moving, plan))
-            )
-        still = [not (_reads(part, plan) & (moving | {'t'})) for part in (node.left, node.right)]
-        if node.op == 'mul':
-            if not (still[0] or still[1]):
-                return False
-            for part in (node.left, node.right):
-                if not (yield _affine_of(part, moving, plan)):
-                    return False
-            return True
-        if node.op == 'div':
-            return still[1] and bool((yield _affine_of(node.left, moving, plan)))
-    return not (_reads(node, plan) & (moving | {'t'}))
+def _form(node, moving, plan, members, followed=None, number=None, still=None):
+    """The linear form of a side of a comparison in the names that move between moments and the time
+    (`core/linear.py`): {name: (weight, weight)}, or `forms.Nonlinear`. What the engine settles on
+    top: a part that reads nothing that moves (`_reads`) counts nothing; a moving name or the time
+    counts itself; a formula or a rate counts what its definition counts, folded in its place (where
+    `followed(name)`); a sum of members counts what the members that `members(reduction)` names count
+    (None for none that it can name), and a count, a least or a greatest value of what moves is none.
+    `number(part)` reads a factor or a divisor that holds; without it each is a number that is not
+    zero, which is what `_affine` asks. A test is never fixed here: a branch on what moves is none.
+    `still` keeps which parts hold, for this call or for the calls of one moment with these moving
+    names (what a part reads changes only at a moment)."""
+    watched = moving | {'t'}
+    still = {} if still is None else still
+
+    def held(part):
+        found = still.get(part)
+        if found is None:
+            found = still[part] = not (_reads(part, plan) & watched)
+        return found
+
+    def known(part):
+        if isinstance(part, nodes.Const) or held(part):
+            return {}
+        if not isinstance(part, nodes.Ref):
+            return PARTS
+        name = part.name
+        if name in watched:
+            return {name: (1.0, 1.0)}
+        reduction = plan.collections.get(name)
+        if reduction is not None:
+            summed = members(reduction) if reduction.op == 'sum' else None
+            if summed is None:
+                raise forms.Nonlinear(name)
+            return _summed(summed)
+        value = plan.values.get(name)
+        if value is None or value.node is None or value.kind not in (FORMULA, RATE):
+            return {}
+        if followed is not None and not followed(name):
+            return {}
+        return _defined(value.node)
+
+    def constant(part):
+        if not held(part):
+            return None
+        return 1.0 if number is None else number(part)
+
+    return forms.form(node, known, constant, _untested)
+
+
+def _defined(node):
+    """The form of a definition, folded in the place of the name that it defines (`_form`)."""
+    return (yield node)
+
+
+def _summed(names):
+    """The form of a sum of the values of `names` (`_form`)."""
+    found = {}
+    for name in names:
+        found = forms.added(found, (yield nodes.ref(name)))
+    return found
+
+
+def _untested(node):
+    return None
 
 
 def _reads(node, plan):
