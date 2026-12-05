@@ -62,7 +62,6 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from copy import copy
-from dataclasses import replace
 
 from ...core import expr as nodes
 from ...core.comparisons import Comparisons, band_width, collapsed_interval
@@ -91,6 +90,7 @@ from .plan import (
     STARTS,
     STATE,
     Pending,
+    RunPlan,
 )
 from .reads import lazily
 from .record import HistoryFull, Recorder
@@ -125,10 +125,11 @@ def _literal(node, units):
 
 
 class Run:
-    """See the module. `breakpoints` stop the run (`checkpoints.py`)."""
+    """See the module. `breakpoints` stop the run (`checkpoints.py`). The run changes its own plan, made
+    from `plan` (`plan.RunPlan`), and no other."""
 
     def __init__(self, plan, breakpoints=()):
-        self.plan = plan
+        self.plan = plan = RunPlan(plan)
         self.cap = step_cap(plan.numerics)
         self.recorder = Recorder(plan, {}, {})
         self.recorder.run = self
@@ -388,7 +389,7 @@ class Run:
                 resolving.add(name)
                 try:
                     self.scales[name] = abs(number(node))
-                    plan.comparison_scales[name] = self.scales[name]
+                    plan.evaluated({name: self.scales[name]})
                 finally:
                     resolving.remove(name)
             return self.scales[name]
@@ -859,7 +860,7 @@ class Run:
 
     def define(self, name, node):
         """A commit gives a value a new definition: a formula's node, or None for a captured number
-        in place of a formula (`Plan.define`). What reads the value is touched, so the sets that read
+        in place of a formula (`RunPlan.define`). What reads the value is touched, so the sets that read
         it are built again and read it so; a record of some keys keeps what the new one reads."""
         plan = self.plan
         plan.define(name, node, self.now, plan.start_of(name))
@@ -890,24 +891,10 @@ class Run:
         self._present(flow, False)
 
     def _present(self, flow, joins):
-        plan = self.plan
-        for connection in plan.flows[flow].connections:
-            for side, store in zip(('outflow', 'inflow'), (connection.source, connection.sink)):
-                if store is None:
-                    continue
-                present = plan.end_flows.setdefault((store, side), [])
-                if store in self.ways.set_of and (store, side) not in self.stock_state.ends:
-                    self.stock_state.ends[store, side] = tuple(present)
-                if joins:
-                    present.append(connection.name)
-                    plan.end_history.setdefault((store, side), []).append(connection.name)
-                else:
-                    present.remove(connection.name)
-                plan._end_points.pop((store, side), None)
-                end = plan.ends.get((store, side))
-                if end is not None:
-                    plan.ends[(store, side)] = replace(end, flows=tuple(present))
-                self.changed.add(('flows', store, side))
+        for (store, side), before in self.plan.present(flow, joins):
+            if store in self.ways.set_of and (store, side) not in self.stock_state.ends:
+                self.stock_state.ends[store, side] = before
+            self.changed.add(('flows', store, side))
 
     def flow_left(self, flow):
         """Record zero for the departing flow's rate or fraction from this time on."""

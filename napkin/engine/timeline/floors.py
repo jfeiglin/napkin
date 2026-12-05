@@ -52,6 +52,16 @@ class Floors:
         # How the start of a run evaluates a declared scale that reads a value (`evaluating`).
         self._scales = []
 
+    def copied(self, plan):
+        """These floors for a run's plan (`plan.RunPlan`), which reads the declared scales that its run
+        evaluates: what they have found so far, in tables of their own. What they find once for the
+        whole program, and do not change after, they share."""
+        found = Floors(plan)
+        found._found, found._leaves = dict(self._found), dict(self._leaves)
+        found._members = dict(self._members)
+        found._definitions, found._event_flows = self._definitions, self._event_flows
+        return found
+
     @contextmanager
     def evaluating(self, scale_of):
         """While the start of a run evaluates its values (`Run.start`), a floor that reads a declared

@@ -19,15 +19,20 @@ import pytest
 from napkin.core.errors import ExpressionError
 from napkin.engine import read, run
 from napkin.engine.failures import digits
-from napkin.engine.timeline import Plan
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.collections import Collection, Stepped
+from napkin.engine.timeline.plan import RunPlan
+from napkin.model.compile import compile_text
 from napkin.program.build import (
     BOOL,
     SINK,
     Builder,
     TemplateHandle,
+    add,
+    after,
     assertion,
     count,
+    event,
     fall,
     fany,
     flow,
@@ -40,8 +45,12 @@ from napkin.program.build import (
     item,
     link,
     literal,
+    local,
     named,
+    param,
     q,
+    ref_to,
+    start,
     t,
     this,
     value,
@@ -50,6 +59,7 @@ from napkin.program.canonical import program_bytes
 from napkin.program.check import ProgramError
 from napkin.program.config import Configuration, InputValue, Request
 from napkin.program.record import Key, Unavailable
+from tests.engine.resume_parity import first_difference
 from tests.reference.from_program import run_of, value_at
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
@@ -72,7 +82,7 @@ def test_planning_a_sum_visits_its_members_once(monkeypatch):
     b.table('sites', sites, [{'id': f's{i}'} for i in range(80)])
     b.root(value('total', 'L', formula(fsum(sites.instances.double))))
     program = b.finish()
-    plan = Plan.of(program, Configuration(Request(1)))
+    plan = RunPlan(Plan.of(program, Configuration(Request(1))))
     visits = []
     original = Collection.reads
 
@@ -371,6 +381,83 @@ def test_a_literal_collection_reduces_its_members_and_names_each_once():
     agrees_with_the_oracle(program, configured(1), ['s.total'], [0, 1])
     twice = run(stations('p2', 'p2'), configured(1))
     assert twice.failure.detail('kind') == 'member_twice' and twice.failure.t == 0
+
+
+def looking(spelled):
+    """A literal that names one pump twice, and the time at which the run reads it first. 'python' and
+    'text': an event whose local collection is the literal of its two pump parameters, which its stage
+    reads at 1 h; the setup starts it at 0 h with p1 for both. 'trigger': a trigger that starts its own
+    event at 2 h with an argument that reads the literal of a station's two links, both to p2."""
+    if spelled != 'python':
+        found = compile_text(LOOKING[spelled], UNITS)
+        return found.program, found.configuration, {'text': 1, 'trigger': 2}[spelled]
+    b = Builder(UNITS)
+    pump = b.template('Pump', input_('rate', 'L/h', 1), input_('running', BOOL, True))
+    for name in ('p1', 'p2'):
+        b.member(pump, name)
+    yard = b.entity(
+        'yard',
+        value('seen', '', 0),
+        event(
+            'look',
+            param('a', ref_to('Pump')),
+            param('b', ref_to('Pump')),
+            value('pumps', group_of('Pump'), literal(local.a, local.b)),
+            after(q(1, 'h'), add(this.seen, count(local.pumps.running))),
+        ),
+    )
+    b.setup(start(yard.look, named('p1'), named('p1')))
+    return b.finish(), configured(3), 1
+
+
+PUMPS_TEXT = """scenario "A literal that names one pump twice"
+    horizon 3 h
+Pump:
+    input rate: L/h = 1 L/h
+    input running: bool = true
+p1: Pump
+p2: Pump
+"""
+LOOKING = {
+    'text': PUMPS_TEXT
+    + """yard:
+    seen: number = 0
+    look = event(a: Pump, b: Pump):
+        pumps = <a, b>
+        after 1 h:
+            this.seen += count(pumps.running)
+yard.look.start(p1, p1)
+""",
+    'trigger': PUMPS_TEXT
+    + """Station:
+    primary: Pump
+    backup: Pump
+s: Station
+    primary = p2
+    backup = p2
+yard:
+    seen: number = 0
+    alarm = event(n: number):
+        when t >= 2 h:
+            this.alarm.start(count(<s.primary, s.backup>.running))
+        after 0 h:
+            this.seen = n
+""",
+}
+
+
+@pytest.mark.parametrize('spelled', ['python', 'text', 'trigger'])
+def test_a_literal_that_names_a_member_twice_stops_the_run_where_the_run_reads_it(spelled):
+    """A literal that names a member twice, in a stage of an occurrence (which the plan binds as the
+    occurrence starts) or in the body of a trigger (which it binds as it is made), stops the run with
+    `member_twice` where the run first reads it (`Plan.fail`), rather than at its start or not at all.
+    A second run of the same plan stops alike: the first left nothing in the plan."""
+    program, configuration, read_at = looking(spelled)
+    plan = Plan.of(program, configuration)
+    first = Run(plan).run()
+    assert first.failure is not None and first.failure.detail('kind') == 'member_twice'
+    assert first.failure.t == read_at
+    assert first_difference(first, Run(plan).run()) is None
 
 
 def test_an_assertion_over_inputs_is_checked_once_at_the_start():
