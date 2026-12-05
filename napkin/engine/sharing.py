@@ -681,23 +681,27 @@ def _swept(instant, flows, routes):
     responses reach in each direction of the routes, where each point agrees with them
     (`_Model.agrees`), each made exact where the exact search finds one fixed point near them (`_near`).
     Values that leave a route at rate zero hold only where the exact search near them finds them with
-    each direction of that route too (2 of the definition). None unless exactly one answer is left."""
-    kept, size = [], 0.0
+    each direction of that route too (2 of the definition). None unless exactly one answer is left.
+    The exact search near the same values in the same direction runs once (`near`): the sweeps of
+    each direction can reach the values of another."""
+    kept, size, searched = [], 0.0, {}
+
+    def near(directions, values):
+        key = (directions, tuple(values))
+        if key not in searched:
+            searched[key] = _near(instant, flows, dict(zip(routes, directions)), values)
+        return None if searched[key] is None else list(searched[key])
+
     for directions in product((1, -1), repeat=len(routes)):
-        chosen = dict(zip(routes, directions))
-        model = _Model(instant, flows, chosen)
+        model = _Model(instant, flows, dict(zip(routes, directions)))
         values = model.run()
         if values is None or not model.agrees():
             continue
         size = max(size, model.size)
-        exact = _near(instant, flows, chosen, values)
+        exact = near(directions, values)
         values = values if exact is None else exact
         still = [n for n, k in enumerate(routes) if values[k] == 0]
-        if any(
-            _near(instant, flows, dict(zip(routes, other)), values) != values
-            for other in _flips(directions, still)
-            if other != directions
-        ):
+        if any(near(other, values) != values for other in _flips(directions, still) if other != directions):
             continue
         for k, d in zip(routes, directions):
             values[k] *= d

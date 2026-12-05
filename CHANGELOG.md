@@ -368,6 +368,10 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   more takes the state that its sweeps reach, where each point agrees with it, with a note in the
   trace; else the run stops with `sharing_undetermined` (the ruling R3 under
   [change 36](docs/design/decisions.md#change-36)) (E2).
+- Changed: where a set is past the limit of the exact search, the engine searches near the state of
+  its sweeps once for each direction of its routes. Before, it searched again for each direction of
+  a route at rate zero. Seed 2 of the edit test of `test_local_sharing_rule.py` takes 3.3 s in place
+  of 6 s (E2).
 - Fixed: the random networks of the tests where the sweeps of rule E did not prove the answer take the
   answer of the oracle: 13 everyday cases, which were strict xfails of `test_local_sharing.py`,
   `test_local_sharing_rule.py` and `test_stale_rates.py`, and 25 of the 27 deep cases of
