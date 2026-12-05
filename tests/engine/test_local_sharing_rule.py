@@ -555,6 +555,53 @@ def test_a_setup_that_breaks_a_ring_runs_and_a_ring_that_leaks_carries_nothing()
         assert list(water.values) == [0, 0]
 
 
+def freed():
+    """`s` holds 10 L of [0, 100] and drains 6 L/h. The route `r0` from `well` (50 L of [0, 100]) asks
+    2 L/h into `s`, of capacity 4 L/h; the route `r1` asks 1 L/h from `s` into `tank`, full at 10 L of
+    [0, 10], of capacity 4 L/h. The legs `g` draw 1 L/h from the junction `j` and 1/2 L/h from `s`:
+    nothing feeds `j`, so they carry nothing. `ops.look` writes a mark at 15/4 h."""
+    b = Builder(UNITS)
+    drain = flow('drain', this.water, SINK, request=q(6, 'L/h'))
+    b.entity('s', value('water', 'L', 10, lower=0, upper=100), drain)
+    b.entity('well', value('water', 'L', 50, lower=0, upper=100))
+    b.entity('tank', value('water', 'L', 10, lower=0, upper=10))
+    b.entity('j', value('water', 'L', 0, lower=0, upper=0))
+    to_s = route('link', named('s').water, named('well').water, request=q(-2, 'L/h'), capacity=q(4, 'L/h'))
+    to_tank = route('link', named('tank').water, named('s').water, request=q(-1, 'L/h'), capacity=q(4, 'L/h'))
+    b.entity('r0', to_s)
+    b.entity('r1', to_tank)
+    a = flow('a', named('j').water, SINK, request=q(1, 'L/h'))
+    c = flow('b', named('s').water, SINK, request=q(Fraction(1, 2), 'L/h'))
+    b.entity('g', legs('restore', a, c))
+    b.entity('ops', value('mark', '', 0), event('look', after(q(Fraction(15, 4), 'h'), assign(this.mark, 1))))
+    b.setup(start(named('ops').look))
+    return b.finish()
+
+
+def test_an_edit_shares_again_where_the_store_that_an_answer_freed_leaves_two_states():
+    """`s` (`freed`) empties at 2.5 h: r0 brings 2 L/h and the drain takes 6. There rule E has one
+    state with `tank` held full: the pull of `s` raises its inflows to the 6 L/h of the drain, r0 to
+    2 + 2 and r1 to 0 + 2 L/h out of the tank, which leaves its bound; the full tank takes nothing
+    that r1 would bring. With the tank free, rule E has a second state: r1 takes 4/7 L/h from `s` into
+    the tank, the pull asks 7 L/h, and r0 at its capacity brings 4, which the empty face of `s` shares
+    by weight, 4/7 of each request: 24/7 to the drain. r1 has both signs, so no state is the greatest.
+    A run that shares nothing again keeps the first: the tank holds 7 L at 4 h. An edit at 15/4 h of
+    `j`, which holds 0 L, writes its level, and the engine calculates the rates that depend on it again
+    (docs/language/events.md, "Edits"): both the engine and the oracle stop there by name."""
+    program = freed()
+    configuration = Configuration(Request(HORIZON))
+    engine, exact, failure, failed = both(program, Key('tank', ('water',)), [2, Fraction(5, 2), 4])
+    assert failure is None and failed is None
+    assert engine == pytest.approx([10, 10, 7], rel=1e-12) and exact == [10, 10, 7]
+    edit = (Key('j', ('water',)), 0)
+    _, failed, uncovered = oracle_of(program, configuration, [(LOOK, [edit])])
+    assert uncovered == Fraction(15, 4) and 'rule E has more than one answer' in str(failed)
+    records = engine_records(program, configuration, edit)
+    assert [(record.failure.t, record.failure.detail('kind')) for record in records] == [
+        (3.75, 'sharing_undetermined')
+    ] * 2
+
+
 def tank(change, occurrence=False):
     """A tank of 10 L of [0, 10] with two pipes out, `a` and `c`, whose endpoint nothing configures,
     a stage at 1 h that makes `change`, and with `occurrence` a delivery of 1 L/h for 2 h from the

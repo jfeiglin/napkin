@@ -512,6 +512,7 @@ class Run:
             if cell in self.stores and isinstance(old, Fraction):
                 self.ledger.append(('edit', t, cell, value - old))
             view.cells[cell] = value
+            network.written(self, cell)
             if old != value:
                 view.entered[cell] = t
         else:
@@ -1091,6 +1092,7 @@ class Run:
                     ('write', t, cell, value - old - moved[cell])
                 )  # a direct write: from or to outside
             view.cells[cell] = value
+            network.written(self, cell)
             if old != value:  # `elapsed` restarts only when the committed value differs
                 view.entered[cell] = t
         starts, tx.starts, tx.writes, tx.moves = tx.starts, [], {}, []

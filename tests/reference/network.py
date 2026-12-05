@@ -284,7 +284,8 @@ def _settled(run, comp, problem):
     """The answer of local sharing (rule E, `_shared`); the stores that the answer moves off their
     bounds are released. The cache serves the answer again where the problem is the one that it
     answered, or that problem with the stores released that the answer moved off (they have left
-    their bounds since, and nothing else changed: the engine does not share such a part again)."""
+    their bounds since, and nothing else changed: the engine does not share such a part again), until
+    a store of the part is written (`written`)."""
     comp.released = frozenset()
     cached = run.cache.get(comp.key)
     if cached is not None and problem['signature'] in cached[0]:
@@ -303,6 +304,18 @@ def _settled(run, comp, problem):
     run.cache[comp.key] = ((problem['signature'], ('rule E', after)), answer)
     comp.signature = problem['signature']
     return answer
+
+
+def written(run, cell):
+    """A write of the store `cell` by a stage or by an edit, even of the level that it holds: the engine
+    shares the flows that meet it again (docs/language/events.md, "Edits": "The engine calculates the
+    rates that depend on the value again"), so the cache of `_settled` no longer serves their answer.
+    Where the answer released a store, the problem with that store free can have more than one state of
+    rule E: the edit of a junction in `tests/engine/test_local_sharing_rule.py`."""
+    if cell in run.stores:
+        for comp in run.components:
+            if not comp.sols and any(cell in stores_of(f) for f in comp.flows):
+                run.cache.pop(comp.key, None)
 
 
 def _released(run, comp, problem):
