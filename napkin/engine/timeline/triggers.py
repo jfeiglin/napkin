@@ -1003,7 +1003,8 @@ class Triggers:
         inside the window at which a form changes; (None, ()) for one store that only rises or only
         falls, of a way that gives no form. What the engine cannot bound stops the run by name."""
         plan, ways = self.plan, self.run.ways
-        if not (_affine(left, moving, plan) and _affine(right, moving, plan)):
+        still = {}  # which parts hold, for the four forms of the sides now (`_form`)
+        if not (_affine(left, moving, plan, still) and _affine(right, moving, plan, still)):
             raise SimulationError(
                 f'the first contact of {spelled} cannot be certified: a side is no sum of what moves '
                 'between moments with weights that hold between them (it multiplies, divides by or '
@@ -1011,8 +1012,8 @@ class Triggers:
                 'compare such a sum, or use an inspection schedule',
                 kind='contact_uncertified',
             )
-        weights = self._weights(left, moving, now)
-        for name, weight in self._weights(right, moving, now).items():
+        weights = self._weights(left, moving, now, still)
+        for name, weight in self._weights(right, moving, now, still).items():
             weights[name] = weights.get(name, 0.0) - weight
         live = [name for name, weight in weights.items() if weight != 0]
         lines, curved, formless = [], {}, []  # lines: (weight, value, rate, since)
@@ -1065,7 +1066,7 @@ class Triggers:
 
         return motion, breaks
 
-    def _weights(self, node, moving, t):
+    def _weights(self, node, moving, t, still=None):
         """The weight of each moving name in an affine node (`_affine`): its linear form (`_form`)
         through the formulas that are not frozen and the sums of their kept entries, with what holds
         between moments read at time t: {name: weight}."""
@@ -1077,6 +1078,7 @@ class Triggers:
             lambda reduction: reduction.asked(reduction.present(run), plan),
             followed=lambda name: name not in run.frozen,
             number=lambda part: float(self.side(part, t)),
+            still=still,
         )
         return {name: weight for name, (weight, _) in form.items()}
 
@@ -1179,7 +1181,7 @@ def _edge(edge, before, width):
     return Edge(width, 1, EXIT) if before else Edge(width, -1, ARRIVAL)
 
 
-def _affine(node, moving, plan):
+def _affine(node, moving, plan, still=None):
     """Whether a node is affine in the moving names that it reads: whether it has a linear form
     (`_form`) through its formulas and through every entry of a sum of resolved entries (not only
     those that its where keeps now), or what each member of a read of members that change in a run
@@ -1191,13 +1193,13 @@ def _affine(node, moving, plan):
         return reduction.names
 
     try:
-        _form(node, moving, plan, members)
+        _form(node, moving, plan, members, still=still)
     except forms.Nonlinear:
         return False
     return True
 
 
-def _form(node, moving, plan, members, followed=None, number=None):
+def _form(node, moving, plan, members, followed=None, number=None, still=None):
     """The linear form of a side of a comparison in the names that move between moments and the time
     (`core/linear.py`): {name: (weight, weight)}, or `forms.Nonlinear`. What the engine settles on
     top: a part that reads nothing that moves (`_reads`) counts nothing; a moving name or the time
@@ -1205,11 +1207,17 @@ def _form(node, moving, plan, members, followed=None, number=None):
     `followed(name)`); a sum of members counts what the members that `members(reduction)` names count
     (None for none that it can name), and a count, a least or a greatest value of what moves is none.
     `number(part)` reads a factor or a divisor that holds; without it each is a number that is not
-    zero, which is what `_affine` asks. A test is never fixed here: a branch on what moves is none."""
+    zero, which is what `_affine` asks. A test is never fixed here: a branch on what moves is none.
+    `still` keeps which parts hold, for this call or for the calls of one moment with these moving
+    names (what a part reads changes only at a moment)."""
     watched = moving | {'t'}
+    still = {} if still is None else still
 
     def held(part):
-        return not (_reads(part, plan) & watched)
+        found = still.get(part)
+        if found is None:
+            found = still[part] = not (_reads(part, plan) & watched)
+        return found
 
     def known(part):
         if isinstance(part, nodes.Const) or held(part):
