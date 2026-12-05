@@ -442,6 +442,7 @@ class Moment:
         """Round after round at time t while work is due there; `held` holds the stages of a round
         that a breakpoint stopped, and the place of the stopped one."""
         run = self.run
+        run.triggers.analysis = None  # a moment can change what a condition reads (`Triggers.analysis`)
         limit = self.plan.configuration.limits.max_rounds
         while True:
             if held is None:

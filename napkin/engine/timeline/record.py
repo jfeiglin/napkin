@@ -106,7 +106,7 @@ from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from itertools import pairwise
+from itertools import islice, pairwise
 from operator import attrgetter, itemgetter
 
 import numpy as np
@@ -540,6 +540,44 @@ class HistoryFull(Exception):
         self.record = record
 
 
+def _source_to_sink(value):
+    """Whether a value is the rate of a source-to-sink flow, which follows its formula (`Recorder`)."""
+    return value.kind == RATE and value.node is not None
+
+
+def _derived_value(plan, name):
+    """Whether the recorder orders a value after what it reads (`Recorder._prepare_histories`): a
+    formula, the time of a change, a collection, a source-to-sink rate, or a value that a commit
+    defined again."""
+    value = plan.values[name]
+    return (
+        value.kind in (CHANGED, FORMULA)
+        or name in plan.collections
+        or _source_to_sink(value)
+        or name in plan.defined
+    )
+
+
+@dataclass(frozen=True)
+class _Index:
+    """What the recorder found of the first `count` values of its plan (`Recorder._prepare_histories`),
+    under the definitions of `version`, the request `wanting` (`Recorder._wanted`) and the occurrences
+    that had started (`started`; None, of the values of no occurrence): the owners whose start the
+    values of the request that it left out wait on (`waiting`), the derived values (`derived`) in their
+    order (`ordered`), the values that the record lists (`names`), and what each derived collection
+    read (`collected`), which can change with its members."""
+
+    count: int
+    version: int
+    wanting: object
+    started: frozenset
+    waiting: frozenset
+    derived: frozenset
+    ordered: tuple
+    names: tuple
+    collected: dict
+
+
 class Recorder:
     """The pieces of each value of one run, and its trace (see the module). `constants` holds the
     value of each input, draw, stored value and captured property at the start."""
@@ -563,6 +601,7 @@ class Recorder:
         self.fits = Fits()
         self._indexed_value_count = None
         self._indexed_version = None
+        self._index = None  # what the last index found (`_Index`), which a plan that grew extends (`_grown`)
         self._dirty = set()
         self._from = math.inf
         self._private = None
@@ -747,33 +786,16 @@ class Recorder:
     def _prepare_histories(self):
         """Order the histories that this request retains and index their direct readers: the values
         that the record keeps (`stored`), and the values that its source-to-sink rates read, fitted for
-        those rates only (`_fitted`), as the rates follow their formulas between their anchors."""
+        those rates only (`_fitted`), as the rates follow their formulas between their anchors. Of a
+        plan that only grew since the last index, as occurrences start, the new values alone are
+        indexed (`_grown`)."""
         plan = self.plan
         request = plan.configuration.request
         started = {entry.owner for entry in self.trace if entry.kind == 'start'} | {None}
-        wanted = [n for n in plan.values if self.wanted(n) and plan.occurrence_of(n) in started]
-        self._elapsed = {n for n in wanted if plan.values[n].kind == CHANGED}
-        rates = [n for n in wanted if plan.values[n].kind == RATE and plan.values[n].node is not None]
-        fitted = needed(plan, rates, plan.defined) if rates else set()
-        derived = {
-            n
-            for n in wanted
-            if plan.values[n].kind in (CHANGED, FORMULA)
-            or n in plan.collections
-            or (plan.values[n].kind == RATE and plan.values[n].node is not None)
-            or n in plan.defined
-        }
-        for name in (fitted - self._fitted) & derived:
-            # A derived value that a rate reads from now on is fitted from its start.
-            if self._histories.pop(name, None) is not None:
-                self._dirty.add(name)
-        self._fitted = fitted
-        # Every derived value is ordered, whether the record keeps it or not: the order refuses a value
-        # that reads itself, through a key that the run selects too (`Plan.ordered`).
-        ordered = plan.ordered(derived, ever=True)
-        names = [n for n in wanted if n in fitted or stored(plan, n)]
-        calculated = derived.intersection(names)
-        order = [n for n in names if n not in calculated] + [n for n in ordered if n in calculated]
+        index = self._index = self._grown(started) or self._indexed(started)
+        names, fitted = index.names, self._fitted
+        calculated = index.derived.intersection(names)
+        order = [n for n in names if n not in calculated] + [n for n in index.ordered if n in calculated]
         self._order = {name: k for k, name in enumerate(order)}
         self._derived = calculated
         self._readers = defaultdict(list)
@@ -806,6 +828,87 @@ class Recorder:
                     self._counted.setdefault(name, 0)
         self._indexed_value_count = len(plan.values)
         self._indexed_version = plan.version
+
+    def _indexed(self, started):
+        """The index of every value of the plan (`_Index`), with the occurrences `started`."""
+        plan = self.plan
+        wanted, waiting = self._wanted_of(plan.values, started)
+        self._elapsed = {n for n in wanted if plan.values[n].kind == CHANGED}
+        rates = [n for n in wanted if _source_to_sink(plan.values[n])]
+        fitted = needed(plan, rates, plan.defined) if rates else set()
+        derived = {n for n in wanted if _derived_value(plan, n)}
+        for name in (fitted - self._fitted) & derived:
+            # A derived value that a rate reads from now on is fitted from its start.
+            if self._histories.pop(name, None) is not None:
+                self._dirty.add(name)
+        self._fitted = fitted
+        # Every derived value is ordered, whether the record keeps it or not: the order refuses a value
+        # that reads itself, through a key that the run selects too (`Plan.ordered`).
+        ordered = plan.ordered(derived, ever=True)
+        return _Index(
+            len(plan.values),
+            plan.version,
+            self._wanted,
+            frozenset(started),
+            waiting,
+            frozenset(derived),
+            tuple(ordered),
+            tuple(n for n in wanted if n in fitted or stored(plan, n)),
+            {n: plan.reads_ever(n) for n in derived if n in plan.collections},
+        )
+
+    def _grown(self, started):
+        """The index of the plan (`_Index`) from the last one (`_index`), when the plan only grew since:
+        the same definitions and request, no source-to-sink rate (what one reads, and so fits, can
+        change otherwise), no occurrence that started with values of the last index or whose start a
+        failed stage took back, each derived collection reading what it read, and no derived value of
+        the last index reading a new one. Each new value comes after every old one in the plan, so the
+        order of the derived values is the last one and then that of the new ones (`Plan.ordered`), and
+        each list of the index the last one and then the new values. None when the plan changed
+        otherwise: the index is made again (`_indexed`)."""
+        plan, index = self.plan, self._index
+        if (
+            index is None
+            or self._fitted
+            or index.version != plan.version
+            or index.wanting != self._wanted
+            or not index.started <= started
+            or not index.waiting.isdisjoint(started)
+            or any(plan.reads_ever(name) != reads for name, reads in index.collected.items())
+        ):
+            return None
+        added, waiting = self._wanted_of(islice(plan.values, index.count, None), started)
+        derived = [name for name in added if _derived_value(plan, name)]
+        if derived and (
+            any(_source_to_sink(plan.values[name]) for name in derived)
+            or any(not plan.reads_ever(name).isdisjoint(derived) for name in index.derived)
+        ):
+            return None
+        self._elapsed = self._elapsed | {name for name in added if plan.values[name].kind == CHANGED}
+        return _Index(
+            len(plan.values),
+            plan.version,
+            self._wanted,
+            frozenset(started),
+            index.waiting | waiting,
+            index.derived.union(derived),
+            (*index.ordered, *plan.ordered(derived, ever=True)),
+            (*index.names, *(name for name in added if stored(plan, name))),
+            index.collected | {name: plan.reads_ever(name) for name in derived if name in plan.collections},
+        )
+
+    def _wanted_of(self, names, started):
+        """Of the values `names`, those that this record holds (`wanted`) of the occurrences that have
+        started (`started`), and the owners whose start the others that it holds wait on."""
+        plan, wanted, waiting = self.plan, [], set()
+        for name in names:
+            if self.wanted(name):
+                owner = plan.occurrence_of(name)
+                if owner in started:
+                    wanted.append(name)
+                else:
+                    waiting.add(owner)
+        return wanted, frozenset(waiting)
 
     def _advance(self, end):
         """Update only histories whose inputs changed or whose current interval moves."""

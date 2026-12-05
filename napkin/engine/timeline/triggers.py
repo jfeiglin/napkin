@@ -89,6 +89,12 @@ rate that jumps). The prediction holds within the window of the ways that it rea
 after it. A strict comparison whose difference moves has no first instant: the run stops with a
 diagnostic when such a condition is watched, never polling.
 
+**What a prediction keeps.** Only a moment changes what a condition reads and how: the definitions,
+the members of its dynamic reads, the sets of the ways. So what the predictions find of that (which
+reads move, which keyed reads move, whether a side is affine in what moves, which parts hold) is
+found once from the predictions at the end of a moment to the next moment (`analysis`), and the
+predictions made again in between, as windows end and ways step, read only the values.
+
 **Near-ties** (change 10). A tiny difference can flip a discrete outcome; the engine does not
 compute it more precisely, it marks it. A condition whose answer was decided by a numeric comparison
 with sides that differ by no more than their comparison band, now
@@ -152,6 +158,7 @@ _EDGES = {
     'eq': ('low', 'high'),
     'ne': ('low', 'high'),
 }
+_UNKNOWN = object()
 
 
 @dataclass(eq=False)
@@ -180,6 +187,19 @@ class Triggers:
         # (origin, member) of a trigger -> the near-ties of its last `miss` since it last fired, made
         # from the trace when first needed, so that a restored run has it as the trace gives it.
         self.missed = None
+        # What the predictions found of the conditions since the end of the last moment, by what they
+        # asked (`_kept`); None inside a moment, which can change it (see the module).
+        self.analysis = None
+
+    def _kept(self, key, find):
+        """What `find()` gives, found once between two moments (`analysis`), at each call inside one."""
+        analysis = self.analysis
+        if analysis is None:
+            return find()
+        found = analysis.get(key, _UNKNOWN)
+        if found is _UNKNOWN:
+            found = analysis[key] = find()
+        return found
 
     # ---- reading --------------------------------------------------------------------------------
 
@@ -306,7 +326,11 @@ class Triggers:
 
     def moving_reads(self, *parts, through_rates=True):
         """The engine names that the nodes read, through formulas, that move between moments: the
-        time, the stores of the sets, and the rates of flows."""
+        time, the stores of the sets, and the rates of flows. Kept between moments (`_kept`): a caller
+        does not change the set."""
+        return self._kept(('moving', parts, through_rates), lambda: self._moving_reads(parts, through_rates))
+
+    def _moving_reads(self, parts, through_rates):
         run, plan = self.run, self.plan
         found = set()
         for part in parts:
@@ -472,7 +496,9 @@ class Triggers:
         return any(name in self.readers for name in names)
 
     def predict_all(self):
-        """Predict from the settled state once all rounds, gate changes and rearms are complete."""
+        """Predict from the settled state once all rounds, gate changes and rearms are complete; what
+        the predictions find of the conditions holds from here to the next moment (`analysis`)."""
+        self.analysis = {}
         self.contacts, self.windows, self.version, self.readers = [], [], {}, {}
         self.witnesses.clear()
         watched = self.watched()
@@ -610,9 +636,7 @@ class Triggers:
             try:
                 start = self.path_side(left, now) - self.path_side(right, now)
                 linear = strict and (
-                    self._linear(moving)
-                    and _affine(left, moving, self.plan)
-                    and _affine(right, moving, self.plan)
+                    self._linear(moving) and self._is_affine(left, moving) and self._is_affine(right, moving)
                 )
                 end = self.side(left, until) - self.side(right, until) if linear else None
             except (TypeError, ValueError):
@@ -849,7 +873,7 @@ class Triggers:
             def reached():
                 return self.run.ways.instance_of(name).incoming_level(name, located)
 
-            if _affine(left, moving, self.plan) and _affine(right, moving, self.plan):
+            if self._is_affine(left, moving) and self._is_affine(right, moving):
                 slope = self._weights(left, moving, t).get(name, 0.0) - self._weights(right, moving, t).get(
                     name, 0.0
                 )
@@ -1004,8 +1028,8 @@ class Triggers:
         inside the window at which a form changes; (None, ()) for one store that only rises or only
         falls, of a way that gives no form. What the engine cannot bound stops the run by name."""
         plan, ways = self.plan, self.run.ways
-        still = {}  # which parts hold, for the four forms of the sides now (`_form`)
-        if not (_affine(left, moving, plan, still) and _affine(right, moving, plan, still)):
+        still = self._still(moving)  # which parts hold, for the forms of the sides (`_form`)
+        if not (self._is_affine(left, moving, still) and self._is_affine(right, moving, still)):
             raise SimulationError(
                 f'the first contact of {spelled} cannot be certified: a side is no sum of what moves '
                 'between moments with weights that hold between them (it multiplies, divides by or '
@@ -1083,6 +1107,17 @@ class Triggers:
         )
         return {name: weight for name, (weight, _) in form.items()}
 
+    def _is_affine(self, node, moving, still=None):
+        """Whether a node is affine in the moving names `moving` (`_affine`); kept between moments
+        (`_kept`)."""
+        key = ('affine', node, frozenset(moving))
+        return self._kept(key, lambda: _affine(node, moving, self.plan, still))
+
+    def _still(self, moving):
+        """Which parts and names hold for the moving names `moving` (`_form`): one table from a moment
+        to the next (`_kept`), as what a part reads changes only at a moment."""
+        return self._kept(('still', frozenset(moving)), dict)
+
     def _exact_root(self, left, right, moving, now):
         """The root of a comparison whose only moving read is the time (`t`, `since(e)` or
         `elapsed(x)` against what holds), which the clock gives exactly (`moment.Clock`): the sides
@@ -1115,7 +1150,11 @@ class Triggers:
         return None
 
     def _moving_lookups(self, *parts):
-        """The keyed reads that the nodes read, through formulas, that move between moments."""
+        """The keyed reads that the nodes read, through formulas, that move between moments; kept
+        between moments (`_kept`)."""
+        return self._kept(('lookups', parts), lambda: self._lookups_of(parts))
+
+    def _lookups_of(self, parts):
         plan, ways = self.plan, self.run.ways
         found = set()
         for part in parts:
