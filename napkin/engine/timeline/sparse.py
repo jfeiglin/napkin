@@ -792,6 +792,9 @@ class Sparse(MovingTransfers, Way):
     sharing_notes = None
     # The instant of the last evaluation of the network (`values`), None at a rest or with no network.
     given = None
+    # The last answer of the network (`_answer`) and the last net rates (`_net`), each with what it is a
+    # function of, as bytes.
+    answered = netted = None
     # The reads of the step cap inside a step and their samples (`_read_field`): (the dense solution of
     # the step, {time: sample}).
     cap_reads = None
@@ -812,7 +815,7 @@ class Sparse(MovingTransfers, Way):
         'lower_flags upper_flags kept_stores kept_flows node_moves region surfaces deciding switching labels '
         'rank_switches lookup_flows sided _sides_of switch_layers armed_faces first contact_clocks '
         'contacted contacts band_contacts rest noted jumps slopes parts last_carried last_rates held_since held_slopes '
-        'sharing_notes kept_limit limits given cap_reads kink_cut'
+        'sharing_notes kept_limit limits given answered netted cap_reads kink_cut'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -1414,11 +1417,35 @@ class Sparse(MovingTransfers, Way):
         upstream levels of a probe (`_prefix`) gives only the rates that later settings read, with the
         settings of later levels not yet found: its notes are not of the answer and do not go there."""
         asked = self.asked(t, trial, steady=steady)
-        instant = self.given = Instant(self.net, asked, self.lower_flags, self.upper_flags)
-        values = instant.values()
+        instant, values, carried = self._answer(asked)
+        self.given = instant
         if self.sharing_notes is not None:
             self.sharing_notes += instant.notes
-        return values, self.net.carried(values, asked)
+        return values, carried
+
+    def _answer(self, asked):
+        """The instant of the network where the connections and the endpoints ask `asked`, with the flags
+        of the stores, its values and the rates that the connections carry. An instant is a function of
+        what is asked and of the flags (`network.Instant`): where they are those of the last, bit for
+        bit, with the same flags, the evaluation takes its answer again (`answered`), as one in every
+        four of the reads of a step does, where the settings that the stores that move read do not
+        change. The arrays are copies, which the caller may change."""
+        lower, upper = self.lower_flags, self.upper_flags
+        key = (
+            asked.request.tobytes(),
+            asked.capacity.tobytes(),
+            asked.end_request.tobytes(),
+            asked.end_capacity.tobytes(),
+            lower.tobytes(),
+            upper.tobytes(),
+        )
+        found = self.answered
+        if found is None or found[0] != key or found[1].lower is not lower or found[1].upper is not upper:
+            instant = Instant(self.net, asked, lower, upper)
+            values = instant.values()
+            found = self.answered = (key, instant, values, self.net.carried(values, asked))
+        _, instant, values, carried = found
+        return instant, values.copy(), carried.copy()
 
     def _rested(self, t, trial):
         """What the network gives at rest (`surfaces.Rest`) at time t and the state `trial`: α of the
@@ -1570,19 +1597,25 @@ class Sparse(MovingTransfers, Way):
 
     def _net(self, carried, *, allocation=False, watched=None):
         """The net rate into each store. The departure comparison applies to the held stores, or to
-        `watched` where given (`surfaces.held_flags` also compares the stores that it just released)."""
-        change = self.incidence @ carried
+        `watched` where given (`surfaces.held_flags` also compares the stores that it just released). A
+        function of the carried rates and of the stores compared: where they are those of the last, bit
+        for bit, it is that of the last (`netted`), a copy, which the caller may change."""
         compared = self.lower_flags | self.upper_flags if watched is None else watched
-        if compared.any():
-            # On a held face, proportional shares can sum a last bit above the inflow.
-            # Use the same flow-balance roundoff as Lines; an interior level keeps its headroom.
-            change = held_nets(
-                change,
-                self.traffic @ np.abs(carried),
-                compared,
-                lambda i: (carried[self.net.ends[IN].of(i)], carried[self.net.ends[OUT].of(i)]),
-            )
-        return change
+        key = (carried.tobytes(), compared.tobytes())
+        found = self.netted
+        if found is None or found[0] != key:
+            change = self.incidence @ carried
+            if compared.any():
+                # On a held face, proportional shares can sum a last bit above the inflow.
+                # Use the same flow-balance roundoff as Lines; an interior level keeps its headroom.
+                change = held_nets(
+                    change,
+                    self.traffic @ np.abs(carried),
+                    compared,
+                    lambda i: (carried[self.net.ends[IN].of(i)], carried[self.net.ends[OUT].of(i)]),
+                )
+            found = self.netted = (key, change)
+        return found[1].copy()
 
     def _held(self, t, y):
         """The time and state that the settings read at time t and state y. A held store
