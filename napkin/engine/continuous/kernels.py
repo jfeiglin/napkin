@@ -647,13 +647,7 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
             return arm
         raise forms.Nonlinear(nodes.notation(node))
 
-    def unsummed(_, node):
-        """`sum(...)` of what moves, which the kernel does not read as a sum."""
-        raise forms.Nonlinear(nodes.notation(node))
-
-    table = ops.handlers(
-        'the form of a rate of compartments', {**forms.TABLE, 'min': capped, 'sum': unsummed}
-    )
+    table = ops.handlers('the form of a rate of compartments', {**forms.TABLE, 'min': capped})
 
     def linear(expr):
         """The affine form of a rate (`core/linear.py`): (its constant, {row: coefficient}), with each

@@ -125,7 +125,6 @@ from itertools import pairwise
 
 from ...core import expr as nodes
 from ...core import linear as forms
-from ...core import ops
 from ...core.comparisons import against, signed_gap
 from ...core.errors import ExpressionError
 from ...core.fold import PARTS, walked
@@ -1205,8 +1204,7 @@ def _form(node, moving, plan, members, followed=None, number=None):
     `followed(name)`); a sum of members counts what the members that `members(reduction)` names count
     (None for none that it can name), and a count, a least or a greatest value of what moves is none.
     `number(part)` reads a factor or a divisor that holds; without it each is a number that is not
-    zero, which is what `_affine` asks. A test is never fixed here: a branch on what moves is none,
-    and so, for now, is `sum(...)` of what moves."""
+    zero, which is what `_affine` asks. A test is never fixed here: a branch on what moves is none."""
     watched = moving | {'t'}
 
     def held(part):
@@ -1238,7 +1236,7 @@ def _form(node, moving, plan, members, followed=None, number=None):
             return None
         return 1.0 if number is None else number(part)
 
-    return forms.form(node, known, constant, _untested, _TABLE)
+    return forms.form(node, known, constant, _untested)
 
 
 def _defined(node):
@@ -1256,15 +1254,6 @@ def _summed(names):
 
 def _untested(node):
     return None
-
-
-def _unsummed(_, node):
-    raise forms.Nonlinear(nodes.notation(node))
-
-
-# The rules of the forms of the sides of a comparison (`_form`): those of `core/linear.py`, but for
-# `sum(...)` of what moves, which a side does not read as a sum.
-_TABLE = ops.handlers('the form of a side of a comparison', {**forms.TABLE, 'sum': _unsummed})
 
 
 def _reads(node, plan):

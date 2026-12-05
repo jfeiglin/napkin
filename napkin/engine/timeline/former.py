@@ -46,9 +46,9 @@ them: a reversed interval stops the run by the name of its failure, `ops.REVERSE
 parts (`max` of an unknown is `a + max(0, b - a)`, one INTERNAL unknown of the library for each),
 where they are convex: minimized, or on the small side of `<=`. A strict relation, `!=`, `or`,
 `any`, `not` of a relation, a relation under a condition, `min` of an unknown, a product of two
-unknowns, a division by one, and a selection or a count of members by one are refused by the checks
-of every program before it runs (`program/solvers.py`): the run asserts that it meets none of them.
-Another function of one, and a request or a capacity of the set that reads one, fail the run with a
+unknowns, a division by one, another function of one, and a selection or a count of members by one
+are refused by the checks of every program before it runs (`program/solvers.py`): the run asserts
+that it meets none of them. A request or a capacity of the set that reads one fails the run with a
 diagnostic that names the solver and the form. An expression is a fold (`fold.fold`) whose
 arithmetic is the linear form of the core (`core/linear.py`), with no recursion: a chain of formulas
 that read an unknown is followed to its end, each formula once at an instant.
@@ -754,12 +754,9 @@ class Former(Sharing):
 
     def _handlers(self):
         """The handler of each operation in a value (`value`): the arithmetic of the core with the
-        solver's checks on top (`_arithmetic`), the branch of a test, the relations of a comparison,
-        of `and` and of a membership, `max` as an epigraph; each other function of an unknown is
-        refused, and each other operation is one that the checks refuse."""
-
-        def refused(_, node):
-            raise self._refused(f'the function {node.function} of an unknown')
+        solver's checks on top (`_arithmetic`, `sum(...)` too), the branch of a test, the relations of
+        a comparison, of `and`, of `all(...)` and of a membership, `max` as an epigraph; each other
+        operation of an unknown is one that the checks refuse."""
 
         def unchecked(what):
             def handler(_, node):
@@ -767,10 +764,12 @@ class Former(Sharing):
 
             return handler
 
-        table = dict.fromkeys(ops.OPERATIONS, refused)
+        table = dict.fromkeys(
+            ops.OPERATIONS, unchecked(lambda node: f'the function {node.function} of an unknown')
+        )
         table.update(
             {
-                **dict.fromkeys(('neg', 'pos', 'add', 'sub'), self._arithmetic('sum')),
+                **dict.fromkeys(('neg', 'pos', 'add', 'sub', 'sum'), self._arithmetic('sum')),
                 'mul': self._arithmetic('product'),
                 'div': self._arithmetic('quotient'),
                 'if': forms.RULES['choice'],
@@ -778,6 +777,7 @@ class Former(Sharing):
                 'pow': unchecked(lambda node: f'the operation {node.op} of an unknown'),
                 **dict.fromkeys(('eq', 'ne', 'lt', 'le', 'gt', 'ge'), self._compared),
                 **dict.fromkeys(('and', 'or'), self._joined),
+                'all': self._all,
                 'within': self._membership,
                 'max': self._greatest,
                 'min': unchecked('min of an unknown'),
@@ -820,20 +820,26 @@ class Former(Sharing):
         return self._chain(node, values, ())
 
     def _joined(self, _, node):
-        """`and` of relations and yes/no values: their relations, a no that can never hold; `or` of
-        yes/no values (the checks refuse a disjunction of relations)."""
+        return (yield from self._each(node.values, node.op))
+
+    def _all(self, _, node):
+        return (yield from self._each(node.args, 'and'))
+
+    def _each(self, parts, op):
+        """`and` (or `all(...)`) of relations and yes/no values: their relations, a no that can never
+        hold; `or` of yes/no values (the checks refuse a disjunction of relations)."""
         found = []
-        for part in node.values:
+        for part in parts:
             value = _plain((yield part))
-            if node.op == 'or' and isinstance(value, list | Affine):
+            if op == 'or' and isinstance(value, list | Affine):
                 raise self._unchecked('a disjunction')
             if isinstance(value, list):
                 found += value
-            elif node.op == 'and' and not value:
+            elif op == 'and' and not value:
                 return [(Affine({}, 1.0), '<=', ())]  # false can never hold
-            elif node.op == 'or' and value:
+            elif op == 'or' and value:
                 return True
-        return found if node.op == 'and' else False
+        return found if op == 'and' else False
 
     def _greatest(self, _, node):
         values = []
@@ -878,11 +884,6 @@ class Former(Sharing):
             if low > high:
                 low = high = high + (low - high) / 2
         return self._chain(chain, [low, x, high], ())
-
-    def _refused(self, what):
-        return SimulationError(
-            f'unsupported in the solver {self.declared.id}: {what}', kind='solver_language'
-        )
 
     def _unchecked(self, what):
         """The fault of a form that the checks of every program refuse before it runs
