@@ -122,11 +122,11 @@ which it stopped, with its failure. A run that one of `breakpoints` stops gives 
 A part that the engine does not run stops the run with a failure of the kind `outside`. If the plan
 refuses the part, the record holds no history and only the failure, at 0 h. A check of the engine
 on its own work that fails raises a `napkin.engine.failures.InternalFault`, a defect of the engine:
-a run that meets it stops with a failure of the kind `internal`, and `run` while it makes the plan,
-`methods_for` and `napkin.dynamics` let it leave as it is. The engine refuses a configuration that
-the program cannot take with `napkin.program.config.ConfigurationError`. The failure of a record
-gives its kind (`record.failure.detail('kind')`, one of `napkin.engine.failures.KINDS`) and its
-words (`detail('message')`): see "When a run stops" in
+a run that meets it stops with a failure of the kind `internal`, also at 0 h where the plan finds
+it, and `methods_for` and `napkin.dynamics` let it leave as it is. The engine refuses a
+configuration that the program cannot take with `napkin.program.config.ConfigurationError`. The
+failure of a record gives its kind (`record.failure.detail('kind')`, one of
+`napkin.engine.failures.KINDS`) and its words (`detail('message')`): see "When a run stops" in
 [engine/README.md](engine/README.md#when-a-run-stops).
 
 A `Record` has its `manifest`, its `histories`, its `trace` and its `failure`. `record.entries(kind)`

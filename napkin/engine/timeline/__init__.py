@@ -15,7 +15,7 @@ It reads a program (`napkin/program`) under a run configuration and gives the re
   reads itself (a `SimulationError` of the kind `reads_itself`); `run` gives that refusal as the failure
   of the run, of its kind (`run.refused`). A check of the plan on what the check of the program holds
   that fails is a fault of the engine (`napkin.engine.failures.InternalFault`), not a refusal: it
-  leaves `Plan.of` and `run` as it is.
+  leaves `Plan.of` as it is, and `run` gives it as a failure of the kind `internal` at 0 h.
 - `read(record, program, paths, times)`: the values of named paths at chosen times, each in its
   declared unit (`record.py`).
 - `methods_for(program, configuration)`: the methods that can hold each connected set of a run at its
@@ -59,7 +59,7 @@ from ...program.canonical import Malformed
 from ...program.checkpoint import CheckpointError
 from ...program.config import METHODS
 from ..digest import engine_digest
-from ..failures import Outside, SimulationError
+from ..failures import InternalFault, Outside, SimulationError
 from .chance import paused
 from .checkpoints import dumps, unpacked
 from .plan import SOLVED, Plan, holds
@@ -74,12 +74,15 @@ def run(program, configuration, breakpoints=()):
     """One run of a program under a configuration, to the horizon of its request: its record. A run
     that fails gives the record to the time at which it stopped, with the failure. A run that one of
     the breakpoints stops gives its checkpoint. A part that this engine does not run stops the run
-    with a failure of the kind `outside`, and a formula that reads itself with one of the kind
-    `reads_itself`: at 0 h, with no history, where the plan refuses it (`run.refused`). A
-    configuration that the program cannot take is refused (`napkin.program.config.ConfigurationError`)."""
+    with a failure of the kind `outside`, a formula that reads itself with one of the kind
+    `reads_itself`, and a fault of the engine (`InternalFault`) with one of the kind `internal`: at
+    0 h, with no history, where the plan meets it (`run.refused`). A configuration that the program
+    cannot take is refused (`napkin.program.config.ConfigurationError`)."""
     try:
         plan = Plan.of(program, configuration)
-    except (Outside, SimulationError) as refusal:
+    # A fault of the engine while the plan is made stops this run as any other failure does, so
+    # that a study of many runs goes on (`failures.InternalFault`).
+    except (Outside, SimulationError, InternalFault) as refusal:
         return refused(configuration, refusal)
     return Run(plan, breakpoints).run()
 

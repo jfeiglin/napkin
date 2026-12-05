@@ -630,10 +630,12 @@ stops there, with the record so far. A configuration that the program cannot tak
 of a run: `run()` refuses it (`ConfigurationError`).
 
 A check of the engine on its own work that fails raises an `InternalFault`, a defect of the engine
-that no handler of the engine takes: a run that meets it stops with a failure of the kind
-`internal` (`Run._go`), and `run()` while it makes the plan, `methods_for` and `napkin.dynamics` let
-it leave as it is. The engine asserts nothing (no `assert` and no `AssertionError`), and it raises a
-`ValueError` only where a public function refuses an argument (tests/architecture/test_failures.py).
+that only the boundary of a run takes: a run that meets it stops with a failure of the kind
+`internal` (`Run._go`), and `methods_for` and `napkin.dynamics` let it leave as it is. Where the
+plan finds it (a part that the check of the program passed, but that the plan cannot read), the run
+stops at 0 h, as for a part that the plan refuses (`run.refused`). The engine asserts nothing (no
+`assert` and no `AssertionError`), and it raises a `ValueError` only where a public function
+refuses an argument (tests/architecture/test_failures.py).
 
 The kinds (`failures.KINDS`):
 

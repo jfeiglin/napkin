@@ -70,7 +70,7 @@ def residue_band(factor, floor, level, traffic=0.0, rate=0.0, t=0.0, mean=0.0, r
 
     A step of the books (`Books._close`) compares its two levels with the amounts of the legs of the
     stock from the start of the instance, where the books last read it and at the end of the step: a
-    float of the total of each leg there (`Way._transferred`), with its roundoff. Its `traffic` is the
+    float of the total of each leg there (`Way.transferred`), with its roundoff. Its `traffic` is the
     sum of the sizes of the two levels and of the four amounts (in and out, at both reads): after 1e8 L
     through a stock, an amount comes in steps of 1.5e-8 L.
 

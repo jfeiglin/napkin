@@ -50,12 +50,12 @@ A run that fails stops there: its record holds the failure, as the last entry of
 histories to the time at which it stopped, without the stage that failed. Each error that stops a
 run is such a failure, with its kind (`FAILURES`, `failures.kind_of`): also a part that the engine
 does not run (`Outside`), which the run meets when it first reads the part, and a fault of the
-engine (`InternalFault`, the kind `internal`), which only `_go` catches. A plan that refuses a
-part gives a record with no history and only the failure, at 0 h (`refused`). A run whose record
-cannot make the histories to its failure gives a record with the failure alone (`alone`). A run
-that a breakpoint stops gives its checkpoint, whose record so far ends with a `pause` entry, and
-`resume` goes on in place (`checkpoints.py`). A record that stops early gives no value after its
-stop (`Record.after`).
+engine (`InternalFault`, the kind `internal`), which only the boundary of a run catches (`_go`,
+and `timeline.run` for the plan). A plan that refuses a part or meets a fault gives a record with
+no history and only the failure, at 0 h (`refused`). A run whose record cannot make the histories
+to its failure gives a record with the failure alone (`alone`). A run that a breakpoint stops gives
+its checkpoint, whose record so far ends with a `pause` entry, and `resume` goes on in place
+(`checkpoints.py`). A record that stops early gives no value after its stop (`Record.after`).
 """
 
 from __future__ import annotations
@@ -1035,8 +1035,8 @@ class Run:
             self.checkpoint = self.breaks.checkpoint(stopped.stop)
             return self.checkpoint
         except (*FAILURES, InternalFault) as problem:
-            # A fault of the engine stops the run here, as a failure of the kind `internal`, and
-            # nowhere else: no other handler of the engine takes it (`failures.InternalFault`).
+            # A fault of the engine stops the run here, as a failure of the kind `internal`: no
+            # handler of the engine takes it but the boundary of a run (`failures.InternalFault`).
             if self.arriving and self.moment.phase == 'stages':
                 self.finish_arrival()
             found = getattr(problem, 'details', {})
@@ -1323,8 +1323,8 @@ class Run:
 
 def refused(configuration, refusal):
     """The record of a run whose plan refuses a part of the program (`Outside`) or a formula that reads
-    itself (`Plan.expanded`): it holds no history, and its trace holds only the failure, at 0 h, of the
-    kind of the refusal (`kind_of`)."""
+    itself (`Plan.expanded`), or meets a fault of the engine (`InternalFault`): it holds no history,
+    and its trace holds only the failure, at 0 h, of the kind of the refusal (`kind_of`)."""
     details = (('message', str(refusal)), ('kind', kind_of(refusal)))
     return alone(configuration, Entry(0.0, 0, 'failure', '', '', details))
 
