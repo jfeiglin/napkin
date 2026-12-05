@@ -291,10 +291,17 @@ class Ways:
             way.record_through(t, recorder)
 
     def record_accepted(self, t):
-        """At a terminal failure, record what each way booked whose history can be read: a way that
-        records on arrival has recorded it."""
-        for way in self.cut_order():
-            if not way.records_on_arrival:
+        """At a terminal failure at time t, as at a moment (`accept_incoming`): every way books its step
+        to t, as a cut does, and records it there; a way that does not record on arrival records as far
+        as the history of its step can be read (`Sparse.record_accepted`). So each history reaches the
+        stop, and no read of the record follows a piece past the end of its step."""
+        ways = self.cut_order()
+        for way in ways:
+            way.commit_through(min(t, way.probe_until))  # a way books no further than its step
+        for way in ways:
+            if way.records_on_arrival:
+                way.record_through(min(t, way.probe_until))
+            else:
                 way.record_accepted(t)
 
     def cut(self, t):

@@ -2156,7 +2156,8 @@ class Sparse(MovingTransfers, Way):
             self.recorded_through = float(t)
 
     def record_accepted(self, t):
-        """At a failure, retain only the booked prefix whose rate history can be read."""
+        """At a failure at time t, once the step is booked to t (`Ways.record_accepted`): record the
+        booked prefix, as far as its rate history can be read (`_incoming_rows`)."""
         t = min(t, self.t)
         if self.has_unrecorded(t):
             end, _, problem = self._incoming_rows()

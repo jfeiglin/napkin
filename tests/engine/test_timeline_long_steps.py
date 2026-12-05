@@ -1,6 +1,7 @@
 """A connected set that goes to the solver takes steps longer than the step cap, and the engine reads
 each such step inside (`napkin/engine/continuous/integrate.py`, the check interval; docs/engine/methods.md,
-"Integration tolerances"). Each model is a table of cells, each cell one component of the continuous engine.
+"Integration tolerances"). Each model is a table of cells, each cell one component of the continuous engine,
+or a few entities beside a set that stops the run.
 
 The oracles are closed forms, from the numbers that each test writes into its table:
 
@@ -10,7 +11,9 @@ The oracles are closed forms, from the numbers that each test writes into its ta
 - `y' = -p y (0.4 - r t)` from `y0` is `y0 exp(-p (0.4 t - r t² / 2))`, and its rate is below zero
   from `0.4 / r` on;
 - a chain of two decays, `feed -> level -> out` at the rates `a` and `b`, gives the level
-  `a / (b - a) (e^(-a t) - e^(-b t))`, with its peak at `ln(b / a) / (b - a)`.
+  `a / (b - a) (e^(-a t) - e^(-b t))`, with its peak at `ln(b / a) / (b - a)`;
+- `x' = -x / 1000 h` from 1 is `e^(-t / 1000 h)`, and two tanks that fill at `(10 - w) / 1 h` under a
+  limit of 8 an hour on both fill at 4 an hour each to 1.5 h, then as `10 - 4 e^(1.5 h - t)`.
 
 Each test also states the property that makes it a test of the long steps: the solver took fewer
 steps than the run has caps, or one of its steps holds the times that the test is about.
@@ -25,7 +28,25 @@ from scipy.optimize import brentq
 from napkin.engine import read, run
 from napkin.engine.timeline import Plan, Run
 from napkin.program import build
-from napkin.program.build import SOURCE, Builder, flow, formula, fsum, ifelse, input_, q, t, this, value
+from napkin.program.build import (
+    SINK,
+    SOURCE,
+    Builder,
+    constraint,
+    flow,
+    formula,
+    fsum,
+    given,
+    ifelse,
+    input_,
+    local,
+    q,
+    solve_for,
+    solver,
+    t,
+    this,
+    value,
+)
 from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
 
@@ -232,6 +253,103 @@ def test_a_capacity_that_goes_below_zero_inside_a_long_step_stops_the_run_where_
     assert 'cells[0]' in record.failure.detail('message')
     assert record.failure.t == pytest.approx(400, abs=Numerics().crossing)
     assert at(record, program, 'cells[0].level', record.failure.t) == pytest.approx([200], rel=1e-9)
+
+
+# ---- a run that stops while another set is inside its step -----------------------------------------------
+
+
+STOP = 10 * math.log(10 / 7.8)  # where the request of `b.fill` goes below zero
+
+
+def stopped_beside(beside, method=None):
+    """A run of `a` and `b` and of the sets that `beside` adds (a function of the builder) to 3 h. `a`
+    drains as `a / 10 h` from 10, and the fill of `b` asks `(a - 7.8) / 1 h`, below zero from `STOP` on:
+    the run stops there."""
+    b = Builder(UNITS)
+    a = b.entity(
+        'a',
+        value('level', '', 10, scale=1),
+        flow('drain', this.level, SINK, request=formula(this.level / q(10, 'h'))),
+    )
+    b.entity(
+        'b',
+        value('level', '', 0, scale=1),
+        flow('fill', SOURCE, this.level, request=formula((a.level - 7.8) / q(1, 'h'))),
+    )
+    beside(b)
+    program = b.finish()
+    record = run(program, replace(configured(3), method=method))
+    assert record.failure.detail('kind') == 'bad_setting'
+    assert record.failure.t == pytest.approx(STOP, abs=1e-3)
+    return program, record
+
+
+def recorded_to_the_stop(program, record, path, closed, *times):
+    """The last piece of the history of `path` is a curve that reaches the stop, and the record gives
+    `closed` (its closed form) at `times` and at the stop."""
+    stop = float(record.failure.t)
+    owner, field = path.split('.')
+    last = record.history(Key(owner, (field,))).pieces[-1]
+    assert last.curve is not None and last.t + last.curve.length >= stop * (1 - 1e-12)
+    found = at(record, program, path, *times, stop)
+    assert found == pytest.approx([closed(when) for when in (*times, stop)], rel=1e-6)
+
+
+@pytest.mark.parametrize('method', [None, 'sparse'], ids=['component', 'sparse'])
+def test_a_set_inside_its_step_when_another_set_stops_the_run_is_recorded_to_the_stop(method):
+    """Beside the stop, `slow` drains as `e^(-t / 1000 h)` in steps of hours: when the run stops, it stands
+    inside a step that ends after the stop. It books the step to the stop, as a cut does: its record
+    reaches the stop, and what the record gives there is what the run made, not a piece read past the
+    end of its record."""
+
+    def slow(b):
+        b.entity(
+            'slow',
+            value('x', '', 1, scale=1),
+            flow('out', this.x, SINK, request=formula(this.x / q(1000, 'h'))),
+        )
+
+    program, record = stopped_beside(slow, method)
+    recorded_to_the_stop(program, record, 'slow.x', lambda when: math.exp(-when / 1000), STOP / 2)
+
+
+def test_a_moving_solver_inside_its_segment_when_another_set_stops_the_run_is_recorded_to_the_stop():
+    """Beside the stop, two tanks fill toward 10 at `(10 - water) / 1 h`, at most 6 an hour each and 8 an
+    hour together, which a declared solver shares: 4 an hour each to 1.5 h, then `10 - 4 e^(1.5 h - t)`,
+    in one segment of the solver that ends after the stop. The solver books its segment to the stop and
+    records it there, as at a moment."""
+
+    def tanks(b):
+        filled = [
+            b.entity(
+                f'tank{k}',
+                value('water', '', 0, scale=1),
+                flow(
+                    'fill',
+                    SOURCE,
+                    this.water,
+                    request=formula((10 - this.water) / q(1, 'h')),
+                    capacity=q(6, '1/h'),
+                ),
+            )
+            for k in range(2)
+        ]
+        rates = [getattr(local, f'f{k}').actual_rate for k in range(2)]
+        b.entity(
+            'provider',
+            solver(
+                'share',
+                *[given(f'f{k}', tank.fill) for k, tank in enumerate(filled)],
+                *[solve_for(rate) for rate in rates],
+                constraint(rates[0] + rates[1] <= q(8, '1/h')),
+            ),
+        )
+
+    def water(when):
+        return 4 * when if when <= 1.5 else 10 - 4 * math.exp(1.5 - when)
+
+    program, record = stopped_beside(tanks)
+    recorded_to_the_stop(program, record, 'tank0.water', water, 1.0, 2.0)
 
 
 # ---- a value over a mark for a time that is shorter than a step ------------------------------------------
