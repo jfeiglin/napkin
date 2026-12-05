@@ -204,6 +204,18 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   there; C2 had given it the side of change 38 anywhere in its band. The switch cases of the port
   transforms give their derived answers again; no case of `tools/verify.py` quick, repro or timing
   changes (C2).
+- Fixed: Sparse books, and the record draws, the rates of the state that each step accepts, so the
+  books of each step hold its change of the stores to the tolerance of Newton's iteration. Before, the
+  first step of a solver could miss it by up to 4,000 times, and another valid side rule stopped
+  prototype_5y at 17520 h with a residue of 1.18 bands. A step whose books miss reads its two inner
+  nodes again, then is taken again from its stage values, then halved; books that miss in a step no
+  longer than the crossing stop the run with `integration_failed`. repro:logistic and
+  timing:prototype_5y read at other step times, within 1.2e-10 of the size of the stores (C3).
+- Changed: two keys of a keyed read that move are equal in their band off their switch: the member
+  created later ranks first until the first exit from the band. On the switch they take the order in
+  which they move apart, as a comparison does (C3).
+- Sparse no longer compiles the large parts of the derivatives of its switches at each start: the
+  prototype over half a year takes about a quarter less CPU (C3).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
