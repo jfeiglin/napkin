@@ -1,4 +1,12 @@
-"""A single transfer debits and credits one amount, even across large changes of inventory."""
+"""A single transfer debits and credits one amount, even across large changes of inventory.
+
+A stock holds the float of its level (docs/design/decisions.md, change 37). A deposit below the last
+place of a large stock is held only to that place: the refund of such a deposit after the bulk leaves
+can be short by roundoff. A move short by no more than the band of a residue of the stock puts it on its
+bound, and the destination receives the amount (change 32 under change 37): the band of the stock, or
+the roundoff of the moves that made its level, the bulk among them. Past the band it fails. Deposits
+can also leave more than they paid, which stays (`ROUNDOFF`).
+"""
 
 import math
 from fractions import Fraction
@@ -6,7 +14,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, resume
+from napkin.engine.timeline import Plan, Run, dumps, loads, resume
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SOURCE,
@@ -22,12 +30,19 @@ from napkin.program.build import (
     this,
     value,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Numerics, Request
 from tests.engine.resume_parity import assert_resume_parity
 from tests.engine.test_round_rate_reads import SETTING, check, model
 from tests.program.examples import UNITS
 from tests.reference.from_program import run_of
+
+ROUNDOFF = pytest.mark.xfail(
+    strict=True,
+    reason='the tank holds each deposit only to the last place of 4,000,000 L (4.7e-10 L): a thousand of '
+    '1 mL leave it 1.6e-7 L more than they paid, which stays after the refund, so the excess move of '
+    '1e-7 L goes (docs/known-issues.md)',
+)
 
 
 def cycle(bulk, deposit, count, excess=0):
@@ -63,25 +78,30 @@ def test_fifty_millilitres_can_be_refunded_after_a_four_million_litre_withdrawal
     stopped = Run(Plan.of(program, config), (Breakpoint('yard.cycle.step[1]'),))
     checkpoint = stopped.run()
     assert isinstance(checkpoint, Checkpoint)
-    assert_resume_parity(program, config, record, stopped.resume())
-    assert_resume_parity(program, config, record, resume(program, loads(dumps(checkpoint))))
+    assert_resume_parity(record, stopped.resume())
+    assert_resume_parity(record, resume(program, loads(dumps(checkpoint))))
 
 
-@pytest.mark.parametrize('deposit,count', [(0.001, 1000), (0.05, 100)])
+@pytest.mark.parametrize('deposit,count', [pytest.param(0.001, 1000, marks=ROUNDOFF), (0.05, 100)])
 def test_repeated_small_deposits_pay_the_refund_and_leave_no_extra_inventory(deposit, count):
-    """1,000 mL make exactly 1 L. One hundred 50 mL deposits make exactly 5 L."""
+    """1,000 mL make exactly 1 L. One hundred 50 mL deposits make exactly 5 L. The tank holds them
+    only to the last place of 4,000,000 L: the refund of 5 L finds it 1.9e-8 L short, inside the
+    roundoff of the bulk that moved through it (2.8e-8 L), and puts it on 0; the excess of 1e-7 L is
+    past that band, and fails."""
     program, config = cycle(4_000_000, deposit, count, excess=1e-7)
     record = run(program, config)
     assert record.failure is not None and record.failure.t == 4, record.failure
-    assert 'nothing is moved' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'outside_range'
     tank, refund = read(record, program, ['yard.tank', 'yard.refund'], [3])
     assert tank.values == (0,)
     assert refund.values == pytest.approx((deposit * count,), abs=1e-14, rel=0)
 
 
 def test_ten_authored_tenths_pay_a_whole_lot_using_the_stages_selected_branch():
-    """A 0.14 L lot split into ten 0.014 L transfers leaves exactly zero.
-    At the requested precision the two flags compare equal, so no transfer reads 1/0."""
+    """A 0.14 L lot split into ten 0.014 L transfers empties the cash within its band: the floats of
+    the ten moves leave 3.5e-18 L, inside its range, which stays (docs/design/decisions.md, change 29,
+    rule 3; change 32 under change 37). At the requested precision the two flags compare equal, so no
+    transfer reads 1/0."""
     b = Builder(UNITS)
     share = ifelse(this.flag > 1, this.lot / 0, this.lot * 0.1)
     yard = b.entity(
@@ -94,10 +114,15 @@ def test_ten_authored_tenths_pay_a_whole_lot_using_the_stages_selected_branch():
     )
     b.setup(start(yard.pay))
     program = b.finish()
-    record = run(program, Configuration(Request(1), numerics=Numerics(rtol=1e-6)))
+    numerics = Numerics(rtol=1e-6)
+    record = run(program, Configuration(Request(1), numerics=numerics))
     assert record.failure is None, record.failure
-    assert [row.values for row in read(record, program, ['yard.cash', 'yard.paid'], [1])] == [(0,), (0.14,)]
-    assert [entry.detail('amount') for entry in record.entries('move')] == [0.014] * 10
+    cash, paid = read(record, program, ['yard.cash', 'yard.paid'], [1])
+    # The band of the cash at 0: the comparison factor times its scale, 1 L.
+    assert 0 <= cash.values[0] <= numerics.comparison_factor
+    assert paid.values == (0.14,)
+    # Each transfer is the float of the selected branch, the lot times 0.1.
+    assert [entry.detail('amount') for entry in record.entries('move')] == [0.14 * 0.1] * 10
 
 
 def frozen_flow(request, scale, split):
@@ -118,10 +143,8 @@ def frozen_flow(request, scale, split):
         paused = Run(Plan.of(model.program, model.configuration), (Breakpoint('plant.watch.step[1]'),))
         checkpoint = paused.run()
         assert isinstance(checkpoint, Checkpoint)
-        assert_resume_parity(model.program, model.configuration, record, paused.resume())
-        assert_resume_parity(
-            model.program, model.configuration, record, resume(model.program, loads(dumps(checkpoint)))
-        )
+        assert_resume_parity(record, paused.resume())
+        assert_resume_parity(record, resume(model.program, loads(dumps(checkpoint))))
     return model, record
 
 
@@ -182,8 +205,10 @@ def test_mixed_magnitudes_conserve_inventory_in_the_generated_round(seed):
 
 
 @pytest.mark.parametrize('replace_balance', [False, True], ids=['resume', 'explicit-edit'])
-def test_a_hidden_fraction_of_a_deposit_survives_resume_until_the_balance_is_replaced(replace_balance):
-    """The large reported balance rounds away 1e-10 L. An explicit replacement owns its new value."""
+def test_a_small_deposit_on_a_large_stock_is_refunded_after_a_resume_or_an_edit_to_its_level(replace_balance):
+    """The tank holds the float of 10,000,000.0010000001 L, which is the float of 10,000,000.001 L: an
+    edit to 10,000,000.001 L keeps its level (docs/design/decisions.md, change 37). After the bulk
+    leaves, that float holds 6e-11 L more than the deposit, and the refund passes after either."""
     program, config = cycle(10_000_000, 0.0010000001, 1)
     live = Run(Plan.of(program, config), (Breakpoint('yard.cycle.step[1]'),))
     checkpoint = live.run()
@@ -191,20 +216,20 @@ def test_a_hidden_fraction_of_a_deposit_survives_resume_until_the_balance_is_rep
     if replace_balance:
         checkpoint = live.edit('yard.tank', 10_000_000.001)
     record = live.resume()
-    assert_resume_parity(program, config, record, resume(program, loads(dumps(checkpoint))))
-    if replace_balance:
-        assert record.failure is not None and record.failure.t == 3
-        assert record.entries('move')[-1].detail('amount') == 10_000_000
-    else:
-        assert record.failure is None
-        assert record.entries('move')[-1].detail('amount') == 0.0010000001
+    assert_resume_parity(record, resume(program, loads(dumps(checkpoint))))
+    assert record.failure is None, record.failure
+    assert record.entries('move')[-1].detail('amount') == 0.0010000001
+    (tank,) = read(record, program, ['yard.tank'], [3])
+    assert tank.values == (10_000_000.001 - 10_000_000 - 0.0010000001,)
 
 
 @pytest.mark.parametrize('bounded', [False, True], ids=['moving', 'reaches-upper-bound'])
 def test_a_small_deposit_survives_continuous_flow_until_the_stock_reaches_a_bound(bounded):
-    """A deposit's last digits are smaller than one ulp of this tank. One litre of continuous
-    supply leaves the deposit after the bulk is withdrawn. An upper bound instead stops the supply
-    when the tank is exactly full, so withdrawing its capacity must leave exactly zero."""
+    """A deposit's last digits are smaller than one ulp of this tank, which holds it to that place.
+    One litre of continuous supply leaves the deposit after the bulk is withdrawn, and its refund
+    empties the tank. An upper bound instead stops the supply when the tank is exactly full, so
+    withdrawing its capacity leaves exactly zero, and a refund past the band of the empty tank fails:
+    the roundoff of the 10,000,001 L that moved through it, 7.1e-8 L."""
     deposit = Fraction('0.0010000003')
     b = Builder(UNITS)
     tank = b.entity(
@@ -228,7 +253,7 @@ def test_a_small_deposit_survives_continuous_flow_until_the_stock_reaches_a_boun
             ),
             after(
                 q(1, 'h'),
-                move(q(Fraction('0.0000000003') if bounded else deposit, 'L'), this.water, this.refund),
+                move(q(Fraction('0.0000003') if bounded else deposit, 'L'), this.water, this.refund),
             ),
         ),
     )
@@ -239,12 +264,16 @@ def test_a_small_deposit_survives_continuous_flow_until_the_stock_reaches_a_boun
     if bounded:
         assert error is not None
         assert record.failure is not None and record.failure.t == 3
-        assert 'nothing is moved' in record.failure.detail('message')
+        assert record.failure.detail('kind') == 'outside_range'
         assert read(record, program, ['tank.water'], [2])[0].values == (0,)
     else:
         assert error is None
         assert record.failure is None, record.failure
-        assert read(record, program, ['tank.water'], [2, 3])[0].values == (float(deposit), 0)
+        held, emptied = read(record, program, ['tank.water'], [2, 3])[0].values
+        # The tank held the deposit to the last place of 10,000,001 L; the refund, short by roundoff
+        # inside the band of the tank at 0, puts it on 0 (change 32 under change 37).
+        assert held == pytest.approx(float(deposit), abs=math.ulp(10_000_001), rel=0)
+        assert emptied == 0
         assert record.entries('move')[-1].detail('amount') == float(deposit)
 
 

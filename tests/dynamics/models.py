@@ -314,6 +314,36 @@ def drain(k=0.1, *, start=10.0, horizon=10):
     return run_of(b.finish(), horizon)
 
 
+def logistic(*, one_flow=False, start=0.1, horizon=10):
+    """Logistic growth x' = x (K - x) / (K T), with the capacity K = 10 people and the time T = 5 h,
+    from a small start, with a size of 1 person. Its rests are 0, unstable with the eigenvalue 1 / T,
+    and K, stable with the eigenvalue -1 / T: 9.9 sizes above the start. Two flows give it as births
+    x / T and deaths x^2 / (K T). One flow asks x (K - x) / (K T), which is below zero above K."""
+    b = Builder(UNITS)
+    if one_flow:
+        flows = (
+            flow(
+                'grow',
+                SOURCE,
+                this.x,
+                request=formula(this.x * (this.capacity - this.x) / this.capacity / this.time),
+            ),
+        )
+    else:
+        flows = (
+            flow('born', SOURCE, this.x, request=formula(this.x / this.time)),
+            flow('die', this.x, SINK, request=formula(this.x * this.x / this.capacity / this.time)),
+        )
+    b.entity(
+        'pop',
+        input_('capacity', 'people', 10, lower=1, upper=100),
+        input_('time', 'h', 5, lower=1, upper=100),
+        value('x', 'people', start, lower=0, scale=PERSON),
+        *flows,
+    )
+    return run_of(b.finish(), horizon)
+
+
 def scheduled(*, horizon=10):
     """A tank filled by a schedule, readings of 2 people/h from 0 h and 6 people/h from 4 h, that
     drains at k x with k = 1/2 per hour: x' = schedule(t) - k x. Its rest is 4 people before 4 h and

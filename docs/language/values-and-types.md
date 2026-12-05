@@ -76,8 +76,9 @@ The compiler gives each declaration a kind. The kind decides what can change the
 | Link | `origin: Place` | Nothing. A link is fixed for the run. |
 | Collection | `pumps: <Pump> = <this.primary, this.backup>` | Nothing, when its members are fixed |
 
-A stored number that a flow or a `move` touches is a **stock**. The engine keeps an exact balance
-for each stock. A stock that nothing drains is a tally. A tally has no mark of its own.
+A stored number that a flow or a `move` touches is a **stock**. A stock has one level, the float of
+the method that moves it ([numerics.md](numerics.md#contacts-and-placement)). A stock that nothing
+drains is a tally. A tally has no mark of its own.
 
 ### Where a value comes from
 
@@ -266,7 +267,10 @@ water: L = 8 in [0,]
 - A quantity with no range has no bound. A stock that must not go below zero needs `in [0,]`.
 - A reversed range is an error: `[2 L, 1 L]`. An end that only the run knows is checked when the
   run evaluates it.
-- A starting value outside its range is an error.
+- A starting value that is a literal outside its range is an error: the check of the program refuses
+  it. A starting value that the run computes can miss its range by roundoff. Within the band of the
+  value at the bound, it starts on the bound. Past that band, the run stops (`outside_range`)
+  ([numerics.md](numerics.md#contacts-and-placement)).
 - The range of an input limits its overrides. The range must hold the support of a default draw:
   `uniform(1 h, 3 h).draw() in [1 h, 12 h]` admits an override of 5 h.
 - A range is a bound. A `scale` is not ([numerics.md](numerics.md#scale-hints)).

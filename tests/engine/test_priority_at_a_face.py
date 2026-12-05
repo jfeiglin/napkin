@@ -119,7 +119,7 @@ def test_a_priority_outflow_with_requests_that_read_the_state_runs_to_its_end():
     """Each flow asks more as its user has taken more: `a (habit + 2 u) / (habit + u)` when the user has
     taken `u`. The first flow is never cut: its largest request, `2 a`, is less than the inflow. So its
     tally has the closed form `u / 2 + habit / 4 × ln(1 + 2 u / habit) = a t`. The rates move, so the
-    set runs on the sparse integrator, with the sharing at each evaluation."""
+    integration loop runs the set, with the sharing at each evaluation."""
     asks, inflow, start, habit, horizon = (2.0, 4.0, 6.0, 8.0), 5.0, 160.0, 80.0, 48
     assert 2 * asks[0] < inflow < sum(asks)
 

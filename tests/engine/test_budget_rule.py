@@ -1,16 +1,15 @@
 """What a record holds and whether a run within its budget succeeds follow one rule as the run goes
-(the readiness audit of `8b3a01a`, rows 11 and 18; `program/record.py`, `Recorder`, `Breaks`,
-`store.run`).
+(the readiness audit of `8b3a01a`, rows 11 and 18; `program/record.py`, `Recorder`, `Breaks`).
 
 A limited run returns the latest check boundary whose exclusive prefix fits its piece budget.
-The record can also contain a point that gives a stock's exact balance at its cutoff.
-A store's ledger begins with the edit that changed it. The same request has one outcome and set
-of values on a fresh run, on a store hit and on a run resumed from its checkpoint.
+The record of a stock ends with the piece of its method, which gives its level at its cutoff
+(docs/design/decisions.md, change 37). A store's ledger begins with the edit that changed it. The same request has one outcome and set
+of values on a fresh run and on a run resumed from its checkpoint.
 
 The rule test: random plants on lines (two tanks, a fill, a pipe whose request a stage changes, a drain,
 a count and a sum), stopped at random stages and statements of their tick, edited at random stops (a
 tank lowered or raised, the pipe's request or the count set), recorded within random budgets, to random
-horizons, of every value or of some: the three ways agree, in outcome to the time and the reason, and
+horizons, of every value or of some: the two ways agree, in outcome to the time and the reason, and
 in each value that the request holds at many times. Then the audit's two cases, worked by hand.
 """
 
@@ -21,8 +20,8 @@ from dataclasses import replace
 
 import pytest
 
-from napkin import store
-from napkin.engine.timeline import Plan, Run, read
+from napkin.engine.field import at_start
+from napkin.engine.timeline import Plan, Run, dumps, loads, read
 from napkin.engine.timeline.record import requested
 from napkin.program.build import (
     SINK,
@@ -41,11 +40,9 @@ from napkin.program.build import (
     this,
     value,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, Edit, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
 from napkin.program.record import (
-    BalancePoint,
-    Curve,
     Entry,
     History,
     Key,
@@ -54,7 +51,6 @@ from napkin.program.record import (
     Record,
     Unavailable,
 )
-from napkin.session import Log
 from tests.engine.resume_parity import assert_resume_parity
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
@@ -67,7 +63,6 @@ def meter(expression):
     return flow('meter', SOURCE, SINK, request=formula(expression * q(1, 'L/h')), capacity=q(1e12, 'L/h'))
 
 
-LONGEST = 4  # the horizon of the stored longer run
 PATHS = ['plant.w0', 'plant.w1', 'plant.ticks', 'plant.want', 'plant.total', 'plant.pipe.actual_rate']
 LEDGERS = ['plant.w0.external', 'plant.w1.external']
 
@@ -93,11 +88,9 @@ def test_exclusive_budget_failure_has_round_zero_with_or_without_a_later_pause()
 def test_unrelated_tick_checks_the_budget_without_publishing_the_open_step(monkeypatch, path):
     """The report is a source-to-sink rate whose request is a formula of the water: the record keeps
     its fitted pieces, which a budget counts (a formula's own pieces it keeps nowhere)."""
-    from napkin.engine.timeline import plan
     from napkin.engine.timeline.record import Recorder
     from napkin.model.compile import compile_text
 
-    monkeypatch.setattr(plan, 'LIMIT', 0)  # Exercise the same two directed meters on Sparse.
     program = compile_text(
         """scenario "An unrelated clock reads a pending budget"
     horizon 2 h
@@ -117,7 +110,8 @@ tank.tick.start()
         UNITS,
     ).program
     key = Key('tank', tuple(path.split('.')))
-    config = Configuration(Request(2, everything=False, keys=(key,)))
+    # Exercise the same two directed meters on Sparse.
+    config = Configuration(Request(2, everything=False, keys=(key,)), method='sparse')
     live = Run(Plan.of(program, config))
     checks = []
     check = Recorder.check_budget
@@ -160,7 +154,7 @@ tank.tick.start()
     cutoff = stopped.run()
     assert isinstance(cutoff, Checkpoint) and cutoff.stop.t == 1
     restored = Run.restored(Plan.of(program, config), loads(dumps(cutoff)))
-    assert_resume_parity(program, config, whole, restored.resume())
+    assert_resume_parity(whole, restored.resume())
 
 
 @pytest.mark.parametrize('stage_fails', [False, True], ids=['horizon', 'stage-failure'])
@@ -206,12 +200,14 @@ clock.tick.start()
         witness.setattr(Recorder, 'boundary', observe)
         whole = run(request)
     if stage_fails:
-        assert whole.failure.t == 1 and 'division by zero' in whole.failure.detail('message')
+        assert whole.failure.t == 1 and whole.failure.detail('kind') == 'evaluation'
     else:
         assert whole.failure is None
     starts = charged_starts(whole)
     assert 0.75 in times and 1 in times
-    assert sum(at < 0.75 for at in starts) == sum(at < 1 for at in starts) == 5
+    # The step of the tank goes past the moments at 0.75 h and 1 h, which write no part of it: the
+    # first keeps the rest of the step (`Sparse.cut`), and no piece starts there.
+    assert sum(at < 0.75 for at in starts) == 5 and sum(at < 1 for at in starts) == 5 and 0.75 not in starts
     cutoff = max(t for t in times if sum(at < t for at in starts) <= 4)
     assert 0 < cutoff < 0.75 and sum(at < cutoff for at in starts) == 4
     limited = run(replace(request, pieces=4))
@@ -270,7 +266,7 @@ def test_a_rolled_back_posting_does_not_use_the_budget():
     name = 'plant.want'
     key = Key('plant', ('want',))
     run = Run(Plan.of(program, Configuration(Request(7, everything=False, keys=(key,), pieces=1))))
-    run.prepare()
+    at_start(run)
     recorder = run.recorder
     original = recorder.record(0, ongoing=True)
     tx = Tx('plant.tick#0')
@@ -401,24 +397,15 @@ def charged_starts(record):
         for history in record.histories
         if record.manifest.names(history.key)
         for piece in history.pieces
-        if not isinstance(piece, BalancePoint)
     )
 
 
 @pytest.mark.parametrize('curved', [False, True], ids=['lines', 'curves'])
 @pytest.mark.parametrize('seed', range(40))
-def test_fresh_stored_and_resumed_runs_of_a_request_have_one_outcome_and_one_set_of_values(
-    seed, curved, tmp_path
-):
+def test_fresh_and_resumed_runs_of_a_request_have_one_outcome_and_one_set_of_values(seed, curved):
     rng = random.Random(seed)
     program = plant(rng, curved)
     breakpoints, edits = log(rng)
-    _, stops = fresh(program, Configuration(Request(LONGEST)), breakpoints, edits)
-    recorded_log = Log(
-        breakpoints,
-        tuple(cp.stop for cp in stops),
-        tuple(Edit(cp.stop.hit, target, new) for cp in stops for target, new in edits.get(cp.stop.hit, ())),
-    )
     for _ in range(4):
         horizon = rng.choice([0.5, 1, 1.5, 2, 2.5, 3, 4])
         keys = ()
@@ -435,21 +422,16 @@ def test_fresh_stored_and_resumed_runs_of_a_request_have_one_outcome_and_one_set
         for checkpoint in stops:
             assert checkpoint.record.failure is None, (seed, request, checkpoint.stop)
             assert checkpoint.stop.t <= alone.end, (seed, request, checkpoint.stop)
-        with store.use(tmp_path):
-            cold = store.run(program, configuration, recorded_log)
-            warm = store.run(program, configuration, recorded_log)
         later = resumed(program, configuration, breakpoints, edits)
-        assert cold == warm == alone, (seed, request, differences(alone, warm))
         times = sorted({0, horizon, *(round(rng.uniform(0, horizon), 3) for _ in range(5))})
-        assert_resume_parity(program, configuration, alone, later, sample_times=times)
+        assert_resume_parity(alone, later)
         expected = held(alone, program, times)
-        for record in (warm, later):
-            found = held(record, program, times)
-            assert found.keys() == expected.keys(), (seed, request)
-            for path, values in expected.items():
-                for at, a, b in zip(times, found[path], values, strict=True):
-                    if record is warm or isinstance(a, Unavailable) or isinstance(b, Unavailable):
-                        assert same(a, b), (seed, request, path, at, a, b)
+        found = held(later, program, times)
+        assert found.keys() == expected.keys(), (seed, request)
+        for path, values in expected.items():
+            for at, a, b in zip(times, found[path], values, strict=True):
+                if isinstance(a, Unavailable) or isinstance(b, Unavailable):
+                    assert same(a, b), (seed, request, path, at, a, b)
 
 
 # ---- the audit's cases, by hand ----------------------------------------------------------------------------
@@ -472,7 +454,7 @@ def tank(*before_tick):
 WATER = Key('tank', ('water',))
 
 
-def test_a_two_piece_budget_keeps_the_exact_tank_balance_at_the_checkpoint_and_horizon():
+def test_a_two_piece_budget_keeps_the_tank_line_at_the_checkpoint_and_horizon():
     program = tank()
     configuration = Configuration(Request(4, everything=False, keys=(WATER,), pieces=2))
     straight = Run(Plan.of(program, configuration)).run()
@@ -484,17 +466,16 @@ def test_a_two_piece_budget_keeps_the_exact_tank_balance_at_the_checkpoint_and_h
 
     for record, time, balance in ((saved.record, 2, 6), (straight, 4, 2)):
         assert record.end == time and record.failure is None
-        opening, drain, point = record.history(WATER).pieces
+        # The line of the drain gives the level at the end: the record needs no point of its own.
+        opening, drain = record.history(WATER).pieces
         assert opening.t == drain.t == 0 and opening.value == drain.value == 10
         assert drain.at(time) == balance
-        assert isinstance(point, BalancePoint)
-        assert (point.t, point.value, point.rate, point.curve) == (time, balance, 0, None)
         assert record.value(WATER, time) == balance
         assert record.within(2) == record
         assert record.within(1).failure.t == 0
 
     for final in (live.resume(), Run.restored(Plan.of(program, configuration), saved).resume()):
-        assert_resume_parity(program, configuration, straight, final)
+        assert_resume_parity(straight, final)
 
 
 def test_a_real_tick_exhausts_the_budget_while_the_tank_drains():
@@ -514,28 +495,16 @@ def test_a_real_tick_exhausts_the_budget_while_the_tank_drains():
     assert isinstance(bounded.value(WATER, 2), Unavailable)
 
 
-def test_an_inclusive_stage_failure_keeps_the_exact_stock_balance():
+def test_an_inclusive_stage_failure_keeps_the_stock_line():
     program = tank(assign(this.ticks, 1 / this.ticks))
     request = Request(4, everything=False, keys=(WATER,), pieces=2)
     record = Run(Plan.of(program, Configuration(request))).run()
-    assert record.end == 2 and 'division by zero' in record.failure.detail('message')
+    assert record.end == 2 and record.failure.detail('kind') == 'evaluation'
     assert record.failure.detail('budget') is None
-    assert record.history(WATER).pieces[-1] == BalancePoint(2, 6)
+    assert record.history(WATER).pieces[-1] == Piece(0, 10, -2)
     assert record.value(WATER, 2) == 6
     assert charged_starts(record) == [0, 0]
     assert record.within(2) == record
-
-
-def test_an_exact_fitted_line_ends_with_the_physical_balance_point():
-    engine = Run(Plan.of(tank(), Configuration(Request(4, everything=False, keys=(WATER,)))))
-    record = engine.run()
-    # This degree-one Chebyshev series reads exactly 10 L at 0 h and 2 L at 4 h.
-    line = Piece(0, 10.0, curve=Curve(4.0, (6.0, -4.0)))
-    assert line.at(4) == record.value(WATER, 4) == 2
-    incoming = replace(record, histories=(History(WATER, (line,)),))
-    projected = engine.stock_state.project(incoming)
-    assert projected.history(WATER).pieces == (line, BalancePoint(4, 2.0))
-    assert projected.within(1) == projected
 
 
 def test_a_stock_posting_at_the_horizon_still_uses_a_piece():
@@ -575,13 +544,13 @@ def test_checkpoint_after_a_child_starts_counts_projected_pieces_separately():
     assert [piece.value for piece in checkpoint.record.history(count).pieces] == [0, 1]
     assert checkpoint.record.within(2) == checkpoint.record
     record = engine.resume()
-    assert_resume_parity(program, configuration, Run(Plan.of(program, configuration)).run(), record)
+    assert_resume_parity(Run(Plan.of(program, configuration)).run(), record)
     assert record.failure.t == 1 and record.failure.detail('budget') == 2
 
 
 def test_an_edit_after_the_horizon_of_a_request_adds_no_ledger():
     """Row 11: the tank is lowered to 4 L at the stop at 2 h. A request of the water to 1 h within two
-    pieces holds its opening and its drain line. An extra point holds its balance at 1 h.
+    pieces holds its opening and its drain line, which gives its level at 1 h.
     No ledger exists because nothing came from outside by 1 h. The 4 h run holds the ledger
     from its edit at 2 h, -2 L (6 L lowered to 4 L)."""
     program, stops = tank(), (Breakpoint('tank.tick.step[0]'),)
@@ -593,7 +562,7 @@ def test_an_edit_after_the_horizon_of_a_request_adds_no_ledger():
     assert alone.failure is None and alone.end == 1
     assert read(alone, program, ['tank.water', 'tank.water.external'], [1])[0].values == (8,)
     assert read(alone, program, ['tank.water.external'], [1])[0].values == (0,)
-    assert sum(len(history.pieces) for history in alone.histories if alone.manifest.names(history.key)) == 3
+    assert sum(len(history.pieces) for history in alone.histories if alone.manifest.names(history.key)) == 2
     assert alone.within(2) == alone
 
 
@@ -647,9 +616,9 @@ def test_committed_posting_stops_at_the_last_boundary_that_fits(monkeypatch):
     visited = []
     at = made.moment.at
 
-    def observe(t, *args):
-        visited.append(t)
-        return at(t, *args)
+    def observe(arrival):
+        visited.append(arrival.at)
+        return at(arrival)
 
     monkeypatch.setattr(made.moment, 'at', observe)
     record = made.run()
@@ -757,7 +726,7 @@ def test_a_request_of_a_formula_alone_never_stops_at_its_budget(formula_kind):
         straight, _ = fresh(program, bounded, (), {})
         observed, _ = fresh(program, bounded, stops, {})
         assert straight.failure is None and straight.end == 10
-        assert_resume_parity(program, bounded, straight, observed)
+        assert_resume_parity(straight, observed)
 
 
 @pytest.mark.parametrize(
@@ -784,7 +753,7 @@ def test_budget_cutoffs_follow_the_last_check_boundary_that_fits(seed):
             config = Configuration(Request(horizon, everything=not keys, keys=keys, pieces=budget))
             record, held_stops = fresh(program, config, stops, edits)
             restored = resumed(program, config, stops, edits)
-            assert_resume_parity(program, config, record, restored)
+            assert_resume_parity(record, restored)
             expected = requested(whole.within(budget), program)
             assert record == expected, differences(record, expected)
             if budget < len(times):

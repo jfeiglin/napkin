@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from ..core import expr as nodes
 from ..core.units import UnitSystem
 from . import parts as p
-from .check import ROOT_OWNER, Resolver, Scope, owner_key
+from .check import ROOT_OWNER, Scope, owner_key, resolved
 from .refs import Distribution, Draw, EnumValue, Formula, Path, Reduce
 
 EITHER = frozenset({False, True})
@@ -67,14 +67,13 @@ def _domain(value_type, program):
 class _Reach:
     def __init__(self, program, configuration):
         self.program = program
-        self.resolver = Resolver(program)
+        self.paths = resolved(program)
         units = UnitSystem(
             {u.name: {'dimensions': dict(u.dimension), 'scale': u.scale} for u in program.units}
         )
         self.comparisons = units.comparisons
         if configuration is not None:
-            numerics = configuration.numerics
-            self.comparisons.factor = max(numerics.rtol, numerics.atol_factor)
+            self.comparisons.factor = configuration.numerics.comparison_factor
         self.domains, self.found, self.started = {}, {}, {}
         self.distributions = set()
         self.changed = False
@@ -186,7 +185,7 @@ class _Reach:
             ):
                 self.add(key, self.values(statement.value, scope), f'{statement.origin} sets it')
         elif isinstance(statement, p.Start):
-            found = self.resolver.resolve(statement.event, scope, '')
+            found = self.paths.found(statement.event, scope)
             if found is not None and found.kind == 'event':
                 self.start(found.part.origin, f'{statement.origin} starts it')
         elif isinstance(statement, p.If):
@@ -212,7 +211,7 @@ class _Reach:
 
     def state_of(self, path, scope):
         """The named state that a path names, or None."""
-        found = self.resolver.resolve(path, scope, '')
+        found = self.paths.found(path, scope)
         if found is None or found.kind != 'value' or found.many:
             return None
         key = _key(owner_key(found.owner), found.part.name)
@@ -285,7 +284,7 @@ class _Reach:
             key = self.state_of(read, scope)
             return None if key is None else frozenset(self.found[key])
         if isinstance(read, Reduce) and read.op in ('count', 'any'):
-            found = self.resolver.resolve(read.source, scope, '')
+            found = self.paths.found(read.source, scope)
             while found is not None and found.kind != 'occurrence':
                 found = found.of
             if found is not None and found.part.origin not in self.started:

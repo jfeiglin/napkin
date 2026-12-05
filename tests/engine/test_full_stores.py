@@ -2,11 +2,10 @@
 engine enforces the rules "even when an empty store, a full store or connected capacities make
 several rates interdependent").
 
-A full store takes in only the room that its outflows make. Room is settled against the direction of
-flow: the claims into a full store wait for those into the full stores that its outflows fill, as the
-claims out of an empty store wait for its supply (`napkin/engine/timeline/network.py`). The expected
-numbers are worked by hand in each docstring, and each run agrees with the oracle
-(`tests/reference/`) in exact fractions.
+A full store takes in only the room that its outflows make: its full face is a point of rule E
+(`napkin/engine/sharing.py`), as the empty face of an empty store is. The expected numbers are worked
+by hand in each docstring, and each run agrees with the oracle (`tests/reference/`) in exact
+fractions.
 """
 
 from __future__ import annotations
@@ -105,8 +104,10 @@ def test_a_pipe_between_two_full_tanks_that_nothing_drains_carries_nothing():
 
 
 def test_a_ring_of_full_tanks_stops_the_run_by_name():
-    """Two full tanks that fill each other pass room around, and a ring has no first tank: local
-    sharing has no answer, which the oracle does not cover either."""
+    """Two full tanks that fill each other: each takes in the room that the other passes on, and the push
+    of each raises the outflow of the other, so any rate passes around the ring, without end. Rule E has
+    more than one answer and none is the greatest, in the oracle as in the engine, and the run stops by
+    name."""
     b = Builder(UNITS)
     full('x', b, flow('there', this.water, named('y').water, request=q(1, 'L/h')))
     full('y', b, flow('back', this.water, named('x').water, request=q(1, 'L/h')))
@@ -115,7 +116,6 @@ def test_a_ring_of_full_tanks_stops_the_run_by_name():
     with pytest.raises(NotCovered):
         run_of(program, configuration)
     record = run(program, configuration)
-    assert record.failure.t == 0
+    assert record.failure.t == 0 and record.failure.detail('kind') == 'sharing_undetermined'
     message = record.failure.detail('message')
-    assert 'a ring of stores at their upper bound passes room around' in message
     assert 'x.water' in message and 'y.water' in message

@@ -33,6 +33,7 @@ from napkin.program.build import (
     when,
 )
 from napkin.program.config import Configuration, Request
+from tests import texts
 from tests.comparison_bands import band_samples
 from tests.program.examples import UNITS
 
@@ -162,7 +163,8 @@ def test_a_trigger_and_its_near_trace_distinguish_extreme_finite_values(band_siz
     from decimal import Decimal
 
     from napkin.engine.report import report
-    from napkin.program.checkpoint import decode, encode
+    from napkin.program.artifact import value_of
+    from napkin.program.canonical import value_bytes
 
     cfg = Configuration(Request(1))
     (factor,) = band_samples(cfg, 1, multiples=(1,))
@@ -188,7 +190,7 @@ def test_a_trigger_and_its_near_trace_distinguish_extreme_finite_values(band_siz
         ((_, (_, _, gap, band)),) = record.near_ties()
         assert float(Decimal(str(gap)) / Decimal('1e308')) == pytest.approx(3.4)
         assert float(Decimal(str(band)) / Decimal('1e308')) == pytest.approx(4)
-        assert decode(encode(record)).near_ties() == record.near_ties()
+        assert value_of(value_bytes(record)).near_ties() == record.near_ties()
         (tie,) = shown.near_ties
         assert '3.40e+308' in tie.message and '4.00e+308' in tie.message
 
@@ -196,12 +198,12 @@ def test_a_trigger_and_its_near_trace_distinguish_extreme_finite_values(band_siz
 @pytest.mark.parametrize(('scale', 'inside'), [(2e158, False), (4e158, True)])
 def test_contact_refinement_certifies_an_extreme_finite_gap_against_its_band(scale, inside):
     """Contact certification uses the same 3.4e308 gap with 2e308 or 4e308 band."""
-    from napkin.core import evaluation, expr
+    from napkin.core import evaluation
     from napkin.core.units import UnitRegistry
     from napkin.engine.continuous.integrate import contact_band
 
     units = UnitRegistry({})
     units.comparisons.named = lambda name: (1.0, scale if name == 'x' else 1e159)
-    pair = expr.read('x*y+1.7e308'), expr.read('-1.7e308')
+    pair = texts.read('x*y+1.7e308'), texts.read('-1.7e308')
     within = contact_band(pair, lambda t: lambda n: evaluation.value(n, {'x': 0.0, 'y': 0.0}, units), units)
     assert within(0.0, float('inf')) == inside

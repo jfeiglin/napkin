@@ -10,7 +10,7 @@ Readings at 2160 h. [Run readings and evidence](readings.md).
 
 | Reading | Unit | early | delayed_none | Change (run − baseline) | Change (%) |
 |---|---|---:|---:|---:|---:|
-| person_days_lost | person*days | 6559.62 | 6559.62 | 0 | 0 |
+| person_days_lost | person*days | 6559.63 | 6559.63 | 0 | 0 |
 | unserved_volume | Mgal | 0.996842 | 0.996842 | 0 | 0 |
 | rework_caused | work_h | 0 | 0 | 0 | — |
 | deaths |  | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) | — | — |
@@ -35,7 +35,7 @@ Readings at 2160 h. [Run readings and evidence](readings.md).
 
 | Reading | Unit | support_daily | support_daily_rapid | Change (run − baseline) | Change (%) |
 |---|---|---:|---:|---:|---:|
-| person_days_lost | person*days | 6559.62 | 6559.62 | 0 | 0 |
+| person_days_lost | person*days | 6559.63 | 6559.63 | 0 | 0 |
 | unserved_volume | Mgal | 0.996842 | 0.996842 | 0 | 0 |
 | rework_caused | work_h | 0 | 0 | 0 | — |
 | deaths |  | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) | — | — |
@@ -60,7 +60,7 @@ Readings at 2160 h. [Run readings and evidence](readings.md).
 
 | Reading | Unit | support_frequent | support_frequent_rapid | Change (run − baseline) | Change (%) |
 |---|---|---:|---:|---:|---:|
-| person_days_lost | person*days | 6559.62 | 6559.62 | 0 | 0 |
+| person_days_lost | person*days | 6559.63 | 6559.63 | 0 | 0 |
 | unserved_volume | Mgal | 0.996842 | 0.996842 | 0 | 0 |
 | rework_caused | work_h | 0 | 0 | 0 | — |
 | deaths |  | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) | — | — |
@@ -85,7 +85,7 @@ Readings at 2160 h. [Run readings and evidence](readings.md).
 
 | Reading | Unit | support_recovery | support_recovery_rapid | Change (run − baseline) | Change (%) |
 |---|---|---:|---:|---:|---:|
-| person_days_lost | person*days | 6559.62 | 6559.62 | 0 | 0 |
+| person_days_lost | person*days | 6559.63 | 6559.63 | 0 | 0 |
 | unserved_volume | Mgal | 0.996842 | 0.996842 | 0 | 0 |
 | rework_caused | work_h | 0 | 0 | 0 | — |
 | deaths |  | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) | — | — |

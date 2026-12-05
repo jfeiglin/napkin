@@ -1,0 +1,18 @@
+# Section 3.3 of the audit. refuse.scn with the remedy of its message, where each capacity repeats
+# the text of its request. The run completes: fill = drain = 1 L/h at 0 h.
+scenario "The remedy with the text of each request repeated"
+    horizon 4 h
+
+side:
+    pool: L = 10 L in [0 L,]
+    flow leak: this.pool -> SINK
+        request = formula(this.pool * 0.5 / (1 h))
+
+tank:
+    level: L = 0 L in [0 L,]
+    flow fill: SOURCE -> this.level
+        request = formula(side.pool * 0.1 / (1 h))
+        capacity = formula(side.pool * 0.1 / (1 h))
+    flow drain: this.level -> SINK
+        request = formula(side.pool * 0.3 / (1 h))
+        capacity = formula(side.pool * 0.3 / (1 h))

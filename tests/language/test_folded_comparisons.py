@@ -10,6 +10,7 @@ from napkin.model.compile import compile_text
 from napkin.model.semantic import exact_value
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
+from tests import texts
 from tests.comparison_bands import band_samples
 from tests.program.examples import UNITS
 from tests.reference.from_program import run_of, value_at
@@ -47,18 +48,18 @@ def test_a_mixed_unit_initializer_keeps_its_value_in_a_singleton_range(operand, 
 
 
 def test_literal_gap_uses_the_active_factor_for_scalar_and_array_reads():
-    from napkin.core import arrays, expr
+    from napkin.core import arrays
     from napkin.core.evaluation import checked_value
     from napkin.core.units import UnitSystem
 
     units = UnitSystem({'h': {'dimensions': {'time': 1}}, 'day': {'dimensions': {'time': 1}, 'scale': 24}})
-    test = expr.read("q(0.100000024, 'h') + q(0, 'day') > q(0.1, 'h')")
+    test = texts.read("q(0.100000024, 'h') + q(0, 'day') > q(0.1, 'h')")
     for factor in (1e-9, 5e-10, 1e-9):
         units.comparisons.factor = factor
         assert checked_value(test, {}, units)
         assert arrays.values(test, {}, units, 2)
     # At 1 h the relative band is 1e-9 h. The gap is exactly on its closed edge.
-    test = expr.read("q(1, 'h') + q(0, 'day') > q(0.999999999, 'h')")
+    test = texts.read("q(1, 'h') + q(0, 'day') > q(0.999999999, 'h')")
     for factor, expected in [(1e-9, False), (5e-10, True), (1e-9, False)]:
         units.comparisons.factor = factor
         assert checked_value(test, {}, units) == expected
@@ -91,7 +92,7 @@ def test_a_named_literal_residual_and_its_guards_agree_with_the_oracle(operand, 
 def test_array_and_scalar_guards_use_each_rows_exact_operand():
     import numpy as np
 
-    from napkin.core import arrays, expr
+    from napkin.core import arrays
     from napkin.core.evaluation import checked_value
     from napkin.core.units import UnitSystem
     from napkin.program.build import q
@@ -103,13 +104,13 @@ def test_array_and_scalar_guards_use_each_rows_exact_operand():
     }
     units.comparisons.named = lambda name: (1, operands[name])
     threshold = "q(1000000000, 'h')"
-    test = expr.read(f'(cell - {threshold}) > 0')
+    test = texts.read(f'(cell - {threshold}) > 0')
     for name, expected in [('above', True), ('equal', False)]:
-        assert checked_value(expr.read(f'({name} - {threshold}) > 0'), {name: 1e9}, units) is expected
+        assert checked_value(texts.read(f'({name} - {threshold}) > 0'), {name: 1e9}, units) is expected
     found = arrays.values(test, {'cell': np.array([1e9, 1e9])}, units, 2, {'cell': ('above', 'equal')})
     assert found.tolist() == [True, False]
 
-    residual = expr.read(f'cell - {threshold}')
+    residual = texts.read(f'cell - {threshold}')
     found = arrays.values(residual, {'cell': np.array([1e9, 1e9])}, units, 2, {'cell': ('above', 'equal')})
     assert found.tolist() == [5e-8, 0.0]
     selected = {'cell': np.array([1e9, 1e9]), 'gate': np.array([True, False])}
@@ -118,7 +119,7 @@ def test_array_and_scalar_guards_use_each_rows_exact_operand():
         (f'(cell - {threshold}) if gate else 0', [5e-8, 0.0]),
         (f'gate and cell - {threshold} > 0', [True, False]),
     ]:
-        assert arrays.values(expr.read(guarded), selected, units, 2, bindings).tolist() == values
+        assert arrays.values(texts.read(guarded), selected, units, 2, bindings).tolist() == values
 
 
 @pytest.mark.parametrize('operand', ['authored', '1000000000.00000005 h'])

@@ -12,13 +12,14 @@ The rules, each from the spec:
   fall: a stage that changes nothing that the network reads changes no rate.
 - **A junction passes what it takes in.** At `[0, 0]` "total inflow equals total outflow", whatever
   meets it: a route, a flow with legs into a full store, a directed flow.
-- **No answer is a failure where the flows settle.** A ring of stores that pass supply or room around
-  has no answer of local sharing; whether there is one depends on the levels of the stores and on the
-  connections that can carry flow, which a setup and a stage can change. So the run stops by name
-  where the flows settle with the ring there: after the setup, or at the moment it forms. So too where
-  no rates hold just after a moment: held at its bound, a store's sharing moves it off, and free, back
-  past it (docs/design/decisions.md, change 10: a run that cannot answer stops by name, never with a quietly different
-  answer).
+- **No answer is a failure where the flows settle.** Rule E gives the one fixed point of local
+  sharing; a ring of stores that pass supply or room around can have more than one (any common rate
+  that the ring holds), and whether it has depends on the levels of the stores and on the connections
+  that can carry flow, which a setup and a stage can change. So the run stops by name where the flows
+  settle with more than one answer there: after the setup, or at the moment it forms. So too where no
+  rates hold just after a moment: held at its bound, a store's sharing moves it off, and free, back
+  past it (docs/design/decisions.md, change 10: a run that cannot answer stops by name, never with a
+  quietly different answer).
 - **Every endpoint exists for the whole run.** "A stored quantity gains an `outflow` scope when it
   supplies a flow and an `inflow` scope when it receives one", with a request that "defaults to zero"
   and proportional sharing: a stage may give one that the model never configured an allocation or a
@@ -33,7 +34,9 @@ start an occurrence whose flow joins and later leaves, and write an unrelated va
 read only after a wait. The oracle (`tests/reference/`) runs the same program in exact fractions: both
 runs fail at the same time and for the same reason, or both pass with the same values; straight, and
 with a stop before the reading stage and an edit of a store, resumed in place and from the saved state.
-The named cases below state each rule with numbers worked by hand.
+The named cases below state each rule with numbers worked by hand. The solvers of the networks of
+`test_claim_order` give the oracle searches of rule E that can take minutes: in the everyday tier, its
+search has a smaller budget, and the deep tier gives it the whole search.
 """
 
 from __future__ import annotations
@@ -44,7 +47,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, resume
+from napkin.engine.timeline import Plan, Run, dumps, loads, resume
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -70,11 +73,13 @@ from napkin.program.build import (
     this,
     value,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
 from tests.engine.test_claim_order import chosen
 from tests.engine.test_claim_order import network as claim_network
+from tests.engine.test_local_sharing import ORACLE_TOO_LARGE, large
+from tests.reference import sharing as rule_e
 from tests.reference.errors import NotCovered, RunFailed
 from tests.reference.from_program import config_of, model_of, scale_at, value_at, values_at
 from tests.reference.run import Run as Oracle
@@ -90,15 +95,18 @@ STORES = {  # start, lower, upper
     'small': (2, 0, 8),
 }
 LOOK = 'ops.look.step[0]'  # the reading stage, where the runs with an edit stop
-# Where local sharing has no answer, the oracle has none (`NotCovered`) and the engine stops, naming
-# the stores or the endpoint: a ring, a request where a route meets, and a store that no rates hold
-# just after a moment (held, they move it off its bound; free, back past it).
-NO_ANSWER = (
-    'ring of stores',
-    'a request at an endpoint that the route',
-    'switch back and forth at its bound',
-)
-BEFORE_SETUP = 'is read before'
+# Where local sharing has no answer, the oracle has none (`NotCovered`, which says why in its words,
+# `UNCOVERED`) and the engine stops by the kind of its rule: more than one fixed point of rule E
+# (`sharing_undetermined`), a request where a route meets (`sharing_undefined`; the oracle's request with
+# a reversible flow at that endpoint), and a store that no rates hold just after a moment (held, they
+# move it off its bound; free, back past it: `chattering`).
+NO_ANSWER = {'sharing_undetermined', 'sharing_undefined', 'chattering'}
+UNCOVERED = ('local sharing: rule E has', 'reversible flow at that', 'switch back and forth at its bound')
+BEFORE_SETUP = 'is read before'  # the oracle's words: a result has no value until the setup commits
+# The most regimes of one search of rule E of the oracle (`rule_e.BUDGET`) for the solvers of the
+# everyday tier. The oracle tries about 1,600 regimes a second, and the solvers of some networks need
+# far more: seed 17 with routes, 20 searches of 37,000 to 48,000 regimes each, about 470 s in all.
+EVERYDAY_REGIMES = 2_000
 
 
 def rate(number):
@@ -232,11 +240,14 @@ def network(seed):
     tap = flow('tap', named(f's{delivered}').water, SINK, request=rate(rng.choice([1, 2])))
     picked = rng.sample(reads, min(2, len(reads)))
     looked = [assign(getattr(this, f'seen{k}'), path) for k, path in enumerate(picked)]
+    # Each seen value has the unit of what it keeps: a rate in L/h, or a served fraction.
+    fractions = reads[len(flows) + len(links) :]
+    seen = [('' if any(path is each for each in fractions) else 'L/h') for path in picked] + ['', '']
     b.entity(
         'ops',
         value('mark', '', 0),
-        value('seen0', '', -1),
-        value('seen1', '', -1),
+        value('seen0', seen[0], -1),
+        value('seen1', seen[1], -1),
         event(
             'change',
             after(q(first, 'h'), *rng.sample(changes, rng.randint(1, 2))),
@@ -303,33 +314,38 @@ def engine_records(program, configuration, edit):
     return [made.resume(), resume(program, loads(dumps(edited)))]
 
 
-def compare(seed, edit=False):
+def compare(seed, edit=False, method=None):
     program, keys, change = network(seed)
-    configuration = Configuration(Request(HORIZON))
+    configuration = Configuration(Request(HORIZON), method=method)
     oracle, failed, uncovered = oracle_of(program, configuration, [(LOOK, [change])] if edit else [])
     if uncovered is None and isinstance(failed, NotCovered):
         return
     exact = None
     for record in engine_records(program, configuration, change if edit else None):
-        message = None if record.failure is None else record.failure.detail('message')
+        kind = None if record.failure is None else record.failure.detail('kind')
         if uncovered is not None:
-            # No answer: the engine stops at the same time, naming the stores or the endpoint; what
-            # the oracle cannot settle for want of a method (anything else) is not compared.
-            if not any(reason in str(failed) for reason in (*NO_ANSWER[::2], 'reversible flow at that')):
+            # No answer: the engine stops at the same time by the kind of its rule, or notes a part too
+            # large for its exact search there, which takes the state that its sweeps reach; what the
+            # oracle cannot settle for want of a method (anything else) is not compared.
+            if not any(reason in str(failed) for reason in UNCOVERED):
                 return
-            assert message is not None, (seed, str(failed))
-            assert any(reason in message for reason in NO_ANSWER), (seed, message)
-            assert record.failure.t == pytest.approx(float(uncovered)), (seed, str(failed), message)
+            if kind is None:
+                assert large(record, uncovered), (seed, str(failed))
+            else:
+                message = record.failure.detail('message')
+                assert kind in NO_ANSWER, (seed, message)
+                assert record.failure.t == pytest.approx(float(uncovered)), (seed, str(failed), message)
             horizon = uncovered
         elif failed is not None:
-            assert message is not None, (seed, str(failed))
+            assert kind is not None, (seed, str(failed))
+            message = record.failure.detail('message')
             assert record.failure.t == pytest.approx(float(oracle.view.t)), (seed, str(failed), message)
-            assert (BEFORE_SETUP in message) == (BEFORE_SETUP in str(failed)), (seed, str(failed), message)
-            if BEFORE_SETUP in message:
+            assert (kind == 'read_too_early') == (BEFORE_SETUP in str(failed)), (seed, str(failed), message)
+            if kind == 'read_too_early':
                 assert oracle.view.t == 0, (seed, message)
             horizon = oracle.view.t
         else:
-            assert message is None, (seed, message)
+            assert kind is None, (seed, record.failure.detail('message'))
             horizon = Fraction(HORIZON + 1)
         times = [time for time in TIMES if time < horizon]
         if exact is None:
@@ -500,7 +516,7 @@ def test_a_junction_between_a_route_and_legs_into_a_full_store_passes_what_it_ta
 
 def ring(setup=()):
     """Two stores empty at 0 L of [0, 10] that feed each other at 1 L/h, the second also out at
-    1/4 L/h: a ring of stores at their lower bound, which local sharing has no answer for."""
+    1/4 L/h: a ring of stores at their lower bound, which passes on only what it holds."""
     b = Builder(UNITS)
     b.entity(
         's0',
@@ -515,24 +531,75 @@ def ring(setup=()):
     return b.finish()
 
 
-def test_a_setup_that_breaks_a_ring_runs_and_one_that_keeps_it_stops_after_it():
+def test_a_setup_that_breaks_a_ring_runs_and_a_ring_that_leaks_carries_nothing():
     """With s0 at 5 L from the setup there is no ring: s1, at its lower bound, passes on what s0
     sends, and its two outflows ask 5/4 L/h, which the pipe from s0, of no capacity, carries in full
-    (a request is soft): s0 loses 5/4 L/h and gains 1 L/h back, 5 - t/4 L. Without, the ring stops
-    the run at 0 h, where the flows first settle: after the setup, so that a stop at its first
-    statement comes first and the failure on resume (before, the engine stopped before the setup)."""
+    (a request is soft): s0 loses 5/4 L/h and gains 1 L/h back, 5 - t/4 L. Without, the two empty
+    stores pass on what flows in, and s1 shares what s0 sends between the pipe back (4/5) and the
+    outflow (1/5): rule E has one fixed point, where nothing flows, so both stores stay empty, also on
+    resume from a stop at the first statement of the setup. (Under rule T the ring stopped the run.)"""
     program = ring([assign(named('s0').water, q(5, 'L'))])
     engine, exact, failure, failed = both(program, Key('s0', ('water',)), [0, 1, 2, 4])
     assert failure is None and failed is None
     assert engine == pytest.approx([5, 4.75, 4.5, 4], rel=1e-12) and exact == [5, 4.75, 4.5, 4]
     program = ring()
-    record = run(program, Configuration(Request(HORIZON)))
-    assert record.failure.t == 0 and 'ring of stores' in record.failure.detail('message')
+    engine, exact, failure, failed = both(program, Key('s1', ('water',)), [0, 1, 2, 4])
+    assert failure is None and failed is None
+    assert engine == [0, 0, 0, 0] and exact == [0, 0, 0, 0]
     made = Run(Plan.of(program, Configuration(Request(HORIZON))), (Breakpoint('setup[0]'),))
     stopped = made.run()
     assert isinstance(stopped, Checkpoint)
     for record in (made.resume(), resume(program, loads(dumps(stopped)))):
-        assert record.failure.t == 0 and 'ring of stores' in record.failure.detail('message')
+        assert record.failure is None
+        (water,) = read(record, program, [Key('s0', ('water',))], [0.0, 4.0])
+        assert list(water.values) == [0, 0]
+
+
+def freed():
+    """`s` holds 10 L of [0, 100] and drains 6 L/h. The route `r0` from `well` (50 L of [0, 100]) asks
+    2 L/h into `s`, of capacity 4 L/h; the route `r1` asks 1 L/h from `s` into `tank`, full at 10 L of
+    [0, 10], of capacity 4 L/h. The legs `g` draw 1 L/h from the junction `j` and 1/2 L/h from `s`:
+    nothing feeds `j`, so they carry nothing. `ops.look` writes a mark at 15/4 h."""
+    b = Builder(UNITS)
+    drain = flow('drain', this.water, SINK, request=q(6, 'L/h'))
+    b.entity('s', value('water', 'L', 10, lower=0, upper=100), drain)
+    b.entity('well', value('water', 'L', 50, lower=0, upper=100))
+    b.entity('tank', value('water', 'L', 10, lower=0, upper=10))
+    b.entity('j', value('water', 'L', 0, lower=0, upper=0))
+    to_s = route('link', named('s').water, named('well').water, request=q(-2, 'L/h'), capacity=q(4, 'L/h'))
+    to_tank = route('link', named('tank').water, named('s').water, request=q(-1, 'L/h'), capacity=q(4, 'L/h'))
+    b.entity('r0', to_s)
+    b.entity('r1', to_tank)
+    a = flow('a', named('j').water, SINK, request=q(1, 'L/h'))
+    c = flow('b', named('s').water, SINK, request=q(Fraction(1, 2), 'L/h'))
+    b.entity('g', legs('restore', a, c))
+    b.entity('ops', value('mark', '', 0), event('look', after(q(Fraction(15, 4), 'h'), assign(this.mark, 1))))
+    b.setup(start(named('ops').look))
+    return b.finish()
+
+
+def test_an_edit_shares_again_where_the_store_that_an_answer_freed_leaves_two_states():
+    """`s` (`freed`) empties at 2.5 h: r0 brings 2 L/h and the drain takes 6. There rule E has one
+    state with `tank` held full: the pull of `s` raises its inflows to the 6 L/h of the drain, r0 to
+    2 + 2 and r1 to 0 + 2 L/h out of the tank, which leaves its bound; the full tank takes nothing
+    that r1 would bring. With the tank free, rule E has a second state: r1 takes 4/7 L/h from `s` into
+    the tank, the pull asks 7 L/h, and r0 at its capacity brings 4, which the empty face of `s` shares
+    by weight, 4/7 of each request: 24/7 to the drain. r1 has both signs, so no state is the greatest.
+    A run that shares nothing again keeps the first: the tank holds 7 L at 4 h. An edit at 15/4 h of
+    `j`, which holds 0 L, writes its level, and the engine calculates the rates that depend on it again
+    (docs/language/events.md, "Edits"): both the engine and the oracle stop there by name."""
+    program = freed()
+    configuration = Configuration(Request(HORIZON))
+    engine, exact, failure, failed = both(program, Key('tank', ('water',)), [2, Fraction(5, 2), 4])
+    assert failure is None and failed is None
+    assert engine == pytest.approx([10, 10, 7], rel=1e-12) and exact == [10, 10, 7]
+    edit = (Key('j', ('water',)), 0)
+    _, failed, uncovered = oracle_of(program, configuration, [(LOOK, [edit])])
+    assert uncovered == Fraction(15, 4) and 'rule E has more than one answer' in str(failed)
+    records = engine_records(program, configuration, edit)
+    assert [(record.failure.t, record.failure.detail('kind')) for record in records] == [
+        (3.75, 'sharing_undetermined')
+    ] * 2
 
 
 def tank(change, occurrence=False):
@@ -605,43 +672,67 @@ def test_the_way_of_a_set_follows_a_request_that_a_stage_sets_on_an_endpoint():
 
 
 @pytest.mark.parametrize('seed', range(60))
-def test_a_solver_whose_answer_holds_at_no_state_just_after_a_moment_stops_by_name(seed):
+@pytest.mark.parametrize(
+    'regimes', [EVERYDAY_REGIMES, pytest.param(None, marks=pytest.mark.deep)], ids=['everyday', 'whole']
+)
+def test_a_solver_whose_answer_holds_at_no_state_just_after_a_moment_stops_by_name(
+    regimes, seed, monkeypatch
+):
     """docs/design/decisions.md, change 10: a run that cannot answer stops with a named failure. Where a declared solver's
     answer moves a store held on a bound off it, and its answer with the store free moves it back
     past it, no answer holds just after the moment: the run stops there, naming the store and the
-    solver, in the engine and the oracle alike, as local sharing does (seed 40 with routes: the
-    solver of `test_claim_order`'s networks holds s1 empty and fills it, and with s1 free empties it
-    again; before, both kept the held answer, which held only until the next moment)."""
+    solver, in the engine and the oracle alike, as local sharing does (seed 8 with routes: the
+    solver of `test_claim_order`'s networks holds s0 full and empties it, and with s0 free fills it
+    again; before, both kept the held answer, which held only until the next moment). In the
+    everyday tier, the oracle has a smaller budget (`EVERYDAY_REGIMES`): where its search is too large,
+    there is nothing to compare with, and the test skips once it has compared the other network of
+    the seed. The deep tier compares each seed with the whole search of the oracle."""
+    if regimes is not None:
+        monkeypatch.setattr(rule_e, 'BUDGET', regimes)
+    uncompared = []
     for routes in (False, True):
         _, _, _, names = claim_network(seed, routes, solved=True)
         program = claim_network(seed, routes, chosen(seed, names), solved=True)[0]
         configuration = Configuration(Request(HORIZON))
         _, failed, uncovered = oracle_of(program, configuration, [])
+        if ORACLE_TOO_LARGE in str(failed):
+            uncompared.append(str(failed))
+            continue
         record = run(program, configuration)
-        message = None if record.failure is None else record.failure.detail('message')
+        kind = None if record.failure is None else record.failure.detail('kind')
         if uncovered is not None and 'just after the moment' in str(failed):
-            assert message is not None and 'has no answer that holds just after the moment' in message, (
-                seed,
-                message,
-            )
-            assert 'switch back and forth at its bound' in message
+            assert kind == 'chattering', (seed, str(failed))
+            message = record.failure.detail('message')
+            assert 'provider.plan' in message, (seed, message)
             assert record.failure.t == pytest.approx(float(uncovered)), (seed, message)
         else:
-            assert message is None or 'just after the moment' not in message, (seed, message)
+            assert kind != 'chattering', (seed, record.failure.detail('message'))
+    if uncompared:
+        pytest.skip(f'nothing to compare with: {"; ".join(uncompared)}')
 
 
-def test_the_solver_of_seed_40_holds_no_answer_just_after_its_start_and_stops_by_name():
-    """The case that the property above finds (seed 40 of `test_claim_order`, with routes): the run
-    stops at 0 h, naming s1.water and the solver, in the engine and the oracle."""
-    _, _, _, names = claim_network(40, True, solved=True)
-    program = claim_network(40, True, chosen(40, names), solved=True)[0]
-    configuration = Configuration(Request(HORIZON))
-    _, failed, uncovered = oracle_of(program, configuration, [])
-    assert uncovered == 0 and 'provider.plan has no answer that holds just after the moment' in str(failed)
+def solver_of_seed_8():
+    """The program and the configuration of the solver of seed 8 of `test_claim_order`, with routes."""
+    _, _, _, names = claim_network(8, True, solved=True)
+    return claim_network(8, True, chosen(8, names), solved=True)[0], Configuration(Request(HORIZON))
+
+
+def test_the_solver_of_seed_8_holds_no_answer_just_after_its_start_and_stops_by_name():
+    """The case that the property above finds (`solver_of_seed_8`): the run stops at 0 h, naming
+    s0.water and the solver (the oracle too: the deep test below)."""
+    program, configuration = solver_of_seed_8()
     record = run(program, configuration)
+    assert (record.failure.t, record.failure.detail('kind')) == (0, 'chattering')
     message = record.failure.detail('message')
-    assert record.failure.t == 0 and message.startswith('s1.water: the solver provider.plan has no answer')
-    assert 'switch back and forth at its bound' in message
+    assert all(name in message for name in ('s0.water', 'provider.plan')), message
+
+
+@pytest.mark.deep
+def test_the_oracle_holds_no_answer_for_the_solver_of_seed_8_just_after_its_start():
+    """The oracle stops at 0 h with the solver of seed 8 (`solver_of_seed_8`), as the engine does. Its
+    searches of rule E there take about a minute."""
+    _, failed, uncovered = oracle_of(*solver_of_seed_8(), [])
+    assert uncovered == 0 and 'provider.plan has no answer that holds just after the moment' in str(failed)
 
 
 @pytest.mark.parametrize('target', ['flow', 'endpoint'])

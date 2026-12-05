@@ -4,10 +4,8 @@ from fractions import Fraction
 from math import isclose
 from operator import ge, gt, le, lt
 from random import Random
-from unittest.mock import patch
 
 from napkin.engine.timeline import Plan, Run, read
-from napkin.engine.timeline.declared import MovingDeclared
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -30,7 +28,8 @@ from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
 from tests.comparison_bands import band_samples
 
-WAYS = {'component': 'ComponentWay', 'sparse': 'Sparse', 'declared': 'MovingDeclared'}
+# The method that each family of cases runs on (`Way.method`).
+WAYS = {'component': 'component', 'sparse': 'sparse', 'declared': 'moving_declared'}
 TIMES = (Fraction(1, 4), Fraction(3, 4), Fraction(1))
 VARIANTS = ('co-moving', 'crossing', 'inside-band', 'departure', 'late-separation', 'band-exit')
 
@@ -38,25 +37,6 @@ VARIANTS = ('co-moving', 'crossing', 'inside-band', 'departure', 'late-separatio
 def switch_gap(scale):
     (band,) = band_samples(Configuration(Request(1)), scale, multiples=(1,))
     return Fraction(str(band))
-
-
-def _run(machine, family, case):
-    if family != 'declared':
-        return machine.run()
-    # MovingDeclared does not count its Radau evaluations against Numerics.max_evaluations.
-    # Give a chattering baseline the same deterministic stop as the other two methods.
-    evaluate = MovingDeclared._integrated_rates
-    evaluations = 0
-
-    def counted(way, at, state):
-        nonlocal evaluations
-        evaluations += 1
-        if evaluations > machine.plan.numerics.max_evaluations:
-            raise AssertionError((case, 'declared integration evaluation budget exceeded', way.time, at))
-        return evaluate(way, at, state)
-
-    with patch.object(MovingDeclared, '_integrated_rates', counted):
-        return machine.run()
 
 
 def check_switch_side(seed, family):
@@ -139,12 +119,15 @@ def check_switch_side(seed, family):
     model = builder.finish()
     keys = (Key('plant', ('level',)), Key('plant', ('delivery',)), Key('plant', ('meter', 'actual_rate')))
     config = Configuration(
-        Request(1, everything=False, keys=keys, pieces=256), numerics=Numerics(max_evaluations=512)
+        Request(1, everything=False, keys=keys, pieces=256),
+        numerics=Numerics(max_evaluations=512),
+        method='sparse' if family == 'sparse' else None,
     )
     machine = Run(Plan.of(model, config))
     case = (seed, family, variant, op.__name__, start, str(pace), str(origin), str(slope))
-    record = _run(machine, family, case)
-    actual_way = type(machine.ways.instance_of('plant.meter')).__name__
+    # Each of the three methods counts its evaluations against max_evaluations (evaluation_budget).
+    record = machine.run()
+    actual_way = machine.ways.instance_of('plant.meter').method
     assert actual_way == WAYS[family], (case, actual_way)
     assert record.failure is None and record.end == 1, (case, record.end, record.failure)
 

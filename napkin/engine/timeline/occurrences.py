@@ -2,13 +2,15 @@
 
 An occurrence is made when a start registers: at the commit of the stage or of the setup that queued
 it, or at a firing of a trigger (`moment.py`). The plan gives it its values and flows under its id,
-`receiver.event#n`, the n-th start of that event on that receiver from 0 (`plan.Plan.occurrence`).
+`receiver.event#n`, the n-th start of that event on that receiver from 0 (`plan.RunPlan.occurrence`).
 Its entry gives them values in written order (D14): its parameters take the arguments, which the
 caller evaluated (each within its parameter's entry bounds), `started` the time, `done` false and
 `active` true, then each local and each plain setting of its flows its initializer, which reads what
 is above it; a draw there is the occurrence's (`chance.py`), and a local distribution is its own. A
-stored number of an occurrence takes its size there, and its bounds. Its flows join the network at
-the settling of the round (`ways.py`).
+stored number of an occurrence takes its size there, and its bounds. A parameter is admitted within
+the band of its bound (`Run.admitted`); a local starts as a write with no traffic does, on its bound
+within the band of the value there (`Run.start_ranged`). Past the band, the run stops. Its flows join
+the network at the settling of the round (`ways.py`).
 
 Then it goes through its steps in order (spec, "Time, waiting and completion"):
 
@@ -18,19 +20,22 @@ Then it goes through its steps in order (spec, "Time, waiting and completion"):
   then 0.2 h is due at 0.3 h exactly, and the first round of a moment takes each step due within the
   time tolerance after it, as due at it; a step reached during the moment with a delay above zero
   is due later, at its own moment. Stages due together commit in the order in which their
-  occurrences were made (D5). A D that a stage or the conditions of a round reach (a start of a
-  firing, a release) and that reads a rate or a result takes them after the next settling, so a
-  solve that the round affects gives its settled answer and no read of it comes before (docs/design/decisions.md, change
-  26); what else it reads is captured when the step is reached (`delays`);
+  occurrences were made (D5). A D that reads a rate or a result takes them from the next settling
+  (docs/design/decisions.md, change 27): a D that a stage reaches, from the new share of its round,
+  and one that the conditions of a round reach (a start of a firing, a release), from the next new
+  share, so that a solve that the round affects gives its settled answer; what else it reads is
+  captured when the step is reached (`delays`);
 - `until C` is a gate: the occurrence waits there until the conditions of a round find C true
   (`triggers.py`), and goes on in that round.
 
 At the end of its steps it finishes normally (`complete`). Each of its stores that a flow or a move
-met, its own or another occurrence's, must be empty, within its tolerance, or the run fails and
-names the occurrence, the store, the amount and its unit, and the time (retirement). Each of its
-formulas, the settings of its flows included, keeps the value that it has then, or the reason why it
-has none (D7). Its flows leave the network at the settling of the round, and read zero from then on.
-`done` becomes true and `active` false: the occurrence is a stable record.
+met, its own or another occurrence's, must be empty, within the band of a residue of the store at
+zero: the band of the store there, or the roundoff of the amounts that went through it
+(`Books.band`, `Books.traffic`). Else the run fails and names the occurrence, the store, the amount
+and its unit, and the time (retirement). Each of its formulas, the settings of its flows included,
+keeps the value that it has then, or the reason why it has none (D7). Its flows leave the network at
+the settling of the round, and read zero from then on. `done` becomes true and `active` false: the
+occurrence is a stable record.
 
 **A finished occurrence is frozen** (docs/design/decisions.md, change 24 b, amended at change 29). An assignment
 and an authored move of any nonzero amount fail by name (`writable`). For each physical store of
@@ -53,17 +58,15 @@ from fractions import Fraction
 from functools import cache
 from itertools import pairwise
 
-from scipy.optimize import brentq
-
 from ...core import expr as nodes
-from ...core.errors import ExpressionError
+from ...core.errors import ExpressionError, digits
 from ...core.units import rational
 from ...program import parts as p
 from ...program.record import Unavailable
-from ...program.refs import Named, Root, This
-from ..errors import SimulationError
+from ..failures import SimulationError
+from ..locate import first_change
 from .moment import in_unit, quantity, span
-from .plan import DESCRIBED, FORMULA, RATE, RESULT, SIDES, Outside, _statements
+from .plan import DESCRIBED, FORMULA, RATE, RESULT, SIDES
 from .reads import lazily
 
 
@@ -89,8 +92,6 @@ class Live:
     active: bool = True
     met: set = field(default_factory=set)
 
-    stage_effects: tuple | None = None  # (step index, possible scheduled writes and sources)
-
     @property
     def id(self):
         return self.plan.id
@@ -106,30 +107,12 @@ class Occurrences:
         self.schedule = []  # (due, number, id, version) of the steps that wait for their time
         self.of_event = {}  # (member, event) -> its occurrences, in order
         self.gates = {}  # id -> an occurrence that waits at a gate
-        self._nodes = {}  # (id of an expression, owner) -> its node over engine names
-        self.sources = {}  # the id of such a node -> (its expression, owner, origin), for `saved.py`
         self.awaiting = []  # delays that wait for the round's settling (`delays`)
-        self._start_effects = {}  # (member, event) -> possible changes at a future firing
         self._delays = {}  # a delay's node -> the rates and results that it reads
         # The stores of finished occurrences that a present connection may meet (`carried`), found
         # when first asked from the occurrences that the run holds (`watched`).
         self._watched = None
         self.transferred = {}  # (retired store, direction) -> amounts booked since retirement
-
-    def node(self, expression, scope, origin):
-        """The node of an expression of a scope over engine names, made once."""
-        plan = self.plan
-        owner = plan.owner_of(scope)
-        key = (id(expression), owner)
-        found = self._nodes.get(key)
-        if found is None:
-            size = plan.size()
-            # The expression is kept with its node, so that its id names it while the run lasts.
-            found = self._nodes[key] = (plan.node(expression, scope, origin), expression)
-            self.sources[id(found[0])] = (expression, owner, origin)
-            if plan.size() != size:
-                plan.log.append(('node', expression, owner, origin))  # it named values (`saved.py`)
-        return found[0]
 
     # ---- starts -----------------------------------------------------------------------------------
 
@@ -166,7 +149,6 @@ class Occurrences:
             return number
 
         made = plan.occurrence(member, event, len(found), args, t, read_entry=read_entry)
-        plan.log.append(('occurrence', member, event, len(found), tuple(args), t, made.references))
         self.made += 1
         live = Live(made, self.made, t)
         self.live[made.id] = live
@@ -176,6 +158,8 @@ class Occurrences:
         for name in made.stores:
             if name in plan.stocks:
                 run.stock_state.open(name, run.env[name], node=plan.values[name].node)
+                # It opens on the exact value of its initializer, which starts within its range too.
+                self._ranged(name, run.env[name])
         for flow in made.flows:
             for connection in plan.flows[flow].connections:
                 for end in (connection.source, connection.sink):
@@ -223,9 +207,9 @@ class Occurrences:
         if not value.boolean and isinstance(number, int | float) and not isinstance(number, bool):
             number = float(number)
         if value.scale is not None:
+            # Its own scale (`Run.own_scale`); its comparison floor is its event's (`floors.Floors`).
             run.scales[name] = float(run.truth(value.scale))
-            plan.comparison_scales[name] = abs(run.scales[name])
-            plan.units.comparisons.floors.clear()
+            plan.evaluated({name: abs(run.scales[name])})
         bounds = [None, None]
         for k, bound in enumerate((value.lower, value.upper)):
             if bound is not None:
@@ -234,11 +218,7 @@ class Occurrences:
             low, high, number = run.initial_range(name, *bounds, number)
             run.bounds[name] = low, high
             parameter = value.key.steps[0] in (each.name for each in made.event.params)
-            if not low <= number <= high and not (parameter and run.admitted(name, low, high, number)):
-                raise SimulationError(
-                    f'{name} = {quantity(plan, name, number)} is outside its range '
-                    f'{span(plan, name, low, high)} at t = {run.now:g} h'
-                )
+            number = self._ranged(name, number, parameter)
         if name in made.stores:
             unit = plan.units.scale(value.unit) if value.unit else 1.0
             size = max([unit, abs(number)] + [abs(b) for b in bounds if b is not None and math.isfinite(b)])
@@ -247,22 +227,42 @@ class Occurrences:
         run.env[name] = number
         run.recorder.add(name, run.now, number, 0.0)
 
+    def _ranged(self, name, number, parameter=False):
+        """The number with which a value of an occurrence with a range starts (see the module): a
+        parameter `number` within the band of its bound (`Run.admitted`), a local on its bound within
+        the band of the value there (`Run.start_ranged`). Past the band, the run stops."""
+        run, plan = self.run, self.plan
+        low, high = run.bounds[name]
+        if parameter:
+            kept = number if run.admitted(name, low, high, number) else None
+        else:
+            kept = run.start_ranged(name, number)
+        if kept is None:
+            raise SimulationError(
+                f'{name} = {quantity(plan, name, number)} is outside its range '
+                f'{span(plan, name, low, high)} at t = {digits(run.now)} h',
+                kind='outside_range',
+            )
+        return kept
+
     def _limits(self, member, event, found):
         """`max_occurrences` and `max_active` (D6), before one more start."""
         limits, t = self.run.plan.configuration.limits, self.run.now
         name = f'{member}.{event}'
         if len(found) >= limits.max_occurrences:
             raise SimulationError(
-                f'{name} would start {len(found) + 1} times by t = {t:g} h: the limit max_occurrences '
-                f'is {limits.max_occurrences} starts of one event'
+                f'{name} would start {len(found) + 1} times by t = {digits(t)} h: the limit max_occurrences '
+                f'is {limits.max_occurrences} starts of one event',
+                kind='occurrence_limit',
             )
         active = [live for live in found if live.active]
         if len(active) >= limits.max_active:
             oldest = active[0]
             raise SimulationError(
                 f'{len(active)} occurrences of {name} are active at once (max_active = '
-                f'{limits.max_active}) and one more starts at t = {t:g} h. The oldest, {oldest.id}, '
-                f'started at {oldest.started:g} h and waits at {self._where(oldest)}.'
+                f'{limits.max_active}) and one more starts at t = {digits(t)} h. The oldest, {oldest.id}, '
+                f'started at {digits(oldest.started)} h and waits at {self._where(oldest)}.',
+                kind='occurrence_limit',
             )
 
     def _where(self, live):
@@ -270,7 +270,7 @@ class Occurrences:
         step = live.plan.event.steps[live.step]
         if isinstance(step, p.Until):
             return f'`until {nodes.notation(step.test.node)}` (step {live.step + 1})'
-        due = f', due at {live.due:g} h' if live.due is not None else ''
+        due = f', due at {digits(live.due)} h' if live.due is not None else ''
         return f'`after {nodes.notation(step.delay.node)}` (step {live.step + 1}{due})'
 
     # ---- steps ------------------------------------------------------------------------------------
@@ -293,7 +293,7 @@ class Occurrences:
             live.waiting = True
             self.gates[live.id] = live  # its condition is watched from the end of the moment
             return
-        node = self.node(step.delay, live.plan.scope, step.origin)
+        node = self.plan.bound(step.delay, live.plan.scope, step.origin)
         computed = self._computed(node)
         if computed and run.moment.phase in ('stages', 'conditions'):
             # The rates and results that it reads settle after the stages of the round (D5), and
@@ -314,7 +314,8 @@ class Occurrences:
             shown = in_unit(self.plan.units, float(delay) if isinstance(delay, Fraction) else delay, 'h')
             raise SimulationError(
                 f'the delay {nodes.notation(step.delay.node)} of {live.id} must be a duration that is not '
-                f'negative, and is {shown} at t = {run.now:g} h'
+                f'negative, and is {shown} at t = {digits(run.now)} h',
+                kind='bad_duration',
             )
         live.due = run.clock.later(run.now, delay)
         heapq.heappush(self.schedule, (live.due, live.number, live.id, live.version))
@@ -340,8 +341,8 @@ class Occurrences:
         run, plan = self.run, self.plan
         found = {}
         for leaf in plan.reads_now(plan.expansion(node)).leaves - computed:
-            dynamic = plan.dynamic.get(leaf)
-            if dynamic is not None and dynamic.steps[-1:] in (('actual_rate',), ('served_fraction',)):
+            collection = plan.collections.get(leaf)
+            if collection is not None and collection.reads_rates:
                 continue
             try:
                 found[leaf] = run.value(leaf)
@@ -377,104 +378,6 @@ class Occurrences:
                 return run.value(name)
 
             self._schedule(live, run.clock.value(node, read, run.now), step)
-
-    def scheduled_changes(self):
-        """Known due times and the names their stages may change. None means any set may change."""
-        for at, _, owner, version in self.schedule:
-            live = self.live[owner]
-            if live.version != version:
-                continue
-            if live.stage_effects is None or live.stage_effects[0] != live.step:
-                live.stage_effects = live.step, self._stage_effects(live)
-            yield at, live.stage_effects[1]
-
-    def condition_changes(self, key):
-        """What can change when a trigger fires or a waiting gate opens."""
-        kind, number = key
-        if kind == 'gate':
-            return self._stage_effects(self.live[number])
-        trigger = self.run.triggers.states[number].plan
-        event = trigger.member, trigger.event
-        if event not in self._start_effects:
-            self._start_effects[event] = self._stage_effects(None, event)
-        return self._start_effects[event]
-
-    def _stage_effects(self, live, start=None):
-        """Find possible writes, including stages reached with no delay and starts in any arm.
-        A runtime target, a flow entering or leaving, or a new rate definition can change
-        the network itself. These stages keep the ordinary calendar boundary for all sets."""
-        plan = self.plan
-        changes, visited = set(), set()
-        made = live.plan if live is not None else None
-        pending = []
-
-        def starting(event_key):
-            child = plan.events[event_key]
-            if any(isinstance(part, p.Flow) for part in child[3].locals):
-                return False
-            changes.add(('occurrences', *event_key))
-            pending.append((child[:3], child[3], 0, False))
-            return True
-
-        if made is not None:
-            pending.append((made.scope, made.event, live.step, True))
-        elif not starting(start):
-            return None
-        while pending:
-            scope, event, index, due = pending.pop()
-            member = scope[2].id
-            state = (plan.owner_of(scope), event.name, index, due)
-            if state in visited:
-                continue
-            visited.add(state)
-            for i in range(index, len(event.steps)):
-                step = event.steps[i]
-                if isinstance(step, p.Until):
-                    continue  # It may already hold at this moment.
-                if (not due or i != index) and not step.delay.reads:
-                    # An authored positive literal delay ends this chain of same-time stages.
-                    try:
-                        if self.run.clock.value(step.delay.node, {}.__getitem__, 0) > 0:
-                            break
-                    except (ExpressionError, ArithmeticError, ValueError, LookupError):
-                        return None
-                for statement in _statements(step.body):
-                    if isinstance(statement, (p.If, p.Switch)):
-                        continue  # _statements also visits both arms.
-                    if isinstance(statement, p.Assign):
-                        if isinstance(statement.value, p.Formula):
-                            return None
-                        paths = (statement.target,)
-                    elif isinstance(statement, p.Move):
-                        paths = statement.source, statement.destination
-                    elif isinstance(statement, p.Start):
-                        paths = (statement.event,)
-                    else:
-                        return None
-                    for path in paths:
-                        # Do not bind a new lookup or sample a future argument while predicting.
-                        if not isinstance(path.start, (This, Named, Root)) or len(path.steps) != 1:
-                            return None
-                        try:
-                            point = plan.resolve(path, scope, statement.origin)
-                        except Outside:
-                            return None
-                        if isinstance(statement, p.Start):
-                            if point[0] != 'event' or not starting(point[1:]):
-                                return None
-                        elif point[0] == 'value':
-                            changes.add(point[1])
-                        else:
-                            return None
-            else:
-                # The last stage can finish the occurrence at this same instant.
-                changes.add(('occurrences', member, event.name))
-                if made is not None and scope is made.scope:
-                    if made.flows:
-                        return None
-                    changes.update(made.formulas)
-                    changes.update((f'{made.id}.active', f'{made.id}.done'))
-        return changes
 
     def next_due(self):
         """The time of the next step that waits for its time, or None."""
@@ -518,7 +421,9 @@ class Occurrences:
             return
         if amount == 0:
             return
-        raise SimulationError(f'{writer}: {name} belongs to the finished occurrence {owner}, which is frozen')
+        raise SimulationError(
+            f'{writer}: {name} belongs to the finished occurrence {owner}, which is frozen', kind='frozen'
+        )
 
     def watched(self):
         """The stores of finished occurrences that a present connection may meet: kept as stores
@@ -557,11 +462,7 @@ class Occurrences:
                     {
                         start,
                         end,
-                        *(
-                            at
-                            for c in shares
-                            for at in getattr(watched[c][0], 'breaks', lambda a, b: ())(start, end)
-                        ),
+                        *(at for c in shares for at in watched[c][0].breaks(start, end)),
                     }
                 )
                 exact, measured = self.transferred.get(key, (0, 0))
@@ -580,7 +481,9 @@ class Occurrences:
                         elif excess(b) <= 0:
                             at = b
                         else:
-                            at = brentq(excess, a, b, xtol=1e-14)
+                            # The amount rises through the allowance: its root, placed as every
+                            # root of a crossing is (`locate.first_change`).
+                            at = first_change(excess, a, b, held=None)
                         # A leg that starts at zero can still cause this crossing. A permanently
                         # idle leg has no positive measure anywhere on the offending smooth span.
                         contributors = [c for c, part in zip(shares, portions) if sum(part) > 0]
@@ -592,13 +495,6 @@ class Occurrences:
             if not present:
                 self.watched().discard(store)
         cutoff = min((item[0] for item in crossings), default=end)
-        for connection, (way, interval) in watched.items():
-            # Register one physical prefix even when both endpoints are frozen.
-            amount = sum(
-                sum(interval(a, b))
-                for a, b in pairwise([start, *getattr(way, 'breaks', lambda a, b: ())(start, cutoff), cutoff])
-            )
-            way.certify(connection, start, cutoff, amount)
         if not crossings:
             self.transferred.update(windows)
             return
@@ -610,72 +506,26 @@ class Occurrences:
         )
         self._violation(cutoff, violations)
 
-    def placement(self, effects, t):
-        """Preview simultaneous gross changes. The stock ledger commits successful updates."""
-        if not self.watched():
-            return {}, None
-        totals = {}
-        contributors = {}
-        for name, delta in effects.items():
-            if not delta:
-                continue
-            leg = self.plan.connections[name]
-            for store, side in ((leg.source, 'outflow'), (leg.sink, 'inflow')):
-                if store not in self.watched():
-                    continue
-                key = store, side
-                totals[key] = totals.get(key, 0) + delta
-                if delta > 0:
-                    contributors.setdefault(key, []).append(name)
-        attempts, updated = [], {}
-        for store, side in sorted(totals, key=lambda key: (key[0], SIDES.index(key[1]))):
-            key = store, side
-            exact, measured = self.transferred.get(key, (0, 0))
-            exact += totals[key]
-            updated[key] = exact, measured
-            allowance = rational(self.plan.numerics.atol_factor) * rational(self.run.own_scale(store))
-            remaining = allowance - exact
-            if float(measured) > float(remaining) if measured else remaining < 0:
-                attempts.extend(
-                    (store, side, name, float(effects[name]), float(allowance))
-                    for name in sorted(contributors.get(key, ()), key=self.plan.number)
-                )
-        if attempts:
-            return {}, self._failure(t, tuple(item[:3] for item in attempts), tuple(attempts))
-        return updated, None
-
-    def _failure(self, cutoff, violations, attempts=()):
+    def _failure(self, cutoff, violations):
         run = self.run
         messages = []
-        for i, (store, side, connection) in enumerate(violations[:5]):
-            if attempts:
-                _, _, _, correction, allowance = attempts[i]
-                messages.append(
-                    f'the placement on {connection} would add {quantity(self.plan, store, correction)} '
-                    f'to the {side} of frozen stock {store} at t = {cutoff:g} h, exceeding '
-                    f'its allowance of {quantity(self.plan, store, allowance)}'
-                )
-                continue
+        for store, side, connection in violations[:5]:
             rate = f'{connection}.actual_rate'
             amount = in_unit(self.plan.units, run.value(rate, cutoff), self.plan.values[rate].unit)
             direction = 'out of' if side == 'outflow' else 'into'
             owner = self.frozen(store)
             messages.append(
-                f'the flow {connection} carries {amount} {direction} {store} at t = {cutoff:g} h: '
+                f'the flow {connection} carries {amount} {direction} {store} at t = {digits(cutoff)} h: '
                 f'{store} belongs to the finished occurrence {owner}, which is frozen'
             )
         if len(violations) > 5:
             messages.append(f'{len(violations) - 5} more violations')
-        problem = SimulationError('; '.join(messages))
-        problem.violations = violations
-        if attempts:
-            problem.attempts = attempts
-        return problem
+        return SimulationError('; '.join(messages), kind='frozen', details={'violations': violations})
 
     def _violation(self, cutoff, violations):
         problem = self._failure(cutoff, violations)
         self.run.ways.cut(cutoff)
-        self.run.now = self.run.accepted = cutoff
+        self.run.stand_at(cutoff)
         raise problem
 
     def waiting(self):
@@ -684,36 +534,45 @@ class Occurrences:
 
     # ---- the finish ---------------------------------------------------------------------------------
 
+    def _traffic(self, store, t):
+        """The amounts in and out of a store at t (`Books.traffic`): what the legs of its set carried
+        since the books last read it, and its moves so far; for a store that no set holds, its moves."""
+        run = self.run
+        way = run.ways.instance_of(store)
+        return run.books.moved(store) if way is None else run.books.traffic(store, way, t)
+
     def complete(self, live):
         """Normal completion (see the module)."""
         run, plan, t = self.run, self.plan, self.run.now
         made = live.plan
+        books = run.books
         for store in made.stores:
             if store not in live.met:
                 continue
             left = float(run.value(store))
-            if abs(left) > run.amount_tolerance(store, left):
+            # Empty within the band of a residue of the store at zero. Its traffic is read only past
+            # the band of the store there.
+            if abs(left) <= books.band(store, 0.0, left):
+                continue
+            if abs(left) > books.band(store, 0.0, left, self._traffic(store, t)):
                 raise SimulationError(
-                    f'{made.id} cannot finish at t = {t:g} h: its store {store} still holds '
+                    f'{made.id} cannot finish at t = {digits(t)} h: its store {store} still holds '
                     f'{quantity(plan, store, left)}. Wait for it to drain, move the rest to a named stock, '
-                    'or send it to SINK.'
+                    'or send it to SINK.',
+                    kind='retirement',
                 )
         # What is a formula at the finish freezes: a stage may have given a request or a capacity a
-        # formula, or a number in place of one.
-        observations, floors = {}, {}
+        # formula, or a number in place of one. Its floor stays its event's (`floors.Floors`).
+        observations = {}
         for name in dict.fromkeys((*made.formulas, *made.initial)):
             found = plan.values.get(name)  # none for a distribution-valued local
             if found is None or found.kind != FORMULA:
                 continue
             try:
                 frozen = run.value(name, observations=observations)
-                if type(frozen) in (float, int) and found.scale is None:
-                    floors[name] = plan.units.comparisons.frozen_floor(
-                        name, lambda n: lazily(n, run.value, plan.units, t)
-                    )
             except (ExpressionError, ArithmeticError, ValueError, LookupError, SimulationError) as problem:
                 frozen = Unavailable(
-                    f'{name} was not available when {made.id} finished at t = {t:g} h: {problem}'
+                    f'{name} was not available when {made.id} finished at t = {digits(t)} h: {problem}'
                 )
             run.frozen[name] = frozen
             run.recorder.add(name, t, frozen, 0.0)
@@ -735,10 +594,6 @@ class Occurrences:
             if observations
             else {}
         )
-        if floors:
-            plan.frozen_scales.update(floors)
-            plan.units.comparisons.floors.clear()
-            details['scales'] = tuple(floors.items())
         run.recorder.entry(t, 'finish', made.event.origin, made.id, **details)
         if run.moment.phase == 'conditions':
             run.moment.again = True

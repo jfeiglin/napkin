@@ -35,7 +35,8 @@ import numpy as np
 
 from ...distributions import FAMILIES, PERT_WEIGHT, quantile
 from ...program.config import MEDIAN
-from ..errors import SimulationError
+from ..failures import SimulationError
+from ..numerics import TAIL_DEPTH
 
 
 def uniform(seed, key):
@@ -63,19 +64,16 @@ def numeric(distribution, units, u):
 # Gauss-Legendre points and weights on [-1, 1], for the moments of a normal truncated to an
 # interval (`_tail`).
 _POINTS, _WEIGHTS = np.polynomial.legendre.leggauss(64)
-# How far into a tail its density counts: past the point where it has fallen by e^-50 from where the
-# interval starts, what is left changes no moment by a part in 1e20.
-_DEPTH = 50.0
 _HALF_LOG_TAU = 0.5 * math.log(2.0 * math.pi)
 
 
 def _tail(alpha, width):
     """The density of a standard normal on [alpha, alpha + width], alpha >= 0, as quadrature: points
     y from alpha, and the weights of the density at alpha + y relative to its value at alpha,
-    e^(-alpha y - y^2/2). The points end where that has fallen by e^-50 (`_DEPTH`), or at the end of
+    e^(-alpha y - y^2/2). The points end where that has fallen by e^-50 (`TAIL_DEPTH`), or at the end of
     the interval, so the density falls by the same factor over them however far out the tail lies:
     nothing underflows, and no mass is a difference of two masses near 1."""
-    reach = 2.0 * _DEPTH / (alpha + math.sqrt(alpha * alpha + 2.0 * _DEPTH))
+    reach = 2.0 * TAIL_DEPTH / (alpha + math.sqrt(alpha * alpha + 2.0 * TAIL_DEPTH))
     end = min(width, reach)
     y = 0.5 * end * (_POINTS + 1.0)
     return y, 0.5 * end * _WEIGHTS * np.exp(-alpha * y - 0.5 * y * y)
@@ -190,9 +188,6 @@ def described(distribution, units, which):
         # - sinh h) for h = s/2, with no cancellation.
         half = 0.5 * span
         std = low * math.sqrt(math.expm1(span) / (span * span) * 2.0 * math.exp(half) * _excess(half))
-    elif name == 'beta':
-        p, q = a
-        mean, std = p / (p + q), math.sqrt(p * q / (p + q + 1)) / (p + q)
     elif name == 'normal':
         mu, sd = a[:2]
         mean, std = mu, sd
@@ -213,7 +208,9 @@ def described(distribution, units, which):
             mean = math.exp(mu + 0.5 * sigma * sigma)
             std = mean * math.sqrt(math.expm1(sigma * sigma))
     else:
-        raise SimulationError(f'a {name} distribution has no mean or standard deviation to read')
+        raise SimulationError(
+            f'a {name} distribution has no mean or standard deviation to read', kind='no_moment'
+        )
     return mean if which == 'mean' else std
 
 
@@ -229,7 +226,9 @@ def outcome(distribution, eligible, u, site=''):
     total = sum(weight for _, weight in weights)
     if not total > 0:
         names = ', '.join(member for member, _ in weights) or 'none'
-        raise SimulationError(f'{site}: no eligible outcome has a weight to draw (eligible: {names})')
+        raise SimulationError(
+            f'{site}: no eligible outcome has a weight to draw (eligible: {names})', kind='no_outcome'
+        )
     if u is None:
         return max(weights, key=lambda pair: pair[1])[0]  # `max` keeps the first of equal weights
     if math.isinf(total):
@@ -290,7 +289,9 @@ class Chance:
         found = self.plan.draws[name]
         distribution = self.distribution(found.source, tx)
         if distribution.family != 'categorical':
-            raise SimulationError(f'{found.site}: a switch draws from a categorical distribution')
+            raise SimulationError(
+                f'{found.site}: a switch draws from a categorical distribution', kind='switch_draw'
+            )
         return distribution.outcomes
 
     def value(self, distribution, key, eligible=None, site=''):
@@ -299,7 +300,9 @@ class Chance:
         if distribution.family == 'categorical':
             return outcome(distribution, eligible, u, site)
         if eligible is not None:
-            raise SimulationError(f'{site}: a switch draws from a categorical distribution')
+            raise SimulationError(
+                f'{site}: a switch draws from a categorical distribution', kind='switch_draw'
+            )
         return numeric(distribution, self.plan.units, 0.5 if u is None else u)
 
     def draw(self, name, eligible=None, tx=None):

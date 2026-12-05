@@ -34,8 +34,6 @@ CASES = {
     'normal, one wide side': ('normal', {'mean': 0.0, 'sd': 1.0, 'min': -1.0, 'max': 30.0}),
     'lognormal': ('lognormal', {'median': 48.0, 'gsd': 1.6, 'min': 6.0, 'max': 400.0}),
     'lognormal, upper tail': ('lognormal', {'median': 1.0, 'gsd': 3.0, 'min': 500.0, 'max': 1e6}),
-    'beta': ('beta', {'a': 2.0, 'b': 5.0}),
-    'beta, U-shaped': ('beta', {'a': 0.5, 'b': 0.5}),
 }
 PROBABILITIES = [1e-9, 1e-6, 0.01, 0.25, 0.5, 0.75, 0.99, 1 - 1e-6, 1 - 1e-9]
 
@@ -45,7 +43,7 @@ def brackets(family, args, u, x):
     F(x + δ), with the tail of u computed directly (1 - F as the survival function) so that both far
     tails keep their precision. δ is ten significant digits of x, 1e-13 of the support and four
     units in the last place of x: the precision that a double holds."""
-    low, high = distributions.support(family, args)
+    low, high = args['min'], args['max']
     delta = 1e-10 * abs(x) + 1e-13 * (high - low) + 4 * np.spacing(abs(x))
     below, above = max(low, x - delta), min(high, x + delta)
     with mp.workdps(oracle.DIGITS):
@@ -58,8 +56,7 @@ def brackets(family, args, u, x):
 @pytest.mark.parametrize('case', list(CASES))
 def test_each_quantile_matches_the_family_s_own_cdf(case):
     family, args = CASES[case]
-    assert distributions.problems(family, args) == []
-    low, high = distributions.support(family, args)
+    low, high = args['min'], args['max']
     x = distributions.quantile(family, args, np.array(PROBABILITIES))
     assert np.all(np.diff(x) >= 0) and np.all((low <= x) & (x <= high))
     for u, value in zip(PROBABILITIES, x):
@@ -77,12 +74,6 @@ def test_a_closed_form_quantile_holds_to_the_last_digits(family):
             got = distributions.quantile(family, args, u)
             want = oracle.quantile(family, args, u)
             assert abs(mp.mpf(float(got)) - want) <= 8 * 2**-52 * abs(want), (case, u)
-
-
-@pytest.mark.parametrize('case', list(CASES))
-def test_the_central_value_of_a_number_is_its_median(case):
-    family, args = CASES[case]
-    assert brackets(family, args, 0.5, distributions.central(family, args))
 
 
 @pytest.mark.parametrize('case', list(CASES))
@@ -112,49 +103,11 @@ def test_a_far_truncation_keeps_every_quantile_inside_its_bounds():
     assert all(brackets(family, args, u[k], x[k]) for k in (0, 499, 999))
 
 
-def test_a_bernoulli_is_true_above_one_minus_p():
-    p = 0.3
-    u = np.array([1e-9, 0.5, 0.7, np.nextafter(0.7, 1), 1 - 1e-9])
-    assert distributions.quantile('bernoulli', {'p': p}, u).tolist() == [False, False, False, True, True]
-    assert distributions.quantile('bernoulli', {'p': 0}, u).tolist() == [False] * 5
-    assert distributions.quantile('bernoulli', {'p': 1}, u).tolist() == [True] * 5
-    # The central value is the more likely one; at p = 1/2 it is false.
-    assert [distributions.central('bernoulli', {'p': p}) for p in (0.3, 0.5, 0.7)] == [False, False, True]
-
-
 def test_a_categorical_picks_the_value_whose_share_holds_u():
     args = {'a': 0.5, 'b': 0.0, 'c': 0.25, 'd': 0.25}
     u = np.array([1e-9, 0.5, np.nextafter(0.5, 1), 0.75, np.nextafter(0.75, 1), 1 - 1e-9])
     # Each value holds its share of (0, 1) in the order listed; a value of probability 0 holds none.
     assert distributions.quantile('categorical', args, u).tolist() == [0, 0, 2, 2, 3, 3]
-    # The central value is the most likely one; on a tie, the first that is listed.
-    assert distributions.central('categorical', args) == 0
-    assert distributions.central('categorical', {'a': 0.25, 'b': 0.375, 'c': 0.375}) == 1
-
-
-@pytest.mark.parametrize(
-    ('family', 'args'),
-    [
-        ('uniform', {'min': 2.0, 'max': 2.0}),
-        ('uniform', {'min': 3.0, 'max': 2.0}),
-        ('triangular', {'min': 1.0, 'mode': 4.0, 'max': 3.0}),
-        ('pert', {'min': 1.0, 'mode': 0.5, 'max': 3.0}),
-        ('loguniform', {'min': 0.0, 'max': 3.0}),
-        ('normal', {'mean': 0.0, 'sd': 0.0, 'min': -1.0, 'max': 1.0}),
-        ('normal', {'mean': 0.0, 'sd': 1.0, 'min': 1.0, 'max': -1.0}),
-        # So far in the tail that a double holds none of its probability.
-        ('normal', {'mean': 0.0, 'sd': 1.0, 'min': 40.0, 'max': 41.0}),
-        ('lognormal', {'median': 1.0, 'gsd': 1.0, 'min': 0.5, 'max': 2.0}),
-        ('lognormal', {'median': 1.0, 'gsd': 2.0, 'min': 0.0, 'max': 2.0}),
-        ('beta', {'a': 0.0, 'b': 1.0}),
-        ('bernoulli', {'p': 1.5}),
-        ('categorical', {'a': 0.5, 'b': 0.4}),
-        ('categorical', {'a': 1.5, 'b': -0.5}),
-        ('uniform', {'min': 0.0, 'max': math.inf}),
-    ],
-)
-def test_invalid_arguments_have_a_problem(family, args):
-    assert distributions.problems(family, args)
 
 
 @settings(derandomize=True, max_examples=100, deadline=None, database=None)
@@ -165,7 +118,7 @@ def test_invalid_arguments_have_a_problem(family, args):
 )
 def test_quantiles_rise_with_u_stay_inside_the_support_and_invert_the_cdf(case, u, v):
     family, args = CASES[case]
-    low, high = distributions.support(family, args)
+    low, high = args['min'], args['max']
     x, y = distributions.quantile(family, args, np.array([min(u, v), max(u, v)]))
     assert low <= x <= y <= high
     assert brackets(family, args, u, float(distributions.quantile(family, args, u)))

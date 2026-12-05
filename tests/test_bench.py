@@ -66,7 +66,7 @@ def written(made, family, n, template, part):
 def reads(made, family, n, path):
     """The origins of the parts that a value of a family's run can read (its evidence trail)."""
     model, record = made(family, n)
-    found = napkin.report(record, model.program, model.configuration, [path], [0], model=model.declared)
+    found = napkin.report(record, model.program, model.configuration, [path], [0], table=model.table)
     return {used.origin for used in found.values[0].trail}
 
 
@@ -231,13 +231,10 @@ PLACES = {
     'field': [
         '/x/napkin/engine/allocation.py',
         '/x/napkin/engine/solve/fair.py',
+        '/x/napkin/engine/solve/highs.py',
         '/x/napkin/engine/timeline/network.py',
-        '/x/napkin/engine/timeline/selection.py',
         '/x/napkin/engine/timeline/declared.py',
-        *(
-            f'/x/napkin/engine/continuous/{name}.py'
-            for name in ('fields', 'kernels', 'bounds', 'system', 'highs')
-        ),
+        *(f'/x/napkin/engine/continuous/{name}.py' for name in ('kernels', 'system')),
     ],
     'solver': [
         '/x/napkin/engine/continuous/integrate.py',
@@ -253,7 +250,6 @@ PLACES = {
         '/x/napkin/engine/timeline/run.py',
         '/x/napkin/engine/timeline/component.py',
         '/x/napkin/engine/timeline/moment.py',
-        '/x/napkin/engine/continuous/segment.py',
     ],
     'reporting': ['/x/napkin/engine/report.py'],
     'other': [
@@ -290,20 +286,16 @@ def test_the_expression_file_is_split_between_analysis_and_evaluation():
     for name in measure.ANALYSIS:
         assert measure.group_of((file, 1, name)) == 'analysis'
     assert measure.group_of((file, 1, '_evaluate')) == 'expressions'
-    # The typed nodes, the contracts of the operations, the units, the intervals and the proof on the
-    # faces are analysis; the code of a value is not.
-    for name in ('expr', 'ops', 'units', 'intervals', 'faces'):
+    # The typed nodes, the contracts of the operations, the units and the intervals are analysis; the
+    # code of a value is not.
+    for name in ('expr', 'ops', 'units', 'intervals'):
         assert measure.group_of((f'/x/napkin/core/{name}.py', 1, 'read')) == 'analysis'
     assert measure.group_of(('/x/napkin/core/evaluation.py', 1, 'function')) == 'expressions'
     # A function inside an analysis function has another name: its place in the file says it. The file
-    # here is a small one with two analysis functions and an evaluation function.
+    # here is a small one with an analysis function and an evaluation function.
     inside = (
         'def names_in(source):\n'
         '    def walk(node):\n'
-        '        return node\n'
-        '\n'
-        'def domain_prover():\n'
-        '    def prove(node):\n'
         '        return node\n'
         '\n'
         'def evaluate():\n'
@@ -311,11 +303,10 @@ def test_the_expression_file_is_split_between_analysis_and_evaluation():
         '        return 0\n'
     )
     spans = measure.analysis_spans(inside)
-    assert spans == ((1, 3), (5, 7))
-    for line, name in ((3, 'walk'), (7, 'prove')):
-        assert measure.group_of((file, line, name), spans) == 'analysis'
-        assert measure.group_of((file, line, name)) == 'expressions'
-    assert measure.group_of((file, 11, 'value'), spans) == 'expressions'
+    assert spans == ((1, 3),)
+    assert measure.group_of((file, 3, 'walk'), spans) == 'analysis'
+    assert measure.group_of((file, 3, 'walk')) == 'expressions'
+    assert measure.group_of((file, 7, 'value'), spans) == 'expressions'
     # Each analysis function and class at the top of the real file has a span.
     source = Path(expressions.__file__).read_text(encoding='utf-8')
     spans = measure.analysis_spans(source)
@@ -325,7 +316,7 @@ def test_the_expression_file_is_split_between_analysis_and_evaluation():
 
 
 def test_a_helper_gives_its_time_to_the_functions_that_call_it():
-    field = ('/x/napkin/engine/continuous/fields.py', 5, 'rates')
+    field = ('/x/napkin/engine/continuous/kernels.py', 5, 'rates')
     scheduler = ('/x/napkin/engine/timeline/run.py', 7, 'settle')
     resolve = ('/x/napkin/model/model.py', 9, 'resolve')
     built_in = ('~', 0, '<built-in method builtins.sum>')
@@ -422,8 +413,8 @@ def test_a_function_that_the_profiler_gives_no_entry_of_its_own_keeps_its_time()
     def code(file, line, name):
         return SimpleNamespace(co_filename=file, co_firstlineno=line, co_name=name)
 
-    field = code('/x/napkin/engine/continuous/fields.py', 10, 'rates')
-    lost = code('/x/napkin/engine/continuous/fields.py', 352, 'solve_it')
+    field = code('/x/napkin/engine/continuous/kernels.py', 10, 'rates')
+    lost = code('/x/napkin/engine/continuous/kernels.py', 352, 'solve_it')
     helper = code('/x/site-packages/library.py', 5, 'helper')
     call = Entry(code=lost, callcount=3, reccallcount=0, inlinetime=2.0, totaltime=2.5, calls=None)
     entries = [
@@ -432,9 +423,9 @@ def test_a_function_that_the_profiler_gives_no_entry_of_its_own_keeps_its_time()
         Entry(code=helper, callcount=3, reccallcount=0, inlinetime=0.5, totaltime=0.5, calls=None),
     ]
     stats = measure.profile_stats(SimpleNamespace(getstats=lambda: entries))
-    key = ('/x/napkin/engine/continuous/fields.py', 352, 'solve_it')
+    key = ('/x/napkin/engine/continuous/kernels.py', 352, 'solve_it')
     assert stats[key][:4] == (3, 3, 2.0, 2.5)
-    assert stats[key][4] == {('/x/napkin/engine/continuous/fields.py', 10, 'rates'): (3, 3, 2.0, 2.5)}
+    assert stats[key][4] == {('/x/napkin/engine/continuous/kernels.py', 10, 'rates'): (3, 3, 2.0, 2.5)}
     found = measure.attribution(stats)
     assert found['seconds'] == pytest.approx(3.5)
     assert found['groups']['field']['own_seconds'] == pytest.approx(3.0)

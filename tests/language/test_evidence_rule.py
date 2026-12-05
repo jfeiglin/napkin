@@ -442,11 +442,11 @@ def test_json_evidence_preserves_the_exact_decimal(tmp_path, shared, token):
 
 
 @pytest.mark.parametrize('exponent', [0.5, 0.1])
-def test_fractional_exponents_agree_across_model_and_datum_unit_notations(tmp_path, exponent):
+def test_fractional_exponents_agree_between_the_model_and_a_datum(tmp_path, exponent):
     library = evidence_library()
     library['units']['scaled'] = {'dimensions': {'time': exponent}, 'scale': 1, 'description': 'Time power.'}
     library['assumptions'] = []
-    library['claims'] = [fixture_claim('C-ACCESS', data={'threshold': {'value': 1, 'unit': 'scaled^2'}})]
+    library['claims'] = [fixture_claim('C-ACCESS', data={'threshold': {'value': 1, 'unit': 'scaled*scaled'}})]
     text = """scenario "Time power"
     horizon 1 h
     library "../library"

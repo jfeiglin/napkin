@@ -56,30 +56,28 @@ manifest of what it holds (R-A4a-07, R-A4a-08).
   requested values read under the definitions and occurrences of its trace
   (`engine/timeline/record.requested`). A run past its budget stops where its record ends,
   before any later stop.
-- **The budget** (`Record.within`, R-A4a-07): Count the trajectory pieces and actual stock
-  postings of the requested values that the record keeps, including postings at the cutoff. At an
-  inclusive cutoff, the record can hold one extra point for each stock.
-  Only a point added to show the exact balance is exempt. An exclusive budget stop has no such
-  point.
+- **The budget** (`Record.within`, R-A4a-07): Count every piece of the requested values that the
+  record keeps, a piece at the cutoff too.
   If the complete record exceeds the budget, find the last check time for which the pieces
   strictly before that time fit. The record ends before all rounds at that time. Its failure
   entry names the budget. A read at or after that time gives `Unavailable`. Only requested
   values use the budget. At a breakpoint the run checks the complete prefix before it gives
-  a checkpoint. Older records that do not include check times use the first excess opening
-  as their cutoff, unless the caller supplies the check times.
+  a checkpoint.
 """
 
 from __future__ import annotations
 
+import math
 from bisect import bisect_left, bisect_right
-from dataclasses import dataclass, replace
-from fractions import Fraction
+from dataclasses import dataclass, field, fields, replace
 from functools import cached_property
 from typing import Any
 
-from ..core.units import rational
+from ..core.errors import digits
+from .config import Numerics
 from .refs import Number
 
+# The kinds of an entry of a trace: the recorder writes no other (`engine.timeline.record.Recorder.entry`).
 KINDS = (
     'start',
     'finish',
@@ -92,13 +90,17 @@ KINDS = (
     'edit',
     'pause',
     'failure',
-    # Near-ties that no other entry carries, each written only with its `near` detail.
+    # Near-ties that no other entry carries, each with its `near` detail: a contact also with the time
+    # that the engine located, a stock departure also with its `departure`. A 'settle' with no `near`
+    # notes an answer of rule E that is not its one fixed point, in its `sharing` detail.
     'miss',
     'skip',
     'release',
     'settle',
     'contact',
     'rate_unresolved',  # A committed step whose explicit-time input could not be bounded.
+    'rest',  # A segment that rests on a switch, with its alpha (docs/design/decisions.md, change 38).
+    'repel',  # A segment that leaves a switch whose two sides move the state away, by the side rule.
 )
 
 
@@ -180,27 +182,20 @@ class Piece:
         """The value of the piece at a time at or after its own."""
         if isinstance(self.value, (bool, str, Unavailable)):
             return self.value
-        if isinstance(self.value, Fraction):
-            # Keep a posted remainder until the public value at the requested time is rounded.
-            if self.curve is not None:
-                increase = rational(self.curve.increase(time - self.t))
-            elif self.rate:
-                increase = rational(self.rate) * (rational(time) - rational(self.t))
-            else:
-                increase = 0
-            return float(self.value + increase)
         if self.curve is not None:
             return self.value + self.curve.increase(time - self.t)
         return self.value if self.rate == 0 else self.value + self.rate * (time - self.t)
 
 
-@dataclass(frozen=True)
-class BalancePoint(Piece):
-    """A held point added to a stock or its direct alias to show the exact balance at an inclusive cutoff."""
-
-
 def _start(piece):
     return piece.t
+
+
+def charged(histories, before=math.inf):
+    """The pieces of histories that the budget charges (see the module): of each, every piece that
+    starts before a time, all of them by default. The record (`Record.within`) and the run as it goes
+    (`engine.timeline.record.Recorder.check_budget`) count with it."""
+    return sum(bisect_left(history.pieces, before, key=_start) for history in histories)
 
 
 @dataclass(frozen=True)
@@ -209,12 +204,6 @@ class History:
 
     key: Key
     pieces: tuple[Piece, ...]
-
-    def charged_pieces(self):
-        """Count trajectory pieces and actual postings. Exclude the final exact-balance point, if present."""
-        if self.pieces and isinstance(self.pieces[-1], BalancePoint):
-            return len(self.pieces) - 1
-        return len(self.pieces)
 
     def at(self, time):
         """The value at a time: the last piece at or before it. A value that did not exist yet is a
@@ -253,18 +242,29 @@ class Entry:
 
 @dataclass(frozen=True)
 class Manifest:
-    """What a record holds: the horizon, and every value (`everything`) or only those of `keys`."""
+    """What a record holds: the horizon, and every value (`everything`) or only those of `keys`; the
+    method that the configuration of the run chose (`config.Configuration.method`), None where the
+    engine chose the method of each set; and the numerical settings of the run (`config.Numerics`),
+    under which a reader works out the values that the record does not keep, as the run did."""
 
     horizon: Number
     everything: bool = True
     keys: tuple[Key, ...] = ()
 
-    comparison_factor: float = 1e-9
+    # Each declared scale as the run evaluated it: of a value of a member or of the root at the start of
+    # the run, which its floor reads; of a value of an occurrence at its start, its own scale, which a
+    # reader's tolerance reads (its floor is its event's).
     comparison_scales: tuple[tuple[str, float], ...] = ()
     # First committed installation at which each mixed time-dependent rate was outside the pulse guard.
     unchecked_time_rates: tuple[tuple[str, Number], ...] = ()
-    # Distinct quota check times, in increasing order. Older records have no check clock.
-    check_times: tuple[float, ...] | None = None
+    # Distinct quota check times, in increasing order.
+    check_times: tuple[float, ...] = ()
+    method: str | None = None
+    numerics: Numerics = field(default_factory=Numerics)
+    # The residue of each stock that has one, by its engine name: what its level gained apart from its
+    # legs, at its contacts and over its steps (docs/design/decisions.md, change 37), to where the run
+    # stopped. A record that a budget cuts (`Record.within`) holds none.
+    residues: tuple[tuple[str, float], ...] = ()
 
     def names(self, key):
         """Whether a record with this manifest holds the value of a key: every value, or a key of its
@@ -308,6 +308,11 @@ class Record:
             object.__setattr__(self, '_index', index)
         return index[key]
 
+    def __getstate__(self):
+        """The fields of the record, which a copy and a pickle take: what it keeps beside them (the
+        index of its histories, the engine's reader of it) is made again where a read needs it."""
+        return {found.name: getattr(self, found.name) for found in fields(self)}
+
     @property
     def stop(self):
         """The entry that ends the record before its horizon: the failure, or the `pause` of a stop
@@ -331,11 +336,11 @@ class Record:
         if stop is None:
             return None
         if stop.kind == 'failure' and stop.detail('budget') is not None:
-            return f'the record stops at {float(stop.t):g} h: {stop.detail("message")}'
+            return f'the record stops at {digits(stop.t)} h: {stop.detail("message")}'
         if stop.kind == 'failure':
-            return f'the run failed at {float(stop.t):g} h: {stop.detail("message") or "the run failed"}'
+            return f'the run failed at {digits(stop.t)} h: {stop.detail("message") or "the run failed"}'
         return (
-            f'the run stopped at {float(stop.t):g} h at the breakpoint {stop.detail("breakpoint")}, '
+            f'the run stopped at {digits(stop.t)} h at the breakpoint {stop.detail("breakpoint")}, '
             f'before {stop.part}'
         )
 
@@ -345,7 +350,7 @@ class Record:
         stop = self.stop
         if stop is None or time < stop.t or (time == stop.t and stop.detail('budget') is None):
             return None
-        return Unavailable(f'{self.stopped()}: the record holds no value at {float(time):g} h')
+        return Unavailable(f'{self.stopped()}: the record holds no value at {digits(time)} h')
 
     def unavailable(self, key, time):
         """Why the record holds no value of a key at a time (see the module): a time before the run
@@ -353,9 +358,12 @@ class Record:
         when it holds one. Every reader asks this first."""
         time = float(time)
         if time < 0:
-            return f'the record holds no value at {time:g} h: the run starts at 0 h'
+            return f'the record holds no value at {digits(time)} h: the run starts at 0 h'
         if time > self.manifest.horizon:
-            return f'the record holds no value at {time:g} h: it reaches to its horizon, {float(self.manifest.horizon):g} h'
+            return (
+                f'the record holds no value at {digits(time)} h: it reaches to its horizon, '
+                f'{digits(self.manifest.horizon)} h'
+            )
         later = self.after(time)
         if later is not None:
             return later.reason
@@ -394,10 +402,8 @@ class Record:
         the cutoff and keep the original basis of each earlier curve.
         """
         check_times = self.manifest.check_times
-        if check_times is None:
-            raise ValueError('a record without check times cannot be cut to a budget of pieces')
         held = [history for history in self.histories if self.manifest.names(history.key)]
-        if sum(history.charged_pieces() for history in held) <= pieces:
+        if charged(held) <= pieces:
             # Tightening a previously trimmed budget can select the same boundary.
             # The earlier excess still ends the record, now under the tighter limit.
             prior = self.failure.detail('budget') if self.failure is not None else None
@@ -405,9 +411,7 @@ class Record:
                 return self
             end = self.end
         else:
-            times = sorted(
-                float(piece.t) for history in held for piece in history.pieces[: history.charged_pieces()]
-            )
+            times = sorted(float(piece.t) for history in held for piece in history.pieces)
             end = times[pieces]
         # All openings at end are excluded. Exactly the check times through
         # this first excess can therefore have a completed prefix within budget.
@@ -431,7 +435,7 @@ class Record:
             'failure',
             '',
             '',
-            (('message', message), ('budget', pieces)),
+            (('message', message), ('kind', 'record_budget'), ('budget', pieces)),
         )
         covered = tuple(row for row in self.manifest.unchecked_time_rates if row[1] < end)
         started = {entry.owner for entry in trace if entry.kind == 'start'}
@@ -440,8 +444,13 @@ class Record:
             for name, scale in self.manifest.comparison_scales
             if (owner := occurrence_owner(name)) is None or owner in started
         )
+        # The residues are the run's to where it stopped, past the end of the prefix: a prefix holds none.
         manifest = replace(
-            self.manifest, unchecked_time_rates=covered, comparison_scales=scales, check_times=check_times
+            self.manifest,
+            unchecked_time_rates=covered,
+            comparison_scales=scales,
+            check_times=check_times,
+            residues=(),
         )
         return Record(manifest, tuple(histories), (*trace, failure), failure)
 

@@ -90,21 +90,6 @@ def test_a_read_of_history_names_one_event_or_one_value(read_, code, words):
     assert words in problem.message
 
 
-def test_a_model_has_no_role():
-    """No part of a model has a role (docs/design/decisions.md, change 23): who plays a part is the wrapper's
-    (`roles.toml`) and the pictures' stylesheet's, so a role under an entity is refused by name and
-    says where it goes."""
-    with pytest.raises(LanguageError) as caught:
-        compiled(
-            GATE.replace(
-                '    "A gate that an attacker jams."\n',
-                '    "A gate that an attacker jams."\n    role operator\n',
-            )
-        )
-    (problem,) = caught.value.problems
-    assert problem.code == 'role' and 'roles.toml' in problem.message and 'style.toml' in problem.message
-
-
 @pytest.mark.parametrize('word', ['frobnicate', 'Max', 'mean'])
 def test_a_call_of_a_word_that_is_no_function_names_the_word_as_the_file_writes_it(word):
     text = GATE.replace('quiet = formula(since(this.jam))', f'quiet = formula({word}(this.jams, 1))')

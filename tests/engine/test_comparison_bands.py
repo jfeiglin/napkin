@@ -21,6 +21,7 @@ from napkin.program.build import (
 )
 from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
+from tests import texts
 from tests.comparison_bands import band_samples
 from tests.engine.test_solver_memberships import plant
 from tests.reference.from_program import run_of, value_at
@@ -176,46 +177,56 @@ def test_each_relation_at_its_own_scale(magnitude, reader):
 
 @pytest.mark.parametrize('through_choice', [False, True], ids=['direct', 'selected-formula'])
 def test_sparse_template_filters_each_member_at_its_own_scale(through_choice):
-    """All four tanks hold the same small signal. Only the rows with scale 1 L
-    count it as zero. Their requests start at 1 L/h, the finer rows' at 7 L/h."""
+    """All four tanks hold the same small signal. Only the rows with scale 1 L count it as zero: their
+    requests start at 1 L/h, the finer rows' at 7 L/h. A choice of a coarse and a fine value has the
+    larger floor of the two on every row (docs/language/numerics.md): every row counts the signal as
+    zero. A signal outside both bands is zero on no row."""
+    from napkin.engine.field import at_start
     from napkin.engine.timeline import Plan, Run
-    from napkin.engine.timeline.sparse import Sparse
     from napkin.program.build import endpoint, flow, ifelse, input_
 
-    cfg = Configuration(Request(1))
-    _, sample_l = band_samples(cfg, 0.001)
-    b = Builder(UNITS)
-    supply = b.entity('supply', value('stock', 'L', 100, lower=0))
-    extra = ()
-    signal = this.signal
-    if through_choice:
-        extra = (
-            value('coarse', 'L', sample_l, scale=1),
-            value('fine', 'L', sample_l, scale=0.001),
-            value('selected', 'L', formula(ifelse(this.resolution > q(0.1, 'L'), this.coarse, this.fine))),
+    cfg = Configuration(Request(1), method='sparse')
+
+    def requests(sample_l):
+        b = Builder(UNITS)
+        supply = b.entity('supply', value('stock', 'L', 100, lower=0))
+        extra = ()
+        signal = this.signal
+        if through_choice:
+            extra = (
+                value('coarse', 'L', sample_l, scale=1),
+                value('fine', 'L', sample_l, scale=0.001),
+                value(
+                    'selected', 'L', formula(ifelse(this.resolution > q(0.1, 'L'), this.coarse, this.fine))
+                ),
+            )
+            signal = this.selected + q(0, 'L')
+        cell = b.template(
+            'Cell',
+            input_('resolution', 'L', 1),
+            value('signal', 'L', sample_l, scale=this.resolution),
+            *extra,
+            value('water', 'L', 1, lower=0, inflow=endpoint(capacity=q(12, 'L/h'))),
+            flow(
+                'fill',
+                supply.stock,
+                this.water,
+                request=formula(ifelse(signal == q(0, 'L'), this.water / q(1, 'h'), q(7, 'L/h'))),
+            ),
         )
-        signal = this.selected + q(0, 'L')
-    cell = b.template(
-        'Cell',
-        input_('resolution', 'L', 1),
-        value('signal', 'L', sample_l, scale=this.resolution),
-        *extra,
-        value('water', 'L', 1, lower=0, inflow=endpoint(capacity=q(12, 'L/h'))),
-        flow(
-            'fill',
-            supply.stock,
-            this.water,
-            request=formula(ifelse(signal == q(0, 'L'), this.water / q(1, 'h'), q(7, 'L/h'))),
-        ),
-    )
-    b.table('cells', cell, [{'resolution': x} for x in (1, 0.001, 1, 0.001)])
-    program = b.finish()
-    timeline = Run(Plan.of(program, cfg))
-    assert all(isinstance(way, Sparse) for way in timeline.prepare()[2])
-    record = run(program, cfg)
-    assert record.failure is None
-    names = [Key(f'cells[{i}]', ('fill', 'actual_rate')) for i in range(4)]
-    assert [series.values[0] for series in read(record, program, names, [0])] == [1, 7, 1, 7]
+        b.table('cells', cell, [{'resolution': x} for x in (1, 0.001, 1, 0.001)])
+        program = b.finish()
+        timeline = Run(Plan.of(program, cfg))
+        assert all(way.method == 'sparse' for way in at_start(timeline)[2])
+        record = run(program, cfg)
+        assert record.failure is None
+        names = [Key(f'cells[{i}]', ('fill', 'actual_rate')) for i in range(4)]
+        return [series.values[0] for series in read(record, program, names, [0])]
+
+    _, inside = band_samples(cfg, 0.001)  # outside the fine band, inside the coarse one
+    _, outside = band_samples(cfg, 1)
+    assert requests(inside) == ([1, 1, 1, 1] if through_choice else [1, 7, 1, 7])
+    assert requests(outside) == [7, 7, 7, 7]
 
 
 def test_two_declared_solvers_keep_their_concrete_rows_comparison_scales():
@@ -265,13 +276,13 @@ def test_two_declared_solvers_keep_their_concrete_rows_comparison_scales():
 
 def test_an_inclusive_guard_does_not_prove_a_roundoff_value_nonnegative():
     """x = -1e-11 holds x >= 0 but has no real square root."""
-    from napkin.core import expr, intervals
+    from napkin.core import intervals
     from napkin.core.errors import ExpressionError
     from napkin.core.units import UnitRegistry
 
     prove = intervals.prover({'x': (-1, 1)}, UnitRegistry({}))
     with pytest.raises(ExpressionError, match='sqrt argument is nonnegative'):
-        prove(expr.read('sqrt(x) if x >= 0 else 0'))
+        prove(texts.read('sqrt(x) if x >= 0 else 0'))
 
 
 @pytest.mark.parametrize('reader', ['engine', 'reference'])
@@ -295,31 +306,77 @@ def test_a_solver_locals_inverted_domain_uses_its_own_band(reader):
 
 
 @pytest.mark.parametrize('reader', ['engine', 'reference'])
-def test_a_redefined_alias_reads_the_scale_of_its_definition_at_the_requested_time(reader):
-    """The same sample lies inside the old alias's coarse band and outside the new fine band."""
+@pytest.mark.parametrize('declared', ['coarse', 'fine'])
+def test_a_redefined_alias_has_the_largest_floor_of_every_definition(reader, declared):
+    """At 1 h the alias of one value becomes an alias of the other, of a coarse value and a fine one in
+    either order. Its floor is the larger of every definition that the program can make, the coarse
+    1 L, before the change as after: a sample inside the coarse band and outside the fine one is zero
+    at both times, a sample outside both bands at neither."""
     cfg = Configuration(Request(1))
-    _, sample_l = band_samples(cfg, 0.001)
-    b = Builder(UNITS)
-    b.entity(
-        'tank',
-        value('coarse', 'L', sample_l, scale=1),
-        value('fine', 'L', sample_l, scale=0.001),
-        value('alias', 'L', formula(this.coarse)),
-        value('zero', BOOL, formula(this.alias == q(0, 'L'))),
-        event('change', after(q(1, 'h'), assign(this.alias, formula(this.fine)))),
-    )
-    b.setup(start(named('tank').change))
-    program = b.finish()
-    key = Key('tank', ('zero',))
-    if reader == 'reference':
-        oracle, failure = run_of(program, cfg)
-        assert failure is None
-        values = tuple(value_at(oracle, program, key, t) for t in (1, 0))
-    else:
+    later = 'fine' if declared == 'coarse' else 'coarse'
+
+    def zero(sample_l):
+        b = Builder(UNITS)
+        b.entity(
+            'tank',
+            value('coarse', 'L', sample_l, scale=1),
+            value('fine', 'L', sample_l, scale=0.001),
+            value('alias', 'L', formula(getattr(this, declared))),
+            value('zero', BOOL, formula(this.alias == q(0, 'L'))),
+            event('change', after(q(1, 'h'), assign(this.alias, formula(getattr(this, later))))),
+        )
+        b.setup(start(named('tank').change))
+        program = b.finish()
+        key = Key('tank', ('zero',))
+        if reader == 'reference':
+            oracle, failure = run_of(program, cfg)
+            assert failure is None
+            return tuple(value_at(oracle, program, key, t) for t in (1, 0))
         record = run(program, cfg)
         assert record.failure is None
-        values = read(record, program, [key], [1, 0])[0].values
-    assert values == (False, True)
+        return read(record, program, [key], [1, 0])[0].values
+
+    _, inside = band_samples(cfg, 0.001)
+    _, outside = band_samples(cfg, 1)
+    assert zero(inside) == (True, True)
+    assert zero(outside) == (False, False)
+
+
+@pytest.mark.parametrize('reader', ['engine', 'reference'])
+def test_a_request_that_a_stage_can_capture_has_the_floor_of_its_unit(reader):
+    """At 1 h a stage puts the number that the fine formula of a request gives in place of it. The
+    number counts with the size of its unit, 1 L/h, and the request has the larger floor of its two
+    definitions, before the capture as after: a sample inside that band and outside the fine one is
+    zero at each time, a sample outside it at none."""
+    from napkin.program.build import SINK, flow
+
+    cfg = Configuration(Request(2))
+
+    def zero(sample):
+        b = Builder(UNITS)
+        b.entity(
+            'tank',
+            value('stock', 'L', 1, lower=0),
+            value('fine', 'L/h', sample, scale=1e-12),
+            flow('pipe', this.stock, SINK, request=formula(this.fine)),
+            value('zero', BOOL, formula(this.pipe.request == q(0, 'L/h'))),
+            event('capture', after(q(1, 'h'), assign(this.pipe.request, this.fine))),
+        )
+        b.setup(start(named('tank').capture))
+        program = b.finish()
+        key, times = Key('tank', ('zero',)), (1, 0, 2)
+        if reader == 'reference':
+            oracle, failure = run_of(program, cfg)
+            assert failure is None
+            return tuple(value_at(oracle, program, key, at) for at in times)
+        record = run(program, cfg)
+        assert record.failure is None
+        return read(record, program, [key], list(times))[0].values
+
+    _, inside = band_samples(cfg, 0.001)
+    _, outside = band_samples(cfg, 1)
+    assert zero(inside) == (True, True, True)
+    assert zero(outside) == (False, False, False)
 
 
 @pytest.mark.parametrize('reader', ['engine', 'reference'])
@@ -347,8 +404,6 @@ def test_a_starting_predicate_reads_a_later_fields_declared_scale(reader):
 @pytest.mark.parametrize('reader', ['engine', 'reference'])
 def test_a_fine_concentration_keeps_its_scale_in_inline_and_named_arithmetic(reader):
     """The concentration exceeds its fine band and falls inside a band based on the coarse scale."""
-    from napkin.program.build import ifelse
-
     u = 'mol/m3'
     b = Builder({**UNITS, 'mol': {'substance': 1}, 'm3': {'volume': 1}})
     fields = [
@@ -356,8 +411,6 @@ def test_a_fine_concentration_keeps_its_scale_in_inline_and_named_arithmetic(rea
         value('coarse', u, 0, scale=1),
         value('offset', u, formula(this.c + q(0, u))),
         value('fixed', u, formula(this.offset), scale=1),
-        value('fine_first', BOOL, False),
-        value('chosen', u, formula(ifelse(this.fine_first, this.coarse, this.offset))),
     ]
     zero = q(0, u)
     checks = {
@@ -367,8 +420,6 @@ def test_a_fine_concentration_keeps_its_scale_in_inline_and_named_arithmetic(rea
         'overridden': this.fixed > zero,
         'peers': this.c + this.coarse > zero,
         'peers_reversed': this.coarse + this.c > zero,
-        'selected': this.chosen > zero,
-        'selected_inline': ifelse(this.fine_first, this.coarse, this.offset) > zero,
     }
     b.entity('tank', *fields, *(value(k, BOOL, formula(v)) for k, v in checks.items()))
     assert values(b.finish(), Configuration(Request(1)), checks, reader) == [
@@ -378,9 +429,37 @@ def test_a_fine_concentration_keeps_its_scale_in_inline_and_named_arithmetic(rea
         False,
         False,
         False,
-        True,
-        True,
     ]
+
+
+@pytest.mark.parametrize('reader', ['engine', 'reference'])
+def test_a_choice_has_the_larger_floor_of_its_sides(reader):
+    """A choice of a coarse value and a fine formula, named or inline, has the larger floor of the two,
+    whichever side its condition selects (docs/language/numerics.md): the selected fine concentration
+    lies inside the coarse band, and a concentration outside both bands is positive."""
+    from napkin.program.build import ifelse
+
+    u = 'mol/m3'
+    zero = q(0, u)
+    checks = {
+        'selected': this.chosen > zero,
+        'selected_inline': ifelse(this.fine_first, this.coarse, this.offset) > zero,
+    }
+
+    def positive(c):
+        b = Builder({**UNITS, 'mol': {'substance': 1}, 'm3': {'volume': 1}})
+        fields = [
+            value('c', u, c, scale=1e-12),
+            value('coarse', u, 0, scale=1),
+            value('offset', u, formula(this.c + q(0, u))),
+            value('fine_first', BOOL, False),
+            value('chosen', u, formula(ifelse(this.fine_first, this.coarse, this.offset))),
+        ]
+        b.entity('tank', *fields, *(value(k, BOOL, formula(v)) for k, v in checks.items()))
+        return values(b.finish(), Configuration(Request(1)), checks, reader)
+
+    assert positive(1e-12) == [False, False]
+    assert positive(2e-9) == [True, True]
 
 
 @pytest.mark.parametrize('reader', ['engine', 'reference'])
@@ -405,20 +484,23 @@ def test_a_rescaled_quantity_and_its_literal_threshold_keep_the_same_band(reader
     ]
 
 
-def test_sparse_expression_uses_the_selected_rows_scale():
-    """The coarse rows' 1e-9 L band contains 5e-11 L; the fine rows' 1e-12 L band excludes it."""
+def test_a_sparse_choice_has_the_larger_floor_of_its_sides_on_each_row():
+    """On each row one side of the choice has the scale 1 L and the other 0.001 L: the choice has the
+    larger floor, whichever side the row selects. Its 1e-9 L band contains 5e-11 L on every row, and
+    5e-9 L lies outside both bands on every row."""
     import numpy as np
 
-    from napkin.core import arrays, expr
+    from napkin.core import arrays
     from napkin.core.units import UnitRegistry
 
     units = UnitRegistry({})
     scales = {'a': 1.0, 'b': 0.001}
     units.comparisons.named = lambda n: (1, scales[n])
-    node = expr.read('(c + 0 if pick else d + 0) > 0')
-    env = {'c': np.full(4, 5e-11), 'd': np.full(4, 5e-11), 'pick': np.array([True, True, False, False])}
+    node = texts.read('(c + 0 if pick else d + 0) > 0')
     bindings = {'c': ('a', 'b', 'a', 'b'), 'd': ('b', 'a', 'b', 'a'), 'pick': ('a',) * 4}
-    assert list(arrays.values(node, env, units, 4, bindings)) == [False, True, True, False]
+    for sample, expected in ((5e-11, [False] * 4), (5e-9, [True] * 4)):
+        env = {'c': np.full(4, sample), 'd': np.full(4, sample), 'pick': np.array([True, True, False, False])}
+        assert list(arrays.values(node, env, units, 4, bindings)) == expected
 
 
 @pytest.mark.parametrize('reader', ['engine', 'reference'])
@@ -444,50 +526,56 @@ def test_repeated_reads_of_one_quantity_have_the_same_floor_as_a_literal_multipl
 
 
 @pytest.mark.parametrize('reader', ['engine', 'reference'])
-def test_a_named_choice_reads_only_its_selected_scale_at_the_requested_time(reader):
-    """The value stays 1e-12 L. Its old floor is 1 L; its new floor is 1e-12 L.
-    Dividing by zero in the unselected arm would fail the run."""
+def test_a_named_choice_has_the_largest_floor_of_its_sides_at_every_time(reader):
+    """The fine side's scale is 1e-12 L, the coarse side's 1 L. Before and after the switch the choice
+    has the larger floor, 1 L: a value of 1e-12 L lies inside its band, and a value outside both bands
+    is positive at each time. The unselected arm divides by zero: a floor evaluates no side, and a
+    division by zero adds nothing to it."""
     from napkin.program.build import ifelse
 
-    b = Builder(UNITS)
-    b.entity(
-        'tank',
-        value('fine', 'L', 1e-12, scale=1e-12),
-        value('coarse', 'L', 1e-12, scale=1),
-        value('switched', BOOL, False),
-        value('choice', 'L', formula(ifelse(this.switched, this.fine, this.coarse))),
-        value(
-            'guarded',
-            'L',
-            formula(ifelse(this.switched, this.choice, ifelse(this.switched, this.fine / 0, this.choice))),
-        ),
-        value('positive', BOOL, formula(this.guarded > q(0, 'L'))),
-        event('narrow', after(q(1, 'h'), assign(this.switched, True))),
-    )
-    b.setup(start(named('tank').narrow))
-    program, cfg = b.finish(), Configuration(Request(1))
-    key = Key('tank', ('positive',))
-    if reader == 'reference':
-        oracle, failed = run_of(program, cfg)
-        assert failed is None
-        found = tuple(value_at(oracle, program, key, t) for t in (1, 0, 1))
-    else:
+    def positive(amount):
+        b = Builder(UNITS)
+        b.entity(
+            'tank',
+            value('fine', 'L', amount, scale=1e-12),
+            value('coarse', 'L', amount, scale=1),
+            value('switched', BOOL, False),
+            value('choice', 'L', formula(ifelse(this.switched, this.fine, this.coarse))),
+            value(
+                'guarded',
+                'L',
+                formula(
+                    ifelse(this.switched, this.choice, ifelse(this.switched, this.fine / 0, this.choice))
+                ),
+            ),
+            value('positive', BOOL, formula(this.guarded > q(0, 'L'))),
+            event('narrow', after(q(1, 'h'), assign(this.switched, True))),
+        )
+        b.setup(start(named('tank').narrow))
+        program, cfg = b.finish(), Configuration(Request(1))
+        key = Key('tank', ('positive',))
+        if reader == 'reference':
+            oracle, failed = run_of(program, cfg)
+            assert failed is None
+            return tuple(value_at(oracle, program, key, t) for t in (1, 0, 1))
         record = run(program, cfg)
         assert record.failure is None
-        found = read(record, program, [key], [1, 0, 1])[0].values
-    assert found == (True, False, True)
+        return read(record, program, [key], [1, 0, 1])[0].values
+
+    assert positive(1e-12) == (False, False, False)
+    assert positive(2e-9) == (True, True, True)
 
 
 @pytest.mark.deep
 @pytest.mark.parametrize('power', [0.5, 1, 2, 3])
 def test_a_power_transforms_the_floor_in_the_results_units(power):
     """x = 1e-12 is a billion bands above zero. Its power has the same relative margin."""
-    from napkin.core import arrays, evaluation, expr
+    from napkin.core import arrays, evaluation
     from napkin.core.units import UnitRegistry
 
     units = UnitRegistry({})
     units.comparisons.named = lambda name: (1, 1e-12)
-    n = expr.read(f'x ** {power} > 0')
+    n = texts.read(f'x ** {power} > 0')
     env = {'x': 1e-12}
     assert evaluation.value(n, env, units)
     assert evaluation.program([], [n], units=units, write=False)(env, units) == (True,)
@@ -495,33 +583,39 @@ def test_a_power_transforms_the_floor_in_the_results_units(power):
 
 
 @pytest.mark.parametrize('reader', ['engine', 'checkpoint', 'reference'])
-def test_an_indexed_occurrence_keeps_the_selected_scale_when_its_formula_freezes(reader):
-    """The 1e-12 L sample finishes at hour one with a 1e-12 L scale.
-    Changing the live source to the coarse arm at hour two leaves that sample positive."""
-    from napkin.engine.timeline import Plan, Run
+@pytest.mark.parametrize('other', [1, 1e-12], ids=['coarse', 'fine'])
+def test_an_occurrence_formula_has_the_floor_of_its_declared_unit(reader, other):
+    """The sample, a formula of an occurrence, chooses a value of scale 1e-12 L or one of scale
+    `other`: its floor is the size of its declared unit, 1 L, as for each occurrence of its event,
+    whatever it can choose, while it runs, when it finishes at hour one and after the source changes
+    sides at hour two, also through a checkpoint. A sample of 1e-12 L lies inside that band at each
+    time, and a sample outside it is positive."""
+    from napkin.engine.timeline import Plan, Run, dumps, loads
     from napkin.program.build import ifelse, t
-    from napkin.program.checkpoint import Breakpoint, dumps, loads
+    from napkin.program.checkpoint import Breakpoint
 
-    b = Builder(UNITS)
-    tank = b.entity(
-        'tank',
-        value('fine', 'L', 1e-12, scale=1e-12),
-        value('coarse', 'L', 1e-12, scale=1),
-        value('pick', BOOL, True),
-        event(
-            'job', value('sample', 'L', formula(ifelse(this.pick, this.fine, this.coarse))), after(q(1, 'h'))
-        ),
-        event('change', after(q(2, 'h'), assign(this.pick, False))),
-        value('sample_positive', BOOL, formula(this.job.occurrences.at(t).sample > q(0, 'L'))),
-    )
-    b.setup(start(tank.job), start(tank.change))
-    p, cfg = b.finish(), Configuration(Request(3))
-    key, times = Key('tank', ('sample_positive',)), [3, 0, 1, 2]
-    if reader == 'reference':
-        oracle, failure = run_of(p, cfg)
-        assert failure is None
-        found = [value_at(oracle, p, key, at) for at in times]
-    else:
+    def positive(amount):
+        b = Builder(UNITS)
+        tank = b.entity(
+            'tank',
+            value('fine', 'L', amount, scale=1e-12),
+            value('coarse', 'L', amount, scale=other),
+            value('pick', BOOL, True),
+            event(
+                'job',
+                value('sample', 'L', formula(ifelse(this.pick, this.fine, this.coarse))),
+                after(q(1, 'h')),
+            ),
+            event('change', after(q(2, 'h'), assign(this.pick, False))),
+            value('sample_positive', BOOL, formula(this.job.occurrences.at(t).sample > q(0, 'L'))),
+        )
+        b.setup(start(tank.job), start(tank.change))
+        p, cfg = b.finish(), Configuration(Request(3))
+        key, times = Key('tank', ('sample_positive',)), [3, 0, 1, 2]
+        if reader == 'reference':
+            oracle, failure = run_of(p, cfg)
+            assert failure is None
+            return [value_at(oracle, p, key, at) for at in times]
         if reader == 'checkpoint':
             machine = Run(Plan.of(p, cfg), (Breakpoint('tank.change.step[0]'),))
             checkpoint = machine.run()
@@ -529,38 +623,47 @@ def test_an_indexed_occurrence_keeps_the_selected_scale_when_its_formula_freezes
         else:
             record = run(p, cfg)
         assert record.failure is None
-        found = read(record, p, [key], times)[0].values
-    assert list(found) == [True] * len(times)
+        return list(read(record, p, [key], times)[0].values)
+
+    assert positive(1e-12) == [False] * 4
+    assert positive(2e-9) == [True] * 4
 
 
 @pytest.mark.parametrize('reader', ['engine', 'reference'])
-def test_a_table_key_forwards_the_selected_rows_comparison_scale(reader):
-    """At 1 h the table switches to row 1. Its fine band separates the same sample from zero."""
+def test_a_table_key_has_the_largest_floor_of_the_rows_it_can_select(reader):
+    """At 1 h the table switches from row 0, whose scale is 1 L, to row 1, whose scale is 0.001 L. The
+    keyed read can select either row: its floor is the larger, 1 L, at each time. A sample inside the
+    coarse band and outside the fine one is zero at each time; a sample outside both bands is
+    positive."""
     from napkin.program.build import input_, t
 
     cfg = Configuration(Request(2))
-    _, sample_l = band_samples(cfg, 0.001)
-    b = Builder(UNITS)
-    row = b.template(
-        'Reading',
-        input_('hour', 'h', 0),
-        input_('resolution', 'L', 1),
-        value('sample', 'L', sample_l, scale=this.resolution),
-    )
-    b.table('readings', row, [{'hour': 0, 'resolution': 1}, {'hour': 1, 'resolution': 0.001}])
-    sample = row.instances.by('hour').at(t).sample
-    b.entity('tank', value('positive', BOOL, formula(sample > q(0, 'L'))))
-    program = b.finish()
-    key, times = Key('tank', ('positive',)), (1, 0, 2)
-    if reader == 'reference':
-        oracle, failed = run_of(program, cfg)
-        assert failed is None
-        found = tuple(value_at(oracle, program, key, at) for at in times)
-    else:
+
+    def positive(sample_l):
+        b = Builder(UNITS)
+        row = b.template(
+            'Reading',
+            input_('hour', 'h', 0),
+            input_('resolution', 'L', 1),
+            value('sample', 'L', sample_l, scale=this.resolution),
+        )
+        b.table('readings', row, [{'hour': 0, 'resolution': 1}, {'hour': 1, 'resolution': 0.001}])
+        sample = row.instances.by('hour').at(t).sample
+        b.entity('tank', value('positive', BOOL, formula(sample > q(0, 'L'))))
+        program = b.finish()
+        key, times = Key('tank', ('positive',)), (1, 0, 2)
+        if reader == 'reference':
+            oracle, failed = run_of(program, cfg)
+            assert failed is None
+            return tuple(value_at(oracle, program, key, at) for at in times)
         record = run(program, cfg)
         assert record.failure is None
-        found = read(record, program, [key], list(times))[0].values
-    assert found == (True, False, True)
+        return read(record, program, [key], list(times))[0].values
+
+    _, inside = band_samples(cfg, 0.001)
+    _, outside = band_samples(cfg, 1)
+    assert positive(inside) == (False, False, False)
+    assert positive(outside) == (True, True, True)
 
 
 @pytest.mark.parametrize(
@@ -586,12 +689,12 @@ def test_finite_comparisons_keep_the_scale_through_large_and_small_intermediates
     Exact cancellation leaves zero uncertainty from that quantity."""
     import numpy as np
 
-    from napkin.core import arrays, evaluation, expr
+    from napkin.core import arrays, evaluation
     from napkin.core.units import UnitSystem
 
     registry = UnitSystem({'huge': {'dimensions': {'volume': 1}, 'scale': 1e200}})
     registry.comparisons.named = lambda n: (1.0, scale if n == 'x' else 1e200)
-    node = expr.read(expression)
+    node = texts.read(expression)
     env = {'x': 1.0, 'y': 1.0}
     assert evaluation.value(node, env, registry) == wanted
     assert evaluation.program([], [node], units=registry, write=False)(env, registry) == (wanted,)
@@ -615,25 +718,29 @@ def test_a_large_floor_gives_a_finite_band_before_comparing():
     """A 1e310 floor has a 1e301 band. The squares 1e300 and 1e302 lie on opposite sides."""
     import numpy as np
 
-    from napkin.core import arrays, evaluation, expr
+    from napkin.core import arrays, evaluation
     from napkin.core.units import UnitRegistry
 
     units = UnitRegistry({})
     units.comparisons.named = lambda n: (1.0, 1e155)
-    n = expr.read('x ** 2 > 0')
+    n = texts.read('x ** 2 > 0')
     env = {'x': np.array([1e150, 1e151])}
     assert [evaluation.value(n, {'x': x.item()}, units) for x in env['x']] == [False, True]
     assert list(arrays.values(n, env, units, 2, {'x': ('x0', 'x1')})) == [False, True]
 
 
-def test_a_frozen_formula_keeps_a_large_intermediate_floor_through_checkpoint():
-    """After restore, dividing the frozen scale of 1e400 gives a finite band smaller than the offset."""
-    from napkin.engine.timeline import Plan, Run
+@pytest.mark.parametrize('multiple', [0.1, 10])
+def test_an_occurrence_formula_without_a_unit_counts_as_one_through_a_checkpoint(multiple):
+    """The square of a value of scale 1e200 is a formula of an occurrence with no unit: its floor is
+    one, as for each occurrence of its event, while it runs and after it finishes, also through a
+    checkpoint. Divided by 1e200 its floor is 1e-200, so the band follows the offset: an offset of a
+    tenth of the band at 1e200 is positive, as one of ten such bands."""
+    from napkin.engine.timeline import Plan, Run, dumps, loads
     from napkin.program.build import t
-    from napkin.program.checkpoint import Breakpoint, dumps, loads
+    from napkin.program.checkpoint import Breakpoint
 
     cfg = Configuration(Request(3))
-    _, offset = band_samples(cfg, 1e200)
+    (offset,) = band_samples(cfg, 1e200, multiples=(multiple,))
     b = Builder(UNITS)
     tank = b.entity(
         'tank',
@@ -647,8 +754,9 @@ def test_a_frozen_formula_keeps_a_large_intermediate_floor_through_checkpoint():
     machine = Run(Plan.of(program, cfg), (Breakpoint('tank.read_later.step[0]'),))
     stopped = loads(dumps(machine.run()))
     restored = Run.restored(Plan.of(program, cfg), stopped).resume()
-    assert restored.failure is None
-    assert read(restored, program, [Key('tank', ('positive',))], [3])[0].values == (True,)
+    for record in (run(program, cfg), restored):
+        assert record.failure is None
+        assert read(record, program, [Key('tank', ('positive',))], [3, 0])[0].values == (True, True)
 
 
 @pytest.mark.parametrize(('scale', 'separate'), [(2e158, True), (4e158, False)])
@@ -657,12 +765,12 @@ def test_a_gap_and_band_outside_float_range_compare_at_their_own_magnitudes(scal
     band and is inside the 4e308 band. Both modeled operands remain finite."""
     import numpy as np
 
-    from napkin.core import arrays, evaluation, expr
+    from napkin.core import arrays, evaluation
     from napkin.core.units import UnitRegistry
 
     units = UnitRegistry({})
     units.comparisons.named = lambda n: (1.0, scale if n == 'x' else 1e159)
-    n = expr.read('x*y + 1.7e308 > -1.7e308')
+    n = texts.read('x*y + 1.7e308 > -1.7e308')
     env = {'x': 0.0, 'y': 0.0}
     assert evaluation.value(n, env, units) == separate
     assert evaluation.program([], [n], units=units, write=False)(env, units) == (separate,)

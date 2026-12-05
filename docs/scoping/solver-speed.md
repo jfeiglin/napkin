@@ -54,7 +54,8 @@ outside the repository and are not part of the archive. The scripts make them ag
 - The problems: the network of A3 as the bench of the solve library forms it
   (`scratch/rewrite/b1/solve/bench.py` at commit `af5428b`). The cases are the four cases of A3:
   normal need, need x1.45, 1,000 routes down ("damaged"), and need x1.7. Also the problem that the
-  engine forms for the same network at its first solve (`tools/bench/port/s5-engine/bench.py`).
+  engine forms for the same network at its first solve (`tools/bench/port/s5-engine/bench.py`,
+  at commit `17271d5` in the history).
 - Each candidate solved the same problem as the step of the library. For the distance step, it is
   the face at the start of that step. For fair sharing, it is the face and the basis after the
   objective.
@@ -132,7 +133,7 @@ process and in two, with one thread.
 [Change 18](../design/decisions.md#change-18) takes the speedups that give the same answers up to the
 tolerances of the steps. All three keep the rules of the selection order, and none adds a tolerance.
 
-1. **A stock held at both bounds is one equality** (`napkin/engine/timeline/declared.py`,
+1. **A stock held at both bounds is one equality** (`napkin/engine/timeline/former.py`,
    `Former.problem`). The engine wrote such a stock, for example one held at 0 Wh, as two rows of
    opposite sign. The step of the objective makes one of them an equality, and the other keeps a
    slack in the distance step. At 30,000 places, this gave a Newton system of 316,000 unknowns
@@ -166,8 +167,8 @@ The new times, with the bench of the solve library (`scratch/rewrite/b1/solve/be
 | 3,000 damaged | 0.2 s | 0.5 s, 9 programs | 0.7 s | 1.4 s, 2.1 s |
 | 3,000 x1.7 | 0.3 s | 3.9 s | 1.2 s | 4.2 s, 5.3 s |
 
-The bench of the engine (`tools/bench/port/s5-engine/bench.py`, two solves over 48 h) gave these
-times. At 3,000 places, the run takes 18.2 s instead of 31.7 s, and the solve library 5.9 s instead
+The bench of the engine (`tools/bench/port/s5-engine/bench.py`, at commit `17271d5` in the
+history, two solves over 48 h) gave these times. At 3,000 places, the run takes 18.2 s instead of 31.7 s, and the solve library 5.9 s instead
 of 21.8 s. At 30,000 places, the first solve, at normal supply, takes 166 s (459 fair-sharing
 programs, 25 renewals, 445 + 3 Newton steps). Before, it did not finish in 45 minutes. The second
 solve, with the supply cut to 0.8 at 24 h, is a case of shortage. It did not finish in the 10.6

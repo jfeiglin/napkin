@@ -1,0 +1,11 @@
+# Section 4.5 of the audit. By design: a rate that switches on a level, with no side that holds.
+# The run stops at 5 h: "chattering".
+scenario "Make while the stock is at or below a level"
+    horizon 24 h
+
+plant:
+    stock: L = 20 L in [0 L,]
+    flow make: SOURCE -> this.stock
+        request = formula(3 L/h if this.stock <= 10 L else 0 L/h)
+    flow sell: this.stock -> SINK
+        request = 2 L/h

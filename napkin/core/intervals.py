@@ -26,14 +26,12 @@ when the module is read.
 
 from __future__ import annotations
 
-import ast
 import copy
 import itertools
 import math
 from collections import ChainMap
 
 from . import evaluation, expr, ops
-from .comparisons import UnresolvedScale, against, numeric_gap_band
 from .errors import ExpressionError
 
 # Marks in a context: some narrowed interval has no value; a condition narrows an expression that is
@@ -97,14 +95,9 @@ class _Kept:
 
 
 def _single(condition):
-    """(left, operation, right) of a comparison of two values, else None. The operation is None for a
-    comparison that the language does not have: it narrows nothing."""
+    """(left, operation, right) of a comparison of two values, else None."""
     if isinstance(condition, expr.Compare) and len(condition.ops) == 1:
         return condition.operands[0], condition.ops[0], condition.operands[1]
-    if isinstance(condition, expr.Foreign):
-        tree = condition.tree
-        if isinstance(tree, ast.Compare) and len(tree.ops) == 1:
-            return expr.of_tree(tree.left), None, expr.of_tree(tree.comparators[0])
     return None
 
 
@@ -268,23 +261,16 @@ class _Prover:
         flags = bool(context.get(EMPTY)), bool(context.get(GUARDED))
         return (bounds, nonzero, flags) if bounds or nonzero or any(flags) else ()
 
-    def known_value(self, node, context):
-        """Evaluate from the single-valued names of this branch, including a scale's selector."""
+    def constant_value(self, node, context):
+        """A fixed numeric threshold in this branch, from its single-valued names, else None."""
         env = {}
         for name in expr.names(node):
             pair = context.get(name)
             if isinstance(pair, tuple) and pair[0] == pair[1]:
                 env[name] = pair[0]
         try:
-            return evaluation.value(node, env, self.registry)
-        except (ExpressionError, ValueError, KeyError, OverflowError, ZeroDivisionError) as problem:
-            raise UnresolvedScale from problem
-
-    def constant_value(self, node, context):
-        """A fixed numeric threshold in this branch, else None."""
-        try:
-            result = self.known_value(node, context)
-        except UnresolvedScale:
+            result = evaluation.value(node, env, self.registry)
+        except (ExpressionError, ValueError, KeyError, OverflowError, ZeroDivisionError):
             return None
         return float(result) if isinstance(result, (int, float)) and not isinstance(result, bool) else None
 
@@ -323,7 +309,6 @@ class _Prover:
                         other,
                         context.get('t'),
                         self.registry.comparisons,
-                        lambda node: self.known_value(node, context),
                     )
                     if result is not None and result != positive:
                         return context.new_child({EMPTY: True})
@@ -344,28 +329,19 @@ class _Prover:
         if not positive:
             op = OPPOSITE.get(op)
         policy = self.registry.comparisons
-        read = lambda node: self.known_value(node, context)  # noqa: E731
         if policy.factor < 1 and op in ('gt', 'lt', 'ne'):
             # With one fixed operand, the closed comparison band is an interval.
             # All of this cell can be inside a large declared band even if its
             # ends lie on the strict side of the mathematical equality.
             ends = (upper,) if op == 'gt' else (lower,) if op == 'lt' else (lower, upper)
-            try:
-                if all(
-                    math.isfinite(x) and not policy.ordered(op, left, other, x, right, read) for x in ends
-                ):
-                    updated[EMPTY] = True
-                    return updated
-            except UnresolvedScale:
-                pass
+            if all(math.isfinite(x) and not policy.ordered(op, left, other, x, right) for x in ends):
+                updated[EMPTY] = True
+                return updated
         # For an inclusive predicate a nearby value on either side can also hold.
         # If |x| supplies the band, the outer edge is right / (1 - factor).
         near_low = near_high = right
         if op in ('ge', 'le', 'eq'):
-            try:
-                gap = policy.band(left, other, right, right, read=read)
-            except UnresolvedScale:
-                return context  # an unknown floor cannot narrow an inclusive condition
+            gap = policy.band(left, other, right, right)
             edge = right / (1 - policy.factor) if policy.factor < 1 else math.copysign(math.inf, right)
             near_low = min(right - gap, edge)
             near_high = max(right + gap, edge)
@@ -445,8 +421,6 @@ class _Prover:
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 return (float(value), float(value))
             return WHOLE
-        if isinstance(node, expr.Foreign):
-            return _foreign(self, node, context, seen)
         handler = TABLE.get(ops.operation_of(node))
         if handler is None:
             return _unknown_call(self, node.args, context, seen)
@@ -620,14 +594,7 @@ def _within(prover, node, context, seen):
     if low <= high:
         return (0, 1)
     policy = prover.registry.comparisons
-    try:
-        reversed_ = policy.ordered(
-            'gt', *node.args[1:], low, high, read=lambda n: prover.known_value(n, context)
-        )
-    except UnresolvedScale:
-        # Only the known operands give a guaranteed band across all possible choices.
-        reversed_ = against('gt', *numeric_gap_band(policy.factor, 0, low, high))
-    if reversed_:
+    if policy.ordered('gt', *node.args[1:], low, high):
         raise ExpressionError('Cannot prove the ends of a membership test are ordered')
     return (0, 1)
 
@@ -679,28 +646,6 @@ def _unknown_call(prover, args, context, seen):
     can be any number. A call with no argument is an IndexError, as it was."""
     if not [prover.bounded(arg, context, seen) for arg in args]:
         raise IndexError('list index out of range')
-    return WHOLE
-
-
-def _foreign(prover, node, context, seen):
-    """A part that is outside the language: the parts inside it are read, and its value can be any
-    number. A model with such a part is rejected before any proof, by the rules for units."""
-    tree = node.tree
-    if isinstance(tree, ast.Compare):
-        for item in (tree.left, *tree.comparators):
-            prover.bounded(expr.of_tree(item), context, seen)
-        return (0, 1)
-    if isinstance(tree, ast.UnaryOp):
-        return prover.bounded(expr.of_tree(tree.operand), context, seen)
-    if isinstance(tree, ast.BinOp):
-        prover.bounded(expr.of_tree(tree.left), context, seen)
-        prover.bounded(expr.of_tree(tree.right), context, seen)
-        return WHOLE
-    if isinstance(tree, ast.Call):
-        name, args = tree.func.id, [expr.of_tree(arg) for arg in tree.args]
-        if name in expr.FUNCTIONS:  # a function of the language with keywords, which are not read
-            return TABLE[name](prover, expr.call(name, args), context, seen)
-        return _unknown_call(prover, args, context, seen)
     return WHOLE
 
 
@@ -772,10 +717,7 @@ class _Prove:
         if isinstance(node, (bool, int, float)):
             node = expr.written(node)
         elif not isinstance(node, expr.Node):
-            raise TypeError(
-                f'an expression to prove is a node or a number, not {type(node).__name__}: read a '
-                'text with napkin.core.expr.read'
-            )
+            raise TypeError(f'an expression to prove is a node or a number, not {type(node).__name__}')
         return self.made.asked_of(node)
 
     def over(self, ranges):

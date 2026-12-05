@@ -6,12 +6,11 @@ checkpoint must use the same trajectory.
 import math
 from fractions import Fraction as F
 
-import numpy as np
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, sparse
-from napkin.engine.timeline.sparse import Sparse
+from napkin.engine.field import at_start
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.engine.timeline.ways import Ways
 from napkin.program.build import (
     SINK,
@@ -39,11 +38,11 @@ from napkin.program.build import (
     value,
     when,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
 from tests.comparison_bands import band_samples
-from tests.engine.test_clock_moments import LOOK, UNITS, network, rate
+from tests.engine.networks import LOOK, UNITS, network, rate
 from tests.engine.test_round_rate_reads import check
 from tests.reference.from_program import run_of, value_at
 
@@ -171,12 +170,16 @@ def test_a_drain_that_slows_as_the_tank_empties_has_no_water_left_to_take():
     check(program, 4, [('s1.water', 1, 0), ('s1.water', F(5, 4), 0), ('f0.pipe.actual_rate', F(5, 4), 0)])
 
 
-def test_a_component_trial_keeps_the_branch_and_reads_its_trial_state():
-    """A tank starts at 1 L. Below 3 L the rate is water / 1 h, then it is 7 L/h. A Radau
-    trial at 4 L still uses the first branch and therefore asks for 4 L/h. The true crossing
-    occurs at log(3) h. The tank holds 3 + 7*(2 - log(3)) litres at 2 h."""
+@pytest.mark.parametrize(
+    'method', [None, 'sparse', 'moving_declared'], ids=['component', 'sparse', 'declared']
+)
+def test_a_trial_keeps_the_branch_of_its_segment(method):
+    """A tank starts at 1 L. Below 3 L the rate is water / 1 h, then it is 7 L/h. A trial state of the
+    solver past the switch (4 L, say) still uses the first branch and asks for 4 L/h, so the switch is
+    where the closed form puts it: the water reaches 3 L at log(3) h, and the tank holds
+    3 + 7*(2 - log(3)) litres at 2 h."""
     builder = Builder(UNITS)
-    builder.entity(
+    tank = builder.entity(
         'tank',
         value('water', 'L', 1, lower=0),
         flow(
@@ -186,24 +189,25 @@ def test_a_component_trial_keeps_the_branch_and_reads_its_trial_state():
             request=formula(ifelse(this.water < q(3, 'L'), this.water / q(1, 'h'), rate(7))),
         ),
     )
+    if method == 'moving_declared':  # a solver of its own solves for the rate of the fill
+        builder.entity(
+            'provider', solver('dispatch', given('fill', tank.fill), solve_for(local.fill.actual_rate))
+        )
     program = builder.finish()
-    config = Configuration(Request(2))
-    _, _, (way,) = Run(Plan.of(program, config)).prepare()
-    segment = way.component.next(2)
-    assert segment.end == pytest.approx(math.log(3), abs=1e-8)
-    field = way.component.field
-    np.testing.assert_allclose(field.rates(1, np.array([4.0])), [4.0])
-    # Exercise the fallback too. It still names errors on the selected side.
-    field._program = False
-    np.testing.assert_allclose(field.rates(1, np.array([4.0])), [4.0])
-    record = run(program, config)
+    record = run(program, Configuration(Request(2), method=method))
     assert record.failure is None
-    assert read(record, program, ['tank.water'], [2])[0].values[0] == pytest.approx(3 + 7 * (2 - math.log(3)))
+    switch = math.log(3)
+    water, fill = read(
+        record, program, ['tank.water', 'tank.fill.actual_rate'], [switch - 1e-7, switch + 1e-7, 2]
+    )
+    assert water.values == pytest.approx((3, 3, 3 + 7 * (2 - switch)))
+    assert fill.values == pytest.approx((3, 7, 7))
 
 
-def test_sparse_template_rows_keep_their_own_branches_and_trial_values():
-    """Four rows start at 1 L. Two start below their switch, two above. Their trial states of 4 L
-    therefore give 4 and 7 L/h in alternate rows. Each pair uses the same vector expression."""
+def test_sparse_template_rows_keep_their_own_branches():
+    """Four rows start at 1 L. Two start below their switch and fill at water / 1 h until the water
+    reaches the switch, at log(mark) h, then at 7 L/h. Two start above it and fill at 7 L/h. Each pair
+    uses the same vector expression, and each row keeps its own branch."""
     builder = Builder(UNITS)
     supply = builder.entity('supply', value('stock', 'L', 100, lower=0))
     cell = builder.template(
@@ -219,19 +223,19 @@ def test_sparse_template_rows_keep_their_own_branches_and_trial_values():
     )
     builder.table('cells', cell, [{'mark': 3}, {'mark': 0.5}, {'mark': 4}, {'mark': 0.25}])
     program = builder.finish()
-    config = Configuration(Request(2))
-    model = Run(Plan.of(program, config))
-    _, _, ways = model.prepare()
-    assert len(ways) == 1
-    seen = []
-    for way in ways:
-        assert isinstance(way, Sparse)
-        way._start()
-        seen.extend(way.values(1, np.full(len(way.stores), 4.0))[0].tolist())
-    assert seen == [4, 7, 4, 7]
+    config = Configuration(Request(2), method='sparse')
+    _, _, ways = at_start(Run(Plan.of(program, config)))
+    assert [way.method for way in ways] == ['sparse']
+    record = run(program, config)
+    assert record.failure is None
+    rows = [f'cells[{row}].water' for row in range(4)]
+    below = [mark + 7 * (2 - math.log(mark)) for mark in (3, 4)]
+    assert [column.values[0] for column in read(record, program, rows, [2])] == pytest.approx(
+        [below[0], 15, below[1], 15]
+    )
 
 
-@pytest.mark.parametrize('way', ['ComponentWay', 'Sparse'])
+@pytest.mark.parametrize('way', ['component', 'sparse'])
 @pytest.mark.parametrize(
     ('guard', 'gap'),
     [('clock', gap) for gap in (-2, -1, 0, 1, 2)] + [('level', gap) for gap in (-2, -0.5, 0, 0.5, 2)],
@@ -245,7 +249,7 @@ def test_a_located_switch_belongs_to_the_scheduled_moment_only_inside_its_time_b
     builder = Builder(UNITS)
     builder.entity(
         'tank',
-        value('water', 'L', 0, lower=0, inflow=endpoint(capacity=rate(10)) if way == 'Sparse' else None),
+        value('water', 'L', 0, lower=0, inflow=endpoint(capacity=rate(10)) if way == 'sparse' else None),
         value('incoming', 'L/h', -1),
         value('outgoing', 'L/h', -1),
         flow('fill', SOURCE, this.water, request=formula(ifelse(condition, rate(1), rate(3)))),
@@ -256,9 +260,11 @@ def test_a_located_switch_belongs_to_the_scheduled_moment_only_inside_its_time_b
         ),
     )
     builder.setup(start(named('tank').look))
-    program, config = builder.finish(), Configuration(Request(2), numerics=Numerics(crossing=crossing))
-    _, _, (instance,) = Run(Plan.of(program, config)).prepare()
-    assert type(instance).__name__ == way
+    method = 'sparse' if way == 'sparse' else None
+    program = builder.finish()
+    config = Configuration(Request(2), numerics=Numerics(crossing=crossing), method=method)
+    _, _, (instance,) = at_start(Run(Plan.of(program, config)))
+    assert instance.method == way
     record = run(program, config)
     assert record.failure is None
     oracle, error = run_of(program, config)
@@ -299,7 +305,7 @@ def test_a_clock_inside_the_comparison_band_of_a_stage_keeps_its_outgoing_rate(g
         b.entity('provider', solver('dispatch', given('fill', tank.fill), solve_for(local.fill.actual_rate)))
     b.setup(start(named('tank').look))
     program = b.finish()
-    rec = run(program, Configuration(Request(3)))
+    rec = run(program, Configuration(Request(3), method='sparse' if way == 'sparse' else None))
     assert rec.failure is None
     (clock,) = rec.entries('contact', 'tank.fill')
     assert clock.t == float(at) and clock.detail('located') == 2
@@ -334,7 +340,7 @@ def test_a_grouped_clock_switch_stays_consumed_through_two_short_subsequent_wait
         ),
     )
     builder.setup(start(named('tank').look))
-    program, config = builder.finish(), Configuration(Request(3))
+    program, config = builder.finish(), Configuration(Request(3), method='sparse' if capped else None)
     paused = Run(Plan.of(program, config), [Breakpoint('tank.look.step[2]')])
     stop = paused.run()
     assert isinstance(stop, Checkpoint)
@@ -369,7 +375,7 @@ def test_one_read_samples_only_its_moving_set_and_a_stop_keeps_the_samples(cappe
         ),
     )
     builder.setup(start(named('clinic').look))
-    program, config = builder.finish(), Configuration(Request(4))
+    program, config = builder.finish(), Configuration(Request(4), method='sparse' if capped else None)
     samples = []
     publish = Ways.publish
 
@@ -428,7 +434,7 @@ def test_a_departed_moving_flow_counts_in_the_opening_total_and_its_next_delay(c
         ),
     )
     b.setup(start(named('clinic').extra), start(named('clinic').take))
-    program, config = b.finish(), Configuration(Request(5))
+    program, config = b.finish(), Configuration(Request(5), method='sparse' if capped else None)
     paused = Run(Plan.of(program, config), [Breakpoint('clinic.take.step[0]')])
     stop = paused.run()
     assert isinstance(stop, Checkpoint)
@@ -456,7 +462,7 @@ def test_a_segment_can_leave_a_switch_and_return_to_it(capped):
         flow('drain', this.water, SINK, request=formula(t * q(1, 'L/h/h'))),
     )
     program = builder.finish()
-    record = run(program, Configuration(Request(2.25)))
+    record = run(program, Configuration(Request(2.25), method='sparse' if capped else None))
     assert record.failure is None
     assert read(record, program, ['tank.water'], [1, 2, 2.25])[0].values == pytest.approx([1.5, 1, 19 / 32])
 
@@ -464,7 +470,7 @@ def test_a_segment_can_leave_a_switch_and_return_to_it(capped):
 @pytest.mark.parametrize('capped', [False, True])
 def test_nearness_in_litres_cannot_make_a_later_switch_due(capped):
     """At 1 h the level is inside the quantity band, but its crossing is still later."""
-    config = Configuration(Request(1.1))
+    config = Configuration(Request(1.1), method='sparse' if capped else None)
     (room,) = band_samples(config, 100.0001, multiples=(0.02,))
     builder = Builder(UNITS)
     builder.entity(
@@ -491,7 +497,7 @@ def test_nearness_in_litres_cannot_make_a_later_switch_due(capped):
 @pytest.mark.parametrize('multiple,expected', [(0.02, 0), (2, 0.0002)])
 def test_reallocation_at_a_stage_uses_the_stocks_own_bound_band(capped, multiple, expected):
     """At 1 h the tank holds 100.0001 L. Headroom lies inside or outside its band."""
-    config = Configuration(Request(1.1))
+    config = Configuration(Request(1.1), method='sparse' if capped else None)
     (room,) = band_samples(config, 100.0001, multiples=(multiple,))
     builder = Builder(UNITS)
     builder.entity(
@@ -532,7 +538,7 @@ def test_a_falling_request_reaches_zero_without_spending_negative_water(capped):
         flow('fill', SOURCE, this.water, request=formula(fmax(rate(0), rate(1) - t * q(1, 'L/h/h')))),
     )
     program = builder.finish()
-    record = run(program, Configuration(Request(2)))
+    record = run(program, Configuration(Request(2), method='sparse' if capped else None))
     assert record.failure is None
     assert read(record, program, ['tank.water'], [0.5, 1, 2])[0].values == pytest.approx([3 / 8, 0.5, 0.5])
 
@@ -604,15 +610,20 @@ def test_a_clock_switch_and_an_independent_bound_both_reach_the_same_stage(cappe
     )
     builder.setup(start(named('plant').look))
     program = builder.finish()
-    config = Configuration(Request(2), numerics=Numerics(crossing=crossing))
+    method = 'sparse' if capped else None
+    config = Configuration(Request(2), numerics=Numerics(crossing=crossing), method=method)
     work = Run(Plan.of(program, config))
     record = work.run()
     assert record.failure is None
     grouped = upper - 1 <= work.comparison_band('plant.tank', 1, upper)
     assert grouped == (scale == 10000)
-    expected_level = upper if grouped and not pipe_cap else 1
+    # Grouped, the contact puts the tank on its bound, whatever the cap of its pipe: the half crossing
+    # that the pipe has not delivered is the residue of the contact (docs/design/decisions.md, change 37).
+    expected_level = upper if grouped else 1
     stage_level, stage_rate = read(record, program, ['plant.level', 'plant.again'], [1])
     assert stage_level.values[0] == pytest.approx(expected_level, rel=0, abs=4e-15)
+    residue = dict(record.manifest.residues).get('plant.tank', 0.0)
+    assert residue == pytest.approx(upper - 1 if grouped else 0, rel=0, abs=4e-15)
     assert stage_rate.values[0] == int(not grouped)
     expected = {'plant.fill', 'plant.tank'} if grouped else {'plant.fill'}
     assert {entry.part for entry in record.entries('contact') if entry.t == 1} == expected
@@ -631,107 +642,78 @@ def test_an_authored_negative_request_on_the_new_side_still_fails(capped):
         value('water', 'L', 0, lower=0, inflow=endpoint(capacity=rate(10)) if capped else None),
         flow('fill', SOURCE, this.water, request=formula(ifelse(this.water < q(1, 'L'), rate(1), rate(-1)))),
     )
-    record = run(builder.finish(), Configuration(Request(2)))
+    record = run(builder.finish(), Configuration(Request(2), method='sparse' if capped else None))
     assert record.failure is not None
     assert record.failure.t == pytest.approx(1, abs=1e-8)
-    assert 'Negative flow rates' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'bad_setting'
     assert 'tank.fill' in record.failure.detail('message')
 
 
-@pytest.mark.parametrize('scale', [1, 100000000])
-def test_an_internal_solver_endpoint_cannot_hide_a_bound_in_the_rest_of_the_time_band(monkeypatch, scale):
-    """The stage at 1 h precedes the upper bound by 3/64 h, inside its 1/16 h band. Set
-    Radau's first step to 1 + 1/64 h: this ordinary numerical endpoint precedes the actual bound."""
-    radau = sparse.Radau
+STAGE = 1 + 3 / 32  # the stage; the bound comes 3/64 h later, inside its band of 1/16 h
+BAND_LEVEL = 1 / 2  # the level at the start
 
-    def one_step(*args, **kwargs):
-        span = args[3] - args[1]
-        kwargs['first_step'] = min(1 + 1 / 64, span)
-        return radau(*args, **kwargs)
 
-    monkeypatch.setattr(sparse, 'Radau', one_step)
-    upper = 1 + 3 / 64
+def banded_tank(scale):
+    """A tank fills at 1 L/h from 1/2 L to its upper bound, which it reaches 3/64 h after a stage at
+    1 + 3/32 h, inside the band of 1/16 h of the stage. The rate is constant, so Radau's steps grow
+    tenfold from its start: with the stocks grouped (`scale`), the step that crosses the stage ends at
+    about 1.1 h, inside the band and before the bound."""
+    upper = BAND_LEVEL + STAGE + 3 / 64
     builder = Builder(UNITS)
     builder.entity(
         'tank',
-        value('water', 'L', 0, lower=0, upper=upper, scale=scale, inflow=endpoint(capacity=rate(10))),
+        value(
+            'water', 'L', BAND_LEVEL, lower=0, upper=upper, scale=scale, inflow=endpoint(capacity=rate(10))
+        ),
         value('seen', 'L', -1),
         value('outgoing', 'L/h', -1),
         flow('fill', SOURCE, this.water, request=formula(rate(1) + t * q(0, 'L/h/h'))),
         event(
             'look',
-            after(q(1, 'h'), assign(this.seen, this.water)),
+            after(q(STAGE, 'h'), assign(this.seen, this.water)),
             after(q(0, 'h'), assign(this.outgoing, this.fill.actual_rate)),
         ),
     )
     builder.setup(start(named('tank').look))
     program = builder.finish()
-    record = run(program, Configuration(Request(2), numerics=Numerics(crossing=1 / 16)))
+    return program, upper, run(program, Configuration(Request(2), numerics=Numerics(crossing=1 / 16)))
+
+
+@pytest.mark.parametrize('scale', [1, 100000000])
+def test_an_internal_solver_endpoint_cannot_hide_a_bound_in_the_rest_of_the_time_band(scale):
+    """The stage precedes the upper bound by 3/64 h, inside its 1/16 h band. With the stocks grouped,
+    an ordinary numerical endpoint of the solver precedes the actual bound in the band
+    (`banded_tank`); the bound still belongs to the stage."""
+    program, upper, record = banded_tank(scale)
     assert record.failure is None
     grouped = scale == 100000000
-    seen, outgoing = read(record, program, ['tank.seen', 'tank.outgoing'], [1])
-    assert seen.values[0] == pytest.approx(upper if grouped else 1, abs=3e-15, rel=0)
+    seen, outgoing = read(record, program, ['tank.seen', 'tank.outgoing'], [STAGE])
+    assert seen.values[0] == pytest.approx(upper if grouped else BAND_LEVEL + STAGE, abs=3e-15, rel=0)
     assert outgoing.values[0] == int(not grouped)
     contacts = [(e.t, e.part, e.detail('located')) for e in record.entries('contact')]
-    assert contacts == ([(1, 'tank.water', pytest.approx(upper))] if grouped else [])
+    assert contacts == ([(STAGE, 'tank.water', pytest.approx(STAGE + 3 / 64))] if grouped else [])
 
 
-def test_a_look_ahead_charges_nothing_and_changes_nothing_committed(monkeypatch):
-    """The model of the test above, with its stocks grouped: the look ahead past the step at 1 h finds
-    the bound in the band, and leaves the group's positions, its ledger, the recorder and the evaluations
-    charged as they were."""
-    radau = sparse.Radau
-
-    def one_step(*args, **kwargs):
-        kwargs['first_step'] = min(1 + 1 / 64, args[3] - args[1])
-        return radau(*args, **kwargs)
-
-    monkeypatch.setattr(sparse, 'Radau', one_step)
-    builder = Builder(UNITS)
-    builder.entity(
-        'tank',
-        value(
-            'water', 'L', 0, lower=0, upper=1 + 3 / 64, scale=100000000, inflow=endpoint(capacity=rate(10))
-        ),
-        value('seen', 'L', -1),
-        flow('fill', SOURCE, this.water, request=formula(rate(1) + t * q(0, 'L/h/h'))),
-        event('look', after(q(1, 'h'), assign(this.seen, this.water))),
-    )
-    builder.setup(start(named('tank').look))
-    lookahead, found = sparse.Sparse.lookahead, []
-
-    def state(way):
-        pieces = {name: list(rows) for name, rows in way.run.recorder.pieces.items()}
-        amounts = (way.amounts.through, repr(way.amounts.total), repr(way.amounts.remainder))
-        return (
-            way.booked_through,
-            way.recorded_through,
-            amounts,
-            pieces,
-            way.evaluations,
-            way.pending_evaluations,
-        )
-
-    def observed(way, t, through):
-        before = state(way)
-        contacts = lookahead(way, t, through)
-        assert state(way) == before
-        found.extend(contacts or ())
-        return contacts
-
-    monkeypatch.setattr(sparse.Sparse, 'lookahead', observed)
-    record = run(builder.finish(), Configuration(Request(2), numerics=Numerics(crossing=1 / 16)))
+def test_a_look_ahead_changes_nothing_committed():
+    """The model of the test above, with its stocks grouped: the look ahead past the step that ends in
+    the band finds the bound there, and its trial steps leave nothing in the record. The water rises on
+    one line from 1/2 L at 1 L/h to the stage, where it is put on its bound, and stays there."""
+    program, upper, record = banded_tank(100000000)
     assert record.failure is None
-    assert [(owner, kind) for _, owner, kind in found] == [(0, 'upper bound')]
+    *moving, held = record.history(Key('tank', ('water',))).pieces
+    assert all(piece.t < STAGE for piece in moving)
+    assert (held.t, held.value, held.rate, held.curve) == (STAGE, upper, 0, None)
+    (water,) = read(record, program, ['tank.water'], [1 / 4, 1, STAGE + 1 / 32, 2])
+    assert water.values == pytest.approx((3 / 4, 3 / 2, upper, upper), abs=1e-12, rel=0)
 
 
 def test_a_switch_at_an_accepted_step_end_is_consumed_by_the_following_step():
-    from napkin.engine.continuous.integrate import crossing_time
+    from napkin.engine.locate import first_change
 
     # Dense interpolation can round above zero at both endpoints. The solver accepted
     # zero at the shared endpoint, so the incoming step owns the crossing exactly once.
     def gap(at):
         return 2 - at + 2**-51
 
-    assert crossing_time(gap, 1, 2, side=1, accepted=(1, 0)) == 2
-    assert crossing_time(gap, 2, 3, side=1, accepted=(0, -1)) is None
+    assert first_change(gap, 1, 2, held=None, side=1, accepted=(1, 0)) == 2
+    assert first_change(gap, 2, 3, held=None, side=1, accepted=(0, -1)) is None

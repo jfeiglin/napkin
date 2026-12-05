@@ -8,18 +8,12 @@ R-A4a-08) is a digest of exactly these:
   evidence, so editing a label keeps the key;
 - the canonical bytes of the configuration and its request, including the horizon, the requested
   keys sorted by owner and steps, the choice of every value, and the budget of pieces;
-- a digest of the engine code: each package file that `engine/timeline/__init__.py`, the entry of a
-  run, imports, directly or through other package files (its static import closure, with every
-  parent package's `__init__.py`), and `expressions.py` and `distributions.py`;
-- the Python, numpy and scipy versions, the machine, the processor and the numpy CPU features;
-- for a run with edits, its log (`napkin.session.Log`): the breakpoints and each edit, with the stop
-  of its hit, that a caller made at a checkpoint (docs/design/decisions.md, change 15). Such a run is the program
-  stopped at each hit of the breakpoints, edited there and resumed, to the end
-  (`napkin.session.play`), so the code that plays it, `session.py` and its closure, takes the place
-  of the engine code in the key. For a log with no edit, the store uses the key and the record of
-  the uninterrupted run. That record can differ from a live play of the log within the resume
-  guarantee (`docs/language/numerics.md`, "Reproducibility"). The stops of a log are what a session saw, which the run gives again: they are
-  checked as the log plays, and they are no part of the key.
+- the digest of the engine (`napkin/engine/digest.py`), the one digest of the code that a run can
+  run, which a checkpoint names too: the files of `engine/`, `program/` and `core/`, and
+  `__init__.py`, `expressions.py`, `distributions.py` and `session.py`;
+- the version of Python and of each library that the code of a run imports (`LIBRARIES`: numpy,
+  scipy, `highspy` for HiGHS and `qdldl` for its LDL' factorization), the machine, the processor and
+  the numpy CPU features.
 
 A change to any of these is a miss, never a stale result. The thread settings of the linear algebra
 are not in the key: a run under other thread settings is not the same run bit for bit, and it agrees
@@ -28,15 +22,18 @@ within the tolerances of the run (change 11 of the plan).
 **The reuse rule.** An entry holds the record of its exact request, including a failure or a stop
 at its budget. A permutation of the requested keys uses the same entry and the caller receives its
 manifest in the order requested. A different horizon, choice of values or budget has its own entry.
-A run that raises an exception stores nothing. A session waiting at a breakpoint has no completed
-record. The run of its edit log goes through the store.
+A run that raises an exception stores nothing. A session (`napkin.session`) goes through no entry:
+it goes on from its checkpoints.
 
-Each entry is a compressed pickle in `<directory>/<2 hex>/<key>.run`, written to a temporary file and
-renamed into place, with the configuration that it ran, its log (None for none) and the digest of its
-program; the program is kept once, in `<directory>/programs/<digest>.program`, so that `verify` can
-run an entry again. Each key has a lock (`<directory>/locks/<key>.lock`): a process that needs a run
+Each entry is a file `<directory>/<2 hex>/<key>.run`, written to a temporary file and renamed into
+place: a header line and the compressed canonical bytes (`napkin/program/canonical.py`) of the
+record, with the configuration that it ran and the digest of its program.
+The program is kept once, as its file (`napkin/program/artifact.py`), in
+`<directory>/programs/<digest>.program`, so that `verify` can run an entry again. Each key has a lock (`<directory>/locks/<key>.lock`): a process that needs a run
 that another process is running waits for it, then reads it. When the entries pass the size limit
-(`NAPKIN_STORE_LIMIT`, in gigabytes, 4 by default), the least recently used go.
+(`NAPKIN_STORE_LIMIT`, in gigabytes, 4 by default), the least recently used go, and then each lock
+file that has no entry and that no process holds: the lock of each entry that went, and the lock of
+a run that stored nothing.
 
 The store does nothing until a caller turns it on (`use`, `activate`): the commands, the catalogue
 tests (the root conftest.py) and the tools. The engine, language and acceptance unit tests never use
@@ -47,22 +44,18 @@ in a source checkout, and `~/.cache/napkin/runs` (or under `XDG_CACHE_HOME`) for
 
 from __future__ import annotations
 
-import ast
 import contextlib
 import functools
 import hashlib
 import os
-import pickle
 import platform
 import random
 import subprocess
 import sys
 import uuid
 import zlib
-from collections import OrderedDict
-from collections.abc import Mapping
-from dataclasses import fields, is_dataclass, replace
-from fractions import Fraction
+from dataclasses import replace
+from importlib.metadata import version
 from pathlib import Path
 
 try:
@@ -70,24 +63,21 @@ try:
 except ImportError:  # no file locks: each process runs what it does not find
     fcntl = None
 
-import numpy as np
+from .engine.digest import engine_digest
 
-# The folder of the package, whose files the key of a run digests (`closure`).
+# The folder of the package.
 PACKAGE = Path(__file__).resolve().parent
 
-FORMAT = 5
-MAGIC = b'napkin run store 2\n'
-# The modules whose code a run runs, as files of the package; and the module that plays a run with
-# edits, which imports the engine.
-ENGINE_STARTS = ('engine/timeline/__init__.py', 'expressions.py', 'distributions.py')
-SESSION_STARTS = ('session.py',)
+FORMAT = 7
+# The header line of an entry, which also starts the bytes of each key. 3: entries in canonical bytes.
+MAGIC = b'napkin run store 3\n'
 DEFAULT_LIMIT_GB = 4.0
 
 # The store that this process uses: its directory, or None.
 _active = {'directory': None}
-# The runs that this process asked the store for: those that it held (hits), and those that it did not
-# hold, which this process ran (misses).
-counts = {'hits': 0, 'misses': 0}
+# The libraries that the code of a run imports (the files of `engine_digest`): the key names the
+# installed version of each.
+LIBRARIES = ('highspy', 'numpy', 'qdldl', 'scipy')
 
 
 # --- Turning the store on ---------------------------------------------------------------------
@@ -151,150 +141,13 @@ def pool_options(initializer=None, initargs=()):
 # --- Keys -------------------------------------------------------------------------------------
 
 
-def _encode(value, out):
-    """The canonical bytes of a value of a run, objects by their fields (`fingerprint`)."""
-    kind = type(value)
-    if value is None:
-        out.append(b'N')
-    elif kind is bool:
-        out.append(b'T' if value else b'F')
-    elif kind is int:
-        out.append(b'i%d;' % value)
-    elif kind is float:
-        out.append(b'f' + value.hex().encode() + b';')
-    elif kind is Fraction:
-        out.append(b'q%d/%d;' % (value.numerator, value.denominator))
-    elif kind is str:
-        data = value.encode('utf-8', 'surrogatepass')
-        out.append(b's%d:' % len(data))
-        out.append(data)
-    elif isinstance(value, Mapping):
-        out.append(b'{%d:' % len(value))
-        for name, item in value.items():
-            _encode(name, out)
-            _encode(item, out)
-        out.append(b'}')
-    elif kind in (tuple, list):
-        out.append(b'[%d:' % len(value))
-        for item in value:
-            _encode(item, out)
-        out.append(b']')
-    elif isinstance(value, np.ndarray):
-        array = np.ascontiguousarray(value)
-        out.append(b'a' + array.dtype.str.encode() + repr(array.shape).encode() + b':' + array.tobytes())
-    elif isinstance(value, np.generic):
-        out.append(b'g' + value.dtype.str.encode() + b':' + value.tobytes())
-    elif is_dataclass(value):
-        out.append(b'D' + kind.__qualname__.encode() + b':')
-        _encode({item.name: getattr(value, item.name) for item in fields(value)}, out)
-    else:
-        raise TypeError(f'no canonical bytes for a {kind.__qualname__}')
-
-
 def fingerprint(value):
-    """A digest of a record, or of any value that a record is made of: equal digests mean equal
-    values, bit for bit (floats exactly, a NaN as itself). A type of no record is a TypeError."""
-    out = []
-    _encode(value, out)
-    return hashlib.sha256(b''.join(out)).hexdigest()
+    """A digest of a record, or of any value that a record is made of: the SHA-256 of its canonical
+    bytes (`napkin/program/canonical.py`). Equal digests mean equal values of the same types, bit for
+    bit (floats exactly). A value of a type that has no canonical bytes is a TypeError."""
+    from .program.canonical import value_bytes
 
-
-@functools.cache
-def _module_names(directory):
-    """The actual spellings of a directory's modules, including on case-insensitive file systems."""
-    return frozenset(os.listdir(directory))
-
-
-def _module_file(parts):
-    """The file of the package module `parts` (relative to the package), or None."""
-    base = PACKAGE
-    for i, part in enumerate(parts):
-        names = _module_names(base)
-        if i == len(parts) - 1 and f'{part}.py' in names:
-            return base / f'{part}.py'
-        if part not in names or not (base / part).is_dir():
-            return None
-        base = base / part
-    if '__init__.py' in _module_names(base):
-        return base / '__init__.py'
-    return None
-
-
-def _parts(path):
-    relative = path.relative_to(PACKAGE).with_suffix('')
-    parts = relative.parts
-    return parts[:-1] if parts and parts[-1] == '__init__' else parts
-
-
-# The files that each file imports, as `_imports` found them in this process.
-_IMPORTS = {}
-
-
-def _imports(path, package):
-    """The package files that the module at `path`, of the package `package`, imports (see
-    `closure`), read once for each file: the closure of the session holds the engine's."""
-    found = _IMPORTS.get(path)
-    if found is not None:
-        return found
-    found = []
-    for node in ast.walk(ast.parse(path.read_bytes(), filename=str(path))):
-        names = []
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                head, *rest = alias.name.split('.')
-                if head == PACKAGE.name:
-                    names.append((tuple(rest), None))
-        elif isinstance(node, ast.ImportFrom):
-            if node.level:
-                if node.level - 1 > len(package):
-                    continue
-                base = package[: len(package) - (node.level - 1)]
-                base += tuple(node.module.split('.')) if node.module else ()
-            else:
-                head, *rest = (node.module or '').split('.')
-                if head != PACKAGE.name:
-                    continue
-                base = tuple(rest)
-            names.extend((base, alias.name) for alias in node.names)
-        for base, name in names:
-            submodule = _module_file((*base, name)) if name not in (None, '*') else None
-            target = submodule or _module_file(base)
-            if target is not None:
-                found.append(target)
-    _IMPORTS[path] = found
-    return found
-
-
-def closure(starts=ENGINE_STARTS):
-    """The package files that the modules `starts` import, directly or through each other: each
-    module that an import names, and each module whose names an import takes (so a package that
-    passes on a name brings the module that defines it). A module's parent packages run on import, so
-    their `__init__.py` files count too; only the names that the code imports are followed."""
-    followed, files = set(), set()
-    stack = [PACKAGE / start for start in starts]
-    while stack:
-        path = stack.pop()
-        if path in followed:
-            continue
-        followed.add(path)
-        files.add(path)
-        parts = _parts(path)
-        package = parts if path.name == '__init__.py' else parts[:-1]
-        for depth in range(len(package) + 1):
-            parent = _module_file(package[:depth])
-            if parent is not None:
-                files.add(parent)
-        stack.extend(_imports(path, package))
-    return sorted(files)
-
-
-def _code_digest(starts):
-    """The SHA-256 of the files of the closure of `starts`, each by its path and its bytes."""
-    digest = hashlib.sha256()
-    for path in closure(starts):
-        digest.update(path.relative_to(PACKAGE).as_posix().encode() + b'\0')
-        digest.update(hashlib.sha256(path.read_bytes()).digest())
-    return digest.hexdigest()
+    return hashlib.sha256(value_bytes(value)).hexdigest()
 
 
 def _processor():
@@ -319,16 +172,13 @@ def _processor():
 
 
 def _environment():
-    import scipy
-
     try:
         from numpy._core._multiarray_umath import __cpu_features__ as features
     except ImportError:
         features = {}
     return {
         'python': sys.version,
-        'numpy': np.__version__,
-        'scipy': scipy.__version__,
+        **{name: version(name) for name in LIBRARIES},
         'machine': platform.machine(),
         'processor': _processor(),
         'cpu_features': sorted(name for name, enabled in features.items() if enabled),
@@ -336,63 +186,26 @@ def _environment():
     }
 
 
-# The code is digested once, at import: this names what the process loaded even if source files
-# change while a long-lived process runs. The session's code holds the engine's.
-ENGINE_DIGEST = _code_digest(ENGINE_STARTS)
-SESSION_DIGEST = _code_digest(SESSION_STARTS)
 ENVIRONMENT = _environment()
 _ENVIRONMENT_BYTES = repr(sorted(ENVIRONMENT.items())).encode()
 
-# The digest of the canonical bytes of the last programs that were keyed, by the program itself: the
-# samples of a study key one program many times. The program is held with its digest, so that no
-# other object can take its place in the memory.
-_PROGRAMS = 8
-_programs = OrderedDict()
 
-
-def program_digest(program):
-    """The SHA-256 of the canonical bytes of a program (`program.canonical.program_bytes`), made once
-    for each of the last programs that were keyed."""
-    from .program.canonical import program_bytes
-
-    kept = _programs.get(id(program))
-    if kept is None or kept[0] is not program:
-        kept = _programs[id(program)] = (program, hashlib.sha256(program_bytes(program)).hexdigest())
-        while len(_programs) > _PROGRAMS:
-            _programs.popitem(last=False)
-    _programs.move_to_end(id(program))
-    return kept[1]
-
-
-def _edited(log):
-    """Whether a log makes another run than the run without it: whether it has an edit."""
-    return log is not None and bool(log.edits)
-
-
-def _code(log):
-    """The digest of the code of a run with this log (see the module)."""
-    return SESSION_DIGEST if _edited(log) else ENGINE_DIGEST
-
-
-def key(program, configuration, log=None):
+def key(program, configuration):
     """The key of a stored run of a program under a run configuration (see the module): the program's
-    digest, the canonical bytes of the configuration and its request, the code and the
-    environment, and for a run with edits its log (`napkin.session.Log`), including each expected stop and its edits. Raises TypeError when a part has no canonical bytes."""
+    digest, the canonical bytes of the configuration and its request, and the digest of the engine and
+    the environment. Raises TypeError when a part has no canonical bytes."""
+    from .program.artifact import program_digest
     from .program.canonical import configuration_bytes, value_bytes
 
     request = configuration.request
     keys = tuple(sorted(request.keys, key=lambda key: (key.owner, key.steps)))
     parts = [
-        _code(log).encode(),
+        engine_digest().encode(),
         _ENVIRONMENT_BYTES,
         program_digest(program).encode(),
         configuration_bytes(configuration),
         value_bytes(replace(request, keys=keys)),
     ]
-    if _edited(log):
-        out = []
-        _encode(log, out)
-        parts.append(b''.join(out))
     digest = hashlib.sha256(MAGIC)
     # Each part is length-prefixed, so no two keys share their bytes across a boundary.
     for part in parts:
@@ -416,8 +229,19 @@ def _lock_file(directory, run_key):
     return directory / 'locks' / f'{run_key}.lock'
 
 
+@functools.cache
+def _kinds():
+    """The classes that an entry holds (`canonical.named`): the records of the program's contract."""
+    from .program.artifact import RECORDS
+    from .program.canonical import named
+
+    return named(*RECORDS.values())
+
+
 def _read(path):
-    """The data of the file at `path`, or None when there is none or it is damaged."""
+    """The entry in the file at `path`, or None when there is none or it is damaged."""
+    from .program.canonical import decode
+
     try:
         data = path.read_bytes()
     except FileNotFoundError:
@@ -425,7 +249,7 @@ def _read(path):
     if not data.startswith(MAGIC):
         return None
     try:
-        return pickle.loads(zlib.decompress(data[len(MAGIC) :]))
+        return decode(zlib.decompress(data[len(MAGIC) :]), _kinds())
     except Exception:  # a damaged file is a miss: the run is run and written again
         return None
 
@@ -438,32 +262,46 @@ def _stored(directory, run_key):
     return entry
 
 
-def _write(path, value):
-    """Write a value to `path` whole or not at all: to a temporary file of the folder, then renamed."""
+def _write(path, entry):
+    """Write an entry to `path`, whole or not at all (`_replace`)."""
+    from .program.canonical import value_bytes
+
+    _replace(path, MAGIC + zlib.compress(value_bytes(entry), 1))
+
+
+def _replace(path, data):
+    """Write bytes to `path` whole or not at all: to a temporary file of the folder, then renamed."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f'{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp')
-    temporary.write_bytes(MAGIC + zlib.compress(pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL), 1))
+    temporary.write_bytes(data)
     os.replace(temporary, path)
 
 
-def _save(directory, run_key, program, configuration, record, log=None):
-    """Store the record of a run with the configuration that it ran and its log (None for a run
-    without edits), and its program once."""
-    from .program.record import Record
+def _program(directory, digest):
+    """The program of a digest that the store keeps, or None when it has none or the file is damaged."""
+    from .program.artifact import ArtifactError, load
+
+    try:
+        return load(_program_file(directory, digest)).program
+    except (OSError, ArtifactError):
+        return None
+
+
+def _save(directory, run_key, program, configuration, record):
+    """Store the record of a run with the configuration that it ran, and its program once."""
+    from .program.artifact import Artifact, program_digest
 
     digest = program_digest(program)
     if not _program_file(directory, digest).is_file():
-        _write(_program_file(directory, digest), program)
+        _replace(_program_file(directory, digest), Artifact(program).data())
     entry = {
         'format': FORMAT,
         'key': run_key,
-        'engine': _code(log),
+        'engine': engine_digest(),
         'environment': ENVIRONMENT,
         'program': digest,
         'configuration': configuration,
-        'log': log if _edited(log) else None,
-        # A fresh copy: a record keeps the index of its histories beside it once it is read.
-        'record': Record(record.manifest, record.histories, record.trace, record.failure),
+        'record': record,
     }
     _write(_entry(directory, run_key), entry)
     _limit_size(directory)
@@ -477,12 +315,57 @@ def _locked(directory, run_key):
         return
     path = _lock_file(directory, run_key)
     path.parent.mkdir(parents=True, exist_ok=True)
-    handle = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    handle = None
+    while handle is None:
+        handle = _take(path)
     try:
-        fcntl.flock(handle, fcntl.LOCK_EX)
         yield
     finally:
         fcntl.flock(handle, fcntl.LOCK_UN)
+        os.close(handle)
+
+
+def _take(path):
+    """The open lock file at `path`, locked, waiting while another process holds it; or None when the
+    file is gone from the path by then. The sweep of the size limit removes a lock file that no
+    process holds (`_remove_lock`), so a process that waited on it holds a file that no other process
+    finds: it takes the file at the path again."""
+    handle = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        if _same_file(handle, path):
+            return handle
+    except BaseException:
+        os.close(handle)
+        raise
+    os.close(handle)
+    return None
+
+
+def _same_file(handle, path):
+    """Whether an open file is the file at `path`."""
+    try:
+        named = os.stat(path)
+    except FileNotFoundError:
+        return False
+    held = os.fstat(handle)
+    return (named.st_dev, named.st_ino) == (held.st_dev, held.st_ino)
+
+
+def _remove_lock(path):
+    """Remove a lock file that no process holds: lock it without waiting, remove it, and let it go. A
+    file that a process holds stays."""
+    try:
+        handle = os.open(path, os.O_RDWR)
+    except FileNotFoundError:
+        return
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if _same_file(handle, path):
+            path.unlink()
+    except BlockingIOError:  # a process holds it
+        pass
+    finally:
         os.close(handle)
 
 
@@ -505,7 +388,8 @@ def _limit():
 
 
 def _limit_size(directory):
-    """Remove the least recently used files while the store is over its limit, down to 90%."""
+    """Remove the least recently used files while the store is over its limit, down to 90%; then
+    each lock file that has no entry and that no process holds."""
     limit = _limit()
     found = _files(directory)
     total = sum(size for _, size, _ in found)
@@ -517,6 +401,10 @@ def _limit_size(directory):
         with contextlib.suppress(FileNotFoundError):
             path.unlink()
             total -= size
+    if fcntl is not None:
+        for path in directory.glob('locks/*.lock'):
+            if not _entry(directory, path.stem).exists():
+                _remove_lock(path)
 
 
 def _touch(*paths):
@@ -541,30 +429,23 @@ def _held(directory, run_key, request):
 # --- Running through the store ------------------------------------------------------------------
 
 
-def _fresh(program, configuration, log):
-    """A new run: the engine's (`napkin.engine.run`), or for a run with edits the run of its log,
-    played through the engine's checkpoints and resumed in place past each stop to the end
-    (`napkin.session.play`)."""
-    if not _edited(log):
-        from .engine.timeline import run as fresh
+def _fresh(program, configuration):
+    """A new run (`napkin.engine.run`)."""
+    from .engine.timeline import run as fresh
 
-        return fresh(program, configuration)
-    from .session import play
-
-    return play(program, configuration, log)
+    return fresh(program, configuration)
 
 
-def run(program, configuration, log=None):
-    """The record of a run of a program under a configuration (`napkin.engine.run`), or of the run of
-    a log of its edits at the stops of its breakpoints (`log`, `napkin.session.Log`), through the
-    store of this process when one is on (see the module): the stored record of this request
-    or a new run, which is stored. An exception of the engine (a part that it does not
-    run, a configuration that the program cannot take, a log that does not play again) stores
-    nothing and propagates."""
+def run(program, configuration):
+    """The record of a run of a program under a configuration (`napkin.engine.run`), through the
+    store of this process when one is on (see the module): the stored record of this request or a new
+    run, which is stored. A part that the engine does not run gives a record with a failure of kind
+    `outside`, which is stored as any failure is. An exception (a configuration that the program
+    cannot take) stores nothing and propagates."""
     directory = _active['directory']
     if directory is None:
-        return _fresh(program, configuration, log)
-    run_key = key(program, configuration, log)
+        return _fresh(program, configuration)
+    run_key = key(program, configuration)
     request = configuration.request
     record = _held(directory, run_key, request)
     if record is None:
@@ -572,20 +453,17 @@ def run(program, configuration, log=None):
             # Another process may have stored the run while this one waited.
             record = _held(directory, run_key, request)
             if record is None:
-                counts['misses'] += 1
-                record = _fresh(program, configuration, log)
-                _save(directory, run_key, program, configuration, record, log)
-                return record
-    counts['hits'] += 1
+                record = _fresh(program, configuration)
+                _save(directory, run_key, program, configuration, record)
     return record
 
 
 # --- Verification -------------------------------------------------------------------------------
 
 
-def verify(directory, number, rng=None):
+def verify(directory, number):
     """Run `number` stored runs of this code and environment again, each with the configuration that
-    it ran, its log and its program, and compare each record with its entry, bit for bit
+    it ran and its program, and compare each record with its entry, bit for bit
     (`fingerprint`). Gives the paths of the entries that differ."""
     directory = Path(directory)
     candidates = []
@@ -595,17 +473,17 @@ def verify(directory, number, rng=None):
         entry = _stored(directory, path.stem)
         if (
             entry is not None
-            and entry['engine'] == _code(entry['log'])
+            and entry['engine'] == engine_digest()
             and entry['environment'] == ENVIRONMENT
-            and _program_file(directory, entry['program']).is_file()
+            and _program(directory, entry['program']) is not None
         ):
             candidates.append(path)
-    chosen = (rng or random.Random()).sample(sorted(candidates), min(number, len(candidates)))
+    chosen = random.Random().sample(sorted(candidates), min(number, len(candidates)))
     differ = []
     for path in chosen:
         entry = _stored(directory, path.stem)
-        program = _read(_program_file(directory, entry['program']))
-        again = _fresh(program, entry['configuration'], entry['log'])
+        program = _program(directory, entry['program'])
+        again = _fresh(program, entry['configuration'])
         if fingerprint(again) != fingerprint(entry['record']):
             differ.append(path)
     print(f'{directory}: {len(chosen)} stored runs run again, {len(differ)} differ')

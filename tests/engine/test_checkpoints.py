@@ -1,12 +1,12 @@
 """Breakpoints, checkpoints and resume (docs/design/decisions.md, change 15; `timeline/checkpoints.py`).
 
 A breakpoint at a stage or a statement stops a run with a checkpoint, and the run resumed from it
-preserves draws and decision order. The recorded values agree closely. Each
+gives the record of the run that did not stop, bit for bit (change 39). Each
 case runs three ways: with no breakpoint; stopped and resumed in place in one process, at each stop;
 and each checkpoint saved, loaded and resumed in a fresh process (a subprocess under another hash
 seed, which loads the program from its artifact, `napkin.program.artifact`, and runs no code of
 this module), which must give the next checkpoint of the run in one process, or its final record,
-with the same decisions and values within tolerance.
+bit for bit.
 
 The cases: a continuously changing value near a trigger threshold, on the continuous engine and on the
 sparse integrator (a tank that drains at 2 sqrt(water / 1 L) L/h from 100 L holds (10 - t)^2 L, so it
@@ -29,9 +29,10 @@ from typing import NamedTuple
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, paused, read, resume, run, saved
+from napkin.engine.timeline import Plan, Run, dumps, loads, paused, read, resume, run
 from napkin.engine.timeline.plan import COMPONENT, DECLARED, FAMILY, LINES, SPARSE
-from napkin.program.artifact import Artifact
+from napkin.engine.timeline.saved import OBJECTS, decoded
+from napkin.program.artifact import Artifact, value_of
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -65,16 +66,8 @@ from napkin.program.build import (
     when,
 )
 from napkin.program.build import case as on
-from napkin.program.checkpoint import (
-    Breakpoint,
-    Checkpoint,
-    CheckpointError,
-    State,
-    decode,
-    dumps,
-    encode,
-    loads,
-)
+from napkin.program.canonical import value_bytes
+from napkin.program.checkpoint import Breakpoint, Checkpoint, CheckpointError
 from napkin.program.config import SAMPLED, Configuration, Numerics, Request
 from tests.engine.resume_parity import assert_resume_parity, assert_trace_prefix
 from tests.program.examples import DISPATCH, DISPATCH_SWITCH, EXAMPLES, pump_dispatch
@@ -126,7 +119,7 @@ def _draining(sparse):
     b.setup(start(named('tank').tick))
     return Case(
         b.finish(),
-        Configuration(Request(5)),
+        Configuration(Request(5), method=SPARSE if sparse else None),
         stages('tank.tick', 5),
         frozenset({SPARSE if sparse else COMPONENT}),
     )
@@ -138,7 +131,8 @@ def draining():
 
 
 def draining_sparse():
-    """The same tank with an outflow capacity (50 L/h, which never binds): the sparse integrator."""
+    """The same tank with an outflow capacity (50 L/h, which never binds), on the sparse integrator,
+    which the configuration chooses."""
     return _draining(True)
 
 
@@ -334,14 +328,19 @@ SCENARIOS = {
 # A fresh process: it loads a program from its artifact and resumes each checkpoint that it is given.
 FRESH = """
 import sys
-from napkin.engine.timeline import resume
+from napkin.engine.timeline import dumps, loads, resume
 from napkin.program.artifact import load
-from napkin.program.checkpoint import encode, loads
+from napkin.program.canonical import value_bytes
+from napkin.program.checkpoint import Checkpoint
 
 program = load(sys.argv[1]).program
 for path in sys.argv[2:]:
     with open(path, 'rb') as file:
-        print(encode(resume(program, loads(file.read()))))
+        found = resume(program, loads(file.read()))
+    if isinstance(found, Checkpoint):
+        print(value_bytes(found.record).hex(), dumps(found).hex())
+    else:
+        print(value_bytes(found).hex())
 """
 
 
@@ -375,7 +374,18 @@ def in_a_fresh_process(program, stops, folder):
         timeout=120,
     )
     assert done.returncode == 0, done.stderr
-    return [decode(line) for line in done.stdout.splitlines()]
+    return [fresh_result(line) for line in done.stdout.splitlines()]
+
+
+def fresh_result(line):
+    """What a fresh process printed for a checkpoint: the record that it gave, or the next checkpoint,
+    from its file, whose record so far is the record of the run in that process."""
+    record, *file = (bytes.fromhex(part) for part in line.split())
+    if not file:
+        return value_of(record)
+    checkpoint = loads(file[0])
+    assert value_bytes(checkpoint.record) == record
+    return checkpoint
 
 
 @pytest.mark.parametrize('name', sorted(SCENARIOS))
@@ -386,7 +396,7 @@ def test_a_resumed_run_is_the_run_straight_through_three_ways(name, tmp_path):
     stops, final, made = in_one_process(case)
     assert stops
     assert {connected.way for connected, _ in made.ways.sets.values()} == case.ways
-    assert_resume_parity(case.program, case.configuration, straight, final)
+    assert_resume_parity(straight, final)
     for checkpoint in stops:
         # The record so far is the run's to the stop, with the entry of the stop at its end.
         assert_trace_prefix(case.program, case.configuration, straight, checkpoint.record)
@@ -394,23 +404,17 @@ def test_a_resumed_run_is_the_run_straight_through_three_ways(name, tmp_path):
         assert loads(dumps(checkpoint)) == checkpoint
     fresh_results = in_a_fresh_process(case.program, stops, tmp_path)
     for expected, actual in zip([*stops[1:], final], fresh_results, strict=True):
-        assert_resume_parity(case.program, case.configuration, expected, actual)
+        assert_resume_parity(expected, actual)
 
 
 def bounds_of(made):
-    """The state of the bounds of each component of a run: whether it has found the bounds that its
-    state rests on, and those bounds, and the faces of its stocks (`ComponentWay`)."""
+    """The bounds that the stores of each component of a run rest on: {(row, 'min' or 'max')}."""
     found = []
-    for _, way in made.ways.sets.values():
-        state = getattr(getattr(way, 'component', None), 'state', None)
-        if state is not None:
+    for connected, way in made.ways.sets.values():
+        if connected.way == COMPONENT:
+            lower = {(row, 'min') for row, held in enumerate(way.lower_flags.tolist()) if held}
             found.append(
-                (
-                    way.bounded,
-                    frozenset(state.active_bounds),
-                    frozenset(state.zero_faces),
-                    frozenset(state.right_faces),
-                )
+                frozenset(lower | {(row, 'max') for row, held in enumerate(way.upper_flags.tolist()) if held})
             )
     return found
 
@@ -419,10 +423,13 @@ def bounds_of(made):
     'numerics', [Numerics(rtol=1e-7, atol_factor=1e-8), Numerics()], ids=['wide', 'default']
 )
 def test_a_component_that_rests_on_its_bound_at_a_stop_is_restored_on_it(tmp_path, numerics):
-    """The stopped tank has the same active bound after restore. Both stages see a zero drain. At
-    either tolerance the solver's step ends where the tank reaches its bound, and the trigger fires
+    """The stopped tank rests on its bound. The restored run decides that bound again from the state
+    that it restores, at its first step, so each resumed run gives the record of the straight run. Both
+    stages see a zero drain. At either tolerance the solver's step ends where the tank reaches its bound, and the trigger fires
     there, at that contact: the tank's difference from zero at the end of the step is a roundoff,
-    whose sign the platform decides, so it is no approach that ends inside the band."""
+    whose sign the platform decides, so it is no approach that ends inside the band. The contact puts
+    the tank on zero, and the roundoff is the residue of the contact (docs/design/decisions.md,
+    change 37)."""
     case = emptying()
     configuration = replace(case.configuration, numerics=numerics)
     made = Run(Plan.of(case.program, configuration), case.breakpoints)
@@ -436,40 +443,37 @@ def test_a_component_that_rests_on_its_bound_at_a_stop_is_restored_on_it(tmp_pat
     time_limit = (level_band + level_atol) / min_drain_rate + numerics.crossing
     emptying_time = pytest.approx(math.log(2), abs=time_limit, rel=0)
     assert stop.stop.t == emptying_time
-    remaining = made.stock_balance('tank.water', stop.stop.t)
-    assert 0 <= remaining <= made.comparison_band('tank.water', float(remaining), 0)
+    remaining = made.level('tank.water', stop.stop.t)
+    assert remaining == 0
+    assert abs(made.books.residues.get('tank.water', 0)) <= level_band
     held = bounds_of(made)
-    assert held == [(True, frozenset({(0, 'min')}), frozenset(), frozenset())], held
+    assert held == [frozenset({(0, 'min')})], held
     again = Run.restored(Plan.of(case.program, configuration), loads(dumps(stop)))
-    assert bounds_of(again) == held
     straight = run(case.program, configuration)
     (fresh,) = in_a_fresh_process(case.program, [stop], tmp_path)
     for final in (made.resume(), again.resume(), fresh):
-        assert_resume_parity(case.program, configuration, straight, final)
+        assert_resume_parity(straight, final)
     found = read(straight, case.program, ['tank.seen', 'tank.late', 'tank.at', 'tank.water'], [2])
     assert [reading.values[0] for reading in found] == [
         0,
         0,
         emptying_time,
-        float(remaining),
+        remaining,
     ]
-    assert made.stock_balance('tank.water', 2) == again.stock_balance('tank.water', 2) == remaining
+    assert made.level('tank.water', 2) == again.level('tank.water', 2) == remaining
     (firing,) = straight.entries('fire', 'tank.check.when[0]')
     contacts = straight.entries('contact', 'tank.water')
-    placements = [entry for entry in straight.entries('settle') if entry.detail('placements')]
     (contact,) = contacts
     assert contact.t == firing.t
     assert not firing.detail('band_entry')
-    if remaining:
-        (decision,) = placements
-        assert decision.detail('placements') == (('tank.water', float(remaining), 0.0),)
-        assert 'tank.drain.capacity' in decision.detail('reason')
+    assert not [entry for entry in straight.entries('settle') if entry.detail('placements')]
 
 
-def test_a_stop_after_its_moment_booked_a_resting_component_keeps_its_incoming_rates():
+def test_a_stop_after_its_moment_booked_a_resting_component_reads_its_bound():
     """The tank empties near 0.7 h and then rests on its bound. The stop at 1.5 h comes after the moment
-    booked the component's segment, which still holds there: the checkpoint keeps the rates that come
-    into the moment, which a restored resting store reads."""
+    booked the component's segment, which still holds there: the tank reads its bound, as its rate is
+    zero there (docs/design/decisions.md, change 37), and the run that resumes there gives the record of
+    the run with no stop."""
     b = Builder(UNITS)
     drain = formula(q(2, 'L/h') + this.water / q(1, 'h'))
     b.entity(
@@ -480,18 +484,21 @@ def test_a_stop_after_its_moment_booked_a_resting_component_keeps_its_incoming_r
         event('look', after(q(1.5, 'h'))),
     )
     b.setup(start(named('tank').look))
-    live = Run(Plan.of(b.finish(), Configuration(Request(2))), (Breakpoint('tank.look.step[0]'),))
+    program, configuration = b.finish(), Configuration(Request(2))
+    live = Run(Plan.of(program, configuration), (Breakpoint('tank.look.step[0]'),))
     stop = live.run()
     (way,) = live.ways.instances
-    assert stop.stop.t == way.booked_through == 1.5 and way.resting is not None
-    assert dict(saved._instance(way)[2])['arrival_rates'][0] == 1.5
+    assert stop.stop.t == way.amounts.through == 1.5
+    assert live.level('tank.water') == 0
+    assert_resume_parity(run(program, configuration), resume(program, loads(dumps(stop))))
 
 
 def test_a_restored_group_starts_its_solver_again_with_the_size_of_its_last_step():
-    """The tank's solver takes one step from about 0.38 h to the end, across the stop at 0.75 h. A
-    restore starts it again at the stop with the size of that step, as a restart inside a run does:
-    the restored history has a piece from the stop and one from the moment at 1 h, and no run of small
-    first steps (docs/language/numerics.md)."""
+    """The tank's step goes past the stop at 0.75 h and the moment at 1 h, which keep its rest
+    (`Sparse.cut`, `Sparse.stands`). At its end the tank's next solver starts with the step that it
+    chose after its last whole step (`last_step`, more than 1 h). A restore keeps the same step and
+    starts its solver at the same end with the same step, so the restored history has one piece from
+    there, and no run of small first steps (`continuous/loop.py`)."""
     b = Builder(UNITS)
     b.entity(
         'tank',
@@ -502,15 +509,17 @@ def test_a_restored_group_starts_its_solver_again_with_the_size_of_its_last_step
         event('look', after(q(0.75, 'h')), after(q(0.25, 'h'))),
     )
     b.setup(start(named('tank').look))
-    program, configuration = b.finish(), Configuration(Request(2))
+    program, configuration = b.finish(), Configuration(Request(8))
     live = Run(Plan.of(program, configuration), (Breakpoint('tank.look.step[0]'),))
     stop = live.run()
     (way,) = live.ways.instances
+    end = way.pending.end
+    assert way.pending.start < 0.75 < 1 < end < 8
     again = Run.restored(Plan.of(program, configuration), loads(dumps(stop)))
     (restored,) = again.ways.instances
     assert restored.last_step == way.last_step > 1
     (water,) = [history for history in again.resume().histories if str(history.key) == 'tank.water']
-    assert [float(piece.t) for piece in water.pieces if piece.t >= 0.75] == pytest.approx([0.75, 1, 2])
+    assert [float(piece.t) for piece in water.pieces if piece.t >= 0.75] == [end]
 
 
 def starts(record, part):
@@ -650,7 +659,7 @@ def test_a_stop_keeps_what_its_moment_committed_before_the_stage_and_holds_the_r
         ('actor.following#0', 'actor.following.step[0]'),
     )
     final = made.resume()
-    assert_resume_parity(program, configuration, straight, final)
+    assert_resume_parity(straight, final)
     assert [reading.values[0] for reading in read(final, program, ['actor.chosen'], [4])] == [2]
 
 
@@ -683,32 +692,67 @@ def test_a_breakpoint_where_a_run_cannot_stop_is_refused_by_name():
         Run(plan, (Breakpoint('tank.alarm.when[0].do[0]'),))
 
 
-# ---- the representation --------------------------------------------------------------------------
+# ---- the file -----------------------------------------------------------------------------------
 
 
-def test_the_representation_reads_back_every_value_it_holds():
-    for held in (
-        0.1,
-        1e-300,
-        -0.0,
-        math.inf,
-        2**70,
-        (True, None, 'text', (1, 2.5)),
-        Breakpoint('tank.tick', 'tank'),
-        State((('x', 1.0),), (), (), ()),
-    ):
-        assert decode(encode(held)) == held
-    assert math.isnan(decode(encode(math.nan)))
-    assert encode(1.0) != encode(1)
+def test_the_file_of_a_checkpoint_holds_what_the_run_ran_and_its_saved_state():
+    """The file holds the program's file, the configuration, the breakpoints, the stop and the edits,
+    and the saved state, and no copy of the record or of the logical state: the process that loads it
+    makes those again from the saved state, and they are the checkpoint's (`timeline/checkpoints.py`,
+    "The file of a checkpoint")."""
+    case = family()
+    checkpoint = Run(Plan.of(case.program, case.configuration), case.breakpoints).run()
+    data = dumps(checkpoint)
+    header, engine, program, _ = data.split(b'\n', 3)
+    assert header == b'napkin checkpoint 4'
+    assert engine == b'engine ' + checkpoint.engine.encode()
+    assert program == b'program %d' % len(Artifact(case.program).data())
+    assert data.endswith(b'state %d\n' % len(checkpoint.saved) + checkpoint.saved)
+    loaded = loads(data)
+    assert loaded == checkpoint
+    assert dumps(loaded) == data
 
 
 def test_another_format_or_a_damaged_checkpoint_is_refused_by_name():
-    with pytest.raises(CheckpointError, match='format 1; this napkin reads format 2'):
-        loads(b'napkin checkpoint 1\n{}')
+    with pytest.raises(CheckpointError, match='format 2; this napkin reads format 4'):
+        loads(b'napkin checkpoint 2\n{"$": "Checkpoint"}')
     with pytest.raises(CheckpointError, match='not a napkin checkpoint'):
         loads(b'{"$": "Breakpoint"}')
-    with pytest.raises(CheckpointError, match='holds no record'):
-        loads(b'napkin checkpoint 2\n{"$": "Plan"}')
+    case = family()
+    checkpoint = Run(Plan.of(case.program, case.configuration), case.breakpoints).run()
+    data = dumps(checkpoint)
+    engine = data.split(b'\n')[1]
+    with pytest.raises(CheckpointError, match='another version of the engine'):
+        loads(data.replace(engine, b'engine ' + b'0' * 64, 1))
+    with pytest.raises(CheckpointError, match='a damaged checkpoint: the file ends inside its state'):
+        loads(data[:-1])
+    with pytest.raises(CheckpointError, match='a damaged checkpoint: bytes follow its state'):
+        loads(data + b'\n')
+    saved = checkpoint.saved
+    cut = data[: -len(saved)].replace(b'state %d\n' % len(saved), b'state %d\n' % (len(saved) - 1))
+    with pytest.raises(CheckpointError, match='a damaged checkpoint: its state'):
+        loads(cut + saved[:-1])
+
+
+def test_a_state_of_another_shape_is_refused_by_the_name_of_what_differs():
+    """Canonical bytes of a state that lacks a part or a field of the state that `save` gives are
+    refused by its name, not by an error of the restore (`saved._parts`)."""
+    case = family()
+    checkpoint = Run(Plan.of(case.program, case.configuration), case.breakpoints).run()
+    parts = decoded(checkpoint.saved)
+
+    def loaded(state):
+        return loads(dumps(replace(checkpoint, saved=value_bytes(state, OBJECTS))))
+
+    assert loaded(parts) == checkpoint
+    with pytest.raises(CheckpointError, match=r'its state: a state has the parts plan, run, .* not run, '):
+        loaded(parts[1:])
+    (name, fields), *rest = parts
+    assert fields[-1][0] == 'moving'
+    with pytest.raises(CheckpointError, match='its state: the part plan of a state has no field moving'):
+        loaded(((name, fields[:-1]), *rest))
+    with pytest.raises(CheckpointError, match='its state: the part plan of a state is a tuple of'):
+        loaded(((name, 'moving'), *rest))
 
 
 def test_a_checkpoint_resumes_only_its_own_run():
@@ -724,4 +768,4 @@ def test_a_checkpoint_resumes_only_its_own_run():
     with pytest.raises(CheckpointError, match='its saved state does not make its state again'):
         resume(case.program, changed)
     stops, _, _ = in_one_process(case)
-    assert_resume_parity(case.program, case.configuration, stops[1], resume(case.program, checkpoint))
+    assert_resume_parity(stops[1], resume(case.program, checkpoint))

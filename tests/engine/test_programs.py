@@ -2,8 +2,8 @@
 
 Each example either runs and gives the results that the spec states, and the oracle's results
 (`tests/reference/from_program.py`) at the same times and at times between them, or the engine
-refuses it with the slice of the rewrite that brings what it lacks (`Outside`). The expected values
-are the examples' own; none comes from a run of the engine.
+stops it with the slice of the rewrite that brings what it lacks (a failure of the kind `outside`).
+The expected values are the examples' own; none comes from a run of the engine.
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline import Outside
 from napkin.program.record import Unavailable
 from tests.program.examples import EXAMPLES, At, Fails, Traced
 from tests.reference.errors import RunFailed
@@ -96,12 +95,16 @@ SLICE = re.compile(r'\((S[0-6]|C)(, S[0-6])*\)$')
 
 
 def outcome(name):
-    """(the example, its record), or (the example, the refusal)."""
+    """(the example, its record)."""
     example = EXAMPLES[name]()
-    try:
-        return example, run(example.program, example.configuration)
-    except Outside as refusal:
-        return example, refusal
+    return example, run(example.program, example.configuration)
+
+
+def refusal(record):
+    """The words of the failure of a record that stops on a part that the engine does not run (the
+    kind `outside`), or None."""
+    failure = record.failure
+    return failure.detail('message') if failure is not None and failure.detail('kind') == 'outside' else None
 
 
 def value(record, program, key, t):
@@ -113,8 +116,9 @@ def same(found, expected, solved=False):
     """A yes/no or a text is the same; a number is within 1e-8 of it, relatively: a set whose rates
     move is integrated to the run's tolerance of 1e-9 at each step (the falling ramp's kink at 2.5 h
     costs it 2e-9). A model with a declared solver is within 1e-6: fair sharing holds each claim
-    that it cannot raise to its level less 1e-7 of its request (`napkin/engine/solve/fair.py`, FIX),
-    which the distance step may take (the two bottlenecks give b = 2 W - 6e-7 W)."""
+    that it cannot raise at its level, or where the later ranks have no answer so, at its level less
+    HIGHS_FEASIBILITY (1e-7) of its request (`napkin/engine/solve/fair.py`), which the distance step
+    may take."""
     if isinstance(expected, bool | str):
         return found == expected and type(found) is type(expected)
     if solved:
@@ -123,18 +127,18 @@ def same(found, expected, solved=False):
 
 
 def test_the_subset_of_this_slice_runs():
-    ran = {name for name in EXAMPLES if not isinstance(outcome(name)[1], Outside)}
+    ran = {name for name in EXAMPLES if refusal(outcome(name)[1]) is None}
     assert ran >= SUBSET
 
 
 @pytest.mark.parametrize('name', sorted(EXAMPLES))
 def test_an_example_gives_its_results_or_is_refused_by_its_slice(name):
-    example, found = outcome(name)
-    if isinstance(found, Outside):
-        assert name not in SUBSET, found
-        assert SLICE.search(str(found)), f'the refusal names no slice: {found}'
+    example, record = outcome(name)
+    refused = refusal(record)
+    if refused is not None:
+        assert name not in SUBSET, refused
+        assert SLICE.search(refused), f'the refusal names no slice: {refused}'
         return
-    record = found
     failure = next((item for item in example.expected if isinstance(item, Fails)), None)
     if failure is None:
         assert record.failure is None, record.failure

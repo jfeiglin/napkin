@@ -15,6 +15,7 @@ from dataclasses import asdict, replace
 
 import pytest
 
+from napkin.core.errors import digits
 from napkin.engine import run
 from napkin.engine.report import Lag, Shown, report
 from napkin.model.compile import compile_text
@@ -32,7 +33,7 @@ def compiled(text, units=UNITS):
 def reported(model, paths, times, configuration=None, **settings):
     configuration = configuration or model.configuration
     record = run(model.program, configuration)
-    return report(record, model.program, configuration, paths, times, model=model.declared, **settings)
+    return report(record, model.program, configuration, paths, times, table=model.table, **settings)
 
 
 TANK = """
@@ -231,7 +232,9 @@ def test_a_failed_run_reads_up_to_its_failure():
         """
     )
     found = reported(model, ['tank.water'], [4, 5, 6])
-    assert found.end == pytest.approx(5) and found.stopped.startswith('the run failed at 5 h: ')
+    # The assertion fails a little after 5 h, at the time that the record gives with its digits.
+    assert found.end == pytest.approx(5)
+    assert found.stopped.startswith(f'the run failed at {digits(found.end)} h: ')
     four, five, six = found.values[0].values
     assert (four, five) == pytest.approx((4, 5)) and isinstance(six, Unavailable)
 
@@ -380,7 +383,7 @@ def test_a_report_with_its_optional_parts_and_diagnostics_is_strict_json():
     """The report has a label, a title, a lag with its note, a trail that cites a record and a
     near-tie. The pour into the frozen batch passes its allowance of 1e-10 times 1e9 L at 2 h: the run
     fails, the failure names the leg, and the value at 2.5 h is unavailable. All of it is JSON with
-    no NaN. Only a refused placement fills `attempts` and `placements`."""
+    no NaN. Only a contact that misses its targets fills `placements`."""
     found = reported(
         compiled(FROZEN), ['tank.water', 'tank.level'], [1.5, 2.5], lags={'tank.level': Lag(0.5, 0.5)}
     )

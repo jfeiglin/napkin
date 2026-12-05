@@ -6,8 +6,12 @@ cases whose unit follows from the rule itself, and each rule is shown to reject 
 """
 
 import json
+import os
 import random
+import subprocess
+import sys
 from fractions import Fraction
+from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
@@ -15,6 +19,7 @@ from hypothesis import strategies as st
 
 from napkin.core import expr, ops, units
 from napkin.core.errors import ExpressionError
+from tests import texts
 from tests.units import library
 
 REGISTRY = units.UnitSystem(library()['units'])
@@ -31,7 +36,7 @@ PLAIN, TIME, PEOPLE, RATE = {}, {'time': 1}, {'people': 1}, {'people': 1, 'time'
 
 
 def found(source, symbols=SYMBOLS):
-    return units.unit_of(expr.read(source), symbols, REGISTRY)
+    return units.unit_of(texts.read(source), symbols, REGISTRY)
 
 
 def powers(node):
@@ -151,10 +156,6 @@ def test_the_unit_of_each_rule(source, kind, dimensions):
         ('q(x, mode)', 'q requires a number and literal registered unit'),
         ("q(x, 'furlongs')", 'Unregistered unit'),
         ('nowhere + 1', "Unknown symbol 'nowhere'"),
-        ('t % t', 'Unsupported arithmetic operator'),
-        ('t is t', 'Unsupported comparison'),
-        ('sinh(x)', 'Unsupported function or keyword arguments'),
-        ('[t]', 'Unsupported syntax List'),
         ('1e309', 'Only finite numbers, booleans, and strings are allowed'),
     ],
 )
@@ -169,11 +170,6 @@ def test_the_first_error_of_a_reading_from_left_to_right_is_the_one_reported():
         found('exp(x, nowhere)')
     with pytest.raises(ExpressionError, match='exp requires exactly one argument'):
         found('exp(x, x) + nowhere')
-    # A chain is read link by link.
-    with pytest.raises(ExpressionError, match='Incompatible quantities'):
-        found('t < n is ok')
-    with pytest.raises(ExpressionError, match='Unsupported comparison'):
-        found('t is n < ok')
 
 
 def test_each_rule_of_the_contracts_has_its_function_and_each_operation_its_rule():
@@ -207,8 +203,8 @@ def test_a_function_whose_rule_is_plain_takes_a_plain_number_and_gives_one(name)
 
 
 def test_a_written_number_with_its_sign_is_a_literal():
-    assert [units.literal(expr.read(source)) for source in ('2', '-1', '+0.5', '--3')] == [2, -1, 0.5, 3]
-    assert [units.literal(expr.read(source)) for source in ('x', 'True', '2 * 1', "'2'")] == [None] * 4
+    assert [units.literal(texts.read(source)) for source in ('2', '-1', '+0.5', '--3')] == [2, -1, 0.5, 3]
+    assert [units.literal(texts.read(source)) for source in ('x', 'True', '2 * 1', "'2'")] == [None] * 4
 
 
 # ---- the exact scale of a unit as a units file holds it ---------------------------------------------
@@ -262,3 +258,41 @@ def test_the_scales_of_the_catalogue_are_their_ratios_and_their_decimals():
     }
     for filed, scale in cases.items():
         assert units.scale_of(filed) == scale, filed
+
+
+def test_a_composed_unit_joins_declared_units_with_star_and_slash_from_the_left():
+    """A unit that no entry declares joins declared ones with `*` and `/` from the left, as the language
+    writes it (D12). An entry wins as its first names (`USD2025/h`). A hyphen and a power join none."""
+    assert REGISTRY.factors('episodes/days/h') == [('episodes', 1), ('days', -1), ('h', -1)]
+    assert REGISTRY.factors('episodes/h*days') == [('episodes', 1), ('h', -1), ('days', 1)]
+    assert REGISTRY.factors('USD2025/h/people') == [('USD2025/h', 1), ('people', -1)]
+    assert UNIT('episodes/h*days').dimensions == (('episodes', 1),)
+    assert REGISTRY.exact_scale('episodes/h*days') == 24
+    for name in ('people-h', 'h^2', 'people*', 'people//h'):
+        with pytest.raises(ExpressionError, match='Unregistered unit'):
+            UNIT(name)
+
+
+def test_a_registry_pickles_in_a_process_that_loads_no_compiler():
+    """The table of a registry pickles by the rule that its own module registers: a fresh process
+    that loads only `napkin.core.units` pickles a registry and reads it back."""
+    root = Path(__file__).resolve().parents[2]
+    code = (
+        'import pickle, sys\n'
+        'from napkin.core.units import UnitRegistry\n'
+        "table = {'h': {'dimensions': {'time': 1}}, 'day': {'dimensions': {'time': 1}, 'scale': 24}}\n"
+        'registry = UnitRegistry(table)\n'
+        'back = pickle.loads(pickle.dumps(registry))\n'
+        "assert back.exact_scale('day') == 24 and back.parse_unit('h') == registry.parse_unit('h')\n"
+        "print(len([m for m in sys.modules if m.startswith('napkin.model')]))\n"
+    )
+    done = subprocess.run(
+        [sys.executable, '-B', '-c', code],
+        cwd=root,
+        env={**os.environ, 'PYTHONPATH': str(root)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split() == ['0']

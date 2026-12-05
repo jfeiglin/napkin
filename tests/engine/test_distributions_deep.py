@@ -50,7 +50,7 @@ def test_a_catalogue_spread_samples_and_summarizes_the_declared_input():
         [path],
         [0],
         SamplingSettings(2, seed=1),
-        model=model.table,
+        table=model.table,
     )
     assert result.refused is None, result.refused
     assert len(result.samples) == 2

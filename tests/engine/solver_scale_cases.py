@@ -7,6 +7,7 @@ from math import isclose, ulp
 from random import Random
 
 from napkin.engine import read, run
+from napkin.engine.solve.failures import UNBOUNDED
 from napkin.model.compile import compile_text
 from napkin.program.record import Key
 from tests.reference.errors import NotCovered
@@ -109,16 +110,21 @@ def _probe(case, program, configuration, reference):
             return  # The exact physical optimum or unbounded rank is supplied independently above.
         message = str(failure)
         at = result.view.t if result is not None else 0
+        # The reference names the rank that has no finite optimum in the words of its failure.
+        unbounded = all(word in message for word in ('unbounded', 'yard.choose', case.objective))
     else:
         result = run(program, configuration)
         failure = result.failure
         message = failure.detail('message') if failure else ''
         at = failure.t if failure else None
+        stop = failure and (failure.detail('kind'), failure.detail('solve'), failure.detail('step'))
+        unbounded = (
+            stop == ('solve_failed', UNBOUNDED, f'objective {case.unbounded}') and 'yard.choose' in message
+        )
     if failure:
         if not case.unbounded:
             return {'expected': case.answers, 'failure': message}
-        rank = case.objective if reference else f'objective {case.unbounded}'
-        if at != 0 or 'unbounded' not in message or 'yard.choose' not in message or rank not in message:
+        if at != 0 or not unbounded:
             return {'expected_unbounded_rank': case.unbounded, 'at': str(at), 'observed': message}
         return
     if reference:

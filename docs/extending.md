@@ -21,7 +21,7 @@ files and the functions of today's code. The paths are relative to `napkin/`, un
 
 **One owner for each decision.** Each decision of the language or the engine has one owner: one
 function that makes it. Every other part calls that function and does not make the decision again.
-For example, `core/comparisons.py` owns the comparison band. `engine/departure.py` owns the rule
+For example, `core/comparisons.py` owns the comparison band. `engine/surfaces.py` owns the rule
 that releases a stock from a bound, and `program/check.py` owns the invariants of a program. Before
 you add a rule, find its owner. When no owner exists, make one function the owner, and make every
 caller use it.
@@ -76,7 +76,7 @@ Do these steps in order:
 9. Run the statement in the engine: `Moment.execute` in `engine/timeline/moment.py` runs the
    statements of a stage in order, and `engine/timeline/plan.py` resolves the targets of a stage.
    A statement that writes a stock commits it with `Run.write` (`engine/timeline/run.py`), and
-   `engine/timeline/stocks.py` keeps the balance of the stock.
+   the books of the stocks (`engine/timeline/books.py`) note the jump, which no leg moved.
 10. Keep checkpoints exact: `engine/timeline/checkpoints.py` stops before a statement, and
     `engine/timeline/saved.py` saves the state of a run. A statement that holds state across a
     stop needs both.
@@ -94,27 +94,47 @@ A function of the language is a call such as `erf(x)`. `tests/engine/test_erf.py
 the tests that a new function needs. Do these steps in order:
 
 1. Add an `Operation` to `OPERATIONS` in `core/ops.py`. It states the arity, the rule for units
-   (one of `UNIT_RULES`), the domain and the kinks. It also states the partial derivatives and how
-   the value moves with each argument. `core/derivatives.py` takes the derivative from it.
+   (one of `UNIT_RULES`) and the domain. It states the kind of its kinks (one of `KINKS`), and for
+   a function with corners, the pairs of arguments whose order selects its piece (`switches`) and
+   its piece on a part (`active`). It also states the partial derivatives, how the value moves with
+   each argument, and its rule of a linear form (one of `LINEAR_RULES`, or None). The folds of the
+   core take their handlers from it: the derivative (`core/derivatives.py`), the unit
+   (`core/units.py`), the linear form (`core/linear.py`) and the sign (`core/signs.py`). A new rule
+   for units needs a function in `RULES` of `core/units.py`, and a new linear rule a function in
+   `RULES` of `core/linear.py` and of `core/signs.py`.
 2. Add the name to `FUNCTIONS` in `core/expr.py`.
-3. Give the function a handler in each table that `ops.handlers` checks: `TABLE` of
-   `core/evaluation.py` (with its runtime function and its entry of `OF_ONE`), of `core/arrays.py`
-   and of `core/intervals.py`. A table that lacks the operation fails when Python imports its
-   module, so no consumer can miss it in silence. `core/units.py` takes the handler from the rule
-   for units of the operation. A new rule for units needs a function in `RULES` of that module.
+3. Give the function a handler in each table that `ops.handlers` checks, or name it there as
+   unsupported: `TABLE` of `core/evaluation.py` (with its runtime function and its entry of
+   `OF_ONE`), of `core/arrays.py` and of `core/intervals.py`, and `EXACT` of `core/literals.py` (the
+   exact value of an expression of literals). A table that lacks the operation fails when Python
+   imports its module, so no consumer can miss it in silence.
 4. Add the function to the tables that name each function:
-   - `core/literals.py`: the exact value of an expression of literals;
    - `core/comparisons.py`: the floor of the comparison band;
    - `FUNCTIONS` in `model/language/parse.py`;
    - the types of calls in `model/semantic.py` (`PURE`, for a function of one plain number).
-5. Write it in the picture: `_FUNCTIONS` in `draw/notation.py` gives its LaTeX. `draw/triggers.py`
+5. Check the analyses that the engine keeps of its own. The engine reads the rest from the
+   contract: the linear form of a rate of compartments (`engine/continuous/kernels.py`), of a side
+   of a watched comparison (`engine/timeline/triggers.py`) and of a value of a declared solver
+   (`engine/timeline/former.py`) is `core/linear.py`, and the corners that a run finds are the
+   `switches` of the contract (`engine/continuous/integrate.py`, `engine/timeline/record.py`,
+   `engine/surfaces.py`). These three name the functions that they read; any other function stays
+   right there, but can be slower (`REMAINING` in `tests/architecture/test_fold.py` holds the first
+   two):
+   - `Classifier._proven_zero` in `engine/continuous/kernels.py`: a rate that is zero for a
+     segment, so that the segment can take a closed form of compartments;
+   - `_clock_polynomial` in `engine/continuous/transfers.py`: a rate that is a polynomial in the
+     clock;
+   - `branch_expression` in `engine/continuous/integrate.py`: the piece of `abs`, `min`, `max`,
+     `clip` and a membership on a side of its switches.
+6. Write it in the picture: `_FUNCTIONS` in `draw/notation.py` gives its LaTeX. `draw/triggers.py`
    writes any other function by its name.
-6. Check what a solver can say with it: `call` in `model/solvers.py` refuses a function of an
+7. Check what a solver can say with it: `call` in `program/solvers.py` refuses a function of an
    unknown as `nonlinear`, except the functions that it names. Change it only for a function that is
-   affine or convex.
-7. Add the function to `tests/reference/evaluate.py` (`_fn`), or let the interpreter refuse it by
+   affine or convex. The run of a declared solver (`engine/timeline/former.py`) reads a function of an
+   unknown by its linear rule (`Operation.linear`), and the others that the checks accept by name.
+8. Add the function to `tests/reference/evaluate.py` (`_fn`), or let the interpreter refuse it by
    name.
-8. Raise `LANGUAGE_VERSION`. Describe the function in
+9. Raise `LANGUAGE_VERSION`. Describe the function in
    [docs/language/values-and-types.md](language/values-and-types.md).
 
 ## A new unit or dimension
@@ -169,7 +189,7 @@ A collection operation is a call after a dot on a collection, such as `.where(..
    the methods Sparse and MovingDeclared.
 7. Add it to the proofs: `program/proofs.py` (`never_falls` reads the members that a view can name)
    and `program/reach.py`.
-8. Add it to `model/solvers.py` when a solver can read it, and to `draw/things.py`,
+8. Add it to `program/solvers.py` when a solver can read it, and to `draw/things.py`,
    `draw/notation.py` and `draw/triggers.py` for the picture and its words.
 9. Run it in the reference interpreter: `tests/reference/from_program.py` and `evaluate.py`.
 10. Raise `LANGUAGE_VERSION`. Describe the operation in
@@ -188,14 +208,14 @@ a formula takes inside a segment, and how much a full stock can pass.
 | The instances of the methods of a run, and their rebuild at a moment | `engine/timeline/ways.py` |
 | What every method gives the timeline | `Way` in `engine/timeline/way.py` |
 | The methods | `engine/timeline/family.py`, `lines.py`, `component.py`, `sparse.py` and `declared.py` (`DeclaredWay`, `MovingDeclared`) |
-| Shared owners | `engine/allocation.py`, `engine/departure.py`, `engine/continuous/`, `core/comparisons.py` |
+| Shared owners | `engine/allocation.py`, `engine/surfaces.py`, `engine/continuous/`, `core/comparisons.py` |
 | The state at a stop | `engine/timeline/saved.py` |
 
 Do these steps in order:
 
 1. Write the decision as one question, such as "Does a stock leave a bound?".
 2. Find the owner of the decision in [docs/engine/owners.md](engine/owners.md). When it has none,
-   write one function in a shared module, such as `engine/departure.py` or `engine/allocation.py`.
+   write one function in a shared module, such as `engine/surfaces.py` or `engine/allocation.py`.
 3. Make each method call the owner. Remove every copy of the decision from the methods. A method
    still supplies its own operands: its state, its rates and its time.
 4. Keep the rule through a stop: `engine/timeline/saved.py` must save and restore what the rule

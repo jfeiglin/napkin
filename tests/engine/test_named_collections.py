@@ -312,6 +312,7 @@ planner:
 """
 
 
+@pytest.mark.smoke
 @pytest.mark.parametrize('places', ['places', 'Place.instances'])
 def test_a_solver_input_that_names_a_named_collection_is_its_members(places):
     """Under a total of 4 L/h, the solver serves 4 L/h of the 5 L/h asked, whatever the name."""
@@ -393,7 +394,5 @@ def test_a_named_collection_of_an_occurrence_stopped_and_resumed_reads_the_same_
     made = Run(Plan.of(found.program, found.configuration), (Breakpoint('boss.look.step[0]'),))
     stopped = made.run()
     assert isinstance(stopped, Checkpoint) and stopped.stop.t == 1
-    assert_resume_parity(
-        found.program, found.configuration, straight, in_a_fresh_process(found.program, stopped, tmp_path)
-    )
-    assert_resume_parity(found.program, found.configuration, straight, made.resume())
+    assert_resume_parity(straight, in_a_fresh_process(found.program, stopped, tmp_path))
+    assert_resume_parity(straight, made.resume())

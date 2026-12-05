@@ -4,13 +4,14 @@ from dataclasses import replace
 
 from napkin import store
 from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.model.compile import compile_text
 from napkin.program.artifact import value_of
 from napkin.program.canonical import value_bytes
-from napkin.program.checkpoint import Breakpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint
 from napkin.program.record import ChangeHistory, History, Key, Piece
 from tests.engine.resume_parity import assert_resume_parity
+from tests.store_entries import on_disk
 
 AMOUNT = Key('meter', ('amount',))
 AGE = Key('meter', ('age',))
@@ -50,11 +51,10 @@ def test_the_clock_survives_checkpoint_resume_and_each_budget_cutoff(tmp_path):
     resumed = Run.restored(Plan.of(program, config), saved).resume()
     with store.use(tmp_path):
         fresh = store.run(program, config)
-        hits = store.counts['hits']
-        cached = store.run(program, config)
-        assert store.counts['hits'] == hits + 1
+        cached, done = on_disk(tmp_path, lambda: store.run(program, config))
+    assert done == {'read': 1, 'written': 0}
     assert fresh == cached == value_of(value_bytes(fresh))
-    assert_resume_parity(program, config, fresh, resumed)
+    assert_resume_parity(fresh, resumed)
     assert cached.history(AMOUNT).changes == (0, 1, 1, 2, 3)
     # The record keeps no history of `age` (its reader works it out from `amount`), so the cutoffs
     # count the pieces of `amount`, which this record names too.

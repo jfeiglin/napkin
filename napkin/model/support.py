@@ -127,9 +127,9 @@ def unsupported(model):
 
 
 def _datum_unit(spelling, units, registry):
-    """(dimension, exact scale) of the unit of a datum: a spelling of the model's units (`L/h`,
-    `person*year`), or one in the library's notation, whose products join with `-` and powers with `^`
-    (`gal/person-day`); None when it names no unit."""
+    """(dimension, exact scale) of the unit of a datum: a unit of the library, declared or composed of
+    declared units with `*` and `/` (`L/h`, `person*year`), or else one of the model's units; None when
+    it names no unit."""
     try:
         return registry.parse_unit(spelling).dimensions, registry.exact_scale(spelling)
     except ExpressionError:

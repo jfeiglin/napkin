@@ -399,6 +399,7 @@ class _Translation:
             event.origin,
             ranges,
             {each.name: each.type.template for each in event.params if isinstance(each.type, p.EntityType)},
+            {each.name: self.field(each) for each in event.params},
         )
 
     def solver(self, solver):

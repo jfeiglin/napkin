@@ -14,8 +14,10 @@ from napkin.model.compile import compile_text
 from napkin.model.language.format import format_text
 from napkin.model.language.parse import parse
 from napkin.model.language.problems import LanguageError
+from napkin.program import build
 from napkin.program import parts as p
 from napkin.program.canonical import program_bytes
+from napkin.program.check import ProgramError
 from napkin.program.refs import THIS, Instances, Local, Path
 from tests.program.examples import EXAMPLES, UNITS
 
@@ -498,6 +500,7 @@ MODEL = """
         flow draw: tank.water -> SINK
             request = 1 L/h
         low = formula(this.draw.actual_rate <= 1 L/h)
+        drawn = formula(this.draw.actual_rate * 1 h)
 
     north: Taker
     south: Taker
@@ -556,6 +559,10 @@ def line_of(text, written):
         ('constraints', '1 L/h <= 2 L/h <= x', 'solver_form', 'under a condition'),
         ('constraints', '(1 L/h if x <= 2 L/h else 0 L/h) <= e.actual_rate', 'solver_form', 'test'),
         ('constraints', 'Reading.instances.by(hour).at(z).factor <= y', 'solver_form', 'lookup'),
+        ('constraints', 'Taker.instances.by(drawn).at(1 L).draw.request <= x', 'solver_form', 'lookup'),
+        ('constraints', 'Taker.instances.by(drawn).at(1 L).drawn <= x * 1 h', 'solver_form', 'lookup'),
+        ('constraints', 'sum(Reading.instances.where(factor <= y).factor) <= y', 'solver_form', 'where'),
+        ('constraints', 'x <= count(takers.low) * 1 L/h', 'solver_form', 'count(...)'),
         ('constraints', 'x * y <= 2 L/h', 'nonlinear', 'product'),
         ('constraints', 'e.actual_rate / y <= 2 L/h', 'nonlinear', 'division'),
         ('constraints', 'abs(x) <= 2 L/h', 'nonlinear', 'abs'),
@@ -581,12 +588,61 @@ def line_of(text, written):
 def test_a_constraint_or_an_objective_outside_the_language_is_refused_by_name(section, line, code, words):
     """Spec, "Using collections in a solver" and "Final targets for flows and other unknowns": the
     language of a solver is affine relations and their conjunction, and objectives that are affine or
-    minimized sums of positive parts; a rate that it reads is its own."""
+    minimized sums of positive parts; a rate that it reads is its own; what selects members (the keys
+    of a lookup, the test of a `where`) and what `count(...)` counts are known."""
     text = MODEL.format(section=section, line=line)
     error = refused(text)
     assert error.codes == [code], error
     (problem,) = error.problems
     assert words in problem.message, problem.message
+    assert problem.line == line_of(text, line)
+
+
+def test_the_members_that_an_input_of_a_solver_selects_are_known():
+    """An input selects its members in the scope of its template, before the solve: the test of its
+    `where` reads no value that the solver determines."""
+    text = """
+        Reading:
+            input factor = 1
+
+        first: Reading
+
+        plan:
+            level: number = 0 in [0, 5]
+            split = solver:
+                inputs:
+                    busy = Reading.instances.where(factor <= this.level)
+                solve_for:
+                    this.level
+                constraints:
+                    sum(busy.factor) <= this.level
+                objective:
+                    maximize(this.level)
+        """
+    error = refused(text)
+    assert error.codes == ['solver_form'], error
+    assert 'where' in error.problems[0].message, error.problems[0].message
+    assert error.problems[0].line == line_of(text, 'sum(busy.factor) <= this.level')
+
+
+@pytest.mark.parametrize(
+    'line',
+    [
+        'ranked.at(1 L).drawn <= x * 1 h',  # the field that keys the members
+        'ranked.at(1 L).draw.actual_rate <= x',  # another field of the member that it selects
+    ],
+)
+def test_a_lookup_through_an_input_of_a_solver_selects_by_known_keys(line):
+    """An input keys its members in the scope of its template (`ranked = Taker.instances.by(drawn)`),
+    and a lookup through it selects by those keys: where the solver determines them, the lookup is
+    refused, as `Taker.instances.by(drawn).at(1 L)` is."""
+    inputs = '                takers = Taker.instances\n'
+    ranked = '                ranked = Taker.instances.by(drawn)\n'
+    text = MODEL.replace(inputs, inputs + ranked).format(section='constraints', line=line)
+    error = refused(text)
+    assert error.codes == ['solver_form'], error
+    (problem,) = error.problems
+    assert 'lookup' in problem.message, problem.message
     assert problem.line == line_of(text, line)
 
 
@@ -664,49 +720,169 @@ def test_a_route_and_a_flow_with_legs_are_determined_by_their_rate_and_their_fra
 
 
 @pytest.mark.parametrize(
-    ('replace', 'by', 'code', 'words'),
+    ('replace', 'by', 'code', 'at'),
     [
-        ('e = east.draw', 'e = east.draw.request * 2', 'solver_input', 'by its path'),
-        ('e = east.draw', 'e = t', 'solver_input', 'the time'),
-        ('w = west.draw', 'w = west.draw\n                e = tank.fill', 'duplicate_name', 'twice'),
+        ('e = east.draw', 'e = east.draw.request * 2', 'solver_input', 'e = east.draw.request * 2'),
+        ('e = east.draw', 'e = t', 'solver_input', 'e = t'),
+        ('w = west.draw', 'w = west.draw\n                e = tank.fill', 'duplicate_name', 'e = tank.fill'),
         (
             '    limit: L/h = 5 L/h',
             '    limit: L/h = 5 L/h\n        copy = formula(provider.plan.e.request)',
             'unknown_name',
-            'e is an input',
+            '.e.request)',
         ),
         (
             '    limit: L/h = 5 L/h',
             '    limit: L/h = 5 L/h\n        copy = formula(provider.plan)',
             'type',
-            'a solver is no value',
+            '.plan)',
         ),
         (
             '    limit: L/h = 5 L/h',
             '    limit: L/h = 5 L/h\n        copy = formula(provider.plan.q)',
             'unknown_name',
-            'publishes the unknowns',
+            '.q)',
         ),
         (
             '    limit: L/h = 5 L/h',
             '    limit: L/h = 5 L/h\n        since_x = formula(elapsed(provider.plan.x))',
             'history',
-            "solver's result",
+            'elapsed(provider.plan.x))',
         ),
         (
             '    limit: L/h = 5 L/h',
             '    limit: L/h = 5 L/h\n        cut = event():\n            after 1 h:\n'
             '                this.plan.x = 2 L/h',
             'result_write',
-            'read-only to its callers',
+            'this.plan.x = 2 L/h',
         ),
     ],
 )
-def test_an_input_and_a_caller_of_a_solver_are_refused_by_their_codes(replace, by, code, words):
+def test_an_input_and_a_caller_of_a_solver_are_refused_by_their_codes(replace, by, code, at):
+    """Each refusal by its code, at the line and the column of the text that breaks the rule (`at`, the
+    text of the line from the column of the problem on)."""
     text = MODEL.format(section='constraints', line='x + e.actual_rate <= 8 L/h').replace(replace, by)
     error = refused(text)
     assert error.codes == [code], error
-    assert words in error.problems[0].message, error.problems[0].message
+    problem = error.problems[0]
+    assert textwrap.dedent(text).split('\n')[problem.line - 1][problem.column - 1 :] == at, problem
+
+
+PARTS = """
+    tank:
+        water: L = 10 in [0, 20]
+
+    east:
+        crew: crew_h = 4 in [0, 8]
+        flow draw: tank.water -> SINK
+            request = 3 L/h
+
+    west:
+        on: bool = true
+        water: L = 5 in [0, 10]
+
+    channel:
+        flow link: west.water <-> tank.water
+            capacity = 3 L/h
+        flow restore:
+            flow labor: east.crew -> SINK
+                request = 2 crew_h/h
+            flow work: tank.water -> SINK
+                request = 1 L/h
+
+    provider:
+        plan = solver:
+            inputs:
+                e = east.draw
+                leg = channel.link.backward
+                labor = channel.restore.labor
+            solve_for:
+                x: L/h in [0 L/h, 10 L/h]
+                {entry}
+    """
+
+
+def built_refusals(part):
+    """The refusals of the program of `PARTS`, with `part` in place of its entry."""
+    b = build.Builder(UNITS)
+    b.enum('enum[ON, OFF]', 'ON', 'OFF')
+    tank = b.entity('tank', build.value('water', 'L', 10, lower=0, upper=20))
+    east = b.entity(
+        'east',
+        build.value('crew', 'crew_h', 4, lower=0, upper=8),
+        build.flow('draw', tank.water, build.SINK, request=build.q(3, 'L/h')),
+    )
+    west = b.entity(
+        'west', build.value('on', build.BOOL, True), build.value('water', 'L', 5, lower=0, upper=10)
+    )
+    channel = b.entity(
+        'channel',
+        build.route('link', west.water, tank.water, capacity=build.q(3, 'L/h')),
+        build.legs(
+            'restore',
+            build.flow('labor', east.crew, build.SINK, request=build.q(2, 'crew_h/h')),
+            build.flow('work', tank.water, build.SINK, request=build.q(1, 'L/h')),
+        ),
+    )
+    inputs = (
+        build.given('e', east.draw),
+        build.given('leg', channel.link.backward),
+        build.given('labor', channel.restore.labor),
+    )
+    x = build.unknown('x', 'L/h', lower=build.q(0, 'L/h'), upper=build.q(10, 'L/h'))
+    b.entity('provider', build.solver('plan', *inputs, x, part))
+    with pytest.raises(ProgramError) as caught:
+        b.finish()
+    return [(found.code, found.message) for found in caught.value.diagnostics]
+
+
+@pytest.mark.parametrize(
+    ('entry', 'part'),
+    [
+        ('ok: bool', lambda: build.unknown('ok', build.BOOL)),
+        ('state: enum[ON, OFF]', lambda: build.unknown('state', p.EnumType('enum[ON, OFF]'))),
+        ('note: text', lambda: build.unknown('note', build.TEXT)),
+        ('west.on', lambda: build.solve_for(build.named('west').on)),
+        ('e.request', lambda: build.solve_for(build.local.e.request)),
+        ('x', lambda: build.solve_for(build.local.x)),
+        (
+            'tank.water.outflow.actual_rate',
+            lambda: build.solve_for(build.named('tank').water.outflow.actual_rate),
+        ),
+        (
+            'channel.link.forward.actual_rate',
+            lambda: build.solve_for(build.named('channel').link.forward.actual_rate),
+        ),
+        ('leg.actual_rate', lambda: build.solve_for(build.local.leg.actual_rate)),
+        (
+            'channel.restore.labor.actual_rate',
+            lambda: build.solve_for(build.named('channel').restore.labor.actual_rate),
+        ),
+        ('labor.actual_rate', lambda: build.solve_for(build.local.labor.actual_rate)),
+    ],
+)
+def test_a_part_of_a_solver_is_refused_with_one_code_and_one_message_in_both_front_ends(entry, part):
+    """An unknown that is no number, and a `solve_for` entry that a solver cannot determine: the
+    analysis of a model text refuses each where it is declared, and the checker of a program refuses
+    it with the same code and the same message (`check.SOLVER_PARTS`)."""
+    error = refused(PARTS.format(entry=entry))
+    written = [(problem.code, problem.message) for problem in error.problems]
+    assert len(written) == 1 and written == built_refusals(part()), written
+
+
+@pytest.mark.parametrize(
+    ('source', 'made'),
+    [('east.draw.request * 2', lambda: build.named('east').draw.request * 2), ('t', lambda: build.t)],
+    ids=['calculation', 'time'],
+)
+def test_an_input_of_a_solver_that_names_no_path_is_refused_with_one_code_and_one_message(source, made):
+    """The builder refuses at once an input that a program cannot hold, with the code and the
+    message of the analysis of a model text."""
+    error = refused(PARTS.format(entry='').replace('e = east.draw', f'e = {source}'))
+    with pytest.raises(ProgramError) as caught:
+        build.given('e', made())
+    (found,) = caught.value.diagnostics
+    assert [(problem.code, problem.message) for problem in error.problems] == [(found.code, found.message)]
 
 
 def test_a_member_gives_its_template_no_solver():
@@ -789,7 +965,9 @@ def test_two_solvers_that_would_compete_for_one_store_are_refused_with_both_name
     error = refused(text)
     assert error.codes == ['two_solvers'], error
     (problem,) = error.problems
-    assert 'east_provider.plan and west_provider.plan' in problem.message
+    # The message names the other solver with its line.
+    east = textwrap.dedent(text).splitlines().index('    plan = solver:') + 1
+    assert f'east_provider.plan on line {east} and west_provider.plan' in problem.message
     assert 'one coordinating solver' in problem.message
     assert problem.line == line_of(text, 'plan = solver:')
     # The draws from two stores that nothing joins compete for nothing.

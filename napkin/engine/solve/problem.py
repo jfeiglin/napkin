@@ -12,19 +12,18 @@ A problem holds what the selection order of the spec reads ("Solver and executio
                       is served first); a request of zero makes no claim
 
 Two forms of the language become plain unknowns and rows here. A positive part max(0, e.x + e0),
-such as an unmet request, is an INTERNAL unknown s >= 0 with the row s - e.x >= e0 (`positive_part`);
+such as an unmet request, is an INTERNAL unknown s >= 0 with the row s - e.x >= e0 (`positive_parts`);
 it is exact where an objective minimizes it, which `minimize` checks. A flow with legs is one FLOW
 unknown, its served fraction in [0, 1] with scale one and target one (zero when no leg asks); each
 leg's rate is that fraction times the leg's request wherever the rows read the leg, and the activity
 makes one claim of request one on the fraction.
 
-Unknowns and rows have keys (any hashable values). A `Solver` keeps one HiGHS instance for a run and
-matches each new problem to it by these keys, so the engine forms the problem of each moment fresh,
-and unknowns that join or leave become columns that the instance adds or deletes. A key names the
-same thing in every problem of a run; it is never reused for another thing.
+Unknowns and rows have keys (any hashable values). A `Solver` starts each solve from the basis of its
+last answer, which it holds by these keys (`solver.Basis`), so the engine forms the problem of each
+moment fresh, and an unknown or a row that stays keeps its status in the basis. A key names the same
+thing in every problem of a run; it is never reused for another thing.
 
-The methods that take one unknown or one row serve small problems and tests; `unknowns`, `rows` and
-`claims` take whole arrays, for problems of many thousand places.
+`unknowns`, `rows` and `positive_parts` take whole arrays, for problems of many thousand places.
 """
 
 from __future__ import annotations
@@ -88,37 +87,12 @@ class Problem:
         self._arrays = None
         return np.arange(first, first + count)
 
-    def column(self, key):
-        """The column of the unknown `key`."""
-        return self._index[key]
-
     @property
     def keys(self):
         """The keys of the unknowns, in the order of their columns."""
         return tuple(self._keys)
 
     # -- rows --------------------------------------------------------------------------------------
-    def row(self, key, terms, lower=-INF, upper=INF):
-        """One row `lower <= sum(coefficient * x[column]) <= upper`; `terms` is {column: coefficient}."""
-        columns, values = _terms(terms)
-        if (columns >= len(self._keys)).any():
-            raise ValueError(f'row {key!r} reads a column that the problem does not have')
-        self._new_rows([key], [lower], [upper])
-        self._entries.append((np.full(len(columns), len(self._row_keys) - 1), columns, values))
-        self._arrays = None
-
-    def equal(self, key, terms, value):
-        """The row `terms == value`."""
-        self.row(key, terms, value, value)
-
-    def at_most(self, key, terms, value):
-        """The row `terms <= value`."""
-        self.row(key, terms, -INF, value)
-
-    def at_least(self, key, terms, value):
-        """The row `terms >= value`."""
-        self.row(key, terms, value, INF)
-
     def rows(self, keys, matrix, lower, upper):
         """Many rows: `lower <= matrix @ x <= upper`, where the columns of the sparse `matrix` are the
         first columns of the problem."""
@@ -145,15 +119,6 @@ class Problem:
         self._row_upper.append(upper)
 
     # -- the forms of the language -----------------------------------------------------------------
-    def positive_part(self, key, terms, constant=0.0, scale=None):
-        """The positive part max(0, terms + constant) as an INTERNAL unknown, keyed `key`; gives its
-        column (see `positive_parts`)."""
-        columns, values = _terms(terms)
-        matrix = sp.csr_array(
-            (values, (np.zeros(len(columns), np.int64), columns)), shape=(1, len(self._keys))
-        )
-        return int(self.positive_parts([key], matrix, [constant], None if scale is None else [scale])[0])
-
     def positive_parts(self, keys, matrix, constants=0.0, scale=None):
         """Many positive parts max(0, matrix @ x + constants), each an INTERNAL unknown s >= 0 with the
         row s - matrix @ x >= constant, keyed ('positive part', key); gives their columns. The scale
@@ -204,30 +169,12 @@ class Problem:
         self._objectives.append((columns, values))
         self._arrays = None
 
-    def maximize(self, terms):
-        """The next ranked objective, maximized."""
-        if isinstance(terms, dict):
-            self.minimize({column: -value for column, value in terms.items()})
-        else:
-            self.minimize(-np.asarray(terms, dtype=float))
-
     def claim(self, terms, request, tier=0):
         """A claim of fair sharing: the realized rate of its scope ({column: coefficient}) and its
         positive request. Gives the number of the claim, or None for a request of zero, which makes
         no claim."""
         columns, values = _terms(terms)
         return self._claim(columns, values, request, tier)
-
-    def claims(self, columns, requests, tiers=0):
-        """Many claims of one column each; gives their numbers, with -1 where a request is zero."""
-        columns = np.asarray(columns, dtype=np.int64)
-        requests = _numbers(requests, len(columns), 'request')
-        tiers = np.broadcast_to(np.asarray(tiers, dtype=np.int64), (len(columns),))
-        made = [
-            self._claim(np.array([column]), np.array([1.0]), request, tier)
-            for column, request, tier in zip(columns.tolist(), requests.tolist(), tiers.tolist())
-        ]
-        return np.array([-1 if number is None else number for number in made], dtype=np.int64)
 
     def _claim(self, columns, values, request, tier):
         request, tier = float(request), int(tier)

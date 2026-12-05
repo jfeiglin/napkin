@@ -19,7 +19,7 @@ The seven historical run IDs are retained. `subpar_persistent` and `subpar_persi
 
 The resuscitation reserve supplies complete urgent courses. A fraction of patients who miss a course qualify for outside rescue. The remaining patients contribute to the modeled excess deaths and serious surviving cases. The other reserve supplies essential care and contributes separately to postponed procedures and economic losses. The clinical estimates are expected counts. Lagged clinical reports become available once the record covers the six-hour delay.
 
-The legacy package, publication and its original assumptions are preserved at commit `8488047`. The historical methods and assumptions in `results/` describe that publication. The current run command above reads this package's checked program. The [current readings](results/readings.md) show instantaneous stock and outcome values at the start and the horizon. To apply the clinical reporting delay on the command line, add `--lag high_risk_patients.casualties=6h..6h` to a run selecting that outcome.
+The legacy package, publication and its original assumptions are preserved at commit `8488047`. The current run command above reads this package's checked program. The [current readings](results/readings.md) show instantaneous stock and outcome values at the start and the horizon. To apply the clinical reporting delay on the command line, add `--lag high_risk_patients.casualties=6h..6h` to a run selecting that outcome.
 
 
 ## Migration checks
@@ -40,7 +40,7 @@ All 88 event lists matched, including events that did not fire before the horizo
 
 The fixed observations cover these conditions and response edits. Changing the reported condition of the released lot is a new scenario input. Containment and records-service recovery are counted as defensive milestones. A check and any associated recovery work follow the particular lot through to replacement. Neither calibration of the selected inputs nor a causal attribution of a lot discrepancy follows from this comparison.
 
-The two balance assertions express the original tolerances as signed intervals around zero, which the continuous checker can locate directly. The tests also exercise simultaneous procurement and work completion, zero extra work, delayed release, physical lot holds and clinical probability checks. The legacy observations live in `tests/legacy-recovery.json.gz`; that file includes the source SHA, named runs, edits, sample times and legacy readings. To run all package tests from the repository root:
+The two balance assertions express the original tolerances as signed intervals around zero, which the continuous checker can locate directly. The tests also exercise simultaneous procurement and work completion, zero extra work, delayed release, physical lot holds and clinical probability checks. The legacy observations were in `tests/legacy-recovery.json.gz` at commit `4ccf8a0`; that file includes the source SHA, named runs, edits, sample times and legacy readings. The tests now check the same eleven configurations against the arithmetic of the model: the event times, the reserves and deliveries, the release work, the patients, the costs and the delayed clinical outcomes. To run all package tests from the repository root:
 
 ```sh
 python -m pytest --no-focused -m 'deep or not deep' scenarios/iv_fluid_shortage/tests/test_*.py

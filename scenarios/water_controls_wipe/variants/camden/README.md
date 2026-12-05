@@ -1,9 +1,9 @@
 # water_controls_wipe:camden
 
-[Recovery readings](results/readings.md) · [Scenario brief](results/brief.md) · [Model](model.scn) · [Historical methods](results/methods.md) ·
+[Recovery readings](results/readings.md) · [Scenario brief](results/brief.md) · [Model](model.scn) ·
 [The `water_controls_wipe` package](../../README.md)
 
-This variant follows water service and recovery in Camden, New Jersey. The initial controls outage is an incident input. The model computes storage, deliveries, crew queues and advisory clearance over time. The readings and comparison brief come from the current model. The methods page describes revision `8488047`.
+This variant follows water service and recovery in Camden, New Jersey. The initial controls outage is an incident input. The model computes storage, deliveries, crew queues and advisory clearance over time. The readings and comparison brief come from the current model.
 
 ## The place
 

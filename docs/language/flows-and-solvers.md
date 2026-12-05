@@ -159,7 +159,8 @@ The range of a stock is its inventory bound. A flow never takes a stock outside 
   ([numerics.md](numerics.md#the-comparison-band)).
 - A stock leaves its bound only when the net rate away from it is more than a limit. The limit is
   10⁻¹² times the sum of its gross inflow and outflow. Equality holds the stock on the bound.
-- The books of each stock balance. The engine posts each transfer equally at both ends.
+- What a flow moves out of one stock, it moves into the other: conservation holds to roundoff, and
+  the engine checks it ([numerics.md](numerics.md#contacts-and-placement)).
 
 ## Routes and legs
 
@@ -397,6 +398,59 @@ solver that names the four outgoing rates gives each of A, B and C 1/3 L/h. A so
 The engine honors the stock bounds, the junctions and the local rules also when several rates depend
 on one another. An empty or a full stock alone needs no solver.
 
+### Rates that depend on one another
+
+The engine finds such rates by one rule (rule E, [change 36](../design/decisions.md#change-36)).
+Each limit and each request is a point that some flows meet:
+
+- a capacity, of a flow or of an endpoint;
+- the empty face of a stock at its lower bound: the stock sends out at most what comes in;
+- the full face of a stock at its upper bound: the stock takes in at most what goes out;
+- a request, of a flow or of an endpoint;
+- the pull of an empty stock and the push of a full stock: each raises the flows on the other side
+  of the stock until the stock balances, by the least raise that balances it. Such a flow can go
+  above its request, but never above a capacity. The push raises the flows that take out only by what
+  comes in beyond what they ask. The pull raises the flows that bring in only by what the flows that
+  take out ask beyond what comes in. So at a stock on both bounds (a junction), at most one of the two
+  is active: the side that asks less is raised to the other side.
+
+Each point shares by the allocation of its endpoint. An endpoint with one connection shares with no
+other: its capacity and its request apply to that connection only. A connection that cannot carry a
+rate at the instant has no part in these rules: a connection with a capacity of zero, its own or that
+of an endpoint that it meets, and a leg that requests zero. It carries nothing, it is in no set of
+rates and in no point, and it does not count at its endpoints. Thus a closed pipe does not change
+the other rates, or where and why a run stops. A flow carries the most that its
+requests, pulls and pushes ask, but not more than the least that its limits offer. The rates are the
+state where all points agree. The engine applies these rules to each set of rates that depend on one
+another, in this order:
+
+1. If there is one such state, the engine uses it. Thus a ring of stocks at their bounds can carry a
+   rate around it: a flow that asks for it moves it.
+2. If there are several, and one of them is the greatest, the engine uses the greatest. In the
+   greatest state, each flow carries at least as much as in every other state, and no flow changes
+   its direction between the states. The trace shows a note.
+3. If not, the engine uses the state that one class at each endpoint gives, if it is one of them. The
+   trace shows a note.
+4. If not, the run stops with the kind `sharing_undetermined`. The message names the stocks and the
+   flows. A ring of two empty stocks with nothing else is such a case: any rate can go around it, so
+   no state is the greatest.
+
+The engine finds all the states of a set of rates by an exact search of the states of its points.
+First it removes each flow that has a capacity of zero, because that flow carries nothing, each flow
+out of an empty stock that nothing fills or into a full stock that nothing drains, which carries
+nothing either, and each capacity that its flows cannot fill. Then it searches each group of the flows
+that are left. If each group has one state, that state is the answer.
+This search has a limit: 5,000 steps for one set (`SHARING_SEARCH` in `napkin/engine/numerics.py`).
+A set that needs more steps takes the state that the repeated responses of its points reach, if each
+point agrees with that state within the comparison band. The trace then shows a note: the state is
+one state of rule E, but the engine does not prove that it is the only state or the greatest. If the
+responses do not reach such a state, the run stops with the kind `sharing_undetermined`, and the
+message says that the set is too large for the search.
+
+A stock on a bound stays there while its rates keep it there. At a moment, the engine finds the
+rates with each stock held on its bounds. A stock whose net rate moves it off its bound, by more
+than 10⁻¹² of the rates at the stock, is free after the moment. The rates are the same.
+
 ## Declared solvers
 
 A **solver** is a declared solver that an entity owns. It sets the rates and the values that it
@@ -464,7 +518,7 @@ The compiler refuses each other form by name:
 
 | Code | What it refuses |
 | --- | --- |
-| `solver_form` | A strict inequality, `!=`, `or`, `any(...)` or `not` of a relation, a relation under a condition, a conditional or a lookup that an unknown keys, and a domain, preferred value or scale that reads an unknown |
+| `solver_form` | A strict inequality, `!=`, `or`, `any(...)` or `not` of a relation, a relation under a condition, a conditional or a lookup that an unknown keys, a lookup over members whose keys read an unknown, a `where` whose test reads an unknown, `count(...)` of values that read an unknown, and a domain, preferred value or scale that reads an unknown |
 | `nonlinear` | A product of two unknowns, a division by an unknown, a power or another function of one, `min` of one, and a positive part that is negated, maximized or on the large side of a relation |
 | `participant` | A rate that a relation reads and that the solver does not determine, and a relation that reads nothing that the solver determines |
 | `two_solvers` | Two solvers whose rates lie in one connected set of flows and stocks |
@@ -475,7 +529,10 @@ A Boolean formula of ordinary model logic can still use `or`, `not` and `!=`.
 
 When two solvers would select rates that compete in one connected set, the model is refused with
 both solvers named. One coordinating solver must own the joint decision. Ordinary flows that share
-an endpoint use its local rule and need no solver.
+an endpoint use its local rule and need no solver. The compiler refuses the joins that it can follow
+exactly. The run refuses the others when it meets them, with the kind `two_solvers`: for example a
+read through a `where` or a lookup, or a flow of an event that connects the two sets when it starts
+([compiler.md](../compiler.md#one-set-of-rules)).
 
 ```scn
 east_site:
@@ -516,8 +573,13 @@ room in both batteries, East gets 6 W and West 2 W. When East is full and takes 
 
 A solver decides only the rates and the values that its `solve_for` names.
 
-- A flow that the solver does not name keeps the local sharing of its endpoints. The solver reads
-  it only through the limits that it puts on the named rates, so the books still balance.
+- A flow that the solver does not name keeps the local sharing of its endpoints. Its rate is the
+  rate that the rules of local sharing give it when no solver names a flow there, at the bounds
+  where the solver's problem holds its stores: a store that the answer moves off its bound is free
+  for that rate too (ruling R4 of [change 36](../design/decisions.md#change-36)). The solver reads
+  that rate as fixed, so the books still balance. If these rates leave the hard constraints of the
+  solver no answer, the run stops with a diagnostic that names the solver, those flows and their
+  rates.
 - A relation or an objective that reads the rate of such a flow is an error (`participant`). To
   decide who gets the quantity, the solver names those rates.
 - The engine settles each solver once in each round, after the stages of the round. It publishes
@@ -538,8 +600,13 @@ thousand.
 3. **Fair sharing by tier.** Among the answers that remain, the solver serves the claims. A positive
    request measures its served fraction, up to 100%. In one tier, the solver raises the smallest
    served fraction, then the next smallest, until no claim can rise without lowering an earlier
-   one. The `priority(...)` of the endpoints orders the tiers. A zero request makes no claim. A flow
-   with legs has one fraction.
+   one. The `priority(...)` of the endpoints orders the tiers of the flows that the solver names. A
+   stock at its lower bound whose flows the solver all names passes this order on: a flow that leaves
+   it is in no earlier tier than a flow that arrives in it, and the ranks among its outflows stay. An
+   endpoint with a request claims it in each tier of the flows that the solver names there, over its
+   flows of that tier and of the earlier ones: a flow of a later tier does not hold back its claim
+   for the flows of the earlier ones. A zero request makes no claim. A flow with legs has one
+   fraction.
 4. **The final distance step.** Among the answers that keep all the earlier ranks, the solver
    selects the flow rates nearest their requests. A signed route uses its signed request, and a flow
    with no request has the target zero. With the rates fixed, it selects the other unknowns nearest

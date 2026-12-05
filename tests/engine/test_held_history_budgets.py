@@ -4,9 +4,8 @@ from unittest.mock import patch
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.engine.timeline.family import Family
-from napkin.engine.timeline.lines import Lines
 from napkin.engine.timeline.record import Recorder, requested
 from napkin.engine.timeline.saved import at_stop
 from napkin.program.build import (
@@ -29,7 +28,7 @@ from napkin.program.build import (
     this,
     value,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
 
@@ -103,11 +102,11 @@ def test_held_budget_matches_the_latest_complete_prefix_that_fits(keys):
     assert whole.failure is None
     assert sorted(set(visits)) == [1, 2, 3, 4]
     assert set(visits) <= set(whole.manifest.check_times)
-    count = sum(h.charged_pieces() for h in whole.histories if whole.manifest.names(h.key))
+    count = sum(len(h.pieces) for h in whole.histories if whole.manifest.names(h.key))
     for budget in [*range(1, count + 2), 100_000]:
         actual, _ = run_held(program, keys, budget)
         assert actual == requested(whole.within(budget), program), (keys, budget)
-        assert sum(h.charged_pieces() for h in actual.histories if actual.manifest.names(h.key)) <= budget
+        assert sum(len(h.pieces) for h in actual.histories if actual.manifest.names(h.key)) <= budget
 
 
 @pytest.mark.parametrize('keys', [(), (Key('', ('alias',)),)])
@@ -166,7 +165,7 @@ def test_stage_breakpoints_on_held_bounds_and_serialized_resume_obey_the_budget(
 def test_keyed_flow_stops_at_the_last_boundary_that_fits():
     program = held_program(keyed=True)
     whole, _ = run_held(program, (), 100_000)
-    starts = [p.t for h in whole.histories for p in h.pieces[: h.charged_pieces()]]
+    starts = [p.t for h in whole.histories for p in h.pieces]
     budget = len(starts) - 1
     actual, _ = run_held(program, (), budget)
     assert actual == whole.within(budget)
@@ -219,7 +218,7 @@ def test_summed_held_connections_keep_the_same_budget_failure_and_checkpoint_pro
 
         with patch.object(Recorder, 'boundary', budget):
             result = execute()
-        assert all(isinstance(way, Lines) for way in engine.ways.instances)
+        assert all(way.method == 'lines' for way in engine.ways.instances)
         return result, prefixes
 
     for horizon, restore in ((0, False), (6, False), (6, True)):
@@ -227,7 +226,7 @@ def test_summed_held_connections_keep_the_same_budget_failure_and_checkpoint_pro
         assert whole.failure is None
         if horizon:
             assert len(snapshots) >= 2
-        total = sum(h.charged_pieces() for h in whole.histories if whole.manifest.names(h.key))
+        total = sum(len(h.pieces) for h in whole.histories if whole.manifest.names(h.key))
         for limit in (1, max(1, total - 1), total, total + 1):
             actual, seen = observe(limit, horizon, restore=restore)
             assert actual == requested(whole.within(limit), program)

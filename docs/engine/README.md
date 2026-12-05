@@ -7,7 +7,7 @@ moment, stage, record and the others) have the meanings in
 
 | Page | What it tells |
 | --- | --- |
-| [methods.md](methods.md) | The six methods that calculate the stocks between moments, the bounds, the contacts and the stock ledger. |
+| [methods.md](methods.md) | The six methods that calculate the stocks between moments, the bounds, the contacts and the level of a stock. |
 | [solver.md](solver.md) | How a declared solver selects its answer: its ranks, tolerances, scales, budgets and failures. |
 | [verification.md](verification.md) | The reference interpreter, the generated corpus, the test tiers and the speed benchmarks. |
 | [owners.md](owners.md) | The one owner (file and function) of each decision of the engine, its readers and its tests. |
@@ -29,18 +29,19 @@ contact, near-tie, endpoint, leg and member ([terms](../language/README.md#terms
 | re-share | The step of a round that calculates the rates and the solver results again, after the stages commit. |
 | segment | The calculation of one connected set from one event of its method to the next. |
 | switch | A time at which a rate or a formula changes its branch, because two of its operands change their order. |
-| ledger | The exact balance of a stock, in rational numbers, which only posted transfers change. |
+| residue | What the level of a stock misses: at a contact, its target less the level of its method; over a step, the change of its level less the amounts of its legs (`napkin/engine/timeline/books.py`). |
 | piece | One part of the history of a value in the record. |
 | trace | The list of entries in a record: starts, finishes, commits, firings, draws, moves, solves, edits, pauses and the failure. |
 | crossing tolerance | `Numerics.crossing`, 1e-8 h by default: the shortest time between two moments that the engine tells apart. |
-| integration size | The number that sets the absolute tolerance of a stock in Component: its declared `scale`, or else the largest of 1 in its unit, its start value, its finite bounds and the start values of the stocks that flows connect it to, directly or through other stocks. |
+| integration size | The size of a stock in the analysis of dynamics (`napkin/dynamics`): its declared `scale`, or else the largest of 1 in its unit, its start value, its finite bounds and the start values of the stocks that flows connect it to, directly or through other stocks. |
 
 ## From a program to a record
 
 The engine does these steps in each run (`napkin/engine/timeline/run.py`):
 
 1. It makes the plan (`Plan.of(program, configuration)`). A part that the engine does not run stops
-   the plan with `Outside` and its reason.
+   the plan with `Outside` and its reason, and the run stops at its start with a failure of the
+   kind `outside` (see "When a run stops").
 2. It evaluates the start values once: each input, draw, link, stored value and captured request or
    capacity, in the order of what each value reads. An input outside its admitted range stops the
    run. Each assertion over inputs is checked once.
@@ -100,6 +101,17 @@ The plan (`napkin/engine/timeline/plan.py`) reads the program once for each conf
 - **Kinds.** An input is fixed for the run. A stored value starts from its initializer. A formula,
   a reduction, a keyed read, and a request or a capacity written as `formula(...)`, is evaluated at
   each read.
+- **Reads of collections.** Each read of a collection is one object, a `Collection`
+  (`napkin/engine/timeline/collections.py`), in `Plan.collections`. It is a reduction (`sum`,
+  `count`, `min` and the others), a keyed read `.at(x)`, or a read of members that change in a run
+  (the occurrences of an event, the flows at an endpoint). Each evaluator reads it in the same three
+  steps: its members now (`present`), the values that a reduction reads (`asked`), and its value
+  (`value`). A reduction whose `where` reads a value that can change is a formula over its members
+  (`Collection.formula`). The two rules of collections have one copy each in that module:
+  - which entries a `where` keeps (`where`): each entry whose test holds, and each entry with no
+    test, in their order;
+  - which entry a key selects (`at_or_below`): the entry with the greatest key at or below the key.
+    Of equal keys, the entry created later wins.
 - **Stocks.** A value is a stock when a flow or a `move` touches it anywhere in the program. This
   also holds in an occurrence that did not start yet. The plan finds them from the ends of the flows
   and the targets of the moves (`Plan._declare_ends`, `Plan._stock_targets`).
@@ -114,17 +126,20 @@ The plan (`napkin/engine/timeline/plan.py`) reads the program once for each conf
 
 ## Connected sets and methods
 
-Each connected set runs on one method between moments. The plan chooses the method from the set
-alone, at the start of the run and again at each moment that changes the set.
+Each connected set runs on one method between moments. The plan gives each set its method
+(`plan.choose`) at the start of the run and again at each moment that changes the set. When the
+configuration forces a method (`Configuration.method`) that applies to the set, the set runs on that
+method. When the forced method cannot hold the set, the run stops with the failure
+`method_cannot_hold`. Else the plan uses its own rule, which reads only the set:
 
 | Method | The plan uses it for |
 | --- | --- |
 | Family | One directed flow with no endpoint settings, whose rates read nothing that moves. All such sets run together on arrays. |
 | Lines | Any other set whose rates read nothing that moves. |
-| Component | A set whose rates move: directed flows only, no endpoint settings, no keyed read that moves, at most 150 stocks, and each stock meets at most one flow on each side. |
+| Component | A set whose rates move, with directed flows only and no keyed read or dynamic read that moves, at any size. Each segment takes a closed form where one holds, and the integration loop of Sparse runs the others. |
 | Sparse | Any other set whose rates move. |
 | Declared | The set of a declared solver whose problem reads nothing that moves. |
-| MovingDeclared | The set of a declared solver whose problem reads a moving stock or the time. It has at most 20 stocks. |
+| MovingDeclared | The set of a declared solver whose problem reads a moving stock or the time. |
 
 An endpoint setting is a capacity or a request of an `outflow` or an `inflow`, or a stage that sets
 one. [methods.md](methods.md) tells how each method calculates its stocks.
@@ -206,6 +221,48 @@ Between two moments each connected set runs on its method. The next moment is th
 - an event of a method (a stock that reaches a bound, the end of a segment) that changes what a
   condition or another set reads.
 
+**How the run finds the next moment** (`Run.next_moment`, which gives a `moment.Arrival`). The run
+keeps the time of the next event of each instance of a method in a queue (`Ways.peek`). After a
+moment it asks each instance once, a set that follows another first (`Ways.cut_order`), and keeps
+the time while it holds (`Way.holds_peek`): a method whose values hold between moments changes its
+next event only by its own steps, and a method that moves holds the step or segment that it has made.
+An event inside an instance before the next known moment changes only that instance: the instance
+steps through it and is asked again, and the predictions of the conditions that read what it changed
+are made again (`Triggers.predict`). The event is a moment of its own when another set or a watched
+condition reads what it changed.
+
+**What a moment touches.** A step of the sparse integrator or of the component method ends only at
+an event of its own set and at the band of the horizon, not at the moments of other sets
+(`Sparse.peek`). The first moment inside such a step books and records it through the moment's time
+and keeps the rest of its span (`Sparse.cut`), with the decision of its segment: at its end the next
+step starts a new solver, as a resumed run does, and goes on with that decision unless a contact ends
+the step there (`Sparse.step`). A later moment inside the same step whose band holds no contact of the
+set leaves the set as it stands (`Way.stands`): the moment neither books, records, cuts nor decides it
+again, and reads its values on the kept step; a checkpoint there saves the step as it is
+(`Sparse.kept`). Every other instance stands at the moment's time: each books its transfers
+through it, and a step of a method that moves ends there. The settling builds again the sets that the
+round touched (`Moment._region`): a stage that writes what a set reads, a flow that joins or leaves
+it, or a keyed read that changes there builds the set again, whether it stood or not. Every condition
+is read on the settled state of each round, and every prediction is made again from the moment once
+the rounds are done. So two parts of a model that read nothing of each other still share their
+moments, but a moment of one moves the numbers of the other only where it is the first inside one of
+its steps. A model of many independent members still pays, at each moment of one member, for each
+member's prediction (`Triggers.predict_all`), for the books' read of each stock (`Books.step`) and
+for a look at each instance's next event (`Ways.peek`).
+
+Every surface that a step reads changes by one rule, and one locator finds where
+(`napkin/engine/locate.py`, `first_change`): a stock against its bound, a switch in a rate, a
+trigger's condition, the release of a held stock and the exit of a held comparison. A step that starts
+on the band of a surface makes no event at its start; its event is the first exit from the band, or the
+first arrival at the surface from off it ([the band rule](../language/numerics.md#the-band-rule)). The
+locator reads the most exact form of the surface that the method gives: a clock time, a line, the cubic
+of a Radau step, a bound on its motion over each piece, or else the reads of the step. It places an
+arrival at its root, an exit at the first float time past the band, and a trigger's condition to the
+crossing tolerance ([where a change is placed](../language/numerics.md#where-a-change-is-placed)). A
+contact of a condition puts the stock that it reads at the level of its root (`Triggers.anchor`): where
+the band of the condition is below the roundoff of its values, at the level next to the root, on the
+side that the run reached.
+
 A condition on a value that moves is watched step by step
 ([change 20](../design/decisions.md#change-20); `napkin/engine/timeline/triggers.py`). For a value on a line, the engine calculates the time of the
 crossing exactly. For a value on a curve, it reads the form of the method's solution over each step:
@@ -225,22 +282,27 @@ A contact joins a nearby moment only when its time and its stock both qualify (a
 [change 27](../design/decisions.md#change-27)). [methods.md](methods.md#contacts-and-moments) tells
 the rule.
 
-## The stock ledger
+## The level of a stock
 
-The engine keeps an exact balance for each stock (`napkin/engine/timeline/stocks.py`):
+A stock has one level, the float of its method ([change 37](../design/decisions.md#change-37);
+`napkin/engine/timeline/books.py`):
 
-- The ledger opens when the stock comes into existence. The engine evaluates the opening value in
-  exact arithmetic when its initializer has no draw.
-- Each accepted transfer is posted at both ends of its leg. A stage's `move` debits and credits two
-  stocks together, or fails whole.
-- The method of a connected set gives the amount that each leg carried through an accepted time. The
-  ledger posts the difference from its last post.
-- A read of a balance does not post. Grouping of contacts and the search for a crossing do not move
+- The stock opens when it comes into existence. The engine evaluates the opening value in exact
+  arithmetic when its initializer has no draw, and rounds it once (`Stocks.open`).
+- A stage's `move` subtracts one float from its source and adds the same float to its destination,
+  or fails whole.
+- At a contact, the engine puts the stock exactly on its bound or threshold. The difference from its
+  method's level is the residue of the contact. A residue outside the band of the stock there stops
+  the run (`contact_residue`).
+- At each moment, the change of each level against the amounts of its legs is the residue of the
+  step, which the engine checks. The record holds the total residue of each stock
+  (`Manifest.residues`).
+- A read of a level changes nothing. Grouping of contacts and the search for a crossing do not move
   material.
 - An edit of a stock at a stop is a transfer from or to outside. The record gives it as the
   history `external` of the stock, such as `tank.water.external`.
 
-[methods.md](methods.md#the-exact-stock-ledger) tells how the methods supply the amounts.
+[methods.md](methods.md#the-level-of-a-stock) tells how the methods give the levels and the amounts.
 
 ## The record
 
@@ -255,9 +317,15 @@ A run gives one record (`napkin/program/record.py`). It holds:
   `value + rate * (time - t)` from its time until the next piece. A curved piece holds a
   Chebyshev series of degree 8 or less. A step of the sparse integrator gives one piece of each
   value from what the step computed, and the recorder reads no rate again
-  (`record.collocated`). A stock's piece is the step's dense cubic. A flow's piece is the cubic
-  through what local sharing gave at the step's start and at its three collocation nodes. Over the
-  whole step, it moves what the step's books hold. A flow that jumped at the start, as one does that
+  (`record.collocated`). A stock's piece is the step's dense cubic. It is a line only where the four
+  values of the step are on a line to their roundoff: the tolerance of the stock does not make a
+  curve into a line. A flow's piece is the cubic through what local sharing gave at the step's
+  start and at its three collocation nodes, by the same rule: the rates of the state that the step
+  accepted, to the tolerance of Newton's iteration ([methods.md](methods.md)). Over the
+  whole step, it moves what the step's books hold. A step that its own event ends inside the
+  solver's step, and past the event of which a flow stops (a request below zero counts as zero at a
+  trial state), is taken again to the event, so that its nodes read no such rate, to the tolerance of
+  the solver. A flow that jumped at the start, as one does that
   begins to ask there, has the quadratic through the nodes, which the step integrated: it opens at
   what holds just after. A flow's history therefore has the precision of the integration, not of a
   separate fit. A rate that fails only between the nodes is not seen, as the books do not see it. Any other method fits a value over the accepted part of its step by reading
@@ -267,28 +335,29 @@ A run gives one record (`napkin/program/record.py`). It holds:
   these conditions, the recorder keeps the earlier fit and fits the new interval separately. A
   jump starts a new piece at the same time.
 - **The trace.** One entry for each start, finish, commit, firing, draw, move, solve, edit, pause and
-  failure, in order. Each entry has its time, its round, its kind, its part and its owner.
+  failure, in order. Each entry has its time, its round, its kind, its part and its owner. A `rest`
+  entry gives a switch on which the state rests, with its α and the rates of change σ− and σ+ of its
+  two sides: each rate is α times its rate on the lower side plus 1 − α times its rate on the upper
+  side ([change 38](../design/decisions.md#change-38)). A `repel` entry gives a switch whose two sides
+  move the state away from it, with σ− and σ+: the run goes on on the side that the comparison takes
+  at equality.
 - **Near-ties.** The detail `near` of an entry gives, for each comparison that decided within its
   band: the origin, the comparison, the difference and the tolerance. A `contact` entry gives a switch
   or a bound that joined a scheduled moment, with its located time and its signed difference in hours.
-- **The manifest.** The horizon, the values that the record holds, the comparison settings and
-  the times when the engine checked the piece budget.
+- **The manifest.** The horizon, the values that the record holds, the numerical settings of the run
+  (`numerics`), the comparison settings, the times when the engine checked the piece budget, and the
+  residue of each stock that has one (`residues`).
 - **The failure,** when the run stopped. A value after the stop is `Unavailable`, with the reason.
 
 **The budget of pieces.** `request.pieces` sets the limit for the requested histories that the
-record keeps. The engine counts committed trajectory pieces and actual stock postings. At an
-inclusive cutoff, a posting at that time also counts. A value that the reader calculates uses no
-pieces. So a request of only such values never stops at its budget.
-
-At an inclusive cutoff, the engine can add a held point to show the exact balance of a stock.
-This applies at the horizon, at a checkpoint, and at a failure that includes the cutoff.
-If a trial step fails, the point shows the last accepted balance. The budget permits this one
-extra point for each stock. This exemption applies only to a point that the engine adds to show the
-balance at the cutoff. If the last piece is a held piece with that balance, the engine keeps it.
+record keeps. The engine counts every piece of those histories, a piece at an inclusive cutoff
+too, with one function (`napkin.program.record.charged`), which the run and the record share. A value
+that the reader calculates uses no pieces. So a request of only such values never
+stops at its budget.
 
 If the record exceeds the budget, the engine selects the latest check time whose complete
-history before that time fits the limit. It counts all charged pieces that start strictly
-before the check time. A piece that starts exactly at that time stays outside the prefix.
+history before that time fits the limit. It counts all pieces that start strictly before
+the check time. A piece that starts exactly at that time stays outside the prefix.
 When a solver publishes pieces from an earlier interval, those pieces count at their own start
 times.
 
@@ -299,7 +368,7 @@ run checks at 0, 1 and 2 h. If a curve fit uses the first piece over budget at 1
 budget stop is at 1 h.
 
 The failure entry has round zero and gives the cutoff and the budget. The record excludes all
-rounds and pieces at the cutoff. It has no exact-balance point there. You can read values only
+rounds and pieces at the cutoff. You can read values only
 before the cutoff. If the full record fits the limit, it keeps its original end and all its
 readings.
 
@@ -314,18 +383,24 @@ keeps its original coefficients and fit length when the stop falls inside its in
 time, in the declared unit of the path. A value comes only from what the record holds. Any other
 value is `Unavailable` with the reason: a time before 0 h or after the stop, a value that the record
 does not hold. The reader calculates a formula, a reduction, a keyed read, a dynamic read and the
-time of a change at each time, from the recorded values of what it reads.
+time of a change at each time, from the recorded values of what it reads. A record has one reader
+(`Reader.of`), which its first read makes with its plan, and every later `read`, `report` and
+`Reader.history` of the record shares it.
 
 `Reader.history(key)` gives the pieces of any value that the manifest names. For a value that the
 record keeps, it gives that history. For a value that the reader calculates, it fits one curve from
-the reader's own values. It cuts the curve at the check times of the manifest, at the piece starts
-of the kept values that it reads, at the corners of a `min` or a `max`, and at each change of a
-yes/no value. A report reads these pieces for its lag windows and for the times that a value holds.
-`Reader.keys()` gives every value that the manifest names, in the order of the record.
+the reader's own values, with the tolerances of the run (`atol_factor` and `crossing` of the
+manifest's `numerics`), as the recorder fits a formula. It cuts the curve at the check times of the
+manifest, at the piece starts of the kept values that it reads, at the corners of a `min` or a `max`,
+and at each change of a yes/no value. A report reads these pieces for its lag windows and for the
+times that a value holds. `Reader.keys()` gives every value that the manifest names, in the order of
+the record.
 
-`napkin.report(record, program, configuration, paths, times, lags=None, table=None)` reads the same
-values and adds the unit, the label, the status display, the evidence trail and the near-ties of
-each path. A report claims nothing that the record does not show.
+`napkin.report(record, program, configuration, paths, times, lags=None, options=(), *, table=None,
+trails=True)` reads the same values and adds the unit, the label, the status display, the evidence
+trail and the near-ties of each path. A report claims nothing that the record does not show. With
+`trails=False` it builds no evidence trail: the text of `napkin run` and the central run of a study
+show none.
 
 **The evidence trail** of a value lists the parts that the value can read, with the records that
 each part cites. It tells whether this run exercised each part. A part is exercised when it acted:
@@ -348,8 +423,15 @@ value from `longest` to `shortest` hours before each time. Equal ends make a fix
   plain reading and a note that tells why.
 
 ```python
-found = napkin.report(record, model.program, model.configuration, ['tunings_done'], [0, 8760],
-                      lags={'tunings_done': napkin.Lag(720, 1440)}, table=model.table)
+found = napkin.report(
+    record,
+    model.program,
+    model.configuration,
+    ['tunings_done'],
+    [0, 8760],
+    lags={'tunings_done': napkin.Lag(720, 1440)},
+    table=model.table,
+)
 ```
 
 At 0 h the lagged value is `Unavailable`, because the window starts at -1440 h. At 8760 h it is
@@ -368,7 +450,22 @@ A checkpoint holds these parts:
 - the logical state of the run, and the record so far;
 - the edits so far, and the saved state of the engine.
 
-Its text form starts with the line `napkin checkpoint 2`. To edit a run and resume it:
+Its file starts with the line `napkin checkpoint 4`. It holds the program's file, the configuration,
+the breakpoints, the stop, the edits and the saved state, in canonical bytes, and no copy of the
+record or of the logical state: `loads` makes the run again from the saved state, which gives them
+(`timeline/checkpoints.py`).
+
+The saved state is the state of the run, as data (`timeline/saved.py`), with what the run changed of
+its own plan (`RunPlan.run_state`; the plan of the program changes nothing): each occurrence that it
+made, with its arguments, its start and its references, the definitions that its commits gave, the
+allocations and the connections present at its endpoints. A restore declares the occurrences again
+in the order in which the run made them (`RunPlan.declare_occurrence`) and reads the rest as data:
+nothing runs again
+([change 39](../design/decisions.md#change-39)). A state of another shape is refused by the name of the
+part or the field that differs. A reader declares the occurrences that the trace of its record starts
+in the same way.
+
+To edit a run and resume it:
 
 1. Run the program with the breakpoints. The result is a `Checkpoint`.
 2. Call `checkpoint.edit(target, value)` for each change. An edit gives a live stored value a new value.
@@ -377,23 +474,26 @@ Its text form starts with the line `napkin checkpoint 2`. To edit a run and resu
 
 ```python
 import napkin
-from napkin.engine.timeline import resume, run
-from napkin.program.checkpoint import Breakpoint, dumps, loads
+from napkin.engine.timeline import dumps, loads, resume, run
+from napkin.program.checkpoint import Breakpoint
+from napkin.program.record import Key
 
 model = napkin.load_scenario('examples/reservoir')
 stopped = run(model.program, model.configuration, [Breakpoint('operator.decide.step[0]')])
-edited = stopped.edit('reservoir.gate', 'OPEN', key=True)
+edited = stopped.edit(Key('reservoir', ('gate',)), 'OPEN')
 record = resume(model.program, loads(dumps(edited)))
 ```
 
 This run stops at 40 h, before the stage of `operator.decide`.
 
 **Resume.** Use the same platform, program, engine version, numerical settings and seed. If you
-resume without an edit, the run makes the same decisions in the same order as the uninterrupted
-run, and its values agree within the limits in
-[Reproducibility](../language/numerics.md#reproducibility). A stage that stopped runs again from its
-start. Its draws use the same keys, so they are the same. A checkpoint of another program or another engine version is
-refused with `CheckpointError`.
+resume without an edit, the record is the record of the uninterrupted run, bit for bit
+([Reproducibility](../language/numerics.md#reproducibility)): every solver starts again at the
+same points, from the state of its step, which a checkpoint saves with the rest of a step that a
+moment kept and the decision of its segment, the switches at rest included (`continuous/loop.py`,
+`Sparse.cut`, `Sparse.kept`). A stage that stopped runs again from its start. Its draws use the same
+keys, so they are the same. A checkpoint of another program or another engine version is refused
+with `CheckpointError`.
 
 If the counted pieces exceed the budget at a breakpoint, the engine returns a budget failure.
 Otherwise, it returns the checkpoint. The
@@ -411,11 +511,11 @@ the same run twice. It reuses only an identical request ([change 28](../design/d
   - the engine code
   - the versions of Python, NumPy and SciPy
   - the machine, the processor and the NumPy CPU features.
-- A run with edits also keys its edit log. A log with no edit keys as the run without it.
 - The order of the selected keys can differ. The store gives the manifest in the caller's order.
 - A different horizon, selection or budget runs again, also a shorter horizon or a smaller selection.
 - An identical request that reached its budget of pieces gives the same stored failure.
 - A run that raises an exception stores nothing.
+- A run with edits is not stored: a session that edits a run goes on from its checkpoints.
 
 The store is off until a caller turns it on. `napkin run` and `napkin sample` turn it on, and so do the
 catalogue tests and the maintainer tools. The engine, language and acceptance unit tests never use
@@ -448,24 +548,27 @@ A study runs one program under several configurations (`napkin/engine/study.py`)
 `napkin/engine/estimators.py` holds the estimators:
 
 - the mean, with Student's interval;
-- an interval of a quantile from two order statistics;
-- a stopping rule that keeps its confidence over several looks;
-- the expectation over every path of the outcomes of chance events.
+- an interval of a quantile from two order statistics.
 
-The [Python API](../python-api.md) and the [command line](../cli.md) (`napkin sample`) tell how to
-use them.
+`napkin/engine/expectations.py` applies them to the samples of each value. The
+[command line](../cli.md) (`napkin sample`) prints what they give.
 
 ## Tolerances and reproducibility
 
-The numerical settings of a run (`Numerics`) set every tolerance of the engine:
+The numerical settings of a run (`Numerics`) set these tolerances of the engine. The comparison
+factor is `Numerics.comparison_factor`, the larger of `rtol` and `atol_factor`.
 
 | Tolerance | Value | Where it applies |
 | --- | --- | --- |
 | Comparison band | `max(rtol, atol_factor) × max(scale, \|a\|, \|b\|)`: by default 1e-9 times the largest of the scale and the two operands | Every comparison of two numbers, in every evaluator ([change 29](../design/decisions.md#change-29)). |
-| Conservation allowance | `atol_factor × scale` | The retirement of an occurrence's stock and the amounts of a frozen stock. At setup, a start value can miss a bound by `atol_factor × max(scale, \|value\|)`. |
-| Integration accuracy | `rtol`, and `atol_factor` times the integration size (Component) or the scale (Sparse, MovingDeclared) of each stock | The numerical methods ([methods.md](methods.md#integration-tolerances)). |
-| Crossing tolerance | `crossing`, 1e-8 h | The time of a contact or a crossing, and the time between two moments. |
-| Step cap | `max_step`, 1 h, or the `resolution` of the scenario | The interval at which a numerical method reads its roots and its field inside a long step. |
+| Conservation allowance | `atol_factor × scale` | The amounts of a frozen stock. A start value and the retirement of an occurrence's stock take the band of a residue ([change 37](../design/decisions.md#change-37)). |
+| Integration accuracy | `rtol`, and `atol_factor` times the scale of each stock | The numerical methods ([methods.md](methods.md#integration-tolerances)). |
+| Crossing tolerance | `crossing`, 1e-8 h | The time between two moments, and the time of a change of a trigger's condition or of a keyed read. An arrival at a bound is placed closer, at its root ([where a change is placed](../language/numerics.md#where-a-change-is-placed)). |
+| Step cap | `max_step`, 1 h, or the `resolution` of the scenario | The interval at which a numerical method reads its conditions, and its field, inside a long step ([methods.md](methods.md#integration-tolerances)). |
+
+No configuration sets the tolerances and the limits of the numerical methods themselves. They are
+the constants of `napkin/engine/numerics.py`, with one name and one line of text for each
+meaning. No other module of the engine defines a tolerance (`tests/architecture/test_numerics.py`).
 
 A declared `scale` can change only three things ([change 33](../design/decisions.md#change-33)):
 
@@ -483,7 +586,8 @@ band still applies. The
 **Reproducibility** ([change 11](../design/decisions.md#change-11)):
 
 - The same run is deterministic. The same code, configuration, seed and thread settings on one
-  machine give the same record, bit for bit.
+  machine give the same record, bit for bit. So does a run that resumes from a checkpoint with no
+  edit ([change 39](../design/decisions.md#change-39)).
 - Anything else agrees within the stated tolerances, not bit for bit:
   - a sample alone or in a batch
   - another platform
@@ -510,16 +614,75 @@ A run that cannot continue stops with a named failure. Its record holds the hist
 the stop and the failure as the last trace entry. The engine never gives a different answer in place
 of one that it cannot calculate.
 
-| Failure | Cause |
+The failure entry gives the words of the failure (`detail('message')`) and its kind
+(`detail('kind')`): the name of the rule that stopped the run. A contact that misses its targets
+(`contact_residue`) also gives what it found (`placements`), a frozen occurrence the flows that
+move its stocks (`violations`), and a declared solver that cannot answer (`solve_failed`) the name
+of the failure of the solve and the step that stopped (`solve`, `step`;
+[solver.md](solver.md#failure-names)). In the engine, the failure is a `SimulationError`
+(`napkin/engine/failures.py`) with the same kind (`kind`) and with what it found (`details`). A test
+reads the kind and the details, not the words.
+
+A part that the engine does not run is a failure too, of the kind `outside`, with the part and the
+reason. Where the plan refuses the part, the run stops at 0 h, and its record holds no history and
+only the failure (`run.refused`). Where the run first reads the part as it goes (a stage), the run
+stops there, with the record so far. A configuration that the program cannot take is not a failure
+of a run: `run()` refuses it (`ConfigurationError`).
+
+A check of the engine on its own work that fails raises an `InternalFault`, a defect of the engine
+that only the boundary of a run takes: a run that meets it stops with a failure of the kind
+`internal` (`Run._go`), and `methods_for` and `napkin.dynamics` let it leave as it is. Where the
+plan finds it (a part that the check of the program passed, but that the plan cannot read), the run
+stops at 0 h, as for a part that the plan refuses (`run.refused`). The engine asserts nothing (no
+`assert` and no `AssertionError`), and it raises a `ValueError` only where a public function
+refuses an argument (tests/architecture/test_failures.py).
+
+The kinds (`failures.KINDS`):
+
+| Kind | Cause |
 | --- | --- |
-| A limit | `max_occurrences`, `max_active` or `max_rounds`. The message names the limit and the event, and for `max_active` the oldest occurrence and the step where it waits. |
-| A budget of a solve | `fair-sharing budget exceeded` or `distance budget exceeded` ([solver.md](solver.md#failure-names)). |
-| `Numerical evaluation budget exceeded` | A Component or Sparse instance evaluated its rates more than `max_evaluations` times. |
-| The budget of pieces | The completed history needs more pieces than `request.pieces`. The failure gives the latest check boundary whose exclusive prefix fits. |
-| Chattering | The rates switch back and forth at a condition, or a segment takes 1,000 accepted steps in a row, each shorter than the crossing tolerance. |
-| Retirement | An occurrence finishes with material in its stock, above its conservation allowance. |
-| A write to a frozen occurrence | An assignment, a nonzero `move`, or a flow that carries more than the allowance into or out of a stock of a finished occurrence. |
-| A bound | A write or a method puts a stock past a bound by more than its tolerance, or a `move` does not fit. |
-| A solver failure | A declared solver cannot give the answer of its selection order ([solver.md](solver.md#failure-names)). |
-| An assertion | An assertion over state does not hold. |
-| A value | A value is not finite, an expression cannot be evaluated, or a rate is negative. |
+| `outside` | The engine does not run a part of the program, or the part has a type error that the check of the program does not find. The plan refuses it at the start, or when the run first reads it. |
+| `method_cannot_hold` | A method cannot hold a connected set: the configuration chooses it for the set, or the set meets a limit of the method as the run goes. |
+| `priority_flow` | A priority at an endpoint names a flow that is not a flow of that endpoint. |
+| `two_writers` | Two solvers name one value in their solve_for. |
+| `two_solvers` | Two solvers meet in one calculation that the check of the program does not follow: a read through a where, a by, a lookup, a rate or a setting of a flow, a read of the members of a dynamic collection, a bound of a store that a solver determines, or a flow that an occurrence connects when it starts. One solver must own the joint decision. |
+| `member_twice` | A literal of a collection names one member two times. |
+| `not_stored` | A read of a stored value (`elapsed`) names a path that is no stored value. |
+| `rate_relation` | A request or a capacity reads a rate or a result that depends on it: a relation between rates needs a declared solver. |
+| `moving_read` | A connected set of stores reads a rate or a result of a declared solver whose answer moves between moments, and the engine does not integrate the two sets together. |
+| `reversed_range` | The lower end of a range is above its upper end. |
+| `assertion` | An assertion of the program does not hold. |
+| `reads_itself` | A value reads itself: a starting value, a formula or a comparison scale. |
+| `read_too_early` | A value is read before it has a value: a rate before its flows settle, or a result before its first solve. |
+| `outside_range` | A value is outside its range: at the start, after a write or after a move. |
+| `past_bound` | The flows move a store past one of its bounds by more than its tolerance. |
+| `not_finite` | A value, a state or the amount of a write is not a finite number. |
+| `bad_setting` | A request or a capacity is below zero or is not a number, or a request is not finite. |
+| `bad_amount` | A move takes an amount that is below zero or is not finite. |
+| `bad_duration` | A delay or the time of a reset is not a duration of zero or more. |
+| `type_error` | A statement meets a part of the wrong type as the run goes: an assignment to what is no value, or a start of what is no event. |
+| `evaluation` | An expression cannot be evaluated, for example because of a division by zero, or a read of a collection finds no member: `min` or `max` of an empty collection, or a keyed read below its first key. |
+| `no_moment` | A read asks for the mean or the standard deviation of a distribution that has none. |
+| `no_outcome` | No eligible outcome of a categorical draw has a weight. |
+| `switch_draw` | A switch draws from a distribution that is not categorical. |
+| `frozen` | A write, a move or a flow changes a store of a finished occurrence, which is frozen. |
+| `retirement` | An occurrence finishes while a store of its own holds more than the band of a residue of the store at zero. |
+| `occurrence_limit` | An event starts more occurrences than `max_occurrences` allows, or more active occurrences than `max_active` allows. |
+| `round_limit` | At one time, the run makes more rounds, or more segments of no length, than `max_rounds` allows. |
+| `evaluation_budget` | A method evaluates its rates more times than `max_evaluations` allows. |
+| `fit_limit` | The fit of a value over a step needs more cuts than the record allows. |
+| `record_budget` | The history needs more pieces than the budget of pieces: the record stops at the last check that fits. |
+| `chattering` | The rates switch back and forth at a bound: held there, they move the store off, and free, back past it; or the steps of the solver stay shorter than the crossing tolerance. |
+| `sliding_undetermined` | Several switches rest at the same time, and their average rates have no unique answer: the equivalent control is not well conditioned, or one of its alphas is outside 0 to 1. |
+| `integration_failed` | The integrator cannot make its next step. |
+| `no_progress` | The first event of a segment of the integrator is at its start: the run cannot go on. |
+| `transfer_uncertified` | The engine cannot certify the amount that a curved rate moves over an interval. |
+| `contact_uncertified` | The engine cannot certify the first instant at which a comparison holds. |
+| `strict_threshold` | A strict threshold on a value that changes continuously has no first instant. |
+| `contact_residue` | A contact puts a store on its bound or on a threshold, and the level of its method misses that level by more than the comparison band of the store. |
+| `sharing_undefined` | Local sharing has no answer that the spec defines: a request at an endpoint that a route meets. |
+| `sharing_undetermined` | Rule E of local sharing has more than one answer, none of them the greatest, and one class at each endpoint gives none; or it has no answer; or a part is too large for its exact search, and its sweeps reach no state of rule E. |
+| `solver_language` | The problem of a declared solver has a form that its constraint language does not have. |
+| `solve_refused` | The solve library refuses the problem of a declared solver as the run makes it. |
+| `solve_failed` | A declared solver cannot give the answer of its selection order. |
+| `internal` | A check of the engine on its own work fails: a defect of the engine, not of the program. |

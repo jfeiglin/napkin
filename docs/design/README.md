@@ -121,9 +121,8 @@ The piece budget counts the pieces of each requested history that the record kee
 (`record.stored`): a raw value, a source-to-sink rate, the captured spans of a redefined value,
 and the frozen piece of an occurrence's formula. A value that the reader calculates (a formula, a
 reduction, a keyed read, a dynamic read, the time of a change) has no history in the record, so it
-uses no pieces. A stock can have one extra point at an inclusive cutoff. The engine adds this point
-only to show the stock's exact balance. If the record exceeds its budget, use the latest check time
-whose complete prefix fits. Count only pieces that start before that time. A reader can read values
+uses no pieces. If the record exceeds its budget, use the latest check time whose complete prefix
+fits. Count only pieces that start before that time. A reader can read values
 only before the stop. The manifest keeps the check times so that the same limit gives the same
 prefix on a completed record.
 See [the record and its budget](../engine/README.md#the-record).
@@ -150,29 +149,56 @@ libraries.
 
 | Library | What napkin uses it for | Where |
 | --- | --- | --- |
-| SciPy `Radau` | The integrator of the continuous engine. The engine drives it one step at a time. | `napkin/engine/solvers.py` |
-| HiGHS, as SciPy bundles it | The linear programs of the sharing at a bound, and the kept instance of each declared solver | `napkin/engine/continuous/highs.py`, `napkin/engine/solve/kept.py` |
+| SciPy `Radau` | The integrator of the continuous engine. The integration loop makes each instance and drives it one step at a time, for Component, Sparse and MovingDeclared. `solvers.py` gives the helpers that the loop and the methods share. | `napkin/engine/continuous/loop.py`, `napkin/engine/solvers.py` |
+| HiGHS, through its Python interface `highspy` ([change 41](decisions.md#change-41)) | The instance of each solve of the solve library, which answers each declared solver. Local sharing solves no linear program: it finds the states of rule E exactly ([change 36](decisions.md#change-36)) | `napkin/engine/solve/highs.py`, `napkin/engine/solve/kept.py` |
 | `qdldl` | The LDL' factorization of the final distance step of a declared solver ([change 18](decisions.md#change-18)) | `napkin/engine/solve/distance.py` |
-| SciPy `quad` | The amount that a curved rate moves over an interval | `napkin/engine/continuous/transfers.py` |
-| CVODE of SUNDIALS (`sundials4py`) | An optional adapter of the same integrator interface. It is not a dependency. | `napkin/engine/solvers.py` |
+| SciPy `quad` | The amount that a curved rate carries through a finished occurrence after it retires (`certified_amount`, `Occurrences.carried`). The level of a stock is the float of its method, with no quadrature ([change 37](decisions.md#change-37)) | `napkin/engine/continuous/transfers.py` |
 | mpmath | A reference for closed forms, in the tests only | `tests/` |
 
-The dependencies of the package are `jsonschema`, `numpy`, `qdldl` and `scipy` (`pyproject.toml`).
+The dependencies of the package are `highspy`, `jsonschema`, `numpy`, `qdldl` and `scipy` (`pyproject.toml`).
 
 ### Expressions and operations
 
 An expression is a tree of typed nodes (`napkin/core/expr.py`). Two nodes that compute the same
 thing are one object. Each operation has one contract in `napkin/core/ops.py`. The contract gives
-its arity, its rule of units, its domain and the points where it is not smooth. It also gives its
-partial derivatives and how it moves with each argument. Each consumer (the evaluation, the units,
-the intervals, the derivatives, the picture) has one handler for each operation. A consumer that has
-no handler for an operation must say so, so no operation is half supported without a word.
+its arity, its rule of units and its domain. It gives how the operation is not smooth (`kinks`) and
+where, as a function of its arguments (`switches`). It gives its partial derivatives, how it moves
+with each argument, and how it is linear in its arguments (`linear`).
+
+Each consumer of an expression has one table from the name of each operation to its handler.
+`ops.handlers` checks each table: a consumer that has no handler for an operation must say so, so no
+operation is half supported without a word. In the core, the program and the engine, a table that
+`ops.handlers` did not check fails a test (`tests/architecture/test_fold.py`).
+
+The core walks an expression with no recursion of Python, because a chain of formulas can be longer
+than the limit of that recursion (`napkin/core/fold.py`):
+
+- `fold` gives the value of a node from the values of its parts, and it folds each part once. These
+  consumers are folds: the derivative (`derivatives.py`), the unit (`units.py`), the linear form
+  (`linear.py`) and the sign (`signs.py`). The linear form and the sign read the contract of each
+  operation. The proofs of the program, the forms of a solver and the engine use these two.
+- `walked` runs a computation over the dependency graph: a computation yields each computation that
+  it needs. The compiler, the proofs and the engine walk the graph with it.
+- Four consumers keep a walk of their own. The value (`evaluation.py`) writes the code of an
+  expression. The values of many instances (`arrays.py`) ask for a part with the instances that need
+  it. The interval of a part (`intervals.py`) depends on the facts of its branch. So, for these two,
+  the value of a part is not one value of its node. The exact value of literals (`literals.py`) also
+  reads the trees of the compiler, which can hold a cycle of reads.
+
+The engine reads the linear form of the core for a rate of compartments (`continuous/kernels.py`), a
+side of a watched comparison (`timeline/triggers.py`) and a value of a declared solver
+(`timeline/former.py`), and the corners of the contracts (`switches`, `kinks`) where a run finds a
+switch (`continuous/integrate.py`, `timeline/record.py`, `surfaces.py`). It keeps two analyses of its
+own, each for its reason (`REMAINING` in `tests/architecture/test_fold.py`): the zero of a rate for a
+segment (`continuous/kernels.py`) and a polynomial in the clock (`continuous/transfers.py`).
 
 ## Archive
 
 The working notes of the rewrite are kept in git at commit `af5428b` under `scratch/`: the
-spec, the plan, the audits and the prototypes. The commits after it do not hold `scratch/`. To read
-one of these files, give its commit and its name to git:
+spec, the plan, the audits and the prototypes. The commits after it do not hold `scratch/`. The
+folder [spec/](spec/README.md) holds a copy of the two files that the code cites: the spec and the
+rulings of the prototypes. To read another of these files, give its commit and its name to git, in a
+clone that holds the commit:
 
 ```sh
 git show af5428b:scratch/rewrite/spec.md

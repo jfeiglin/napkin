@@ -50,6 +50,742 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - `max_occurrences`, `max_active` and `max_rounds` limit a run that does not stop. The configuration
   of a run can change each limit.
 
+**The repair of the engine** ([docs/progress.md](docs/progress.md)). The repair follows the
+[audit](docs/audit/README.md). Each item below names its package of work.
+
+- `Configuration(method=...)` sets the method of each connected set: `family`, `lines`,
+  `component`, `sparse`, `declared` or `moving_declared`. If the method cannot hold a set that it
+  applies to, the run stops with the failure kind `method_cannot_hold`.
+  `napkin.engine.timeline.methods_for(program, configuration)` gives the methods that can hold each
+  set (V2).
+- Each failure of a run has a kind, for example `outside`, `method_cannot_hold` or `record_budget`.
+  The failure entry of the record holds the kind. The module `napkin.engine.failures` replaces
+  `napkin.engine.errors` ([docs/engine/README.md](docs/engine/README.md)) (V2).
+- `run()` no longer raises an exception for a part that the engine does not run. The record holds a
+  failure of kind `outside`, at 0 h with no history if the plan refuses the part (audit 3.6) (V2).
+- The engine has one digest (`napkin/engine/digest.py`). The checkpoints and the run store use it, and
+  it covers each file of `napkin/engine/`, `napkin/program/` and `napkin/core/` (V1).
+- `python -m tools.verify` checks the rules of each record: bounds, conservation, capacities and served
+  fractions. It has the set `repro` and the commands `digest` and `changed`.
+  `python -m tools.check --touched` runs the tests that guard each changed module (V1).
+- napkin depends on `highspy` 1.12, the HiGHS that SciPy 1.18 also holds. The engine no longer
+  imports the private HiGHS module of SciPy ([change 41](docs/design/decisions.md#change-41)) (H1).
+- `tests/engine/test_differential.py` runs each small model on each method that can hold it, and
+  compares the results with each other and with the references. A known disagreement is a strict
+  `xfail` that names its package (V4).
+- Fixed: the Sparse method missed a change of a condition inside one step, and gave a wrong answer
+  with no failure. It now reads each condition at each step cap (`resolution`) and finds the first
+  change, or stops with the failure kind `contact_uncertified` (audit 3.2) (R1).
+- Fixed: a stock that approaches its goal, such as `(2 L - level) / (10 h)` or a logistic growth,
+  stopped the run with "Negative flow rates". The sign of a request is now tested at the accepted
+  states of the integrator only, and a value inside the comparison band of zero counts as zero
+  (audit 3.1). A goal through `max(0 L, …)` still stops; package C2 fixes it (R1).
+- A declared solver whose set has more than 20 moving stocks no longer stops for its size. Each
+  evaluation counts against `Numerics.max_evaluations`, and a run that passes it stops with the
+  failure kind `evaluation_budget` (audit 3.8) (R1).
+- Removed: the estimators of a study other than `mean_interval` and `quantile_interval`, and the
+  distribution families `beta` and `bernoulli` ([change 42](docs/design/decisions.md#change-42)) (F1).
+- Removed: the hints for text in language 0.0.1
+  ([change 43](docs/design/decisions.md#change-43)). Text in an old form gets the general error, and
+  `none` and `is` are no longer reserved words (F1).
+- Changed: the unit registry reads a unit that the model does not declare with `*` and `/` from the
+  left ([D12](docs/design/decisions.md#d12)). The notation with `-` and `^n` is removed (F1).
+- Changed: `report` and `monte_carlo` take the side table as `table=` only. The keyword `model=` is
+  removed (F1).
+- Removed: the progress and cancel hooks of a study and `Cancelled`; `Checkpoint.edit(key=)`; the
+  functions `proofs.never_falls` and `proofs.reads` (use the methods of `Proofs`);
+  `report.schema.json`; the adapters of the solvers and `SolverFailure`; the helper methods of
+  `Problem` (F1).
+- Removed: the code that read older checkpoints and records. A checkpoint no longer has the field
+  `zero_faces` (F1).
+- Removed: the 91 result files of the earlier catalogue, `tools/compare.py` and the historical formats
+  of the publisher. `python -m tools.verify` is the one comparison of two builds. The five catalogue
+  tests that compared with the retired engine now check the calculations of their own packages (F1).
+- The tolerances and numerical limits of the engine have one home, `napkin/engine/numerics.py`, each
+  with its own name; a test refuses a numeric constant in another module of the engine.
+  `Numerics.comparison_factor` gives the factor of the comparison band. The problem of a declared
+  solver has its own module, `napkin/engine/timeline/former.py` (audit 5.10) (N1).
+- The manifest of a record holds the numerical settings of its run (`numerics`), and a reader of the
+  record uses them. Before, a reader used the default settings for a run with other settings
+  (audit 3.10) (N1).
+- Fixed: a stock that leaves its bound at a tangent stopped the run with "Integration made no
+  progress … chattering", where nothing chatters. The release of a stock from its bound and the search
+  for its next crossing now use one band, the comparison band of the stock. A run that makes no
+  progress stops with the kind `no_progress`, and its message names the event at the start of the
+  segment. `docs/audit/repro/tangent.scn` is the small model (audit 4.3) (N2).
+- Every search of the engine for the time at which a surface changes is in one module,
+  `napkin/engine/locate.py`: `first_change` gives the first change of a surface in a step from a
+  closed form (a known time, a line, the cubic of a Radau step), a certified walk over a bound on its
+  motion, or the reads of the step, by one band rule for every surface: bounds, switches, triggers, the
+  releases of held stocks and the exits of holds
+  ([numerics.md](docs/language/numerics.md#the-band-rule)). `tests/architecture/test_locate.py` guards
+  that no other module of the engine searches a root or halves an interval. No case of
+  `tools/verify.py` changes, bit for bit (audit 4.3, 5.1) (C1).
+- Fixed: Sparse did not read, inside a step, a switch that the step starts past beyond its band (a
+  moment that groups a switch holds the side after it from up to the crossing tolerance before its
+  time), nor a held comparison that starts out of its band. It now reads both by the band rule, with
+  the edge on the side of the start one band beyond it (C1).
+- Fixed: a stock of Sparse whose requests are constants reaches its bound at the closed form of its
+  line: `two_outflows` is empty at 2.5 h exactly, where Sparse disagreed with the other methods (C1).
+- Changed: the time at which the amount of an occurrence meets its allowance is placed to the
+  precision of every root, 4 units of the float epsilon times (1 h + the time), where its search
+  stopped at 1e-14 h (C1).
+- Fixed: a crossing whose comparison band is below the roundoff of its values no longer stops the run
+  with `contact_uncertified`. The contact takes the level of the stock next to the root, on the side
+  that the run reached, and a change next to the start of a step is at the first time past it. 24 of
+  288 variants of a comparison of `clock²/mark²` with a number stopped; they complete, and agree with
+  their closed form to 7e-11. The strongest run of the cyber prototype runs its 20 years, as before
+  this change, so its row of [known issues](docs/known-issues.md) goes (audit 4.3) (C1).
+- Fixed: a reading inside a step of Sparse read the line from the step's start to its end, not the
+  step's curve, where that curve was within the tolerance of the value: `atol_factor` times its scale.
+  For a stock with a declared scale of 1e9 USD that tolerance is 0.1 USD, and `woodbine.recovered` of
+  `water_controls_wipe` read 4.8e-4 of its value too low at 6 h. The piece of a step is now its cubic,
+  a line only where the values of the step are on a line to their roundoff (`record.collocated`,
+  [change 34](docs/design/decisions.md#change-34)). Values at the ends of steps and the books do not change. In
+  the 66 cases of `water_controls_wipe` whose readings were more than 1e-6 of the value off a converged
+  run, the worst is now 5.8e-6, inside the tolerance of the run (RP).
+- `python -m tools.converge` runs cases of `tools/verify.py` with their own numerics and with converged
+  numerics (`rtol` 1e-12, `atol_factor` 1e-13), and gives for each case the worst difference of the
+  readings, relative to the converged value and to the scale of its series. The comparison of
+  `tools/verify.py`, relative to the scale of a series, cannot see an error that is large only against
+  the value (RP).
+- Fixed: an input or a parameter that is not finite and lies outside its range stops the run with
+  `outside_range`; before, it was admitted (Z2b).
+- Fixed: a starting value that reads itself through a key or a collection stops the run at its start
+  with `reads_itself`; before, `run()` raised an `AssertionError`. A formula that reads itself through
+  a key stops with `reads_itself` too, not `outside` (Z2b).
+- Changed: `napkin run --json` and `Report` lose `attempts`, empty since change 37; `docs/cli.md` names
+  `rate_guard_note`. The stop message of the integration loop writes times with the digits that tell
+  them apart (`t = 5.000000000000001 h`, not `t = 5 h`), and the words of `retirement` name the band of
+  a residue of the store at zero (Z2b).
+- The settings that a Python caller sets, `Limits`, `Budgets`, `max_evaluations` and `Request.pieces`,
+  are in [python-api.md](docs/python-api.md); values-and-types.md says which starting value outside
+  its range the check refuses (audit 6.5) (Z2b).
+- Tests read the kind of a failure and the method of a way, not words and class names, and a guard
+  refuses a test that matches the words of a failure. New guards: the test hooks of audit 6.4 stay
+  gone (`tests/architecture/test_hooks.py`), the engine holds levels as floats and reads exact
+  arithmetic only in the functions that `test_levels.py` lists, tests name methods, not classes
+  (`test_ways.py`), and each guard has a test that it finds what it guards against (Z2b).
+- Fixed: where an event owns a flow, a read of the flows of an endpoint (its actual rate, a sum or a
+  `where` over its flows, a flow of it by its key, the sum of their requests) reads members that change
+  in the run. Sparse read it once, where its instance was built, and Component held it as one number
+  through each segment, with no error: a flow that joins at 1 h and reads such a read of a's outflow
+  counted 0 L, or 5 L/h, where it counts 10 (e^-0.5 - e^-t/2) L, and a flow there from the start did
+  the same. A trigger on such a read fired at the next moment: on the sum of the requests at 4 h, not
+  at 2 ln 2.5 h. Now Sparse reads it from its members at each state, a set that reads one that moves
+  runs on Sparse, not on Component (`Plan.dynamic_moves`), and a watched condition reads it through its
+  present members: a sum of requests fires at its crossing, and actual rates stop the run with
+  `contact_uncertified`, as `a.out.actual_rate` does. No case of `tools/verify.py` changes (RP2).
+- Changed: the run keeps the time of the next event of each instance in a queue (`Ways.peek`): between
+  two moments it asks again only the instance that stepped. `Run.next_moment` gives the next moment as
+  a value (`moment.Arrival`), one function for each job. [engine/README.md](docs/engine/README.md) says
+  how the run finds the next moment and what a moment touches; `occurrences.py` cites change 27, which
+  replaced change 26. No case of `tools/verify.py` changes, bit for bit (audit 5.7, 7.5) (M1).
+- Changed: a run that meets a switch of a rate takes its side from the rates of change of the switch on
+  its two sides (`engine/surfaces.py`, change 38). It crosses, rests at the average rate of Filippov
+  (α calculated again at each evaluation, a trace entry `rest` with α), or leaves by the side rule (a
+  trace entry `repel`). A switch of `min`, `max`, `clip` or `abs` takes the side to which the state
+  moves. Cases that change: relay completes; tangent, heat_wave_blackout@2h and the timing case
+  heat_wave read at other times, within the converged tolerance (C2).
+- Changed: switches at rest at once take the α of their equivalent control, else the run stops with
+  `sliding_undetermined`. MovingDeclared stops with `method_cannot_hold` where its state would rest.
+  `chattering` names only a store at a bound and a stalled solver; `departure_unresolved` is gone (C2).
+- Fixed: relay (audit 4.5) holds 10 L from 5 h with make = 2 L/h (α = 2/3) on each method that runs
+  it; network-1311 holds its store on its bound (C2).
+- Removed: `far_sides`, `consistent_departure`, `affine_departure`, `departing_branches`,
+  `band_edges`, `CurvedMotion`, the edge retry of `loop.accept_step`, `loop.extend`, and the
+  chattering table of `Sparse._failed` (C2).
+- The release of a stock from its bound is the classification of the bound's one side in
+  `engine/surfaces.py`; `engine/departure.py` is gone. Sparse keeps the branches of each formula for
+  the signs of its own switches, and the schedules that probes of switches share. No answer changes
+  (C2).
+- Fixed: a switch at which a rate steps (a comparison, a membership, a keyed read) inside its
+  comparison band but off the switch holds its band until its first exit, as its comparison does
+  there; C2 had given it the side of change 38 anywhere in its band. The switch cases of the port
+  transforms give their derived answers again; no case of `tools/verify.py` quick, repro or timing
+  changes (C2).
+- Fixed: Sparse books, and the record draws, the rates of the state that each step accepts, so the
+  books of each step hold its change of the stores to the tolerance of Newton's iteration. Before, the
+  first step of a solver could miss it by up to 4,000 times, and another valid side rule stopped
+  prototype_5y at 17520 h with a residue of 1.18 bands. A step whose books miss reads its two inner
+  nodes again, then is taken again from its stage values, then halved; books that miss in a step no
+  longer than the crossing stop the run with `integration_failed`. repro:logistic and
+  timing:prototype_5y read at other step times, within 1.2e-10 of the size of the stores (C3).
+- Changed: two keys of a keyed read that move are equal in their band off their switch: the member
+  created later ranks first until the first exit from the band. On the switch they take the order in
+  which they move apart, as a comparison does (C3).
+- Sparse no longer compiles the large parts of the derivatives of its switches at each start: the
+  prototype over half a year takes about a quarter less CPU (C3).
+- Changed: a run resumes from its saved state only (change 39). The saved state of a checkpoint holds
+  what the run added to its plan, as data: each occurrence that it made with its arguments, start and
+  references, the definitions that its commits gave, the allocations and the connections present at
+  its endpoints (`Plan.run_state`). A restore declares the occurrences again in their order and reads
+  the rest; the log of the plan (`plan.log`) and its replay are deleted. A stage's expressions and
+  paths bind once, when the plan declares its occurrence; a part that the plan refuses still stops the
+  run where the run first reads it. A reader declares the occurrences of its record's starts in the
+  same way (`Plan.declare_occurrence`); `Plan.replay` is deleted. No record or reading changes (Z1).
+- Removed: `napkin.session.Log`, `napkin.session.play`, `Session(log=)`, `Session.log` and
+  `Session.stops`, and the store's runs of a log of edits (store format 7): a session goes on from its
+  checkpoints, which hold its edits. `Checkpoint.stops` is deleted; a checkpoint file (format 4) holds
+  its stop only. `loads` refuses a saved state of another shape by the name of the part or the field
+  that differs (`CheckpointError`). No record or reading changes (Z1).
+- The attributes of a `Plan` are written in its constructor only; an architecture test
+  (`tests/architecture/test_state.py`) guards it, lists the functions outside `run.py` that still move
+  `run.now`, and finds no module of napkin that names a replay. A stop while a switch rests on its
+  surface resumes bit for bit, on Component and on Sparse, also where the checkpoint keeps the step of
+  the set with its switch at rest (`tests/audit/models/resume_relay.scn`) (Z1).
+- Changed: the messages of the stall rule (`chattering`), of a failed evaluation in a short step and
+  of a keyed read below its first key write times with the digits that tell them apart, as the stop
+  of the integration loop does (`failures.digits`) (Z2c).
+- Removed: `scipy_adapter.Held`; a snapshot of a solver is the dict of its attributes. `tools/verify.py`
+  reads captures of version 2 only and refuses others (Z2c).
+- The tests of C1 and E2 read the kind of a failure, not its words; `assert_resume_parity` takes the
+  straight and the resumed run; a new guard keeps the classification of surfaces in
+  `engine/surfaces.py`. The docs say how Lines shares by rule E ([methods.md](docs/engine/methods.md)),
+  what `Numerics.crossing` does ([python-api.md](docs/python-api.md)), and that a condition on a moving
+  actual rate stops with `contact_uncertified` ([known-issues.md](docs/known-issues.md)). The headers of
+  the audit's models say what each gives now (Z2c).
+- Changed: a `Plan` is immutable once it is made: each table is a read-only mapping, a tuple or a
+  frozenset. A run changes a plan of its own (`napkin.engine.timeline.plan.RunPlan`), which copies each
+  table that a run changes, in its order: the run's occurrences and what they declare, the definitions
+  of its commits, the allocations and connections of its endpoints, the stores that move and the
+  scales that it evaluates. A restore and a reader make one too, and a checkpoint saves its state
+  (`RunPlan.run_state`, formerly `Plan.run_state`). Many runs can start from one plan. No record or
+  reading changes (Z1b).
+- Fixed: a literal that names one member twice (`<a, b>` where `a` and `b` are the same member) stops
+  the run with `member_twice` where the run first reads it. Before, a literal in a stage of an
+  occurrence was ignored and its error stayed in the plan, so a later run of the same plan failed at
+  0 h; a literal in a statement of a trigger stopped the run at 0 h, not when the trigger fired. A
+  literal that the plan reads as it is made (an initializer, the condition or the capture of a
+  trigger) still stops the run at its start (Z1b).
+- An architecture test (`tests/architecture/test_state.py`) guards that only the constructors of `Plan`
+  and `RunPlan` write the attributes of a plan, that no module but `plan.py` changes what a plan holds,
+  and that runs, a restore and a reader leave the plan that they start from as it was made (Z1b).
+- The engine uses the linear form of core (`core/linear.py`) for the rates of the compartment kernel,
+  the sides of a watched comparison and the arithmetic of a declared solver, and reads the switches and
+  corners of an operation from its contract. `engine/continuous/affine.py` and `walk.py` are gone.
+  `tests/architecture/test_fold.py` covers the engine and names the analyses that stay there. A run of
+  the timing set takes about 3% less time (F8).
+- Fixed: a declared solver solves `sum(...)` and `all(...)` of its unknowns: a text constraint over 150
+  terms stopped the run with `solver_language`, and a where whose test moves now selects as the linear
+  program does. The compartment kernel and a watched comparison read `sum(...)` of what moves (F8).
+- Fixed: a trigger on `any(...)` or `all(...)` of the occurrences of an event fires where a member first
+  meets its condition, not at the next moment: a tank of 10 L that drains at 1 L/h with `low = water
+  <= 3 L` fires at 7 h, not at 10 h (F8).
+- Fixed: a step of Sparse that an event ends inside the solver's step, and past whose event a flow
+  stops (a request below zero counts as zero at a trial state), is taken again from its start to the
+  event, so that its books and its record read no rate past the event. The rates of a stock that
+  empties inside a long step no longer drift there: in heat_wave_blackout (rapid_fixed_inspections)
+  near 27.99 h they were off by up to 8%, and by 118% for one group; they are now within 4e-7 of a
+  converged run (Z2c).
+- Fixed: a step whose dense solution ends just inside a bound, and whose accepted state ends just past
+  it, meets the bound at its end: the watches read the accepted state. A step taken again to its
+  event could start the next step past the bound and stop the run with `contact_residue`
+  (`test_port_transform`, seeds 24 and 200) (Z2c).
+- Changed: the record places a change of a recorded yes/no or text with the locator
+  (`locate.first_change`), within the crossing tolerance of the run, as every other change;
+  `tests/architecture/test_locate.py` keeps no exemption (Z2c).
+- Changed: the message of a stalled run gives the time where the run stands, the time of its failure,
+  not the end of the last step (Z2c).
+- Removed: the failure kind `no_member`. A read that finds no member (`max` of an empty collection, a
+  keyed read below its first key) stops the run with `evaluation`, also where a declared solver reads its
+  unknowns through it (Z2c).
+- Changed: only `Run` moves the time of a run (`run.now`); `tests/architecture/test_state.py` finds no
+  function outside `run.py` that moves it. A step that Sparse or a moving declared solver tries reads
+  at the time of its trial (`Run.trial`), which gives the run its time back. A restore and the stop of
+  a frozen occurrence put the run at a time that it accepted (`Run.stand_at`). No record or reading
+  changes (Z1b).
+- Fixed: when a run stopped, a set inside a step of its integrator (Component, Sparse), or a declared
+  solver inside its segment, was recorded only to the start of that step: its record held the value
+  there, or a reader followed its last piece past its end (a moving solver's tank read 0.0 where it
+  held 9.98). Each way now books its step to the stop, as at a moment, so each history reaches the
+  stop. The time of a failure does not change: it is the last time that the run accepted (Z1b).
+- Fixed: a declared solver put the claim of an endpoint's request in its first tier, so a flow ranked
+  last took a share of the request beside the flows ranked first (seed 294 of
+  `tests/engine/test_claim_order.py`: f0 and f1 got 0.75 L/h each where the junction ranks f0 first;
+  now 1.5 and 0 L/h). An endpoint now claims its request in each layer of the flows that the solver
+  names there, over its flows of that layer or an earlier one (ruling R5 of change 36) (DP).
+- Fixed: a junction of a declared solver's own gave each of its outflows the largest layer of its
+  inflows after the ranks were counted, which broke the ranks among its outflows. The layers now come
+  from one graph of the ranks and the passes of the junctions (ruling R6 of change 36) (DP).
+- Changed: the exact search of rule E decides more sets within its limit of 5,000 steps. A face that
+  nothing feeds leaves the groups, and the search prunes by the balance of each set of linked
+  junctions (seed 2080 of `test_local_sharing.py`: 13,042 steps before, 888 now). No answer moves;
+  two random networks that stopped with `sharing_undetermined` now answer as the reference does (DP).
+- Fixed: the reference of rule E (`tests/reference`) shared a set again only when its problem changed,
+  also after an edit wrote one of its stores; it now shares again, as the engine does
+  ([docs/language/events.md](docs/language/events.md)) (DP).
+- Known issue: a claim in a declared solver does not wait for the rank of the only pipe that carries it
+  on from a junction of the solver's own (seed 608 of `test_claim_order.py`;
+  [docs/known-issues.md](docs/known-issues.md)) (DP).
+- Changed: every message of a failure of the engine writes its numbers with the digits that tell them
+  apart (`napkin.core.errors.digits`, which moved from `failures.py`), not rounded to six digits, which
+  wrote two times one rounding apart alike: frozen, outside_range, bad_duration, solve_failed,
+  bad_setting, retirement and contact_residue among others; the words of the solve library; the
+  reason of an occurrence that has not started; the near tie of a contact; the record's texts of its
+  stop and of a time that it does not reach; and the keys of the checker's equal_keys and
+  below_first_key. `tests/architecture/test_failures.py` refuses a format that rounds such a number in
+  the engine. Texts only: no value changes (Z2c).
+- `Way.incoming_rates` gives the rates of the legs on the incoming trajectory for every method, and
+  Sparse overrides it. The books call it instead of probing a way with `getattr`, and
+  `tests/architecture/test_ways.py` refuses such a probe in the engine. No record or reading changes
+  (Z2c).
+- Changed: a run that stops with `solve_failed` gives the name of the solve's failure and its step in
+  its failure entry (`detail('solve')`, `detail('step')`). The tests read them, not the words (Z2c).
+- Changed: a moment leaves a set of Sparse or Component as it stands where the step of the set goes
+  past the moment and the band of the moment holds no contact of the set: the moment does not cut,
+  book, record or decide the set again there (`Sparse.stands`). A step of a set with stores ends only
+  at its own events and at the band of the horizon, not at the next known moment of the run. The
+  first moment inside a step books and records it and keeps its rest, which a checkpoint saves
+  (`Sparse.kept`). Where the rest ends with no contact, the next step goes on with its decision and
+  the limit of its step cap, as a solver that no moment cut does, in a run with no stop as in a
+  resumed run (change 39). Fewer pieces end at moments, and the times read move with the steps: 19
+  of 28 quick cases and 6 of 7 timing cases change. At the times read before, the readings agree
+  within 2.8e-8, except `idle_hours` of `prototype_5y`, max(0, available - spent), which reads 0
+  where it read 1 or 2 units in the last place of 7.2e6 h. A run of 80 independent members takes
+  23.5 s, from 45.5 s, and its time grows 5 times for 4 times the members, not 9 times. The timing
+  set takes 6% less time (M1b).
+- Changed: Component and Sparse trace a note of rule E once for a step that moments do not touch, as
+  Lines does, not again at each moment inside it (M1b).
+- Fixed: the notebook of `heat_wave_blackout` runs to its end. Its paired spreads
+  (`results/paired-spreads.json`) are written again for the programs of the repair, and the brief of
+  the scenario gives the last digits of the current engine; the sampled spreads are the same. The
+  known issue of the notebook goes, and `tests/test_notebooks.py` expects no notebook to stop.
+- Changed: the summaries of the catalogue are published again on the engine of the repair. The
+  briefs of six variants of `water_controls_wipe` (asheville, clayton, el_dorado, juneau, minot and
+  richmond) and the readings of five of them change: 82 printed numbers move in their sixth
+  significant digit, by at most 8.0e-6 of the value, within the tolerance of the runs. The other
+  summaries are current.
+- Fixed: a connection that cannot carry (a capacity of zero, its own or that of an endpoint that it
+  meets, or a leg that asks nothing) still changed the search of rule E in a part that it did not
+  belong to. In three networks of the deep tests, adding a closed pipe changed the reason of a stop at
+  0 h, or stopped a run at 2.5 h that went on without the pipe. Now such a connection is in no part,
+  point or group of rule E and does not count at its endpoints (`network.Instant`: `carries`,
+  `counts`, `ends_of`), and the reference of rule E has the same rule. The three networks are
+  everyday tests. No case of the verification sets changes (E3).
+- Fixed: the record of the rate of a flow missed a kink where the sharing changes which limit binds,
+  for example where a capacity that reads a moving rate meets the request of its flow, or where two
+  flows together reach the capacity of their endpoint. Within about one step of such a kink, a rate
+  was off its closed form by up to 2.6e-5 of its value, and 12 seeds of the deep tests of port
+  invariance failed (they failed before the repair too). Now a step ends where local sharing changes
+  which limit binds (`sharing.Limits`). The step finds the change at the times where it already
+  evaluated the network, and the one locator puts it at its root under the band rule. A request on
+  the clock that meets a hard limit on the clock is the exact case of the same rule
+  (`capacity_turns`). No piece of the record of a flow spans a kink. Three cases of the timing set
+  (`prototype` at 0.5, 1 and 5 years) read at moved times, because a kink near 598.38 h adds check
+  times. The other cases of the verification sets do not change (K1).
+- Fixed: the check of a step of the books could stop a valid run with the kind `internal` because of
+  roundoff alone. After about 1e8 L through a stock, the amounts of its legs change in steps of
+  1.5e-8 L. Also, the amount of a request on the clock reads the decimal of a time, and the level
+  reads the float. The band of a step now covers the roundoff of the sums that the step compares and
+  what its legs move within the precision of the times of its two reads (`numerics.residue_band`,
+  `numerics.time_precision`). The band only gets wider, and no record changes (B1).
+- Fixed: a trigger on a long chain of formulas, each of which sums the one below it, needed about
+  twice the memory and the time it needed before the repair. The plan kept the expansion of every
+  node that it was asked about, each holding the formulas of all the nodes below it, and the linear
+  form of a trigger asked again, for each of its parts, which values the part reads. Now the plan
+  keeps the expansion of a node from its second read on and copies none of the expansion of a name,
+  and it finds once for each name whether a part reads a value that moves
+  (`Plan.reads_none_of`). The test of a chain of 1,500 links takes 540 MB and 6.4 s, from 1,092 MB
+  and about 16 s (before the repair: 606 MB and 8.3 s). The chain of 5,000 links of the deep tests,
+  which ran out of memory on a machine of 16 GB, completes in 4.5 GB and 96 s (before the repair:
+  5.3 GB and 126 s). A sum over 1,600 tanks that every request reads plans in 0.91 s, from 1.03 s.
+  No record changes (M2).
+- Each rule that refuses a program is written once. The compiler's analysis
+  (`napkin/model/semantic.py`) kept its own copy of about 25 rules of the program checker
+  (`napkin/program/check.py`). Now it leaves each rule to the checker, which refuses a model text at
+  the same code, line and column, or, where it must refuse before the program exists, it calls the
+  checker's rule. It keeps a rule of its own only where the checker cannot apply one, such as the
+  inference of types and units and the resolution of names ([docs/compiler.md](docs/compiler.md)).
+  A text with errors of both kinds shows the checker's refusals once the analysis's are fixed.
+  `Builder` now also refuses a leg named `served_fraction`, `actual_rate`, `request` or `capacity`,
+  a priority that names one flow twice, categorical weights that are all zero, and a move between
+  stores of two dimensions, such as litres into grams (the checker compared the amount of a move with
+  its source store but never with its destination). Some refusals
+  have new words, with the same names, numbers and advice. `tests/architecture/test_front_ends.py`
+  fails if the analysis refuses with a code of the checker by a rule of its own (F2b).
+- A check of the engine on its own work that fails raises `InternalFault`
+  (`napkin/engine/failures.py`), and the run stops with a failure of the kind `internal`, at 0 h
+  where the plan meets it. About 45 such checks raised `AssertionError` or `ValueError`, which left
+  `run()` as a Python exception. No handler of a failure of the model takes an `InternalFault`: no
+  step is tried again, no value captures it, and no fallback hides it
+  (`tests/architecture/test_failures.py`). A configuration refuses, when it is made, a setting
+  that a run cannot take: a count of `Limits`, `Budgets` or `max_evaluations` must be a whole
+  number from 1, and `rtol`, `atol_factor`, `max_step` and `crossing` finite and above zero.
+  `Numerics(max_step=inf)` was accepted and then stopped the run with a `ValueError`.
+  `napkin.dynamics` reads the rates of a method at a state through the interface of a method,
+  `Way.rates`, and no longer reads the internals of a method (Z3).
+- Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
+  program checker now holds the rules of units, types, cycles of starting values and the parameters
+  of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
+  of the checker in a model text comes at the line and column of its part
+  ([docs/compiler.md](docs/compiler.md)) (audit 3.9) (F2).
+- The program checker resolves each path that a program reads once: `check.resolved(program)` gives
+  what each path names, its unit and whether it is fixed for the run. `Proofs` reads that table in
+  place of its own resolver ([docs/compiler.md](docs/compiler.md)) (audit 5.1) (F3).
+- Changed: local sharing that needs a linear program builds it with the builder of the declared
+  solvers (`timeline/former.py`) and solves it with their solve library, so both hold the levels of a
+  fair order in one way: each level exactly, and the whole solve once more, each level just below,
+  only where HiGHS reports a numerical failure. `timeline/selection.py` is removed, and the HiGHS
+  module moves to `napkin/engine/solve/highs.py`. The timing cases take 17% less time
+  ([change 44](docs/design/decisions.md#change-44)) (audit 5.1) (S1).
+- Changed: two answers move by one unit in the last place, each to the float nearest its exact value:
+  `docs/audit/repro/order_one_tank.scn` gives `tanks.k` 5/6, and `tier.scn` gives `pool.rival` 1/11.
+  In the three prototype cases one piece of a curve moves by 8e-10. A declared solver publishes a
+  route within the feasibility tolerance of zero as zero (S1).
+- Removed: `solve.Budget`, `Work`, `Answer.work`, `Answer.optima` and `Kept.iterations`. The budgets of
+  a solve have one type, `Budgets` of the configuration (audit 6.4) (S1).
+- The core has one walk of an expression, `napkin/core/fold.py`: one iterative driver, and `fold`,
+  whose tables of handlers `ops.handlers` checks. The linear form (`core/linear.py`) and the sign
+  (`core/signs.py`) are two of its handler sets, and the proofs and the rules of the declared solvers
+  use them. Each operation gives where it is not smooth as data: `Operation.kinks` is one of `smooth`,
+  `step`, `choice`, `corner` and `edge`, and `switches` and `linear` are new fields.
+  [docs/extending.md](docs/extending.md) lists the places that remain for a new function
+  (audit 5.1) (F4).
+- Each method of the engine is a `Way` with one constructor and eleven operations, and the registry
+  `ways.WAYS` builds it by name. A way says what it can do, and the engine asks that in place of its
+  class. Each class declares the state that it saves, so a checkpoint saves and loads every method
+  through one path; the saved state in a checkpoint has a new form. `Plan.expansion` is found once for
+  each node, and `Plan.connect` joins each set of moving stores once: the plan of 1,600 tanks that read
+  one sum takes 1.1 s in place of 2.5 s (audit 3.10 and 5.1) (L1).
+- The rules of a declared solver have one definition, `napkin/program/solvers.py` (it was
+  `napkin/model/solvers.py`): `Builder` and the compiler run it, and it reads the paths that the
+  checker resolves. The checks of a solver now refuse, at the constraint (`solver_form`), a `where`
+  test, the keys of a lookup and `count(...)` that read what the solver determines, also through its
+  inputs. Before, the run refused these at its start, with other words, and let them pass where a
+  selection had no member. The run asserts each form that the checks refuse (audit 5.1) (F7).
+- Sparse steps on one integration loop, `napkin/engine/continuous/loop.py`, which makes the solver and
+  accepts each step: the rate guard, the failure of the solver, the stall rule, the events of the
+  watches and the progress rule. The helpers of the step cap move there from `integrate.py`, and
+  `tests/architecture/test_loop.py` guards who makes and who steps a solver. The tests of the loops
+  read answers, failure kinds and the pieces of the record in place of stubs (audit 5.1) (L2).
+- Fixed: Sparse jumped over a pulse of a rate that reads a level that moves: the cell got none of its
+  area, and now gets it to 1e-6. The step cap has one meaning on Component and on Sparse
+  (`loop.Cap`): inside a step longer than the cap, the loop compares the field with the rate of the
+  dense solution at each half of the cap, and makes the step again, shorter, where they differ. More
+  steps move a few decisions of water_controls_wipe by at most 5e-8 h, and the record of the step
+  cap counts its reads. The timing cases take 6% more time; the long runs of water_controls_wipe
+  take 1.4 to 1.8 times as long, which the rest of the package works on (audit 3.2) (L2).
+- Component has no numerical path of its own. A segment that has a closed form (the classifier, then
+  `affine_segment` or `compartment_solution`) runs in closed form up to its first bound; every other
+  segment runs on the integration loop with Sparse's field and local sharing. Component's copy of
+  sharing at a bound (`Allocation`, `Held`), its Radau loop and `continuous/fields.py`, `bounds.py` and
+  `segment.py` are deleted, about 2,500 lines. A trial state of the solver never stops a run: the loop
+  takes the step again, shorter (audit 5.1) (L2).
+- Fixed: the method no longer decides whether a model has an answer. `refuse.scn`,
+  `remedy_formula.scn`, the set of 150 stocks of `boundary_150.py` and the refused seeds of
+  `test_clock_moments.py` complete on Component, as on Sparse and in the reference interpreter
+  (audit 3.3) (L2).
+- Changed: on Component, the times at which the run checks its conditions are the steps of the loop,
+  so readings move within tolerance. `reservoir.scn` decides at 39.99999999999999 h, one unit in the
+  last place from the closed form (40 h). `goal_max.scn` still stops (audit 3.1), now at 337 h (L2).
+- The reads of the step cap keep the settings that do not move in a step, and calculate again only
+  those that read a store that moves, the time, a rate or a keyed read. The long runs of
+  water_controls_wipe now take 1.3 to 1.7 times as long as before the cap (L2).
+- MovingDeclared steps on the integration loop: the solve of its declared solver is the rate field at
+  each trial state, and the step cap, the stall rule, the progress rule and the budget of the loop hold
+  for it as for Sparse. Its own Radau loop, its Jacobian and its retries, its events with their copy of
+  the release test, its crossings and its cache of trials are deleted. Where a held branch has no
+  answer past its switch, the loop makes the step again up to the first switch on the straight path of
+  the step, so the run reaches the switch (it stopped 3e-9 h before it). No case of `tools/verify.py`
+  changes (audit 5.1) (L2).
+- Changed: the plan gives Component each set whose rates move, whose flows are directed and that
+  reads no keyed read that moves, whatever its size and its endpoint settings. The limits of 150
+  stocks (`COMPONENT_MOST_STORES`), of one flow on each side of a stock and of no endpoint settings
+  go: one rule decides where a segment takes a closed form. The affine form takes the rates that local
+  sharing gives at its start, also where an endpoint capacity binds, while every rate and every
+  endpoint setting stays constant. The compartments hold no endpoint setting, and their exponential
+  moves at most 100 stocks (`EXPONENTIAL_MOST_STORES`): from about 100 stocks on, the loop is faster
+  (audit 3.3) (L3).
+- Fixed: Component gave a wrong answer with no failure where local sharing raises a flow that asks
+  nothing, through an empty stock or the request of an endpoint: its closed form held the stock that
+  the flow drains, and each rate that reads it, constant. The classifier now proves a stock constant
+  only where no flow that local sharing can raise meets it (`Classifier.carriers`) (L3).
+- `Plan.rigid` reads what a capacity gives, not its text: `capacity = formula(this.use.request)`
+  makes a flow rigid, as a capacity that repeats the text of its request does (L3).
+- The linear program of HiGHS that no part of the engine called any more (`solve/highs.py` `solve`,
+  which served Component's copy of sharing) is deleted with its tests. The reproduction scripts and the
+  benchmark of moving tanks choose their method with `Configuration.method` (L3).
+- Changed: each solve of a declared solver makes a fresh HiGHS instance from the problem of the
+  moment, starting from the basis of the last solve, which a checkpoint holds as data. The edits of
+  one kept instance and their retries go (S2).
+- Changed: the solve library reads no number of a linear program from HiGHS. One LU solve with the
+  final basis, refined in extended precision, gives the values and the duals, so the engine publishes
+  each answer as it is: the polish, the paired closed form, the clip, `Answer.admits` and the repair
+  of change 44 go. `order_one_tank.scn` gives `src.f1` the float nearest 5/6, and in the three
+  prototype cases each answer of local sharing is the float nearest its exact value. The timing cases
+  take 9% less time ([change 45](docs/design/decisions.md#change-45)) (audit 5.1) (S2).
+- Fixed: since the change above, a declared solver could give an answer that breaks a hard capacity,
+  or the bound of a held store, by about 1e-12, below the feasibility tolerance of HiGHS, or stop the
+  run as `past_bound`. Where the exact vertex of the final basis breaks its program, the solve library
+  now moves to a basis that meets it, by dual simplex pivots in exact numbers (`Kept.mend`). Fair
+  sharing serves a level in full only where the level rests on its upper bound, and the distance step
+  changes its active set where its exact answer breaks a row
+  ([change 45](docs/design/decisions.md#change-45)) (S2).
+- Each read of a collection (a reduction, a keyed read, a dynamic read) is one `Collection` object in
+  `Plan.collections`, which every evaluator reads: its members at a time, the values its reduction
+  reads, its value and its comparison scale. The two rules of collections, which entries a `where`
+  keeps and which entry a key selects, have one copy each in `timeline/collections.py`. The recorder
+  fits each reduction from the histories of its entries, and the second, exact history of a reduction
+  goes: no record changes (audit 5.1) (F5).
+- Changed: the checks of a declared solver refuse a lookup that its solver keys by a field that the
+  solver determines, `by(k).at(x).k`, also through an input of the solver (`solver_form`). The run
+  selected the member before the solve, by the keys from before it, so the constraint could be false
+  at the answer for the whole run; through an input, the run stopped on an internal assertion (F5).
+- The plan reads the paths that the program checker resolves (`check.resolved`), in place of its own
+  resolver, and `program/reach.py` does too. The plan's 36 refusals "(a type error)" are now
+  assertions, and `tests/architecture/test_paths.py` guards that the plan and the proofs resolve no
+  path themselves (audit 5.1) (F6).
+- Changed: the check of a program refuses 12 forms that reached the plan's refusals "(a type error)"
+  from `Builder`: a flow read as a value, the end of a flow at SOURCE, a projection of a collection,
+  and others ([docs/compiler.md](docs/compiler.md)). The check of the declared solvers also refuses
+  two solvers that a live read joins, which the run refused at its start ("two solvers meet") (F6).
+- Changed: `sum(...)` has the sign of a sum, as `x + y` has, so a proof that a value never falls holds
+  for `x += sum(a, 0)` with `a >= 0`. A refusal of a projection of a dynamic collection names the
+  member (F6).
+- Changed: each comparison floor comes from the program and its declared scales, once for each plan,
+  and reads no value of the run; a declared scale that reads an input is evaluated once, at the start
+  of the run. A read that can select among the arms of a conditional, the members of a keyed read, a
+  lookup or a `where` has the largest of their floors, whichever the run selects. A value that a stage
+  defines again, and a collection that grows in the run (the occurrences of an event, the flows of an
+  endpoint), take the largest floor of every definition and every member that the program can make; a
+  parameter or a local takes its declared scale, else the size of its unit. A number that no quantity
+  supplies scales a floor by the values that the program gives it, and counts as one where the run
+  gives it. The read plumbing of the floors and every clear of their cache go, and the manifest of a
+  record no longer holds `comparison_factor`: readers take it from the manifest's numerics. No case of
+  `tools/verify.py` changes. Where a test pinned a decision on a difference between an old floor and a
+  new, larger one, the decision changes; the commits list each, with a value outside both bands that
+  answers as before (decision D6; numerics.md; an amendment under change 40) (F6).
+- `napkin.dynamics` reads the engine through one module, `napkin/engine/field.py`: the rates of a run
+  at a state and a time (`Field`) and the start of a run (`at_start`), with the method of
+  `Configuration.method`. A run starts one way (`Run.prepare`): the second start that only the analyses
+  took (`prepare(now=True)`, `Run._now`) is deleted, and `tests/architecture/test_dynamics.py` guards
+  that the package imports only that module and public names (audit 6.4) (DY1).
+- Changed: the searches for equilibria say which box they cover by default (the value of each store at
+  the start, plus or minus three sizes, inside its bounds); pass `box` or `include` to find a far
+  equilibrium. A box that names no active store is refused (DY1).
+- Fixed: the field of an analysis read a request below zero beyond its band as zero, where a run stops,
+  so the logistic `x(10 - x)` as one flow had a false rest at 12.74 L. The field now has no value there
+  (`OutsideDomain`), and its Jacobian differentiates on the side that has a value (DY1).
+- Local sharing has one rule in one module, `napkin/engine/sharing.py`: `share(part)`, with the closed
+  forms as its fast paths (one flow alone, one row of Family, a pair, the grouped fill, downstream) and
+  the general path. The instants of local sharing, Family and Lines call it, where eight copies of the
+  rule were, and `tests/architecture/test_sharing.py` guards that no other module defines a closed form
+  of sharing. No answer changes (audit 5.1) (E2).
+- Changed: local sharing follows rule E ([change 36](docs/design/decisions.md#change-36)): each
+  endpoint shares by its own allocation, and a flow gets the least offer of its points. Where rates
+  depend on one another, the engine finds the fixed point of the points by sweeps. Where rule E has
+  more than one answer, the answer of one class at each endpoint is used if it holds, with a note in
+  the trace; else the run stops with the new kind `sharing_undetermined`. A store on a bound stays
+  there unless one solve with it held moves it off (a test of the sign) (E2).
+- Fixed: `slide.scn` runs, and each flow gets 1 L/h (audit 4.1). `tier.scn` gives `rival` and
+  `ship` 1/2 L/h each, and `order_one_tank.scn` and `order_two_tanks.scn` give `f1` 5/6 L/h and `f2`
+  1/6 L/h (audit 4.4). A ring of stores at a bound runs where rule E has one answer. The other cases of
+  `tools/verify.py` keep their answers (E2).
+- Removed: the failure kinds `sharing_failed` and `sharing_scale`. Rule E has no such failure: a
+  coupled part that has no state of rule E, or more than one with no rule to choose, stops with
+  `sharing_undetermined`. The reference interpreter puts a contact on its target with no correction of
+  the legs, as the engine does since one level (E2).
+- Changed: the spec states two rules of rule E that it left open ([change 36](docs/design/decisions.md#change-36)).
+  A pull or a push raises the flows on the other side of a stock only by what balances it, so at a
+  junction only the side that asks less is raised. Where several states agree and one of them is the
+  greatest, that state is used, with a note in the trace; only then the rule of one class at each
+  endpoint, and then the stop (E2).
+- Changed: local sharing proves its answer. Where the rates of a set depend on one another through a
+  cycle of points or through a route, the engine finds every state of rule E by an exact search of the
+  states of its points, in exact fractions of the floats of the set (`sharing._Search`). The rules
+  apply in their order: the one state; else the greatest, with a note (the ruling R2); else the state
+  of one class at each endpoint, with a note; else the run stops with `sharing_undetermined`. A set
+  without such a cycle has one state, which the sweeps of its points reach. An endpoint with one
+  connection shares with no other (E2).
+- Changed: the exact search of one set has a limit of 5,000 steps (`SHARING_SEARCH`). A set that needs
+  more takes the state that its sweeps reach, where each point agrees with it, with a note in the
+  trace; else the run stops with `sharing_undetermined` (the ruling R3 under
+  [change 36](docs/design/decisions.md#change-36)) (E2).
+- Changed: where a set is past the limit of the exact search, the engine searches near the state of
+  its sweeps once for each direction of its routes. Before, it searched again for each direction of
+  a route at rate zero. Seed 2 of the edit test of `test_local_sharing_rule.py` takes 3.3 s in place
+  of 6 s (E2).
+- Fixed: the exact search of rule E is fast again where some flows of a set cannot carry. Before it
+  searches the whole set, the engine removes each flow whose capacity is zero and each capacity that
+  its flows cannot fill, and searches each group of the flows that are left. Where each group has one
+  state, that state is the answer. Five cases of iv_fluid_shortage (subpar_persistent,
+  fixed_quality_review, followup_quality_review, minimal_persistent and expedited_quality_review) took
+  5 to 10 s, with a note at other_care_reserve.use that the set was past the limit of the search. Now
+  they take 0.2 to 0.4 s, with the same values and no note (E2).
+- Fixed: the random networks of the tests where the sweeps of rule E did not prove the answer take the
+  answer of the oracle: 13 everyday cases, which were strict xfails of `test_local_sharing.py`,
+  `test_local_sharing_rule.py` and `test_stale_rates.py`, and 25 of the 27 deep cases of
+  `test_local_sharing.py` and `test_stale_rates.py` that disagreed with the oracle (14 stops where the
+  oracle answers, 5 stops past a bound, 2 other values, and 4 answers where the oracle has none). For
+  the other 2, the search of the oracle is too large, and the test skips them (E2).
+- Changed: the oracle of rule E (`tests/reference/sharing.py`) keeps the solution of each problem
+  that it solves, because a run of the oracle asks for the same problem at each moment where its
+  sharing does not change. In the everyday tier, the solver test of `test_local_sharing_rule.py` gives
+  the oracle at most 2,000 regimes for each search. Where that is not sufficient (14 of its 60 seeds),
+  the test compares the other network of the seed and then skips. The deep tier gives the oracle the
+  whole search, which took 470 s for seed 17 (E2).
+- Changed: a declared solver holds each flow that it does not name at the rate that rule E gives it when
+  no solver names a flow of the set (the ruling R4). The `priority(...)` of the endpoints ranks the
+  flows that it names, and its own junctions pass these ranks downstream. So a ring of empty stores
+  among those flows carries the rate that it asks for. Where those rates leave the rows of the solver
+  no answer, the run stops with `solve_failed`, and the message names the solver, the flows with their
+  rates and the rows that they meet (E2).
+- Fixed: the trace shows the notes of rule E for the flows that a declared solver does not name, as it
+  shows them for local sharing. Where rule E gives these flows its greatest state, the state of one
+  class at each endpoint, or the state of its sweeps past the limit of the exact search, each answer of
+  the solver has an entry `settle` with the note (E2).
+- Fixed: Component and Sparse show the notes of rule E in the trace, as Lines does. Each evaluation of
+  their rates makes its own instant of local sharing, and its notes did not go to the trace. Now the
+  trace shows each note of the sharing at the start of each segment, with the flags that hold there:
+  an entry `settle` of a flow of the part (E2).
+- Fixed: each answer of a declared solver shows in the trace the branch inputs and the notes of rule E
+  of its own problem. Before, it showed those of the last problem that the solver formed, which can be
+  a problem with a store released that the solver did not answer (E2).
+- Fixed: the test of a tie of a declared solver at the bound of a store reads the problem of the answer
+  that it tests. Before, it read the last problem that the solver formed, which can be a problem with a
+  store released that the solver did not answer. At the edge of the release test, the store then kept
+  its bound with a tie in the trace where the values of its own problem release it (E2).
+- Fixed: the trace of a declared solver shows a tie only of an answer that the solver uses. Before, the
+  solver tested its kept answer at the problem as formed and put the ties of that test in the trace,
+  also where that answer did not serve. Where the answer served the problem with a store released,
+  that test read the problem as formed, not the problem of the answer, which decides the test exactly.
+  Now a kept answer serves a released problem only where its test at that problem, its own, releases
+  the same stores, and the trace shows the ties of that test (E2).
+- Removed: rule T, the order of the claims across a coupled part (`network.claim_order`, `Claim`, and
+  the supply and room depths of the stores), from the engine and from the reference interpreter. The
+  row of docs/known-issues.md on the sweeps of rule E goes, and a row on the limit of the exact search
+  replaces it (E2).
+- Fixed: a checkpoint resumes bit for bit. Each moving way declares the state of its step (the time,
+  the last step, the count of evaluations), and its solver starts again at each moment from that
+  state, in the run with no stop as in a resumed run. A catalogue model (washington_dc) resumes from
+  each stop with the record of the run with no stop, and so do the four checkpoints of
+  `tools/verify.py` (audit 3.5) (L2).
+- Changed: each step ends at each moment, so the record has a piece end at each moment for each
+  moving way, and a budget of pieces fills sooner: the fixture of `tools/verify.py` with a budget
+  that is just enough now needs 7 pieces, not 5. The times read move with the steps, and the readings
+  at the times read before agree to 1.7e-7. The timing cases take 6% more time; juneau, whose way
+  decides again after each cut of a step, about twice as long (L2).
+- `napkin`'s prediction of the deadlines of the groups of sets, which nothing read once each step
+  ends at each moment, is deleted with the effects of stages that served it (L2).
+- Fixed: a step of the cap whose end the clock rounds up no longer repeats with no end. Past 64 h the
+  floats are twice as far apart, so a step of 1 h could end 7e-15 h past the cap; the cap read the
+  field inside it, did not use it, and the same step came again. A step that ends at the start plus the
+  cap, as the solver adds them, is a step of the cap (L2).
+- Changed: a declared solver whose flows read the rate of a set that moves between moments follows
+  that set, step by step, and the run goes on; it stopped with `moving_read`. A set of stores that
+  reads the rate of a moving declared solver still stops with `moving_read`, and two solvers that read
+  one another stop with `rate_relation` ([known issues](docs/known-issues.md)) (L2).
+- The parity tests of a resumed run ask for the record of the run with no stop, bit for bit (L2).
+- `napkin`, `napkin.engine` and `napkin.model` export their names through one helper,
+  `napkin._exports`, which `tests/architecture/test_exports.py` guards. `napkin.edits_for`,
+  `napkin.store.use` and `napkin.store.default_directory`, which the notebook of heat_wave_blackout
+  uses, are public ([docs/python-api.md](docs/python-api.md)) (audit 4.6) (Z2).
+- Changed: each refusal of a part of a declared solver has one code and one message in the language
+  and in `Builder`. An unknown that is a yes/no or a member of an enum gets the code `nonlinear`, an
+  unknown of another type the code `type`; `given` of `Builder` raises `ProgramError` (`solver_input`)
+  in place of `TypeError`, and the checker refuses a bound that is not an expression in place of
+  failing on it (Z2).
+- [docs/compiler.md](docs/compiler.md) names the joins of two solvers that only the run refuses, and
+  each has a test of its kind (Z2).
+- Changed: a coordinate of a distance solve past its bound by more than `EXACT_MET` stops the solve
+  with `numerical`, where it was clipped onto the bound; within that band it goes onto the bound. No
+  case of `tools/verify.py` reaches it. The overflow of a step below the smallest normal float is
+  filtered where it starts (Z2).
+- `tools/bench/paired.py` times the timing cases of `tools/verify.py` on two commits, in place of the
+  benchmark that wrapped eleven methods of the engine by name (audit 6.4). The release check also runs
+  the everyday tests on Python 3.12. `^n` is typeset as the model writes it. `CONTRIBUTING.md` lists
+  the one module of each mechanism with its guard, the tiers of tests and the tools (Z2).
+- The private parts of SciPy that the engine uses (the nodes of Radau, a snapshot and restore of a
+  solver, the end of its interval, a watch on its evaluations, the error estimate of DOP853) are in one
+  module, `napkin/engine/continuous/scipy_adapter.py`. Its contract test pins what each gives with the
+  installed SciPy, so a release of SciPy that breaks one fails that test, and
+  `tests/architecture/test_scipy.py` fails if another module of the engine uses a private part of SciPy.
+  No answer changes (audit 5.11) (A1).
+- Sparse and Component read their collections through the one `Collection` object of the plan, as
+  every other reader does; the plan's views of the reads by kind (`Plan.reductions`, `Plan.keyed`,
+  `Plan.dynamic`) are deleted. No answer changes (audit 5.1) (F5).
+- Changed: each stock has one level, the float of its method: the state of its integrator, the line
+  of a line method, or the closed form of Component ([change 37](docs/design/decisions.md#change-37)).
+  An assignment stores a float, and a move takes one float from its source and gives it to its
+  destination. The books of the stocks (`napkin/engine/timeline/books.py`) check the level. A contact
+  puts it exactly on its bound or threshold, and the residue must lie within the band of the stock,
+  else the run stops with `contact_residue`. The residue of each step, the change of the level against
+  the amounts of the legs, must lie within the band of what went through the stock, else `internal`.
+  The record holds the total residue of each stock (`Manifest.residues`), and a checkpoint saves the
+  one level and the books. The hooks of the exact ledger leave the rate functions. Times read move by
+  a few units in the last place. A room held on its bound reads 0, where it read up to 1.6e-10 L. At a
+  cut inside a step, the dead count of heat_wave_blackout is the dense output of its step, 1.1e-8 more.
+  The timing cases take 29% less time (126.3 s to 89.9 s, back to back) (D2).
+- Fixed: a stock held on its bound no longer moves through it. Its rate is zero, so it reads its bound
+  (audit 3.7) (D2).
+- Fixed: big_legs and goal_max complete. They stopped on a residue of roundoff (`placement_refused`)
+  and on an undecided departure (`departure_unresolved`). Both agree with the reference interpreter
+  (audit 4.2, 3.1) (D2).
+- Changed: a move or an assignment that leaves a stock outside its range by no more than the roundoff
+  of its floats puts the stock on its bound, and the books record the residue; past that band the
+  write fails and moves nothing, as before (change 32). A contact whose level misses its target by the
+  roundoff of the stock's traffic, or of the time of the contact, goes on in the same way. The band is
+  the largest of the band of the stock, the roundoff of what went through it, and its rate times the
+  roundoff of the time (`numerics.residue_band`). These runs stopped with `outside_range` or
+  `contact_residue` since D2; no case of `tools/verify.py` changes. The reference interpreter applies
+  the same band to a move. A stock whose traffic is many orders above its own scale still holds its
+  level only to the roundoff of that traffic ([known issues](docs/known-issues.md)) (D2f).
+- The exact ledger is deleted: its reconciliation (`stocks.py` from 1,025 to 116 lines), the decimal
+  amounts and the quadrature of the legs in `continuous/transfers.py` (one quadrature stays, for what a
+  finished occurrence carries), the placement rows of declared solvers, its shapes in the record
+  (`BalancePoint`, `History.charged_pieces`, the `Fraction` pieces) and its fields in the saved state of
+  a checkpoint, and the test hooks `LEDGER_PROBE` and `probed()` (audit 6.4). The budget of a history
+  counts every piece. The tests that probed the ledger test the rules of every record. No record
+  changes (D2c).
+- A stored number whose start value misses its range only by the band of the value at its bound
+  starts on the bound, as a write does; past the band the run stops, as before. A local of an
+  occurrence takes the same test, where any amount outside its range stopped it. An infinite start
+  value outside its range now stops the run. A store of an occurrence finishes empty within the band
+  of a residue at zero, the roundoff of what went through it included. The slack of an integrator
+  (`Run.amount_tolerance`) is no longer a band of any test; an architecture test guards it. No case
+  of `tools/verify.py` changes (D2g).
+- Changed: a moment that changes no part of a moving way (no contact of its own, no edit of what it
+  reads) keeps the rest of the step that its solver took past the moment, where it threw that rest away
+  since a resumed run became bit for bit. The kept step is part of the saved state of the way, so a
+  resumed run still gives the record of the run with no stop, bit for bit. Pieces and check times move
+  back toward the steps of before; every reading stays within the tolerance of those. Back to back,
+  jackson:early takes 4.1 s, from 11.0 s, and washington_dc:standard 16.5 s, from 21.9 s (SP).
+- Changed: one serializer, the canonical bytes of the program file, writes every file of napkin: the
+  program file, the checkpoint and the entries of the store. A checkpoint file (format 3) holds the
+  program file, the run (its configuration, breakpoints, stops and edits) and the saved state, and no
+  copy of the record; `napkin.engine.timeline.dumps` and `loads` write and read it. A checkpoint of an
+  earlier format is refused by name. The store keeps no pickles: each stored run is calculated again
+  once. The JSON of checkpoints, the second `program_digest` and the code for older formats are
+  deleted. No record or reading changes (X1).
+- Changed: a record has one reader, which its first `read` makes with its plan (`Reader.of`); every
+  later read, report and `Reader.history` of the record shares it, where each read made a reader
+  ([known issues](docs/known-issues.md)), and a fit of a value that the reader works out takes its
+  samples without a second reader. `named` checks keys against one plan of the program. The recorder
+  writes only the kinds of an entry of `record.KINDS`. One fitter fits each value (`record.fitted`): its
+  copy for one value in floats is deleted. The run and the record count the pieces of a budget with one
+  function (`record.charged`). No record or reading changes (X1).
+- `napkin run` builds the evidence trails of a report only for `--json`, which prints them:
+  `report(trails=False)` builds none. `Proofs` builds its read graph once. The text report of
+  heat_wave_blackout takes 0.04 s in place of 3.4 s (audit 3.10) (P1).
+- `napkin sample` runs its central run once and gives its record to the study
+  (`monte_carlo(central=...)`) (P1).
+- The key of a stored run names the versions of highspy, numpy, qdldl and scipy, so each stored run
+  is calculated again once. The store removes the lock file of each entry that it removes, and the
+  lock files that no entry has. `store.counts` is removed (P1).
+- `tests/reference/sharing.py` gives every fixed point of a problem of local sharing under rule E
+  ([change 36](docs/design/decisions.md#change-36)). [The census](docs/audit/rule-e-census.md) solved
+  each sharing problem of the 258 cases of `tools/verify.py` with it: rule E changes no answer there,
+  and each problem has one fixed point (E1).
+- [The decisions](docs/design/decisions.md#change-36) record the owner's rulings on the audit as
+  changes 36 to 43. `docs/design/spec/` holds the specification and the rulings that the code cites.
+  [docs/known-issues.md](docs/known-issues.md) gives each open defect and the package that fixes it
+  (V3).
+- The reference interpreter of the tests no longer starves a rising outflow of a store that its
+  solve releases (audit 3.4). `tests/reference/precise.py` gives answers to 30 digits for small
+  models with feedback. `tests/audit/` asserts the right answer of each reproduction of the audit
+  (V3).
+
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
 
@@ -88,7 +824,7 @@ of them.
   differences of each pair of draws.
 - `--model PATH` writes the readings of any model.
 - The publisher no longer writes `methods.md`, `runs.csv`, `runs.json` or the review files. The files
-  of the earlier studies stay in the catalogue as history.
+  of the earlier studies are removed from the catalogue.
 
 **Removed flags of the `napkin` command** ([docs/cli.md](docs/cli.md)).
 

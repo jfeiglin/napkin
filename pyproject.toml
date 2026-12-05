@@ -7,11 +7,18 @@ requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE.txt", "ASSET_NOTICES.md"]
 authors = [{name = "Jake Feiglin"}]
-dependencies = ["jsonschema>=4.26,<5", "numpy>=2.5,<3", "qdldl>=0.1.9,<0.2", "scipy>=1.18,<2"]
+# The pins of highspy and scipy move together: the engine's fast path to HiGHS gives the answers of
+# scipy's linprog, which runs the copy of HiGHS that scipy bundles (1.12.0 in scipy 1.18.1), and it
+# falls back to linprog (napkin/engine/solve/highs.py). The engine also reads private parts of scipy's
+# solvers, all in napkin/engine/continuous/scipy_adapter.py: tests/engine/test_scipy_adapter.py guards
+# the scipy pin, as it pins the contract of each part on the installed scipy. Before either pin moves,
+# run it and tests/engine/solve/test_highs_contract.py on the new pair.
+dependencies = ["highspy>=1.12,<1.13", "jsonschema>=4.26,<5", "numpy>=2.5,<3", "qdldl>=0.1.9,<0.2", "scipy>=1.18,<2"]
 
 [project.optional-dependencies]
 dev = ["pytest==9.1.1", "pytest-xdist==3.8.0", "mpmath==1.4.1", "hypothesis==6.168.0", "ruff==0.16.9",
        "PyYAML==6.0.3"]
+notebook = ["jupyterlab==4.6.7", "matplotlib==3.11.2"]
 
 [project.urls]
 Repository = "https://github.com/jfeiglin/napkin"
@@ -45,6 +52,7 @@ addopts = "--import-mode=importlib --strict-markers -m 'not deep'"
 markers = [
     "deep: a detailed or slow check run by hand (check --deep), never by the automatic check",
     "scenario_contract: a central integration check restricted to the selected scenario inputs",
+    "smoke: a fast test that the touched tier always runs (check --touched): each method, a resume, a read, a compile",
 ]
 
 [tool.ruff]

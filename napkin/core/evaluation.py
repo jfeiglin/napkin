@@ -6,8 +6,7 @@ Both are Python code that this module writes from the nodes of `expr`, with one 
   comparison and an `and` / `or` give a yes/no, which is not checked.
 - A choice computes only the branch that its test takes, and `and` / `or` stop at the term that
   decides. A name with no value fails when the code reaches it, and not before.
-- `+x` is `x`. A call with a wrong number of arguments, and a part that is outside the language, fail
-  when the code reaches them.
+- `+x` is `x`. A call with a wrong number of arguments fails when the code reaches it.
 
 `function(node)` is the code of one node: it reads each name from an environment. `program` is the code
 of many expressions in turn. It can know some values before it runs: a part that reads only known
@@ -22,14 +21,13 @@ handler here is an error at import, and not a wrong value in a run.
 
 from __future__ import annotations
 
-import ast
 import math
 import operator
 from collections import OrderedDict
 from threading import RLock
 
 from . import expr, ops
-from .comparisons import Comparisons
+from .comparisons import ORDER
 from .errors import ExpressionError
 
 # The value of code that a program computes when it runs.
@@ -85,28 +83,14 @@ def _clip(value, low, high):
     return min(max(value, low), high)
 
 
-def _within(comparisons, operands, value, low, high, read=None):
+def _within(comparisons, operands, value, low, high):
     """A closed membership, with its independently checked pair of ends."""
     x, lower, upper = operands
-    if comparisons.ordered('gt', lower, upper, low, high, read):
+    if comparisons.ordered('gt', lower, upper, low, high):
         raise ExpressionError(f'{ops.REVERSED}: [{low!r}, {high!r}]')
-    return comparisons.ordered('le', lower, x, low, value, read) and comparisons.ordered(
-        'le', x, upper, value, high, read
+    return comparisons.ordered('le', lower, x, low, value) and comparisons.ordered(
+        'le', x, upper, value, high
     )
-
-
-def _scale_value(node, environment, registry):
-    """Read a selected arm's condition in the same environment as its value."""
-    if hasattr(environment, 'for_scale'):
-        environment = environment.for_scale(node)
-    return value(node, environment, registry)
-
-
-class _ScaleNames(dict):
-    """Lazy reads from the locals of a generated continuous program."""
-
-    def __getitem__(self, name):
-        return super().__getitem__(name)()
 
 
 def _sum(values):
@@ -129,8 +113,6 @@ RUNTIME = {
     '_clip': _clip,
     '_within': _within,
     '_sum': _sum,
-    '_scale_value': _scale_value,
-    '_ScaleNames': _ScaleNames,
     'min': min,
     'max': max,
     'abs': abs,
@@ -206,7 +188,6 @@ class _Writer:
     def __init__(self, read, constants, units, fold, lean=False, operands=None):
         self.operands = [] if operands is None else operands
         self.read, self.constants, self.units, self.fold, self.lean = read, constants, units, fold, lean
-        self.ordinary_environment = True
         self.count = 0
         self.loose = set()  # with `lean`: the code whose value is not checked yet
         # The parts of a deep node that have code of their own (`split`): node -> (the code that
@@ -262,17 +243,6 @@ class _Writer:
         """The code of a value for a reader that could hide a value that is not finite."""
         return self.checked(code) if code in self.loose else code
 
-    def scale_reader(self, pairs):
-        """The expression reader for scales that depend on the current point."""
-        if self.ordinary_environment:
-            return 'lambda n: _scale_value(n, E, R)'
-        policy = self.units.comparisons if self.units is not None else Comparisons(None)
-        names = policy.control_names(part for pair in pairs for part in pair)
-        if not names:
-            return 'None'
-        fields = ', '.join(f'{name!r}: lambda: {self.code(expr.ref(name))[0]}' for name in sorted(names))
-        return f'lambda n: _scale_value(n, _ScaleNames({{{fields}}}), R)'
-
     def given(self, code):
         """The code of a result that is finite when the values that it reads are checked: a check
         that `lean` leaves out."""
@@ -293,8 +263,6 @@ class _Writer:
             if self.fold and passes(node.value):
                 return _literal(node.value)
             return self.checked(repr(node.value)), UNKNOWN
-        if isinstance(node, expr.Foreign):
-            return _foreign(self, node)
         if isinstance(node, expr.Call):
             handler = TABLE.get(node.function)
             if handler is None:
@@ -364,17 +332,6 @@ def _on_two(template, compute, kind=CARRIES):
     return handler
 
 
-# How each comparison is written, and its value.
-COMPARISONS = {
-    'eq': ('==', operator.eq),
-    'ne': ('!=', operator.ne),
-    'lt': ('<', operator.lt),
-    'le': ('<=', operator.le),
-    'gt': ('>', operator.gt),
-    'ge': ('>=', operator.ge),
-}
-
-
 def _chain(writer, node):
     """Short-circuit the comparison chain; its middle operands are each read once."""
     written = [(writer.sure(source), value) for source, value in map(writer.code, node.operands)]
@@ -383,7 +340,7 @@ def _chain(writer, node):
         comparisons = writer.units.comparisons
         result = _known(
             lambda: all(
-                comparisons.ordered(op, left, right, a, b, lambda n: value(n, writer.constants, writer.units))
+                comparisons.ordered(op, left, right, a, b)
                 for op, left, right, a, b in zip(
                     node.ops, node.operands, node.operands[1:], values, values[1:]
                 )
@@ -398,9 +355,8 @@ def _chain(writer, node):
     for i, (op, (source, _)) in enumerate(zip(node.ops, written[1:])):
         middle = f'_middle{offset + i + 1}'
         right = f'({middle} := {source})' if i + 1 < len(node.ops) else source
-        reader = writer.scale_reader([(node.operands[i], node.operands[i + 1])])
         parts.append(
-            f'R.comparisons.ordered({op!r}, _operands[{offset + i}], _operands[{offset + i + 1}], {left}, {right}, {reader})'
+            f'R.comparisons.ordered({op!r}, _operands[{offset + i}], _operands[{offset + i + 1}], {left}, {right})'
         )
         left = middle
     return '(' + ' and '.join(parts) + ')', UNKNOWN
@@ -415,16 +371,13 @@ def _membership(writer, node):
             writer.units.comparisons,
             node.args,
             *values,
-            lambda n: value(n, writer.constants, writer.units),
         )
         if result is not UNKNOWN:
             return _literal(result)
     offset = len(writer.operands)
     writer.operands.append(node.args)
     parts = ', '.join(writer.sure(source) for source, _ in written)
-    x, lo, hi = node.args
-    reader = writer.scale_reader([(lo, hi), (lo, x), (x, hi)])
-    return f'_within(R.comparisons, _operands[{offset}], {parts}, {reader})', UNKNOWN
+    return f'_within(R.comparisons, _operands[{offset}], {parts})', UNKNOWN
 
 
 def _lazy(conjunction):
@@ -542,33 +495,6 @@ def _converted(writer, values):
     return UNKNOWN if writer.units is None else _known(writer.units.normalize, *values)
 
 
-def _foreign(writer, node):
-    """A part that is outside the language. It fails when the code reaches it; the parts inside it that
-    come first are computed first, so a failure of theirs comes first."""
-    tree = node.tree
-    if isinstance(tree, ast.UnaryOp):  # an operator on one value that the language does not have reads as `+`
-        return TABLE['pos'](writer, expr.unary('pos', expr.of_tree(tree.operand)))
-    if isinstance(tree, ast.Compare):
-        # A comparison that the language does not have is an error when the code is written.
-        operands = [expr.of_tree(item) for item in (tree.left, *tree.comparators)]
-        unsupported = [type(op) for op in tree.ops if type(op) not in expr.COMPARE]
-        if writer.fold:
-            for operand in operands:
-                writer.code(operand)
-            raise KeyError(unsupported[0])
-        writer.code(operands[0])
-        for op, operand in zip(tree.ops, operands[1:]):
-            if type(op) not in expr.COMPARE:
-                raise KeyError(type(op))
-            writer.code(operand)
-    if isinstance(tree, ast.BinOp):
-        left, right = writer.code(expr.of_tree(tree.left))[0], writer.code(expr.of_tree(tree.right))[0]
-        return f"({left}, {right}, _raise('Unsupported operator'))[2]", UNKNOWN
-    if isinstance(tree, ast.Call):
-        return "_raise('Unsupported function or keyword arguments')", UNKNOWN
-    return "_raise('Unsupported expression')", UNKNOWN
-
-
 TABLE = ops.handlers(
     'the value of an expression',
     {
@@ -577,7 +503,7 @@ TABLE = ops.handlers(
         'not': _on_one('(not {})', operator.not_, HIDES_ONE),
         'and': _lazy(True),
         'or': _lazy(False),
-        **dict.fromkeys(COMPARISONS, _chain),
+        **dict.fromkeys(ORDER, _chain),
         'if': _choice,
         'add': _on_two('({} + {})', operator.add),
         'sub': _on_two('({} - {})', operator.sub),
@@ -752,7 +678,6 @@ def program_text(
         return read(name)
 
     writer = _Writer(reads, constants, units, fold=True, lean=lean, operands=operands)
-    writer.ordinary_environment = 'E' in arguments and write
     lines = [f'def program({", ".join(arguments)}):']
     for name, node in assignments:
         lines += [f'    {line}' for line in writer.split(node)]

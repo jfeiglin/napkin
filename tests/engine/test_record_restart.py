@@ -5,7 +5,9 @@ from math import exp, nextafter
 import numpy as np
 import pytest
 
-from napkin.engine.errors import SimulationError
+from napkin.engine.failures import SimulationError
+from napkin.engine.field import at_start
+from napkin.engine.numerics import FIT_SAMPLED
 from napkin.engine.timeline import Plan, Run, read
 from napkin.engine.timeline import record as recording
 from napkin.engine.timeline.record import Reader, Recorder, fitted
@@ -62,50 +64,10 @@ def test_a_line_fits_to_the_same_bytes_alone_and_beside_another_value(neighbour)
     assert len(alone) == 1 and repr(beside) == repr(alone)
 
 
-def _fit_or_failure(fit):
-    try:
-        return repr(fit())
-    except SimulationError as problem:
-        return f'failure: {problem}'
-
-
-@pytest.mark.parametrize('seed', range(60))
-def test_the_fit_of_one_value_gives_the_bytes_of_the_fit_of_columns(seed):
-    """The fit of one value in floats (`_fitted_one`, for a formula and the gap of two operands) gives
-    the pieces of `fitted` with one column, byte for byte: a held, a straight, a smooth, a kinked, a
-    jumping and a NaN value, on short and long spans, to small and large tolerances."""
-    rng = np.random.default_rng(seed)
-    start = float(rng.choice([0.0, 2.0, 1000.0]))
-    end = start + float(rng.choice([1e-10, 1e-3, 0.5, 7.0]))
-    tolerance = float(rng.choice([1e-12, 1e-8, 1e-3]))
-    a, b, c = rng.normal(size=3).tolist()
-    middle = start + float(rng.uniform(0.2, 0.8)) * (end - start)
-    shapes = (
-        lambda t: 11.0,
-        lambda t: a + b * t,
-        lambda t: a * np.sin(b * t) + c * t * t,
-        lambda t: a * abs(t - middle),
-        lambda t: a if t < middle else b,
-        lambda t: a if t < middle else float('nan'),
-    )
-    shape = shapes[seed % len(shapes)]
-    columns = _fit_or_failure(
-        lambda: fitted(
-            lambda times: np.array([[float(shape(t))] for t in times]), start, end, np.array([tolerance])
-        )[0]
-    )
-    one = _fit_or_failure(
-        lambda: recording._fitted_one(
-            lambda times: [float(shape(t)) for t in times], start, end, np.float64(tolerance)
-        )
-    )
-    assert one == columns
-
-
 def test_a_value_past_the_cut_limit_is_a_failure_by_its_name(monkeypatch):
     """The cut limit counts the cuts of each value. A value whose fit still misses after them is a
     failure by its name; a smooth value beside it is cut as it would be alone."""
-    monkeypatch.setattr(recording, 'MOST', 8)
+    monkeypatch.setattr(recording, 'FIT_MOST_CUTS', 8)
 
     def smooth(times):
         return np.exp(times)
@@ -114,7 +76,7 @@ def test_a_value_past_the_cut_limit_is_a_failure_by_its_name(monkeypatch):
     (alone,) = fitted(lambda times: smooth(times)[:, None], 0.0, 2.0, tolerance[:1])
     (again,) = fitted(lambda times: smooth(times)[:, None], 0.0, 2.0, tolerance[:1], ['tank.smooth'])
     assert len(alone) > 1 and repr(again) == repr(alone)
-    with pytest.raises(SimulationError, match=r'the fit of tank\.rough from .* needed more than 8 cuts'):
+    with pytest.raises(SimulationError) as stopped:
         fitted(
             lambda times: np.column_stack((np.sin(1e6 * times), smooth(times))),
             0.0,
@@ -122,6 +84,8 @@ def test_a_value_past_the_cut_limit_is_a_failure_by_its_name(monkeypatch):
             tolerance,
             ['tank.rough', 'tank.smooth'],
         )
+    assert stopped.value.kind == 'fit_limit'
+    assert 'tank.rough' in str(stopped.value) and 'tank.smooth' not in str(stopped.value)
 
 
 def test_a_fast_value_at_a_late_time_is_held_to_the_spacing_of_its_times():
@@ -135,7 +99,7 @@ def test_a_fast_value_at_a_late_time_is_held_to_the_spacing_of_its_times():
     ((at, opening, shape),) = pieces
     for time in (0.99999, 0.999992, 0.9999925, 0.999999):
         made = opening + shape.increase(time - at)
-        assert abs(made - line(np.array([time]))[0, 0]) <= recording.SAMPLED * 1e8 * np.spacing(1.0)
+        assert abs(made - line(np.array([time]))[0, 0]) <= FIT_SAMPLED * 1e8 * np.spacing(1.0)
 
 
 def test_a_steep_part_elsewhere_does_not_widen_a_quiet_part():
@@ -261,7 +225,7 @@ def test_a_formula_keeps_both_input_boundaries_around_a_short_transition():
     )
     program = builder.finish()
     live = Run(Plan.of(program, Configuration(Request(2))))
-    live.prepare()
+    at_start(live)
     begin = 1.0
     landed = begin + live.plan.numerics.crossing / 4
     # Supply the short moving piece and the value posted at its end directly to the recorder.

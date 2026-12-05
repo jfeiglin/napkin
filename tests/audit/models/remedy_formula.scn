@@ -1,0 +1,19 @@
+# Section 3.3 of the audit. refuse.scn with the remedy of its message, in the form that the
+# documentation gives: capacity = formula(this.<flow>.request). At the audit Component still stopped
+# at 0 h. Now the run completes as remedy_copy.scn does: fill = drain = 1 L/h at 0 h.
+scenario "The remedy as the documentation writes it"
+    horizon 4 h
+
+side:
+    pool: L = 10 L in [0 L,]
+    flow leak: this.pool -> SINK
+        request = formula(this.pool * 0.5 / (1 h))
+
+tank:
+    level: L = 0 L in [0 L,]
+    flow fill: SOURCE -> this.level
+        request = formula(side.pool * 0.1 / (1 h))
+        capacity = formula(this.fill.request)
+    flow drain: this.level -> SINK
+        request = formula(side.pool * 0.3 / (1 h))
+        capacity = formula(this.drain.request)

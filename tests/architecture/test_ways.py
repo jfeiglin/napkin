@@ -1,0 +1,513 @@
+"""The methods of the timeline are classes of one declared interface: `napkin/engine/timeline/way.py`.
+
+`Way` declares the eleven operations that each method does, as abstract methods, and the one
+constructor of every method. It also declares the rates at a state for a reader of the run (`rates`),
+which only the methods whose rates are a function of the time and of the state of their stores do.
+The registry of the methods (`ways.WAYS`) maps the name of each method to
+its class: a run builds each instance through it, and a checkpoint saves an instance under that name.
+A caller asks an instance what its method can do (`moves`, `records_on_arrival`, ...), never which
+class it is. Each class declares its state (`Way.state`): the paths that a checkpoint saves, and the
+attributes that its constructor, the run or `Way.restored` makes again.
+
+The tests here fail when a method does not register or does not do an operation, when a class has
+another constructor, when a module of `napkin/` other than way.py or a test asks whether an object is
+of the class of a method, or a test names the class of a method (a test asks the name of the method,
+`way.method`, or what it can do), when a module of the engine probes an object for an operation of a
+method (`getattr(way, 'incoming_rates', None)`) instead of doing one that `Way` declares, when a method
+of a class (or of a class that it inherits) assigns an attribute of its instance that the class does
+not declare, and when an instance, after a run of its method, after a stop and after a restore, holds
+an attribute that its class does not declare (the run, the stocks and a restore also give an instance
+attributes), and when the rates at a state change the state of an instance or of its run. They also fail when a test patches the choice of a method (`plan.LIMIT`, `Plan.connect`):
+a test chooses the method of a set through its configuration (`Configuration.method`), which
+`plan.choose` takes.
+"""
+
+import ast
+import importlib
+import importlib.util
+import inspect
+import textwrap
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from napkin.engine import methods_for
+from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine.timeline.saved import save
+from napkin.engine.timeline.way import Way
+from napkin.engine.timeline.ways import WAYS
+from napkin.model.compile import compile_text
+from napkin.program.checkpoint import Breakpoint
+from napkin.program.config import METHODS
+
+ROOT = Path(__file__).resolve().parents[2]
+HOME = ROOT / 'napkin' / 'engine' / 'timeline' / 'way.py'
+# What a test does not patch: the choice of the method of a set, which its configuration makes.
+CHOICE = {'LIMIT', 'connect'}
+OPERATIONS = (
+    'begin',
+    'retire',
+    'peek',
+    'step',
+    'snap',
+    'cut',
+    'timing_events',
+    'answers_at',
+    'level_at',
+    'rate_at',
+    'linear',
+)
+UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
+# A tank with a drain, which empties it: it rests on its lower bound, and an event stops it on its way
+# down. With a fill, which the drain shares, it rests with the fill's rate.
+TANK = """scenario "A tank"
+    horizon 6 h
+tank:
+    water: L = 10 L in [0, 20]
+{fill}    flow drain: this.water -> SINK
+        request = {request}
+    pause = event():
+        after 1 h
+tank.pause.start()
+"""
+FILL = """    flow fill: SOURCE -> this.water
+        request = 1 L/h
+"""
+# The same tank, with a declared solver for its drain.
+SOLVER = """scenario "A solver"
+    horizon 6 h
+tank:
+    water: L = 10 L in [0, 20]
+    flow drain: this.water -> SINK
+        request = 4 L/h
+    plan = solver:
+        solve_for:
+            this.drain.actual_rate
+        constraints:
+            this.drain.actual_rate <= {limit}
+    pause = event():
+        after 1 h
+tank.pause.start()
+"""
+MOVING = 'formula(2 L/h + this.water / (5 h))'
+# A run of each method: (the method, the text of its program).
+RUNS = (
+    ('family', TANK.format(fill='', request='4 L/h')),
+    ('lines', TANK.format(fill=FILL, request='4 L/h')),
+    ('component', TANK.format(fill=FILL, request=MOVING)),
+    ('sparse', TANK.format(fill=FILL, request=MOVING)),
+    ('declared', SOLVER.format(limit='3 L/h')),
+    ('moving_declared', SOLVER.format(limit='this.water / (2 h)')),
+)
+
+
+def _ways():
+    """Each class of a method, and the classes that the methods share, from `Way` on."""
+    found, todo = [], [Way]
+    while todo:
+        cls = todo.pop()
+        found.append(cls)
+        todo.extend(cls.__subclasses__())
+    return found
+
+
+def test_each_method_registers_its_class_under_its_name():
+    assert set(WAYS) == set(METHODS)
+    for method, way in WAYS.items():
+        assert way.method == method
+        assert not inspect.isabstract(way), (method, sorted(way.__abstractmethods__))
+
+
+def test_way_declares_the_eleven_operations_and_each_method_does_them():
+    assert {'__init__', *OPERATIONS} <= Way.__abstractmethods__
+    for way in WAYS.values():
+        for name in OPERATIONS:
+            assert getattr(way, name) is not getattr(Way, name), (way.method, name)
+
+
+def test_the_methods_whose_rates_move_with_their_state_give_them_at_a_state():
+    """`Way` declares the rates at a state for a reader (`rates`) beside the eleven operations: the
+    rates of the family, of the lines and of a declared solver hold between moments or come from a
+    solve, and a reader does not ask for them (`engine/field.py`)."""
+    assert 'rates' in vars(Way) and 'rates' not in Way.__abstractmethods__
+    doing = sorted(way.method for way in WAYS.values() if way.rates is not Way.rates)
+    assert doing == ['component', 'sparse']
+
+
+@pytest.mark.parametrize('method', ['component', 'sparse'])
+def test_the_rates_at_a_state_leave_an_instance_and_its_run_as_they_were(method):
+    """A reader asks for the rates at a stop of a run (`Way.rates`): inside the bounds, the tank takes
+    1 L/h and drains 2 L/h + water / 5 h. The state of the run that a checkpoint saves is the same after
+    it, the same time and state give the same rates, and the run goes on to the record of a run that no
+    reader read."""
+    model = compile_text(dict(RUNS)[method], UNITS)
+    configuration = replace(model.configuration, method=method)
+
+    def stopped():
+        machine = Run(Plan.of(model.program, configuration), (Breakpoint('tank.pause.step[0]'),))
+        machine.run()
+        return machine, save(machine, machine.recorder, None)
+
+    (read, before), (unread, _) = stopped(), stopped()
+    (instance,) = (way for way in read.ways.instances if way.moves)
+    states = [(1.0, [5.0]), (3.0, [0.0]), (0.5, [20.0]), (2.0, [12.5])]
+    found = [instance.rates(t, np.array(y)).tolist() for t, y in states]
+    assert found == [[1 - (2 + y / 5)] for _, (y,) in states]
+    assert [instance.rates(t, np.array(y)).tolist() for t, y in states] == found
+    assert save(read, read.recorder, None) == before
+    save(unread, unread.recorder, None)  # the same reads of its state as the run that a reader read had
+    assert read.resume() == unread.resume()
+
+
+def test_each_method_has_the_one_constructor():
+    one = inspect.signature(Way.__init__)
+    for way in WAYS.values():
+        assert inspect.signature(way.__init__) == one, way.method
+
+
+def _classes(node):
+    """The expressions of the classes that the second argument of isinstance or issubclass names."""
+    if isinstance(node, ast.Tuple):
+        for item in node.elts:
+            yield from _classes(item)
+    elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        yield from _classes(node.left)
+        yield from _classes(node.right)
+    elif isinstance(node, ast.IfExp):
+        yield from _classes(node.body)
+        yield from _classes(node.orelse)
+    else:
+        yield node
+
+
+def _asked(tree):
+    """The class expressions that a module tests an object against: isinstance, issubclass, and
+    `type(x) is C`."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and len(node.args) == 2:
+            if node.func.id in ('isinstance', 'issubclass'):
+                yield from ((node.lineno, each) for each in _classes(node.args[1]))
+        elif isinstance(node, ast.Compare) and isinstance(node.left, ast.Call):
+            called = node.left.func
+            if isinstance(called, ast.Name) and called.id == 'type':
+                yield from (
+                    (node.lineno, each) for compared in node.comparators for each in _classes(compared)
+                )
+
+
+def _bound(tree, name):
+    """The module and the name that an import of the module binds to `name`, or None."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if (alias.asname or alias.name) == name:
+                    return node, alias.name
+    return None
+
+
+def _value(path, tree, node):
+    """The object that a class expression of the module of `path` names, or None."""
+    module = '.'.join(path.relative_to(ROOT).with_suffix('').parts)
+    package = module.rpartition('.')[0]
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        owner = _value(path, tree, node.value)
+        return getattr(owner, node.attr, None)
+    if not isinstance(node, ast.Name):
+        return None
+    bound = _bound(tree, node.id)
+    if bound is None:
+        return getattr(importlib.import_module(module), node.id, None)
+    found, name = bound
+    source = importlib.util.resolve_name('.' * found.level + (found.module or ''), package)
+    owner = importlib.import_module(source)
+    if not hasattr(owner, name):
+        return importlib.import_module(f'{source}.{name}')
+    return getattr(owner, name)
+
+
+def _held(tree):
+    """The expressions that a module holds as values: the items of a list, a tuple or a set, the keys and
+    the values of a dict, and the operands of a comparison. A test that tells the methods apart by
+    class holds a class there: as a parameter (`[ComponentWay, Sparse]`), in a table (`{Lines:
+    'lines'}`), or to compare it (`method is Sparse`)."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.List | ast.Tuple | ast.Set):
+            items = node.elts
+        elif isinstance(node, ast.Dict):
+            items = [each for each in (*node.keys, *node.values) if each is not None]
+        elif isinstance(node, ast.Compare):
+            items = [node.left, *node.comparators]
+        else:
+            continue
+        yield from ((node.lineno, each) for item in items for each in _classes(item))
+
+
+def _questions(path, tree, names, held=False):
+    """Where a module asks whether an object is of the class of a method: (line, the class). With
+    `held`, also where it holds a class of a method as a value (`_held`)."""
+    aliases = {
+        alias.asname
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+        if alias.name in names and alias.asname
+    }
+    found, seen = [], set()
+    for line, node in [*_asked(tree), *(_held(tree) if held else ())]:
+        named = node.attr if isinstance(node, ast.Attribute) else getattr(node, 'id', None)
+        if named in names | aliases and id(node) not in seen:
+            seen.add(id(node))
+            value = _value(path, tree, node)
+            if isinstance(value, type) and issubclass(value, Way):
+                found.append((line, named))
+    return found
+
+
+def _named(tree, names):
+    """Where a test names the class of a method in a text (`'Sparse'`): (line, the class)."""
+    return [
+        (node.lineno, node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in names
+    ]
+
+
+def test_no_module_but_way_py_and_no_test_asks_whether_an_object_is_of_the_class_of_a_method():
+    names = {cls.__name__ for cls in _ways()}
+    paths = [*sorted((ROOT / 'napkin').rglob('*.py')), *sorted((ROOT / 'tests').rglob('*.py'))]
+    problems = []
+    for path in paths:
+        if path in (HOME, Path(__file__).resolve()):
+            continue
+        text = path.read_text()
+        if not any(name in text for name in names):
+            continue
+        tree = ast.parse(text, str(path))
+        name = path.relative_to(ROOT).as_posix()
+        test = name.startswith('tests/')
+        found = _questions(path, tree, names, held=test) + (_named(tree, names) if test else [])
+        problems += [f'{name}:{line}: {named}' for line, named in found]
+    assert not problems, 'ask the name of the method (`way.method`) or what it can do, not its class:\n' + (
+        '\n'.join(problems)
+    )
+
+
+@pytest.mark.parametrize(
+    ('snippet', 'found'),
+    [
+        ('from napkin.engine.timeline.sparse import Sparse\nassert isinstance(way, Sparse)', 1),
+        ('from napkin.engine.timeline import lines\nassert type(way) is lines.Lines', 1),
+        (
+            'from napkin.engine.timeline.family import Family\nfrom napkin.engine.timeline.lines import Lines\n'
+            'assert isinstance(way, Family if held else Lines)',
+            2,
+        ),
+        ("assert type(way).__name__ == 'ComponentWay'", 1),
+        (
+            'from napkin.engine.timeline.component import ComponentWay\n'
+            'from napkin.engine.timeline.sparse import Sparse\n'
+            "@pytest.mark.parametrize('method', [ComponentWay, Sparse])\n"
+            'def test_a_cut(method):\n'
+            '    assert type(way) is method and method is not Sparse',
+            3,
+        ),
+        ("from napkin.engine.timeline.lines import Lines\nMETHOD = {Lines: 'lines'}", 1),
+        ("assert way.method == 'component' and way.moves", 0),
+        ("from napkin.engine.timeline.sparse import Sparse\nmonkeypatch.setattr(Sparse, 'field', field)", 0),
+        ('from napkin.engine.timeline.plan import Plan\nassert isinstance(plan, Plan)', 0),
+    ],
+)
+def test_the_scan_finds_a_test_that_asks_the_class_of_a_method(snippet, found):
+    """A second way to tell the methods apart: by the class of an instance, by a class as a value, or by
+    the name of a class."""
+    names = {cls.__name__ for cls in _ways()}
+    tree = ast.parse(snippet)
+    assert (
+        len(_questions(ROOT / 'tests' / 'snippet.py', tree, names, held=True) + _named(tree, names)) == found
+    )
+
+
+def _probes(tree, names):
+    """Where a module probes an object for an attribute of the class of a method (`getattr(way,
+    'incoming_rates', None)`, `hasattr(way, 'lookahead')`): (line, the attribute)."""
+    return [
+        (node.lineno, node.args[1].value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, 'id', None) in ('getattr', 'hasattr')
+        and len(node.args) > 1
+        and isinstance(node.args[1], ast.Constant)
+        and node.args[1].value in names
+    ]
+
+
+def test_no_module_of_the_engine_probes_a_way_for_an_operation():
+    """A caller does the operations that `Way` declares, each of which a method overrides where it does
+    it in its own way (`Way.incoming_rates`, `Sparse.incoming_rates`): it never probes an instance for
+    an operation that only some methods have."""
+    names = {name for cls in _ways() for name in vars(cls) if not name.startswith('__')}
+    found = [
+        f'{path.relative_to(ROOT)}:{line}: {name}'
+        for path in sorted((ROOT / 'napkin' / 'engine').rglob('*.py'))
+        for line, name in _probes(ast.parse(path.read_text(), str(path)), names)
+    ]
+    assert found == []
+
+
+@pytest.mark.parametrize(
+    ('snippet', 'found'),
+    [
+        ("incoming = getattr(way, 'incoming_rates', None)", ['incoming_rates']),
+        ("if hasattr(way, 'lookahead'):\n    way.lookahead(t)", ['lookahead']),
+        ('rates = way.incoming_rates(t)', []),
+        ("others = getattr(levels, 'others', {})", []),
+    ],
+)
+def test_the_scan_finds_a_probe_for_an_operation_of_a_method(snippet, found):
+    names = {name for cls in _ways() for name in vars(cls) if not name.startswith('__')}
+    assert [name for _, name in _probes(ast.parse(snippet), names)] == found
+
+
+def _plan(node):
+    """Whether an expression names the module of the plan or its class: `plan`, `timeline.plan`, `Plan`."""
+    return ast.unparse(node).rpartition('.')[2] in ('plan', 'Plan')
+
+
+def _patched_choice(tree):
+    """Where a module patches the choice of a method (`CHOICE`): by `setattr`, `monkeypatch.setattr`,
+    `patch.object`, `patch` of its dotted path, or an assignment. (line, what it patches)."""
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            called = getattr(node.func, 'attr', getattr(node.func, 'id', None))
+            args = node.args
+            if called in ('setattr', 'object') and len(args) > 1 and _plan(args[0]):
+                if isinstance(args[1], ast.Constant) and args[1].value in CHOICE:
+                    found.append((node.lineno, f'{ast.unparse(args[0])}.{args[1].value}'))
+            elif called in ('patch', 'setattr') and args and isinstance(args[0], ast.Constant):
+                owner, _, attribute = str(args[0].value).rpartition('.')
+                if attribute in CHOICE and owner.rpartition('.')[2] in ('plan', 'Plan'):
+                    found.append((node.lineno, args[0].value))
+        elif isinstance(node, ast.Assign | ast.AugAssign):
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                if isinstance(target, ast.Attribute) and target.attr in CHOICE and _plan(target.value):
+                    found.append((node.lineno, ast.unparse(target)))
+    return found
+
+
+def test_no_test_patches_the_choice_of_a_method():
+    found = [
+        f'{path.relative_to(ROOT)}:{line}: {what}'
+        for folder in ('tests', 'scenarios')
+        for path in sorted((ROOT / folder).rglob('*.py'))
+        if path != Path(__file__).resolve()
+        for line, what in _patched_choice(ast.parse(path.read_text(), str(path)))
+    ]
+    assert not found, 'choose the method of a set through its configuration (`Configuration.method`):\n' + (
+        '\n'.join(found)
+    )
+
+
+@pytest.mark.parametrize(
+    ('snippet', 'found'),
+    [
+        ("monkeypatch.setattr(plan, 'LIMIT', 1)", 1),
+        ("with patch.object(Plan, 'connect', connect):\n    run()", 1),
+        ("monkeypatch.setattr('napkin.engine.timeline.plan.LIMIT', 1)", 1),
+        ("with patch('napkin.engine.timeline.plan.Plan.connect', connect):\n    run()", 1),
+        ('timeline.plan.LIMIT = 1', 1),
+        ("monkeypatch.setattr(evaluation, 'LIMIT', 8)", 0),
+        ("configuration = replace(configuration, method='sparse')", 0),
+    ],
+)
+def test_the_scan_finds_a_patch_of_the_choice_of_a_method(snippet, found):
+    """A second rule of the choice of a method: one that a test patches into the plan."""
+    assert len(_patched_choice(ast.parse(snippet))) == found
+
+
+def _declared(way):
+    """The attributes that the class of a method declares: what it saves and what it makes again."""
+    saved, derived = way.state()
+    return {path for path in saved if '.' not in path} | derived
+
+
+def test_each_class_declares_a_path_once_and_makes_each_member_that_a_path_reaches_into():
+    for way in WAYS.values():
+        saved, derived = way.state()
+        plain = {path for path in saved if '.' not in path}
+        assert len(saved) == len(set(saved)), way.method
+        assert not plain & derived, (way.method, sorted(plain & derived))
+        heads = {path.partition('.')[0] for path in saved if '.' in path}
+        assert heads <= derived, (way.method, sorted(heads - derived))
+
+
+def _assigned(cls):
+    """The attributes that the methods of a class assign on `self`."""
+    return _assigned_in(ast.parse(textwrap.dedent(inspect.getsource(cls))))
+
+
+def _assigned_in(tree):
+    """The attributes that the methods of the classes of a tree assign on `self`."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AugAssign | ast.AnnAssign):
+            targets = [node.target]
+        else:
+            continue
+        for target in targets:
+            for each in ast.walk(target):
+                if (
+                    isinstance(each, ast.Attribute)
+                    and isinstance(each.ctx, ast.Store)
+                    and isinstance(each.value, ast.Name)
+                    and each.value.id == 'self'
+                ):
+                    yield each.attr
+
+
+def test_each_attribute_that_a_method_assigns_on_its_instance_is_declared():
+    for way in WAYS.values():
+        for cls in way.__mro__:
+            if isinstance(cls, type) and issubclass(cls, Way):
+                undeclared = set(_assigned(cls)) - _declared(way)
+                assert not undeclared, (way.method, cls.__name__, sorted(undeclared))
+
+
+def test_the_scan_finds_an_attribute_that_a_class_of_a_method_does_not_declare():
+    """A second state of a method: an attribute that a method of its class keeps, undeclared."""
+    tree = ast.parse(
+        'class Faster(Sparse):\n    def step(self, levels):\n        self.t = levels.t\n        self.cache = levels\n'
+    )
+    assert set(_assigned_in(tree)) - _declared(WAYS['sparse']) == {'cache'}
+
+
+def _undeclared(instances):
+    """The attributes that each instance holds and that its class does not declare, by method."""
+    return {
+        instance.method: sorted(set(vars(instance)) - _declared(type(instance)))
+        for instance in instances
+        if set(vars(instance)) - _declared(type(instance))
+    }
+
+
+@pytest.mark.parametrize(('method', 'text'), RUNS, ids=[method for method, _ in RUNS])
+def test_after_a_run_a_stop_and_a_restore_an_instance_holds_only_what_its_class_declares(method, text):
+    model = compile_text(text, UNITS)
+    ((name, listed),) = methods_for(model.program, model.configuration).items()
+    assert method in listed
+    configuration = replace(model.configuration, method=method)
+    machine = Run(Plan.of(model.program, configuration))
+    record = machine.run()
+    assert record.failure is None, record.failure
+    assert type(machine.ways.instance_of(name)) is WAYS[method]
+    assert not _undeclared(machine.ways.instances)
+    stopped = Run(Plan.of(model.program, configuration), (Breakpoint('tank.pause.step[0]'),))
+    checkpoint = loads(dumps(stopped.run()))
+    assert not _undeclared(stopped.ways.instances)
+    restored = Run.restored(Plan.of(model.program, checkpoint.configuration), checkpoint)
+    assert not _undeclared(restored.ways.instances)
+    assert restored.resume().failure is None
+    assert not _undeclared(restored.ways.instances)

@@ -1,0 +1,19 @@
+# Section 3.4 of the audit. x starts on its bound: x = 2 t - 0.1 t^2, above 9.9 L from 9 h to 11 h.
+# Exact: x = 7.5 L at 5 h and seen = 2 L at 19 h. At the audit Component was right, Sparse (--limit 0)
+# gave seen = 0, and the reference interpreter gave x = 9.95 L and seen = 10.1 L (oracle_rises.py).
+# Now the three give the exact answer.
+scenario "A pulse on a stock that starts on its bound"
+    horizon 19 h
+
+tank:
+    clock: L = 0 L
+    x: L = 0 L in [0 L,]
+    seen: L = 0 L
+    flow tick: SOURCE -> this.clock
+        request = 1 L/h
+    flow up: SOURCE -> this.x
+        request = 2 L/h
+    flow down: this.x -> SINK
+        request = formula(this.clock * 0.2 / (1 h))
+    flow mark: SOURCE -> this.seen
+        request = formula(1 L/h if this.x > 9.9 L else 0 L/h)

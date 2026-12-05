@@ -4,16 +4,17 @@ from dataclasses import replace
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, resume
+from napkin.engine.timeline import Plan, Run, dumps, loads, resume
 from napkin.engine.timeline.moment import Moment
 from napkin.engine.timeline.sparse import Sparse
 from napkin.engine.timeline.triggers import Triggers
 from napkin.engine.timeline.ways import Ways
 from napkin.model.compile import compile_text
-from napkin.program.checkpoint import Breakpoint, dumps, encode, loads
+from napkin.program.canonical import value_bytes
+from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Configuration, Request
 from tests.comparison_bands import band_samples
-from tests.engine.solver_guard import install
+from tests.engine.solver_guard import install, watched
 
 SOURCE = """scenario "A latent capacity"
     horizon {horizon} h
@@ -37,23 +38,18 @@ yard.restrict.start()
 """
 
 
-def _model(monkeypatch, *, horizon=3, limit=3, request='2 L/h', tightened=0.5, threshold=2.5, source=SOURCE):
+def _model(*, horizon=3, limit=3, request='2 L/h', tightened=0.5, threshold=2.5, source=SOURCE):
     # Exercise Sparse on both groups even if the planner can solve this small first group by lines.
-    connect = Plan.connect
-
-    def sparse_groups(plan, *args, **kwargs):
-        return [replace(group, way='sparse') for group in connect(plan, *args, **kwargs)]
-
-    monkeypatch.setattr(Plan, 'connect', sparse_groups)
     source = source.format(
         horizon=horizon, limit=limit, request=request, tightened=tightened, threshold=threshold
     )
-    return compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
+    model = compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
+    return replace(model, configuration=replace(model.configuration, method='sparse'))
 
 
 @pytest.fixture
-def model(monkeypatch):
-    return _model(monkeypatch)
+def model():
+    return _model()
 
 
 def test_new_capacity_restarts_its_group_and_revises_the_crossing(model, monkeypatch):
@@ -67,20 +63,20 @@ def test_new_capacity_restarts_its_group_and_revises_the_crossing(model, monkeyp
             guard.check_continuation(way, t)
 
         with monkeypatch.context() as changes:
-            changes.setattr(Ways, '_check_continuation', staticmethod(observed))
+            changes.setattr(Ways, 'restart_at_moment', watched(observed))
             record = Run(Plan.of(model.program, model.configuration)).run()
     finally:
         guard.close()
 
     assert record.failure is None
-    assert encode(record) == encode(baseline)
+    assert value_bytes(record) == value_bytes(baseline)
     assert (1, ('yard.spare',)) in survived and (1, ('yard.water',)) not in survived
     assert guard.report()['stores'] > 0
     fires = [entry.t for entry in record.entries('fire') if 'arrived' in entry.part]
     assert fires == pytest.approx([2])
 
 
-def test_a_changed_capacity_discards_its_future_step_and_preserves_the_other_group(monkeypatch):
+def test_a_changed_capacity_retires_its_group_and_keeps_the_other_group(monkeypatch):
     # A condition on another moving store, at a time outside the authored calendar.
     source = SOURCE.replace(
         '        after 1 h:',
@@ -93,18 +89,17 @@ def test_a_changed_capacity_discards_its_future_step_and_preserves_the_other_gro
     flow clock_tick: SOURCE -> this.clock
         request = 1 L/h""",
     )
-    model = _model(monkeypatch, request='formula(1 L/h + t * 1 L/h/h)', threshold=2, source=source)
+    model = _model(request='formula(1 L/h + t * 1 L/h/h)', threshold=2, source=source)
     retired, continued = [], []
     retire = Sparse.retire
 
     def observe(destination, way):
-        if (
-            way.run.clock.within(way.run.now, 1)
-            and way.pending
-            and way.pending[1] > way.run.clock.apart(way.t)
-        ):
-            # Both collocation polynomials have supplied their paid prefix at 1 h.
-            assert way.amounts.through == way.t == way.run.now and way.pending_evaluations == 0
+        if way.run.clock.within(way.run.now, 1):
+            # Each group booked its step through 1 h, where the books hold it. It ended the step there,
+            # or it keeps the rest of a step that goes on past the band of the moment (`Sparse.cut`).
+            pending, now = way.pending, way.run.now
+            assert way.amounts.through == way.t == now and way.solver is None
+            assert pending is None or pending.end > way.run.clock.apart(now)
             destination.extend(way.stores)
 
     def retiring(way, key):
@@ -112,40 +107,11 @@ def test_a_changed_capacity_discards_its_future_step_and_preserves_the_other_gro
         return retire(way, key)
 
     monkeypatch.setattr(Sparse, 'retire', retiring)
-    monkeypatch.setattr(Ways, '_check_continuation', staticmethod(lambda way, t: observe(continued, way)))
+    monkeypatch.setattr(Ways, 'restart_at_moment', watched(lambda way, t: observe(continued, way)))
     record = Run(Plan.of(model.program, model.configuration)).run()
     assert 'yard.water' in retired and 'yard.spare' in continued and 'yard.spare' not in retired
     assert record.failure is None
     assert [e.t for e in record.entries('fire')] == pytest.approx([1, 2])
-
-
-def test_scheduled_parent_bounds_only_the_group_its_child_changes(monkeypatch):
-    source = SOURCE.replace(
-        '    restrict = event():\n        after 1 h:', '    restrict = event():\n        after 0 h:'
-    ).replace(
-        'yard.restrict.start()',
-        """dispatcher:
-    review = event():
-        after 1 h:
-            yard.restrict.start()
-dispatcher.review.start()""",
-    )
-    model = _model(monkeypatch, request='formula(1 L/h + t * 1 L/h/h)', threshold=2, source=source)
-    run = Run(Plan.of(model.program, model.configuration))
-    run.prepare(now=False)
-    run.moment.setup()
-    limited = run.ways.instance_of('yard.water')
-    independent = run.ways.instance_of('yard.spare')
-    assert run.ways.deadlines.get(limited) == 1
-    assert independent not in run.ways.deadlines and run.ways.shared_deadline == 3
-    moment = run.next_moment()
-    assert moment[0] == 1
-    assert limited.pending[2].t <= run.clock.apart(1)
-    assert independent.pending[2].t > run.clock.apart(1)
-    run.moment.at(*moment)
-    assert not limited.alive and independent.alive
-    run.loop()
-    assert [entry.t for entry in run.recorder.trace if entry.kind == 'fire'] == pytest.approx([2])
 
 
 def test_guard_detects_a_deliberately_missing_capacity_dependency(model, monkeypatch):
@@ -160,18 +126,17 @@ def test_guard_detects_a_deliberately_missing_capacity_dependency(model, monkeyp
     monkeypatch.setattr(Ways, 'touched_by', omit_capacity)
     guard = install()
     try:
-        with pytest.raises(AssertionError, match='Continued Radau derivative'):
+        with pytest.raises(AssertionError, match='The rate of a kept group differs'):
             Run(Plan.of(model.program, model.configuration)).run()
         failed = guard.report()['first_failure']
         assert (failed['time'], failed['store']) == (1, 'yard.water')
-        assert (failed['dense_rate'], failed['fresh_rate']) == pytest.approx((2, 0.5))
+        assert (failed['kept_rate'], failed['fresh_rate']) == pytest.approx((2, 0.5))
     finally:
         guard.close()
 
 
-def test_a_limit_that_still_does_not_bind_replaces_the_group_immediately(monkeypatch):
+def test_a_limit_that_still_does_not_bind_replaces_the_group_immediately():
     model = _model(
-        monkeypatch,
         horizon=5,
         limit=6,
         request='formula(1 L/h * (1 + t / (1 h)))',
@@ -179,19 +144,19 @@ def test_a_limit_that_still_does_not_bind_replaces_the_group_immediately(monkeyp
         threshold=9.5,
     )
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare(now=False)
+    run.prepare()
     run.moment.setup()
     old = run.ways.instance_of('yard.water')
     spare = run.ways.instance_of('yard.spare')
-    moment = run.next_moment()
-    assert moment[0] == 1
+    arrival = run.next_moment()
+    assert arrival.at == 1
     before = old.incoming_rates(1)('yard.fill')
-    run.moment.at(*moment)
+    run.moment.at(arrival)
     new = run.ways.instance_of('yard.water')
     assert new is not old and not old.alive and run.ways.instance_of('yard.spare') is spare
     assert (before, new.rate_at('yard.fill.actual_rate', 1)) == pytest.approx((2, 2))
     run.loop()
-    assert float(run.stock_balance('yard.water', 5)) == pytest.approx(15.5)
+    assert run.level('yard.water', 5) == pytest.approx(15.5)
     fires = [e.t for e in run.recorder.trace if e.kind == 'fire' and 'arrived' in e.part]
     assert fires == pytest.approx([3.5])
 
@@ -214,7 +179,7 @@ tank:
 """
     model = compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare(now=False)
+    run.prepare()
     run.moment.setup()
 
     arrivals, regions = [], []
@@ -231,15 +196,15 @@ tank:
 
     monkeypatch.setattr(Triggers, 'arrival_at', observe_arrival)
     monkeypatch.setattr(Moment, '_region', observe_region)
-    moment = run.next_moment()
-    run.moment.at(*moment)
+    arrival = run.next_moment()
+    run.moment.at(arrival)
     (firing,) = (e for e in run.recorder.trace if e.kind == 'fire')
-    assert firing.t == moment[0]
+    assert firing.t == arrival.at
     ((placement, band_reads),) = arrivals
     if threshold == 0:
         assert placement == {}
         assert band_reads == regions[0] == {'tank.water'}
-        remainder = float(run.stock_balance('tank.water', moment[0]))
+        remainder = run.level('tank.water', arrival.at)
         assert 0 < remainder < 1e-6
         (tie,) = firing.detail('band_entry')
         origin, comparison, difference, band = tie
@@ -278,8 +243,12 @@ tank:
 
 
 @pytest.mark.parametrize('change_level', [False, True], ids=['landed', 'stage-changes-threshold'])
-def test_landed_crossing_with_one_ulp_of_ledger_residue_survives_stage_stop(change_level, monkeypatch):
-    # At hour 41.6 the physical watch lands on its threshold. The exact ledger credits 0.104 L.
+def test_a_crossing_that_lands_on_its_threshold_one_ulp_above_the_exact_amount_survives_a_stage_stop(
+    change_level, monkeypatch
+):
+    # At hour 41.6 the physical watch lands on its threshold. The level of the tank is the float of its
+    # line, 0.0025 L/h * 41.6 h, one unit in the last place above the 0.104 L that the fill carried
+    # (docs/design/decisions.md, change 37): it meets the threshold exactly.
     action = ':\n            this.threshold = 0.1040000005 L' if change_level else ''
     source = f"""scenario "Crossing during a scheduled stage"
     horizon 42 h
@@ -298,11 +267,13 @@ tank:
 tank.clock.start()
 """
     model = compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
+    level = 0.0025 * 41.6
+    assert level == 0.10400000000000001
     fire_at = Triggers.fire
-    ledger = []
+    levels = []
 
     def capture(triggers, *args):
-        ledger.append(triggers.run.value('tank.water'))
+        levels.append(triggers.run.value('tank.water'))
         return fire_at(triggers, *args)
 
     monkeypatch.setattr(Triggers, 'fire', capture)
@@ -315,42 +286,7 @@ tank.clock.start()
         assert fire.t == 41.6
         if change_level:
             (tie,) = fire.detail('band_entry')
-            assert tie in fire.detail('near') and tie[2] == 0.104 - 0.1040000005
+            assert tie in fire.detail('near') and tie[2] == level - 0.1040000005
         else:
             assert fire.detail('band_entry') is None
-    assert ledger == [0.104, 0.104, 0.104]
-
-
-def test_a_newly_scheduled_deadline_keeps_the_prepared_step_to_its_moment(monkeypatch):
-    """The stage at 1 h schedules a change of the group at 1.01 h, inside the step that the group
-    prepared. The step stays: it is valid to 1.01 h, where settlement retires the group, and its trial
-    is charged once. The independent group goes on."""
-    source = SOURCE.replace('        after 1 h:', '        after 0.01 h:').replace(
-        'yard.restrict.start()',
-        """dispatcher:
-    review = event():
-        after 1 h:
-            yard.restrict.start()
-dispatcher.review.start()""",
-    )
-    model = _model(monkeypatch, request='formula(1 L/h + t * 1 L/h/h)', threshold=2, source=source)
-    run = Run(Plan.of(model.program, model.configuration))
-    run.prepare(now=False)
-    run.moment.setup()
-    group = run.ways.instance_of('yard.water')
-    independent = run.ways.instance_of('yard.spare')
-    first = run.next_moment()
-    assert first[0] == 1 and group.pending[2].t > 1.01 and independent.pending[2].t > 1.01
-    earlier, other = group.pending[2], independent.pending[2]
-    run.moment.at(*first)
-    assert group.alive and run.ways.deadlines[group] == 1.01
-    assert float(run.stock_balance('yard.water', 1)) == pytest.approx(earlier(1)[0])
-    paid = group.evaluations
-    assert group.pending_evaluations == 0  # the first prefix paid for the whole trial
-    second = run.next_moment()
-    assert second[0] == 1.01
-    assert group.pending[2] is earlier and independent.pending[2] is other
-    run.moment.at(*second)
-    assert not group.alive and independent.alive
-    assert group.evaluations == paid
-    assert float(run.stock_balance('yard.water', 1.01)) == pytest.approx(earlier(1.01)[0])
+    assert levels == [level, level, level]

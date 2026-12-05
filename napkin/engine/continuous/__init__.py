@@ -1,12 +1,10 @@
 """The continuous part of a run: what moves between moments, and how each segment is integrated.
 
-- `system`: the numerical settings of a run, the context that the continuous engine reads of it
-  (formulas, diagnostics), and the state that changes as it proceeds;
-- `fields`: the allocated vector field and its Jacobian pattern;
-- `bounds`: the checks of a state against its bounds, and the bounds that it rests on;
+- `loop`: the one integration loop of the moving methods: the solver, one accepted step of it with
+  its events, and the reads of the step cap inside a step;
+- `system`: the step cap of a run, and the context that the closed forms read of it (its formulas);
 - `kernels`: the segment classifier and the exact affine and compartment solutions;
-- `integrate`: roots and the numerical segment;
-- `segment`: the step between two moments, which chooses among them;
+- `integrate`: the switches of the rates of a moving set, and where a switch is inside a step;
 - `dense`: how a weighted sum of stores moves over a piece of a segment, from the form of its
   solution, which bounds the first contact of a condition on values that turn.
 """

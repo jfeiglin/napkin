@@ -93,7 +93,7 @@ def test_long_chains_go_through_every_path_with_no_recursion(tmp_path, capsys, m
         record = run(program, configuration)
         assert record.failure is None, record.failure
         assert [found.values for found in read(record, program, paths, [2])] == [(2.0,), (1000.0,)]
-        found = report(record, program, configuration, paths, [2], lags, model=compiled.declared)
+        found = report(record, program, configuration, paths, [2], lags, table=compiled.table)
         assert [value.lag for value in found.values] == [Lag(0.5, 1), Lag(0.5, 1)]
         assert [value.values for value in found.values] == [(pytest.approx(1.25),), (pytest.approx(1000),)]
         assert all(value.trail for value in found.values)
@@ -179,16 +179,16 @@ def test_a_values_trail_is_the_same_whatever_else_its_report_holds(seed):
     takes no part in it."""
     rng = random.Random(seed)
     compiled = compile_text(trails_model(rng), UNITS)
-    program, configuration, model = compiled.program, compiled.configuration, compiled.declared
+    program, configuration, table = compiled.program, compiled.configuration, compiled.table
     record = run(program, configuration)
     assert record.failure is None, record.failure
     times = sorted(rng.sample(TIMES, rng.randint(1, len(TIMES))))
     paths = rng.sample(PATHS, rng.randint(2, len(PATHS)))
     lags = {'plant.water': Lag(0.5, 1)} if 'plant.water' in paths else {}
-    together = report(record, program, configuration, paths, times, lags, model=model)
+    together = report(record, program, configuration, paths, times, lags, table=table)
     for path, value in zip(paths, together.values, strict=True):
         own = {path: lags[path]} if path in lags else {}
-        (alone,) = report(record, program, configuration, [path], times, own, model=model).values
+        (alone,) = report(record, program, configuration, [path], times, own, table=table).values
         assert value.values == alone.values, (seed, path)
         assert value.trail == alone.trail, (seed, path, paths, times)
 
@@ -210,64 +210,6 @@ plant:
 
 plant.tick.start()
 """
-
-
-def edited_log(program, configuration):
-    """The log of a session that stops before the tick at 2 h, where the water holds 7 L, and sets it
-    to 4 L: an edit of -3 L from outside, which the store's ledger keeps."""
-    from napkin.program.checkpoint import Breakpoint
-    from napkin.session import Session
-
-    session = Session(program, configuration, (Breakpoint('plant.tick.step[0]'),))
-    stop = session.advance()
-    assert stop is not None and stop.stop.t == 2
-    session.edit('plant.water', 4)
-    assert session.advance() is None
-    return session.log
-
-
-def outcome(record, program):
-    """How a record ends (finished, or its stop's kind and time) and the water that it holds."""
-    stop = record.stop
-    ended = ('finished',) if stop is None else (stop.kind, float(stop.t))
-    (water,) = read(record, program, ['plant.water'], [0, 1])
-    return ended, water.values
-
-
-@pytest.mark.parametrize('pieces', [1, 2, 10])
-def test_a_request_has_one_outcome_cold_warm_and_with_a_later_edit(tmp_path, pieces):
-    """A request for the water to 1 h, within a budget of pieces, replays the log of an edit at 2 h:
-    the edit is after its horizon, so it takes no part, and the water is 5 L at 0 h and 6 L at 1 h. Its
-    history has two pieces at 0 h, its start and the rate of the first round, so a budget of one piece
-    ends the run at 0 h, by name, and one of two or more finishes. Asked of a fresh store (cold) and of
-    one that holds both horizons of the same log (warm), the request ends the same way, holds the same
-    values and offers the same paths. The readiness audit of 8b3a01a found a budget of 2 met cold and
-    broken warm, by the ledger of the later edit."""
-    from dataclasses import replace
-
-    from napkin import store
-    from napkin.commands.run import held
-    from napkin.program.config import Request
-    from napkin.program.record import Key
-
-    compiled = compile_text(EDITED, UNITS)
-    program, configuration = compiled.program, compiled.configuration
-    log = edited_log(program, configuration)
-    water = Key('plant', ('water',))
-    short = replace(configuration, request=Request(1, everything=False, keys=(water,), pieces=pieces))
-    with store.use(tmp_path / 'cold'):
-        cold = store.run(program, short, log)
-    with store.use(tmp_path / 'warm'):
-        store.run(program, configuration, log)
-        first_short = store.run(program, short, log)
-        warm = store.run(program, short, log)
-        assert first_short == warm
-    assert outcome(cold, program) == outcome(warm, program)
-    assert held(cold) == held(warm)
-    if pieces == 1:
-        assert outcome(cold, program)[0] == ('failure', 0.0) and cold.failure.detail('budget') == 1
-    else:
-        assert outcome(cold, program) == (('finished',), (5.0, 6.0)) and held(cold) == ['plant.water']
 
 
 def test_a_run_over_its_budget_gives_no_checkpoint_after_it():

@@ -3,20 +3,25 @@
 A declared solver chooses an answer by the spec's selection order: the hard constraints, the written
 objectives in order, fair sharing of the claims in each priority tier, the flows nearest their
 requests, then the other unknowns nearest their references. This package does that on arrays, with
-numpy, scipy, the HiGHS solver that SciPy bundles and the LDL' factorization of `qdldl`; the engine
+numpy, scipy, the HiGHS solver of `highspy` and the LDL' factorization of `qdldl`; the engine
 forms the problems from programs.
 
 - `Problem` (`problem`): unknowns, affine rows, ranked objectives and claims, in author units.
-- `Solver` (`solver`): the selection order on one HiGHS instance that a run keeps (`kept`), in
-  working units (`scaled`), with its steps in `ranked`, `fair` and `distance`.
-- `Budget`: the budgets of fair sharing and of the distance steps, in deterministic work.
+- `Solver` (`solver`): the selection order on a fresh HiGHS instance for each solve (`kept`), which
+  starts from the basis of the solver's last answer, in working units (`scaled`), with its steps in
+  `ranked`, `fair` and `distance`.
+- `highs`: the engine's one access to HiGHS, which the instance of a solve, the working units and
+  the allocation at the bounds of a component read.
+- The budgets of fair sharing and of the distance steps, in deterministic work, are the
+  configuration's (`napkin.program.config.Budgets`), which a `Solver` takes as they are.
 - `SolveFailure` (`failures`): a solve that cannot answer stops by name and never answers otherwise.
 
-Sharing at an endpoint outside a declared solver is local and is not done here.
+Local sharing does not solve here: rule E gives each coupled part its rates (`sharing.general`).
 """
 
 from .failures import (
     DISTANCE_BUDGET,
+    DROPPED,
     FAIR_BUDGET,
     INFEASIBLE,
     NUMERICAL,
@@ -24,10 +29,11 @@ from .failures import (
     SolveFailure,
 )
 from .problem import FLOW, INTERNAL, OTHER, Problem
-from .solver import Answer, Budget, Solver, Work
+from .solver import Answer, Solver
 
 __all__ = [
     'DISTANCE_BUDGET',
+    'DROPPED',
     'FAIR_BUDGET',
     'FLOW',
     'INFEASIBLE',
@@ -36,9 +42,7 @@ __all__ = [
     'OTHER',
     'UNBOUNDED',
     'Answer',
-    'Budget',
     'Problem',
     'SolveFailure',
     'Solver',
-    'Work',
 ]

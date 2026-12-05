@@ -6,9 +6,9 @@ import pytest
 
 from napkin.engine import read, run
 from napkin.engine.report import report
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.model.compile import load_scenario
-from napkin.program.checkpoint import Breakpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint
 from napkin.program.record import Key, Unavailable
 from tests.commands.call import UNITS, napkin, package
 
@@ -128,7 +128,7 @@ def test_frozen_formula_keeps_its_finish_time_evidence(tmp_path, everything):
     checkpoint = machine.run()
     resumed = Run.restored(Plan.of(model.program, config), loads(dumps(checkpoint))).resume()
     for held, time in [(record, 1.75), (record, 2), (record, 3), (resumed, 3)]:
-        (value,) = report(held, model.program, config, [path], [time], model=model.declared).values
+        (value,) = report(held, model.program, config, [path], [time], table=model.table).values
         assert value.values == (1,)
         evidence = {e.origin: e for e in value.trail}
         assert evidence['plant.measured'].exercised is True
@@ -148,7 +148,7 @@ def test_live_and_frozen_reports_at_the_same_time_follow_their_own_reads(tmp_pat
     # the next round at that same time. The live reader follows the new branch.
     paths = ['plant.selected', 'plant.job#0.sample']
     for asked in (paths, paths[::-1]):
-        shown = report(result, model.program, model.configuration, asked, [2], model=model.declared)
+        shown = report(result, model.program, model.configuration, asked, [2], table=model.table)
         for name, reading in zip(asked, shown.values, strict=True):
             live = name == 'plant.selected'
             assert reading.values == ((9,) if live else (1,))

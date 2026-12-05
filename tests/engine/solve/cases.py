@@ -6,6 +6,7 @@ use only the inflow), and an unmet request max(0, request - rate) is a positive 
 import numpy as np
 
 from napkin.engine.solve import FLOW, OTHER, Problem
+from tests.engine.solve.forms import at_least, at_most, equal, maximize, positive_part, row
 
 INF = np.inf
 
@@ -15,12 +16,12 @@ def bottlenecks(objective):
     minimize(sum(consumers.unmet)) comes first."""
     p = Problem()
     flows = {name: p.unknown(name, 0.0, 6.0, FLOW, 6.0) for name in 'abc'}
-    p.at_most('first limit', {flows['a']: 1.0, flows['b']: 1.0}, 4.0)
-    p.at_most('second limit', {flows['b']: 1.0, flows['c']: 1.0}, 5.0)
+    at_most(p, 'first limit', {flows['a']: 1.0, flows['b']: 1.0}, 4.0)
+    at_most(p, 'second limit', {flows['b']: 1.0, flows['c']: 1.0}, 5.0)
     for column in flows.values():
         p.claim({column: 1.0}, 6.0)
     if objective:
-        unmet = [p.positive_part(('unmet', name), {column: -1.0}, 6.0) for name, column in flows.items()]
+        unmet = [positive_part(p, ('unmet', name), {column: -1.0}, 6.0) for name, column in flows.items()]
         p.minimize(dict.fromkeys(unmet, 1.0))
     return p
 
@@ -30,8 +31,8 @@ def staffing(available):
     p = Problem()
     care = p.unknown('care', 0.0, available, OTHER)
     outreach = p.unknown('outreach', 0.30 * available, available, OTHER)
-    p.equal('all hours', {care: 1.0, outreach: 1.0}, available)
-    p.maximize({care: 1.0})
+    equal(p, 'all hours', {care: 1.0, outreach: 1.0}, available)
+    maximize(p, {care: 1.0})
     return p
 
 
@@ -44,14 +45,14 @@ def pump(clinic=6.0, town=6.0, tank_empty=True):
     fill = p.unknown('fill', 0.0, 4.0, FLOW)  # L/h
     to_clinic = p.unknown('clinic', 0.0, INF, FLOW, clinic)  # L/h
     to_town = p.unknown('town', 0.0, INF, FLOW, town)
-    p.at_least('battery empty', {charge: 1.0, motor: -1.0}, 0.0)
+    at_least(p, 'battery empty', {charge: 1.0, motor: -1.0}, 0.0)
     if tank_empty:
-        p.at_least('tank empty', {fill: 1.0, to_clinic: -1.0, to_town: -1.0}, 0.0)
-    p.equal('power per litre', {motor: 1.0, fill: -0.5}, 0.0)
+        at_least(p, 'tank empty', {fill: 1.0, to_clinic: -1.0, to_town: -1.0}, 0.0)
+    equal(p, 'power per litre', {motor: 1.0, fill: -0.5}, 0.0)
     p.claim({to_clinic: 1.0}, clinic)
     p.claim({to_town: 1.0}, town)
-    p.minimize({p.positive_part('clinic unmet', {to_clinic: -1.0}, clinic): 1.0})
-    p.minimize({p.positive_part('town unmet', {to_town: -1.0}, town): 1.0})
+    p.minimize({positive_part(p, 'clinic unmet', {to_clinic: -1.0}, clinic): 1.0})
+    p.minimize({positive_part(p, 'town unmet', {to_town: -1.0}, town): 1.0})
     p.minimize({fill: 1.0})
     p.minimize({charge: 1.0})
     return p
@@ -63,13 +64,13 @@ def provider(east=6.0, west=6.0, east_full=False, limit=8.0):
     p = Problem()
     to_east = p.unknown('east', 0.0, 6.0, FLOW, east)
     to_west = p.unknown('west', 0.0, 6.0, FLOW, west)
-    p.at_most('contract', {to_east: 1.0, to_west: 1.0}, limit)
+    at_most(p, 'contract', {to_east: 1.0, to_west: 1.0}, limit)
     if east_full:
-        p.at_most('east full', {to_east: 1.0}, 0.0)
+        at_most(p, 'east full', {to_east: 1.0}, 0.0)
     p.claim({to_east: 1.0}, east)
     p.claim({to_west: 1.0}, west)
-    p.minimize({p.positive_part('east unmet', {to_east: -1.0}, east): 1.0})
-    p.minimize({p.positive_part('west unmet', {to_west: -1.0}, west): 1.0})
+    p.minimize({positive_part(p, 'east unmet', {to_east: -1.0}, east): 1.0})
+    p.minimize({positive_part(p, 'west unmet', {to_west: -1.0}, west): 1.0})
     p.minimize({to_east: 1.0, to_west: 1.0})
     return p
 
@@ -99,7 +100,8 @@ def network(needs=(0, 6, 6), supply=(8, 0, 0), garden_up=True, clinic_first=Fals
     for route, origin, destination in routes:
         carried[route] = p.unknown(('carried', route), -INF, INF, FLOW, 0.0, scale)
         pull = (1.0 if garden_up or route != 'garden_junction' else 0.0) / unit
-        p.equal(
+        equal(
+            p,
             ('rate follows levels', route),
             {carried[route]: 1.0, level[origin]: -pull, level[destination]: pull},
             0.0,
@@ -111,8 +113,8 @@ def network(needs=(0, 6, 6), supply=(8, 0, 0), garden_up=True, clinic_first=Fals
                 terms[carried[route]] = -1.0
             if destination == place:
                 terms[carried[route]] = 1.0
-        p.equal(('balance', place), terms, 0.0)
-    unmet = {place: p.positive_part(('unmet', place), {use[place]: -1.0}, need[place]) for place in places}
+        equal(p, ('balance', place), terms, 0.0)
+    unmet = {place: positive_part(p, ('unmet', place), {use[place]: -1.0}, need[place]) for place in places}
     for place in places:
         p.claim({use[place]: 1.0}, need[place])
     if clinic_first:
@@ -139,8 +141,8 @@ def bridge(capped):
     for origin, destination, strength, capacity in routes:
         key = (origin, destination)
         carried[key] = p.unknown(('carried', key), -capacity, capacity, FLOW)
-        p.equal(
-            ('law', key), {carried[key]: 1.0, level[origin]: -strength, level[destination]: strength}, 0.0
+        equal(
+            p, ('law', key), {carried[key]: 1.0, level[origin]: -strength, level[destination]: strength}, 0.0
         )
     for name in names:
         terms = {use[name]: -1.0}
@@ -151,9 +153,9 @@ def bridge(capped):
                 terms[column] = -1.0
             if destination == name:
                 terms[column] = 1.0
-        p.equal(('balance', name), terms, 0.0)
+        equal(p, ('balance', name), terms, 0.0)
         p.claim({use[name]: 1.0}, need[name])
-    unmet = [p.positive_part(('unmet', name), {use[name]: -1.0}, need[name]) for name in names]
+    unmet = [positive_part(p, ('unmet', name), {use[name]: -1.0}, need[name]) for name in names]
     p.minimize(dict.fromkeys(unmet, 1.0))
     return p, need
 
@@ -164,8 +166,8 @@ def junctions():
     p = Problem()
     feed = p.unknown('feed', 0.0, 1.0, FLOW)
     pipes = {name: p.unknown(name, 0.0, INF, FLOW, 1.0) for name in ('to_a', 'onward', 'to_b', 'to_c')}
-    p.equal('first', {feed: 1.0, pipes['to_a']: -1.0, pipes['onward']: -1.0}, 0.0)
-    p.equal('second', {pipes['onward']: 1.0, pipes['to_b']: -1.0, pipes['to_c']: -1.0}, 0.0)
+    equal(p, 'first', {feed: 1.0, pipes['to_a']: -1.0, pipes['onward']: -1.0}, 0.0)
+    equal(p, 'second', {pipes['onward']: 1.0, pipes['to_b']: -1.0, pipes['to_c']: -1.0}, 0.0)
     for column in pipes.values():
         p.claim({column: 1.0}, 1.0)
     return p
@@ -186,7 +188,7 @@ def legs(labor, work, labor_limit=INF):
     p = Problem()
     asks = labor > 0 or work > 0
     fraction = p.unknown('served fraction', 0.0, 1.0, FLOW, 1.0 if asks else 0.0)
-    p.at_most('labor limit', {fraction: labor}, labor_limit)
+    at_most(p, 'labor limit', {fraction: labor}, labor_limit)
     if asks:
         p.claim({fraction: 1.0}, 1.0)
     return p
@@ -197,7 +199,7 @@ def band(target, kind=OTHER):
     p = Problem()
     x = p.unknown('x', kind=kind, target=target)
     y = p.unknown('y', kind=kind, target=target)
-    p.row('band', {x: 1.0, y: 1.0}, 4.0, 6.0)
+    row(p, 'band', {x: 1.0, y: 1.0}, 4.0, 6.0)
     return p
 
 
@@ -206,7 +208,22 @@ def sum_one(kind=OTHER):
     p = Problem()
     x = p.unknown('x', kind=kind)
     y = p.unknown('y', kind=kind)
-    p.equal('one', {x: 1.0, y: 1.0}, 1.0)
+    equal(p, 'one', {x: 1.0, y: 1.0}, 1.0)
+    return p
+
+
+def subnormal_targets():
+    """Two flows a and b that target 5e-324, the smallest subnormal number, held at zero by b <= 0
+    and a <= b, and a flow c that asks 2 under a + c <= 1.25: the Newton steps of the distance method
+    move a and b by subnormal amounts (a request of `tests/engine/test_sharing_plan.py`)."""
+    p = Problem()
+    a = p.unknown('a', 0.0, INF, FLOW, 5e-324)
+    b = p.unknown('b', 0.0, 1.0, FLOW, 5e-324)
+    c = p.unknown('c', 0.0, 4.0, FLOW, 0.0)
+    at_most(p, 'b held', {b: 1.0}, 0.0)
+    at_most(p, 'shared', {a: 1.0, c: 1.0}, 1.25)
+    at_most(p, 'a under b', {a: 1.0, b: -1.0}, 0.0)
+    p.claim({c: 1.0}, 2.0)
     return p
 
 
@@ -214,7 +231,7 @@ def shared_limit(occurrences):
     """Occurrences that each own one pipe of request 2 L/h, under a shared limit of 3 L/h."""
     p = Problem()
     pipes = [p.unknown(('pipe', name), 0.0, INF, FLOW, 2.0) for name in occurrences]
-    p.at_most('shared limit', dict.fromkeys(pipes, 1.0), 3.0)
+    at_most(p, 'shared limit', dict.fromkeys(pipes, 1.0), 3.0)
     for column in pipes:
         p.claim({column: 1.0}, 2.0)
     return p
@@ -225,7 +242,7 @@ def reservoir(tiers):
     p = Problem()
     first = p.unknown('first', 0.0, INF, FLOW, 8.0)
     second = p.unknown('second', 0.0, INF, FLOW, 12.0)
-    p.at_most('outflow', {first: 1.0, second: 1.0}, 10.0)
+    at_most(p, 'outflow', {first: 1.0, second: 1.0}, 10.0)
     p.claim({first: 1.0}, 8.0, tiers[0])
     p.claim({second: 1.0}, 12.0, tiers[1])
     return p

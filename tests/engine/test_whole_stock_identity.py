@@ -1,4 +1,6 @@
-"""An atomic move of the stock itself can spend the part lost when its balance was rounded."""
+"""A move of the stock itself spends its whole level, a float (docs/design/decisions.md, change 37):
+what the level lost when it was rounded is lost; a move of an ordinary amount moves the number that
+it evaluates."""
 
 from fractions import Fraction
 
@@ -47,45 +49,35 @@ plant.sweep.start()
 
 
 @pytest.mark.parametrize('name', ['this.batch', 'this.alias', 'this.indirect'])
-def test_direct_and_live_formula_chain_spend_the_full_balance_after_a_stage_write(name):
+def test_direct_and_live_formula_chain_spend_the_full_level_after_a_stage_write(name):
     record, final = specimen(name)
     assert record.failure is None, record.failure
     assert final['plant.batch'] == final['plant.bulk'] == 0
-    assert final['plant.receipt'] == float(Fraction(5, 3))
-    assert final['plant.cash'] == float(Fraction(1, 3))
+    # The batch holds the float 4000000 L + 2/3 L, and the receipt what is left of it.
+    assert final['plant.receipt'] == (4_000_000 + 2 / 3) - 3_999_999
+    assert final['plant.cash'] == 1 - 2 / 3
 
 
 @pytest.mark.parametrize('expression', ['this.batch + 0 L', 'this.captured', 'this.batch - 1 L'])
 def test_an_ordinary_amount_uses_its_evaluated_number(expression):
     record, final = specimen(expression)
     assert record.failure is None, record.failure
-    rounded = Fraction(str(float(4_000_000 + Fraction(2, 3))))
-    requested = rounded - (1 if expression.endswith('- 1 L') else 0)
-    assert final['plant.batch'] == float(4_000_000 + Fraction(2, 3) - requested)
-    assert final['plant.receipt'] == float(requested - 3_999_999)
+    requested = (4_000_000 + 2 / 3) - (1 if expression.endswith('- 1 L') else 0)
+    assert final['plant.batch'] == (4_000_000 + 2 / 3) - requested
+    assert final['plant.receipt'] == requested - 3_999_999
 
 
 @pytest.mark.parametrize('floor, upper', [(1, None), (0, 4000000)])
 def test_whole_balance_must_fit_both_ends_and_rollback_the_entire_stage(floor, upper):
     record, final = specimen('this.indirect', floor, upper)
     assert record.failure is not None and record.failure.t == 1
-    assert 'outside its range' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'outside_range'
     assert record.entries('move') == ()
     assert final == {'plant.batch': 4000000, 'plant.cash': 1, 'plant.bulk': 0, 'plant.receipt': 0}
 
 
-@pytest.mark.parametrize(
-    'method, way_type',
-    [
-        ('family', 'Family'),
-        ('lines', 'Lines'),
-        ('component', 'ComponentWay'),
-        ('sparse', 'Sparse'),
-        ('declared', 'DeclaredWay'),
-        ('moving_declared', 'MovingDeclared'),
-    ],
-)
-def test_a_stage_can_move_the_residual_held_back_from_a_pipe(method, way_type, monkeypatch):
+@pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
+def test_a_stage_can_move_the_residual_held_back_from_a_pipe(method):
     text = """scenario "An allocated floor with a spendable residual"
     horizon 1 h
 yard:
@@ -99,12 +91,12 @@ yard:
             move this.stock from this.stock to this.receipt
 yard.collect.start()
 """
-    model = use_method(text, method, monkeypatch, 'pipe')
+    model = use_method(text, method, 'pipe')
     oracle, error = run_of(model.program, model.configuration)
     machine = Run(Plan.of(model.program, model.configuration))
     record = machine.run()
     assert error is None and record.failure is None
-    assert type(machine.ways.instance_of('yard.pipe')).__name__ == way_type
+    assert machine.ways.instance_of('yard.pipe').method == method
     assert value_at(oracle, model.program, Key('yard', ('receipt',)), 1) == Fraction(1, 10**10)
     rate, stock, receipt = read(
         record, model.program, ['yard.pipe.actual_rate', 'yard.stock', 'yard.receipt'], [0, 1]

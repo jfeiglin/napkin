@@ -1,6 +1,6 @@
 """A moving enclosing operand selects the members of a reduction in the same physical state."""
 
-from unittest.mock import patch
+from dataclasses import replace
 
 import pytest
 
@@ -27,11 +27,10 @@ yard:
 """
 
 
-@pytest.mark.parametrize('limit', [150, 0], ids=['component', 'sparse'])
-def test_flow_uses_the_members_selected_by_its_trial_state(limit):
+@pytest.mark.parametrize('method', ['component', 'sparse'])
+def test_flow_uses_the_members_selected_by_its_trial_state(method):
     model = compile_text(MODEL, UNITS)
-    with patch('napkin.engine.timeline.plan.LIMIT', limit):
-        record = run(model.program, model.configuration)
+    record = run(model.program, replace(model.configuration, method=method))
     assert record.failure is None, record.failure
     rate, stock = read(record, model.program, ['yard.fill.actual_rate', 'yard.stock'], [0.5, 1.5, 2])
     assert rate.values == pytest.approx([5, 3, 3])

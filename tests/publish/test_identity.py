@@ -18,7 +18,7 @@ def test_saved_edits_survive_a_new_engine_digest_and_reject_a_different_model(tm
     edits = edits_for(model, {'set': {'queue.arrivals': 2}})
     config = model.configure(edits=edits)
     key = store.key(model.program, config)
-    monkeypatch.setattr(store, 'ENGINE_DIGEST', '0' * 64)
+    monkeypatch.setattr(store, 'engine_digest', lambda: '0' * 64)
     assert store.key(model.program, config) != key
     record = study(model, edits=edits)[None]
     assert read(record, model.program, ['queue.waiting'], [4])[0].values == (8,)

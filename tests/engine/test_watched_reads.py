@@ -63,7 +63,7 @@ clinic.wait.start()
 """
 ASSERT = """    assert {condition}
 """
-CERTIFY = 'cannot be certified'
+UNCERTIFIED = 'contact_uncertified'  # the kind of a contact that the engine cannot certify
 CONDITIONS = {  # the condition, and when it first holds
     'the store': ('this.staff_hours * 7 <= 600 h', 10 / 7),
     'a formula of the store': ('this.care_by_formula <= 60 h', 10 / 7),
@@ -85,7 +85,7 @@ def test_a_watched_condition_fires_at_its_first_contact_or_names_what_it_cannot_
     compiled, record = outcome(HEAD + (TRIGGER if form == 'trigger' else GATE).format(condition=condition))
     if record.failure is not None:
         message = record.failure.detail('message')
-        assert CERTIFY in message, message
+        assert record.failure.detail('kind') == UNCERTIFIED, message
         assert first is None or what == "the solver's unknown", (what, message)
         return
     (at,) = read(record, compiled.program, ['clinic.fired_at'], [4])[0].values
@@ -102,13 +102,16 @@ def test_an_assertion_fails_where_it_first_stops_holding_or_names_what_it_cannot
     the assertion holds throughout; with care at 50 h, at 20/7 h it fails, or the run names what it
     cannot certify."""
     _, record = outcome(HEAD + ASSERT.format(condition=condition))
-    assert record.failure is None or CERTIFY in record.failure.detail('message')
+    assert record.failure is None or record.failure.detail('kind') == UNCERTIFIED
     stricter = condition.replace('>= 300 h', '>= 500 h').replace('>= 30 h', '>= 50 h')
     _, record = outcome(HEAD + ASSERT.format(condition=stricter))
     assert record.failure is not None
-    message = record.failure.detail('message')
-    if CERTIFY not in message:
-        assert record.failure.t == pytest.approx(20 / 7, abs=1e-7), (stricter, record.failure.t, message)
+    if record.failure.detail('kind') != UNCERTIFIED:
+        assert record.failure.t == pytest.approx(20 / 7, abs=1e-7), (
+            stricter,
+            record.failure.t,
+            record.failure,
+        )
 
 
 def test_a_stage_reads_the_moving_staffing_result_at_its_own_time():

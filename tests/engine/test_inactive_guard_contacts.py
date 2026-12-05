@@ -38,14 +38,14 @@ yard:
             this.count += 1
 yard.enable.start()
 """
-    model = use_method(text, method, monkeypatch, 'fill')
+    model = use_method(text, method, 'fill')
     machine = Run(Plan.of(model.program, model.configuration))
     moments = []
     next_moment = machine.next_moment
 
     def advance():
         result = next_moment()
-        moments.append(result[0])
+        moments.append(result.at)
         assert len(moments) < 30, moments
         return result
 

@@ -12,15 +12,16 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any
 
 import numpy as np
 
 from ...core import expr as nodes
+from ...core import linear as forms
+from ...core import ops
 from ...core.errors import ExpressionError
-from ...expressions import evaluate, names_in, stock_face_dependencies
-from . import affine as affine_forms
-from .walk import walked
+from ...core.fold import PARTS, walked
+from ...expressions import evaluate, names_in
+from ..numerics import EXPONENTIAL_MOST_STORES
 
 # The coefficients of the [13/13] Pade approximant of the exponential, and the largest 1-norm for
 # which it holds to double precision (Higham 2005, table 2.3).
@@ -61,14 +62,6 @@ def expm(matrix):
     return found
 
 
-@dataclass
-class Segment:
-    start: float
-    end: float
-    solution: Any
-    store: dict  # the discrete store throughout the segment
-
-
 # The closed-form solutions of a segment, as values rather than closures so a record of them pickles.
 @dataclass
 class Affine:
@@ -100,22 +93,35 @@ class MatrixExponential:
     rows: np.ndarray
     block: np.ndarray
 
+    @staticmethod
+    def moved(linear):
+        """The quantities whose rates read quantities, and those with the quantities that they read (the
+        `rows` and the `columns` of the block), of the matrix A of a segment."""
+        moving = np.flatnonzero(np.any(linear != 0, axis=1))
+        return moving, np.union1d(moving, np.flatnonzero(np.any(linear[moving] != 0, axis=0)))
+
     @classmethod
     def of(cls, matrix, dimension, start, state):
         """The solution from `state` at `start` of the augmented matrix [[A, c], [0, 0]] of a segment."""
         linear, constant = matrix[:dimension, :dimension], matrix[:dimension, dimension]
-        moving = np.flatnonzero(np.any(linear != 0, axis=1))
-        columns = np.union1d(moving, np.flatnonzero(np.any(linear[moving] != 0, axis=0)))
+        moving, columns = cls.moved(linear)
         block = np.zeros((len(columns) + 1, len(columns) + 1))
         block[:-1, :-1] = linear[np.ix_(columns, columns)]
         block[:-1, -1] = constant[columns]
         return cls(start, state.copy(), constant.copy(), columns, np.searchsorted(columns, moving), block)
 
     def amounts(self, elapsed, single):
-        """Integrate the certified affine leg rates on the same compartment trajectory."""
+        """Integrate the certified affine leg rates on the same compartment trajectory. The integrals
+        of the velocity v of the start are columns of the exponential of an augmented matrix, linear in
+        v: the matrix holds v divided by its largest size, and the integral is multiplied back by it.
+        So the norm of the matrix is that of the linear part, and the scaling and squaring of `expm`
+        squares no more than the linear part needs (a velocity of 10^12 L/h beside a rate of 2/h
+        otherwise costs it 40 squarings and the integral its accuracy)."""
         columns, block = self.columns, self.block
         linear = block[:-1, :-1]
         velocity = linear @ self.initial[columns] + block[:-1, -1]
+        size = float(np.max(np.abs(velocity))) if len(velocity) else 0.0
+        unit = velocity / size if size else velocity
         if single is not None:
             row, sign = single
             k = np.searchsorted(columns, row)
@@ -127,18 +133,18 @@ class MatrixExponential:
                 return sign * velocity[0] * span
             # Integrating y' = exp(A t) v directly avoids subtracting two large inventories.
             shifted = block.copy()
-            shifted[:-1, -1] = velocity
-            return sign * expm(shifted * elapsed)[k, -1]
+            shifted[:-1, -1] = unit
+            return sign * size * expm(shifted * elapsed)[k, -1]
         amounts = self.initial_rates * elapsed
         if self.leg_terms:
             # Integrate displacement from y(0) for r(t) = r(0) + F (y(t) - y(0)).
             # The final column of this exponential is the double integral of exp(A t) v.
             augmented = np.zeros((len(velocity) + 2, len(velocity) + 2))
             augmented[:-2, :-2] = linear
-            augmented[:-2, -2] = velocity
+            augmented[:-2, -2] = unit
             augmented[-2, -1] = 1
             integrated = self.slope * (elapsed * elapsed / 2)
-            integrated[columns] = expm(augmented * elapsed)[:-2, -1]
+            integrated[columns] = size * expm(augmented * elapsed)[:-2, -1]
             for leg, terms in self.leg_terms:
                 amounts[leg] += sum(rate * integrated[k] for k, rate in terms.items())
         return amounts
@@ -153,10 +159,10 @@ class MatrixExponential:
 
 
 class Classifier:
-    """What moves in one segment. A rate proven zero in the current discrete mode leaves its
-    quantity stationary; an expression that reads only stationary names does not move. The
+    """What moves in one segment. A flow that carries nothing in the current discrete mode leaves its
+    quantities stationary; an expression that reads only stationary names does not move. The
     classification is syntactic: no probe guesses it. Its proofs follow the formulas that an
-    expression reads on the driver of every walk of the graph (`walk.walked`), as the compartment's
+    expression reads on the driver of every walk of the graph (`fold.walked`), as the compartment's
     affine forms do, so a chain of formulas is no limit."""
 
     def __init__(self, system, run, environment):
@@ -165,33 +171,52 @@ class Classifier:
         self.env = environment(run.time, run.y)  # time and state are fixed for this classification
         self._zero = {}  # valid while dynamic_dependencies is unchanged
         self._proving = set()  # the formulas that a proof that a rate is zero is on the way through
-        index = s.index
         # Propagate states proven stationary in the current discrete mode.
         # A state may occur in another expression yet remain constant until the
         # next event; treating every declared derivative as permanently dynamic
         # would turn a five-year inactive tail into 43,800 needless steps.
+        bounds = run.active_bounds
+        self._stationary(bounds, self._asks)
+        # A flow whose rate is proved zero still carries what local sharing raises it to (`carriers`).
+        # Where such a flow meets a store that the proof holds, the proof starts again from the
+        # carriers.
+        held = s.evolving - self.dynamic_dependencies
+        if held and any({s.flows[key].source, s.flows[key].target} & held for key in self.carriers(bounds)):
+            self.dynamic_dependencies, self._zero = s.evolving | {'t'}, {}
+            self._stationary(bounds, lambda blocked: self.carriers(bounds).__contains__)
+
+    def _asks(self, blocked):
+        """Whether a flow carries, as the first proof reads it: its rate is not proved zero, and it is
+        not of `blocked`."""
+        flows = self.system.flows
+        return lambda key: key not in blocked and not self.proven_zero(flows[key].rate)
+
+    def _stationary(self, active_bounds, carrying):
+        """Take each stationary store from the dynamic dependencies: a store that no flow carries,
+        and a store at its lower bound that no flow fills, whose outflows are then blocked.
+        `carrying(blocked)` tells whether a flow carries, with the blocked flows."""
+        s, index = self.system, self.system.index
         blocked_flows = set()
         while True:
+            carries = carrying(blocked_flows)
             stationary = set()
             for name in self.dynamic_dependencies - {'t'}:
                 connected = s.flows_of[name]
-                if all(key in blocked_flows or self.proven_zero(flow.rate) for key, flow in connected):
+                if not any(carries(key) for key, flow in connected):
                     stationary.add(name)
-                elif (index[name], 'min') in run.active_bounds and all(
-                    key in blocked_flows or self.proven_zero(flow.rate)
-                    for key, flow in connected
-                    if flow.target == name
+                elif (index[name], 'min') in active_bounds and not any(
+                    carries(key) for key, flow in connected if flow.target == name
                 ):
                     # At the lower face, allocation admits no withdrawal without
                     # incoming mass. With zero inflow the coordinate stays fixed.
                     stationary.add(name)
             if not stationary:
-                break
+                return
             self.dynamic_dependencies -= stationary
             blocked_flows.update(
                 key
                 for key, flow in s.flows.items()
-                if flow.source in stationary and (index[flow.source], 'min') in run.active_bounds
+                if flow.source in stationary and (index[flow.source], 'min') in active_bounds
             )
             # A proof reads the moving names only through the names that its expression reads (its
             # parts and the formulas that it calls read no others), so only a proof whose expression
@@ -202,15 +227,66 @@ class Classifier:
                 if s.expanded_frozen(key[0]).isdisjoint(stationary)
             }
 
-    def proven_zero(self, expr, assumptions=frozenset()):
-        """Whether an expression (a number or a node) is proved zero in this segment.
-        `assumptions` holds the nodes that a branch knows not to be zero. The formulas that it reads
-        are followed with no recursion (`walk.walked`), so a chain of them is no limit."""
-        return walked(self._zero_of(nodes.read(expr), assumptions))
+    def carriers(self, active_bounds):
+        """The flows that can carry in this segment, as local sharing gives rates
+        (`timeline/network.py`): the largest set of flows of which each is open (its capacity is not
+        proved zero), asked (its rate is not proved zero, or an endpoint that it meets has a request
+        that is not) or raised by a flow of the set, and supplied by one. A flow out of a store at its
+        lower bound raises the inflows of that store (what leaves it must arrive), and a flow into a
+        store at its upper bound raises the outflows of that store (what arrives must leave). A flow
+        out of a store at its lower bound is supplied only by a flow of the set into it. A flow
+        outside the set carries nothing."""
+        s = self.system
+        held = {(s.state_ids[i], bound) for i, bound in active_bounds}
+        claimed = {end for end, (request, _) in s.ends.items() if not self.proven_zero(request)}
+        asked = {
+            key
+            for key, flow in s.flows.items()
+            if (flow.source, 'outflow') in claimed
+            or (flow.target, 'inflow') in claimed
+            or not self.proven_zero(flow.rate)
+        }
+        found = {
+            key
+            for key, flow in s.flows.items()
+            if flow.capacity is None or not self.proven_zero(flow.capacity)
+        }
+
+        def into(store):
+            return any(key in found for key, flow in s.flows_of[store] if flow.target == store)
+
+        def out_of(store):
+            return any(key in found for key, flow in s.flows_of[store] if flow.source == store)
+
+        def holds(key):
+            flow = s.flows[key]
+            raised = ((flow.target, 'min') in held and out_of(flow.target)) or (
+                (flow.source, 'max') in held and into(flow.source)
+            )
+            supplied = (flow.source, 'min') not in held or into(flow.source)
+            return (key in asked or raised) and supplied
+
+        pending = list(found)
+        while pending:
+            key = pending.pop()
+            if key not in found or holds(key):
+                continue
+            found.discard(key)
+            flow = s.flows[key]
+            for end in (flow.source, flow.target):
+                if end is not None:
+                    pending.extend(other for other, _ in s.flows_of[end] if other in found)
+        return found
+
+    def proven_zero(self, expr):
+        """Whether an expression (a node) is proved zero in this segment. The formulas that it reads
+        are followed with no recursion (`fold.walked`), so a chain of them is no limit."""
+        return walked(self._zero_of(expr, frozenset()))
 
     def _zero_of(self, node, assumptions):
-        """The computation of `proven_zero`, kept for each node and assumptions: an acyclic graph of
-        formulas (a plan refuses a cycle) gives one answer for a node, whatever path reaches it."""
+        """The computation of `proven_zero`, kept for each node and assumptions (the nodes that a
+        branch knows not to be zero): an acyclic graph of formulas (a plan refuses a cycle) gives one
+        answer for a node, whatever path reaches it."""
         key = (node, assumptions)
         if key not in self._zero:
             try:
@@ -223,7 +299,7 @@ class Classifier:
 
     def _proven_zero(self, node, assumptions):
         """Prove inactive rates zero while preserving arithmetic domains, as a computation of
-        `walk.walked`: each part, and each formula that a part reads, is one that it yields."""
+        `fold.walked`: each part, and each formula that a part reads, is one that it yields."""
         s = self.system
         units, index, lower, computed = s.units, s.index, s.lower, s.computed
         env = self.env
@@ -254,7 +330,7 @@ class Classifier:
                 if name in index:
                     return lower[index[name]] >= 0
                 if name in computed and name not in visiting:
-                    return (yield nonnegative(nodes.read(computed[name]['expr']), visiting | {name}))
+                    return (yield nonnegative(computed[name], visiting | {name}))
             if isinstance(n, nodes.Binary):
                 if n.op in ('add', 'mul'):
                     return (yield nonnegative(n.left, visiting)) and (yield nonnegative(n.right, visiting))
@@ -283,7 +359,7 @@ class Classifier:
         def formula(name, facts):
             proving.add(name)
             try:
-                return (yield self._zero_of(nodes.read(computed[name]['expr']), facts))
+                return (yield self._zero_of(computed[name], facts))
             finally:
                 proving.discard(name)
 
@@ -342,7 +418,7 @@ class Classifier:
 
     def dynamic(self, expr):
         """Whether ``expr`` can change between moments in this segment. The formulas that it reads
-        are followed with no recursion (`walk.walked`)."""
+        are followed with no recursion (`fold.walked`)."""
         return walked(self._moves(expr, set()))
 
     def _moves(self, expr, seen):
@@ -356,7 +432,7 @@ class Classifier:
             if name in s.computed and name not in seen:
                 seen.add(name)
                 try:
-                    moves = yield self._moves(s.computed[name]['expr'], seen)
+                    moves = yield self._moves(s.computed[name], seen)
                 finally:
                     seen.discard(name)
                 if moves:
@@ -372,6 +448,10 @@ def affine_segment(system, run, classifier, derivative, descriptors, end):
     """
     s, y, time = system, run.y, run.time
     if any(classifier.dynamic(f.rate) for f in s.flows.values()):
+        return None
+    # The rates of the start, which local sharing gave, hold as far as the first bound only where
+    # what it read holds: the rates of the flows and the settings of their endpoints.
+    if any(classifier.dynamic(setting) for setting in s.endpoint_settings):
         return None
     stops = []
     exact_targets = []
@@ -399,8 +479,8 @@ def repayment_shapes(system):
     if 'repayment' in s.analysis:
         return s.analysis['repayment']
     shapes = []
-    for signal in s.computed.values():
-        for node in nodes.breadth_first(nodes.read(signal['expr'])):
+    for formula in s.computed.values():
+        for node in nodes.breadth_first(formula):
             if not (isinstance(node, nodes.Call) and node.function == 'min' and len(node.args) == 2):
                 continue
             left, right = node.args
@@ -430,6 +510,19 @@ def repayment_shapes(system):
     return s.analysis['repayment']
 
 
+def _kept(form):
+    """A form of a rate (`core/linear.py`) without the terms whose coefficient is zero; its constant
+    (the term `ONE`) stays."""
+    return {term: bounds for term, bounds in form.items() if term is forms.ONE or bounds[0] != 0}
+
+
+def _affine(form):
+    """(the constant, {row: coefficient}) of a form of a rate whose coefficients are numbers."""
+    return form.get(forms.ONE, forms.NONE)[0], {
+        term: lo for term, (lo, _) in form.items() if term is not forms.ONE
+    }
+
+
 def compartment_solution(system, run, field, classifier, end, descriptors):
     """Exact positive linear compartment kernel, established structurally.
 
@@ -440,20 +533,22 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
     its conservation certificate holds. The aggregate matrix preserves the
     resulting positive compartments for the entire segment.
 
-    Returns the segment end, the solution and the bounds it reaches at that end, or None, with the
-    repayment surfaces found, which a numerical segment watches instead.
+    Returns the segment end, the solution and the bounds that it reaches at that end, or None where
+    no closed form of compartments holds, or where its exponential would move more than
+    `EXPONENTIAL_MOST_STORES` stores (`numerics.py`), which cost more than the loop: the integration
+    loop integrates the segment then.
     """
     s = system
+    if s.ends:
+        # Compartments read each flow by its own rate. Local sharing reads the settings of an
+        # endpoint too, and its capacity or its request can change a rate inside the segment.
+        return None
     start, state = run.time, run.y
     units, index, lower, upper, atol = s.units, s.index, s.lower, s.upper, s.atol
     flows, definitions = s.flows, s.quantities
-    repayment_surfaces = []
     proven_zero, dynamic_dependencies = classifier.proven_zero, classifier.dynamic_dependencies
     env = field.environment(start, state)
-    # A component proves no stock face, so `face_constant` asks of none.
-    face_stocks = set()
-    aliases = {name: signal['expr'] for name, signal in s.computed.items()}
-    parameter_env = {name: env[name] for name in s.parameters}
+    aliases = dict(s.computed)
     static_names = set(env) - dynamic_dependencies - set(aliases)
     repayment_certificates = {}
     coverage = {}
@@ -482,7 +577,6 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
             moved.append(weights.get(flow.target, 0) - weights.get(flow.source, 0))
         if any(weight < 0 for weight in moved):
             return None
-        repayment_surfaces.append((cash, debt, floor))
         if state[index[cash]] - state[index[debt]] >= floor:
             coverage[cash] = debt
             return 0.0, {index[debt]: 1 / a}
@@ -493,80 +587,78 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
         if certificate:
             repayment_certificates[node] = certificate
 
-    def face_constant(expr):
-        return (
-            stock_face_dependencies(expr, static_names, face_stocks, aliases, parameter_env, units)
-            is not None
-        )
+    def known(node):
+        """What the form of a rate (`linear`) settles itself: a part that the segment does not move is
+        its number, a store its row, and a formula the form of its expression, in its place."""
+        if s.expanded_frozen(node).isdisjoint(dynamic_dependencies):
+            value = float(evaluate(node, env, units))
+            return {forms.ONE: (value, value)}
+        if isinstance(node, nodes.Ref):
+            if node.name in aliases and node.name not in inlined:
+                return formula(node.name)
+            if node.name in index:
+                return {index[node.name]: (1.0, 1.0)}
+            raise forms.Nonlinear(node.name)
+        return PARTS
+
+    inlined = set()  # the formulas on the way to this one: a guard, as a plan has no cycle
+
+    def formula(name):
+        """The form of a formula's expression: none where the expression is proved zero, else its terms
+        that are not zero."""
+        if proven_zero(aliases[name]):
+            return {}
+        inlined.add(name)
+        try:
+            found = yield aliases[name]
+        finally:
+            inlined.discard(name)
+        return _kept(found)
+
+    def number(node):
+        """The number of a factor of a product or of a divisor: its form, where it has no term."""
+        return forms.number((yield node))
+
+    def test(node):
+        """The yes/no of a test that reads only what the segment does not move."""
+        return bool(evaluate(node, env, units)) if s.expanded_frozen(node) <= static_names else None
+
+    def capped(_, node):
+        """A selection of a branch on top of the form (`forms.form`): a `min` is the arm that a repayment
+        certificate gives, or its arm that holds below a constant cap now and is never below zero
+        (`decreasing_caps` keeps it below the cap through the segment)."""
+        certificate = repayment_certificates.get(node)
+        if certificate:
+            return {column: (value, value) for column, value in certificate[1].items()}
+        if len(node.args) != 2:
+            raise forms.Nonlinear(nodes.notation(node))
+        first = yield node.args[0]
+        second = yield node.args[1]
+        if forms.number(first) is not None and forms.number(second) is None:
+            cap, arm = first, second
+        elif forms.number(second) is not None and forms.number(first) is None:
+            cap, arm = second, first
+        else:
+            raise forms.Nonlinear(nodes.notation(node))
+        constant, coefficients = _affine(arm)
+        value = constant + sum(v * state[k] for k, v in coefficients.items())
+        if value <= forms.number(cap) and constant >= 0 and all(v >= 0 for v in coefficients.values()):
+            decreasing_caps[node] = constant, coefficients
+            return arm
+        raise forms.Nonlinear(nodes.notation(node))
+
+    table = ops.handlers('the form of a rate of compartments', {**forms.TABLE, 'min': capped})
 
     def linear(expr):
-        """Extract affine coefficients algebraically, preserving each live branch; the formulas that
-        an expression reads are followed with no recursion (`walk.walked`)."""
-        return walked(affine(expr, frozenset()))
-
-    def affine(expr, visiting):
-        """The computation of `linear`: each part, and each formula that it reads, is one that it
-        yields; `visiting` holds the formulas on the way to this one."""
+        """The affine form of a rate (`core/linear.py`): (its constant, {row: coefficient}), with each
+        live branch, or None where no affine form writes it. The formulas that it reads are followed
+        with no recursion (`fold.fold`)."""
         if proven_zero(expr):
             return 0.0, {}
-
-        def walk(node):
-            if not (s.expanded_names(node) & dynamic_dependencies):
-                return float(evaluate(node, env, units)), {}
-            if isinstance(node, nodes.Ref):
-                name = node.name
-                if name in aliases and name not in visiting:
-                    return (yield affine(aliases[name], visiting | {name}))
-                if name in index:
-                    return 0.0, {index[name]: 1.0}
-                return None
-            if isinstance(node, nodes.IfElse):
-                if not face_constant(node.test):
-                    return None
-                branch = node.body if evaluate(node.test, env, units) else node.orelse
-                return (yield walk(branch))
-            if isinstance(node, nodes.Unary) and node.op in ('pos', 'neg'):
-                value = yield walk(node.operand)
-                if value is None:
-                    return None
-                return affine_forms.scale(value, -1 if node.op == 'neg' else 1)
-            if isinstance(node, nodes.Binary):
-                a = yield walk(node.left)
-                b = yield walk(node.right)
-                if a is None or b is None:
-                    return None
-                combined = affine_forms.binary(node.op, a, b)
-                if combined is not None:
-                    return combined
-            certificate = repayment_certificates.get(node)
-            if certificate:
-                return certificate
-            if isinstance(node, nodes.Call) and node.function == 'min' and len(node.args) == 2:
-                a = yield walk(node.args[0])
-                b = yield walk(node.args[1])
-                if a is not None and b is not None:
-                    if b[1] and not a[1]:
-                        constant_arm, variable_arm = a, b
-                    elif a[1] and not b[1]:
-                        constant_arm, variable_arm = b, a
-                    else:
-                        return None
-                    value = variable_arm[0] + sum(v * state[k] for k, v in variable_arm[1].items())
-                    if (
-                        value <= constant_arm[0]
-                        and variable_arm[0] >= 0
-                        and all(v >= 0 for v in variable_arm[1].values())
-                    ):
-                        decreasing_caps[node] = variable_arm
-                        return variable_arm
-            if face_constant(node):
-                return float(evaluate(node, env, units)), {}
+        try:
+            return _affine(_kept(forms.form(expr, known, number, test, table)))
+        except forms.Nonlinear:
             return None
-
-        value = yield walk(nodes.read(expr))
-        if value is None:
-            return None
-        return value[0], {k: v for k, v in value[1].items() if v != 0}
 
     dimension = len(state)
     matrix = np.zeros((dimension + 1, dimension + 1))
@@ -578,7 +670,7 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
             continue
         form = linear(expr)
         if form is None:
-            return None, repayment_surfaces
+            return None
         constant, coefficients = form
         for endpoint, sign in ((flow.source, -1), (flow.target, 1)):
             if endpoint:
@@ -589,20 +681,22 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
         source = flow.source
         if source:
             if constant < 0 or any(v < 0 for v in coefficients.values()):
-                return None, repayment_surfaces
+                return None
             if definitions[source].kind == 'cumulative':
-                return None, repayment_surfaces
+                return None
             for column, coefficient in coefficients.items():
                 matrix[index[source], column] -= coefficient
                 if flow.target:
                     matrix[index[flow.target], column] += coefficient
         else:
             if constant < 0 or any(c < 0 for c in coefficients.values()):
-                return None, repayment_surfaces
+                return None
             if flow.target:
                 for column, c in coefficients.items():
                     matrix[index[flow.target], column] += c
     linear_part = matrix[:dimension, :dimension]
+    if len(MatrixExponential.moved(linear_part)[1]) > EXPONENTIAL_MOST_STORES:
+        return None
     matrix[:dimension, dimension] = field.rates(start, state) - linear_part @ state
     # When the aggregate field of the requested linear transactions points
     # inward at every zero face, coefficient cancellation supplies the
@@ -642,9 +736,9 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
             while pending:
                 i = pending.pop()
                 if definitions[s.state_ids[i]].kind != 'stock' or lower[i] != 0:
-                    return None, repayment_surfaces
+                    return None
                 if matrix[i, dimension] < 0 or any(linear_part[i, k] < 0 for k in range(dimension) if k != i):
-                    return None, repayment_surfaces
+                    return None
                 for k in np.nonzero(linear_part[i])[0]:
                     if k not in ancestors:
                         ancestors.add(int(k))
@@ -654,21 +748,21 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
                 linear_part[np.ix_(columns, columns)] @ state[columns] + matrix[columns, dimension]
             )
             if np.any(initial_velocity > 0):
-                return None, repayment_surfaces
+                return None
     for i in range(dimension):
         row = linear_part[i]
         if not np.any(row):
             continue
         if math.isfinite(upper[i]) or (math.isfinite(lower[i]) and lower[i] != 0):
-            return None, repayment_surfaces
+            return None
         # Positive compartments: nonnegative inputs and off-diagonal couplings keep stocks nonnegative.
         allowed_negative = index[coverage[s.state_ids[i]]] if s.state_ids[i] in coverage else i
         if matrix[i, dimension] < -atol[i] or any(
             row[k] < 0 for k in range(dimension) if k not in (i, allowed_negative)
         ):
-            return None, repayment_surfaces
+            return None
         if definitions[s.state_ids[i]].kind == 'cumulative' and row[i] < 0:
-            return None, repayment_surfaces
+            return None
     exact_targets = []
     # A clipped boundary allocation stays fixed only while its rows are constant-rate.
     for i, _ in run.active_bounds:
@@ -678,7 +772,7 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
             and matrix[i, dimension] >= 0
             and all(linear_part[i, k] >= 0 for k in range(dimension) if k != i)
         ):
-            return None, repayment_surfaces
+            return None
     for kind, desc in descriptors:
         if kind == 'bound':
             i, bound = desc
@@ -697,4 +791,4 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
     solution = MatrixExponential.of(matrix, dimension, start, state)
     solution.initial_rates = field.delivered
     solution.leg_terms = leg_terms
-    return (end, solution, targets), repayment_surfaces
+    return end, solution, targets

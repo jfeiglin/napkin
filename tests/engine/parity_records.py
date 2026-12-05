@@ -11,6 +11,7 @@ from tests.engine import record_history_cases as history
 from tests.engine import record_identity_cases as identity
 from tests.engine import record_numerics_cases as numerics
 from tests.engine.program_parity import check_pairs
+from tests.engine.stock_balance_cases import breach, held
 
 
 def pair(name, source, units, build):
@@ -30,9 +31,10 @@ def written(value):
     return rounded if Fraction(str(rounded)) == exact else exact
 
 
-def postings(seed, returns):
+def postings(seed, kind):
     multiple = Random(seed).randrange(1, 300) if seed else 1
-    opening, delta = 4_000_000 * multiple, Decimal('3e-10') * multiple
+    opening = 4_000_000 * multiple
+    delta = breach(opening) if kind == 'failed-cutoff' else held(Decimal('3e-10') * multiple, opening)
     make = b.Builder(history.UNITS)
 
     def transfer(amount, source, sink):
@@ -40,7 +42,7 @@ def postings(seed, returns):
 
     second = (
         [transfer(delta, 'receipt', 'stock')]
-        if returns
+        if kind == 'return'
         else [transfer(delta, 'supply', 'receipt'), transfer(2 * delta, 'supply', 'stock')]
     )
     yard = make.entity(
@@ -115,9 +117,9 @@ def same_time(seed, separate):
 
 def check_parity_history(seed):
     pairs = []
-    for returns in (False, True):
-        case = history.postings(seed, returns)
-        pairs.append(pair(case.name, case.source, history.UNITS, partial(postings, seed, returns)))
+    for kind in ('failed-cutoff', 'return', 'within-band'):
+        case = history.postings(seed, kind)
+        pairs.append(pair(case.name, case.source, history.UNITS, partial(postings, seed, kind)))
     for mode in ('visible', 'tiny', 'repeat'):
         case = history.elapsed(seed, mode)
         pairs.append(pair(case.name, case.source, history.UNITS, partial(elapsed_history, seed, mode)))

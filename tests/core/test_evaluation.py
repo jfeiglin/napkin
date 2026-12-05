@@ -14,8 +14,9 @@ import random
 import pytest
 
 from napkin import expressions
-from napkin.core import evaluation, expr, ops
+from napkin.core import comparisons, evaluation, expr, ops
 from napkin.core.errors import ExpressionError
+from tests import texts
 from tests.core.reference import FAILURES, ONE, ORDER, SCALES, UNITS, outcome, walked
 
 NAMES = ('p.a', 'p.b', 'x.s', 'x.t', 'flag', 'm.mode', 'nowhere')
@@ -121,7 +122,7 @@ def test_a_program_with_known_values_gives_what_the_function_gives():
 
 
 def test_only_the_part_that_is_reached_is_computed():
-    read = expr.read
+    read = texts.read
     env = {'ok': True, 'no': False, 'zero': 0, 'x': 2.5}
     for source, want in (
         ('x if ok else 1 / zero', 2.5),
@@ -129,7 +130,6 @@ def test_only_the_part_that_is_reached_is_computed():
         ('no and 1 / zero > 0', False),
         ('ok or missing.name > 0', True),
         ('x if ok else missing.name', 2.5),
-        ('x if ok else zero % 2', 2.5),  # a part outside the language, not reached
         ('x if ok else exp(x, x)', 2.5),  # a wrong number of arguments, not reached
         ('zero > 1 > 1 / zero', False),  # a chain stops at the first link that fails to hold
     ):
@@ -137,10 +137,7 @@ def test_only_the_part_that_is_reached_is_computed():
     for source, message in (
         ('x if no else 1 / zero', 'division by zero'),
         ('ok and missing.name > 0', "Missing value for 'missing.name'"),
-        ('x if no else zero % 2', 'Unsupported operator'),
         ('x if no else exp(x, x)', 'Invalid argument count for exp'),
-        ('x if no else sinh(x)', 'Unsupported function'),
-        ('x if no else [x]', 'Unsupported expression'),
         ('x * 1e308 * 10', 'nonfinite'),
         ('(0 - x) ** 0.5', 'non-real'),
         ('x ** 2000', 'Exponent exceeds supported magnitude 1024'),
@@ -151,7 +148,7 @@ def test_only_the_part_that_is_reached_is_computed():
 
 
 def test_a_known_part_that_fails_stays_code_and_a_known_test_leaves_a_branch_out():
-    read = expr.read
+    read = texts.read
     known = {'p.zero': 0, 'p.flag': True, 'p.big': 1e308}
     program = evaluation.program([], [read('x if p.flag else 1 / p.zero')], constants=known)
     assert program({'x': 2.5}, UNITS) == (2.5,)
@@ -164,7 +161,7 @@ def test_a_known_part_that_fails_stays_code_and_a_known_test_leaves_a_branch_out
 
 
 def test_the_functions_of_the_last_nodes_are_kept_and_no_more(monkeypatch):
-    node = expr.read('kept.x + 1')
+    node = texts.read('kept.x + 1')
     assert evaluation.function(node) is evaluation.function(node)
     monkeypatch.setattr(evaluation, 'LIMIT', 8)
     nodes = [expr.binary('add', expr.ref('kept.x'), expr.const(k)) for k in range(40)]
@@ -189,7 +186,7 @@ def test_scalar_code_reuse_keeps_bindings_operands_units_and_lazy_failures_separ
     shape = "(q(2, 'cup') if row.level > 0 else (row.offset + 1e16) - 1e16) if row.on else row.missing"
     cases = []
     for owner, cup, floor, offset in [('north', 2, 1, 0.25), ('south', 3, 1e-5, 0.75)]:
-        node = expr.read(shape.replace('row.', owner + '.'))
+        node = texts.read(shape.replace('row.', owner + '.'))
         units = UnitSystem({'cup': {'dimensions': {'volume': 1}, 'scale': cup}})
         fields = {owner + '.level': (1, floor), owner + '.offset': (1, expr.const(offset))}
         units.comparisons.named = lambda name, fields=fields: fields.get(name, (1, 1))
@@ -198,7 +195,7 @@ def test_scalar_code_reuse_keeps_bindings_operands_units_and_lazy_failures_separ
     assert cases[0][2].__code__ is cases[1][2].__code__
 
     for k in range(8):
-        evaluation.function(expr.read(f'other.x * {k}'))
+        evaluation.function(texts.read(f'other.x * {k}'))
     assert len(evaluation._CODE) == 2
     for (owner, node, scalar, units, env), expected in zip(cases, (0.25, 6), strict=True):
         assert scalar(env, units) == expected
@@ -211,29 +208,29 @@ def test_scalar_code_reuse_keeps_bindings_operands_units_and_lazy_failures_separ
         # The identical code can run under a different unit policy at the next call.
         changed = UnitSystem({'cup': {'dimensions': {'volume': 1}, 'scale': 5}})
         assert scalar({**env, owner + '.level': 2}, changed) == 10
-        different_literal = expr.read(
+        different_literal = texts.read(
             shape.replace('row.', owner + '.').replace("q(2, 'cup')", "q(3, 'cup')")
         )
         assert evaluation.checked_value(different_literal, {**env, owner + '.level': 2}, changed) == 15
-        dividing = expr.read(f'1 / {owner}.zero')
+        dividing = texts.read(f'1 / {owner}.zero')
         with pytest.raises(ExpressionError, match=rf'{owner}\.zero.*division by zero'):
             evaluation.checked_value(dividing, {owner + '.zero': 0}, units)
 
 
 def test_this_consumer_has_a_handler_for_each_operation():
     assert set(evaluation.TABLE) == set(ops.OPERATIONS)
-    assert set(evaluation.COMPARISONS) == set(expr.COMPARE.values())
+    assert set(comparisons.ORDER) == set(expr.COMPARE.values())
     # The names that the written code reads are there for each function of the language but `q`,
     # which the registry converts, `clip` and `within`, which have their own functions, and the
     # functions over the members of a list: `sum` has its own function, and `any` and `all` are
     # written as `or` and `and`.
-    assert expr.FUNCTIONS - {'q', 'clip', 'within'} - expr.LISTED <= set(evaluation.RUNTIME)
+    assert expr.FUNCTIONS - {'q', 'clip', 'within', 'sum', 'any', 'all'} <= set(evaluation.RUNTIME)
     assert {'_sum', '_clip', '_within'} <= set(evaluation.RUNTIME)
 
 
 def test_the_text_entry_reads_a_number_as_the_constant_that_it_is():
     program = expressions.compile_program(
-        [('c.n', -0.0), ('c.m', 3)], [expr.read('c.n'), expr.read('c.m * x'), 2.5, True]
+        [('c.n', -0.0), ('c.m', 3)], [texts.read('c.n'), texts.read('c.m * x'), 2.5, True]
     )
     env = {'x': 2}
     assert [outcome(lambda v=v: v) for v in program(env, UNITS)] == [
@@ -610,7 +607,7 @@ def test_the_height_of_a_chain_is_found_with_no_call_for_each_level():
 def test_a_name_that_a_program_assigns_again_has_its_last_value():
     """`a` is assigned, then assigned again from itself, and then two more names are assigned.
     Each later reader has the value of the assignment before it: (x + 1) * 2 + (x + 10)."""
-    read = expr.read
+    read = texts.read
     assignments = [('a', read('x + 1')), ('a', read('a * 2')), ('b', read('x + 10')), ('c', read('a + b'))]
     for write in (True, False):
         program = evaluation.program(assignments, [read('c'), read('a'), read('b')], write=write)
@@ -625,7 +622,7 @@ def test_a_folded_conditional_reads_the_scaled_formulas_comparison_band(guard):
     from napkin.core.units import UnitSystem
 
     units = UnitSystem({})
-    choice = expr.read(f'7 if {guard} else 2')
+    choice = texts.read(f'7 if {guard} else 2')
     bindings = {
         'x': Binding(1, 100, expr.const(5e-8)),
         'choice': Binding(1, choice, choice),
@@ -676,7 +673,7 @@ def test_a_membership_is_its_closed_interval_and_a_reversed_interval_fails_by_na
 def test_a_membership_reads_its_value_once_and_only_where_it_is_reached():
     """The tested expression is evaluated once, and a membership that a choice, `and` or `or` does
     not reach fails nothing, however its interval stands."""
-    read = expr.read
+    read = texts.read
     env = {'ok': True, 'no': False, 'x': 2.5, 'lo': 3, 'hi': 2}
     for source, want in (
         ('within(x, lo, hi) if no else 1', 1),

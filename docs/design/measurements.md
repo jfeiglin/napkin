@@ -176,13 +176,13 @@ A ratio below 1 means that the candidate is faster than the baseline.
 - **The baseline** is commit `6202824`. **The candidate** is commit `4b372a0`.
 - **The machine** was macOS 15.1 on arm64, with Python 3.13.16 and one thread for each library of
   linear algebra.
-- **The driver** is `tools/bench/port_benchmark.py`, in its phase `final`. It ran three matched pairs
-  for each workload, with the order alternating: the baseline first, then the candidate first, then
-  the baseline first.
+- **The driver** is `tools/bench/port_benchmark.py` (at commit `17271d5` in the history), in its
+  phase `final`. It ran three matched pairs for each workload, with the order alternating: the
+  baseline first, then the candidate first, then the baseline first.
 - **The ratio** of a pair is the time of the candidate divided by the time of the baseline. The table
   gives the middle of the three ratios.
 
-The workloads are scripts in `tools/bench/port/`:
+The workloads are scripts in `tools/bench/port/` (at commit `17271d5` in the history):
 
 | Workload | Script and arguments | What it calculates |
 | --- | --- | --- |
@@ -205,6 +205,13 @@ The table of the campaign, its raw samples, schedules and calibrations are in
 `scratch/rewrite/audit/owner-fixes/final/mac/` at commit `af5428b`: `final-speed.md`, and
 `final-speed-raw.zip` (SHA-256
 `e32c9df76d73c497db0f5f051bd2ff1791e9135db0347967ffa384064d5009cc`).
+
+**At commit `3cefe5f`, Component is slower on the tanks.** In the table above, a run of the Component
+tanks takes about 0.55 s, and a run of the Sparse tanks 1.97 s. The audit of December 2026 timed the
+same script at `3cefe5f`, on a loaded machine of four cores: 1.83 to 2.09 s on Component, and 1.09 to
+1.32 s on Sparse. So Component took 1.4 to 1.7 times the time of Sparse. 76% of its time was in
+`record.fitted`, which evaluates the rates again at the points of the fit. Sparse uses the samples of
+its own steps (review e4 of [the audit](../audit/README.md)).
 
 ## A stock at its bound
 
@@ -254,10 +261,8 @@ same time coordinates. Add their coefficients in the existing pairwise sum order
 member changes, recompute its path to the root. Use the configured tolerance and the sum's
 own scale to bound the numerical error, including cancellation. At a change or cutoff, read
 the landed values with the ordinary evaluator. The evaluator also handles missing coverage
-and any interval where the arithmetic cannot establish the error bound. In particular,
-a moving stock can carry an exact rational remainder. The ordinary fitter preserves how the
-stock uses that remainder between postings. The recorder still owns observed starts and the
-piece budget.
+and any interval where the arithmetic cannot establish the error bound. The recorder still
+owns observed starts and the piece budget.
 
 At 100 cells, a complete run took 71.29 CPU seconds. Its record matched the reference for all
 84,000 pieces and 717 trace entries. The two global sums took 25.30 CPU seconds across 292
@@ -271,7 +276,7 @@ fallback accounts for the difference.
 The engine still uses its existing sum implementation. The 31.4% figure is an external
 replay estimate. A production speedup remains unverified. Before adopting the design, time
 the whole engine, verify small collections and compare the first budget excess across a
-checkpoint, including postings that land exactly at the cutoff.
+checkpoint, including pieces that land exactly at the cutoff.
 
 ## Recording a moving solver at an unrelated moment
 
@@ -351,6 +356,13 @@ Before is `8c4cebd`; after is `21fa815`.
   flows with legs.
 - **What remains,** in a run with the logger: about 12 s in formulas, 9 s in building sets again
   (87 sets in the run), 3 s in local sharing, and the rest in Radau's algebra, triggers and books.
+- **At commit `3cefe5f`, the general solver runs again.** The table holds for its sampled run at
+  `21fa815` only. In the half-year run of the prototype at `3cefe5f`, the general path
+  (`Instant._general`) ran 1,299 times with 6,275 programs of HiGHS: 4.97 s of 7.48 s. In the median
+  run of the prototype over five years, 17,211 calls of `selection.select` took 92 s of 139 s. Each
+  call solves a part in which two legs of one flow are in two groups, which the closed form does not
+  hold. The audit did not find why the count changed after `21fa815` (reviews e1 and e3 of
+  [the audit](../audit/README.md)).
 
 **The verification.** `python -m tools.verify` compared the `all` set (258 cases) with the capture
 of `8c4cebd`.

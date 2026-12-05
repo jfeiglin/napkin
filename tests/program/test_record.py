@@ -10,9 +10,9 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.program.checkpoint import decode, encode
+from napkin.program.artifact import value_of
+from napkin.program.canonical import value_bytes
 from napkin.program.record import (
-    BalancePoint,
     ChangeHistory,
     Curve,
     Entry,
@@ -118,7 +118,7 @@ def test_offline_quota_uses_the_completed_prefix_at_a_recorded_check():
     # of nine fits more than the first half's eight, but does not reach the next check.
     manifest = Manifest(1, check_times=(0.0, 0.5, 1.0))
     starts = tuple(Piece(i / 16, i) for i in range(16))
-    record = decode(encode(Record(manifest, (History(WATER, starts),))))
+    record = value_of(value_bytes(Record(manifest, (History(WATER, starts),))))
     cut = record.within(9)
     assert cut.end == 0.5
     assert cut.history(WATER).pieces == starts[:8]
@@ -156,7 +156,7 @@ def test_boundary_rollback_keeps_only_prior_rounds_metadata_and_curve_bases():
         check_times=(0.0, 1.0, 2.0),
     )
     moving = Piece(0, 4, curve=Curve(1.25, (5, 1)))
-    rows = (moving, Piece(1.25, 2), BalancePoint(2, 2))
+    rows = (moving, Piece(1.25, 2))
     changes = ChangeHistory(hidden, (Piece(0, False), Piece(1, True)), (0.0, 1.0))
     transfers = History(ledger, (Piece(0.5, 1), Piece(1.5, 2)))
     trace = (
@@ -165,7 +165,7 @@ def test_boundary_rollback_keeps_only_prior_rounds_metadata_and_curve_bases():
         Entry(1, 2, 'start', 'tank.tick', new),
     )
     record = Record(manifest, (History(WATER, rows), changes, transfers), trace)
-    assert record.within(4) is record  # physical postings count, display-only endpoint does not
+    assert record.within(4) is record
     cut = record.within(2)
     assert cut.end == 1 and cut.failure.round == 0
     assert cut.trace == (trace[0], cut.failure)

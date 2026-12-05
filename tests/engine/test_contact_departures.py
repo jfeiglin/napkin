@@ -6,8 +6,9 @@ from fractions import Fraction as F
 
 import pytest
 
+from napkin.core.errors import digits
 from napkin.engine import read
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -30,7 +31,7 @@ from napkin.program.build import (
     this,
     value,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
 from tests.engine.test_grouped_contacts import UNITS, fill
@@ -95,7 +96,7 @@ def test_consumed_contacts_have_the_same_departure_in_each_engine(case, gap, pat
     ways = ['component', 'sparse', 'moving'] + (['lines', 'family', 'declared'] if bound else [])
     for way in ways:
         program = fill(float(gap), way) if bound else reversal(at, way, simultaneous)
-        config = Configuration(Request(float(horizon)))
+        config = Configuration(Request(float(horizon)), method='sparse' if way == 'sparse' else None)
         who = 'reader' if bound else 'tank'
         work = Run(
             Plan.of(program, config), () if path == 'straight' else (Breakpoint(f'{who}.look.step[0]'),)
@@ -122,14 +123,15 @@ def test_consumed_contacts_have_the_same_departure_in_each_engine(case, gap, pat
             kind = 'upper bound' if bound else 'switch'
             assert (name, comparison, tolerance) == (
                 e.part,
-                f'{kind} of {e.part} and the moment at {float(at):g} h',
+                f'{kind} of {e.part} and the moment at {digits(at)} h',
                 config.numerics.crossing,
             )
             assert delta == e.detail('located') - e.t
             assert delta == pytest.approx(raw - float(at), abs=1e-12, rel=0)
         if bound:
-            # A hard 1 L/h upper rate leaves the positive in-band remainder on the books.
-            level = 1 if gap > 0 and way in ('declared', 'moving') else float(1 + gap)
+            # A contact in the band of the moment puts the level on the bound in every method, with
+            # the residue in the band (docs/design/decisions.md, change 37).
+            level = float(1 + gap)
             expected = [1, 0, level] if path == 'straight' else [1, 1, 0.5]
         else:
             drain = 1 if path == 'straight' else F(3, 2)
@@ -140,11 +142,9 @@ def test_consumed_contacts_have_the_same_departure_in_each_engine(case, gap, pat
         if bound or simultaneous:
             anchored = 2 if simultaneous else (level if path == 'straight' else 0.25)
             observed = read(record, program, ['tank.water'], [float(at)])[0].values
-            if bound and path == 'straight' and gap > 0 and way in ('declared', 'moving'):
-                assert observed == pytest.approx((anchored,), rel=0, abs=8 * math.ulp(1))
+            assert observed == (anchored,)
+            if bound and path == 'straight':
                 assert observed == read(record, program, ['reader.level'], [float(at)])[0].values
-            else:
-                assert observed == (anchored,)
         rows = read(record, program, [f'{who}.incoming', f'{who}.shared', 'tank.water'], [float(horizon)])
         incoming, outgoing, stock = (r.values[0] for r in rows)
         assert (incoming, outgoing) == tuple(expected[:2]), (way, path)

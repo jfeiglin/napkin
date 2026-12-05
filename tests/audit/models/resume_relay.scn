@@ -1,0 +1,28 @@
+# relay.scn with stops while its stock rests: `make` asks 3 L/h at or below 10 L and `sell` asks
+# 2 L/h, so from 5 h the stock rests on the switch of `make` at 10 L, at the average of Filippov
+# (docs/design/decisions.md, change 38). `tank` fills apart from it and starts `look` again where it
+# reaches 6 L, at 8.57 h. A breakpoint at plant.look.step[0] stops the run at 8 h, where the step of
+# the set of `stock` ends, and at 9.57 h, which that step goes past: there the checkpoint keeps the
+# step with its rest. A run restored from the saved state of each stop gives the record of the run
+# that goes on in place, bit for bit.
+scenario "A switch that rests on its surface at a stop"
+    horizon 24 h
+
+plant:
+    stock: L = 20 L in [0 L,]
+    tank: L = 0 L in [0 L,]
+    mark: L = 0 L
+    flow make: SOURCE -> this.stock
+        request = formula(3 L/h if this.stock <= 10 L else 0 L/h)
+    flow sell: this.stock -> SINK
+        request = 2 L/h
+    flow fill: SOURCE -> this.tank
+        request = 0.7 L/h
+    look = event(delay: h):
+        when this.tank >= 6 L:
+            this.look.start(1 h)
+            reset when false
+        after delay:
+            this.mark += 1 L
+
+plant.look.start(8 h)

@@ -1,5 +1,6 @@
 """A closed continuous transfer must leave enough inventory to refund its donor."""
 
+import math
 from textwrap import dedent
 
 import pytest
@@ -39,7 +40,14 @@ def refund(tmp_path, name, rate, restate_at=None, *, bulk=10000000, empty=False)
     values = napkin.read(record, model.program, ['plant.donor', 'plant.pool', 'plant.paid'], [1])
     observed = tuple(reading.values[0] for reading in values)
     assert record.failure is None, (record.failure, observed)
-    assert observed == pytest.approx((0.95, 0.0, 0.05), rel=0, abs=1e-10)
+    donor, pool, paid = observed
+    assert (donor, paid) == pytest.approx((0.95, 0.05), rel=0, abs=1e-10)
+    # The pool holds the bulk and the delivery only to the last place of the bulk (1.9e-9 L at
+    # 10,000,000 L). Once the bulk leaves, a leftover stays in its range; a refund short by that
+    # roundoff (1.1e-9 L for the ramp) puts the pool on 0, inside the band of the residue of its end,
+    # the roundoff of the bulk that moved through it (7.1e-8 L) (docs/design/decisions.md, change 29,
+    # rule 3; change 32 under change 37).
+    assert 0 <= pool <= math.ulp(bulk)
 
 
 def test_refund_the_integrated_linear_rate(tmp_path):

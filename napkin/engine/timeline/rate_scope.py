@@ -1,6 +1,5 @@
 """The time-dependent requests and capacities of one installed physical network."""
 
-from .collections import node_of
 from .plan import CAPTURE, FIXED, FORMULA
 
 _PARAMETERS = (*FIXED, CAPTURE)
@@ -8,9 +7,9 @@ _PARAMETERS = (*FIXED, CAPTURE)
 
 def rate_node(run, name):
     """The arithmetic of one eligible input, including the installed members of a reduction."""
-    reduction = run.plan.reductions.get(name)
-    if reduction is not None:
-        return node_of(reduction, run.kept_of(name))
+    reduction = run.plan.collections.get(name)
+    if reduction is not None and not (reduction.dynamic or reduction.selects):
+        return reduction.node(run.kept_of(name))
     return run.plan.values[name].node
 
 

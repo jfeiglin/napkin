@@ -21,12 +21,15 @@ What the result means:
 The result is made small as it is built: a product with 0 is 0, a product with 1 is the other factor,
 and a sum with 0 is the other term. Nothing else is rewritten, so the result computes what the chain
 rule says, in the order of the arguments.
+
+The derivative is a fold of the expression (`fold`): the handler of each operation is in `TABLE`, which
+`ops.handlers` checks when the module is read.
 """
 
 from __future__ import annotations
 
 from . import expr, ops
-from .errors import ExpressionError
+from .fold import PARTS, fold
 
 ZERO, ONE = expr.const(0), expr.const(1)
 
@@ -53,13 +56,16 @@ def _plus(left, right):
     return expr.binary('add', left, right)
 
 
-def _chain(name, args, by, memo):
+def _chain(by, node):
     """The chain rule for one operation: the sum, over its arguments, of its partial by the argument
-    times the derivative of the argument."""
-    operation = ops.OPERATIONS[name]
+    times the derivative of the argument. A condition has no partials: its derivative is 0."""
+    operation = ops.OPERATIONS[ops.operation_of(node)]
     if operation.partials is None:
         return ZERO
-    inner = [_derivative(arg, by, memo) for arg in args]
+    args = node.children
+    inner = []
+    for arg in args:
+        inner.append((yield arg))
     if all(_is(item, 0) for item in inner):
         return ZERO
     total = ZERO
@@ -69,37 +75,28 @@ def _chain(name, args, by, memo):
     return total
 
 
-def _derivative(node, by, memo):
-    found = memo.get(node)
-    if found is None:
-        found = memo[node] = _made(node, by, memo)
-    return found
+def _choice(by, node):
+    body = yield node.body
+    orelse = yield node.orelse
+    if body is orelse:
+        return body
+    return expr.if_else(node.test, body, orelse)
 
 
-def _made(node, by, memo):
-    if isinstance(node, expr.Const):
-        return ZERO
-    if isinstance(node, expr.Ref):
-        return ONE if node.name == by else ZERO
-    if isinstance(node, expr.Unary):
-        return _chain(node.op, [node.operand], by, memo)
-    if isinstance(node, expr.Binary):
-        return _chain(node.op, [node.left, node.right], by, memo)
-    if isinstance(node, (expr.Compare, expr.BoolOp)):
-        return ZERO
-    if isinstance(node, expr.IfElse):
-        body, orelse = _derivative(node.body, by, memo), _derivative(node.orelse, by, memo)
-        if body is orelse:
-            return body
-        return expr.if_else(node.test, body, orelse)
-    if isinstance(node, expr.Call):
-        if node.function == 'sum':
-            # The derivative of a sum over a list is the sum of the derivatives, as one node: the
-            # reader of a list (a reduction over the instances of a family) reads it as it reads the sum.
-            inner = [_derivative(arg, by, memo) for arg in node.args]
-            return ZERO if all(_is(item, 0) for item in inner) else expr.call('sum', inner)
-        return _chain(node.function, list(node.args), by, memo)
-    raise ExpressionError('An expression outside the language has no derivative')
+def _listed(by, node):
+    # The derivative of a sum over a list is the sum of the derivatives, as one node: the reader of a
+    # list (a reduction over the instances of a family) reads it as it reads the sum.
+    inner = []
+    for arg in node.args:
+        inner.append((yield arg))
+    return ZERO if all(_is(item, 0) for item in inner) else expr.call('sum', inner)
+
+
+# The derivative of each operation: the chain rule over its partials, but for a choice and a sum.
+TABLE = ops.handlers(
+    'the derivative of an expression',
+    {**dict.fromkeys(ops.OPERATIONS, _chain), 'if': _choice, 'sum': _listed},
+)
 
 
 def derivative(node, name, *, memo=None):
@@ -107,4 +104,12 @@ def derivative(node, name, *, memo=None):
     `name` gives the constant 0. `memo` keeps the derivatives of the nodes by `name` for a caller that
     asks again (one dictionary for one name); its owner decides how long it lives. With none, nothing
     is kept between calls."""
-    return _derivative(node, name, {} if memo is None else memo)
+
+    def known(part):
+        if isinstance(part, expr.Const):
+            return ZERO
+        if isinstance(part, expr.Ref):
+            return ONE if part.name == name else ZERO
+        return PARTS
+
+    return fold(node, TABLE, known, name, memo)

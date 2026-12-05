@@ -271,8 +271,8 @@ def test_a_membership_of_a_moving_value_holds_from_where_the_value_reaches_an_en
 
 def test_a_rate_of_the_continuous_engine_fails_by_name_where_its_interval_is_reversed():
     """One flow whose request reads the store that it fills, through a membership: a component of
-    the continuous engine (`fields.py`), whose compiled program leaves a failure to the evaluation of
-    each value, which names it. The stage reverses [low, high] at 1 h."""
+    the continuous engine, whose evaluation of each value names the failure. The stage reverses
+    [low, high] at 1 h."""
     text = textwrap.dedent(
         """
         scenario "Component"

@@ -17,7 +17,7 @@ import pytest
 from scipy import integrate, stats
 
 from napkin.engine import read, run
-from napkin.engine.errors import SimulationError
+from napkin.engine.failures import SimulationError
 from napkin.engine.timeline.chance import described, numeric, outcome, uniform
 from napkin.expressions import UnitSystem
 from napkin.program import parts as p
@@ -158,8 +158,9 @@ def test_categorical_overflow_preserves_eligible_boundaries_and_median_ties():
 @pytest.mark.parametrize('eligible', [(), ('Z',)])
 def test_categorical_without_an_eligible_positive_weight_still_fails(eligible, u):
     dist = Distribution('categorical', (1e308, 0, 1e308), enum='E', outcomes=('A', 'Z', 'B'))
-    with pytest.raises(SimulationError, match='no eligible outcome has a weight to draw'):
+    with pytest.raises(SimulationError) as stopped:
         outcome(dist, eligible, u)
+    assert stopped.value.kind == 'no_outcome'
 
 
 def test_the_uniform_number_of_a_draw_is_open_and_keyed():

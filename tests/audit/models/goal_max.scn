@@ -1,0 +1,9 @@
+# Section 3.1 of the audit. goal_plain.scn with the guard max(0 L, ...). At the audit Component stopped
+# at 295.87 h, and Sparse (--limit 0) at 340.64 h. Now both complete the horizon of 2000 h.
+scenario "A stock that approaches its goal, with a guard"
+    horizon 2000 h
+
+tank:
+    level: L = 0 L in [0 L,]
+    flow grow: SOURCE -> this.level
+        request = formula(max(0 L, 2 L - this.level) / (10 h))

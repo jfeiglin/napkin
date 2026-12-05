@@ -29,7 +29,7 @@ all-cause:     mu_band * (RR_all(T') - RR_all(T_out))
 heat-related:  r_heat * (RR_heat(T'_cap) - RR_heat(T_out))
 ```
 
-- `RR_all` is the all-cause curve of Gasparrini and colleagues (2015) for the setting: the log risk ratio rises in a straight line to 1.21 at 40.6 °C from 33.3 °C, and by 0.0539 for each degree above (claim `E-GRONLUND26-S1-PHX`). It has no cap, as in the 2026 method. The paper reports Phoenix all-cause risk ratios up to 6.38. A pool of the four studies with equal weights reaches that only at about 150 °C, so the authors' pool must give this curve most of the weight. The pool with equal weights, and each other study alone, are rows of the [run table](../results/runs.csv).
+- `RR_all` is the all-cause curve of Gasparrini and colleagues (2015) for the setting: the log risk ratio rises in a straight line to 1.21 at 40.6 °C from 33.3 °C, and by 0.0539 for each degree above (claim `E-GRONLUND26-S1-PHX`). It has no cap, as in the 2026 method. The paper reports Phoenix all-cause risk ratios up to 6.38. A pool of the four studies with equal weights reaches that only at about 150 °C, so the authors' pool must give this curve most of the weight. The pool with equal weights, and each other study alone, are rows of the run table of revision `8488047`.
 - `RR_heat` is the curve of Phoenix heat-related deaths (Petitti and colleagues, 2016): 0.440 in the log risk ratio for each degree above 34 °C. It reads the equivalent temperature up to 55 °C, the cap that the 2026 paper uses for these estimates (claim `E-GRONLUND26-CAP55`). Its normal rate is the method's 0.07 deaths a day in 1.39 million people (claim `E-IETCODE-EXTRAPOLATION`).
 - `mu_band` is the national death rate of the age band in 2023 ([age bands](age-band-rates.md)).
 

@@ -1,7 +1,9 @@
 """The branches and keyed rows of a smooth segment. The arithmetic on them still moves."""
 
 from ...core import expr as nodes
-from ..continuous.integrate import branch_expression, comparison_side, departing_branches, surfaces_of
+from ..continuous.integrate import branch_expression, comparison_side, surfaces_of
+from ..surfaces import departing
+from .collections import greatest, where
 
 
 class Region:
@@ -19,28 +21,25 @@ class Region:
         return (*keys, *filters)
 
     def _winners(self, run, signs, operand, compare):
-        """Select the greatest eligible key in creation order. The later entry wins a tie."""
+        """The entry that each keyed read selects on the branches `signs` (`collections.greatest`), of
+        those that its where keeps there (`collections.where`): the greatest key at or below its key,
+        the later entry on a tie."""
         rows = {}
         for name, (pairs, _) in self.lookups.items():
-            keyed = run.plan.keyed[name]
+            keyed = run.plan.collections[name]
             if run.plan.fixed_filter(name):
                 members = run.kept_of(name)
             else:
-                members = (
-                    k
-                    for k, test in enumerate(keyed.tests)
-                    if test is None or operand(branch_expression(test, signs))
+                members = where(
+                    enumerate(keyed.tests), lambda _, test: operand(branch_expression(test, signs))
                 )
-            eligible = (k for k in members if signs.get(pairs[k], -1) >= 0)
-            winner = next(eligible, None)
-            if winner is None:
-                continue
-            for challenger in eligible:
-                pair = pairs[winner][1], pairs[challenger][1]
-                direction = compare(name, pair)
-                if direction is not None and direction <= 0:
-                    winner = challenger
-            rows[name] = keyed.names[winner]
+            winner = greatest(
+                members,
+                lambda k: signs.get(pairs[k], -1) >= 0,
+                lambda a, b: compare(name, (pairs[a][1], pairs[b][1])),
+            )
+            if winner is not None:
+                rows[name] = keyed.names[winner]
         return rows
 
     def selected_rows(self, run, signs, operand):
@@ -48,8 +47,12 @@ class Region:
             run, signs, operand, lambda _, pair: comparison_side(pair, operand, run.plan.units.comparisons)
         )
 
-    def rank_members(self, run, signs, t, y, side_at, rates, places, moving, contacted):
-        """Certify the selected row until its eligibility or its rank changes on this trajectory."""
+    def rank_members(self, run, signs, t, y, side_at, rates, moving, contacted=()):
+        """Certify the selected row until its eligibility or its rank changes on this trajectory: a key
+        comparison of two values that move takes the side that it leaves on along the field `rates` on
+        its switch (`surfaces.departing`), or where the step before located it (`contacted`, or a contact
+        that the run consumed at the moment of t); elsewhere in its band the two keys are equal, and the
+        member created later ranks first, to the first exit from the band. No segment rests on a rank."""
         operand = side_at(t, y)
         ranks = {}
         self.rank_owners = {}
@@ -58,17 +61,8 @@ class Region:
             a, b = pair
             if a == b or not (moving(a) or moving(b)):
                 return comparison_side(pair, operand, run.plan.units.comparisons)
-            direction = departing_branches(
-                (pair,),
-                t,
-                y,
-                side_at,
-                rates,
-                places,
-                moving,
-                (pair,) if pair in contacted or run.consumed_in((pair,), t) else (),
-                run.plan.units.comparisons,
-            ).get(pair)
+            located = pair in contacted or bool(run.consumed_in((pair,), t))
+            direction = departing(pair, t, y, side_at, rates, run.plan.units.comparisons, located)
             if direction is not None:
                 ranks[pair] = direction
                 self.rank_owners.setdefault(pair, []).append(name)
@@ -96,8 +90,8 @@ def key_surfaces(plan, names, moving, formulas):
     """Each lookup's key comparisons and the switches that change its member selection."""
     result = {}
     for name in names:
-        keyed = plan.keyed.get(name)
-        if keyed is None:
+        keyed = plan.collections.get(name)
+        if keyed is None or not keyed.indexed:
             continue
         guards = ()
         if not plan.fixed_filter(name):

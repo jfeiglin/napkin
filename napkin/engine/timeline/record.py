@@ -8,18 +8,16 @@ pieces of each value of a run:
   constant piece at the start, and a piece at each commit that writes it. A value of an occurrence
   has its pieces from the occurrence's start; a store that a flow of an occurrence meets has the
   pieces of its set while it moves and holds its value after.
-- **A store and the actual rate of a flow** take their pieces from the segments of their component,
-  as the run makes them, while the bounds and the faces of each segment hold (`Recorder.segment`).
-  On a straight segment (a closed form of constant rates) a store has one exact piece of its rate,
-  and a flow one constant piece. A curved segment (an exponential closed form, or the solver) gives
-  pieces with a `Curve` (`napkin/program/record.py`): the value follows a Chebyshev series of
-  degree `DEGREE` over the piece, within the tolerance of the value, and a piece is cut in two until
-  it does; a fit that comes out a line of a slope other than zero is a series of degree one, since
-  its slope is the fit's over its span (`fitted`). A solver's segment is fitted step by step: its
-  dense output is a cubic in each step, which the series holds exactly. The sparse integrator
-  (`sparse.py`) gives one piece of each value for each step from what the step computed, and reads
-  no rate again (`collocated`). The state that a segment
-  starts from opens its pieces, so a settled bound is a jump.
+- **A store and the actual rate of a flow** take their pieces from the accepted steps of their set
+  (`sparse.py`), as the run makes them. A solver's step gives one piece of each value from what the
+  step computed, and the record reads no rate again (`collocated`). A closed form of Component
+  (`continuous/kernels.py`) and a set with no stores give pieces with a `Curve`
+  (`napkin/program/record.py`): the value follows a Chebyshev series of degree `FIT_DEGREE` over the
+  piece, within the tolerance of the value, and a piece is cut in two until it does; a fit that comes
+  out a line of a slope other than zero is a series of degree one, since its slope is the fit's over
+  its span (`fitted`). So a closed form of constant rates gives a store one piece, a line, and a flow
+  one constant piece. The state that a step starts from opens its pieces, so a settled bound is a
+  jump.
 - **The family** (`family.py`) gives exact lines: a piece of each store and of each actual rate at
   each change of its line, and a piece of a request or a capacity that is a formula at each change
   of its value.
@@ -35,9 +33,7 @@ pieces of each value of a run:
   pieces of the value of the member that it selects there; below its first key it holds
   `Unavailable`. Any other keyed read is made from the histories of what can change of what it
   reads (its key, and what its members read that the inputs do not fix), as a formula is. A
-  reduction is fitted from the histories of its kept entries (`collections.history_of`): a sum of
-  lines, a count, an any, an all, a least or a greatest value of values that hold between moments
-  are exact; any other is fitted as a formula is.
+  reduction is fitted from the histories of its kept entries, as a formula is.
 - **A dynamic read** (the occurrences of an event, the flows present at an endpoint) is fitted from
   the histories of what its members project and of the fields that say when each is a member: an
   occurrence is a member from its start, a flow of an occurrence while it is active.
@@ -52,8 +48,7 @@ pieces of each value of a run:
   of pieces at its own time, never before.
 - **The time of a change** that `elapsed` reads starts with the value's creation time. The
   history of the value that `elapsed` reads carries the time of every commit that changed it
-  (`ChangeHistory`), including separate commits at one time and exact stock postings smaller than a
-  floating-point unit.
+  (`ChangeHistory`), including separate commits at one time.
 - **An occurrence that a failed commit started** holds no value in the record: the record holds the
   occurrences that its trace starts, and the commit that failed is not in it (`moment.py`).
 - **A formula, and a request or a capacity written as one,** where the recorder fits it, is fitted
@@ -61,7 +56,8 @@ pieces of each value of a run:
   one piece in the record: from its finish, the frozen value that the run gave it (D7). Between two
   times at which one of what it reads has a piece, a fitted formula is one piece
   where each of them holds its value, else it is fitted as a curve is, and a yes/no takes a piece at
-  each change, located to within the crossing tolerance of the run (`Numerics.crossing`). A formula
+  each change, which the locator places to within the crossing tolerance of the run
+  (`locate.first_change`, `Numerics.crossing`). A formula
   that only names another value has that value's history. A formula that cannot be evaluated holds
   `Unavailable` with the reason, from where it cannot be, found as a change of a yes/no is, also
   inside a piece (a membership whose moving end passes the other): its values before are kept.
@@ -70,10 +66,8 @@ pieces of each value of a run:
 the values that the request names and what their formulas read under each definition that the
 trace's commits gave them (`needed`), the ones that it keeps (`stored`); and the ledgers of the
 books, each history in the order of its key; a piece that starts at the record's end holds its
-value there (`_finished`). The budget counts the trajectory pieces and actual postings of the kept
-values, including postings at the cutoff; a value that the reader calculates uses none. At an
-inclusive cutoff, each stock can have one extra point. The point shows the exact balance. The engine
-excludes only these added points from the count. An exclusive budget stop has no such point.
+value there (`_finished`). The budget counts every piece of the kept values, a piece at the cutoff
+too; a value that the reader calculates uses none.
 If the record exceeds the budget, use the latest check time whose completed prefix fits
 (`Record.within`). The prefix includes only pieces and rounds before that time. A piece from
 a solver that publishes later counts at its own start. The manifest keeps time zero and each
@@ -95,8 +89,12 @@ formula of a finished occurrence reads its frozen piece; an elapsed clock reads 
 last committed change), depth first with no recursion, and keeps what each
 evaluation read, which a report's evidence trail follows. It never reads a fitted curve of such a
 value: a fit is checked at a few points of each piece only, so it could lose a kink between two of
-them, or a yes/no that changes and changes back. Its plan replays this record's starts and captures under
-the comparison settings of its manifest (`Plan.replay`).
+them, or a yes/no that changes and changes back. Its plan declares the occurrences that this record's
+trace starts, from their starts, as a restore declares those of a checkpoint (`RunPlan.declare_occurrence`),
+under the numerical and comparison settings of its manifest, so a value that it fits
+(`Reader.history`) has the tolerances of the run, as the recorder's fit of a formula has. A record has
+one reader, made at its first read, which every later read of it shares (`Reader.of`), and so one
+plan.
 """
 
 from __future__ import annotations
@@ -104,6 +102,7 @@ from __future__ import annotations
 import math
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
+from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass, replace
 from fractions import Fraction
@@ -112,38 +111,48 @@ from operator import attrgetter, itemgetter
 
 import numpy as np
 from numpy.polynomial import chebyshev
-from scipy.integrate._ivp.radau import C
 
 from ...core import evaluation
 from ...core import expr as nodes
 from ...core.comparisons import Comparisons
-from ...core.errors import ExpressionError
+from ...core.errors import ExpressionError, digits
 from ...core.evaluation import ARITHMETIC, failure
 from ...core.units import UnitRegistry, UnitSystem, rational
 from ...expressions import evaluate
 from ...program import parts as p
-from ...program.config import Configuration, Numerics, Request
+from ...program.config import Configuration, Request
 from ...program.parts import DistributionType, OccurrenceType
 from ...program.proofs import always
-from ...program.record import ChangeHistory, Curve, Entry, History, Key, Manifest, Piece, Record, Unavailable
-from ..continuous.integrate import crossing_time, switch_layers, switch_pairs
-from ..continuous.kernels import Affine, MatrixExponential
-from ..errors import SimulationError
-from .collections import dynamic_value, exact_member, history_of, index_of, kept, known, looked_up, reduced
+from ...program.record import (
+    KINDS,
+    ChangeHistory,
+    Curve,
+    Entry,
+    History,
+    Key,
+    Manifest,
+    Piece,
+    Record,
+    Unavailable,
+    charged,
+)
+from ..continuous.integrate import corners, switch_layers
+from ..continuous.scipy_adapter import C
+from ..failures import InternalFault, SimulationError
+from ..locate import CROSSING, crossing_time, first_change
+from ..numerics import FIT_DEGREE, FIT_MOST_CUTS, FIT_RELATIVE, FIT_SAMPLED, FIT_SHORTEST
+from .collections import Members, at_or_below, known
 from .plan import (
     BUILTINS,
     CHANGED,
-    DYNAMIC,
     FORMULA,
-    LOOKUP,
     RATE,
-    REDUCE,
     SIDES,
     Plan,
+    RunPlan,
     name_of,
 )
 from .reads import Reads, lazily
-from .stocks import exact_posting
 
 # What evaluating a formula can raise: it then holds `Unavailable` with the reason.
 FAILURES = (ExpressionError, ArithmeticError, ValueError, LookupError, SimulationError)
@@ -175,27 +184,16 @@ def _freeze_pieces(pieces, finish, value):
     pieces.append((finish, value, 0.0))
 
 
-DEGREE = 8
 # The points of a fit on [-1, 1], and the points between them at which a fit is checked, with the
 # start of the piece. The end of a piece is the start of the next, whose value can jump there.
-_NODES = np.cos(np.pi * (np.arange(DEGREE + 1) + 0.5) / (DEGREE + 1))[::-1]
-_CHECKS = np.cos(np.pi * np.arange(1, DEGREE + 2) / (DEGREE + 1))[::-1]
+_NODES = np.cos(np.pi * (np.arange(FIT_DEGREE + 1) + 0.5) / (FIT_DEGREE + 1))[::-1]
+_CHECKS = np.cos(np.pi * np.arange(1, FIT_DEGREE + 2) / (FIT_DEGREE + 1))[::-1]
 # The same interpolation applies to every column of sampled values. The check matrix gives the
 # rise of a series from the start of its piece to each check.
-_FIT_MATRIX = np.linalg.inv(chebyshev.chebvander(_NODES, DEGREE))
-_CHECK_MATRIX = chebyshev.chebvander(_CHECKS, DEGREE) - chebyshev.chebvander(-1.0, DEGREE)
-# A piece shorter than this, in hours, is not cut again: it holds what the fit gives.
-SHORTEST = 1e-9
-# A fit holds a value to its tolerance, or to this part of its largest size in the piece, which
-# the roundoff of a value far from zero allows.
-RELATIVE = 1e-12
-# The most cuts of one value in one fit: a value that needs more is a failure (`fitted`).
-MOST = 4096
-# A float holds a time only to its spacing there, so a value that moves at a rate r is sampled only
-# to within about r times that spacing. A check of a fit allows this many such spacings.
-SAMPLED = 4
+_FIT_MATRIX = np.linalg.inv(chebyshev.chebvander(_NODES, FIT_DEGREE))
+_CHECK_MATRIX = chebyshev.chebvander(_CHECKS, FIT_DEGREE) - chebyshev.chebvander(-1.0, FIT_DEGREE)
 # The sample interval on each side of a check: the check at the start of a piece has none before it.
-_AROUND = np.maximum(np.arange(DEGREE + 1) - 1, 0)
+_AROUND = np.maximum(np.arange(FIT_DEGREE + 1) - 1, 0)
 # The fields of a flow, a route and an endpoint, and of a leg of a route, which is the positive part of
 # the route's rate and request in its direction (spec, "What each scope can see").
 FIELDS = ('actual_rate', 'request', 'capacity')
@@ -209,14 +207,14 @@ def _times(start, end, points):
 
 
 def _sampled(times, nodes, start, end):
-    """For each check of each value: `SAMPLED` spacings of a float time on the piece, times the slope
+    """For each check of each value: `FIT_SAMPLED` spacings of a float time on the piece, times the slope
     between the two samples around the check. The slope is local, so a steep part of a piece does not
     widen the allowance of a check in a quiet part."""
     steps = np.diff(times)[:, None]
     rises = np.abs(np.diff(nodes, axis=0))
     with np.errstate(divide='ignore', invalid='ignore'):
         slopes = np.where(steps > 0, rises / steps, 0.0)
-    return SAMPLED * np.spacing(max(abs(start), abs(end))) * slopes[_AROUND]
+    return FIT_SAMPLED * np.spacing(max(abs(start), abs(end))) * slopes[_AROUND]
 
 
 def _product(matrix, columns):
@@ -228,7 +226,7 @@ def _product(matrix, columns):
 def fitted(values, start, end, tolerance, names=None):
     """The pieces of k values from `start` to `end`: one list for each value, each piece a (time,
     value, rate). `values(times)` gives an array of one row for each time; `tolerance` holds one
-    number for each value, which a fit may widen to `RELATIVE` of the value's largest size in the
+    number for each value, which a fit may widen to `FIT_RELATIVE` of the value's largest size in the
     piece. A value that the series holds as a constant has the rate 0, and any other a `Curve` in
     its place, which the record's piece keeps in its own field (`_history`): a line too, as a series
     of degree one, since its slope is the fit's over the span that it was fitted to, and so follows
@@ -240,8 +238,8 @@ def fitted(values, start, end, tolerance, names=None):
 
     A check allows a value at least the error that the times of its samples give (`_sampled`): a
     value that moves fast at a late time changes within the spacing of a float time, and no fit can
-    hold it closer than that. A piece shorter than `SHORTEST` is not checked: it holds what its fit
-    gives. A value whose fit still misses after `MOST` cuts of it is a failure, by its name in
+    hold it closer than that. A piece shorter than `FIT_SHORTEST` is not checked: it holds what its fit
+    gives. A value whose fit still misses after `FIT_MOST_CUTS` cuts of it is a failure, by its name in
     `names`: no value of a real run comes near that many (a formula's failure makes it unavailable
     there, `_numbers`)."""
     found = [[] for _ in tolerance]
@@ -252,22 +250,24 @@ def fitted(values, start, end, tolerance, names=None):
         times = _times(a, b, _NODES)
         nodes = values(times)[:, columns]
         coefficients = _product(_FIT_MATRIX, nodes)
-        allowed = np.maximum(tolerance[columns], RELATIVE * np.max(np.abs(nodes), axis=0))
-        checked = np.full(len(columns), b - a > SHORTEST)
+        allowed = np.maximum(tolerance[columns], FIT_RELATIVE * np.max(np.abs(nodes), axis=0))
+        checked = np.full(len(columns), b - a > FIT_SHORTEST)
         if checked.any():
             checks = values(_times(a, b, _CHECKS))[:, columns]
             first = checks[0]
-            widened = np.maximum(allowed, RELATIVE * np.max(np.abs(checks), axis=0))
+            widened = np.maximum(allowed, FIT_RELATIVE * np.max(np.abs(checks), axis=0))
             allowed = np.where(checked, widened, allowed)
             made = _product(_CHECK_MATRIX, coefficients) + first
             sampled = np.maximum(allowed, _sampled(times, nodes, a, b))
             missed = checked & np.any(np.abs(made - checks) > sampled, axis=0)
             if missed.any():
-                over = columns[missed & (cuts[columns] >= MOST)]
+                over = columns[missed & (cuts[columns] >= FIT_MOST_CUTS)]
                 if len(over):
                     name = names[int(over[0])] if names is not None else 'a value'
                     raise SimulationError(
-                        f'the fit of {name} from {a:g} to {b:g} h needed more than {MOST} cuts'
+                        f'the fit of {name} from {digits(a)} to {digits(b)} h needed more than '
+                        f'{FIT_MOST_CUTS} cuts',
+                        kind='fit_limit',
                     )
                 middle = 0.5 * (a + b)
                 pending += [(middle, b, columns[missed]), (a, middle, columns[missed])]
@@ -286,10 +286,11 @@ def fitted(values, start, end, tolerance, names=None):
 
 def _piece(a, length, first, series, allowed, constant):
     """The piece from `a` of a value that opens at `first` and follows the Chebyshev `series` over
-    `length` hours, within `allowed`. A value held identically is a constant: interpolation roundoff
-    could give it a slope. A series within its allowance of a line is a line: its slope is the first
-    coefficient over the half of the span; a constant is what any fit of it gives, and a line of
-    another slope is the series of degree one (`fitted`)."""
+    `length` hours, within `allowed`: the allowance of a fit (`fitted`), or the roundoff of the values
+    that a solver's step computed (`collocated`). A value held identically is a constant:
+    interpolation roundoff could give it a slope. A series within its allowance of a line is a line:
+    its slope is the first coefficient over the half of the span; a constant is what any fit of it
+    gives, and a line of another slope is the series of degree one (`fitted`)."""
     if constant:
         return (a, first, 0.0)
     if np.all(np.abs(series[2:]) <= allowed / 16):
@@ -309,127 +310,55 @@ _THROUGH = {
 }
 
 
-def collocated(start, length, rows, tolerance, jumps=False):
+def collocated(start, length, rows, jumps=None):
     """The piece of each of k values over one solver step from `start`, of `length` hours, from what
     the step computed: `rows` (4 by k) holds each value at the step's start and at its three nodes.
-    Each piece is the cubic through the four, by the rules of `_piece`: a store's dense output
-    exactly, and over the whole step a rate's books. The record reads no value again.
+    Each piece is the cubic through the four: a store's dense output exactly, and over the whole step
+    a rate's books. The record reads no value again. The cubic is what the step computed, not a fit
+    within a tolerance: it is a line only where the four values are on a line to their roundoff
+    (`FIT_RELATIVE` of the largest, `_piece`). A tolerance of the value could hold a curved value as a
+    line, off the step by up to an eighth of the tolerance between the step's ends.
 
-    With `jumps` (rates), a value whose start is further from the quadratic through its nodes than
-    the nodes are from one another (and than its tolerance) jumped at the start, as a flow does that
-    begins to ask there: its piece is that quadratic, which the step integrated, and it opens where
-    the quadratic starts."""
+    With `jumps`, the tolerance of each value (the rates), a value whose start is further from the
+    quadratic through its nodes than the nodes are from one another (and than its tolerance) jumped
+    at the start, as a flow does that begins to ask there: its piece is that quadratic, which the step
+    integrated, and it opens where the quadratic starts."""
     rows = np.asarray(rows, dtype=float)
     coefficients = _product(_THROUGH[4], rows)
     first = rows[0].copy()
-    allowed = np.maximum(np.asarray(tolerance, dtype=float), RELATIVE * np.max(np.abs(rows), axis=0))
+    roundoff = FIT_RELATIVE * np.max(np.abs(rows), axis=0)
     constant = np.all(rows == rows[0], axis=0)
-    if jumps:
+    if jumps is not None:
         nodes = rows[1:]
         quadratic = _product(_THROUGH[3], nodes)
         opening = chebyshev.chebval(-1.0, quadratic)
+        allowed = np.maximum(np.asarray(jumps, dtype=float), roundoff)
         jumped = np.abs(rows[0] - opening) > np.maximum(allowed, np.ptp(nodes, axis=0))
         if jumped.any():
             level = np.all(nodes == nodes[0], axis=0)
             coefficients[:, jumped] = np.vstack([quadratic, np.zeros(quadratic.shape[1])])[:, jumped]
             first[jumped] = np.where(level, nodes[0], opening)[jumped]
             constant[jumped] = level[jumped]
+            roundoff[jumped] = FIT_RELATIVE * np.max(np.abs(nodes), axis=0)[jumped]
     return [
-        [_piece(start, length, float(first[j]), coefficients[:, j], allowed[j], constant[j])]
+        [_piece(start, length, float(first[j]), coefficients[:, j], roundoff[j], constant[j])]
         for j in range(rows.shape[1])
     ]
 
 
-_FIT_ROWS, _CHECK_ROWS, _AROUND_ROWS = _FIT_MATRIX.tolist(), _CHECK_MATRIX.tolist(), _AROUND.tolist()
-
-
-def _summed(row, column):
-    """One row of `_product` for one column: the products added from the first, in order."""
-    total = row[0] * column[0]
-    for k in range(1, len(column)):
-        total += row[k] * column[k]
-    return total
-
-
-def _largest(numbers):
-    """`np.max(np.abs(numbers))`: a NaN wins, as in numpy."""
-    found = abs(numbers[0])
-    for number in numbers[1:]:
-        size = abs(number)
-        if size > found or size != size:
-            found = size
-    return found
-
-
-def _maximum(a, b):
-    """`np.maximum(a, b)` of two numbers: a NaN wins, as in numpy."""
-    if a != a:
-        return a
-    if b != b:
-        return b
-    return b if b > a else a
-
-
-def _fitted_one(sample, start, end, tolerance, name='a value'):
-    """`fitted` of one value (a formula, or the gap of two operands of a min or a max) in floats: the
-    same samples, the same sums in the same order and the same checks, without numpy's work on
-    arrays of nine numbers, which costs more than the arithmetic. `sample(times)` gives the value at
-    each of the (numpy) `times`, so each input is read at the same times as before."""
-    found, pending, cuts = [], [(start, end)], 0
-    while pending:
-        a, b = pending.pop()
-        times = _times(a, b, _NODES)
-        nodes = sample(times)
-        coefficients = [_summed(row, nodes) for row in _FIT_ROWS]
-        allowed = _maximum(tolerance, RELATIVE * _largest(nodes))
-        if b - a > SHORTEST:
-            checks = sample(_times(a, b, _CHECKS))
-            first = checks[0]
-            allowed = _maximum(allowed, RELATIVE * _largest(checks))
-            made = [_summed(row, coefficients) + first for row in _CHECK_ROWS]
-            # The allowance of each check for the spacing of float times (`_sampled`).
-            spacing = SAMPLED * np.spacing(max(abs(a), abs(b)))
-            slopes = []
-            for k in range(DEGREE):
-                step = times[k + 1] - times[k]
-                slopes.append(abs(nodes[k + 1] - nodes[k]) / step if step > 0 else 0.0)
-            if any(
-                abs(made[k] - checks[k]) > _maximum(allowed, spacing * slopes[_AROUND_ROWS[k]])
-                for k in range(DEGREE + 1)
-            ):
-                if cuts >= MOST:
-                    raise SimulationError(
-                        f'the fit of {name} from {a:g} to {b:g} h needed more than {MOST} cuts'
-                    )
-                middle = 0.5 * (a + b)
-                pending += [(middle, b), (a, middle)]
-                cuts += 1
-                continue
-            constant = all(node == first for node in nodes) and all(check == first for check in checks)
-        else:
-            first = sample(np.array([a]))[0]
-            constant = all(node == first for node in nodes)
-        if constant:
-            # Interpolation roundoff can give an identically held threshold a nonzero slope.
-            found.append((a, float(first), 0.0))
-        elif all(abs(c) <= allowed / 16 for c in coefficients[2:]):
-            slope = float(coefficients[1]) * 2.0 / (b - a) if b > a else 0.0
-            line = Curve(b - a, (float(coefficients[0]), float(coefficients[1])))
-            found.append((a, float(first), 0.0 if slope == 0 else line))
-        else:
-            found.append((a, float(first), Curve(b - a, tuple(float(c) for c in coefficients))))
-    return sorted(found, key=lambda piece: piece[0])
+def _fitted_value(value, start, end, tolerance):
+    """`fitted` of one value (a formula, or the gap of two operands of a min or a max) from `value(t)`,
+    its value at a time: the pieces of one column, to the one number of `tolerance`."""
+    (pieces,) = fitted(
+        lambda times: np.array([[value(t)] for t in times], dtype=float), start, end, tolerance
+    )
+    return pieces
 
 
 def _layers(node):
-    """The operands of each min, max, clip and abs of a node, in layers (`switch_layers`): the corners
-    that a fit of the node finds first (`_bend_times`)."""
-    pairs = dict.fromkeys(
-        pair
-        for branch in nodes.breadth_first(node)
-        if isinstance(branch, nodes.Call) and branch.function in ('min', 'max', 'clip', 'abs')
-        for pair in switch_pairs(branch)
-    )
+    """The corners of the operations of a node that are made of smooth pieces (`integrate.corners`), in
+    layers (`switch_layers`): the corners that a fit of the node finds first (`_bend_times`)."""
+    pairs = dict.fromkeys(pair for branch in nodes.breadth_first(node) for pair in corners(branch))
     return switch_layers(tuple(pairs), {})
 
 
@@ -463,12 +392,12 @@ def _bend_times(layers, operand, start, end, tolerance, crossing):
                     raise LookupError('an operand has no recorded value here')
                 difference = float(values[0]) - float(values[1])
                 if not math.isfinite(difference):
-                    raise ValueError('a difference of branch operands is not finite')
+                    raise ArithmeticError('a difference of branch operands is not finite')
                 return difference
 
             for a, b in pairwise(bounds):
                 try:
-                    pieces = _fitted_one(lambda times: [gap(t) for t in times], a, b, tolerance[0])
+                    pieces = _fitted_value(gap, a, b, tolerance)
                     for origin, _, curve in pieces:
                         if not isinstance(curve, Curve):
                             continue
@@ -506,7 +435,7 @@ def _bend_times(layers, operand, start, end, tolerance, crossing):
 
 
 def _line_number(value):
-    return isinstance(value, (float, int, Fraction)) and not isinstance(value, bool)
+    return isinstance(value, (float, int)) and not isinstance(value, bool)
 
 
 def recorded_piece(t, value, rate):
@@ -549,14 +478,8 @@ def _compact(pieces):
             if not isinstance(rate, Curve) and rate == r0:
                 if rate == 0 and value == v0:
                     continue
-                if rate != 0 and _line_number(v0) and _line_number(value):
-                    continued = (
-                        v0 + rational(r0) * (rational(t) - rational(t0))
-                        if isinstance(v0, Fraction)
-                        else v0 + r0 * (t - t0)
-                    )
-                    if continued == value:
-                        continue
+                if rate != 0 and _line_number(v0) and _line_number(value) and v0 + r0 * (t - t0) == value:
+                    continue
         kept.append((t, value, rate))
     return kept
 
@@ -655,7 +578,11 @@ class Recorder:
         self._fitted, self._elapsed = set(), set()
 
     def entry(self, t, kind, part, owner='', **details):
-        """One entry of the trace, in the round where the run is (`round`: 0 is the setup)."""
+        """One entry of the trace, in the round where the run is (`round`: 0 is the setup), of one of the
+        kinds of a record (`record.KINDS`): any other kind is a defect of the engine (`InternalFault`),
+        and the trace stays as it was."""
+        if kind not in KINDS:
+            raise InternalFault(f'{kind!r} is no kind of an entry of a record (record.KINDS)')
         self.trace.append(Entry(t, self.round, kind, part, owner, tuple(details.items())))
         if kind == 'start':
             # A predeclared occurrence can become visible without growing plan.values.
@@ -697,56 +624,6 @@ class Recorder:
         self._dirty.add(store)
         self._from = min(self._from, t)
 
-    def segment(self, component, segment, stores, flows):
-        """The pieces of the stores and the flows of a component over one of its segments."""
-        start, end, solution = segment.start, segment.end, segment.solution
-        if end <= start:
-            for k, name in enumerate(stores):
-                self.add_pieces(name, [(start, float(segment.last[k]), 0.0)])
-            return
-        context = component.context
-        if isinstance(solution, (Affine, MatrixExponential)):
-            curved = set()
-            if isinstance(solution, MatrixExponential):
-                curved = {int(i) for i in solution.columns[solution.rows]}
-            for k, name in enumerate(stores):
-                if k not in curved:
-                    self.add_pieces(name, [(start, float(segment.first[k]), float(solution.slope[k]))])
-            spans = [(start, end)]
-        else:
-            curved = set(range(len(stores)))
-            steps = segment.numerical.t
-            spans = list(pairwise(steps))
-        if curved:
-            order = sorted(curved)
-            tolerance = np.array([self.tolerance[stores[k]] for k in order])
-
-            def states(times):
-                return np.array([context.project(solution(at))[order] for at in times])
-
-            for a, b in spans:
-                fits = fitted(states, float(a), float(b), tolerance, [stores[k] for k in order])
-                for k, pieces in zip(order, fits):
-                    if a == start:
-                        pieces[0] = (start, float(segment.first[k]), pieces[0][2])
-                    self.add_pieces(stores[k], pieces)
-        if not flows:
-            return
-        if isinstance(solution, Affine):
-            rates = component.delivered(segment, [0.5 * (start + end)])[0]
-            for k, name in enumerate(flows):
-                self.add_pieces(name, [(start, float(rates[k]), 0.0)])
-            return
-        tolerance = np.array([self.tolerance[name] for name in flows])
-        for a, b in spans:
-            for name, pieces in zip(
-                flows,
-                fitted(
-                    lambda times: component.delivered(segment, times), float(a), float(b), tolerance, flows
-                ),
-            ):
-                self.add_pieces(name, pieces)
-
     def boundary(self, end, *, internal=False):
         """Commit available rows. Fit formulas when the incoming producers have all published."""
         ways = self.run.ways
@@ -779,29 +656,22 @@ class Recorder:
             ways.project(self, end)
             prefix = self.record(end, pause=Entry(end, self.round, 'pause', '', ''), ongoing=True)
             if prefix.failure is None:
-                raise AssertionError('a committed overrun must exceed the piece budget')
+                raise InternalFault('a committed overrun must exceed the piece budget')
             raise HistoryFull(prefix)
 
     def check_budget(self, end):
-        """Only irrevocable pieces count. A later round can replace a landing at this time."""
+        """Whether the record so far is past the budget of its pieces, as the record counts them
+        (`charged`). Only irrevocable pieces count: those before `end`, as a later round can replace a
+        landing at this time, and of a value that the recorder works out, those before the time to
+        which it worked the value out (`_as_of`). The count of every piece that `_put` keeps is the
+        first test."""
         limit = self.plan.configuration.request.pieces
         if self._total <= limit:
             return False
-        total = 0
-        for name, count in self._counted.items():
-            if count:
-                through = (self._as_of or 0.0) if name in self._derived else end
-                pieces = self._histories[name].pieces
-                total += bisect_left(pieces, through, key=_piece_time)
-                if total > limit:
-                    return True
-        return False
-
-    def _posted_value(self, name, t, value):
-        """Keep a physical posting's exact intercept when its public float loses a remainder."""
-        if self.run is None:
-            return value
-        return exact_posting(self.run.stock_state.balances.get(name), t, value)
+        counted = [name for name, count in self._counted.items() if count]
+        raw = [self._histories[name] for name in counted if name not in self._derived]
+        derived = [self._histories[name] for name in counted if name in self._derived]
+        return charged(raw, end) + charged(derived, self._as_of or 0.0) > limit
 
     def saved_pieces(self, end=None):
         """Raw openings through the checkpoint, each in its original polynomial basis."""
@@ -831,7 +701,7 @@ class Recorder:
 
     def add(self, name, t, value, rate):
         """One piece of a value, which a run gives as it goes."""
-        self._writable(name).append((t, self._posted_value(name, t, value), rate))
+        self._writable(name).append((t, value, rate))
         self._raw_due.add(name)
         self._dirty.add(name)
         self._from = min(self._from, t)
@@ -839,8 +709,6 @@ class Recorder:
     def add_pieces(self, name, pieces):
         """Pieces of a value, which a run gives as it goes."""
         if pieces:
-            if self.run is not None and name in self.run.stock_state.balances:
-                pieces = [(t, self._posted_value(name, t, value), rate) for t, value, rate in pieces]
             self._writable(name).extend(pieces)
             self._raw_due.add(name)
             self._dirty.add(name)
@@ -890,7 +758,8 @@ class Recorder:
         derived = {
             n
             for n in wanted
-            if plan.values[n].kind in (CHANGED, FORMULA, REDUCE, LOOKUP, DYNAMIC)
+            if plan.values[n].kind in (CHANGED, FORMULA)
+            or n in plan.collections
             or (plan.values[n].kind == RATE and plan.values[n].node is not None)
             or n in plan.defined
         }
@@ -917,12 +786,13 @@ class Recorder:
                 reads |= {f'{owner}.active', f'{owner}.started'} - {name}
             for key in reads:
                 self._readers[key].append(name)
+            collection = plan.collections.get(name)
             if name in plan.defined or (
                 name in fitted
                 and (
                     (value.node is not None and 't' in nodes.names(value.node))
-                    or value.kind == DYNAMIC
-                    or (name in plan.keyed and plan._chosen(plan.keyed[name]) is None)
+                    or (collection is not None and collection.dynamic)
+                    or (collection is not None and collection.indexed and plan.chosen(name) is None)
                 )
             ):
                 self._clock.add(name)
@@ -1050,12 +920,8 @@ class Recorder:
             pieces = self._defined(name, histories, stop, start=start)
         elif value.kind == RATE:
             pieces = self._rate_interval(name, histories, start, stop)
-        elif value.kind == REDUCE:
-            pieces = self._reduction(name, histories, stop, start=start)
-        elif value.kind == LOOKUP:
-            pieces = self._lookup(name, histories, stop, start=start)
-        elif value.kind == DYNAMIC:
-            pieces = self._dynamic_rows(name, histories, start, stop)
+        elif name in plan.collections:
+            pieces = self._collection(name, histories, start, stop)
         else:
             pieces = self._binding_rows(name, value, histories, birth, start, stop)
         if finish is not None and finish <= end:
@@ -1174,19 +1040,19 @@ class Recorder:
             request.horizon,
             request.everything,
             request.keys,
-            plan.units.comparisons.factor,
             tuple(sorted(plan.comparison_scales.items())),
             tuple(sorted(self.run.unchecked_time_rates.items())) if self.run is not None else (),
             (*self.fits.ends, end) if end > self.fits.ends[-1] else tuple(self.fits.ends),
+            plan.configuration.method,
+            plan.numerics,
+            residues=self.run.books.totals() if self.run is not None else (),
         )
         made = Record(manifest, tuple(held), trace, failure)
         if not ongoing:
-            if self.run is not None:
-                made = self.run.stock_state.project(made, self)
             made = _finished(made)
         # At a provisional end the recorded outgoing slopes still count. At a true end
         # they become held points, as do the retained pieces when the budget ends a run.
-        # Record.within charges the trajectory and real postings, including at a pause.
+        # Record.within counts every piece, including at a pause.
         bounded = made.within(request.pieces)
         return bounded if bounded is made else requested(bounded, plan.program)
 
@@ -1198,12 +1064,24 @@ class Recorder:
             return History(key, (Piece(*pieces[0]),))
         return History(key, tuple(recorded_piece(*piece) for piece in _compact(pieces)))
 
+    def _collection(self, name, histories, start, end):
+        """The pieces of a read of a collection (`collections.Collection`): of one of members that
+        change in a run, from what it reads at each time (`_dynamic_rows`); of a reduction of
+        resolved entries, from the histories of its kept entries (`_reduction`); of a keyed read, from
+        the pieces of the entry that it selects (`_lookup`)."""
+        collection = self.plan.collections[name]
+        if collection.dynamic:
+            return self._dynamic_rows(name, histories, start, end)
+        if not collection.selects:
+            return self._reduction(name, histories, end, start=start)
+        return self._lookup(name, histories, end, start=start)
+
     def _lookup(self, name, histories, end, *, start=0.0):
         """The pieces of a keyed read: of a stepped one, over each of its key intervals, the pieces of
         the value of the member that it selects there (below its first key `Unavailable`); of any
         other, from the histories of what it reads, as a formula's."""
         plan, run = self.plan, self.run
-        keyed = plan.keyed[name]
+        keyed = plan.collections[name]
         boolean = plan.values[name].boolean
         try:
             stepped = run.stepped_of(name) if plan.stepped(name) else None
@@ -1215,11 +1093,11 @@ class Recorder:
             # What can change of what it reads has a history; what the inputs fix holds its start. A
             # constant key over the natural keys reads the entry that it selects alone (`Plan.reads`),
             # so a chain of such reads reads one history a link.
-            index = run.index_for(name)
+            members = keyed.present(run)
 
             def compute(env):
                 value = lambda read: env[read] if read in env else run.value_of(read)  # noqa: E731
-                return looked_up(keyed, value, plan.units, env['t'], index)
+                return keyed.value(value, plan.units, env['t'], members)
 
             return self.formula(
                 name,
@@ -1237,7 +1115,7 @@ class Recorder:
             stepped.place(start)
         except ExpressionError as problem:
             pieces.append((start, Unavailable(str(problem)), 0.0))
-        for k in range(max(0, bisect_right(times, start) - 1), bisect_right(times, end)):
+        for k in range(max(0, at_or_below(times, start)), at_or_below(times, end) + 1):
             a = max(float(times[k]), start)
             b = min(float(times[k + 1]), end) if k + 1 < len(times) else end
             if k + 1 < len(times) and times[k + 1] <= a:
@@ -1250,69 +1128,37 @@ class Recorder:
         return pieces
 
     def _reduction(self, name, histories, end, *, start=0.0):
-        """Use each member's representation only where that piece is in force."""
+        """The pieces of a reduction of resolved entries, fitted from the histories of its kept entries
+        as a formula is (`formula`)."""
         plan = self.plan
-        reduction = plan.reductions[name]
+        reduction = plan.collections[name]
         try:
-            entries = self.run.kept_of(name)
+            members = reduction.present(self.run)
         except FAILURES as problem:
             return [(start, Unavailable(str(problem)), 0.0)]
+        entries = members.entries
         if reduction.names is None:
             return [(start, len(entries), 0.0)]
-        reads = [reduction.names[k] for k in entries]
+        reads = reduction.asked(members)
         if not reads:
             try:
-                return [(start, reduced(reduction, histories.__getitem__, plan.units, entries), 0.0)]
+                return [(start, reduction.value(histories.__getitem__, plan.units, start, members), 0.0)]
             except FAILURES as problem:
                 return [(start, Unavailable(str(problem)), 0.0)]
-
-        members = []
-        switches = set()
-        for read in reads:
-            rows = []
-            previous = None
-            for piece in _window(histories[read].pieces, start, end):
-                shape = piece.curve or piece.rate
-                use_exact = exact_member(reduction.op, piece.value, shape)
-                if use_exact != previous and piece.t > start:
-                    switches.add(piece.t)
-                previous = use_exact
-                rows.append((piece.t, piece.value, shape))
-            members.append(rows)
-
-        pieces = []
-        breaks = sorted(switches)
-        for a, next_break in pairwise([start, *breaks, None]):
-            b = end if next_break is None else next_break
-            rows = []
-            for member in members:
-                part = _window(member, a, b, key=itemgetter(0))
-                if next_break is not None:
-                    part = part[: bisect_left(part, b, key=itemgetter(0))]
-                rows.append(part)
-            found = history_of(reduction, entries, rows, b)
-            if found is None:
-                found = self.formula(
-                    name,
-                    histories,
-                    b,
-                    reads,
-                    lambda env: reduced(reduction, env.__getitem__, plan.units, entries),
-                    plan.values[name].boolean,
-                    start=a,
-                )
-            pieces.extend(row for row in found if next_break is None or row[0] < b)
-        birth = plan.start_of(name)
-        if pieces and pieces[0][0] < birth:
-            # Exact lines can carry their native origin across an ordinary observation.
-            # An occurrence cannot borrow a member's line from before its own birth.
-            pieces = _native_rows(self._history(plan.values[name].key, pieces), birth, birth, end)
-        return pieces
+        return self.formula(
+            name,
+            histories,
+            end,
+            reads,
+            lambda env: reduction.value(env.__getitem__, plan.units, env['t'], members),
+            plan.values[name].boolean,
+            start=start,
+        )
 
     def _dynamic_rows(self, name, histories, start, end):
         """Read membership and each projected value only where the binding is live."""
         plan = self.plan
-        dynamic = plan.dynamic[name]
+        dynamic = plan.collections[name]
 
         def point(t, readers):
             def value(read):
@@ -1320,10 +1166,10 @@ class Recorder:
                     raise LookupError(f'the record holds no value of {read}')
                 return known(readers[read](t))
 
-            members = plan.members_at(dynamic.source, value, t)
-            return dynamic_value(dynamic, members, plan, value, t, plan.units)
+            members = Members(plan.members_at(dynamic.source, value, t))
+            return dynamic.value(value, plan.units, t, members, plan)
 
-        reads = tuple(sorted(plan.dynamic_reads(name)))
+        reads = tuple(sorted(dynamic.reads(plan)))
         return self.formula(name, histories, end, reads, start=start, point=point)
 
     def formula(
@@ -1485,7 +1331,7 @@ def stored(plan, name):
     time of a change: `Reader.evaluates`)."""
     value = plan.original(name)
     return (
-        value.kind not in (FORMULA, REDUCE, LOOKUP, DYNAMIC, CHANGED)
+        (value.kind not in (FORMULA, CHANGED) and name not in plan.collections)
         or name in plan.defined
         or (value.kind == FORMULA and plan.occurrence_of(name) is not None)
     )
@@ -1498,10 +1344,11 @@ def needed(plan, names, definitions):
     time of a change follows, and the fields that say when each occurrence among them is. Each name
     adds what it reads directly (`Plan.reads` of its declared value, and the node of each
     definition), which the walk follows in turn, so a chain is walked once, and not once for each of
-    its links. A keyed read adds all that the reader reads of it (`Keyed.reads`: the tests of its
-    entries, their keys, its key and the value of each entry that it can select), what the inputs fix
-    included: `Plan.reads` gives only what can change of it, which is what a run follows, and a
-    record holds a value that the inputs fix only where something needs it."""
+    its links. A read of a collection adds all that the reader reads of it (`Collection.reads`: of a
+    keyed read the tests of its entries, their keys, its key and the value of each entry that it can
+    select; of a dynamic read what its members project, and when they are members), what the inputs
+    fix included: `Plan.reads` gives only what can change of a keyed read, which is what a run
+    follows, and a record holds a value that the inputs fix only where something needs it."""
     found = set()
     pending = list(names)
     while pending:
@@ -1511,9 +1358,9 @@ def needed(plan, names, definitions):
         found.add(name)
         value = plan.values[name]
         kind = value.kind
-        if kind == LOOKUP:
-            pending.extend(plan.keyed[name].reads())
-        elif kind in (FORMULA, REDUCE) or (kind == RATE and value.node is not None):
+        if name in plan.collections:
+            pending += sorted(plan.collections[name].reads(plan))
+        elif kind == FORMULA or (kind == RATE and value.node is not None):
             pending.extend(plan.reads(name))
         if name in definitions:
             for _, value in definitions.get(name, ()):
@@ -1521,8 +1368,6 @@ def needed(plan, names, definitions):
                     pending.extend(set(nodes.names(value.node)) - {'t'})
         elif kind == CHANGED:
             pending += sorted(plan.reads(name))  # the value that it follows
-        elif kind == DYNAMIC:
-            pending += sorted(plan.dynamic_reads(name))  # what its members project, and when
         owner = plan.occurrence_of(name)
         if owner is not None:
             pending += [f'{owner}.started', f'{owner}.active']
@@ -1574,22 +1419,23 @@ def _order(history):
 
 
 def _switches(at, a, b, first, crossing):
-    """The pieces of a yes/no or a text from a to b: one at a, and one at each change, which
-    bisection locates between the points of a fit to within the crossing tolerance. `Unavailable` is
-    one value whatever its reason: a stretch where the value cannot be evaluated keeps the reason
-    that it has where it starts."""
+    """The pieces of a yes/no or a text from a to b: one at a, and one at each change, which the
+    locator places between the points of a fit to within the crossing tolerance
+    (`locate.first_change`). `Unavailable` is one value whatever its reason: a stretch where the
+    value cannot be evaluated keeps the reason that it has where it starts."""
     pieces, value = [(a, first, 0.0)], first
     points = np.concatenate([[a], _times(a, b, _CHECKS[1:-1]), [b]])
     for before, after in pairwise(points):
         if _same(at(after), value):
             continue
-        left, right = before, after
-        while right - left > crossing:
-            middle = 0.5 * (left + right)
-            if _same(at(middle), value):
-                left = middle
-            else:
-                right = middle
+
+        def kept(t, held=value):
+            return 1.0 if _same(at(t), held) else -1.0
+
+        # The value that the piece holds at before, another at after. Two points of a span of a few
+        # floats can be one time, which holds no change: the change is at it.
+        found = first_change(kept, before, after, place=CROSSING, crossing=crossing, accepted=(1.0, -1.0))
+        right = after if found is None else found
         value = at(right)
         pieces.append((right, value, 0.0))
     return pieces
@@ -1611,7 +1457,7 @@ def _numbers(at, tried, a, b, first, tolerance, crossing):
 
     def fit(c, d):
         try:
-            return _fitted_one(lambda ts: [float(at(t)) for t in ts], c, d, tolerance[0])
+            return _fitted_value(lambda t: float(at(t)), c, d, tolerance)
         except FAILURES as problem:
             return [(c, Unavailable(str(problem)), 0.0)]
 
@@ -1906,16 +1752,30 @@ def absent(key, found):
     return None
 
 
-def named(program, key, plan=None):
+def named(program, key):
     """The declared unit and the scale of the value at a key (`declared`), once the key is checked as
-    a reader checks it (`Reader.checked`) against a plan of the program (`plan`, else a new one):
-    it names a value that a run of the program holds, or a property that the program leaves out,
-    whose read gives the reason (`absent`). Any other key is a KeyError that says why. A key of an
+    a reader checks it (`Reader.checked`) against a plan of the program for no run (`_unrun`): it
+    names a value that a run of the program holds, or a property that the program leaves out, whose
+    read gives the reason (`absent`). Any other key is a KeyError that says why. A key of an
     occurrence is checked against its event, since only a run makes its occurrences."""
     found = declaration(program, key)
     if '#' not in key.owner or found.what == 'ledger':
-        _checked(Plan.of(program, Configuration(Request(0))) if plan is None else plan, key, found)
+        _checked(_unrun(program), key, found)
     return found.unit, found.scale
+
+
+# The program whose keys `named` checked last, and its plan for no run, by the id of the program.
+_unran = {}
+
+
+def _unrun(program):
+    """The plan of a program for no run, which `named` checks keys against: made once for the program
+    asked last, as a check only reads it."""
+    kept = _unran.get(id(program))
+    if kept is None or kept[0] is not program:
+        _unran.clear()
+        kept = _unran[id(program)] = (program, Plan.of(program, Configuration(Request(0))))
+    return kept[1]
 
 
 def _checked(plan, key, found):
@@ -1953,18 +1813,28 @@ def in_unit(value, scale):
 
 
 def _plan_of(program, record):
-    """Rebuild the declarations and occurrence bindings owned by this record's trace."""
-    factor = record.manifest.comparison_factor
-    numerics = Numerics(rtol=factor, atol_factor=factor)
-    plan = Plan.of(program, Configuration(Request(record.manifest.horizon), numerics=numerics))
-    plan.comparison_scales.update(record.manifest.comparison_scales)
-    plan.replay(record.trace)
+    """The plan of a record's run (`RunPlan`) under the numerical settings of its run
+    (`Manifest.numerics`), with the occurrences that its trace starts, declared from their starts as the
+    run made them (`RunPlan.declare_occurrence`), and the connections of their flows in the history of
+    the endpoints that they meet (`RunPlan.joined_ever`)."""
+    configuration = Configuration(Request(record.manifest.horizon), numerics=record.manifest.numerics)
+    plan = RunPlan(Plan.of(program, configuration))
+    plan.evaluated(record.manifest.comparison_scales)
+    for entry in record.trace:
+        if entry.kind != 'start':
+            continue
+        made = plan.declare_occurrence(
+            entry.owner, entry.detail('args'), entry.t, entry.detail('references') or ()
+        )
+        for flow in made.flows:
+            plan.joined_ever(flow)
     return plan
 
 
 def stock_ledgers(program, record):
-    """Keys of the planned stocks' ledgers that this record's manifest offers, including zeroes."""
-    plan = _plan_of(program, record)
+    """Keys of the planned stocks' ledgers that this record's manifest offers, including zeroes: of the
+    plan of its reader (`Reader.of`)."""
+    plan = Reader.of(record, program).plan
     for store in sorted(plan.stocks):
         key = plan.values[store].key
         ledger = Key(key.owner, (*key.steps, 'external'))
@@ -1988,18 +1858,31 @@ class Reader:
     once, depth first with no recursion: an evaluation that asks for a read that is not known yet
     waits while the reader finds it (`_Pending`). Within the reader a value that has none at a time
     (an occurrence that has not started, a history that the record does not keep) is a LookupError,
-    which a collection reads as "not a member yet"; `value` gives the reason as `Unavailable`."""
+    which a collection reads as "not a member yet"; `value` gives the reason as `Unavailable`.
+
+    A record has one reader (`of`), which every read of it shares, and what it found once stays found
+    for each later read: a value at a time follows from the record alone."""
+
+    @classmethod
+    def of(cls, record, program):
+        """The reader of a record, made at its first read under a program and kept beside the record,
+        which cannot change, as the record keeps the index of its histories (`Record.history`); a read
+        under another program makes it again."""
+        found = getattr(record, '_reader', None)
+        if found is None or found.program is not program:
+            found = cls(record, program)
+            object.__setattr__(record, '_reader', found)
+        return found
 
     def __init__(self, record, program):
         self.record, self.program = record, program
         self.plan = _plan_of(program, record)
         self.units = self.plan.units
         self.comparison_scales = dict(record.manifest.comparison_scales)
-        self.frozen_scales = {}
         self.comparison_time = None
         self.units.comparisons = Comparisons(
             self.units,
-            record.manifest.comparison_factor,
+            record.manifest.numerics.comparison_factor,
             self._comparison_quantity,
         )
 
@@ -2017,9 +1900,6 @@ class Reader:
         for position, entry in enumerate(record.trace):
             if entry.kind == 'finish':
                 self.finish_positions[entry.owner] = (entry.t, position)
-                self.frozen_scales.update(
-                    (name, (entry.t, size)) for name, size in entry.detail('scales') or ()
-                )
                 for name, reads in entry.detail('reads') or ():
                     self.read[name, entry.owner] = reads
             elif entry.kind in ('commit', 'fire'):
@@ -2039,7 +1919,7 @@ class Reader:
                     for name, others in dependencies:
                         self.read[name, param] = others
         self.kept = {}
-        self._fits, self._listed, self._sampler = {}, None, None  # `history`
+        self._fits, self._listed = {}, None  # `history`
         self._always = {}  # the id of a node -> what every evaluation of it reads (`proofs.always`)
         self._checked = {}  # a key that names a value -> its `Declaration` (`checked`)
 
@@ -2102,11 +1982,8 @@ class Reader:
         if key.store is not None or not isinstance(self.value(key, t), (int, float)):
             return None
 
-        def read(node):
-            return lazily(node, lambda name: self.at(name, t), self.units, t)
-
         try:
-            return float(self.units.comparisons.floor(nodes.ref(name_of(key)), nodes.const(0.0), read))
+            return float(self.units.comparisons.floor(nodes.ref(name_of(key)), nodes.const(0.0)))
         except (*FAILURES, TypeError):
             return None
 
@@ -2117,7 +1994,7 @@ class Reader:
         from its history or by an evaluation (`at`)."""
         reason = self.record.unavailable(key, t)
         if reason is None and '#' in key.owner and not self.started(key.owner, t):
-            reason = f'{key.owner} has not started at {float(t):g} h'
+            reason = f'{key.owner} has not started at {digits(t)} h'
         if reason is None and key.store is None and name_of(key) not in self.plan.values:
             reason = absent(key, self._checked.get(key) or declaration(self.program, key))
         return reason
@@ -2170,7 +2047,8 @@ class Reader:
         formula, a collection, the time of a change) rather than from its history."""
         value = self.plan.values.get(name)
         return value is not None and (
-            self.plan.original(name).kind in (FORMULA, REDUCE, LOOKUP, DYNAMIC, CHANGED)
+            name in self.plan.collections
+            or self.plan.original(name).kind in (FORMULA, CHANGED)
             or name in self.definitions
         )
 
@@ -2207,17 +2085,32 @@ class Reader:
 
     def _fit(self, key, name):
         """The pieces of a value that the reader works out, fitted as the recorder fits a formula
-        (`Recorder.formula`) to the values that the reader gives: from its start (an occurrence's
+        (`Recorder.formula`), with the absolute tolerance and the crossing tolerance of the run
+        (`Manifest.numerics`), to the values that the reader gives: from its start (an occurrence's
         start, else 0 h) to the end of the record, cut at the record's check times and at the pieces of
         the histories that it reads; at the corners of a min, a max, a clip or an abs, found first;
-        a yes/no and a text at each change. A reader of its own takes the samples, so they enter
-        neither this reader's evidence nor its memory."""
-        if self._sampler is None:
-            self._sampler = Reader(self.record, self.program)
-        sampler, value = self._sampler, self.plan.values[name]
+        a yes/no and a text at each change. The reader takes the samples with its memory and its
+        evidence set aside, so they enter neither (`_sampling`)."""
+        with self._sampling():
+            return self._fitted(key, name)
+
+    @contextmanager
+    def _sampling(self):
+        """The reader with an empty memory and evidence, which it gets back after: what it finds in
+        between, it forgets."""
+        memory, evidence = self.found, self.read
+        self.found, self.read = {}, {}
+        try:
+            yield
+        finally:
+            self.found, self.read = memory, evidence
+
+    def _fitted(self, key, name):
+        """The pieces of `_fit`, from the values that this reader gives."""
+        value = self.plan.values[name]
         owner = self.plan.occurrence_of(name)
         start, end = (self.starts[owner] if owner is not None else 0.0), float(self.record.end)
-        cuts = {start, end, *(float(t) for t in self.record.manifest.check_times or () if start < t < end)}
+        cuts = {start, end, *(float(t) for t in self.record.manifest.check_times if start < t < end)}
         for other in needed(self.plan, [name], self.definitions):
             if other == name or other not in self.plan.values or self.evaluates(other):
                 continue
@@ -2234,7 +2127,7 @@ class Reader:
         crossing = self.plan.numerics.crossing
 
         def tried(t):
-            return sampler.value(key, t)
+            return self.value(key, t)
 
         def at(t):
             found = tried(t)
@@ -2245,10 +2138,10 @@ class Reader:
         def tolerance(t):
             found = tried(t)
             size = max(scale, abs(float(found))) if _line_number(found) else scale
-            return np.array([Numerics().atol_factor * size])
+            return np.array([self.plan.numerics.atol_factor * size])
 
         def operand(expression, t):
-            return lazily(expression, lambda other: sampler.at(other, t), self.units, t)
+            return lazily(expression, lambda other: self.at(other, t), self.units, t)
 
         first = tried(start)
         discrete = value.boolean or isinstance(first, (bool, str))
@@ -2267,8 +2160,6 @@ class Reader:
         if end > start and not isinstance(last, Unavailable):
             # A piece at the record's end holds its value there, as a record's history does (`_finished`).
             pieces.append((end, last if discrete or not _line_number(last) else float(last), 0.0))
-        sampler.found.clear()
-        sampler.read.clear()
         return Recorder._history(key, pieces)
 
     # ---- the values of engine names ---------------------------------------------------------------
@@ -2278,8 +2169,9 @@ class Reader:
         the time of a change from what it reads, in canonical units; a LookupError for a value that
         has none then. Depth first, with no recursion (see the class)."""
         t = float(t)
-        if (self.definitions or self.starts) and self.comparison_time != t:
-            self.units.comparisons.floors.clear()
+        if self.definitions and self.comparison_time != t:
+            # A literal operand reads the definitions of the time; no floor changes.
+            self.units.comparisons.literals.clear()
         self.comparison_time = t
         stack, waiting = [name], set()
         while stack:
@@ -2296,7 +2188,7 @@ class Reader:
                 waiting.add(top)
                 for other in pending.names:
                     if other in waiting:
-                        raise SimulationError(f'{other} reads itself') from None
+                        raise SimulationError(f'{other} reads itself', kind='reads_itself') from None
                 stack.extend(pending.names)
                 continue
             except LookupError as problem:
@@ -2318,17 +2210,9 @@ class Reader:
         return found
 
     def _comparison_quantity(self, name):
-        def latest(members):
-            visible = members.through(self.comparison_time)
-            return visible[-1] if visible else None
-
-        binding = self.plan.comparison_quantity(
-            name, self.comparison_scales, self._comparison_value, latest=latest, units=self.units
-        )
-        frozen = self.frozen_scales.get(name)
-        if frozen and frozen[0] <= self.comparison_time:
-            return binding._replace(floor=frozen[1], definition=None)
-        return binding
+        """The run's floor of a value, which follows from the program alone, with its definition at the
+        time of a comparison."""
+        return self.plan.comparison_quantity(name, self._comparison_value)
 
     def _comparison_value(self, name):
         if name not in self.plan.values:
@@ -2354,10 +2238,11 @@ class Reader:
             return self._known(other, t)
 
         owner = self.plan.occurrence_of(name)
-        if value.kind in (REDUCE, LOOKUP):
-            found = self._derived(name, t, read)
-        elif value.kind == DYNAMIC:
+        collection = self.plan.collections.get(name)
+        if collection is not None and collection.dynamic:
             found = self._dynamic(name, t, read)
+        elif collection is not None:
+            found = self._derived(name, t, read)
         elif value.kind == CHANGED:
             found = self._changed(name, t, read)
         elif value.kind != FORMULA or (owner is not None and read(f'{owner}.active') is False):
@@ -2422,7 +2307,7 @@ class Reader:
         """A dynamic read at a time, from the recorded values of its members: what they project and
         the fields that say when each is a member are found first."""
         plan = self.plan
-        dynamic = plan.dynamic[name]
+        dynamic = plan.collections[name]
         try:
             if dynamic.source[0] == 'occurrences':
                 members = plan.members_at(dynamic.source, read, t)
@@ -2434,9 +2319,9 @@ class Reader:
                 if members and not dynamic.steps:
                     read(f'{members[-1][1]}.started')
             else:
-                self._ready(sorted(plan.dynamic_reads(name)), t)
+                self._ready(sorted(dynamic.reads(plan)), t)
                 members = plan.members_at(dynamic.source, read, t)
-            return dynamic_value(dynamic, members, plan, read, t, self.units)
+            return dynamic.value(read, self.units, t, Members(members), plan)
         except FAILURES as problem:
             return Unavailable(str(problem))
 
@@ -2447,7 +2332,7 @@ class Reader:
         for sure is found first: the tests, then the kept entries of a reduction,
         or the keys of a keyed read and its key; a keyed read reads only the entry that it selects."""
         plan = self.plan
-        derived = plan.reductions.get(name) or plan.keyed[name]
+        derived = plan.collections[name]
         try:
             if name not in self.kept:
                 self._ready([each for test in derived.tests if test is not None for each in always(test)], t)
@@ -2457,7 +2342,7 @@ class Reader:
                     tested.append(other)
                     return read(other)
 
-                entries = kept(derived.tests, selector, self.units)
+                entries = derived.kept(selector, self.units)
                 if plan.fixed_filter(name):
                     self.kept[name] = entries, tuple(dict.fromkeys(tested))
             else:
@@ -2465,15 +2350,13 @@ class Reader:
                 self._ready(tested, t)
                 for other in tested:
                     read(other)
-            if name in plan.reductions:
-                reduction = plan.reductions[name]
-                self._ready([reduction.names[k] for k in entries] if reduction.names else (), t)
-                return reduced(reduction, read, self.units, entries)
-            keyed = plan.keyed[name]
-            keys = [keyed.keys[k] for k in entries if isinstance(keyed.keys[k], str)]
-            self._ready([*keys, *sorted(always(keyed.key))], t)
-            index = index_of(keyed, read, self.units, entries)
-            return looked_up(keyed, read, self.units, t, index)
+            members = Members(entries)
+            if derived.selects:
+                keys = [derived.keys[k] for k in entries if isinstance(derived.keys[k], str)]
+                self._ready([*keys, *sorted(always(derived.key))], t)
+            else:
+                self._ready(derived.asked(members), t)
+            return derived.value(read, self.units, t, members)
         except FAILURES as problem:
             return Unavailable(str(problem))
 
@@ -2485,5 +2368,6 @@ def read(record, program, paths, times):
     the module). A value comes only from what the record holds; any other is `Unavailable` with the
     reason (`Reader.value`): a time before the run, after its horizon or after its stop; a value that
     the record does not hold; a value of an occurrence before its start; a formula whose reads the
-    record does not hold. A path that names no value of the program is a KeyError."""
-    return Reader(record, program).readings(paths, times)
+    record does not hold. A path that names no value of the program is a KeyError. Every read of a
+    record shares its reader (`Reader.of`)."""
+    return Reader.of(record, program).readings(paths, times)

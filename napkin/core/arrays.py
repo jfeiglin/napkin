@@ -30,15 +30,12 @@ is read.
 
 from __future__ import annotations
 
-from copy import copy
-
 import numpy as np
 from scipy import special
 
 from . import expr, ops
-from .comparisons import Comparisons, UnresolvedScale, against, band_from_floor_width
+from .comparisons import ORDER, Comparisons, against, band_from_floor_width
 from .errors import ExpressionError
-from .evaluation import value as scalar_value
 
 NOT_FINITE = 'Expression produced a nonfinite or non-real value'
 # What `_Pass.ready` gives for a part that needs a computation of its own.
@@ -73,8 +70,7 @@ def _number(value):
 class _Pass:
     """One pass over a node for the instances `chosen` (None: all of them; else their places)."""
 
-    def __init__(self, environment, registry, count, bindings, read_bound):
-        self.read_bound = read_bound
+    def __init__(self, environment, registry, count, bindings):
         self.bindings = bindings
         self.environment, self.registry, self.count = environment, registry, count
         # The value of each part for all instances, by the part. An expression can hold one part in
@@ -110,8 +106,6 @@ class _Pass:
             if isinstance(found, np.ndarray):
                 found = found if chosen is None else found[chosen]
             return _checked(found)
-        if isinstance(node, expr.Foreign):
-            raise ExpressionError('Unsupported expression')
         if chosen is None:
             kept = self.kept.get(id(node))
             if kept is not None:
@@ -161,20 +155,14 @@ class _Pass:
             key = (left, right, self.bound_names((left, right)))
             floors = policy.floors.get(key)
             if floors is None and places is None:
-                try:
-                    floors = np.array([self.row_policy(i).band_floor(left, right) for i in range(self.count)])
-                except UnresolvedScale:
-                    floors = _OPEN
+                floors = np.array([self.row_policy(i).band_floor(left, right) for i in range(self.count)])
                 policy.floors[key] = floors
-            if floors is None or floors is _OPEN:
-                floor = [self.row_floor(left, right, i, key) for i in self.places(places)]
+            if floors is None:
+                floor = [self.row_policy(i, key).band_floor(left, right) for i in self.places(places)]
             else:
                 floor = floors if places is None else floors[places]
         else:
-            try:
-                floor = policy.band_floor(left, right)
-            except UnresolvedScale:
-                floor = [self.row_floor(left, right, i) for i in self.places(places)]
+            floor = policy.band_floor(left, right)
         return band_from_floor_width(policy.factor, floor, a, b, np.maximum)
 
     def bound_names(self, nodes):
@@ -187,9 +175,9 @@ class _Pass:
         """Exact values or gaps of a template expression on rows that take this branch."""
         policy = self.registry.comparisons
         key = 'literal rows', nodes, policy.factor, bound
-        if key not in policy.floors:
-            policy.floors[key] = set(), {}
-        checked, values = policy.floors[key]
+        if key not in policy.literals:
+            policy.literals[key] = set(), {}
+        checked, values = policy.literals[key]
         if checked is not None:
             for i in range(self.count) if places is None else places:
                 if i not in checked:
@@ -198,7 +186,7 @@ class _Pass:
                         values[i] = found
                     checked.add(i)
             if len(checked) == self.count:
-                policy.floors[key] = None, values
+                policy.literals[key] = None, values
         return values
 
     def literal_sum(self, node, rounded, places):
@@ -239,8 +227,7 @@ class _Pass:
             av, bv, mask = (np.broadcast_to(v, len(indices)) for v in (a, b, wide))
             result = np.broadcast_to(result, len(indices)).copy()
             for j in np.flatnonzero(mask):
-                policy, read = self.row_reader(indices[j])
-                result[j] = policy.ordered(op, left, right, float(av[j]), float(bv[j]), read)
+                result[j] = self.row_policy(indices[j]).ordered(op, left, right, float(av[j]), float(bv[j]))
         if bound:
             # Template expressions share syntax; different rows may name different
             # exact formulas. Keep their rational gaps across evaluations.
@@ -255,13 +242,14 @@ class _Pass:
 
     def row_policy(self, i, key=None):
         """The comparison policy of row i. With `key` (a comparison and the bindings of its names, as
-        `band` keys its floors of all rows), the row's policy is kept with the floors, so that what it
-        learns about its floors (`Comparisons.floor`) lasts until the floors are cleared."""
+        `band` keys its floors of all rows), the row's policy is kept, so that what it learns about its
+        floors (`Comparisons.floor`) lasts, until a new definition clears the literal values that it
+        holds too (`Comparisons.literals`)."""
         policy = self.registry.comparisons
         if not self.bindings or policy.named is None:
             return policy
         if key is not None:
-            kept = policy.floors.get(('row policy', key, i))
+            kept = policy.literals.get(('row policy', key, i))
             if kept is not None:
                 return kept
 
@@ -270,20 +258,8 @@ class _Pass:
 
         row = policy.for_row(self.registry, concrete)
         if key is not None:
-            policy.floors['row policy', key, i] = row
+            policy.literals['row policy', key, i] = row
         return row
-
-    def row_reader(self, i, key=None):
-        """The comparison policy and scalar reader bound to this row."""
-        policy = self.row_policy(i, key)
-        units = copy(self.registry)
-        units.comparisons = policy
-        row = _Row(self.environment, self.read_bound, i)
-        return policy, lambda node: scalar_value(node, row, units)
-
-    def row_floor(self, left, right, i, key=None):
-        policy, read = self.row_reader(i, key)
-        return policy.band_floor(left, right, read)
 
     def spread(self, value, chosen):
         """A value as an array over the chosen instances."""
@@ -296,25 +272,6 @@ class _Pass:
         if isinstance(found, np.ndarray):
             return found.astype(bool)
         return np.full(self.size(chosen), bool(found))
-
-
-class _Row:
-    """One instance's values for a scale that depends on its chosen branch."""
-
-    def __init__(self, environment, read_bound, index):
-        self.environment, self.read_bound, self.index = environment, read_bound, index
-
-    def __contains__(self, name):
-        return name in self.environment or self.read_bound is not None
-
-    def __getitem__(self, name):
-        if name not in self.environment:
-            return self.read_bound(name)
-        values = self.environment[name]
-        if isinstance(values, np.ndarray):
-            entry = values[self.index]
-            return entry.item() if isinstance(entry, np.generic) else entry
-        return values
 
 
 def _numbers(args, chosen):
@@ -402,16 +359,6 @@ def _reads_array(run, terms):
     )
 
 
-COMPARISONS = {
-    'eq': lambda a, b: a == b,
-    'ne': lambda a, b: a != b,
-    'lt': lambda a, b: a < b,
-    'le': lambda a, b: a <= b,
-    'gt': lambda a, b: a > b,
-    'ge': lambda a, b: a >= b,
-}
-
-
 def _ordered(op, left, right):
     """The comparison of two values for each instance, as Python compares them: two numbers, or two
     texts. A text and a number are never equal, and have no order."""
@@ -424,7 +371,7 @@ def _ordered(op, left, right):
             raise ExpressionError('A text and a number have no order')
         return np.asarray(op == 'ne')
     try:
-        return np.asarray(COMPARISONS[op](left, right)).astype(bool)
+        return np.asarray(ORDER[op](left, right)).astype(bool)
     except TypeError as exc:
         raise ExpressionError(str(exc)) from exc
 
@@ -578,7 +525,7 @@ TABLE = ops.handlers(
         'not': _not,
         'and': _lazy(True),
         'or': _lazy(False),
-        **dict.fromkeys(COMPARISONS, _chain),
+        **dict.fromkeys(ORDER, _chain),
         'if': _choice,
         'add': _arithmetic(lambda a, b: a + b),
         'sub': _arithmetic(lambda a, b: a - b),
@@ -604,7 +551,7 @@ TABLE = ops.handlers(
 )
 
 
-def values(node, environment, registry, count, bindings=None, read_bound=None):
+def values(node, environment, registry, count, bindings=None):
     """The value of a node for each of `count` instances: an array of `count` values, or one value when
     the node reads no array of the environment. Each failure is an ExpressionError."""
-    return _Pass(environment, registry, count, bindings, read_bound).value(node, None)
+    return _Pass(environment, registry, count, bindings).value(node, None)

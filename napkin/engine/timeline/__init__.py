@@ -8,11 +8,18 @@ It reads a program (`napkin/program`) under a run configuration and gives the re
   (`napkin/program/checkpoint.py`), which holds the record so far, whose last entry is the stop's
   (`paused`); `Run(plan, breakpoints).run()` then `.edit(...)` and `.resume()` goes on in place, and
   `resume(program, checkpoint)` goes on in a fresh process (`checkpoints.py`). Both return the
-  completed record or the next checkpoint.
-- `Plan.of(program, configuration)`: what the run reads of the program (`plan.py`), and `Outside`,
-  the refusal of a part that the engine does not run, with its reason.
+  completed record or the next checkpoint. `dumps(checkpoint)` gives the bytes of its file, and
+  `loads(data)` the checkpoint again (`checkpoints.py`).
+- `Plan.of(program, configuration)`: what the run reads of the program (`plan.py`). It refuses a part
+  that the engine does not run, with its reason (`napkin.engine.failures.Outside`), and a formula that
+  reads itself (a `SimulationError` of the kind `reads_itself`); `run` gives that refusal as the failure
+  of the run, of its kind (`run.refused`). A check of the plan on what the check of the program holds
+  that fails is a fault of the engine (`napkin.engine.failures.InternalFault`), not a refusal: it
+  leaves `Plan.of` as it is, and `run` gives it as a failure of the kind `internal` at 0 h.
 - `read(record, program, paths, times)`: the values of named paths at chosen times, each in its
   declared unit (`record.py`).
+- `methods_for(program, configuration)`: the methods that can hold each connected set of a run at its
+  start, which `Configuration.method` chooses (`plan.choose`).
 
 What it runs: inputs (set by the configuration or by their defaults, which a draw can give), stored
 numbers, yes/no values, enum members and texts with their bounds, formulas, and directed flows
@@ -32,8 +39,8 @@ displays, whose record is the case that applies (`plan.py`). A firing or a test 
 within tolerance of its boundary is marked in its trace entry as a near-tie (`triggers.py`). The
 members of each template are rows of a pool (`pools.py`); collections and
 reductions are in `collections.py`. The flows and the stores are one network (`network.py`), whose
-local sharing at an instant is a closed form or the selection order (`selection.py`). A connected
-set of one directed flow whose rate reads nothing that moves runs with every other such set on
+local sharing at an instant is a closed form or the general path of rule E (`engine/sharing.py`). A
+connected set of one directed flow whose rate reads nothing that moves runs with every other such set on
 arrays (`family.py`); any other set whose rates read nothing that moves runs on lines (`lines.py`);
 a set whose rates move is a component of the continuous engine (`component.py`) when it is small and
 simple, else it runs on the sparse integrator (`sparse.py`), with the sets whose rates read its
@@ -45,35 +52,91 @@ moving rates; `ways.py` holds them, and builds again the sets that a moment chan
 
 from __future__ import annotations
 
-from ...program.checkpoint import CheckpointError
-from .chance import paused
-from .checkpoints import engine_version, program_digest
-from .plan import Outside, Plan
-from .record import Reading, read
-from .run import Run
+from dataclasses import replace
 
-__all__ = ['Outside', 'Plan', 'Reading', 'Run', 'paused', 'read', 'resume', 'run']
+from ...program.artifact import program_digest
+from ...program.canonical import Malformed
+from ...program.checkpoint import CheckpointError
+from ...program.config import METHODS
+from ..digest import engine_digest
+from ..failures import InternalFault, Outside, SimulationError
+from .chance import paused
+from .checkpoints import dumps, unpacked
+from .plan import SOLVED, Plan, holds
+from .record import Reading, read
+from .run import Run, refused
+from .saved import restore
+
+__all__ = ['Plan', 'Reading', 'Run', 'dumps', 'loads', 'methods_for', 'paused', 'read', 'resume', 'run']
 
 
 def run(program, configuration, breakpoints=()):
     """One run of a program under a configuration, to the horizon of its request: its record. A run
     that fails gives the record to the time at which it stopped, with the failure. A run that one of
-    the breakpoints stops gives its checkpoint. A part that this engine does not run is refused
-    (`Outside`), and so is a configuration that the program cannot take
-    (`napkin.program.config.ConfigurationError`)."""
-    return Run(Plan.of(program, configuration), breakpoints).run()
+    the breakpoints stops gives its checkpoint. A part that this engine does not run stops the run
+    with a failure of the kind `outside`, a formula that reads itself with one of the kind
+    `reads_itself`, and a fault of the engine (`InternalFault`) with one of the kind `internal`: at
+    0 h, with no history, where the plan meets it (`run.refused`). A configuration that the program
+    cannot take is refused (`napkin.program.config.ConfigurationError`)."""
+    try:
+        plan = Plan.of(program, configuration)
+    # A fault of the engine while the plan is made stops this run as any other failure does, so
+    # that a study of many runs goes on (`failures.InternalFault`).
+    except (Outside, SimulationError, InternalFault) as refusal:
+        return refused(configuration, refusal)
+    return Run(plan, breakpoints).run()
+
+
+def methods_for(program, configuration):
+    """The methods that can hold each connected set of a run of a program at its start: {the name of
+    the set, its first flow or its solver: the methods, in the order of `config.METHODS`}. A method
+    holds a set when it applies to the set (`plan.choose`) and a run that forces it
+    (`Configuration.method`) runs the set on it at its start: the method can hold what the set is
+    (`plan.holds`), and the set integrates with no other set there or the method is Sparse
+    (`Ways.integration`). A part that this engine does not run is refused (`Outside`)."""
+    found = {}
+    for method in METHODS:
+        plan = Plan.of(program, replace(configuration, method=method))
+        try:
+            made, _, _, integrates = Run(plan).ways.integration(list(plan.sets))
+        except SimulationError:  # a run on this method stops at its start
+            made, integrates = plan.sets, None
+        for index, connected in enumerate(made):
+            group = connected.group
+            held = found.setdefault(group.name, [])
+            if (
+                integrates is not None
+                and (method in SOLVED) == group.solver
+                and holds(method, replace(group, integrates=integrates[index]))
+            ):
+                held.append(method)
+    return {name: tuple(methods) for name, methods in found.items()}
+
+
+def loads(data):
+    """The checkpoint of the bytes of its file (`dumps`): what the file holds, with the logical state
+    and the record so far of a run made again from its saved state, which does not go on
+    (`checkpoints.Breaks.loaded`). Bytes of another format or of another version of the engine are
+    refused by name (`CheckpointError`)."""
+    found = unpacked(data)
+    made = Run(Plan.of(found.program, found.configuration), found.breakpoints)
+    try:
+        restore(made, found.saved)
+    except Malformed as problem:
+        raise CheckpointError(f'a damaged checkpoint: its state: {problem}') from None
+    return made.breaks.loaded(found)
 
 
 def resume(program, checkpoint):
     """Go on with a checkpoint of a run of a program, in this process or another: the run is made
     again from the checkpoint's saved state (`saved.py`), with its edits, and goes on from the stop.
-    Return the completed record or the next checkpoint. If you resume without an edit, the run
-    makes the same decisions in the same order as the uninterrupted run, and its values agree within
-    the limits in `docs/language/numerics.md`, "Reproducibility". A checkpoint of another program or of another version of the engine is refused
+    Return the completed record or the next checkpoint. If you resume without an edit, the record is
+    the record of the run that did not stop, bit for bit (`docs/language/numerics.md`,
+    "Reproducibility"). A checkpoint of another program or of another version of the engine is refused
     (`CheckpointError`), and so is one whose saved state does not make its state again."""
-    if program_digest(program) != checkpoint.program:
+    if program_digest(program) != program_digest(checkpoint.program):
         raise CheckpointError('the checkpoint is of another program: the SHA-256 of its bytes differs')
-    if engine_version() != checkpoint.engine:
+    if engine_digest() != checkpoint.engine:
         raise CheckpointError(
             'the checkpoint was made by another version of the engine: resume it with that version'
         )

@@ -18,7 +18,7 @@ import pytest
 
 from napkin.core import expr as nodes
 from napkin.engine import read, run
-from napkin.engine.timeline.collections import holds
+from napkin.engine.timeline.collections import kept
 from napkin.expressions import UnitSystem
 from napkin.program.build import (
     SINK,
@@ -184,14 +184,15 @@ def test_a_read_on_the_side_that_is_taken_still_fails_the_run():
     )
     record = run(b.finish(), Configuration(Request(6)))
     assert record.failure.t == 0
-    assert 'since(this.go): the event has not started' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'evaluation'
+    assert 'since(this.go)' in record.failure.detail('message')
 
 
 def table(keys=(3, 7), cap=None):
     """Pumps of one template, each with a key k, and a flow that asks the rate of the row of a table at
     k when k is at least 5, else 1 L/h: the table's first key is 5, so a pump at 3 has no row there,
     on the side that it does not take. `cap` gives the tank an outflow capacity, so that the set runs
-    on lines (or, with a request that reads the tank, on the sparse integrator)."""
+    on lines (or, with a request that reads the tank, on a component)."""
     b = Builder(UNITS)
     row = b.template('Row', input_('key', '', 0), input_('rate', 'L/h', 0))
     b.table('rows', 'Row', [{'id': 'a', 'key': 5, 'rate': 4}, {'id': 'b', 'key': 6, 'rate': 6}])
@@ -241,7 +242,7 @@ def test_a_collection_test_reads_only_the_side_that_it_takes():
         return True
 
     node = nodes.boolean('or', [nodes.ref('a'), nodes.ref('b')])
-    assert holds(node, value_of, UnitSystem({})) is True
+    assert kept((node,), value_of, UnitSystem({})) == [0]
 
 
 def test_a_gate_short_circuits():
@@ -270,9 +271,9 @@ def test_a_gate_short_circuits():
 
 
 def test_a_moving_set_on_the_sparse_integrator_reads_only_the_side_that_it_takes():
-    """A tank with an outflow capacity (so its set runs on the sparse integrator) leaks a hundredth of
-    its water an hour until go starts at 1 h, then drains at since(go) L/h: 100 e^(-t/100) L until
-    1 h, then 8 L less by 5 h."""
+    """A tank with an outflow capacity, on the sparse integrator (`Configuration.method`), leaks a
+    hundredth of its water an hour until go starts at 1 h, then drains at since(go) L/h:
+    100 e^(-t/100) L until 1 h, then 8 L less by 5 h."""
     b = Builder(UNITS)
     b.entity(
         'tank',
@@ -292,7 +293,7 @@ def test_a_moving_set_on_the_sparse_integrator_reads_only_the_side_that_it_takes
         ),
     )
     program = b.finish()
-    record = run(program, Configuration(Request(5)))
+    record = run(program, Configuration(Request(5), method='sparse'))
     assert record.failure is None
     at_one = 100 * math.exp(-1 / 100)
     (water,) = read(record, program, ['tank.water'], [0.5, 1, 3, 5])

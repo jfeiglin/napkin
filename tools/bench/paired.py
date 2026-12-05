@@ -1,0 +1,183 @@
+"""Paired timings of two builds of napkin on the slow models: python -m tools.bench.paired BASE
+CANDIDATE OUT [--pairs N] [--case NAME].
+
+BASE and CANDIDATE are the folders of two clean checkouts of napkin, for example two worktrees. The
+cases are the timing set of `tools/verify.py` (`TIMING`): the slow models of the catalogue, and the
+prototype at three horizons. A sample runs one case in a fresh process of one build, through the
+build's own `tools.verify.capture_one`, with the run store off and one thread for the linear algebra.
+It keeps the seconds of the run, its failure and a digest of its record.
+
+Each case has N pairs of samples (3 by default), in alternating order: BASE then CANDIDATE, CANDIDATE
+then BASE, and so on. The ratio of a case is the median of the ratios CANDIDATE/BASE of its pairs. A
+case passes when each sample completed and its ratio is at most `LIMIT`. A pair whose two records
+differ gets a note: a change of answers is no fault of speed, but `tools/verify.py` must list it.
+
+Each sample is one line of OUT/samples.jsonl, and OUT/builds.json gives the commit of each build. The
+same command again keeps each sample that OUT holds, so a campaign continues after an interruption. It
+refuses an OUT of other builds. The exit status is 1 when a case does not pass.
+
+Take the samples alone on the machine, with the same Python and the same power settings throughout.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import statistics
+import subprocess
+import sys
+from pathlib import Path
+
+from tools.verify import TIMING
+
+# The largest median ratio CANDIDATE/BASE of the seconds of a run that a case passes with.
+LIMIT = 1.05
+# One thread for the linear algebra of a sample.
+THREADS = {name: '1' for name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS')}
+# One sample: the case of the timing set named by argv[1], through the build's own capture.
+SAMPLE = """
+import hashlib, json, sys
+from tools import verify
+(case,) = [case for case in verify.TIMING if case.name == sys.argv[1]]
+data = verify.capture_one(case)
+record = hashlib.sha256(json.dumps(data['record'], sort_keys=True).encode()).hexdigest()
+print(json.dumps({'seconds': data['seconds'], 'error': data['error'], 'record': record}))
+"""
+
+
+def commit(build):
+    """The commit of the clean checkout `build`. A build with changes in `napkin/` stops the command."""
+    changes = git(build, 'status', '--porcelain', '--', 'napkin')
+    if changes:
+        raise SystemExit(f'{build} has changes in napkin/: commit them, or use a clean worktree')
+    return git(build, 'rev-parse', 'HEAD')
+
+
+def git(folder, *arguments):
+    return subprocess.run(
+        ['git', '-C', str(folder), *arguments], capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def sample(build, case):
+    """One sample of `case` in a fresh process of `build`: {'seconds', 'error', 'record'}."""
+    environment = {
+        **os.environ,
+        **THREADS,
+        'PYTHONPATH': str(build),
+        'NAPKIN_STORE': 'off',
+        'PYTHONDONTWRITEBYTECODE': '1',
+    }
+    done = subprocess.run(
+        [sys.executable, '-B', '-c', SAMPLE, case],
+        cwd=build,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode:
+        said = done.stderr.strip().splitlines()
+        return {'seconds': None, 'error': said[-1] if said else f'exit {done.returncode}', 'record': None}
+    return json.loads(done.stdout.splitlines()[-1])
+
+
+def order(pair):
+    """The builds of a pair in the order of their samples: BASE first in the pairs 0, 2, ..."""
+    return ('base', 'candidate') if pair % 2 == 0 else ('candidate', 'base')
+
+
+def samples(out):
+    """The samples that OUT holds."""
+    path = Path(out) / 'samples.jsonl'
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines() if line]
+
+
+def campaign(builds, out, cases, pairs):
+    """Take each sample of `cases` that OUT does not hold, case by case, and add it to OUT. `builds` is
+    {'base': folder, 'candidate': folder}; OUT/builds.json gives their commits."""
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    identity = {
+        'base': commit(builds['base']),
+        'candidate': commit(builds['candidate']),
+        'python': platform.python_version(),
+        'machine': platform.platform(),
+    }
+    held = out / 'builds.json'
+    if held.exists() and json.loads(held.read_text(encoding='utf-8')) != identity:
+        raise SystemExit(f'{out} holds the samples of other builds, or of another machine: use a new folder')
+    held.write_text(json.dumps(identity, indent=2) + '\n', encoding='utf-8')
+    done = {(found['case'], found['pair'], found['build']) for found in samples(out)}
+    with (out / 'samples.jsonl').open('a', encoding='utf-8') as file:
+        for case in cases:
+            for pair in range(pairs):
+                for build in order(pair):
+                    if (case, pair, build) in done:
+                        continue
+                    found = {'case': case, 'pair': pair, 'build': build, **sample(builds[build], case)}
+                    file.write(json.dumps(found) + '\n')
+                    file.flush()
+                    took = 'failed' if found['error'] else f'{found["seconds"]:.2f} s'
+                    print(f'{case}  pair {pair + 1}  {build}: {took}', flush=True)
+
+
+def summary(found, cases, pairs):
+    """(lines, passed): for each case of `cases`, its median ratio and its paired ratios, PASS or FAIL,
+    and its notes; and True when each case passes."""
+    lines, passed = [], True
+    for case in cases:
+        taken = {(row['pair'], row['build']): row for row in found if row['case'] == case}
+        ratios, notes = [], []
+        for pair in range(pairs):
+            base, candidate = taken.get((pair, 'base')), taken.get((pair, 'candidate'))
+            if base is None or candidate is None:
+                notes.append(f'pair {pair + 1} is not complete')
+            elif base['error'] or candidate['error']:
+                notes.append(f'pair {pair + 1} failed: {base["error"] or candidate["error"]}')
+            else:
+                ratios.append(candidate['seconds'] / base['seconds'])
+                if base['record'] != candidate['record']:
+                    notes.append(f'pair {pair + 1}: the two records differ')
+        median = statistics.median(ratios) if len(ratios) == pairs else None
+        good = median is not None and median <= LIMIT
+        passed = passed and good
+        shown = 'none' if median is None else f'{median:.3f}'
+        each = ', '.join(f'{ratio:.3f}' for ratio in ratios)
+        lines.append(f'{"PASS" if good else "FAIL"}  {case}: {shown} ({each}; limit {LIMIT})')
+        lines += [f'      {note}' for note in notes]
+    return lines, passed
+
+
+def positive(text):
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError('must be a whole number from 1')
+    return value
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog='python -m tools.bench.paired', description=__doc__.split('\n')[0])
+    parser.add_argument('base', type=Path, help='the folder of the clean checkout of the base build')
+    parser.add_argument(
+        'candidate', type=Path, help='the folder of the clean checkout of the candidate build'
+    )
+    parser.add_argument('out', type=Path, help='the folder of the samples')
+    parser.add_argument('--pairs', type=positive, default=3, help='the pairs of samples of each case (3)')
+    names = [case.name for case in TIMING]
+    parser.add_argument('--case', action='append', choices=names, help='only this case (repeatable)')
+    options = parser.parse_args(argv)
+    cases = options.case or names
+    builds = {'base': options.base.resolve(), 'candidate': options.candidate.resolve()}
+    campaign(builds, options.out, cases, options.pairs)
+    lines, passed = summary(samples(options.out), cases, options.pairs)
+    print('\n'.join(lines))
+    return 0 if passed else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

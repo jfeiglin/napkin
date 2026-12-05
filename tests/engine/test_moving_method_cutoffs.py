@@ -7,19 +7,17 @@ import pytest
 
 from napkin.core import expr
 from napkin.engine import read
-from napkin.engine.timeline import Plan, Run
-from napkin.engine.timeline.component import ComponentWay
-from napkin.engine.timeline.declared import MovingDeclared
-from napkin.engine.timeline.sparse import Sparse
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.engine.failures import InternalFault
+from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from tests.engine.resume_parity import assert_resume_parity
 from tests.engine.test_threshold_transfer_placement import use_method
 
-METHODS = {'component': ComponentWay, 'sparse': Sparse, 'moving_declared': MovingDeclared}
+METHODS = ('component', 'sparse', 'moving_declared')
 
 
 @pytest.mark.parametrize('method', METHODS)
-def test_accepted_amount_and_saved_arrival_exclude_the_unaccepted_tail(method, monkeypatch):
+def test_accepted_amount_and_saved_arrival_exclude_the_unaccepted_tail(method):
     source = """scenario "Reading an accepted prefix"
     horizon 1 h
 yard:
@@ -34,7 +32,7 @@ yard:
         after 0 h
 yard.pause.start()
 """
-    model = use_method(source, method, monkeypatch, 'fill')
+    model = use_method(source, method, 'fill')
     plan = Plan.of(model.program, model.configuration)
     live = Run(plan, (Breakpoint('yard.pause.step[0]'),))
     checkpoint = live.run()
@@ -43,7 +41,7 @@ yard.pause.start()
     pipe = 'yard.fill'
     way = live.ways.instance_of(pipe)
     saved = restored.ways.instance_of(pipe)
-    assert type(way) is type(saved) is METHODS[method]
+    assert way.method == saved.method == method
     accepted = way.amounts.through
     assert accepted <= 0.5
     inside = (accepted + 0.5) / 2
@@ -57,13 +55,13 @@ yard.pause.start()
         assert installed.transferred(pipe, 0.5) == integral(0.5)
         # The adjacent float is inside the clock tolerance but is still in the proposed tail.
         for outside in (math.nextafter(accepted, -math.inf), math.nextafter(0.5, math.inf), 1):
-            with pytest.raises(ValueError, match='outside the accepted interval'):
+            with pytest.raises(InternalFault):
                 installed.transferred(pipe, outside)
         assert installed.transferred(pipe, 0.5) == way.transferred(pipe, 0.5)
 
     whole = live.resume()
     assert whole.failure is None, whole.failure
-    assert_resume_parity(model.program, model.configuration, whole, restored.resume())
+    assert_resume_parity(whole, restored.resume())
     assert [(e.t, e.round, e.part) for e in whole.entries('commit')] == [
         (0.5, 1, 'yard.pause.step[0]'),
         (0.5, 2, 'yard.pause.step[1]'),
@@ -75,7 +73,7 @@ yard.pause.start()
 
 
 @pytest.mark.parametrize('method', METHODS)
-def test_detected_switch_uses_both_the_closed_clock_window_and_the_accepted_cutoff(method, monkeypatch):
+def test_detected_switch_uses_both_the_closed_clock_window_and_the_accepted_cutoff(method):
     source = """scenario "A switch beside a stage"
     horizon 1.1 h
 yard:
@@ -91,7 +89,7 @@ yard:
             this.after_rate = this.fill.actual_rate
 yard.pause.start()
 """
-    model = use_method(source, method, monkeypatch, 'fill')
+    model = use_method(source, method, 'fill')
     # A binary-exact window lets the test put a located root exactly at its upper time edge.
     window = 2**-20
     config = replace(model.configuration, numerics=replace(model.configuration.numerics, crossing=window))
@@ -99,7 +97,7 @@ yard.pause.start()
     stop = run.run()
     assert isinstance(stop, Checkpoint) and run.now == 1.0000000001
     way = run.ways.instance_of('yard.fill')
-    assert type(way) is METHODS[method]
+    assert way.method == method
     ((located, operands),) = way.crossed_operands(run.now, run.now)
     assert located == pytest.approx(1, abs=1e-13, rel=0)
     assert {expr.text(side) for side in operands} == {'yard.stock', "q(1, 'L')"}

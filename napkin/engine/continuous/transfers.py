@@ -9,7 +9,6 @@ polynomial only to the accepted time. Solver/Jacobian trials never post.
 
 from __future__ import annotations
 
-from decimal import Context, Decimal
 from fractions import Fraction
 from functools import lru_cache
 
@@ -17,14 +16,15 @@ import numpy as np
 from numpy.polynomial import Polynomial
 from numpy.polynomial.legendre import leggauss
 from numpy.polynomial.polynomial import polyval
-from scipy.integrate import quad, quad_vec
-from scipy.integrate._ivp.radau import C
+from scipy.integrate import quad
 
 from ...core import expr as nodes
+from ...core.errors import digits
+from ...core.fold import walked
 from ...core.literals import Literals, node_parts
 from ...core.units import rational
-from ..errors import SimulationError
-from .walk import walked
+from ..failures import InternalFault, SimulationError
+from .scipy_adapter import C, newton_norm, newton_tolerance, watch_rates
 
 
 def _clock_polynomial(node, values, literals):
@@ -125,7 +125,7 @@ def certified_amount(rate, a, b, label, points=()):
     else:
         answer = quad(rate, a, b, epsabs=0, epsrel=1e-13, full_output=True)
     if len(answer) > 3:
-        raise SimulationError(f'{label}: {answer[3]}')
+        raise SimulationError(f'{label}: {answer[3]}', kind='transfer_uncertified')
     parts = answer[2]
     total = Fraction(0)
     for lo, hi in zip(parts['alist'][: parts['last']], parts['blist'][: parts['last']]):
@@ -188,40 +188,21 @@ class ClockLeg:
         self.origin = numerical if mode == self.ALLOCATED else 0
 
 
-# The canonical decimal spelling of a finite binary64 time or rate has no digit
-# below 10**-324. A nonnegative sum of held rectangles is at most max_rate * t,
-# below 10**617. Thus 1,300 decimal places of precision cover even the largest
-# total with the smallest product (10**-648) still present, without rounding.
-_HELD_CONTEXT = Context(prec=1300)
-_ZERO = Decimal(0)
-ZERO_AMOUNT = Fraction(0)
-
-
-@lru_cache(maxsize=128)
-def _decimal_time(t):
-    return Decimal(repr(float(t)))
-
-
 @lru_cache(maxsize=128, typed=True)
 def held_elapsed(start, end):
     """Held legs in a generation use the same exact difference of accepted clock values."""
     return rational(end) - rational(start)
 
 
-def _rectangle(start, end, rate, previous):
-    if not rate or start == end:
-        return previous
-    duration = _HELD_CONTEXT.subtract(_decimal_time(end), _decimal_time(start))
-    return _HELD_CONTEXT.fma(Decimal(repr(float(rate))), duration, previous)
-
-
 class HeldAmounts:
-    """One pending rate rectangle per changed row; untouched rows remain empty.
+    """The amount of each leg of a way whose rates hold between moments, in floats: the rate of each
+    interval times its length, summed. The amounts are for the record and the residues of the books
+    (`timeline/books.py`): they never make a level.
 
-    Closing a row for the first time only retains the rectangle. A later change
-    folds its predecessor into that row's subtotal. A read or checkpoint also
-    evaluates the pending rectangle, without changing it. Work and storage per
-    row remain bounded over arbitrarily many changes.
+    One pending rate rectangle per changed row; untouched rows remain empty. Closing a row for the
+    first time only retains the rectangle. A later change folds its predecessor into that row's
+    subtotal. A read or checkpoint also evaluates the pending rectangle, without changing it. Work and
+    storage per row remain bounded over arbitrarily many changes.
     """
 
     def __init__(self, start, size):
@@ -230,35 +211,32 @@ class HeldAmounts:
 
     def amount(self, row, t, rate):
         held = self.rows[row]
-        start, subtotal = self.start, _ZERO
+        start, subtotal = self.start, 0.0
         if held is not None:
             left, start, old_rate, subtotal = held
-            subtotal = _rectangle(left, start, old_rate, subtotal)
+            subtotal += old_rate * (start - left)
         if t < start:
-            raise ValueError('transfer requested before its current held interval')
-        amount = _rectangle(start, t, rate, subtotal)
-        return Fraction(amount) if amount else ZERO_AMOUNT
+            raise InternalFault('transfer requested before its current held interval')
+        return subtotal + rate * (t - start)
 
     def change(self, row, t, previous_rate):
         held = self.rows[row]
         if held is None:
             if t != self.start:
-                self.rows[row] = self.start, t, previous_rate, _ZERO
+                self.rows[row] = self.start, t, float(previous_rate), 0.0
             return
         left, start, old_rate, subtotal = held
         if t != start:
-            subtotal = _rectangle(left, start, old_rate, subtotal)
-            self.rows[row] = start, t, previous_rate, subtotal
+            self.rows[row] = start, t, float(previous_rate), subtotal + old_rate * (start - left)
 
     def closed(self):
         for row, held in enumerate(self.rows):
             if held is not None:
                 left, right, rate, subtotal = held
-                yield row, right, Fraction(_rectangle(left, right, rate, subtotal))
+                yield row, right, subtotal + rate * (right - left)
 
     def restore(self, row, t, amount):
-        subtotal = _HELD_CONTEXT.divide(Decimal(amount.numerator), Decimal(amount.denominator))
-        self.rows[row] = t, t, 0, subtotal
+        self.rows[row] = t, t, 0.0, float(amount)
 
 
 class CollocationRates:
@@ -272,21 +250,71 @@ class CollocationRates:
     `samples`, its sample at its start and at its three nodes (`record.collocated`), and
     `start_rates`. A step's start is the end node of the step before, the same state (SciPy evaluates
     its rates at the accepted state, `f_new`), never the sample that a rejected step's error
-    estimate left at that time."""
+    estimate left at that time.
 
-    def __init__(self, solver, read_rates, start=None, legs=None):
+    With `again` and `missed`, a step books the rates of the state that it accepts (`settle`): its
+    samples at the interior nodes are those of the stage values that it accepted wherever the samples
+    of Newton's last iteration would make its books miss its change by more than the tolerance of that
+    iteration, and `loop.accept_step` takes the step again where those still miss it. `settle` takes
+    the solver of the step: the capture keeps none, as it outlives its solver (the rest of a kept step,
+    a trial that a way restores) and a checkpoint copies it (`saved.at_stop`)."""
+
+    def __init__(self, solver, read_rates, start=None, legs=None, again=None, missed=None):
         self.samples = {}
         self.previous = None
         self.last = start
         self.legs = (lambda sample: sample) if legs is None else legs
-        original = solver.fun
+        self.again, self.missed = again, missed
 
-        def evaluate(t, y):
-            change = original(t, y)
+        def taken(t):
             self.samples[t] = read_rates()
-            return change
 
-        solver.fun = evaluate
+        watch_rates(solver, taken)
+
+    def settle(self, solver, step):
+        """Whether the books of the `step` that `solver` accepted hold its change of the stores to the
+        tolerance of Newton's iteration (`newton_tolerance`, in its norm `newton_norm` from the state at
+        the start of the step), with the samples at its interior nodes that they read: those of Newton's
+        last iteration where they hold it, else those of the step's own stage values (its solution at
+        those nodes; `again(t, y)` gives a sample). `missed(change, amounts)` gives what the books of
+        each store miss: its change less what the amounts of its legs give it, beyond the roundoff of
+        that sum.
+
+        The samples of the last iteration are of the stage values before its last correction, which
+        the state takes. The iteration stops where that correction times the rate of convergence over
+        one less that rate is below the tolerance, so after a cold start (the first step of a solver),
+        a change of the step size or a kink the correction itself can be large, and the books miss the
+        change by about h J times it. With the samples of the accepted stage values the books miss the
+        change by the defect of the collocation equations there: the next correction times the matrix
+        of the iteration (I - h A J). The iteration's test holds that correction below the tolerance,
+        not the defect, which can stay above it: such a step is taken again (`loop.accept_step`).
+        Raises what an evaluation raises (`loop.FAILED`): a stage value is a state that the solver
+        tried."""
+        if self.again is None:
+            return True
+        tolerance = newton_tolerance(solver)
+        nodes = (*(step.t_old + step.h * C[:2]), step.t)
+        if self._missed(solver, step, nodes) <= tolerance:
+            return True
+        for at in nodes[:2]:
+            self.samples[at] = self.again(at, step(at))
+        return self._missed(solver, step, nodes) <= tolerance
+
+    def stops(self, step, cut):
+        """Whether a leg whose rate is not zero at the start of `step` (its sample there: `start`, or
+        the end node of the step before) has a rate of zero at a node of it past the time `cut`: there
+        the step read a field of another kind than before `cut`, as a trial state counts a request
+        below zero as zero (`engine.requests`). A switch, a key and a held comparison keep their side
+        through a segment, so the nodes past an event read them as before it."""
+        moving = self.legs(self.last[1]) != 0
+        nodes = (*(step.t_old + step.h * C[:2]), step.t)
+        return any(np.any(moving & (self.legs(self.samples[at]) == 0)) for at in nodes if at > cut)
+
+    def _missed(self, solver, step, nodes):
+        """What the books of `step` with the samples at `nodes` miss of its change, in Newton's norm."""
+        a, b, c = (self.legs(self.samples[at]) for at in nodes)
+        amounts = step.h * (_FULL[0] * a + _FULL[1] * b + _FULL[2] * c)
+        return newton_norm(solver, step.y_old, self.missed(step.Q.sum(axis=1), amounts))
 
     def finish(self, step):
         first, second = step.t_old + step.h * C[:2]
@@ -298,7 +326,11 @@ class CollocationRates:
         step.start_rates = step.samples = None
         if self.last is not None:
             at, start = self.last
-            assert at == step.t_old, (at, step.t_old)
+            if at != step.t_old:
+                raise InternalFault(
+                    f'the rates of a step from {digits(step.t_old)} h, after a step that ended at '
+                    f'{digits(at)} h'
+                )
             step.start_rates, step.samples = self.legs(start), (start, *nodes)
             self.last = step.t, nodes[2]
         self.previous = step.t, step.h, step.leg_rates
@@ -337,76 +369,6 @@ def radau_amount(step, end, single, *, start=None):
     weights = _FULL if x == 1 else (np.array([x, x * x / 2, x**3 / 3]) @ _WEIGHTS)
     a, b, c = step.leg_rates
     return step.h * (weights[0] * a + weights[1] * b + weights[2] * c)
-
-
-def leg_allowance(ends, rtol, levels):
-    """The solver's error allowance on the levels of the stores at each leg's ends (`atol + rtol ×
-    level`), the smaller of its two; 0 for a leg with no store. `ends` is the solver's absolute
-    tolerance of each store, and the store at each leg's source and at its sink (-1 outside)."""
-    atol, source, sink = ends
-    stores = np.append(atol + rtol * np.abs(levels), np.inf)  # an index of -1 reads the last: outside
-    allowed = np.minimum(stores[source], stores[sink])
-    return np.where(np.isfinite(allowed), allowed, 0.0)
-
-
-def checked_amount(step, end, rate_at, rtol, absolute_rates, *, start=None, ends=None):
-    """Control the error of physical rates hidden in a store's net derivative.
-
-    Six existing nodes on adjacent accepted Radau steps integrate a fifth-degree
-    interpolant. Compare against the present step's third-order dense integral
-    (fifth order for a complete step). On the first step check its omitted start.
-    Refine the actual allocated rates on the accepted trajectory where the two
-    estimates disagree. A tiny leg has its own error budget even beside a large leg,
-    and a leg's amount need not be more accurate than the levels of its stores: with
-    `ends` (`leg_allowance`), its tolerance is the larger of its own and the solver's
-    allowance on its stores at `end`.
-    """
-    start = step.t_old if start is None else start
-    amount = radau_amount(step, end, None, start=start)
-    if end == start:
-        return amount
-    x = (end - step.t_old) / step.h
-    if step.prior_rates is None or not 0.125 <= step.prior_rates[0] / step.h <= 8:
-        # A restart, or two disparate step sizes, cannot support an accurate
-        # two-step interpolant. Check the omitted node on this step alone, with the rate that the
-        # solver evaluated there when it has one.
-        opening = getattr(step, 'start_rates', None)
-        estimated = (end - start) * (
-            (rate_at(step.t_old) if opening is None else opening)
-            - sum(w * r for w, r in zip(_WEIGHTS[0], step.leg_rates))
-        )
-    else:
-        previous_h, previous = step.prior_rates
-        nodes = np.concatenate(((C - 1) * (previous_h / step.h), C))
-        powers = np.arange(1, 7)
-        integrals = (
-            x**powers / powers
-            if start == step.t_old
-            else _interval_moments((start - step.t_old) / step.h, x, (end - start) / step.h, 5)
-        )
-        weights = np.linalg.solve(np.vander(nodes, increasing=True).T, integrals)
-        higher = step.h * sum(weight * rate for weight, rate in zip(weights, (*previous, *step.leg_rates)))
-        estimated = higher - amount
-    tolerance = np.maximum(absolute_rates * (end - start) + rtol * np.abs(amount), np.finfo(float).tiny)
-    if ends is not None:
-        tolerance = np.maximum(tolerance, leg_allowance(ends, rtol, step(end)))
-    if np.all(np.abs(estimated) <= tolerance) and np.all(amount >= -tolerance):
-        return np.maximum(amount, 0)
-    # Normalize each connection separately so a weak circulation never inherits
-    # the numerical budget of a much larger inter-store transfer.
-    result, _, info = quad_vec(
-        lambda t: rate_at(t) / tolerance,
-        start,
-        end,
-        epsabs=0.5,
-        epsrel=0,
-        norm='max',
-        quadrature='gk15',
-        full_output=True,
-    )
-    if not info.success and info.status != 2:
-        raise SimulationError('Cannot certify the transferred amounts on the accepted interval')
-    return np.maximum(result * tolerance, 0)
 
 
 class MovingAmounts:
@@ -488,7 +450,9 @@ class MovingAmounts:
 
     def accept(self, start, end, amount):
         if start != self.through or end < start:
-            raise ValueError(f'cannot accept transferred amounts over [{start}, {end}] after {self.through}')
+            raise InternalFault(
+                f'cannot accept transferred amounts over [{start}, {end}] after {self.through}'
+            )
         corrected = amount - self.remainder
         total = self.total + corrected
         self.remainder = (total - self.total) - corrected

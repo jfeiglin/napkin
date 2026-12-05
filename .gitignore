@@ -7,7 +7,8 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
-# Local prototypes (e.g. spreadsheets); kept out of the repo:
+# Local prototypes (e.g. spreadsheets) stay out of the repo. The files of prototypes/cyber_workforce_sketch/
+# are tracked: git still follows them, and a new file there needs `git add -f`:
 /prototypes/
 
 # Local evidence authoring and complete source reproduction inputs:

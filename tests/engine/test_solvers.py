@@ -12,9 +12,17 @@ solvers in one calculation, and a relation outside the constraint language, fail
 
 A solver decides only the rates that it names (the owner's rule after G2): a flow of its calculation
 that it does not name keeps its endpoints' local sharing, and a relation on such a flow is refused by
-name. A store that the answer moves off its bound is released at once and the problem solved again.
-The polish of an answer is relative to each unknown's own size: a small requested delivery survives
-it, and an idle pipe with a small capacity stays idle.
+name. Where rule E gives such flows a state with a note (the greatest, that of one class at each
+endpoint, or that of the sweeps past the limit of the search), the trace shows the note with the
+answer of the solver, as it does for local sharing: the note of the problem of that answer, not of a
+problem with a store released that the solver formed and did not answer. The test of a tie of an
+answer reads the problem of that answer too: a store at the edge of the release test stays on its bound
+or leaves it as the values of that problem decide, with no tie. The trace shows a tie only of an answer
+that the solver uses: a kept answer that does not serve leaves no tie, and a kept answer that serves a
+problem with a store released is tested again at that problem, its own. A store that the answer moves
+off its bound is released at once and the problem solved again. The polish of an answer is
+relative to each unknown's own size: a small requested delivery survives it, and an idle pipe with a
+small capacity stays idle.
 
 The expected numbers are worked by hand from the rules of the spec: the staffing solver of
 "Allocating staff hours" gives care 70% of the staff hours (outreach at its minimum, 30%), and fair
@@ -29,8 +37,10 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine import read, run
+from napkin.engine import read, run, sharing
+from napkin.engine.solve.failures import INFEASIBLE
 from napkin.engine.timeline import Plan
+from napkin.engine.timeline.declared import DeclaredWay
 from napkin.engine.timeline.run import Run
 from napkin.program.build import (
     SINK,
@@ -62,7 +72,8 @@ from napkin.program.build import (
     value,
     when,
 )
-from napkin.program.config import Configuration, Request
+from napkin.program.check import ProgramError
+from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
 from tests.reference.from_program import run_of, value_at
 
@@ -192,7 +203,8 @@ def test_a_result_read_in_the_setup_is_read_before_its_first_solve():
     b.setup(assign(named('office').note, named('office').staffing.care))
     record = run(b.finish(), Configuration(Request(1)))
     assert record.failure.t == 0
-    assert 'office.staffing.care is read before its first solve' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'read_too_early'
+    assert 'office.staffing.care' in record.failure.detail('message')
 
 
 def test_an_infeasible_solve_stops_the_run_before_a_trigger_reads_it():
@@ -221,10 +233,12 @@ def test_an_infeasible_solve_stops_the_run_before_a_trigger_reads_it():
     b.setup(start(made.cut))
     program = b.finish()
     record = run(program, Configuration(Request(2)))
-    message = record.failure.detail('message')
-    assert record.failure.t == 1
-    assert 'the solver office.staffing cannot answer at t = 1 h' in message
-    assert 'infeasible in the hard constraints' in message
+    failure = record.failure
+    assert (failure.t, failure.detail('kind')) == (1, 'solve_failed')
+    # The details give the failure of the solve library and its step (`SolveFailure.name`, `.step`);
+    # the message names the solver.
+    assert (failure.detail('solve'), failure.detail('step')) == (INFEASIBLE, 'the hard constraints')
+    assert 'office.staffing' in failure.detail('message')
     assert record.entries('fire') == ()
     assert values(record, program, 'office.staffing.care', (0,)) == pytest.approx((80,))
 
@@ -272,14 +286,14 @@ def test_a_store_held_at_both_bounds_is_one_equality_of_its_solvers_problem():
     assert record.failure is None
     for path, rate in (('hub.feed', 3), ('hub.east', 1.5), ('hub.west', 1.5)):
         assert values(record, program, f'{path}.actual_rate', (0.5,)) == pytest.approx((rate,), abs=1e-6)
-    rows = [key for key in made.ways.kept['provider.supply']._rows if key[:2] == ('store', 'hub.water')]
+    rows = [key for key in made.ways.kept['provider.supply'].basis.rows if key[:2] == ('store', 'hub.water')]
     assert rows == [('store', 'hub.water', 'held')]
 
 
 def test_flows_that_join_and_leave_a_solvers_store_join_and_leave_its_problem():
     """A alone gets 2 L/h; A and B share the fill's 3 L/h, 1.5 each, as the depot's outflow shares
     what reaches it (the solver names the fill, not the pipes); B alone 2; then nothing: the fill,
-    which has no request, is the least that serves them. The solver keeps one instance of HiGHS:
+    which has no request, is the least that serves them. The solver's basis follows the problem:
     B's pipe is a column that joins it at 1 h, and A's leaves at 2 h."""
     program = deliveries()
     configuration = Configuration(Request(4))
@@ -292,9 +306,9 @@ def test_flows_that_join_and_leave_a_solvers_store_join_and_leave_its_problem():
     assert values(record, program, b, times[1:]) == pytest.approx((1.5, 2, 0))
     assert values(record, program, 'depot.fill.actual_rate', times) == pytest.approx((2, 3, 2, 0))
     assert values(record, program, 'depot.water', (4,)) == pytest.approx((0,))
-    kept = made.ways.kept['provider.supply']
-    assert ('flow', a.rsplit('.', 1)[0]) not in kept._columns
-    assert ('flow', 'depot.fill') in kept._columns
+    basis = made.ways.kept['provider.supply'].basis
+    assert ('flow', a.rsplit('.', 1)[0]) not in basis.columns
+    assert ('flow', 'depot.fill') in basis.columns
     assert [entry.t for entry in record.entries('solve', 'provider.supply')] == [0, 1, 2, 3]
 
 
@@ -357,16 +371,25 @@ def test_a_moving_solver_solves_again_where_a_store_meets_its_bound():
     )
 
 
-def test_a_moving_solver_beyond_its_limit_of_stores_stops_by_name():
-    record = run(tapering(count=21), Configuration(Request(1)))
-    message = record.failure.detail('message')
-    assert record.failure.t == 0
-    assert 'the solver provider.share' in message and '21 stores' in message and 'more than 20' in message
+def test_a_moving_solver_of_any_size_runs():
+    """Change 3: no limit of size stops a run. 21 empty tanks ask 10 L/h each, more than their share
+    of the limit through the hour (10 L - 8/21 L > 8/21 L): each gets 8/21 L/h."""
+    program = tapering(count=21)
+    record = run(program, Configuration(Request(1)))
+    assert record.failure is None
+    for name in ('tank0.water', 'tank20.water'):
+        assert values(record, program, name, (0.5, 1)) == pytest.approx((4 / 21, 8 / 21), rel=1e-6)
+
+
+def test_a_moving_solver_past_its_budget_of_evaluations_stops_by_name():
+    """Each solve at a trial state of the integrator counts against `Numerics.max_evaluations`."""
+    record = run(tapering(), Configuration(Request(3), numerics=Numerics(max_evaluations=10)))
+    assert record.failure.detail('kind') == 'evaluation_budget'
 
 
 def test_two_solvers_whose_flows_share_a_store_fail_by_name():
     """Two providers would each choose a rate out of one tank: one calculation, which one solver
-    must own."""
+    must own. The program is refused before it runs."""
     b = Builder(UNITS)
     tank = b.entity(
         'tank',
@@ -376,24 +399,37 @@ def test_two_solvers_whose_flows_share_a_store_fail_by_name():
     )
     b.entity('first', solver('own', given('a', tank.a), solve_for(local.a.actual_rate)))
     b.entity('second', solver('own', given('b', tank.b), solve_for(local.b.actual_rate)))
-    record = run(b.finish(), Configuration(Request(1)))
-    message = record.failure.detail('message')
-    assert record.failure.t == 0
-    assert 'two solvers meet in one calculation' in message
-    assert 'first.own' in message and 'second.own' in message
+    with pytest.raises(ProgramError) as raised:
+        b.finish()
+    [found] = raised.value.diagnostics
+    assert found.code == 'two_solvers'
+    assert 'first.own and second.own would choose rates that compete' in found.message
 
 
 @pytest.mark.parametrize(
-    'relation, form',
+    'relation, code, form',
     [
-        (lambda x: x.actual_rate < q(2, 'L/h'), 'the relation <'),
-        (lambda x: fmin(x.actual_rate, q(2, 'L/h')) >= q(1, 'L/h'), 'min of an unknown'),
-        (lambda x: x.actual_rate * x.actual_rate <= q(4, 'L/h') * q(1, 'L/h'), 'a product of two unknowns'),
-        (lambda x: (x.actual_rate <= q(2, 'L/h')) | (x.actual_rate >= q(3, 'L/h')), 'a disjunction'),
+        (lambda x: x.actual_rate < q(2, 'L/h'), 'solver_form', 'a strict inequality'),
+        (
+            lambda x: fmin(x.actual_rate, q(2, 'L/h')) >= q(1, 'L/h'),
+            'nonlinear',
+            'min of a value that the solver determines',
+        ),
+        (
+            lambda x: x.actual_rate * x.actual_rate <= q(4, 'L/h') * q(1, 'L/h'),
+            'nonlinear',
+            'a product of two values that the solver determines',
+        ),
+        (
+            lambda x: (x.actual_rate <= q(2, 'L/h')) | (x.actual_rate >= q(3, 'L/h')),
+            'solver_form',
+            'a disjunction',
+        ),
     ],
     ids=['strict', 'min', 'product', 'or'],
 )
-def test_a_relation_outside_the_constraint_language_fails_and_names_its_form(relation, form):
+def test_a_relation_outside_the_constraint_language_fails_and_names_its_form(relation, code, form):
+    """The program is refused before it runs, at the constraint, by the form it is outside of."""
     b = Builder(UNITS)
     tank = b.entity(
         'tank', value('water', 'L', 10, lower=0), flow('out', this.water, SINK, request=q(3, 'L/h'))
@@ -402,10 +438,11 @@ def test_a_relation_outside_the_constraint_language_fails_and_names_its_form(rel
         'provider',
         solver('plan', given('x', tank.out), solve_for(local.x.actual_rate), constraint(relation(local.x))),
     )
-    record = run(b.finish(), Configuration(Request(1)))
-    message = record.failure.detail('message')
-    assert record.failure.t == 0
-    assert 'unsupported in the solver provider.plan' in message and form in message
+    with pytest.raises(ProgramError) as raised:
+        b.finish()
+    [found] = raised.value.diagnostics
+    assert (found.code, found.part) == (code, 'provider.plan.constraint[0]')
+    assert form in found.message
 
 
 def common_sink(order, limit=None):
@@ -501,7 +538,8 @@ def test_a_solver_of_the_feed_alone_leaves_the_junctions_their_local_sharing():
 
 def test_a_relation_on_a_flow_that_the_solver_does_not_name_is_refused():
     """A flow that a solver does not name keeps its endpoints' local sharing: a constraint of the
-    solver on it would decide who is served without naming it."""
+    solver on it would decide who is served without naming it. The program is refused before it
+    runs."""
     b = Builder(UNITS)
     tank = b.entity(
         'tank',
@@ -519,10 +557,11 @@ def test_a_relation_on_a_flow_that_the_solver_does_not_name_is_refused():
             constraint(local.out.actual_rate <= q(1, 'L/h')),
         ),
     )
-    record = run(b.finish(), Configuration(Request(1)))
-    assert record.failure.t == 0
-    message = record.failure.detail('message')
-    assert 'the solver provider.plan reads tank.out.actual_rate, which it does not determine' in message
+    with pytest.raises(ProgramError) as raised:
+        b.finish()
+    [found] = raised.value.diagnostics
+    assert (found.code, found.part) == ('participant', 'provider.plan.constraint[0]')
+    assert 'the decision of provider.plan, which does not determine tank.out' in found.message
 
 
 def released():
@@ -616,27 +655,367 @@ def test_an_idle_pipe_with_a_small_capacity_stays_idle(spare):
     assert water == 5
 
 
-def test_a_ring_of_empty_tanks_among_the_flows_that_a_solver_does_not_name_stops_by_name():
-    """Two empty tanks pass water to each other and the solver names only the fill of the first: the
-    pipes between them keep local sharing, which has no answer for a ring of empty stores (each waits
-    for the other's supply). The run stops at once and says how to decide them."""
+def ring_of_empty_tanks(spill, capacity=None, moving=False):
+    """Two empty tanks that pass water to each other through pipes that ask 1 L/h (each within
+    `capacity`, where given), and a solver that names only a fill: into the first tank, or, with
+    `spill`, into a third tank that a closed pipe joins to the first. With `moving`, the capacity of
+    the fill reads the time, so the problem of the solver moves (`MovingDeclared`)."""
     b = Builder(UNITS)
     first = b.entity('first', value('water', 'L', 0, lower=0, upper=10))
     second = b.entity('second', value('water', 'L', 0, lower=0, upper=10))
+    closed = []
+    if spill:
+        third = b.entity('third', value('water', 'L', 5, lower=0, upper=10))
+        closed = [flow('spill', third.water, first.water, capacity=q(0, 'L/h'))]
+    within = {} if capacity is None else {'capacity': q(capacity, 'L/h')}
+    most = formula(q(2, 'L/h') + t / q(1, 'h') * q(1, 'L/h')) if moving else q(2, 'L/h')
     b.entity(
         'pipes',
-        flow('fill', SOURCE, first.water, capacity=q(2, 'L/h')),
-        flow('there', first.water, second.water, request=q(1, 'L/h')),
-        flow('back', second.water, first.water, request=q(1, 'L/h')),
+        flow('fill', SOURCE, third.water if spill else first.water, capacity=most),
+        flow('there', first.water, second.water, request=q(1, 'L/h'), **within),
+        flow('back', second.water, first.water, request=q(1, 'L/h'), **within),
+        *closed,
     )
     b.entity(
         'provider', solver('plan', given('fill', named('pipes').fill), solve_for(local.fill.actual_rate))
     )
-    record = run(b.finish(), Configuration(Request(1)))
+    return b.finish(), Configuration(Request(1))
+
+
+def test_a_ring_of_empty_tanks_among_the_flows_that_a_solver_does_not_name_carries_its_request():
+    """The solver names only the fill of the first tank: the pipes of the ring keep local sharing,
+    whose one state carries their request round the ring (rule E, "a ring of stocks at their bounds
+    can carry a rate around it: a flow that asks for it moves it"), as the reference has it. The fill,
+    fixed by nothing else, stays at 0 L/h."""
+    program, configuration = ring_of_empty_tanks(spill=False)
+    record = run(program, configuration)
+    assert record.failure is None
+    oracle, failed = run_of(program, configuration)
+    assert failed is None
+    for name, rate in (('fill', 0), ('there', 1), ('back', 1)):
+        assert values(record, program, f'pipes.{name}.actual_rate', (0, 0.5)) == (rate, rate)
+        assert value_at(oracle, program, Key('pipes', (name, 'actual_rate')), 0) == rate
+
+
+def test_a_ring_that_local_sharing_cannot_decide_among_the_flows_that_a_solver_does_not_name_stops():
+    """The solver names a fill into a third tank, which a closed pipe joins to the ring: alone, the
+    pipes of the ring can carry any rate from their request up round it, and no rate is the greatest
+    (rule E, 4). The run stops at once by name and says how to decide them."""
+    record = run(*ring_of_empty_tanks(spill=True))
     assert record.failure.t == 0
+    assert record.failure.detail('kind') == 'sharing_undetermined'
     message = record.failure.detail('message')
-    assert 'a ring of stores at their lower bound passes supply around' in message
-    assert 'the solver provider.plan does not name every flow there' in message
+    assert all(name in message for name in ('first.water', 'second.water', 'provider.plan')), message
+
+
+def noted(record):
+    """The one entry of the trace that notes an answer of rule E (`Instant.notes`): (its time, its
+    flow, the note)."""
+    (entry,) = [entry for entry in record.entries('settle') if entry.detail('sharing')]
+    return entry.t, entry.part, entry.detail('sharing')
+
+
+@pytest.mark.parametrize('case', ['greatest', 'past the limit', 'moving'])
+def test_the_note_of_rule_e_at_the_flows_that_a_solver_does_not_name_is_in_the_trace(case, monkeypatch):
+    """The pipes of the ring, which the solver does not name, ask 1 L/h within 1/2 L/h: alone (the
+    spill is closed), they can carry any common rate up to 1/2 L/h round the ring. Rule E has more than
+    one answer, and the greatest, 1/2 L/h, is theirs (the ruling R2), with its note; past the limit of
+    the exact search, the state that the sweeps reach, the same, with its own note. The trace shows the
+    note with the answer of the solver, as the lines show theirs: an entry `settle` at 0 h of the first
+    flow of the part, whose note names the stores and the flows of the part. So too where the capacity
+    of the fill reads the time, and the problem moves."""
+    if case == 'past the limit':
+        monkeypatch.setattr(sharing, 'SHARING_SEARCH', 0)
+    program, configuration = ring_of_empty_tanks(spill=True, capacity=0.5, moving=case == 'moving')
+    record = run(program, configuration)
+    assert record.failure is None
+    rates = {'fill': 0, 'there': 0.5, 'back': 0.5}
+    for name, rate in rates.items():
+        assert values(record, program, f'pipes.{name}.actual_rate', (0, 0.5)) == (rate, rate)
+    if case != 'moving':  # the reference has no setting that changes between moments
+        oracle, failed = run_of(program, configuration)
+        assert failed is None
+        for name, rate in rates.items():
+            assert value_at(oracle, program, Key('pipes', (name, 'actual_rate')), 0) == rate
+    when, part, note = noted(record)
+    assert (when, part) == (0, 'pipes.there')
+    assert note.startswith(sharing.LARGE_NOTE if case == 'past the limit' else sharing.GREATEST_NOTE)
+    assert all(name in note for name in ('first.water', 'second.water', 'pipes.there', 'pipes.back'))
+
+
+def test_the_note_of_one_class_at_the_flows_that_a_solver_does_not_name_is_in_the_trace():
+    """An empty tank sends water up to a junction, which passes it back through `first`, ranked ahead,
+    and `second`, and asks 2 L/h at its outflow; a feed fills the tank, a drain empties it, and its
+    outflow takes at most 3 L/h. The solver names only the drain. Rule E has more than one answer, none
+    the greatest: the 2 L/h back split from 3/2 and 1/2 L/h up to 2 and 0 L/h. One class at each
+    endpoint gives 3/2 and 1/2 L/h, with its note, as the reference has it. The trace shows the note
+    with the answer of the solver: an entry `settle` at 0 h of `first`, whose note names the stores
+    and the flows of the part."""
+    b = Builder(UNITS)
+    tank = b.entity(
+        'tank', value('water', 'L', 0, lower=0, upper=100, outflow=endpoint(capacity=q(3, 'L/h')))
+    )
+    ranked = endpoint(request=q(2, 'L/h'), allocation=priority(named('pipes').first))
+    junction = b.entity('junction', value('water', 'L', 0, lower=0, upper=0, outflow=ranked))
+    b.entity(
+        'pipes',
+        flow('first', junction.water, tank.water, request=q(1, 'L/h')),
+        flow('second', junction.water, tank.water),
+        flow('up', tank.water, junction.water),
+        flow('feed', SOURCE, tank.water, request=q(0.5, 'L/h')),
+        flow('drain', tank.water, SINK, request=q(1, 'L/h')),
+    )
+    b.entity(
+        'provider', solver('plan', given('drain', named('pipes').drain), solve_for(local.drain.actual_rate))
+    )
+    program, configuration = b.finish(), Configuration(Request(1))
+    record = run(program, configuration)
+    assert record.failure is None
+    oracle, failed = run_of(program, configuration)
+    assert failed is None
+    for name, rate in (('first', 1.5), ('second', 0.5), ('up', 2), ('feed', 1), ('drain', 1)):
+        assert values(record, program, f'pipes.{name}.actual_rate', (0, 0.5)) == (rate, rate)
+        assert value_at(oracle, program, Key('pipes', (name, 'actual_rate')), 0) == rate
+    when, part, note = noted(record)
+    assert (when, part) == (0, 'pipes.first')
+    assert note.startswith(sharing.ONE_CLASS_NOTE)
+    names = ('tank.water', 'junction.water', 'pipes.first', 'pipes.second', 'pipes.up', 'pipes.drain')
+    assert all(name in note for name in names)
+
+
+def test_the_trace_shows_the_notes_of_the_problem_of_the_answer_not_of_a_released_problem():
+    """The ring of two empty tanks, whose pipes ask 1 L/h within 1/2 L/h, and a fill of the first tank
+    that the solver names, which asks and carries at most `asked`. At 0 h the fill carries nothing: its
+    capacity is zero, so it is in no part of rule E, and the ring, a part of its own, has the greatest
+    state of rule E, with its note. At 1 h an event sets `asked` to 1 L/h: the solver fills the first
+    tank, which leaves its bound (no note). In the next round of the same time, a second event sets
+    `asked` to 0 again. The first tank is still empty, so it is on its bound again, and the kept answer
+    moves it off: the solver forms the problem with it released, which is not the problem of the kept
+    answer, and then solves the problem with it held (`DeclaredWay._settled`). That answer holds the
+    tank, and the ring has its greatest state again. The trace shows the note of that problem with the
+    answer, and not the notes of the released problem, which has none: an entry `settle` of the first
+    flow of the ring, `there`, at 0 h and in the second round at 1 h."""
+    b = Builder(UNITS)
+    first = b.entity('first', value('water', 'L', 0, lower=0, upper=10))
+    second = b.entity('second', value('water', 'L', 0, lower=0, upper=10))
+    asked = formula(this.asked)
+    pipes = b.entity(
+        'pipes',
+        value('asked', 'L/h', 0),
+        flow('fill', SOURCE, first.water, request=asked, capacity=asked),
+        flow('there', first.water, second.water, request=q(1, 'L/h'), capacity=q(0.5, 'L/h')),
+        flow('back', second.water, first.water, request=q(1, 'L/h'), capacity=q(0.5, 'L/h')),
+        event('open', after(q(1, 'h'), assign(this.asked, q(1, 'L/h')), start(this.shut))),
+        event('shut', after(q(0, 'h'), assign(this.asked, q(0, 'L/h')))),
+    )
+    b.entity(
+        'provider', solver('plan', given('fill', named('pipes').fill), solve_for(local.fill.actual_rate))
+    )
+    b.setup(start(pipes.open))
+    program = b.finish()
+    record = run(program, Configuration(Request(2)))
+    assert record.failure is None
+    answered = [(entry.t, entry.round) for entry in record.entries('solve', 'provider.plan')]
+    assert answered == [(0, 0), (1, 1), (1, 2)]
+    for name, rate in (('fill', 0), ('there', 0.5), ('back', 0.5)):
+        assert values(record, program, f'pipes.{name}.actual_rate', (0, 1, 1.5)) == (rate, rate, rate)
+    entries = [entry for entry in record.entries('settle') if entry.detail('sharing')]
+    assert [(entry.t, entry.round) for entry in entries] == [(0, 0), (1, 2)]
+    for entry in entries:
+        assert entry.part == 'pipes.there'
+        note = entry.detail('sharing')
+        assert note.startswith(sharing.GREATEST_NOTE)
+        assert all(name in note for name in ('first.water', 'second.water', 'pipes.there', 'pipes.back'))
+        assert 'pipes.fill' not in note
+
+
+def held_level(record, program, oracle, stock, at):
+    """(the level of a stock less its residue in the record, its level in the reference interpreter) at
+    the end of the run, `at`. The engine keeps a held stock on its bound and books the net of its legs
+    as its residue; the reference posts that net to the stock (docs/design/decisions.md, change 37)."""
+    owner, name = stock.split('.')
+    level = values(record, program, stock, (at,))[0] - dict(record.manifest.residues).get(stock, 0.0)
+    return level, float(value_at(oracle, program, Key(owner, (name,)), Fraction(at)))
+
+
+@pytest.mark.parametrize('idle', [True, False], ids=['a flow joins', 'no flow joins'])
+@pytest.mark.parametrize(
+    'feed, leaves',
+    [(1 + 2e-12, False), (math.nextafter(1 + 2e-12, 2), True)],
+    ids=['below the edge', 'above the edge'],
+)
+def test_the_test_of_a_tie_reads_the_problem_of_the_answer_not_of_a_released_problem(feed, leaves, idle):
+    """A feed of a little more than 1 L/h fills the empty tank `first`, which passes it on to the empty
+    basin by `onward` (asks 2 L/h). The solver names a fill of `first`, which asks and carries at most
+    `asked`, and the outflow `out` of the basin (asks 1 L/h); the feed and `onward` keep local sharing.
+    The basin's net, the feed less 1 L/h, is at the edge of the release test: 1e-12 of its traffic of
+    2 L/h. Just below the edge the basin stays on its bound, and just above it the basin leaves it. At
+    0 h each rate at the basin is a value that the problem fixes or asks, so the test decides exactly,
+    with no tie. At 1 h an event sets `asked` to 3 L/h.
+
+    Where an idle flow joins the tank then, the problem of that round has other unknowns than the kept
+    answer, and the solver answers it (both stores leave their bounds). In the next round of the same
+    time, a second event sets `asked` to 0 again. No time passes, so both stores are on their bounds
+    again, and the kept answer moves them off: the solver forms the problem with them released, which
+    is not the problem of the kept answer, and then solves the problem with them held
+    (`DeclaredWay._settled`). Its answer is that of 0 h, and its test of a tie reads its own problem,
+    not the released one (where `onward` is fixed at 2 L/h).
+
+    Where no flow joins, the solver tests the kept answer of 0 h at the problem of 1 h. There `onward`
+    is fixed at 2 L/h, so the rate of `onward` in that answer is not exact, and the test of the basin
+    is a tie. That answer moves no store off, so it does not serve, and the solver answers the problem
+    of 1 h: the trace does not show the tie of a test of an answer that does not serve.
+
+    In each case the basin stays on its bound or leaves it as at 0 h, the trace has no tie, and the
+    rates and the level are those of the reference interpreter."""
+    b = Builder(UNITS)
+    first = b.entity('first', value('water', 'L', 0, lower=0, upper=10)).water
+    basin = b.entity('basin', value('water', 'L', 0, lower=0, upper=10)).water
+    asked = formula(this.asked)
+    parts = [
+        value('asked', 'L/h', 0),
+        flow('fill', SOURCE, first, request=asked, capacity=asked),
+        flow('feed', SOURCE, first, request=q(feed, 'L/h'), capacity=q(feed, 'L/h')),
+        flow('onward', first, basin, request=q(2, 'L/h')),
+        flow('out', basin, SINK, request=q(1, 'L/h')),
+        event('shut', after(q(0, 'h'), assign(this.asked, q(0, 'L/h')))),
+    ]
+    opened = [assign(this.asked, q(3, 'L/h')), start(this.shut)]
+    if idle:
+        spare = flow('spare', SOURCE, first, request=q(0, 'L/h'), capacity=q(0, 'L/h'))
+        parts.append(event('idle', spare, after(q(2, 'h'))))
+        opened.append(start(this.idle))
+    pipes = b.entity('pipes', *parts, event('open', after(q(1, 'h'), *opened)))
+    parts = [given('fill', named('pipes').fill), given('out', named('pipes').out)]
+    parts += [solve_for(local.fill.actual_rate), solve_for(local.out.actual_rate)]
+    b.entity('provider', solver('plan', *parts))
+    b.setup(start(pipes.open))
+    program, configuration = b.finish(), Configuration(Request(2))
+    record = run(program, configuration)
+    assert record.failure is None
+    answered = [(entry.t, entry.round) for entry in record.entries('solve', 'provider.plan')]
+    assert answered == [(0, 0), (1, 1), (1, 2)]
+    assert [entry for entry in record.entries('settle') if entry.detail('departure') is not None] == []
+    oracle, failed = run_of(program, configuration)
+    assert failed is None
+    for name, rate in (('fill', 0), ('feed', feed), ('onward', feed), ('out', 1)):
+        key = Key('pipes', (name, 'actual_rate'))
+        assert values(record, program, key, (0, 1, 1.5)) == (rate, rate, rate)
+        assert [float(value_at(oracle, program, key, at)) for at in (0, 1, Fraction(3, 2))] == [rate] * 3
+    net = feed - 1 if leaves else 0.0
+    expected = (net, 1.5 * net, 2 * net)
+    assert values(record, program, 'basin.water', (1, 1.5, 2)) == pytest.approx(expected, rel=1e-12, abs=0)
+    # The reference reads the feed as the decimal that writes it: its net is that of the float to an
+    # ulp of 1 L/h.
+    level, reference = held_level(record, program, oracle, 'basin.water', 2)
+    assert level == pytest.approx(reference, rel=0, abs=1e-15)
+
+
+@pytest.mark.parametrize(
+    'out, leaves',
+    [(math.nextafter(0.999999999998, 2), False), (0.999999999998, True)],
+    ids=['below the edge', 'above the edge'],
+)
+def test_a_kept_answer_serves_a_released_problem_only_where_its_own_problem_releases_the_same_stores(
+    out, leaves, monkeypatch
+):
+    """The empty basin has a fill (the solver names it and maximizes it; at most 3/2 L/h), a spill (the
+    solver names it and holds it at 0; it asks 2 L/h) and a drain into the empty tank (not named; it
+    asks 3/2 L/h within 1 L/h). The outflow `out` of the tank (named) asks a little less than 1 L/h, so
+    the tank's net is at the edge of the release test. With the basin on its bound, local sharing
+    splits the fill between the spill and the drain, so the problem fixes the drain below 1 L/h. With
+    the basin free, the problem fixes the drain at its capacity, 1 L/h.
+
+    At 0 h the answer moves the basin off its bound, and the solver solves again with the basin free.
+    Below the edge, that answer holds the tank, and the solver keeps it. Above the edge, it moves the
+    tank off too, and the solver solves again with both stores free. In round 1, an event writes the
+    capacity of the fill with its own value. No time passes, so both stores are on their bounds again,
+    and the solver tests the kept answer at the problem as formed (`DeclaredWay._settled`). There the
+    drain is fixed below 1 L/h, so the rate of the drain in the answer is not exact, and the test of
+    the tank is a tie.
+
+    Below the edge, the problem with the basin released is the problem of the kept answer. The solver
+    tests the answer again at that problem, where each rate at the tank is exact: the same stores
+    leave (the basin only), so the kept answer serves, with no solve. Above the edge, that problem is
+    not the problem of the kept answer, and the solver answers the problem as formed. In each case the
+    trace has no tie, and the rates and the levels are those of the reference interpreter."""
+    settled = []
+    original = DeclaredWay._settled
+
+    def settle(way, t, low, high):
+        settled.append((t, bool(low.all())))
+        return original(way, t, low, high)
+
+    monkeypatch.setattr(DeclaredWay, '_settled', settle)
+    b = Builder(UNITS)
+    basin = b.entity('basin', value('water', 'L', 0, lower=0, upper=10)).water
+    tank = b.entity('tank', value('water', 'L', 0, lower=0, upper=10)).water
+    pipes = b.entity(
+        'pipes',
+        value('cap', 'L/h', 1.5),
+        flow('fill', SOURCE, basin, request=q(0.5, 'L/h'), capacity=formula(this.cap)),
+        flow('spill', basin, SINK, request=q(2, 'L/h'), capacity=q(2, 'L/h')),
+        flow('drain', basin, tank, request=q(1.5, 'L/h'), capacity=q(1, 'L/h')),
+        flow('out', tank, SINK, request=q(out, 'L/h')),
+        event('poke', after(q(0, 'h'), assign(this.cap, q(1.5, 'L/h')))),
+    )
+    pipe, rates = named('pipes'), (local.fill.actual_rate, local.spill.actual_rate, local.out.actual_rate)
+    parts = [given('fill', pipe.fill), given('spill', pipe.spill), given('out', pipe.out)]
+    parts += [solve_for(rate) for rate in rates]
+    parts += [constraint(local.spill.actual_rate <= q(0, 'L/h')), maximize(local.fill.actual_rate)]
+    b.entity('provider', solver('plan', *parts))
+    b.setup(start(pipes.poke))
+    program, configuration = b.finish(), Configuration(Request(1))
+    record = run(program, configuration)
+    assert record.failure is None
+    # Both rounds of 0 h settle the set from both stores on their bounds.
+    assert settled == [(0, True), (0, True)]
+    answered = [(entry.t, entry.round) for entry in record.entries('solve', 'provider.plan')]
+    assert answered == ([(0, 0), (0, 1)] if leaves else [(0, 0)])
+    assert [entry for entry in record.entries('settle') if entry.detail('departure') is not None] == []
+    oracle, failed = run_of(program, configuration)
+    assert failed is None
+    for name, rate in (('fill', 1.5), ('spill', 0), ('drain', 1), ('out', out)):
+        key = Key('pipes', (name, 'actual_rate'))
+        assert values(record, program, key, (0, 0.5)) == (rate, rate)
+        assert [float(value_at(oracle, program, key, at)) for at in (0, Fraction(1, 2))] == [rate, rate]
+    assert values(record, program, 'basin.water', (0.5, 1)) == (0.25, 0.5)
+    net = 1 - out if leaves else 0.0
+    assert values(record, program, 'tank.water', (0.5, 1)) == pytest.approx((net / 2, net), rel=1e-12, abs=0)
+    # The reference reads `out` as the decimal that writes it: its net is that of the float to an ulp
+    # of 1 L/h.
+    level, reference = held_level(record, program, oracle, 'tank.water', 1)
+    assert level == pytest.approx(reference, rel=0, abs=1e-15)
+
+
+def test_flows_that_a_solver_does_not_name_can_leave_its_rows_no_answer_and_the_run_stops_by_name():
+    """A junction: the feed, which the solver does not name, keeps local sharing and brings 1 L/h, and
+    the solver holds the outflow at most 1/2 L/h. The junction's row and that relation have no answer
+    together, here and in the reference: the run stops at once (`solve_failed`), and the message names
+    the solver, the flow that it does not name (with its rate) and the store of the row that it meets."""
+    b = Builder(UNITS)
+    hub = b.entity('hub', value('water', 'L', 0, lower=0, upper=0))
+    b.entity(
+        'pipes',
+        flow('feed', SOURCE, hub.water, request=q(1, 'L/h')),
+        flow('out', hub.water, SINK, request=q(1, 'L/h')),
+    )
+    b.entity(
+        'provider',
+        solver(
+            'plan',
+            given('out', named('pipes').out),
+            solve_for(local.out.actual_rate),
+            constraint(local.out.actual_rate <= q(0.5, 'L/h')),
+        ),
+    )
+    program, configuration = b.finish(), Configuration(Request(1))
+    record = run(program, configuration)
+    assert (record.failure.t, record.failure.detail('kind')) == (0, 'solve_failed')
+    message = record.failure.detail('message')
+    assert all(name in message for name in ('provider.plan', 'pipes.feed', 'hub.water')), message
+    _, failed = run_of(program, configuration)
+    assert 'the hard conditions of the solve have no answer' in str(failed)
 
 
 def turning(horizon=7):

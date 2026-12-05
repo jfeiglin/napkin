@@ -1,0 +1,18 @@
+# Section 3.3 of the audit. An empty stock between two flows with requests that move.
+# At the audit the plan gave the set to Component, which stopped at 0 h; with --limit 0 the set went
+# to Sparse, and the run completed: fill = drain = 3 L/h at 0 h. Now Component gives that answer too:
+# local sharing raises fill to what drain asks (D15).
+scenario "A stock on its bound between two flows with moving requests"
+    horizon 4 h
+
+side:
+    pool: L = 10 L in [0 L,]
+    flow leak: this.pool -> SINK
+        request = formula(this.pool * 0.5 / (1 h))
+
+tank:
+    level: L = 0 L in [0 L,]
+    flow fill: SOURCE -> this.level
+        request = formula(side.pool * 0.1 / (1 h))
+    flow drain: this.level -> SINK
+        request = formula(side.pool * 0.3 / (1 h))

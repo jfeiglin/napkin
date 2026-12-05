@@ -29,11 +29,13 @@ until `Builder.finish` gives each its place, as the builder's own `draw` does.
 A solver is a `build.solver` of its inputs, the fields that it determines, its new unknowns, its
 constraints and its objectives; a bare name of it is `refs.Local`, and a caller reads its unknowns by
 their paths (`this.staffing.care`). What its constraints and objectives may say is checked on the
-finished program (`solvers.problems`).
+finished program (`solvers.problems`, which `Builder.finish` runs after the program's checker).
 
 A status display is `build.status` of its cases in written order, each `build.rating` of its rating
-and its condition; the last has none. A refusal of the program's checker, or of `solvers.problems`, is given at the line of the declared
-part that it names, and so is each of the setup's reports (`reports`), which refuse nothing.
+and its condition; the last has none. A refusal of the program's checker, or of `solvers.problems`,
+is given at the line and the column of the declared part that it names, and so is each of the
+setup's reports (`reports`), which refuse nothing; another part that its message names by its
+origin is given with its line (`plan.push.step[0].do[1] on line 12`).
 
 `side_table` gives the program's side table (`napkin.program.artifact.SideTable`): the place in the
 source of each part of the program that has an origin, its label, its evidence and its title, from
@@ -44,6 +46,7 @@ the program: a title edit moves no hash (docs/design/decisions.md, change 19).
 from __future__ import annotations
 
 import itertools
+import re
 from dataclasses import fields, is_dataclass
 from fractions import Fraction
 
@@ -74,7 +77,6 @@ from ..program.refs import (
     spelled,
 )
 from . import semantic as s
-from . import solvers
 from .language import nodes as n
 from .language.problems import LanguageError, Problem
 
@@ -113,20 +115,16 @@ def lower(model):
     builder.root(*(value_of(value) for value in model.root), *(_assertion(item) for item in model.asserts))
     builder.setup(*(_statement(start) for start in model.setup))
     try:
-        program = builder.finish()
+        return builder.finish()
     except ProgramError as error:
-        raise LanguageError([_located(model, item) for item in error.diagnostics]) from None
-    found = solvers.problems(program)
-    if found:
-        raise LanguageError([_located(model, item) for item in found])
-    return program
+        raise LanguageError(_placed(model, error.diagnostics)) from None
 
 
 def reports(model, program):
     """The setup's reports of a lowered model (`check.reports`: equal keys in a view that `.at`
-    reads, a lookup below its first key), each a `Problem` at the line of its part, which refuses
+    reads, a lookup below its first key), each a `Problem` at the place of its part, which refuses
     nothing."""
-    return tuple(_located(model, item) for item in check.reports(program))
+    return tuple(_placed(model, check.reports(program)))
 
 
 def side_table(model, program, file=''):
@@ -210,16 +208,54 @@ def _content(record):
     return record.kind, record.text, tuple(record.relations), claims
 
 
-def _located(model, item):
-    """A refusal of the checker at the line of the declared part whose path is its origin, or a part
-    above it (`tank.water.outflow` is about `tank.water`); a row's line is in the file of its table."""
+def _placed(model, diagnostics):
+    """Each diagnostic of the program as a `Problem` at its place (`_located`), with the columns of the
+    model's lines read once."""
+    columns = _columns(model.tree) if diagnostics else {}
+    return [_located(model, item, columns) for item in diagnostics]
+
+
+# An origin that a message can name: names joined by dots, with the places of unnamed parts
+# (`plan.push.step[0].do[1]`, `assert[0]`).
+_ORIGIN = re.compile(r'[A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[\d+\])+')
+
+
+def _located(model, item, columns=None):
+    """A diagnostic of the program at the line and the column of the declared part whose path is its
+    origin, or of a part above it (`tank.water.outflow` is about `tank.water`): the column of the
+    first word of that line (`columns`, by `_columns`), or the column of the place of a part that the
+    program names under its owner (`tank.out.request`, `semantic.DeclaredPlace`). A row's line is in
+    the file of its table, which has no column. Each other part that the message names by its origin is given with its place
+    (`_named_place`), since a part with no name of its own, as `plan.push.step[0].do[1]`, is found in
+    no text by its origin."""
     path = item.part
     while path and model.part(path) is None:
         path = path.rpartition('.')[0]
     found = model.part(path) if path else None
-    return Problem(
-        item.code, f'{item.part}: {item.message}', getattr(found, 'line', 0), 0, getattr(found, 'file', '')
-    )
+    line, file = getattr(found, 'line', 0), getattr(found, 'file', '')
+    if columns is None:
+        columns = _columns(model.tree)
+    # The place of a part under its owner (`semantic.DeclaredPlace`) has its own column.
+    column = (getattr(found, 'column', 0) or columns.get(line, 0)) if line and not file else 0
+    # A part between backquotes is a path as it is written, which keeps its spelling.
+    pieces = item.message.split('`')
+    for k in range(0, len(pieces), 2):
+        pieces[k] = _ORIGIN.sub(lambda named: _named_place(model, named[0], item.part), pieces[k])
+    return Problem(item.code, f'{item.part}: {"`".join(pieces)}', line, column, file)
+
+
+def _named_place(model, origin, own):
+    """An origin that a message names, with the place of its declared part (`tank.level on line
+    3`), or as it is: the diagnostic's own part, and a name of no declared part with a line."""
+    found = model.part(origin) if origin != own else None
+    line = getattr(found, 'line', 0)
+    if not line:
+        return origin
+    file = getattr(found, 'file', '')
+    if file:
+        return f'{origin} on line {line} of {file}'
+    name, local = model.place(line)
+    return f'{origin} on line {local} of {name}' if len(model.files) > 1 else f'{origin} on line {local}'
 
 
 # ---- members --------------------------------------------------------------------------------------

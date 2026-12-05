@@ -12,13 +12,11 @@ from __future__ import annotations
 
 import math
 import textwrap
-import threading
 from dataclasses import replace
 
 import pytest
 
 from napkin.engine.sampling import SamplingSettings, sample_seed
-from napkin.engine.study import Cancelled
 from napkin.engine.timeline import read, run
 from napkin.engine.uncertainty import monte_carlo
 from napkin.model.compile import compile_text
@@ -66,7 +64,7 @@ def study(model, paths=('tank.water',), times=(4,), samples=24, seed=7, **option
         paths,
         times,
         SamplingSettings(samples, seed),
-        model=model.declared,
+        table=model.table,
         **options,
     )
 
@@ -229,6 +227,22 @@ def test_a_central_run_that_stops_refuses_the_study_before_any_sample_runs():
     assert found.refused.startswith('the central run stops: the run failed at 0 h')
 
 
+def test_the_study_reads_the_central_record_of_its_caller_and_runs_its_own_after_one_that_stops():
+    """A caller that ran the central run gives its record, which can hold every value: the study reads
+    its central values from it. Only the budget of pieces depends on what a record holds: at a budget
+    of 4 pieces the record of every value stops, and the study's record of the water alone does not.
+    The study then runs its own central run: 2 L/h for 4 h, 8 L, in both cases."""
+    model = compiled()
+    held = run(model.program, model.configuration)
+    found = study(model, samples=4, central=held)
+    assert found.refused is None and found.central.values[0].values == pytest.approx((8,))
+    small = replace(model.configuration, request=replace(model.configuration.request, pieces=4))
+    stopped = run(model.program, small)
+    assert stopped.failure.detail('budget') == 4
+    found = monte_carlo(model.program, small, ['tank.water'], [4], SamplingSettings(4, 7), central=stopped)
+    assert found.refused is None and found.central.values[0].values == pytest.approx((8,))
+
+
 def test_samples_in_two_processes_agree_with_one_process_and_the_same_study_is_the_same_again():
     model = compiled()
     here = study(model, samples=16, times=(1, 4))
@@ -240,22 +254,6 @@ def test_samples_in_two_processes_agree_with_one_process_and_the_same_study_is_t
         here.spread('tank.water', 4).summary.mean.value, rel=1e-9
     )
     assert study(model, samples=16, times=(1, 4)) == here
-
-
-@pytest.mark.parametrize('jobs', [1, 2])
-def test_a_caller_can_stop_a_study_between_samples(jobs):
-    cancel, seen = threading.Event(), []
-
-    def progress(done, total):
-        seen.append((done, total))
-        if done >= 3:
-            cancel.set()
-
-    with pytest.raises(Cancelled):
-        study(compiled(), samples=200, jobs=jobs, progress=progress, cancel=cancel)
-    assert seen and seen[-1][1] == 200 and seen[-1][0] < 200
-    if jobs == 1:
-        assert seen == [(1, 200), (2, 200), (3, 200)]
 
 
 def test_a_value_that_a_run_cannot_give_has_no_summary_and_says_why():

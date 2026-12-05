@@ -9,11 +9,9 @@ bound, or its sink at an upper bound. From then on the flow delivers nothing, as
 engine has it for one flow at a bound; a flow from a full store into a full store, which nothing
 drains, delivers nothing either (`network.py`: room). Each flow is a row of the family:
 
-- `begin(t)` evaluates the rates of every row as columns (`Columns`) and starts their lines;
+- `begin()` evaluates the rates of every row as columns (`Columns`) and starts their lines;
 - `peek()` and `step()` take, in time order, each row whose store reaches its bound: the store is put
-  on its bound exactly, and the flow stops;
-- `refresh(t)` evaluates the rates again at a key time and starts again the lines of the rows whose
-  rate changed.
+  on its bound exactly, and the flow stops.
 
 The recorder takes a piece of each store and of each actual rate at each change of its line, and a
 piece of a request or a capacity that is a formula at each change of its value: all are exact.
@@ -23,7 +21,7 @@ template share is evaluated once over the rows (`napkin/core/arrays.values`) wit
 read as a column when the evaluation first reads it, and any other value is read from the start of
 the run, or from the keyed read by the time that holds it. A column with no value for a row that
 another row's branch reads makes each row evaluate by itself, reading only its own branch
-(`reads.py`). The values are found with no recursion (`walk.walked`): an evaluation that reads a
+(`reads.py`). The values are found with no recursion (`fold.walked`): an evaluation that reads a
 formula, a reduction, a keyed read or a column that this read has not found yet asks for it
 (`Pending`), which is found first on the driver's stack, and evaluates again with the reads that it
 made kept; so a chain of formulas of any length is read to its end, and each value once in a read.
@@ -37,14 +35,15 @@ import math
 import numpy as np
 
 from ...core import arrays
-from ...core.errors import ExpressionError
+from ...core.errors import ExpressionError, digits
+from ...core.fold import walked
+from .. import sharing
 from ..allocation import StockFaces
 from ..continuous.transfers import HeldAmounts
-from ..continuous.walk import walked
-from ..errors import SimulationError
-from .collections import combined, looked_up
-from .contacts import continued_lines, put_bounds
-from .plan import FORMULA, LOOKUP, REDUCE, Pending
+from ..failures import InternalFault, SimulationError
+from ..requests import requests, within_band
+from .contacts import put_bounds
+from .plan import FAMILY, FORMULA, Pending
 from .reads import Reads, lazily
 from .way import Way
 
@@ -64,13 +63,16 @@ class Columns:
         return walked(self._at(list(names), float(t), _Known(), set()))
 
     def _derived(self, name):
-        """Whether a value is computed from others where it is read: a formula, a reduction or a
-        keyed read."""
+        """Whether a value is computed from others where it is read: a formula, or a read of resolved
+        entries (a reduction or a keyed read)."""
+        collection = self.plan.collections.get(name)
+        if collection is not None:
+            return not collection.dynamic
         value = self.plan.values.get(name)
-        return value is not None and value.kind in (FORMULA, REDUCE, LOOKUP)
+        return value is not None and value.kind == FORMULA
 
     def _one(self, name, t, known, waiting):
-        """The computation of `one` (`walk.walked`). `known` keeps what this read found, a value or
+        """The computation of `one` (`fold.walked`). `known` keeps what this read found, a value or
         the error that it raised (`_Failed`), which a later read of it raises again; a value that
         waits for itself (`waiting`) reads itself."""
         plan, run = self.plan, self.run
@@ -84,23 +86,22 @@ class Columns:
                     name, lambda read: lazily(value.node, read, plan.units, t), t, known, waiting
                 )
             )
-        if kind == REDUCE:
-            reduction = plan.reductions[name]
-            entries = run.kept_of(name)
-            if reduction.names is None:
-                return combined(reduction.op, [None] * len(entries), reduction.spelled)
-            found = yield self._at([reduction.names[k] for k in entries], t, known, waiting)
-            return combined(reduction.op, list(found), reduction.spelled)
-        if kind == LOOKUP and plan.stepped(name):
-            return (yield self._one(run.stepped_of(name).name_at(t), t, known, waiting))
-        if kind == LOOKUP:
-            keyed, index = plan.keyed[name], run.index_for(name)
+        collection = plan.collections.get(name)
+        if collection is None or collection.dynamic:
+            return run.value_of(name)
+        members = collection.present(run)
+        if members.stepped is not None:
+            return (yield self._one(members.stepped.name_at(t), t, known, waiting))
+        if collection.selects:
             return (
                 yield from self._evaluated(
-                    name, lambda read: looked_up(keyed, read, plan.units, t, index), t, known, waiting
+                    name, lambda read: collection.value(read, plan.units, t, members), t, known, waiting
                 )
             )
-        return run.value_of(name)
+        # The values of the kept entries of a reduction, found together over the rows.
+        asked = collection.asked(members)
+        found = yield self._at(asked, t, known, waiting)
+        return collection.value(dict(zip(asked, found)).__getitem__, plan.units, t, members)
 
     def _evaluated(self, name, evaluate, t, known, waiting):
         """The value of `evaluate(read)`, for `yield from`: each derived value that it reads and that
@@ -135,17 +136,21 @@ class Columns:
             if each in known:
                 continue
             if each in waiting:
-                raise SimulationError(f'{each}: a value that reads itself at t = {t:g} h')
+                raise SimulationError(
+                    f'{each}: a value that reads itself at t = {digits(t)} h', kind='reads_itself'
+                )
             try:
                 if isinstance(each, tuple):  # a column of a formula that rows share (`_at`)
                     known[each] = yield self._at(list(each[1]), t, known, waiting)
                 else:
                     known[each] = yield self._one(each, t, known, waiting)
             except Exception as problem:  # raised where the evaluation reads it, as a call raises
+                if isinstance(problem, InternalFault):  # a fault of the engine leaves now
+                    raise
                 known[each] = _Failed(problem)
 
     def _at(self, names, t, known, waiting):
-        """The computation of `at` (`walk.walked`)."""
+        """The computation of `at` (`fold.walked`)."""
         plan = self.plan
         unique = list(dict.fromkeys(names))
         found, groups = {}, {}
@@ -172,7 +177,7 @@ class Columns:
             env = Reads(frozenset(columns), column)
             while True:
                 try:
-                    computed = arrays.values(first.shape, env, plan.units, len(members), columns, known.read)
+                    computed = arrays.values(first.shape, env, plan.units, len(members), columns)
                 except Pending as pending:
                     yield from self._found(pending.names, t, known, waiting)
                     continue
@@ -216,11 +221,21 @@ class Family(Way):
     """Rows of the family of one run, from the time `t` on (see the module). `keys` are the ids that
     the run gives the sets, one for each row."""
 
-    def __init__(self, run, sets, values, t=0.0, keys=None):
+    method, gathers, holds_rates = FAMILY, True, True
+    # Its state (`Way.state`): the lines of its stores and the rates of its rows, those of the sets that
+    # left it too, as they are; the constructor makes the rest from its arguments.
+    saved = 'y since slope asked wanted rate version due settings dead alive amounts'
+    derived = (
+        't0 sets keys set_rows plan recorder columns flows stores source sink lower upper faces requests '
+        'capped capacities recorded stepped place row'
+    )
+
+    def __init__(self, run, sets, values, t, keys, saved=None):
         plan = self.plan = run.plan
         self.t0 = float(t)
         self.sets = list(sets)  # its sets, one for each row, which a checkpoint names (`saved.py`)
-        self.keys = {key: k for k, key in enumerate(keys if keys is not None else range(len(sets)))}
+        self.keys = list(keys)
+        self.set_rows = {key: k for k, key in enumerate(keys)}
         self.run, self.recorder, self.columns = run, run.recorder, Columns(run)
         flows = [plan.flows[connected.flows[0]] for connected in sets]
         self.flows = [flow.name for flow in flows]
@@ -265,7 +280,8 @@ class Family(Way):
     # ---- the rates ------------------------------------------------------------------------------
 
     def _asked(self, t):
-        """What each flow asks at time t: its request, within its capacity."""
+        """What each flow asks at time t, a moment, which the family accepts: its request, within its
+        capacity, by the rule of the sign of a request (`engine.requests`)."""
         asked = np.array(self.columns.at(self.requests, t), dtype=float)
         self.wanted = asked.copy()
         if self.capped:
@@ -273,10 +289,12 @@ class Family(Way):
             asked[self.capped] = np.minimum(asked[self.capped], capacities)
         if not np.all(np.isfinite(asked)):
             bad = [self.flows[k] for k in np.flatnonzero(~np.isfinite(asked))]
-            raise SimulationError(f'Nonfinite flow rates at {t:g} h: {bad}')
+            raise SimulationError(f'Nonfinite flow rates at {digits(t)} h: {bad}', kind='bad_setting')
         if np.any(asked < 0):
-            bad = [self.flows[k] for k in np.flatnonzero(asked < 0)]
-            raise SimulationError(f'Negative flow rates: {bad}')
+            plan = self.plan
+            of = [plan.flows[name].rate for name in self.flows]
+            within = within_band(plan.units.comparisons, of)
+            asked = requests(asked, t, self.flows, accepted=True, within=within)
         if self.recorded:
             names = [name for _, name in self.recorded]
             for name, number in zip(names, self.columns.at(names, t).tolist()):
@@ -289,22 +307,18 @@ class Family(Way):
         return self.y[store] + self.slope[store] * (t - self.since[store])
 
     def _start(self, k, t):
-        """Row k delivers what it asks from time t, unless a bound holds it back: its stores start
-        their lines there, and the time at which one reaches its bound is due."""
+        """Row k delivers what it asks from time t, unless a bound holds it back (`sharing.Single`):
+        its stores start their lines there, and the time at which one reaches its bound is due."""
         source, sink, asked = self.source[k], self.sink[k], self.asked[k]
         ends = [end for end in (source, sink) if end >= 0]
         for end in ends:
             self.y[end], self.since[end] = self._value(end, t), t
-        held = (source >= 0 and self.faces.at_lower(source, self.y[source])) or (
-            sink >= 0 and self.faces.at_upper(sink, self.y[sink])
-        )
-        rate = 0.0 if held else float(asked)
+        empty = source >= 0 and self.faces.at_lower(source, self.y[source])
+        full = sink >= 0 and self.faces.at_upper(sink, self.y[sink])
+        rate = sharing.share(sharing.Single(asked, empty, full, source == sink))
         if t > self.t0 and rate != self.rate[k]:
             self.amounts.change(k, t, self.rate[k])
         self.rate[k] = rate
-        if t > self.t0 and held:
-            for end in ends:
-                self.y[end] = float(self.run.stock_balance(self.stores[end], t))
         self.version[k] += 1
         if source >= 0:
             self.slope[source] = -rate
@@ -326,32 +340,24 @@ class Family(Way):
             if reach <= self.run.clock.apart(self.plan.horizon):
                 heapq.heappush(self.due, (reach, k, int(self.version[k]), bounded))
 
-    def begin(self, t=None):
-        """Every row from its start (or from time t)."""
-        t = self.t0 if t is None else t
+    def begin(self):
+        """Every row from its start."""
+        t = self.t0
         self.asked = self._asked(t)
         for k in range(len(self.flows)):
-            self._start(k, t)
-
-    def refresh(self, t):
-        """The rows whose rate changes at the key time t start again from t."""
-        asked = self._asked(t)
-        changed = np.flatnonzero((asked != self.asked) & ~self.dead)
-        self.asked = asked
-        for k in changed.tolist():
             self._start(k, t)
 
     # ---- the interface of a way (`ways.py`) ------------------------------------------------------
 
     def _transferred(self, name, t):
         if t > self.run.now:
-            raise ValueError('transfer requested outside the accepted interval')
+            raise InternalFault('transfer requested outside the accepted interval')
         row = self.row[name]
         return self.amounts.amount(row, t, 0 if self.dead[row] else self.rate[row])
 
     def retire(self, key):
         """The set `key` leaves the family: its row has no event and no refresh from now on."""
-        k = self.keys[key]
+        k = self.set_rows[key]
         self.amounts.change(k, self.run.now, self.rate[k])
         self.dead[k] = True
         self.version[k] += 1
@@ -388,8 +394,11 @@ class Family(Way):
             if end >= 0:
                 self.y[end], self.since[end] = self._value(end, reach), reach
         put_bounds(self, self.y, self._bounds(reach, k, bounded))
-        if levels:
-            continued_lines(self, levels, reach)
+        for name in levels:
+            # A store whose grouped placement kept its incoming level starts its line again there.
+            if name in self.place:
+                end = self.place[name]
+                self.y[end], self.since[end] = levels[name], reach
         self._start(k, reach)
         stores = [self.stores[end] for end in (self.source[k], self.sink[k]) if end >= 0]
         return stores, [f'{self.flows[k]}.actual_rate'], True

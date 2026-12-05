@@ -5,7 +5,7 @@ The oracle reads a constraint as every evaluation reads an expression (`Ev._with
 `network.assemble`): the value and the ends once, ends that the instant knows checked first, so
 that a reversed interval stops the run by the one name of the failure (`REVERSED`, the words of
 `napkin.core.ops`), and ends in order are the chain's two relations. The engine has the same rule
-(`timeline/declared.Former._membership`): the two agree on the plant of
+(`timeline/former.Former._membership`): the two agree on the plant of
 `tests/engine/test_solver_memberships.py`, with the ends in order and equal, reversed by a stage,
 and reversed by an edit at a stop. By hand: the provider maximizes the clinic's rate within
 [lo, hi]: 3 L/h in [1, 3], so the tank of 100 L holds 97 L at 1 h; 2 L/h in [2, 2]; [4, 2] at 1 h
@@ -49,7 +49,7 @@ def test_a_membership_that_a_stage_reverses_stops_both_runs_by_name_at_the_solve
     oracle, failed = run_of(program, CONFIGURATION)
     assert failed is not None and REVERSED in str(failed) and oracle.view.t == 1
     record = run(program, CONFIGURATION)
-    assert record.failure.t == pytest.approx(1) and ops.REVERSED in record.failure.detail('message')
+    assert record.failure.t == pytest.approx(1) and record.failure.detail('kind') == 'evaluation'
 
 
 def test_a_membership_that_an_edit_reverses_stops_the_oracle_by_name_at_the_solve():

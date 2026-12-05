@@ -1,5 +1,5 @@
-"""Pools of members: each template's members as rows, its links as columns of row numbers, and the
-indexes that collections read (R-A4a-01).
+"""Pools of members: each template's members as rows, and its links as columns of row numbers, with
+their reverse indexes (R-A4a-01).
 
 - `Pool`: the members of one template, in the order of the program (hand-written instances, then
   the rows of tables, each table in the order of its ids, R-A4a-02). A member's row is its creation
@@ -8,9 +8,8 @@ indexes that collections read (R-A4a-01).
 - `Csr`: for each of `count` keys, the places that have that key. `Pool.back(field)` is the reverse
   of a link column: for each row of the linked template, the rows that link to it, in their order.
   It serves `T.instances.where(field == this)` without a test of each pair.
-- `Keys`: the sorted index of the keys of a collection for `.at(x)`: the member with the greatest
-  key at or below x, and of equal keys the one created later (spec, "Collections, keys and
-  projections"). The keys are sorted once, stably, so equal keys keep their order of creation.
+
+The index of the keys of a collection for `.at(x)` is `collections.Keys`.
 """
 
 from __future__ import annotations
@@ -72,22 +71,3 @@ def pools_of(program):
     """{template name: Pool} of every template of a program."""
     counts = {template.name: len(template.members) for template in program.templates}
     return {template.name: Pool(template, counts) for template in program.templates}
-
-
-class Keys:
-    """The sorted index of a collection's keys (see the module). `keys` holds one number for each
-    entry, in the order of creation of the entries."""
-
-    def __init__(self, keys):
-        keys = np.asarray(keys, dtype=float)
-        self.order = np.argsort(keys, kind='stable')  # equal keys keep their order of creation
-        self.sorted = keys[self.order]
-
-    def find(self, x):
-        """The entry with the greatest key at or below x (of equal keys the later), or None."""
-        place = int(np.searchsorted(self.sorted, x, side='right')) - 1
-        return None if place < 0 else int(self.order[place])
-
-    def times(self):
-        """The distinct keys, in order: the times at which a lookup by the time changes."""
-        return np.unique(self.sorted)

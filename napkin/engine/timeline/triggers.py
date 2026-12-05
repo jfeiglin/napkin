@@ -79,7 +79,7 @@ tolerance. The run stops with a diagnostic that names what it cannot certify: a 
 sum (a product of moving values, a branch on one), a rate of a set that moves, a store of a set
 whose way gives no form (a declared solver whose problem moves: unless it alone is read and only
 rises or only falls, when the ends of the window decide), and a value that stays within roundoff of
-an edge for more than `_HALVINGS` halvings of one step. `any` and `all` of yes/no values are read
+an edge for more than `PREDICTION_HALVINGS` halvings of one step. `any` and `all` of yes/no values are read
 through their members' comparisons; a sum is affine where its members are, and a count, a least or
 a greatest value of what moves is not. A keyed read whose key or members move changes by steps that
 the engine does not locate: a watched condition that reads one stops the run with a diagnostic.
@@ -92,7 +92,7 @@ diagnostic when such a condition is watched, never polling.
 **Near-ties** (change 10). A tiny difference can flip a discrete outcome; the engine does not
 compute it more precisely, it marks it. A condition whose answer was decided by a numeric comparison
 with sides that differ by no more than their comparison band, now
-and an instant later (`AFTER`), was decided within tolerance of its threshold: its trace entry has the
+and an instant later (`JUST_AFTER`), was decided within tolerance of its threshold: its trace entry has the
 detail `near`, one (origin, comparison, difference, tolerance) for each such comparison that decides
 its answer (`moment.near_ties`), the difference and the tolerance in canonical units. A firing
 also records `band_entry` for a deciding comparison whose answer would change with zero band.
@@ -119,24 +119,24 @@ from __future__ import annotations
 
 import heapq
 import math
-import sys
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import pairwise
 
 from ...core import expr as nodes
+from ...core import linear as forms
 from ...core.comparisons import against, signed_gap
-from ...core.errors import ExpressionError
+from ...core.errors import ExpressionError, digits
+from ...core.fold import PARTS, walked
 from ...program.record import Unavailable
 from ..continuous import dense
 from ..continuous.dense import Motion
-from ..continuous.integrate import crossing_time, switch_time
-from ..continuous.walk import walked
-from ..errors import SimulationError
-from .family import Family
-from .lines import Lines
+from ..continuous.integrate import switch_time
+from ..failures import SimulationError
+from ..locate import ARRIVAL, CROSSING, EXIT, Edge, Line, first_change, inverse_level, next_to_root
+from ..numerics import JUST_AFTER
 from .moment import Tx, in_unit, near_ties
-from .plan import FORMULA, LOOKUP, RATE, REDUCE
+from .plan import FORMULA, RATE
 from .reads import lazily
 
 # The comparisons of `napkin/core/expr`, as functions of the difference of their sides and of the
@@ -152,9 +152,6 @@ _EDGES = {
     'eq': ('low', 'high'),
     'ne': ('low', 'high'),
 }
-_ROUNDOFF = 64 * sys.float_info.epsilon  # the roundoff of a difference, relative to its terms
-_HALVINGS = 4096  # the most halvings of one step that the prediction of a comparison reads
-AFTER = 1e-6  # hours after now at which a condition is read "just after"
 
 
 @dataclass(eq=False)
@@ -194,7 +191,7 @@ class Triggers:
         """The truth of a condition at time t; a comparison read on the way whose sides differ by no
         more than the widest tolerance of the run is added to `close`, when it is given, so that a
         condition with none has no near-tie to look for. It is read through boolean formulas with no
-        recursion (`walk.walked`)."""
+        recursion (`fold.walked`)."""
         return walked(self._truth_of(node, t, band, close))
 
     def _truth_of(self, node, t, band, close):
@@ -233,9 +230,7 @@ class Triggers:
                         raise ExpressionError(f'{nodes.notation(node)}: only == and != compare these values')
                 else:
                     if band or close is not None:
-                        difference, tolerance = plan.units.comparisons.gap_band(
-                            left, right, a, b, lambda n: self.side(n, t)
-                        )
+                        difference, tolerance = plan.units.comparisons.gap_band(left, right, a, b)
                     else:
                         difference, tolerance = float(a) - float(b), 0.0
                     if close is not None and against('eq', difference, tolerance):
@@ -253,9 +248,9 @@ class Triggers:
 
     def _just_after(self, t, *parts):
         """Sample all operands at one time inside their prepared trajectories.
-        During settlement a continuing step can end before t + AFTER. Preparing
+        During settlement a continuing step can end before t + JUST_AFTER. Preparing
         a new step here would use an unsettled field."""
-        later = t + AFTER
+        later = t + JUST_AFTER
         for name in self.moving_reads(*parts) - {'t'}:
             way = self._giver(name)
             if way is not None:
@@ -304,10 +299,7 @@ class Triggers:
         )
 
     def gap_band(self, left, right, t, gap=None):
-        def read(node):
-            return self.side(node, t)
-
-        return self.plan.units.comparisons.gap_band(left, right, read(left), read(right), read, gap)
+        return self.plan.units.comparisons.gap_band(left, right, self.side(left, t), self.side(right, t), gap)
 
     def within(self, left, right, t, gap):
         return against('eq', *self.gap_band(left, right, t, gap))
@@ -366,7 +358,7 @@ class Triggers:
         releases = []
         for live in run.occurrences.waiting():
             step = live.plan.event.steps[live.step]
-            node = run.occurrences.node(step.test, live.plan.scope, step.origin)
+            node = run.plan.bound(step.test, live.plan.scope, step.origin)
             if self.holds(node):
                 releases.append((live, step.origin, self.near(node, step.origin, t)))
         self.check()
@@ -425,7 +417,9 @@ class Triggers:
                 shown = in_unit(
                     run.plan.units, float(duration) if isinstance(duration, Fraction) else duration, 'h'
                 )
-                raise SimulationError(f'{trigger.origin}: reset after {shown}, which is no duration')
+                raise SimulationError(
+                    f'{trigger.origin}: reset after {shown}, which is no duration', kind='bad_duration'
+                )
             state.rearm_at = run.clock.later(run.now, duration)
         del run.chance.firing[trigger.key]
         details = tx.details()
@@ -442,7 +436,9 @@ class Triggers:
         for origin, member, node in self.plan.checks:
             if not self.holds(node):
                 owner = f' for {member}' if member else ''
-                raise SimulationError(f'{origin}: the assertion does not hold{owner} at t = {t:g} h')
+                raise SimulationError(
+                    f'{origin}: the assertion does not hold{owner} at t = {digits(t)} h', kind='assertion'
+                )
 
     def next_timer(self):
         """The earliest time after now at which a disarmed trigger rearms, or None."""
@@ -466,7 +462,7 @@ class Triggers:
                 found.append((('reset', index), state.plan.reset[1]))
         for live in run.occurrences.waiting():
             step = live.plan.event.steps[live.step]
-            found.append((('gate', live.id), run.occurrences.node(step.test, live.plan.scope, step.origin)))
+            found.append((('gate', live.id), run.plan.bound(step.test, live.plan.scope, step.origin)))
         for index, (_, _, node) in enumerate(self.plan.checks):
             found.append((('assert', index), node))
         return found
@@ -482,7 +478,6 @@ class Triggers:
         watched = self.watched()
         for key, node in watched:
             self._index(key, node)
-        self.run.ways.schedule_deadlines()
         for key, node in watched:
             self._watch(key, node)
 
@@ -533,10 +528,10 @@ class Triggers:
         elif math.isfinite(until):
             heapq.heappush(self.windows, (until, key, version))
 
-    def _atoms(self, node, positive=True):
+    def _atoms(self, node):
         """The comparisons of a condition, through its boolean formulas, each with its polarity
-        (whether `not` turns it over), found with no recursion (`walk.walked`)."""
-        return walked(self._atoms_of(node, positive))
+        (whether `not` turns it over), found with no recursion (`fold.walked`)."""
+        return walked(self._atoms_of(node, True))
 
     def _atoms_of(self, node, positive):
         """The computation of `_atoms`: each part through a boolean formula is one that it yields."""
@@ -550,12 +545,13 @@ class Triggers:
                 and node.name not in self.run.frozen
             ):
                 return (yield self._atoms_of(value.node, positive))
-            if value is not None and value.kind == REDUCE and value.boolean:
-                # `any` or `all` of yes/no values changes only where one of its members does.
-                reduction = self.plan.reductions[node.name]
+            reduction = self.plan.collections.get(node.name)
+            if reduction is not None and reduction.op in ('any', 'all'):
+                # `any` or `all` of yes/no values changes only where one of its members does: its
+                # members now, also of a read of members that change in a run (`Collection.asked`).
                 atoms = []
-                for k in self.run.kept_of(node.name) if reduction.names else ():
-                    atoms += yield self._atoms_of(nodes.ref(reduction.names[k]), positive)
+                for name in reduction.asked(reduction.present(self.run), self.plan):
+                    atoms += yield self._atoms_of(nodes.ref(name), positive)
                 return atoms
             return []
         if isinstance(node, nodes.Unary) and node.op == 'not':
@@ -600,7 +596,8 @@ class Triggers:
                 f'the first contact of {nodes.notation(node)} cannot be certified: it reads {stepping[0]}, a '
                 'keyed read whose key or members move between moments, which changes by steps that the '
                 'engine does not locate; compare what it is keyed by with the keys, or use an inspection '
-                'schedule'
+                'schedule',
+                kind='contact_uncertified',
             )
         for left, op, right, positive in moving_atoms:
             moving = self.moving_reads(left, right)
@@ -636,14 +633,15 @@ class Triggers:
                 raise SimulationError(
                     f'a strict threshold on a value that changes continuously: '
                     f'{nodes.notation(left)} {_SPELLING[op]} {nodes.notation(right)} has no first instant; use an '
-                    'inclusive threshold'
+                    'inclusive threshold',
+                    kind='strict_threshold',
                 )
             if linear:
                 # A comparison on its boundary now changes its answer just after now, which this
                 # moment reads (`holds` just after); else the root of its line, however near.
                 root = self._exact_root(left, right, moving, now)
                 if root is None:
-                    root = now + start / (start - end) * (until - now)
+                    root = Line.through(now, start, until, end).root()
                 if self.within(left, right, now, start) or root <= now:
                     continue
                 if root > until:
@@ -687,18 +685,7 @@ class Triggers:
         one side that covers it is enough until that side ceases to do so. For a gap outside
         the edge, any side can admit it. A change schedules a fresh read of the whole assertion."""
         comparisons = self.plan.units.comparisons
-
-        def floor_control(node):
-            changing = self.moving_reads(node, through_rates=False)
-            if any(not self.run.ways.held_rate(name) for name in changing):
-                raise SimulationError(
-                    f'the first contact of {nodes.notation(left)} {_SPELLING[op]} {nodes.notation(right)} '
-                    f'cannot be certified: its comparison floor reads {nodes.notation(node)}, which moves '
-                    'between moments'
-                )
-            return self.side(node, now)
-
-        fixed = comparisons.band_floor(left, right, floor_control)
+        fixed = comparisons.band_floor(left, right)
         # If just one operand moves, each signed edge is monotone in that operand for a factor < 1.
         if comparisons.factor < 1 and (not self.moving_reads(left) or not self.moving_reads(right)):
             return self._contact(left, op, right, moving, now, until, start)
@@ -761,18 +748,16 @@ class Triggers:
 
     def _continued_root(self, left, right, moving, end):
         """A separate stock threshold may land a few ulps after the dense endpoint
-        of a physical switch. Certify its crossing in the incoming time band before
-        treating the comparison as a mere near approach."""
+        of a physical switch, or of a kink of the sharing (`Way.kink_at`). Certify its
+        crossing in the incoming time band before treating the comparison as a mere near
+        approach."""
         run = self.run
         stocks = moving if 't' not in moving else moving - {'t'}
         if not stocks or not stocks <= run.plan.moving:
             return None
         ways = {name: run.ways.instance_of(name) for name in stocks}
         through = run.clock.apart(end)
-        if not any(
-            end in getattr(way, 'cap_turns', ()) or any(way.contacts_at(end, through))
-            for way in ways.values()
-        ):
+        if not any(way.kink_at(end) or any(way.contacts_at(end, through)) for way in ways.values()):
             return None
         tx = Tx('')
 
@@ -784,7 +769,7 @@ class Triggers:
         first, last = gap(end), gap(through)
         if first != 0 and last != 0 and (first > 0) == (last > 0):
             return None
-        return crossing_time(gap, end, through, accepted=(first, last))
+        return first_change(gap, end, through, held=None, accepted=(first, last))
 
     def separate_contacts(self, t, through):
         """Witnesses inside the time window whose stock cannot join this moment."""
@@ -852,8 +837,18 @@ class Triggers:
             return lazily(node, lambda name: self.run.value(name, t, tx), self.plan.units, t)
 
         a, b = side(left), side(right)
+        comparisons = self.plan.units.comparisons
+        nearest = False
         if len(moving) == 1:
             (name,) = moving
+
+            def residual(level):
+                tx.writes[name] = level
+                return side(left) - side(right)
+
+            def reached():
+                return self.run.ways.instance_of(name).incoming_level(name, located)
+
             if _affine(left, moving, self.plan) and _affine(right, moving, self.plan):
                 slope = self._weights(left, moving, t).get(name, 0.0) - self._weights(right, moving, t).get(
                     name, 0.0
@@ -864,26 +859,30 @@ class Triggers:
             else:
                 # Invert on the branch containing the physical root, even if the canonical
                 # clock lies on its other side. Only the one underlying inventory varies.
-                at_root = self.run.ways.instance_of(name).incoming_level(name, located)
-
-                def residual(level):
-                    tx.writes[name] = level
-                    return side(left) - side(right)
-
-                value = _inverse_level(at_root, self.run.bounds[name], residual)
+                value = inverse_level(reached(), self.run.bounds[name], residual)
             if levels is None:
                 actual = self.run.ways.instance_of(name).incoming_level(name, t)
                 return abs(value - actual) <= self.run.comparison_band(name, value, actual)
-            levels.add(name, value, at=located)
             tx.writes[name] = value
             a, b = side(left), side(right)
-        gap, band = self.plan.units.comparisons.gap_band(left, right, a, b, side)
+            if against('ne', *comparisons.gap_band(left, right, a, b)):
+                # No level of the store holds a band below the roundoff of the values that it compares:
+                # the level next to the root, on the side that the run reached, is the nearest
+                # (docs/language/numerics.md, "Where a change is placed").
+                found = next_to_root(value, residual, reached())
+                if found is not None:
+                    value, nearest = found, True
+                tx.writes[name] = value
+                a, b = side(left), side(right)
+            levels.add(name, value)
+        gap, band = comparisons.gap_band(left, right, a, b)
         if levels is None:
             return not against('ne', gap, band)
-        if against('ne', gap, band):
+        if against('ne', gap, band) and not nearest:
             raise SimulationError(
-                f'the crossing of {nodes.notation(left)} and {nodes.notation(right)} at {t:g} h '
-                f'cannot be certified: residual {gap:g} exceeds the comparison band {band:g}'
+                f'the crossing of {nodes.notation(left)} and {nodes.notation(right)} at {digits(t)} h '
+                f'cannot be certified: residual {digits(gap)} exceeds the comparison band {digits(band)}',
+                kind='contact_uncertified',
             )
 
     def switching_time(self, left, right, moving, outgoing, affine):
@@ -899,7 +898,7 @@ class Triggers:
 
         if not affine:
             ways = {self._giver(name) for name in moving if name != 't'}
-            breaks = sorted({at for way in ways if hasattr(way, 'breaks') for at in way.breaks(now, until)})
+            breaks = sorted({at for way in ways if way is not None for at in way.breaks(now, until)})
             for s, e in pairwise((now, *breaks, until)):
                 at = switch_time(pair, reader, s, e, units, outgoing)
                 if at is not None:
@@ -914,7 +913,7 @@ class Triggers:
                 return None
             exact = self._exact_root(left, right, moving, now)
             if exact is None:
-                exact = now + start / (start - end) * (until - now)
+                exact = Line.through(now, start, until, end).root()
             return switch_time(pair, reader, now, until, units, outgoing, accepted=(start, end), exact=exact)
         start = self.side(left, now) - self.side(right, now)
         op = {-1: 'ge', 0: 'eq', 1: 'le'}[outgoing]
@@ -938,7 +937,6 @@ class Triggers:
             start = self.side(left, horizon) - self.side(right, horizon)
             now = horizon
         spelled = f'{nodes.notation(left)} {_SPELLING[op]} {nodes.notation(right)}'
-        crossing = self.plan.numerics.crossing
         read = {now: start}
         widths = {}
 
@@ -956,86 +954,44 @@ class Triggers:
                 found = read[t] = float(self.side(left, t)) - float(self.side(right, t))
             return found
 
-        edges = _EDGES[op]
-        before = {edge: False if outgoing else _side(edge, start, width(now)) for edge in edges}
+        before = {edge: False if outgoing else _side(edge, start, width(now)) for edge in _EDGES[op]}
+        edges = tuple(_edge(edge, side, width) for edge, side in before.items())
         motion, breaks = self._forms(left, right, moving, now, until, spelled)
-        halvings, offset = [0], None
 
         def root(edge, s, e, speed=None):
+            # The root of the difference itself where the comparison is physical or holds an open
+            # side; the exit of the band where it holds an equality (`locate.first_change`).
             if physical:
-                return crossing_time(
-                    difference, s, e, within=lambda at, gap: self.within(left, right, at, gap)
+                return first_change(
+                    difference, s, e, held=None, within=lambda at, gap: self.within(left, right, at, gap)
                 )
             if outgoing == 0:
                 return switch_time(
                     (left, right), lambda t: lambda node: self.side(node, t), s, e, self.plan.units, 0
                 )
-            if outgoing:
-                return crossing_time(
-                    difference,
-                    s,
-                    e,
-                    side=outgoing,
-                    speed=speed,
-                    within=lambda at, gap: self.within(left, right, at, gap),
-                )
-            return self._bisect(difference, edge, width, before[edge], s, e)
-
-        def first(s, e):
-            """The first change in (s, e], a piece inside one form of each read, where the answer has
-            not changed before s."""
-            piece = motion(s, e)
-            # The difference at s is the form's sum and the parts that hold, which the read now gives:
-            # within twice the margin of what the run reads, and the roundoff of each.
-            at = piece.value + offset
-            band = width(s)
-            roundoff = _ROUNDOFF * (piece.size + abs(at) + abs(offset) + band)
-            reach = piece.change * (1 + _ROUNDOFF) + 2 * piece.margin + roundoff
-            reach += abs(width(e) - band)
-            near = [edge for edge in edges if abs(at - _EDGE[edge] * band) <= reach]
-            if not near:
-                return None  # every edge is farther than the difference can move here
-            if piece.spread == 0 or abs(piece.rate) > piece.spread or e - s <= crossing:
-                # Its rate keeps its sign (or the piece is within the crossing tolerance): its ends decide.
-                if physical and abs(difference(e)) <= roundoff and abs(difference(e)) < abs(at):
-                    # It reaches zero at the end of the piece within its roundoff, whose sign depends on
-                    # the platform's arithmetic: a store that empties at a step's end. It crosses there.
-                    return e
-                changed = [edge for edge in near if _side(edge, difference(e), width(e)) != before[edge]]
-                if not changed:
-                    return None
-                if outgoing is None and not physical and e - s <= crossing:
-                    return e
-                speed = abs(piece.rate) + piece.spread if abs(piece.rate) > piece.spread else None
-                return min(root(edge, s, e, speed) for edge in changed)
-            halvings[0] += 1
-            if halvings[0] > _HALVINGS:
-                raise SimulationError(
-                    f'the first contact of {spelled} cannot be certified: its difference stays within '
-                    f'the roundoff of its threshold through {_HALVINGS} halvings of a step from '
-                    f't = {s:g} h; compare a value that moves away from its threshold, or use an '
-                    'inspection schedule'
-                )
-            middle = 0.5 * (s + e)
-            found = first(s, middle)
-            return found if found is not None else first(middle, e)
-
-        found = None
-        if motion is None:
-            # One store that only rises or only falls, whose way gives no form: the ends decide.
-            changed = [edge for edge in edges if _side(edge, difference(until), width(until)) != before[edge]]
-            found = min(
-                (root(edge, now, until) for edge in changed),
-                default=None,
+            return first_change(
+                difference,
+                s,
+                e,
+                held=None,
+                side=outgoing,
+                speed=speed,
+                within=lambda at, gap: self.within(left, right, at, gap),
             )
-        else:
-            points = [now, *breaks, until]
-            offset = start - motion(now, points[1]).value
-            for s, e in pairwise(points):
-                halvings[0] = 0
-                found = first(s, e)
-                if found is not None:
-                    break
+
+        found = first_change(
+            difference,
+            now,
+            until,
+            motion,
+            held=None,
+            edges=edges,
+            place=CROSSING if outgoing is None and not physical else root,
+            breaks=breaks,
+            crossing=self.plan.numerics.crossing,
+            name=spelled,
+            settles=physical,
+        )
         # A change just after now is read at the first instant that the engine tells apart from now:
         # what is due before it is due at now (`moment.Clock`).
         if outgoing is not None or physical:
@@ -1048,15 +1004,17 @@ class Triggers:
         inside the window at which a form changes; (None, ()) for one store that only rises or only
         falls, of a way that gives no form. What the engine cannot bound stops the run by name."""
         plan, ways = self.plan, self.run.ways
-        if not (_affine(left, moving, plan) and _affine(right, moving, plan)):
+        still = {}  # which parts hold, for the four forms of the sides now (`_form`)
+        if not (_affine(left, moving, plan, still) and _affine(right, moving, plan, still)):
             raise SimulationError(
                 f'the first contact of {spelled} cannot be certified: a side is no sum of what moves '
                 'between moments with weights that hold between them (it multiplies, divides by or '
                 'branches on such a value), so the engine has no bound on how far it moves in a step; '
-                'compare such a sum, or use an inspection schedule'
+                'compare such a sum, or use an inspection schedule',
+                kind='contact_uncertified',
             )
-        weights = self._weights(left, moving, now)
-        for name, weight in self._weights(right, moving, now).items():
+        weights = self._weights(left, moving, now, still)
+        for name, weight in self._weights(right, moving, now, still).items():
             weights[name] = weights.get(name, 0.0) - weight
         live = [name for name, weight in weights.items() if weight != 0]
         lines, curved, formless = [], {}, []  # lines: (weight, value, rate, since)
@@ -1070,23 +1028,22 @@ class Triggers:
                 instance = ways.instance_of(name)
                 if line is not None:
                     lines.append((weight, *line))
-                elif hasattr(instance, 'motion'):
+                elif instance.moves:
                     curved.setdefault(instance, {})[name] = weight
                 else:
                     formless.append(name)
                 continue
             value = plan.values.get(name)
             instance = self._giver(name)
-            held = (
-                instance is None or isinstance(instance, Family | Lines) or getattr(instance, 'lines', False)
-            )
+            held = instance is None or not instance.moves
             if value is not None and value.kind == RATE and held:
                 continue  # a rate of the family or of the lines holds through the window
             raise SimulationError(
                 f'the first contact of {spelled} cannot be certified: it reads {name}, which moves on a '
                 'curve that the engine does not bound between moments (a rate of a set whose rates move, '
                 'or a result of a solver whose problem moves); compare the stores that it moves, or use '
-                'an inspection schedule'
+                'an inspection schedule',
+                kind='contact_uncertified',
             )
         if formless:
             if live == formless[:1] and ways.monotone(formless[0]):
@@ -1095,7 +1052,8 @@ class Triggers:
                 f'the first contact of {spelled} cannot be certified: it reads {formless[0]}, a store of a '
                 'set whose way gives the engine no form of its steps (a declared solver whose problem '
                 'moves), and is not one store that only rises or only falls; compare such a store, or use '
-                'an inspection schedule'
+                'an inspection schedule',
+                kind='contact_uncertified',
             )
         breaks = sorted({at for instance in curved for at in instance.breaks(now, until)})
 
@@ -1109,60 +1067,21 @@ class Triggers:
 
         return motion, breaks
 
-    def _weights(self, node, moving, t):
-        """The weight of each moving name in an affine node (`_affine`), through formulas and the sums
-        of their kept entries: {name: weight}, with what holds between moments read at time t, found
-        with no recursion (`walk.walked`)."""
-        found = {}
-        walked(self._weights_of(node, moving, t, 1.0, found))
-        return found
-
-    def _weights_of(self, node, moving, t, scale, found):
-        """The computation of `_weights`: each part through a formula or a sum is one that it yields."""
-        plan = self.plan
-        if not (_reads(node, plan) & (moving | {'t'})):
-            return
-        if isinstance(node, nodes.Ref):
-            value = plan.values.get(node.name)
-            if node.name in moving or node.name == 't':
-                found[node.name] = found.get(node.name, 0.0) + scale
-            elif (
-                value is not None
-                and value.kind in (FORMULA, RATE)
-                and value.node is not None
-                and node.name not in self.run.frozen
-            ):
-                yield self._weights_of(value.node, moving, t, scale, found)
-            elif value is not None and value.kind == REDUCE:
-                names = plan.reductions[node.name].names  # a sum, which `_affine` admits
-                for k in self.run.kept_of(node.name):
-                    yield self._weights_of(nodes.ref(names[k]), moving, t, scale, found)
-        elif isinstance(node, nodes.Unary):
-            yield self._weights_of(node.operand, moving, t, -scale if node.op == 'neg' else scale, found)
-        elif node.op in ('add', 'sub'):
-            yield self._weights_of(node.left, moving, t, scale, found)
-            yield self._weights_of(node.right, moving, t, -scale if node.op == 'sub' else scale, found)
-        elif node.op == 'div':
-            yield self._weights_of(node.left, moving, t, scale / float(self.side(node.right, t)), found)
-        elif _reads(node.left, plan) & (moving | {'t'}):  # a product with one side that holds
-            yield self._weights_of(node.left, moving, t, scale * float(self.side(node.right, t)), found)
-        else:
-            yield self._weights_of(node.right, moving, t, scale * float(self.side(node.left, t)), found)
-
-    def _bisect(self, difference, edge, width, before, low, high):
-        """The first time in (low, high] at which a difference that moves one way leaves the side
-        `before` of an edge, to within the crossing tolerance: bisection, which keeps the change
-        between its ends (the side at `low` is `before`, at `high` the other)."""
-        crossing = self.plan.numerics.crossing
-        while high - low > crossing:
-            middle = 0.5 * (low + high)
-            if middle in (low, high):
-                break
-            if _side(edge, difference(middle), width(middle)) == before:
-                low = middle
-            else:
-                high = middle
-        return high
+    def _weights(self, node, moving, t, still=None):
+        """The weight of each moving name in an affine node (`_affine`): its linear form (`_form`)
+        through the formulas that are not frozen and the sums of their kept entries, with what holds
+        between moments read at time t: {name: weight}."""
+        run, plan = self.run, self.plan
+        form = _form(
+            node,
+            moving,
+            plan,
+            lambda reduction: reduction.asked(reduction.present(run), plan),
+            followed=lambda name: name not in run.frozen,
+            number=lambda part: float(self.side(part, t)),
+            still=still,
+        )
+        return {name: weight for name, (weight, _) in form.items()}
 
     def _exact_root(self, left, right, moving, now):
         """The root of a comparison whose only moving read is the time (`t`, `since(e)` or
@@ -1183,7 +1102,7 @@ class Triggers:
                 begin = clock.exact(now)
                 start = difference(begin)
                 slope = difference(begin + 1) - start
-                return None if slope == 0 else float(begin - start / slope)
+                return None if slope == 0 else float(Line(begin, start, slope).root())
             except (ExpressionError, ArithmeticError, TypeError, ValueError, LookupError):
                 return None  # sides that exact arithmetic does not read: the line's root
         for side, other in ((left, right), (right, left)):
@@ -1192,7 +1111,7 @@ class Triggers:
             line = ways.linear(side.name) if side.name in ways.set_of else None
             if line is not None and line[1] != 0:
                 value, slope, since = line
-                return since + (float(self.side(other, now)) - value) / slope
+                return Line(since, value, slope).root(float(self.side(other, now)))
         return None
 
     def _moving_lookups(self, *parts):
@@ -1203,7 +1122,7 @@ class Triggers:
             leaves = (
                 plan.reads_now(plan.field_inputs(plan.expansion(part))).leaves | plan.expansion(part).stepped
             )
-            found |= {leaf for leaf in leaves if leaf in plan.keyed and plan.lookup_moves(leaf, ways.set_of)}
+            found |= {leaf for leaf in leaves if plan.lookup_moves(leaf, ways.set_of)}
         return sorted(found)
 
     def _giver(self, name):
@@ -1240,16 +1159,12 @@ class Triggers:
                     return False
                 continue
             instance = self._giver(name)
-            if name in ways.result_of or (
-                instance is not None
-                and not (isinstance(instance, Family | Lines) or getattr(instance, 'lines', False))
-            ):
+            if name in ways.result_of or (instance is not None and instance.moves):
                 return False
         return True
 
 
 _SPELLING = {'le': '<=', 'ge': '>=', 'lt': '<', 'gt': '>', 'eq': '==', 'ne': '!='}
-_EDGE = {'low': -1.0, 'high': 1.0}  # the place of each edge of a band, in bands
 
 
 def _side(edge, difference, band):
@@ -1258,93 +1173,96 @@ def _side(edge, difference, band):
     return difference >= -band if edge == 'low' else difference <= band
 
 
-def _inverse_level(center, bounds, residual):
-    """The representable level nearest a located, locally invertible, single-store root."""
-    first = residual(center)
-    if first == 0:
-        return center
-    distance = math.ulp(center)
-    low = high = center
-    for _ in range(54):  # from one ulp through the scale of the contact
-        low, high = max(bounds[0], center - distance), min(bounds[1], center + distance)
-        a, b = residual(low), residual(high)
-        if a == 0:
-            return low
-        if b == 0:
-            return high
-        if (a > 0) != (b > 0):
-            while True:
-                mid = low + 0.5 * (high - low)
-                if mid in (low, high):
-                    return low if abs(a) <= abs(b) else high
-                gap = residual(mid)
-                if gap == 0:
-                    return mid
-                if (a > 0) == (gap > 0):
-                    low, a = mid, gap
-                else:
-                    high, b = mid, gap
-        distance *= 2
-    return center  # a tangent; the caller still verifies its residual at the located level
+def _edge(edge, before, width):
+    """The edge of the band at which the answer of a comparison changes (`locate.Edge`), from the side
+    `before` on which its difference lies now (`_side`): the low edge at -band, the high one at band."""
+    if edge == 'low':
+        level = lambda t: -width(t)  # noqa: E731
+        return Edge(level, -1, EXIT) if before else Edge(level, 1, ARRIVAL)
+    return Edge(width, 1, EXIT) if before else Edge(width, -1, ARRIVAL)
 
 
-def _affine(node, moving, plan):
-    """Whether a node is affine in the moving names that it reads, through formulas, found with no
-    recursion (`walk.walked`)."""
-    return walked(_affine_of(node, moving, plan))
+def _affine(node, moving, plan, still=None):
+    """Whether a node is affine in the moving names that it reads: whether it has a linear form
+    (`_form`) through its formulas and through every entry of a sum of resolved entries (not only
+    those that its where keeps now), or what each member of a read of members that change in a run
+    projects now, where no where keeps them."""
+
+    def members(reduction):
+        if reduction.dynamic and reduction.keep is None:
+            return [plan.project(point, reduction.steps) for point in plan.members(reduction.source)]
+        return reduction.names
+
+    try:
+        _form(node, moving, plan, members, still=still)
+    except forms.Nonlinear:
+        return False
+    return True
 
 
-def _affine_of(node, moving, plan):
-    """The computation of `_affine`: each part through a formula or a sum is one that it yields."""
-    if isinstance(node, nodes.Const):
-        return True
-    if isinstance(node, nodes.Ref):
-        value = plan.values.get(node.name)
-        if value is not None and value.kind == LOOKUP:
-            # A keyed read is a step in what it reads: affine only where nothing that it reads moves.
-            return not (_reads(node, plan) & (moving | {'t'}))
-        if value is not None and value.kind == REDUCE:
-            # A sum of affine values is affine; a count, a least or a greatest value steps or bends.
-            reduction = plan.reductions[node.name]
-            if reduction.op == 'sum' and reduction.names is not None:
-                for name in reduction.names:
-                    if not (yield _affine_of(nodes.ref(name), moving, plan)):
-                        return False
-                return True
-            return not (_reads(node, plan) & (moving | {'t'}))
-        if (
-            node.name in moving
-            or node.name == 't'
-            or value is None
-            or value.node is None
-            or value.kind not in (FORMULA, RATE)
-        ):
-            return True
-        return (yield _affine_of(value.node, moving, plan))
-    if isinstance(node, nodes.Unary) and node.op in ('neg', 'pos'):
-        return (yield _affine_of(node.operand, moving, plan))
-    if isinstance(node, nodes.Binary):
-        if node.op in ('add', 'sub'):
-            return bool((yield _affine_of(node.left, moving, plan))) and bool(
-                (yield _affine_of(node.right, moving, plan))
-            )
-        still = [not (_reads(part, plan) & (moving | {'t'})) for part in (node.left, node.right)]
-        if node.op == 'mul':
-            if not (still[0] or still[1]):
-                return False
-            for part in (node.left, node.right):
-                if not (yield _affine_of(part, moving, plan)):
-                    return False
-            return True
-        if node.op == 'div':
-            return still[1] and bool((yield _affine_of(node.left, moving, plan)))
-    return not (_reads(node, plan) & (moving | {'t'}))
+def _form(node, moving, plan, members, followed=None, number=None, still=None):
+    """The linear form of a side of a comparison in the names that move between moments and the time
+    (`core/linear.py`): {name: (weight, weight)}, or `forms.Nonlinear`. What the engine settles on
+    top: a part that reads nothing that moves, through formulas, the fields of rates and what the
+    members of its dynamic reads project now (`Plan.reads_none_of`, as `Triggers.moving_reads` reads
+    them), counts nothing; a moving name or the time counts itself; a formula or a rate counts what
+    its definition counts, folded in its place (where `followed(name)`); a sum of members counts what
+    the members that `members(reduction)` names count (None for none that it can name), and a count, a
+    least or a greatest value of what moves is none. `number(part)` reads a factor or a divisor that
+    holds; without it each is a number that is not zero, which is what `_affine` asks. A test is never
+    fixed here: a branch on what moves is none. `still` keeps which parts and names hold, for this
+    call or for the calls of one moment with these moving names (what a part reads changes only at a
+    moment)."""
+    watched = moving | {'t'}
+    still = {} if still is None else still
+
+    def held(part):
+        return plan.reads_none_of(part, watched, still)
+
+    def known(part):
+        if isinstance(part, nodes.Const) or held(part):
+            return {}
+        if not isinstance(part, nodes.Ref):
+            return PARTS
+        name = part.name
+        if name in watched:
+            return {name: (1.0, 1.0)}
+        reduction = plan.collections.get(name)
+        if reduction is not None:
+            summed = members(reduction) if reduction.op == 'sum' else None
+            if summed is None:
+                raise forms.Nonlinear(name)
+            return _summed(summed)
+        value = plan.values.get(name)
+        if value is None or value.node is None or value.kind not in (FORMULA, RATE):
+            return {}
+        if followed is not None and not followed(name):
+            return {}
+        return _defined(value.node)
+
+    def constant(part):
+        if not held(part):
+            return None
+        return 1.0 if number is None else number(part)
+
+    return forms.form(node, known, constant, _untested)
 
 
-def _reads(node, plan):
-    """The names that a node reads, through formulas, with the time."""
-    expanded = plan.field_inputs(plan.expansion(node))
-    return set(expanded.leaves) | ({'t'} if expanded.time else set())
+def _defined(node):
+    """The form of a definition, folded in the place of the name that it defines (`_form`)."""
+    return (yield node)
+
+
+def _summed(names):
+    """The form of a sum of the values of `names` (`_form`)."""
+    found = {}
+    for name in names:
+        found = forms.added(found, (yield nodes.ref(name)))
+    return found
+
+
+def _untested(node):
+    return None
 
 
 def _known(value):

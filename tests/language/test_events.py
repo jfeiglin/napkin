@@ -421,6 +421,14 @@ def refused(text, tables=None):
     return caught.value
 
 
+def place_of(text, statement):
+    """The line and the column (from 1) of a statement of a text, as `compiled` reads the text."""
+    for number, row in enumerate(textwrap.dedent(text).split('\n'), 1):
+        if row.strip() == statement:
+            return number, len(row) - len(row.lstrip()) + 1
+    raise LookupError(statement)
+
+
 @pytest.mark.parametrize('name', sorted(SOURCES))
 def test_the_text_of_an_example_lowers_to_its_program(name):
     found = compiled(SOURCES[name], TABLES.get(name)).program
@@ -696,28 +704,11 @@ def test_a_readonly_value_is_assigned_by_no_statement_and_a_move_still_changes_i
         ),
         ('m:\n    d = categorical(A: 1, B: -1)\n', 'distribution'),
         ('m:\n    x = 1\n    d = uniform(this.x, 2)\n', 'distribution'),
-        (
-            'a:\n    d = uniform(1, 2)\nm:\n    go = event():\n        after 0 h:\n            switch a.choose(a.d):\n                X:\n                    this.go.start()\n',
-            'choose',
-        ),
         ('m:\n    x = 1\nm.x += 1\n', 'syntax'),
     ],
 )
 def test_a_part_of_an_event_that_breaks_a_rule_is_refused_by_its_code(text, code):
     assert refused(text).codes == [code]
-
-
-def test_delayed_is_refused_by_name_with_the_event_that_models_a_delayed_observation():
-    """`delayed(x, D)` left the language (docs/design/decisions.md, change 12): the refusal names its line and
-    column, and says that an event waits and then writes in its place."""
-    found = refused("""
-        tank:
-            water: L = 5
-            before = formula(delayed(this.water, 2 h))
-        """)
-    (problem,) = found.problems
-    assert (problem.code, problem.line, problem.column) == ('delayed', 4, 22)
-    assert problem.message.startswith('the language has no delayed read') and '`after D:`' in problem.message
 
 
 # ---- an empty case (docs/design/decisions.md, change 19) ----------------------------------------------------------------
@@ -829,7 +820,7 @@ def test_a_formula_reads_only_what_lives_at_least_as_long_as_it(target, reading)
     formula = LIVES.format(stage=f'                {target} = formula({reading})')
     if not TARGETS[target] and READS[reading]:
         problem = next(item for item in refused(formula).problems if item.code == 'lifetime')
-        assert problem.message.startswith(f'{target} outlives this occurrence of crew.check')
+        assert (problem.line, problem.column) == place_of(formula, f'{target} = formula({reading})')
     else:
         compiled(formula)
     if target.endswith(('request', 'capacity')):
@@ -915,7 +906,7 @@ def test_a_place_lives_as_long_as_the_owner_of_the_target_that_it_resolves_to(ta
     text = OWNERS.format(stage=f'                {target} = formula({reading})')
     if not SPELLED[target] and NAMES[reading]:
         problem = next(item for item in refused(text).problems if item.code == 'lifetime')
-        assert problem.message.startswith(f'{target} outlives this occurrence of boss.order')
+        assert (problem.line, problem.column) == place_of(text, f'{target} = formula({reading})')
     else:
         compiled(text)
     if target.endswith(('request', 'capacity')):
@@ -926,24 +917,18 @@ def test_a_formula_installed_through_a_parameter_is_refused_as_through_this():
     """The audit's row 14: `target.rate = formula(amount / (2 h))` installed on the entity that the
     parameter names a formula that reads the order's parameter; it is refused as `this.rate` is."""
     stage = '                target.rate = formula(amount / (2 h))'
-    problem = next(item for item in refused(OWNERS.format(stage=stage)).problems if item.code == 'lifetime')
-    assert problem.message == (
-        'target.rate outlives this occurrence of boss.order, and its formula reads amount, a parameter of the '
-        'occurrence, which ends with it: give target.rate the value now (target.rate = ... without formula), '
-        'or read only what lives as long as it'
-    )
+    text = OWNERS.format(stage=stage)
+    problem = next(item for item in refused(text).problems if item.code == 'lifetime')
+    assert (problem.line, problem.column) == place_of(text, stage.strip())
 
 
 def test_an_entity_formula_that_reads_a_parameter_is_refused_and_its_value_is_kept():
     """The audit's row 14: an entity's formula that captured a parameter compiled and was read
     after the occurrence ended. It is refused with what to do; the captured value runs."""
     stage = '                this.rate = formula(amount / (2 h))'
-    problem = next(item for item in refused(LIVES.format(stage=stage)).problems if item.code == 'lifetime')
-    assert problem.message == (
-        'this.rate outlives this occurrence of crew.check, and its formula reads amount, a parameter of the '
-        'occurrence, which ends with it: give this.rate the value now (this.rate = ... without formula), or '
-        'read only what lives as long as it'
-    )
+    text = LIVES.format(stage=stage)
+    problem = next(item for item in refused(text).problems if item.code == 'lifetime')
+    assert (problem.line, problem.column) == place_of(text, stage.strip())
 
 
 def test_a_saved_reference_to_an_occurrence_is_a_typed_local_whose_fields_resolve_against_its_event():

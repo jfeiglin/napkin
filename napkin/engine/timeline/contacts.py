@@ -1,20 +1,18 @@
 """The bound values reached by the contacts of an installed segment."""
 
-import heapq
 from operator import itemgetter
 
 
 class Placements(dict):
-    """Located stock targets, retaining distinct simultaneous targets of the same stock."""
+    """The targets of the stocks that contacts meet at one moment, by stock: the first target of each,
+    and the other distinct targets of a stock that meets several (`others`), which `Books.place`
+    reads."""
 
-    def __init__(self, levels=()):
-        super().__init__(levels)
+    def __init__(self):
+        super().__init__()
         self.others = {}
-        self.located = {}
 
-    def add(self, name, target, *, at=None):
-        if at is not None:
-            self.located.setdefault(name, set()).add(at)
+    def add(self, name, target):
         if name not in self:
             self[name] = target
         elif self[name] != target:
@@ -23,8 +21,6 @@ class Placements(dict):
                 others.append(target)
 
     def include(self, levels):
-        for name, times in levels.located.items():
-            self.located.setdefault(name, set()).update(times)
         for name, target in levels.items():
             self.add(name, target)
             for other in levels.others.get(name, ()):
@@ -39,9 +35,9 @@ def contact_batch(bounds, events):
     """
     contacts = tuple(sorted(set(events), key=itemgetter(1, 2, 0)))
     levels = Placements()
-    for at, name, kind in contacts:
+    for _, name, kind in contacts:
         if kind in ('lower bound', 'upper bound'):
-            levels.add(name, bounds[name][kind == 'upper bound'], at=at)
+            levels.add(name, bounds[name][kind == 'upper bound'])
     return contacts, levels
 
 
@@ -55,32 +51,20 @@ def bound_values(bounds, events):
 
 
 def put_bounds(way, state, events):
-    """Snap just the due stores and return their names for the sharing that follows."""
-    return way.run.stock_state.install(way, state, bound_values(way.run.bounds, events))
+    """Snap just the due stores on the levels that the books placed (`books.Books.install`), and return
+    their names for the sharing that follows."""
+    return way.run.books.install(way, state, bound_values(way.run.bounds, events))
 
 
 def continued_lines(way, levels, t):
-    """Restart just the held lines whose grouped placement kept the incoming level."""
-    rows = []
-    for name in levels:
-        if name in way.place:
-            row = way.place[name]
-            way.y[row], way.since[row] = levels[name], t
-            rows.append(row)
-    return rows
+    """Restart just the held lines whose grouped placement kept the incoming level
+    (`lines.LineState.restart`)."""
+    return way.lines.restart({way.place[name]: levels[name] for name in levels if name in way.place}, t)
 
 
 def put_lines(way, t=None, through=None, invalidate=True):
-    """Anchor each due line on its face and retire its old prediction. With no cutoff,
-    take one row, so a Lines step can re-share before the next row is consumed."""
-    events = []
-    while way.due and (through is None or way.peek() <= through):
-        at, row, _ = heapq.heappop(way.due)
-        kind = 'lower bound' if way.slope[row] < 0 else 'upper bound'
-        events.append((at, way.stores[row], kind))
-        way.since[row], way.slope[row] = at if t is None else t, 0.0
-        if invalidate:
-            way.version[row] += 1
-        if through is None:
-            break
-    return put_bounds(way, way.y, events)
+    """Anchor each due line on its face and retire its old prediction (`lines.LineState.meet`). With
+    no cutoff, take one row, so a Lines step can re-share before the next row is consumed."""
+    lines = way.lines
+    events = [(at, way.stores[s], kind) for at, s, kind in lines.meet(t, through, invalidate)]
+    return put_bounds(way, lines.y, events)

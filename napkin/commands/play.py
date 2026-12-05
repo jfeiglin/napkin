@@ -130,7 +130,7 @@ def session_of(args, model, configuration, entry):
     """A new session at the breakpoints of `--break`, or the session that goes on from the checkpoint
     of `--from`. A breakpoint that the engine refuses (one in a trigger's body) is a UsageError; a
     part that it does not run, and a checkpoint that does not go on here, are a Failed."""
-    from ..engine.timeline import Outside
+    from ..engine.failures import Outside
     from ..program.checkpoint import CheckpointError
     from ..program.config import ConfigurationError
     from ..session import Session
@@ -161,7 +161,7 @@ def session_of(args, model, configuration, entry):
 
 def advanced(session, entry):
     """The session gone on to its next stop (its checkpoint) or to the end (None)."""
-    from ..engine.errors import SimulationError
+    from ..engine.failures import SimulationError
 
     try:
         return session.advance()
@@ -365,7 +365,7 @@ def ended(model, args, session, configuration, paths, entry):
     print()
     print(f'The run ends at {common.number(found.end)} h.')
     full_list = (
-        'For every entry, replay the same stops and edits in Python and read session.record.near_ties().'
+        'For every entry, play the same stops and edits in Python and read session.record.near_ties().'
     )
     for row in running.lines(model, record, configuration, times, found, full_list=full_list):
         print(row)

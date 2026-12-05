@@ -18,23 +18,39 @@ the run at a breakpoint and edits it (`checkpoint.py`).
   the linear programs of one fair-sharing step, the Newton steps of each distance stage, and the
   iterations of its exact fallback. A step that cannot finish within its budget stops the run with
   a diagnostic that names it.
+- **The range of a setting** is checked when the configuration is made (`ConfigurationError`), so
+  that a run never meets a setting that it cannot take. A limit, a budget and `max_evaluations` are
+  counts: each is a whole number from 1, and no value turns one off (the engine counts to it).
+  `rtol`, `atol_factor`, `max_step` and `crossing` are finite numbers above zero.
 - **The request** says until when and what to record, within a budget of pieces (R-A4a-07): the
   values that the record holds have at most that many pieces, and a record that would hold more ends
   at the last time at which they fit, with a failure that names the budget (`record.Record.within`).
   The store keys the requested record by its horizon, selection and budget together with the
   rest of the configuration (`store.key`).
+- **The method** (docs/engine/methods.md) is None, and the engine chooses the method of each
+  connected set, or one of `METHODS`, which then runs each set that it applies to: a plain method
+  (`family`, `lines`, `component`, `sparse`) each set of no declared solver, `declared` or
+  `moving_declared` each set of a declared solver. A run whose method cannot hold a set that it
+  applies to stops, and names the set (`napkin.engine.timeline.plan.choose`). A checkpoint keeps the
+  method, so a resumed run keeps it.
 """
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from dataclasses import dataclass, fields
+from typing import TYPE_CHECKING
 
 from .parts import Unit
-from .record import Key
 from .refs import Distribution, EnumValue, Number
 
+if TYPE_CHECKING:  # record.py imports Numerics: a record's manifest holds the settings of its run
+    from .record import Key
+
 SAMPLED, MEDIAN = 'sampled', 'median'
+# The methods that run a connected set (docs/engine/methods.md), which a configuration can choose.
+METHODS = ('family', 'lines', 'component', 'sparse', 'declared', 'moving_declared')
 
 
 class ConfigurationError(ValueError):
@@ -59,11 +75,16 @@ class InputValue:
     value: Quantity | bool | EnumValue | str | Distribution
 
 
-def _positive(record):
+def _in_range(record, counts):
+    """Refuse a setting of a record out of its range (see the module): a count (a name in `counts`)
+    is a whole number from 1, and any other setting is a finite number above zero."""
     for item in fields(record):
         value = getattr(record, item.name)
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
-            raise ConfigurationError(f'{item.name} must be a positive number, not {value!r}')
+        if item.name in counts:
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ConfigurationError(f'{item.name} must be a whole number from 1, not {value!r}')
+        elif isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < math.inf:
+            raise ConfigurationError(f'{item.name} must be a positive finite number, not {value!r}')
 
 
 @dataclass(frozen=True)
@@ -76,30 +97,38 @@ class Limits:
     max_rounds: int = 1_000
 
     def __post_init__(self):
-        _positive(self)
+        _in_range(self, counts=('max_occurrences', 'max_active', 'max_rounds'))
 
 
 @dataclass(frozen=True)
 class Budgets:
-    """The work that one solve may spend on its two costly steps (D0), in the units of the solve
-    library (`napkin/engine/solve/solver.py`, `Budget`): the linear programs of the fair-sharing
-    step over all its tiers, the Newton steps of each distance stage, and the iterations of the QP
-    that is the exact fallback of a distance stage. The defaults are the library's."""
+    """The work that one solve of the selection order may spend on its two costly steps (D0), which
+    the solve library takes as it is (`napkin/engine/solve/solver.py`, `Solver`): the linear
+    programs of the fair-sharing step over all its tiers, the Newton steps of each distance stage,
+    and the iterations of the QP of HiGHS that is the exact fallback of a distance stage. Budgets
+    count deterministic work, never seconds, so that a run that succeeds on one machine succeeds on
+    another.
+
+    The defaults pass the cases of prototype A3 at 3,000 places with room to spare: there fair
+    sharing takes 50 to 170 programs, and the distance method converges on the face that fair
+    sharing leaves in 98 to 177 Newton steps (163 at 1,000 places with shortage), with no fallback
+    (`scratch/rewrite/b1/solve/bench.py` at af5428b). A3's QP took 20,561 iterations on that face."""
 
     fair_programs: int = 1_000
     newton_steps: int = 500
     qp_iterations: int = 100_000
 
     def __post_init__(self):
-        _positive(self)
+        _in_range(self, counts=('fair_programs', 'newton_steps', 'qp_iterations'))
 
 
 @dataclass(frozen=True)
 class Numerics:
     """The numerical settings: the relative tolerance of integration, the absolute tolerance of a
     store as a factor of its scale, the longest step (h), the most evaluations of one run, and the
-    tolerance in time of a crossing (h), which is also the time between two moments that the engine
-    tells apart."""
+    least time between two moments that the engine tells apart (h, `crossing`). A change of a
+    trigger's condition or of a keyed read is placed to within `crossing`, and the arrival of a store
+    at a bound closer, at its root (docs/python-api.md, "The time between two moments")."""
 
     rtol: float = 1e-9
     atol_factor: float = 1e-10
@@ -108,7 +137,12 @@ class Numerics:
     crossing: float = 1e-8
 
     def __post_init__(self):
-        _positive(self)
+        _in_range(self, counts=('max_evaluations',))
+
+    @property
+    def comparison_factor(self):
+        """The factor of the comparison band (docs/language/numerics.md): the larger of rtol and atol_factor."""
+        return max(self.rtol, self.atol_factor)
 
 
 @dataclass(frozen=True)
@@ -139,7 +173,7 @@ class Request:
 
 @dataclass(frozen=True)
 class Configuration:
-    """One run's inputs, mode, seed, limits, budgets, numerics and request."""
+    """One run's inputs, mode, seed, limits, budgets, numerics, request and method (see the module)."""
 
     request: Request
     inputs: tuple[InputValue, ...] = ()
@@ -148,10 +182,13 @@ class Configuration:
     limits: Limits = Limits()
     budgets: Budgets = Budgets()
     numerics: Numerics = Numerics()
+    method: str | None = None
 
     def __post_init__(self):
         if self.mode not in (SAMPLED, MEDIAN):
             raise ConfigurationError(f'the mode is sampled or median, not {self.mode!r}')
+        if self.method is not None and self.method not in METHODS:
+            raise ConfigurationError(f'the method is one of {", ".join(METHODS)}, not {self.method!r}')
         if self.mode == SAMPLED and (isinstance(self.seed, bool) or not isinstance(self.seed, int)):
             raise ConfigurationError('a sampled run needs a whole-number seed')
         if self.mode == MEDIAN and self.seed is not None:

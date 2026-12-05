@@ -82,10 +82,10 @@ def test_equal_rate_handoff_adds_the_new_pump_to_the_endpoint_reads(monkeypatch)
     live = Run(Plan.of(program, configuration), (HANDOFF,))
     checkpoint = live.run()
     assert isinstance(checkpoint, Checkpoint) and checkpoint.stop.t == 2
-    before = live.plan.dynamic_reads(ENDPOINT)
+    before = live.plan.reads(ENDPOINT)
     record = live.resume()
     assert record.failure is None
-    after = live.plan.dynamic_reads(ENDPOINT)
+    after = live.plan.reads(ENDPOINT)
     assert before < after
     assert 'tank.first#0.pump.actual_rate' in before
     assert 'tank.second#0.pump.actual_rate' in after - before
@@ -113,9 +113,7 @@ def test_budget_stop_at_and_after_handoff_matches_both_continuations(cutoff, tmp
     program, configuration = selected(source, ('tank.stock', 'tank.handoffs', *ENDPOINT_PATHS))
     full = run(program, configuration)
     assert full.failure is None
-    starts = sorted(
-        p.t for h in full.histories if full.manifest.names(h.key) for p in h.pieces[: h.charged_pieces()]
-    )
+    starts = sorted(p.t for h in full.histories if full.manifest.names(h.key) for p in h.pieces)
     assert cutoff in full.manifest.check_times
     budget = sum(t < cutoff for t in starts)
     assert starts[budget] == cutoff
@@ -128,8 +126,8 @@ def test_budget_stop_at_and_after_handoff_matches_both_continuations(cutoff, tmp
     live = Run(Plan.of(program, bounded), (HANDOFF,))
     checkpoint = live.run()
     assert isinstance(checkpoint, Checkpoint) and checkpoint.stop.t == 2
-    assert_resume_parity(program, bounded, straight, live.resume())
-    assert_resume_parity(program, bounded, straight, in_a_fresh_process(program, checkpoint, tmp_path))
+    assert_resume_parity(straight, live.resume())
+    assert_resume_parity(straight, in_a_fresh_process(program, checkpoint, tmp_path))
     assert reference.updates and not reference.closed_spans
 
 

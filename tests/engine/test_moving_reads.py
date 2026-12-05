@@ -8,7 +8,9 @@ sparse integrator, which holds the member that the read selects through a segmen
 segment where it selects another, so the rate steps at that time. A key that a stage writes builds
 again the sets that read it. A watched condition on such a read has no first contact that the engine
 can certify: the run stops with a diagnostic. Sets whose settings read a moving rate of another set
-integrate with it, level by level.
+integrate with it, level by level. A read of members that change in a run (the flows of an endpoint,
+where an event owns a flow) reads what its members project at each state, and a watched condition
+reads it through its members, as each reads the plain spelling.
 
 The expected values are worked by hand from lines and exponentials; where the oracle can follow the
 run (what the rates read holds between moments), it agrees.
@@ -22,6 +24,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read, run
+from napkin.engine.timeline import Plan, Run, dumps, loads, methods_for, resume
 from napkin.engine.timeline.record import Reader
 from napkin.program.build import (
     BOOL,
@@ -37,12 +40,15 @@ from napkin.program.build import (
     fany,
     flow,
     formula,
+    fsum,
     given,
     ifelse,
     input_,
+    item,
     local,
     named,
     q,
+    reset_when,
     solve_for,
     solver,
     start,
@@ -51,8 +57,11 @@ from napkin.program.build import (
     value,
     when,
 )
+from napkin.program.check import ProgramError
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
+from tests.engine.resume_parity import assert_resume_parity
 from tests.reference.from_program import run_of, value_at
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
@@ -224,9 +233,7 @@ def test_a_watched_condition_on_a_moving_keyed_read_stops_the_run_by_name():
         ),
     )
     record = run(b.finish(), Configuration(Request(8)))
-    message = record.failure.detail('message')
-    assert record.failure.t == 0
-    assert 'cannot be certified' in message and 'a keyed read whose key or members move' in message
+    assert record.failure.t == 0 and record.failure.detail('kind') == 'contact_uncertified'
 
 
 def test_a_trigger_on_any_of_moving_flags_fires_where_a_member_crosses():
@@ -267,7 +274,8 @@ def test_an_enum_formula_of_a_moving_value_changes_where_its_condition_does():
 
 
 def test_a_lookup_keyed_by_an_unknown_of_a_solver_is_refused_by_name():
-    """Spec, "What the first version leaves out": a lookup keyed by a solver unknown."""
+    """Spec, "What the first version leaves out": a lookup keyed by a solver unknown. The program is
+    refused before it runs."""
     b = Builder(UNITS)
     tier = tiers(b)
     tank = b.entity(
@@ -285,9 +293,11 @@ def test_a_lookup_keyed_by_an_unknown_of_a_solver_is_refused_by_name():
             ),
         ),
     )
-    record = run(b.finish(), Configuration(Request(1)))
-    message = record.failure.detail('message')
-    assert 'a lookup keyed by an unknown of the solver' in message
+    with pytest.raises(ProgramError) as raised:
+        b.finish()
+    [found] = raised.value.diagnostics
+    assert (found.code, found.part) == ('solver_form', 'provider.plan.constraint[0]')
+    assert 'a lookup keyed by a value that the solver determines' in found.message
 
 
 # ---- the moving rates of another set ------------------------------------------------------------------
@@ -369,9 +379,9 @@ def test_a_flow_that_joins_at_a_moment_and_follows_a_moving_rate_integrates_with
     )
 
 
-def test_a_set_that_follows_a_moving_solver_stops_the_run_by_name():
-    """The rate that a solver chooses follows its tank; the engine integrates the set of a moving
-    solver alone."""
+def test_a_set_of_stores_that_reads_a_moving_solver_stops_the_run_by_kind():
+    """The rate that a solver chooses follows its tank. A set of stores that reads it would integrate
+    with the set of the solver, which the engine does not do (docs/known-issues.md)."""
     b = Builder(UNITS)
     tank = b.entity(
         'tank',
@@ -391,15 +401,126 @@ def test_a_set_that_follows_a_moving_solver_stops_the_run_by_name():
         flow('take', SOURCE, this.count, request=formula(tank.fill.actual_rate)),
     )
     record = run(b.finish(), Configuration(Request(1)))
-    message = record.failure.detail('message')
     assert record.failure.t == 0
-    assert 'tank.fill.actual_rate' in message and 'integrates the set of a moving solver alone' in message
+    assert record.failure.detail('kind') == 'moving_read'
+    assert 'tank.fill.actual_rate' in record.failure.detail('message')
+
+
+def shared_follower(b, drained):
+    """east asks the rate of `drained`, a flow that moves, and west asks 5 L/h; a solver shares 4 L/h
+    between them. Where the two ask more than 4 L/h, fair sharing serves both by one fraction: east gets
+    4 r / (5 + r) L/h, where r is the rate of `drained`. A stage at 0.5 h reads east."""
+    east = b.entity(
+        'east',
+        value('stored', 'L', 0, lower=0),
+        flow('take', SOURCE, this.stored, request=formula(drained.actual_rate)),
+    )
+    west = b.entity(
+        'west', value('stored', 'L', 0, lower=0), flow('take', SOURCE, this.stored, request=q(5, 'L/h'))
+    )
+    b.entity(
+        'provider',
+        solver(
+            'share',
+            given('one', east.take),
+            given('two', west.take),
+            solve_for(local.one.actual_rate),
+            solve_for(local.two.actual_rate),
+            constraint(local.one.actual_rate + local.two.actual_rate <= q(4, 'L/h')),
+        ),
+    )
+    b.entity(
+        'watch', value('seen', 'L', 0), event('pause', after(q(0.5, 'h'), assign(this.seen, east.stored)))
+    )
+    b.setup(start(named('watch').pause))
+    return b.finish()
+
+
+def followed(program, configuration):
+    """The record of a run, and of the run stopped at the stage of `watch` at 0.5 h: resumed in this
+    process, and from the bytes of its checkpoint, each is the record bit for bit."""
+    record = run(program, configuration)
+    assert record.failure is None, record.failure.detail('message')
+    stopped = Run(Plan.of(program, configuration), (Breakpoint('watch.pause.step[0]'),))
+    checkpoint = stopped.run()
+    assert isinstance(checkpoint, Checkpoint) and checkpoint.stop.t == 0.5
+    assert_resume_parity(record, stopped.resume())
+    assert_resume_parity(record, resume(program, loads(dumps(checkpoint))))
+    return record
+
+
+def drained_east(times, scale):
+    """What east holds where r = e^(-t/scale): the integral of 4 r / (5 + r) from 0, which is
+    4 scale ln(6 / (5 + r)) L."""
+    return [4 * scale * math.log(6 / (5 + math.exp(-time / scale))) for time in times]
+
+
+def test_a_solver_that_reads_the_rate_of_a_moving_solver_follows_it():
+    """tank drains at a tenth of its water an hour, through a solver whose problem reads the tank: its
+    rate is r = e^(-t/10) L/h. A second solver shares 4 L/h with east, which asks r, so east holds
+    40 ln(6 / (5 + r)) L. The second solver follows the first: it reads r at each trial state of its
+    steps. Each solver solves once at 0 h in the trace. The configuration cannot force Declared on the
+    second solver."""
+    b = Builder(UNITS)
+    tank = b.entity(
+        'tank',
+        value('water', 'L', 10, lower=0),
+        flow('drain', this.water, SINK, request=formula(this.water / q(10, 'h'))),
+    )
+    b.entity('upstream', solver('share', given('d', tank.drain), solve_for(local.d.actual_rate)))
+    program = shared_follower(b, tank.drain)
+    configuration = Configuration(Request(2))
+    record = followed(program, configuration)
+    times = [0.5, 1, 2]
+    assert values(record, program, 'east.stored', times) == pytest.approx(drained_east(times, 10), rel=1e-9)
+    assert values(record, program, 'west.stored', times) == pytest.approx(
+        [4 * time - east for time, east in zip(times, drained_east(times, 10))], rel=1e-9
+    )
+    assert [entry.t for entry in record.entries('solve')] == [0, 0]
+    assert methods_for(program, configuration)['east.take'] == ('moving_declared',)
+    forced = run(program, Configuration(Request(2), method='declared'))
+    assert (forced.failure.t, forced.failure.detail('kind')) == (0, 'method_cannot_hold')
+
+
+def test_a_solver_follows_each_step_of_a_sparse_set_that_it_reads():
+    """tank, on the sparse integrator, drains at r = e^(-t/10) L/h, as above. A segment of the solver
+    ends with each step of the solver of tank, whose dense output it reads, and the next segment starts
+    from the state there, with no solve in the trace."""
+    b = Builder(UNITS)
+    tank = b.entity(
+        'tank',
+        value('water', 'L', 10, lower=0),
+        flow('drain', this.water, SINK, request=formula(this.water / q(10, 'h'))),
+    )
+    program = shared_follower(b, tank.drain)
+    record = followed(program, Configuration(Request(1), method='sparse'))
+    times = [0.25, 0.5, 1]
+    assert values(record, program, 'east.stored', times) == pytest.approx(drained_east(times, 10), rel=1e-9)
+    reader = Reader(record, program)
+    steps = reader.history(Key('tank', ('drain', 'actual_rate'))).pieces
+    assert len(steps) > 5
+    shared = reader.history(Key('east', ('take', 'actual_rate'))).pieces
+    assert {piece.t for piece in steps} <= {piece.t for piece in shared}
+    assert [entry.t for entry in record.entries('solve')] == [0]
+
+
+def test_two_solvers_that_read_the_rates_of_one_another_stop_the_run_by_kind():
+    """As in the test of a solver that follows a moving solver, but tank drains also a hundredth of
+    what east takes: each solver reads a rate that the other gives. One declared solver must own a
+    relation between rates (docs/known-issues.md)."""
+    b = Builder(UNITS)
+    drain = formula(this.water / q(10, 'h') + named('east').take.actual_rate / 100)
+    tank = b.entity('tank', value('water', 'L', 10, lower=0), flow('drain', this.water, SINK, request=drain))
+    b.entity('upstream', solver('share', given('d', tank.drain), solve_for(local.d.actual_rate)))
+    record = run(shared_follower(b, tank.drain), Configuration(Request(2)))
+    assert record.failure.t == 0
+    assert record.failure.detail('kind') == 'rate_relation'
 
 
 def test_a_moving_rate_that_reads_an_enum_value_runs_on_the_sparse_integrator():
-    """A tank with an outflow capacity (the sparse integrator) drains at a tenth of its water an hour
-    while its valve, an enum value, is OPEN: 100 e^(-t/10) L to 2 h, when a stage closes it, and from
-    then it holds. The enum is held as it is, not as a number."""
+    """A tank with an outflow capacity, on the sparse integrator (`Configuration.method`), drains at a
+    tenth of its water an hour while its valve, an enum value, is OPEN: 100 e^(-t/10) L to 2 h, when
+    a stage closes it, and from then it holds. The enum is held as it is, not as a number."""
     b = Builder(UNITS)
     valve = b.enum('enum[OPEN, CLOSED]', 'OPEN', 'CLOSED')
     b.entity(
@@ -416,8 +537,158 @@ def test_a_moving_rate_that_reads_an_enum_value_runs_on_the_sparse_integrator():
     )
     b.setup(start(named('tank').shut))
     program = b.finish()
-    record = run(program, Configuration(Request(4)))
+    record = run(program, Configuration(Request(4), method='sparse'))
     assert record.failure is None
     (water,) = read(record, program, ['tank.water'], [1, 2, 3, 4])
     expected = [100 * math.exp(-0.1), 100 * math.exp(-0.2), 100 * math.exp(-0.2), 100 * math.exp(-0.2)]
     assert water.values == pytest.approx(expected, rel=1e-7)
+
+
+# ---- reads of members that change in a run ------------------------------------------------------------
+
+#: Spellings of a's outflow through the flows of its endpoint: their actual rates (whole, summed, kept
+#: by a where, or one by its key) or their requests, which read a.water. Where an event owns a flow, the
+#: flows of each endpoint change in the run, and each spelling is a read of members that change.
+OUTFLOW = {
+    'endpoint': lambda: named('a').water.outflow.actual_rate,
+    'sum': lambda: fsum(named('a').water.outflow.flows.actual_rate),
+    'where': lambda: fsum(named('a').water.outflow.flows.where(item.source == named('a').water).actual_rate),
+    'key': lambda: named('a').water.outflow.flows.at(0).actual_rate,
+    'request': lambda: fsum(named('a').water.outflow.flows.request),
+    'keyed_request': lambda: named('a').water.outflow.flows.at(0).request,
+}
+
+
+def joined(spelling, joins=True):
+    """a drains 10 L at water / 2 h through `out`, and b's flow `copy` asks a's outflow, spelled
+    `spelling` (`OUTFLOW`). With `joins`, copy is a flow of the event b.watch, which a stage of kick
+    starts at 1 h and which lasts 3 h; without, copy is there from the start, and kick's event owns a
+    flow of its own for its first hour. A stage of look reads b at 2 h."""
+    b = Builder(UNITS)
+    b.entity(
+        'a',
+        value('water', 'L', 10, lower=0),
+        flow('out', this.water, SINK, request=formula(this.water / q(2, 'h'))),
+    )
+    copy = flow('copy', SOURCE, this.count, request=formula(OUTFLOW[spelling]()))
+    if joins:
+        b.entity('b', value('count', 'L', 0), event('watch', copy, after(q(3, 'h'))))
+        b.entity('kick', event('go', after(q(1, 'h'), start(named('b').watch))))
+    else:
+        b.entity('b', value('count', 'L', 0), copy)
+        fill = flow('fill', SOURCE, this.kept, request=q(1, 'L/h'))
+        b.entity('kick', value('kept', 'L', 0), event('go', fill, after(q(1, 'h'))))
+    looked = event('pause', after(q(2, 'h'), assign(this.seen, named('b').count)))
+    b.entity('look', value('seen', 'L', 0), looked)
+    b.setup(start(named('kick').go), start(named('look').pause))
+    return b.finish()
+
+
+def outflow_counted(times, joins=True):
+    """What copy has counted at each time: 10 (e^(-1/2) - e^(-tau/2)), tau = min(t, 4), from the join at
+    1 h, or 10 (1 - e^(-t/2)) from the start."""
+    if not joins:
+        return [10 * (1 - math.exp(-time / 2)) for time in times]
+    return [10 * (math.exp(-0.5) - math.exp(-min(time, 4) / 2)) if time > 1 else 0.0 for time in times]
+
+
+@pytest.mark.parametrize('method', [None, 'sparse'])
+@pytest.mark.parametrize('spelling', list(OUTFLOW))
+def test_a_flow_that_joins_at_a_moment_follows_a_read_of_members_that_change(spelling, method):
+    """From its join at 1 h to 4 h, copy counts what a lets out, by each spelling, on each method that
+    holds it (auto chooses the sparse integrator). The read is evaluated from its members at each state:
+    held at its value where the set was built, it counted nothing through the actual rates and 5 L/h
+    through the requests."""
+    program = joined(spelling)
+    record = run(program, Configuration(Request(5), method=method))
+    assert record.failure is None, record.failure.detail('message')
+    times = [1, 2, 4, 5]
+    assert values(record, program, 'b.count', times) == pytest.approx(outflow_counted(times), rel=1e-7)
+
+
+@pytest.mark.parametrize('spelling', list(OUTFLOW))
+def test_a_flow_there_from_the_start_follows_a_read_of_members_that_change(spelling):
+    """Without the join, copy counts 10 (1 - e^(-t/2)) by each spelling."""
+    program = joined(spelling, joins=False)
+    record = run_for(program, 5)
+    times = [1, 2, 4, 5]
+    counted = outflow_counted(times, joins=False)
+    assert values(record, program, 'b.count', times) == pytest.approx(counted, rel=1e-7)
+
+
+@pytest.mark.parametrize('spelling', ['request', 'keyed_request'])
+def test_no_component_holds_a_set_that_reads_a_read_of_members_that_moves(spelling):
+    """The requests of a's outflows read a.water, so copy is one set with a.out, and what it reads moves
+    between moments. A closed form holds what it reads as one number through its segment: auto runs
+    the set on the sparse integrator, and the configuration cannot force Component on it where copy
+    joins, as on a moving keyed read. Auto chose Component, which counted 5 L/h from 1 h."""
+    program = joined(spelling)
+    stopped = Run(Plan.of(program, Configuration(Request(5))), (Breakpoint('look.pause.step[0]'),))
+    stopped.run()
+    assert stopped.ways.instance_of('b.count').method == 'sparse'
+    forced = run(program, Configuration(Request(5), method='component'))
+    assert (forced.failure.t, forced.failure.detail('kind')) == (1, 'method_cannot_hold')
+
+
+@pytest.mark.parametrize('spelling', ['endpoint', 'request'])
+def test_a_run_resumes_through_the_join_of_a_flow_that_reads_members_that_change(spelling):
+    """The run stopped at the stage that starts b.watch at 1 h, or at look's stage at 2 h inside the
+    occurrence, resumed in this process and from the bytes of its checkpoint, is the record bit for
+    bit."""
+    program = joined(spelling)
+    configuration = Configuration(Request(5))
+    record = run_for(program, 5)
+    assert values(record, program, 'look.seen', [2]) == pytest.approx(outflow_counted([2]), rel=1e-7)
+    for stop, at in (('kick.go.step[0]', 1), ('look.pause.step[0]', 2)):
+        stopped = Run(Plan.of(program, configuration), (Breakpoint(stop),))
+        checkpoint = stopped.run()
+        assert isinstance(checkpoint, Checkpoint) and checkpoint.stop.t == at
+        assert_resume_parity(record, stopped.resume())
+        assert_resume_parity(record, resume(program, loads(dumps(checkpoint))))
+
+
+def leaking(spelling, lasts):
+    """a drains 10 L at water / 2 h through `out`; its event a.more owns a second outflow, `leak`
+    (water / 2 h), from 1 h for `lasts` h, so the flows of a's endpoint change in the run. A trigger
+    writes the time into a.seen where a's outflow, spelled `spelling` (`OUTFLOW`), is 2 L/h or less."""
+    b = Builder(UNITS)
+    leak = flow('leak', this.water, SINK, request=formula(this.water / q(2, 'h')))
+    b.entity(
+        'a',
+        value('water', 'L', 10, lower=0),
+        value('seen', 'h', -1),
+        flow('out', this.water, SINK, request=formula(this.water / q(2, 'h'))),
+        event('more', leak, after(q(lasts, 'h'))),
+        event(
+            'note',
+            when(OUTFLOW[spelling]() <= q(2, 'L/h'), start(this.note), reset=reset_when(False)),
+            after(q(0, 'h'), assign(this.seen, t)),
+        ),
+    )
+    b.entity('kick', event('go', after(q(1, 'h'), start(named('a').more))))
+    b.setup(start(named('kick').go))
+    return b.finish()
+
+
+@pytest.mark.parametrize('method', [None, 'sparse'])
+@pytest.mark.parametrize(('lasts', 'crossing'), [(10, 0.5 + math.log(5)), (0.5, 1.5)])
+def test_a_trigger_on_the_requests_of_flows_that_change_fires_where_their_sum_crosses(
+    lasts, crossing, method
+):
+    """The requests of a's outflows sum to w / 2 h to 1 h, then to w / h while the leak lasts, with
+    w(1) = 10 e^(-1/2): 2 L/h at 0.5 + ln 5 h, or at 1.5 h, where a leak of 0.5 h leaves. The condition
+    is predicted through the members of the sum now, and again where they change. Read as if the sum
+    held between moments, it fired at the next moment: at the end of the run (5 h)."""
+    program = leaking('request', lasts)
+    record = run(program, Configuration(Request(5), method=method))
+    assert record.failure is None, record.failure.detail('message')
+    assert values(record, program, 'a.seen', [5]) == pytest.approx([crossing], abs=1e-9)
+
+
+@pytest.mark.parametrize('spelling', ['endpoint', 'sum', 'where', 'key'])
+def test_a_watched_condition_on_the_actual_rates_of_flows_that_change_stops_the_run_by_name(spelling):
+    """As `a.out.actual_rate <= 2 L/h` does: the engine certifies no first contact of a rate of a set
+    that moves (contact_uncertified). Read as if the rates held between moments, the trigger fired at
+    the end of the run (5 h)."""
+    record = run(leaking(spelling, 10), Configuration(Request(5)))
+    assert (record.failure.t, record.failure.detail('kind')) == (0, 'contact_uncertified')

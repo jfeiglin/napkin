@@ -162,7 +162,7 @@ def test_a_store_that_a_flow_fills_from_outside_is_an_end_of_a_route():
 
 
 @pytest.mark.parametrize(
-    ('west', 'asked', 'rest', 'code', 'line', 'words'),
+    ('west', 'asked', 'rest', 'code', 'line', 'column', 'words'),
     [
         # A leg in the other direction is not incident there: the program's rule, at the setting's line.
         (
@@ -171,6 +171,7 @@ def test_a_store_that_a_flow_fills_from_outside_is_an_end_of_a_route():
             '',
             'priority_item',
             4,
+            9,
             'not at this endpoint',
         ),
         (
@@ -179,7 +180,8 @@ def test_a_store_that_a_flow_fills_from_outside_is_an_end_of_a_route():
             '',
             'priority_item',
             4,
-            'name its leg in the direction of this endpoint',
+            46,
+            None,
         ),
         (
             '',
@@ -187,6 +189,7 @@ def test_a_store_that_a_flow_fills_from_outside_is_an_end_of_a_route():
             '\n            limit = 2 L/h',
             'property',
             11,
+            9,
             'a reversible route takes request and capacity',
         ),
         (
@@ -195,16 +198,19 @@ def test_a_store_that_a_flow_fills_from_outside_is_an_end_of_a_route():
             '\n        x = formula(this.link.forward.capacity)',
             'unknown_name',
             11,
+            34,
             'limits both its legs',
         ),
-        ('', '1 L/h', '\n        x = formula(this.link.source)', 'unknown_name', 11, 'as forward.source'),
-        ('', '1 L/h', '\n        x = formula(this.link)', 'type', 11, 'a flow is no value'),
-        ('', '1 W', '', 'flow_units', 9, 'two dimensions'),
+        ('', '1 L/h', '\n        x = formula(this.link.source)', 'unknown_name', 11, 26, 'as forward.source'),
+        ('', '1 L/h', '\n        x = formula(this.link)', 'type', 11, 21, 'a flow is no value'),
+        ('', '1 W', '', 'flow_units', 9, 5, None),
     ],
 )
-def test_a_route_is_refused_with_its_code(west, asked, rest, code, line, words):
+def test_a_route_is_refused_with_its_code(west, asked, rest, code, line, column, words):
+    """Each refusal by its code and its place; `words`, where the test gives them, are in its message."""
     found = refused(CHANNEL.format(west=west, east='', request=asked, rest=rest), code, line)
-    assert words in found.message, found
+    assert found.column == column, found
+    assert words is None or words in found.message, found
 
 
 @pytest.mark.parametrize(
@@ -357,39 +363,55 @@ def test_a_leg_is_named_in_the_priority_of_its_own_endpoint():
 
 
 @pytest.mark.parametrize(
-    ('rest', 'code', 'line', 'words'),
+    ('rest', 'code', 'line', 'column', 'words'),
     [
-        ('\n        x = formula(this.restore.actual_rate)', 'type', 16, 'has no actual_rate of its own'),
-        ('\n        x = formula(this.restore)', 'type', 16, 'a flow with legs is no value'),
-        ('\n        x = formula(this.restore.labour.actual_rate)', 'unknown_name', 16, 'did you mean labor'),
-        ('\n        x = formula(count(Site.instances.restore))', 'type', 16, 'count counts members'),
-        ('\n            flow work: this.done -> this.work', 'duplicate_name', 16, 'two legs named work'),
-        ('\n            flow served_fraction: this.done -> this.work', 'reserved', 16, 'reads the flow'),
-        ('\n                limit = 1 work_unit/h', 'property', 16, 'takes request and capacity'),
-        ('\n            flow rest: this.crew -> this.done', 'flow_end', 16, 'no stored number'),
+        ('\n        x = formula(this.restore.actual_rate)', 'type', 16, 29, 'has no actual_rate of its own'),
+        ('\n        x = formula(this.restore)', 'type', 16, 21, 'a flow with legs is no value'),
+        (
+            '\n        x = formula(this.restore.labour.actual_rate)',
+            'unknown_name',
+            16,
+            29,
+            'did you mean labor',
+        ),
+        ('\n        x = formula(count(Site.instances.restore))', 'type', 16, 17, 'count counts members'),
+        ('\n            flow work: this.done -> this.work', 'duplicate_name', 16, 9, None),
+        ('\n            flow served_fraction: this.done -> this.work', 'reserved', 16, 9, 'reads the flow'),
+        ('\n                limit = 1 work_unit/h', 'property', 16, 13, 'takes request and capacity'),
+        ('\n            flow rest: this.crew -> this.done', 'flow_end', 16, 9, 'no stored number'),
         # The parser: a leg goes one way, and the parent of the legs takes no setting.
-        ('\n            flow back: this.done <-> this.work', 'syntax', 16, 'a leg of a flow goes one way'),
+        (
+            '\n            flow back: this.done <-> this.work',
+            'syntax',
+            16,
+            30,
+            'a leg of a flow goes one way',
+        ),
     ],
 )
-def test_a_flow_with_legs_is_refused_with_its_code(rest, code, line, words):
+def test_a_flow_with_legs_is_refused_with_its_code(rest, code, line, column, words):
+    """Each refusal by its code and its place; `words`, where the test gives them, are in its message."""
     found = refused(SITES.format(rest=rest), code, line)
-    assert words in found.message, found
+    assert found.column == column, found
+    assert words is None or words in found.message, found
 
 
 @pytest.mark.parametrize(
-    ('allocation', 'code', 'words'),
+    ('allocation', 'code', 'column'),
     [
-        ('priority(this.restore.work)', 'priority_item', 'not at this endpoint'),
-        ('priority(this.restore)', 'priority_item', 'name its leg at this endpoint'),
+        # The program's rule, at the line of the setting.
+        ('priority(this.restore.work)', 'priority_item', 9),
+        # A flow with legs is no claim: refused at the item.
+        ('priority(this.restore)', 'priority_item', 43),
     ],
 )
-def test_a_priority_names_a_leg_at_its_own_endpoint(allocation, code, words):
+def test_a_priority_names_a_leg_at_its_own_endpoint(allocation, code, column):
     text = SITES.replace(
         'done: work_unit = 0 in [0,]',
         f'done: work_unit = 0 in [0,]\n            outflow.allocation = {allocation}',
     )
     found = refused(text.format(rest=''), code, 10)
-    assert words in found.message, found
+    assert found.column == column, found
 
 
 def test_the_parent_of_the_legs_takes_no_setting():

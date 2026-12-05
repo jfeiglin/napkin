@@ -204,7 +204,7 @@ def test_a_chain_of_keyed_reads_by_constant_keys_reads_one_history_a_link(n, nar
 
     program, end = keyed(n)
     made, walked = [], []
-    holder, reads, expanded = recorded._holder, Plan.reads, Plan.expanded_ever
+    holder, reads = recorded._holder, Plan.reads
 
     def counted(history):
         made.append(history.key)
@@ -215,14 +215,8 @@ def test_a_chain_of_keyed_reads_by_constant_keys_reads_one_history_a_link(n, nar
         walked.append(len(found))
         return found
 
-    def through(self, name):
-        found = expanded(self, name)
-        walked.append(len(found.leaves | found.formulas | found.stepped))
-        return found
-
     monkeypatch.setattr(recorded, '_holder', counted)
     monkeypatch.setattr(Plan, 'reads', direct)
-    monkeypatch.setattr(Plan, 'expanded_ever', through)
     request = Request(2, everything=not narrow, keys=(end,) if narrow else ())
     with shallow():
         record = Run(Plan.of(program, Configuration(request))).run()

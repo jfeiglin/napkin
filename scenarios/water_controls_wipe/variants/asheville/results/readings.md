@@ -30,7 +30,7 @@ Model revision `d03419f1412b829bd0865cdd4f9b12cfe6a20737ff677fda23566e1a7e6e949d
 | support.waiting | 0 | 0 | work_h | support_exercise |
 | support.completed | 0 | 0 | work_h | support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, asheville_homes_population, counts_people_once, service_share, demand_basis, asheville_demand, stored_water_bridges, min_of_capacities, relief_by_response, start_basis, priority_basis, support_exercise |
-| person_days_lost | 2160 | 6559.62 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
+| person_days_lost | 2160 | 6559.63 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.996842 | Mgal | clearance, bulk_dependence, asheville_bought, counts_stocks_flows, stored_water_bridges, demand_basis, asheville_demand, depth, room_identity, storage_hours, losses, asheville_nameplate, asheville_sold, manual, asheville_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
@@ -75,7 +75,7 @@ Model revision `d03419f1412b829bd0865cdd4f9b12cfe6a20737ff677fda23566e1a7e6e949d
 | support.waiting | 0 | 0 | work_h | support_exercise |
 | support.completed | 0 | 0 | work_h | support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, asheville_homes_population, counts_people_once, service_share, demand_basis, asheville_demand, stored_water_bridges, min_of_capacities, start_basis, priority_basis, support_exercise |
-| person_days_lost | 2160 | 6559.62 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
+| person_days_lost | 2160 | 6559.63 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.996842 | Mgal | clearance, bulk_dependence, asheville_bought, counts_stocks_flows, stored_water_bridges, demand_basis, asheville_demand, depth, room_identity, storage_hours, losses, asheville_nameplate, asheville_sold, manual, asheville_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
@@ -120,7 +120,7 @@ Model revision `d03419f1412b829bd0865cdd4f9b12cfe6a20737ff677fda23566e1a7e6e949d
 | support.waiting | 0 | 0 | work_h | support_exercise |
 | support.completed | 0 | 0 | work_h | support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, asheville_homes_population, counts_people_once, service_share, demand_basis, asheville_demand, stored_water_bridges, min_of_capacities, relief_by_response, start_basis, priority_basis, support_exercise |
-| person_days_lost | 2160 | 6559.62 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
+| person_days_lost | 2160 | 6559.63 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.996842 | Mgal | clearance, bulk_dependence, asheville_bought, counts_stocks_flows, stored_water_bridges, demand_basis, asheville_demand, depth, room_identity, storage_hours, losses, asheville_nameplate, asheville_sold, manual, asheville_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
@@ -165,7 +165,7 @@ Model revision `d03419f1412b829bd0865cdd4f9b12cfe6a20737ff677fda23566e1a7e6e949d
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, asheville_homes_population, counts_people_once, service_share, demand_basis, asheville_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| person_days_lost | 2160 | 6559.62 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
+| person_days_lost | 2160 | 6559.63 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.996842 | Mgal | clearance, bulk_dependence, asheville_bought, counts_stocks_flows, stored_water_bridges, demand_basis, asheville_demand, depth, room_identity, storage_hours, losses, asheville_nameplate, asheville_sold, manual, asheville_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
@@ -210,7 +210,7 @@ Model revision `d03419f1412b829bd0865cdd4f9b12cfe6a20737ff677fda23566e1a7e6e949d
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, asheville_homes_population, counts_people_once, service_share, demand_basis, asheville_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| person_days_lost | 2160 | 6559.62 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
+| person_days_lost | 2160 | 6559.63 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.996842 | Mgal | clearance, bulk_dependence, asheville_bought, counts_stocks_flows, stored_water_bridges, demand_basis, asheville_demand, depth, room_identity, storage_hours, losses, asheville_nameplate, asheville_sold, manual, asheville_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
@@ -255,7 +255,7 @@ Model revision `d03419f1412b829bd0865cdd4f9b12cfe6a20737ff677fda23566e1a7e6e949d
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, asheville_homes_population, counts_people_once, service_share, demand_basis, asheville_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| person_days_lost | 2160 | 6559.62 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
+| person_days_lost | 2160 | 6559.63 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.996842 | Mgal | clearance, bulk_dependence, asheville_bought, counts_stocks_flows, stored_water_bridges, demand_basis, asheville_demand, depth, room_identity, storage_hours, losses, asheville_nameplate, asheville_sold, manual, asheville_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
@@ -300,7 +300,7 @@ Model revision `d03419f1412b829bd0865cdd4f9b12cfe6a20737ff677fda23566e1a7e6e949d
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, asheville_homes_population, counts_people_once, service_share, demand_basis, asheville_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| person_days_lost | 2160 | 6559.62 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
+| person_days_lost | 2160 | 6559.63 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.996842 | Mgal | clearance, bulk_dependence, asheville_bought, counts_stocks_flows, stored_water_bridges, demand_basis, asheville_demand, depth, room_identity, storage_hours, losses, asheville_nameplate, asheville_sold, manual, asheville_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
@@ -345,7 +345,7 @@ Model revision `d03419f1412b829bd0865cdd4f9b12cfe6a20737ff677fda23566e1a7e6e949d
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, asheville_homes_population, counts_people_once, service_share, demand_basis, asheville_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| person_days_lost | 2160 | 6559.62 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
+| person_days_lost | 2160 | 6559.63 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.996842 | Mgal | clearance, bulk_dependence, asheville_bought, counts_stocks_flows, stored_water_bridges, demand_basis, asheville_demand, depth, room_identity, storage_hours, losses, asheville_nameplate, asheville_sold, manual, asheville_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
@@ -390,7 +390,7 @@ Model revision `d03419f1412b829bd0865cdd4f9b12cfe6a20737ff677fda23566e1a7e6e949d
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, asheville_homes_population, counts_people_once, service_share, demand_basis, asheville_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| person_days_lost | 2160 | 6559.62 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
+| person_days_lost | 2160 | 6559.63 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.996842 | Mgal | clearance, bulk_dependence, asheville_bought, counts_stocks_flows, stored_water_bridges, demand_basis, asheville_demand, depth, room_identity, storage_hours, losses, asheville_nameplate, asheville_sold, manual, asheville_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
@@ -435,7 +435,7 @@ Model revision `d03419f1412b829bd0865cdd4f9b12cfe6a20737ff677fda23566e1a7e6e949d
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, asheville_homes_population, counts_people_once, service_share, demand_basis, asheville_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| person_days_lost | 2160 | 6559.62 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
+| person_days_lost | 2160 | 6559.63 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.996842 | Mgal | clearance, bulk_dependence, asheville_bought, counts_stocks_flows, stored_water_bridges, demand_basis, asheville_demand, depth, room_identity, storage_hours, losses, asheville_nameplate, asheville_sold, manual, asheville_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
@@ -480,7 +480,7 @@ Model revision `d03419f1412b829bd0865cdd4f9b12cfe6a20737ff677fda23566e1a7e6e949d
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, asheville_homes_population, counts_people_once, service_share, demand_basis, asheville_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| person_days_lost | 2160 | 6559.62 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
+| person_days_lost | 2160 | 6559.63 | person*days | service_share, population_basis, asheville_homes_population, counts_people_once, demand_basis, asheville_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.996842 | Mgal | clearance, bulk_dependence, asheville_bought, counts_stocks_flows, stored_water_bridges, demand_basis, asheville_demand, depth, room_identity, storage_hours, losses, asheville_nameplate, asheville_sold, manual, asheville_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |

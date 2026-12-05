@@ -205,9 +205,8 @@ def test_a_record_of_a_keyed_read_alone_reads_as_a_record_of_every_value(seed, t
 
 def capped(*steps):
     """A tank of 10 L whose drain asks half its water an hour, with its outflow capped at 4 L/h (an
-    endpoint setting: the set of a rate that moves with one runs on the sparse integrator), a spare
-    that a flow fills at 1 L/h, `seen`, a formula of the water, and an event with `steps`, started at
-    0 h."""
+    endpoint setting), a spare that a flow fills at 1 L/h, `seen`, a formula of the water, and an
+    event with `steps`, started at 0 h."""
     from napkin.program.build import (
         SINK,
         SOURCE,
@@ -256,10 +255,10 @@ def test_a_record_of_some_keys_of_a_set_on_the_sparse_integrator_reads_as_one_of
         'tank.water.outflow.actual_rate': [4, *(level / 2 for level in water[1:])],
         'tank.seen': [level + (t if t >= 1 else 0) for level, t in zip(water, times)],
     }
-    everything = run(program, Configuration(Request(4)))
+    everything = run(program, Configuration(Request(4), method='sparse'))
     for path, wanted in expected.items():
         key = Key('tank', tuple(path.split('.')[1:]))
-        record = run(program, Configuration(Request(4, everything=False, keys=(key,))))
+        record = run(program, Configuration(Request(4, everything=False, keys=(key,)), method='sparse'))
         assert record.failure is None, record.failure
         (alone,), (whole,) = read(record, program, [path], times), read(everything, program, [path], times)
         assert list(alone.values) == pytest.approx(wanted, rel=1e-6), (path, alone.values)

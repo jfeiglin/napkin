@@ -14,20 +14,24 @@ from __future__ import annotations
 
 import random
 from dataclasses import replace
+from fractions import Fraction
 
 import pytest
 
-from napkin.engine import read, run
+from napkin.engine import read, run, sharing
 from napkin.program.build import (
     SINK,
     SOURCE,
     Builder,
     after,
     assign,
+    endpoint,
     event,
     flow,
     given,
     local,
+    named,
+    priority,
     q,
     solve_for,
     solver,
@@ -38,6 +42,7 @@ from napkin.program.build import (
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
 from tests.engine.test_claim_order import TIMES, chosen, drawn, network
+from tests.reference.from_program import run_of, value_at
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 
@@ -84,6 +89,14 @@ def closed_pipe_changes_nothing(seed, routes, solved):
 @pytest.mark.parametrize('solved', [False, True], ids=['local', 'solver'])
 def test_a_closed_pipe_changes_nothing(seed, routes, solved):
     closed_pipe_changes_nothing(seed, routes, solved)
+
+
+@pytest.mark.parametrize('seed', [125, 379, 608])
+def test_a_closed_pipe_changes_nothing_where_the_search_reaches_its_limit(seed):
+    """A part whose exact search of rule E goes past its limit (SHARING_SEARCH) in the run without the
+    closed pipe. When the pipe was in the part, the search of its groups had a limit for each direction
+    of the routes, and the two runs did not end in the same way."""
+    closed_pipe_changes_nothing(seed, True, False)
 
 
 @pytest.mark.deep
@@ -145,14 +158,16 @@ def test_a_closed_return_pipe_closes_no_ring_of_full_tanks(solved):
     assert rate(program, record, 'back', 'pipe', 1.5) == 0
 
 
-def test_a_return_pipe_that_opens_makes_the_ring_when_it_opens():
+def test_a_return_pipe_that_opens_makes_a_ring_that_sends_nothing_back():
     """The structure is found again when a capacity changes: once the return pipe opens at 1 h, the
-    two full tanks pass room around a ring, which local sharing has no answer for; the run stops then,
-    by name, and serves each request until then."""
+    two full tanks and the pipe make a ring. Rule E has one answer there, as the oracle finds: the
+    pipe asks nothing, so it carries nothing, and each request is served before and after 1 h."""
     program, record = chain(opens=1)
-    assert record.failure is not None and record.failure.t == 1
-    assert 'a ring of stores at their upper bound passes room around' in record.failure.detail('message')
-    assert rate(program, record, 'up', 'pass_on', 0.5) == pytest.approx(1, abs=1e-9)
+    assert record.failure is None, record.failure
+    for t in (0.5, 1.5):
+        assert rate(program, record, 'up', 'pass_on', t) == pytest.approx(1, abs=1e-9)
+        assert rate(program, record, 'down', 'drain', t) == pytest.approx(1, abs=1e-9)
+    assert rate(program, record, 'back', 'pipe', 1.5) == 0
 
 
 def test_a_solver_of_the_ring_decides_it_when_the_pipe_opens():
@@ -187,3 +202,55 @@ def test_a_closed_pipe_closes_no_ring_of_empty_tanks():
     assert record.failure is None, record.failure
     assert rate(program, record, 'second', 'drain', 0.5) == pytest.approx(1, abs=1e-9)
     assert read(record, program, [Key('first', ('water',))], [1])[0].values == pytest.approx((1,), abs=1e-9)
+
+
+def joined(closed):
+    """Two parts of rule E. `a0`, empty, takes 1 L/h through `fa` and passes it on through `p`, first at
+    its outflow, and `q`, which ask 1 L/h each: one answer, p 1 L/h and q 0 (with one class, p and q
+    1/2 L/h, which is no answer of the part). `a` and `b`, which ask 1 L/h each, go from `s1`, whose
+    outflow takes 1 L/h and serves `a` first, into `s2`, whose inflow takes 1 L/h and serves `b`
+    first: three answers, (1, 0), (0, 1) and (1/2, 1/2) L/h, none of them the greatest; one class
+    gives (1/2, 1/2). With `closed`, a pipe of capacity zero from `a0` into `s2`, which asks 1 L/h.
+    The program and its record."""
+    b = Builder(UNITS)
+    a0 = b.entity(
+        'a0',
+        value('water', 'L', 0, lower=0, upper=10, outflow=endpoint(allocation=priority(named('a0').p))),
+        flow('fa', SOURCE, this.water, request=q(1, 'L/h'), capacity=q(1, 'L/h')),
+        flow('p', this.water, SINK, request=q(1, 'L/h')),
+        flow('q', this.water, SINK, request=q(1, 'L/h')),
+    )
+    inflow = endpoint(capacity=q(1, 'L/h'), allocation=priority(named('s1').b))
+    s2 = b.entity('s2', value('water', 'L', 5, lower=0, upper=10, inflow=inflow))
+    outflow = endpoint(capacity=q(1, 'L/h'), allocation=priority(named('s1').a))
+    b.entity(
+        's1',
+        value('water', 'L', 5, lower=0, upper=10, outflow=outflow),
+        flow('a', this.water, s2.water, request=q(1, 'L/h')),
+        flow('b', this.water, s2.water, request=q(1, 'L/h')),
+    )
+    if closed:
+        b.entity('x', flow('pipe', a0.water, s2.water, request=q(1, 'L/h'), capacity=q(0, 'L/h')))
+    program = b.finish()
+    return program, run(program, Configuration(Request(1)))
+
+
+def test_a_closed_pipe_joins_no_two_parts_of_rule_e():
+    """A closed pipe from the part of `a0` into the part of `s1` and `s2` (`joined`) is in no part, so
+    each part takes its own answer, as without the pipe: p 1 L/h and q 0 (its one answer), a and b
+    1/2 L/h (one class at each endpoint, with its note). When the pipe joined the two parts, rule E held
+    for them as one: one class at each endpoint gives p and q 1/2 L/h, no answer of the part of `a0`,
+    so the run stopped at 0 h (`sharing_undetermined`). The oracle splits the parts the same way."""
+    expected = {('a0', 'fa'): 1, ('a0', 'p'): 1, ('a0', 'q'): 0, ('s1', 'a'): 0.5, ('s1', 'b'): 0.5}
+    for closed in (False, True):
+        program, record = joined(closed)
+        assert record.failure is None, (closed, record.failure)
+        for (owner, name), number in expected.items():
+            assert rate(program, record, owner, name, 0.5) == pytest.approx(number, abs=1e-9), (closed, name)
+        notes = [entry.detail('sharing') for entry in record.entries('settle') if entry.detail('sharing')]
+        assert notes and all(note.startswith(sharing.ONE_CLASS_NOTE) for note in notes), (closed, notes)
+        oracle, failed = run_of(program, Configuration(Request(1)))
+        assert failed is None, (closed, failed)
+        for (owner, name), number in expected.items():
+            assert value_at(oracle, program, Key(owner, (name, 'actual_rate')), Fraction(1, 2)) == number
+    assert rate(program, record, 'x', 'pipe', 0.5) == 0

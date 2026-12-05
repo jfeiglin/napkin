@@ -44,12 +44,9 @@ def tails(family, args, x):
                 return f, 1 - f
             s = (high - x) ** 2 / ((high - low) * (high - c))
             return 1 - s, s
-        if family in ('pert', 'beta'):
-            if family == 'pert':
-                alpha, beta = _pert_shape(a['min'], a['mode'], a['max'])
-                z = (x - a['min']) / (a['max'] - a['min'])
-            else:
-                alpha, beta, z = a['a'], a['b'], x
+        if family == 'pert':
+            alpha, beta = _pert_shape(a['min'], a['mode'], a['max'])
+            z = (x - a['min']) / (a['max'] - a['min'])
             f = mp.betainc(alpha, beta, 0, z, regularized=True)
             s = mp.betainc(alpha, beta, z, 1, regularized=True)
             return f, s
@@ -94,12 +91,9 @@ def moments(family, args):
         if family == 'triangular':
             low, c, high = a['min'], a['mode'], a['max']
             return (low + c + high) / 3, (low**2 + c**2 + high**2 - low * c - low * high - c * high) / 18
-        if family in ('pert', 'beta'):
-            if family == 'pert':
-                low, high = a['min'], a['max']
-                alpha, beta = _pert_shape(low, a['mode'], high)
-            else:
-                low, high, alpha, beta = mp.mpf(0), mp.mpf(1), a['a'], a['b']
+        if family == 'pert':
+            low, high = a['min'], a['max']
+            alpha, beta = _pert_shape(low, a['mode'], high)
             s = alpha + beta
             return low + (high - low) * alpha / s, (high - low) ** 2 * alpha * beta / (s**2 * (s + 1))
         if family == 'loguniform':

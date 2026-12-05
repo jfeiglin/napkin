@@ -2,7 +2,7 @@
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, read, resume
+from napkin.engine.timeline import Plan, Run, dumps, loads, read, resume
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SINK,
@@ -19,7 +19,7 @@ from napkin.program.build import (
     this,
     value,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
 from tests.engine.resume_parity import assert_resume_parity
@@ -90,7 +90,7 @@ def test_first_cap_is_posted_to_the_selected_active_occurrence(form, target, sel
     stopped = live.run()
     assert isinstance(stopped, Checkpoint)
     restored = resume(program, loads(dumps(stopped)))
-    assert_resume_parity(program, CONFIG, direct, restored)
+    assert_resume_parity(direct, restored)
     keys = [Key(f'tank.drain#{i}', steps) for i in (0, 1) for steps in (('stock',), ('pipe', 'actual_rate'))]
     if selector == 'current':
         expected = [(8, 6), (2, 2), (9, 8.5), (0.5, 0.5)]
@@ -121,9 +121,7 @@ tank.tune.start()
     program = compile_text(source, UNITS).program
     record = Run(Plan.of(program, CONFIG)).run()
     assert record.failure is not None and record.failure.t == 1
-    assert 'finished' in record.failure.detail('message') and 'tank.drain#0' in record.failure.detail(
-        'message'
-    )
+    assert record.failure.detail('kind') == 'frozen' and 'tank.drain#0' in record.failure.detail('message')
     assert not record.entries('move')
     assert [r.values for r in read(record, program, ['tank.money', 'tank.held'], [1])] == [(2,), (0,)]
 
@@ -215,7 +213,7 @@ yard.change_policy.start()
         assert 'yard.child' in record.failure.detail('message')
         assert not any(e.kind == 'commit' and e.part == 'yard.change_policy.step[0]' for e in record.trace)
         assert engine.plan.rankings == before
-        assert not any(entry[0] == 'allocate' for entry in engine.plan.log)
+        assert dict(dict(engine.plan.run_state())['rankings']) == before  # what a checkpoint saves
         left, right, ceiling = read(
             record,
             program,
@@ -258,7 +256,7 @@ yard.dispatch.start()
     assert isinstance(stop, Checkpoint) and stop.stop.t == 2
     loaded = load_artifact(source.artifact().data()).program
     fresh = Run.restored(Plan.of(loaded, source.configuration), loads(dumps(stop))).resume()
-    assert_resume_parity(source.program, source.configuration, made.resume(), fresh)
+    assert_resume_parity(made.resume(), fresh)
     assert fresh.failure is None
     result, remembered = read(fresh, loaded, ['yard.result', 'yard.observe#0.remember'], [2, 3])
     assert result.values == remembered.values == (3, 3)
@@ -291,7 +289,7 @@ yard.dispatch.start()
     stop = live.run()
     assert isinstance(stop, Checkpoint) and stop.stop.t == 2
     resumed = Run.restored(Plan.of(source.program, source.configuration), loads(dumps(stop))).resume()
-    assert_resume_parity(source.program, source.configuration, live.resume(), resumed)
+    assert_resume_parity(live.resume(), resumed)
     assert resumed.failure is None
     keys = [f'yard.job#{index}.{name}.actual_rate' for index in (0, 1) for name in ('first', 'second')]
     assert [r.values for r in read(resumed, source.program, keys, [0.75, 1.5, 2.5])] == [

@@ -23,7 +23,8 @@ through `has_setback`, `setback_at` and `setback_work`. The report posts additio
 at that instant. An authored stage may also start `utility.observed_setback.start(work)` for each
 observed interruption. The model computes subsequent service and restoration from its current stocks.
 The historical study also generated interruptions from an attacker policy. The recovery runs accept
-those interruptions as observations. The checked-in historical results use the original policy.
+those interruptions as observations. The historical results, at revision `8488047`, use the
+original policy.
 
 ## Regional emergency dispatch
 
@@ -103,5 +104,5 @@ python -m tools.publish --model scenarios/water_controls_wipe --check --jobs 4
 ```
 
 Each place offers early, standard and delayed response settings. Washington, DC also offers
-`delayed_aqueduct`, which changes the initial exposure. For a package's historical inputs and
-publication, see its variant folder. The [recovery dashboard](ui/README.md) reads service levels and advisories at the selected hour from the run.
+`delayed_aqueduct`, which changes the initial exposure. The historical inputs and publication of
+each place are at revision `8488047`. The [recovery dashboard](ui/README.md) reads service levels and advisories at the selected hour from the run.

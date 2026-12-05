@@ -72,8 +72,11 @@ def test_a_bound_band_changes_allocation_and_preserves_the_authored_balance(uppe
     assert r.conservation()['balanced']
 
 
-def test_a_grouped_empty_contact_uses_the_lower_face_and_keeps_the_exact_residual():
-    at = F('2.6666666666')  # the scheduled event groups with the exact contact at 8/3 h
+def test_a_grouped_empty_contact_puts_the_stock_on_its_bound_and_books_the_residue():
+    """The scheduled event at 2.6666666666 h groups with the contact of a with its lower bound at
+    8/3 h, where a holds a crumb of 1e-10 L. The contact puts a on 0 L: the crumb is the residue of the
+    contact (docs/design/decisions.md, change 37), and the pipe carried what its rate gave."""
+    at = F('2.6666666666')
     crumb = 4 - F(3, 2) * at
     m = Model()
     m.entity('a', fields=[value('stock', 4, 0, 4)])
@@ -88,20 +91,24 @@ def test_a_grouped_empty_contact_uses_the_lower_face_and_keeps_the_exact_residua
     )
     m.setup.append(start(N.plant.tick))
     run = Run(m, horizon=4).run()
-    assert [entry.t for entry in run.trace if entry.kind == 'near-tie'] == [at]
+    assert not [entry for entry in run.trace if entry.kind == 'near-tie']
+    assert crumb == F(1, 10**10) and run.residues() == {'a.stock': -crumb}
     for end in (at, F(3), F(4)):
-        assert run.read(N.a.stock, end) == crumb == F(1, 10**10)
+        assert run.read(N.a.stock, end) == 0
         assert run.read(N.b.stock, end) == 9 - F(3, 2) * (end - at)
         assert run.read(N.plant.pipe.actual_rate, end) == 0
     assert run.conservation()['balanced']
 
 
 @pytest.mark.parametrize('direction', [-1, 1], ids=['drain', 'fill'])
-@pytest.mark.parametrize('scale,spare', [(1, F(1, 9)), (1000, F(1, 99))], ids=['stock-edge', 'clock-edge'])
-@pytest.mark.parametrize('short', [0, F(1, 10**30)], ids=['exact-room', 'short'])
-def test_hard_rate_room_at_the_exact_incoming_contact_edge(direction, scale, spare, short):
-    # At 1 h the books are 1e-10 from the threshold. The stock with 1-unit scale
-    # entered its band 9e-10 h ago. With scale 1000 the clock admits only 9.9e-9 h.
+@pytest.mark.parametrize('scale', [1, 1000], ids=['small-scale', 'large-scale'])
+@pytest.mark.parametrize('room', [F(1, 9), 0], ids=['room', 'no-room'])
+def test_a_grouped_contact_puts_the_stock_on_its_threshold_whatever_the_room_of_its_pipe(
+    direction, scale, room
+):
+    """At 1 h the stock is 1e-10 from its threshold, and the clock groups the contact with it. The
+    contact puts the stock on the threshold, whether or not its pipe has room to carry the
+    difference: the 1e-10 is the residue of the contact (change 37)."""
     crumb = F(1, 10**10)
     m = Model()
     stock = N.yard.water
@@ -110,19 +117,21 @@ def test_hard_rate_room_at_the_exact_incoming_contact_edge(direction, scale, spa
     m.entity(
         'yard',
         fields=[value('water', -direction * crumb, scale=lit(scale))],
-        flows=[flow('pipe', source, destination, request=1, capacity=1 + spare - short)],
+        flows=[flow('pipe', source, destination, request=1, capacity=1 + room)],
         events=[event('watch', steps=[wait]), event('clock', steps=[after(1)])],
     )
     m.setup += [start(N.yard.watch), start(N.yard.clock)]
     run = Run(m, horizon=1).run()
-    expected = direction * (1 - crumb if short else 1)
-    assert run.read(stock, 1) == expected
+    assert run.read(stock, 1) == direction
+    assert run.residues() == {'yard.water': direction * crumb}
     assert run.conservation()['balanced']
-    assert bool([e for e in run.trace if e.kind == 'near-tie']) == bool(short)
+    assert not [e for e in run.trace if e.kind == 'near-tie']
 
 
-@pytest.mark.parametrize('cap', [F('1.02'), F(2)])
-def test_a_quadratic_stock_certifies_both_sides_of_its_irrational_admission_edge(cap):
+def test_a_quadratic_stock_goes_on_its_threshold_at_a_grouped_contact():
+    """Water is t + t², and its threshold raw + raw² with raw = 1 + 1e-10 h: the clock at 1 h groups
+    the contact. The contact puts the water on the threshold, and the pipes carry what their rates
+    give: the difference is the residue of the contact (change 37)."""
     raw = 1 + F(1, 10**10)
     target = raw + raw**2
     m = Model()
@@ -130,31 +139,32 @@ def test_a_quadratic_stock_certifies_both_sides_of_its_irrational_admission_edge
         'yard',
         fields=[value('water', 0)],
         flows=[
-            flow('held', SOURCE, N.yard.water, request=1, capacity=cap),
+            flow('held', SOURCE, N.yard.water, request=1, capacity=F('1.02')),
             flow('ramp', SOURCE, N.yard.water, request=formula(2 * t)),
         ],
         events=[event('watch', steps=[until(N.yard.water >= target)]), event('clock', steps=[after(1)])],
     )
     m.setup += [start(N.yard.watch), start(N.yard.clock)]
     run = Run(m, horizon=1).run()
-    # Water is t + t². At 1 h roughly 0.57 ns of its physical band was available.
-    # The held pipe's 1/(1+2*raw) share of the correction is about 1e-10.
-    assert run.read(N.yard.water, 1) == (2 if cap < 2 else target)
+    assert run.read(N.yard.water, 1) == target
+    assert run.residues() == {'yard.water': target - 2}
+    amounts = {row[3]: row[6] for row in run.ledger if row[0] == 'flow'}
+    assert amounts == {'yard.held': 1, 'yard.ramp': 1}
     assert run.conservation()['balanced']
 
 
-@pytest.mark.parametrize('cap,places', [(F(5, 4), False), (F(3, 2), True)])
-def test_a_quadratic_may_use_only_the_terminal_stretch_inside_its_contact_band(cap, places):
-    # Water follows (t-1)²-9/4 and first reaches zero at 5/2 h. It is on
-    # the -5/4 L edge at setup, leaves, and re-enters at 2 h. Even though the
-    # entire trajectory lies in the clock window, only [2, 9/4] supplies room.
+def test_a_contact_in_a_wide_window_puts_the_stock_on_its_threshold():
+    """Water follows (t-1)² - 9/4 and first reaches zero at 5/2 h. It is at -5/4 L at the start, falls,
+    and comes back at 2 h. With a crossing window of 5/2 h and a band of 5/4 L, the horizon at 9/4 h
+    groups the contact at 5/2 h: the water goes on 0 L, and the 11/16 L that it misses is the residue
+    of the contact (change 37). Each flow carries what its rate gives."""
     m = Model()
     stock = N.yard.water
     m.entity(
         'yard',
         fields=[value('water', -F(5, 4), scale=lit(F(25, 2)))],
         flows=[
-            flow('held', SOURCE, stock, request=1, capacity=cap),
+            flow('held', SOURCE, stock, request=1, capacity=F(5, 4)),
             flow('ramp', SOURCE, stock, request=formula(2 * t)),
             flow('drain', stock, SINK, request=3),
             flow('signal', SOURCE, SINK, request=formula(if_(stock < 0, 1, 2))),
@@ -163,13 +173,11 @@ def test_a_quadratic_may_use_only_the_terminal_stretch_inside_its_contact_band(c
     end = F(9, 4)
     run = Run(m, horizon=end, crossing=F(5, 2), rtol=F(1, 10)).run()
     assert [run.read(stock, at) for at in (0, 1, 2)] == [-F(5, 4), -F(9, 4), -F(5, 4)]
-    # The held and ramp rates approaching zero are 1 and 5. The held pipe
-    # supplies 1/6 of 11/16 L, which fits only the 3/2 L/h cap on that suffix.
-    correction = F(11, 96) if places else 0
-    assert run.read(stock, end) == (0 if places else -F(11, 16))
+    assert run.read(stock, end) == 0
+    assert run.residues() == {'yard.water': F(11, 16)}
     amounts = {row[3]: row[6] for row in run.ledger if row[0] == 'flow'}
-    assert amounts['yard.held'] == end + correction
-    assert amounts['yard.ramp'] == end**2 + 5 * correction
+    assert amounts['yard.held'] == end
+    assert amounts['yard.ramp'] == end**2
     assert amounts['yard.drain'] == 3 * end
     assert run.conservation()['balanced']
 
@@ -439,13 +447,14 @@ def test_a_pipe_between_two_full_tanks_that_nothing_drains_carries_nothing():
     assert r.read(N.high.pass_on.actual_rate, 0) == 0 and r.read(N.high.water, 1) == 10
 
 
-def test_a_ring_of_full_tanks_is_not_covered():
-    """Two full tanks that fill each other pass room around: local sharing settles room against the
-    direction of flow, and a ring has no first tank."""
+def test_a_ring_of_full_tanks_has_more_than_one_answer():
+    """Two full tanks that fill each other: each takes in the room that the other passes on, so every
+    rate up to the request of 1 passes around the ring. Rule E has more than one answer, and so has
+    one class at each endpoint."""
     m = Model()
     m.entity('x', **full([flow('there', this.water, N.y.water, request=1)]))
     m.entity('y', **full([flow('back', this.water, N.x.water, request=1)]))
-    with pytest.raises(NotCovered, match='a ring of stores at their upper bound passes room around'):
+    with pytest.raises(NotCovered, match=r'rule E has more than one answer for the flows x\.there, y\.back'):
         Run(m, horizon=1).run()
 
 

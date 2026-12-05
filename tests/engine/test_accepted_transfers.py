@@ -4,9 +4,7 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, plan
-from napkin.engine.timeline.component import ComponentWay
-from napkin.engine.timeline.sparse import Sparse
+from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 from napkin.program.config import Configuration, Request
 from tests.engine.resume_parity import assert_resume_parity
@@ -18,10 +16,9 @@ plant.pause.start()
 """
 
 
-@pytest.mark.parametrize('method', [ComponentWay, Sparse])
+@pytest.mark.parametrize('method', ['component', 'sparse'])
 @pytest.mark.parametrize('cycle', [False, True], ids=['named-ramp', 'balanced-cycle'])
-def test_event_cut_preserves_each_accepted_leg(method, cycle, monkeypatch):
-    monkeypatch.setattr(plan, 'LIMIT', 0 if method is Sparse else 150)
+def test_event_cut_preserves_each_accepted_leg(method, cycle):
     source = """plant:
     donor: L = 10 L
     pool: L = 4000000 L
@@ -37,16 +34,16 @@ def test_event_cut_preserves_each_accepted_leg(method, cycle, monkeypatch):
 """
         names.append('plant.returning')
     program = compile_text(source + PAUSE, UNITS).program
-    machine = Run(Plan.of(program, Configuration(Request(1))))
+    machine = Run(Plan.of(program, Configuration(Request(1), method=method)))
     finish = machine.finish_arrival
     observed = {}
 
     def observe():
         if machine.arriving and machine.now in (0.5, 1):
             way = machine.ways.instance_of(names[0])
-            assert isinstance(way, method)
+            assert way.method == method
             time = machine.now
-            end = way.pending[1] if method is Sparse else way.pending.end
+            end = way.pending[1] if method == 'sparse' else way.pending.end
             before = [way.transferred(name, time) for name in names]
             finish()
             after = [way.transferred(name, time) for name in names]
@@ -66,30 +63,31 @@ def test_event_cut_preserves_each_accepted_leg(method, cycle, monkeypatch):
             assert observed[t][1] == [volume]
 
 
-@pytest.mark.parametrize('method', [ComponentWay, Sparse])
-def test_a_moment_books_each_group_before_its_stages_and_never_records_past_that(method, monkeypatch):
+@pytest.mark.parametrize('method', ['component', 'sparse'])
+def test_a_moment_books_each_group_before_its_stages_and_never_records_past_that(method):
     """Before the stages of a moment, each group's transfers are booked through it, and its history is
     never recorded past them. A second booking or recording there, or at an earlier time, changes
     nothing."""
-    monkeypatch.setattr(plan, 'LIMIT', 0 if method is Sparse else 150)
     source = """plant:
     donor: L = 10 L
     pool: L = 4000000 L
     flow delivery: this.donor -> this.pool
         request = formula(0.1 L/h * t / (1 h))
 """
-    machine = Run(Plan.of(compile_text(source + PAUSE, UNITS).program, Configuration(Request(1))))
+    machine = Run(
+        Plan.of(compile_text(source + PAUSE, UNITS).program, Configuration(Request(1), method=method))
+    )
     finish = machine.finish_arrival
     seen = []
 
     def state(way):
         pieces = {name: list(rows) for name, rows in machine.recorder.pieces.items()}
-        return way.booked_through, way.recorded_through, way.transferred('plant.delivery', 0.5), pieces
+        return way.amounts.through, way.recorded_through, way.transferred('plant.delivery', 0.5), pieces
 
     def observe():
         if machine.arriving and machine.now == 0.5:
             way = machine.ways.instance_of('plant.delivery')
-            assert isinstance(way, method) and way.booked_through == 0.5
+            assert way.method == method and way.amounts.through == 0.5
             way.advance(0.5)
             way.record_through(0.75)
             before = state(way)
@@ -104,14 +102,14 @@ def test_a_moment_books_each_group_before_its_stages_and_never_records_past_that
     assert machine.run().failure is None and seen
 
 
-@pytest.mark.parametrize('method', [ComponentWay, Sparse])
+@pytest.mark.parametrize('method', ['component', 'sparse'])
 @pytest.mark.parametrize('power', [True, False], ids=['polynomial', 'reciprocal'])
-def test_hidden_circulation_survives_a_serialized_mid_stage_stop(method, power, monkeypatch):
+def test_hidden_circulation_survives_a_serialized_mid_stage_stop(method, power):
     import math
 
-    from napkin.program.checkpoint import Breakpoint, dumps, loads
+    from napkin.engine.timeline import dumps, loads
+    from napkin.program.checkpoint import Breakpoint
 
-    monkeypatch.setattr(plan, 'LIMIT', 0 if method is Sparse else 150)
     rate = '(t / (1 h)) ** 6' if power else '1 / (1 + t / (1 h))'
     source = f"""plant:
     a: L = 100 L
@@ -128,15 +126,15 @@ def test_hidden_circulation_survives_a_serialized_mid_stage_stop(method, power, 
 plant.pause.start()
 """
     program = compile_text(source, UNITS).program
-    config = Configuration(Request(1))
+    config = Configuration(Request(1), method=method)
     straight = Run(Plan.of(program, config))
     assert straight.run().failure is None
     machine = Run(Plan.of(program, config), (Breakpoint('plant.pause.step[0]'),))
     checkpoint = machine.run()
     restored = Run.restored(Plan.of(program, config), loads(dumps(checkpoint)))
     names = ['plant.there', 'plant.back']
-    # A pipe's amount is as accurate as the levels of its tanks (`leg_allowance`): here the solver's
-    # allowance on a tank of 100 L. The two pipes carry the same error, so the tanks stay exact.
+    # A pipe's amount is as accurate as the levels of its tanks: here the solver's allowance on a tank
+    # of 100 L. The two pipes carry the same error, so the tanks stay exact.
     tolerance = dict(abs=config.numerics.rtol * 100, rel=0)
     if power:
         tolerance = dict(abs=2e-12, rel=0)
@@ -156,19 +154,7 @@ plant.pause.start()
             assert amount == pytest.approx(expected, **tolerance)
 
 
-def test_a_leg_is_allowed_the_smaller_allowance_of_the_stores_at_its_ends():
-    import numpy as np
-
-    from napkin.engine.continuous.transfers import leg_allowance
-
-    # Two stores: 100 L with an absolute tolerance of 1e-10 L, and 1 L with 1e-8 L; rtol is 1e-9.
-    ends = (np.array([1e-10, 1e-8]), np.array([0, 1, -1, -1]), np.array([1, -1, 0, -1]))
-    allowed = leg_allowance(ends, 1e-9, np.array([100.0, 1.0]))
-    # Between them, the smaller store's; from or to outside, its one store's; outside to outside, none.
-    assert allowed.tolist() == pytest.approx([1.1e-8, 1.1e-8, 1.001e-7, 0.0], rel=1e-12)
-
-
-def test_a_signed_route_posts_both_physical_legs_when_it_reverses():
+def test_a_signed_route_carries_both_physical_legs_when_it_reverses():
     from napkin.program.build import Builder, formula, q, route, t, value
 
     builder = Builder(UNITS)
@@ -179,17 +165,19 @@ def test_a_signed_route_posts_both_physical_legs_when_it_reverses():
     run = Run(Plan.of(program, Configuration(Request(6))))
     assert run.run().failure is None
     way = run.ways.instance_of('ferry.link')
-    assert isinstance(way, Sparse)
-    assert [
-        float(way.transferred(f'ferry.link.{side}', 6)) for side in ('forward', 'backward')
-    ] == pytest.approx([4.5, 4.5], abs=1e-9)
+    assert way.method == 'sparse'
+    # The amount of a leg is the collocation of its rates over each step of the method, for the record
+    # (docs/design/decisions.md, change 37). The route turns inside a step, where each leg has a kink:
+    # each leg is near its 4.5 L, and their difference is the change of b, to roundoff.
+    forward, backward = (float(way.transferred(f'ferry.link.{side}', 6)) for side in ('forward', 'backward'))
+    assert (forward, backward) == pytest.approx((4.5, 4.5), rel=0.02)
+    assert forward - backward == pytest.approx(run.level('b.water', 6) - 10, rel=0, abs=1e-12)
 
 
 @pytest.mark.parametrize('family', [True, False], ids=['family', 'lines'])
 def test_held_amounts_follow_rate_changes_through_a_checkpoint(family):
-    from napkin.engine.timeline.family import Family
-    from napkin.engine.timeline.lines import Lines
-    from napkin.program.checkpoint import Breakpoint, dumps, loads
+    from napkin.engine.timeline import dumps, loads
+    from napkin.program.checkpoint import Breakpoint
 
     if family:
         # A native Family row runs until it empties, then holds a zero rate.
@@ -231,31 +219,12 @@ def test_held_amounts_follow_rate_changes_through_a_checkpoint(family):
     restored = Run.restored(Plan.of(program, config), loads(dumps(checkpoint)))
     for run in (machine, restored):
         way = run.ways.instance_of(name)
-        assert isinstance(way, Family if family else Lines)
+        assert way.method == ('family' if family else 'lines')
         before = tuple(way.amounts.rows)
         assert way.transferred(name, 0.625) == way.transferred(name, 0.625) == at_pause
         assert tuple(way.amounts.rows) == before
         assert run.resume().failure is None
         assert run.ways.instance_of(name).transferred(name, 1) == at_end
-
-
-def test_held_rectangles_keep_finite_decimal_extremes_in_a_bounded_row():
-    from napkin.core.units import rational
-    from napkin.engine.continuous.transfers import HeldAmounts
-
-    amounts = HeldAmounts(0, 3)
-    spans = [(5e-324, 5e-324), (0.05, 0.07), (1e150, 1e175), (2e150, 1e-300)]
-    start = expected = Fraction(0)
-    for t, rate in spans:
-        expected += (rational(t) - start) * rational(rate)
-        start = rational(t)
-        amounts.change(1, t, rate)
-        assert amounts.amount(1, t, 0) == expected
-        assert amounts.rows[0] is amounts.rows[2] is None
-    restored = HeldAmounts(0, 3)
-    for row, through, value in amounts.closed():
-        restored.restore(row, through, value)
-    assert restored.amount(1, spans[-1][0], 0) == expected
 
 
 @pytest.mark.parametrize('family', [True, False], ids=['family', 'lines'])
@@ -286,17 +255,17 @@ def test_departed_held_connection_keeps_its_terminal_amount(family, monkeypatch)
     assert run.run().failure is None
     name = 'tank.open#0.tap'
     old = next(way for way in retired if name in way.flows)
-    assert old.transferred(name, 0.25) == old.transferred(name, 1) == Fraction(1, 80)
+    assert old.transferred(name, 0.25) == old.transferred(name, 1) == 0.05 * 0.25
 
 
-@pytest.mark.parametrize('method', [ComponentWay, Sparse])
+@pytest.mark.parametrize('method', ['component', 'sparse'])
 @pytest.mark.parametrize('polynomial_neighbor', [False, True], ids=['reciprocal-neighbor', 'two-polynomials'])
 def test_individual_clock_legs_preserve_exact_prefixes_in_mixed_groups(
     method, polynomial_neighbor, monkeypatch
 ):
-    from napkin.program.checkpoint import Breakpoint, dumps, loads
+    from napkin.engine.timeline import dumps, loads
+    from napkin.program.checkpoint import Breakpoint
 
-    monkeypatch.setattr(plan, 'LIMIT', 0 if method is Sparse else 150)
     neighbor = '0.3 L/h * t / (1 h)' if polynomial_neighbor else '1 L/h / (1 + t / (1 h))'
     source = (
         f"""plant:
@@ -310,7 +279,7 @@ def test_individual_clock_legs_preserve_exact_prefixes_in_mixed_groups(
         + PAUSE
     )
     program = compile_text(source, UNITS).program
-    config = Configuration(Request(1))
+    config = Configuration(Request(1), method=method)
     names = ['plant.delivery'] + (['plant.supply'] if polynomial_neighbor else [])
     expected = {0.5: (Fraction('0.025'), Fraction('0.0375')), 1: (Fraction('0.1'), Fraction('0.15'))}
     finish = Run.finish_arrival
@@ -320,10 +289,10 @@ def test_individual_clock_legs_preserve_exact_prefixes_in_mixed_groups(
         if not run.arriving or run.now not in expected:
             return finish(run)
         way = run.ways.instance_of('plant.delivery')
-        assert type(way) is method and run.ways.instance_of('plant.supply') is way
+        assert way.method == method and run.ways.instance_of('plant.supply') is way
         time = run.now
         if time == 0.5 and way.pending is not None:
-            proposed = way.pending[1] if method is Sparse else way.pending.end
+            proposed = way.pending[1] if method == 'sparse' else way.pending.end
             assert proposed > time
         before = tuple(way.transferred(name, time) for name in names)
         finish(run)
@@ -342,15 +311,15 @@ def test_individual_clock_legs_preserve_exact_prefixes_in_mixed_groups(
     for run in (stopped, restored):
         way = run.ways.instance_of('plant.delivery')
         assert tuple(way.transferred(name, 0.5) for name in names) == expected[0.5][: len(names)]
-        assert_resume_parity(program, config, straight, run.resume())
+        assert_resume_parity(straight, run.resume())
 
 
-@pytest.mark.parametrize('method', [ComponentWay, Sparse])
+@pytest.mark.parametrize('method', ['component', 'sparse'])
 @pytest.mark.parametrize('limit', ['source', 'sink', 'pipe'])
-def test_clock_request_yields_to_its_actual_allocation(method, limit, monkeypatch):
-    from napkin.program.checkpoint import Breakpoint, dumps, loads
+def test_clock_request_yields_to_its_actual_allocation(method, limit):
+    from napkin.engine.timeline import dumps, loads
+    from napkin.program.checkpoint import Breakpoint
 
-    monkeypatch.setattr(plan, 'LIMIT', 0 if method is Sparse else 150)
     # A source that empties at 1/4 h thereafter passes through the supply's cap.
     # A full destination with no discharge holds its pipe at zero. The capped
     # pipe carries its own cap throughout.
@@ -373,14 +342,14 @@ def test_clock_request_yields_to_its_actual_allocation(method, limit, monkeypatc
         + PAUSE
     )
     program = compile_text(model, UNITS).program
-    config = Configuration(Request(1))
+    config = Configuration(Request(1), method=method)
     stopped = Run(Plan.of(program, config), (Breakpoint('plant.pause.step[0]'),))
     checkpoint = stopped.run()
     restored = Run.restored(Plan.of(program, config), loads(dumps(checkpoint)))
     name = 'plant.delivery'
     for run in (stopped, restored):
         way = run.ways.instance_of(name)
-        assert isinstance(way, method)
+        assert way.method == method
         half, full = {'source': (0.109375, 0.171875), 'sink': (0, 0), 'pipe': (0.0625, 0.125)}[limit]
         assert way.transferred(name, 0.5) == pytest.approx(half, abs=1e-9)
         assert run.resume().failure is None

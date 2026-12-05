@@ -1,0 +1,18 @@
+# Section 4.3 of the audit. tank.level rests on its lower bound of 1 L. At t = 1000/sqrt(2) h, where
+# tank.signal reaches 0.5, the branch max(0, x) of tank.target turns on, and the stock leaves its
+# bound at a tangent. The release takes a net rate of about 1e-12 L/h. The cubic of the next step
+# dips below the bound by less than its band, at the start of the step. At the audit an endpoint
+# capacity that never binds made the plan choose Sparse; now the plan chooses Component.
+scenario "A stock that leaves its bound at a tangent"
+    horizon 1000 h
+
+tank:
+    clock: L = 0 L
+    level: L = 1 L in [1 L,]
+        outflow.capacity = 1000 L/h
+    signal = formula(this.clock * this.clock / (1000 L * 1000 L))
+    target = formula(1 L + 2 L * max(0, (this.signal - 0.5) / (1 - 0.5)))
+    flow tick: SOURCE -> this.clock
+        request = 1 L/h
+    flow grow: SOURCE -> this.level
+        request = formula(max(0 L, this.target - this.level) / (1000 h))

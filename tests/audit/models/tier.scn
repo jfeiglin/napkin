@@ -1,0 +1,24 @@
+# Sections 3.7 and 4.4 of the audit. rival and ship share no endpoint. At the audit each got 1/11 of
+# its request, and pool.stock, held on its bound of 0 L, read below it: about -3e-15 L at 100 h. Now
+# rival and ship get 1/2 L/h each, and pool.stock reads 0 L (rule E).
+scenario "Two claims that share no endpoint end at one served fraction"
+    horizon 100 h
+
+pool:
+    stock: L = 0 L in [0 L,]
+    flow supply: SOURCE -> this.stock
+        request = 1 L/h
+        capacity = 1 L/h
+    flow rival: this.stock -> SINK
+        request = 1 L/h
+
+line:
+    parts: L = 100 L in [0 L,]
+    made: L = 0 L in [0 L,]
+    flow make:
+        flow take: this.parts -> this.made
+            request = 1 L/h
+        flow burn: pool.stock -> SINK
+            request = 1 L/h
+    flow ship: this.made -> SINK
+        request = 10 L/h

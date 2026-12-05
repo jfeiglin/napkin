@@ -49,14 +49,7 @@ GROUPS = ('analysis', 'expressions', 'field', 'solver', 'linear_algebra', 'sched
 EXPRESSIONS = 'napkin/expressions.py'
 # The functions and the classes of `napkin/expressions.py` that are analysis and not evaluation, with
 # what is inside them (`analysis_spans`).
-ANALYSIS = (
-    'stock_face_dependencies',
-    'names_in',
-    '_formula',
-    'domain_prover',
-    'compile_expression',
-    'infer',
-)
+ANALYSIS = ('names_in',)
 # The file names that the engine gives the programs and expressions that it generates.
 GENERATED = ('<model>', '<string>', '<expression>')
 FILES = (
@@ -65,7 +58,7 @@ FILES = (
         (
             'napkin/model/',
             'napkin/program/',
-            *(f'napkin/core/{name}.py' for name in ('expr', 'ops', 'units', 'intervals', 'faces')),
+            *(f'napkin/core/{name}.py' for name in ('expr', 'ops', 'units', 'intervals')),
         ),
     ),
     (
@@ -82,11 +75,8 @@ FILES = (
         (
             'napkin/engine/allocation.py',
             'napkin/engine/solve/',
-            *(f'napkin/engine/timeline/{name}.py' for name in ('network', 'selection', 'declared')),
-            *(
-                f'napkin/engine/continuous/{name}.py'
-                for name in ('fields', 'kernels', 'bounds', 'system', 'highs')
-            ),
+            *(f'napkin/engine/timeline/{name}.py' for name in ('network', 'declared')),
+            *(f'napkin/engine/continuous/{name}.py' for name in ('kernels', 'system')),
         ),
     ),
     (
@@ -96,11 +86,7 @@ FILES = (
     ('linear_algebra', ('scipy/sparse/', 'scipy/linalg/', 'numpy/linalg/')),
     (
         'scheduler',
-        (
-            'napkin/engine/timeline/',
-            # The step of a component between two moments.
-            'napkin/engine/continuous/segment.py',
-        ),
+        ('napkin/engine/timeline/',),
     ),
     ('reporting', ('napkin/engine/report.py',)),
 )
@@ -288,7 +274,7 @@ def warm_task(task, save):
     times = (0, configuration.request.horizon)
 
     def reported(found):
-        return napkin.report(found, model.program, configuration, paths, times, model=model.declared)
+        return napkin.report(found, model.program, configuration, paths, times, table=model.table)
 
     def report():
         started = time.perf_counter()

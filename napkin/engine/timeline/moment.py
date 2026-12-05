@@ -24,8 +24,11 @@ At a time, rounds. One round is:
    outcomes (`chance.py`). A guard, an `if` and the guard of a case that were decided
    within tolerance of their boundary are marked in the entry of the commit (`near`, triggers.py);
    a stage whose guard was false so commits nothing, and has an entry `skip` for its near-ties.
-   A value that misses a bound by less than its tolerance is
-   put on the bound; one that misses it by more fails the run, and so does a move that does not fit.
+   A value that an assignment or a move gives a value outside its range within the band of the value
+   at its bound is put on the bound; one that misses it by more fails the run (`ranged`). The band of
+   a stock that a write tests, an assignment or an end of a move, also takes the roundoff of the moves
+   of the stock and of the write (`moved`). A move moves its amount: an end that it puts on its bound
+   has a residue of the difference (`books.py`).
    A rate or a result reads the last sharing at this time. Changes of the round, including a
    store meeting its bound, a switch and a keyed step, reach the rates at the settling. The setup
    cannot read them because no sharing has taken place (docs/design/decisions.md, change 27).
@@ -97,16 +100,18 @@ import math
 from collections import Counter
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import partial
 
 from ...core import expr as nodes
 from ...core.comparisons import against, recorded_number
-from ...core.errors import ExpressionError
+from ...core.errors import ExpressionError, digits
+from ...core.fold import walked
 from ...core.units import finite_number, rational
 from ...expressions import UnitSystem
 from ...program import parts as p
 from ...program.refs import Distribution, Formula, Lookup, spelled
-from ..continuous.walk import walked
-from ..errors import SimulationError
+from ..failures import InternalFault, Outside, SimulationError, kind_of
+from ..numerics import on_bound
 from .collections import kept, member_at
 from .plan import BACKWARD, FORMULA, FORWARD
 from .reads import lazily
@@ -126,8 +131,8 @@ def in_unit(units, number, unit):
     if isinstance(number, bool) or not isinstance(number, int | float):
         return repr(number)
     if not unit or not math.isfinite(number):
-        return f'{number:g}'
-    return f'{number / units.scale(unit):g} {unit}'
+        return digits(number)
+    return f'{digits(number / units.scale(unit))} {unit}'
 
 
 def quantity(plan, name, number):
@@ -218,6 +223,21 @@ class Defined:
     node: nodes.Node
 
 
+@dataclass(frozen=True)
+class Arrival:
+    """What the ways reach at the next moment (`Run.next_moment`), which `Moment.at` runs: its time;
+    the engine names that changed in the ways there (an event of an instance that a set or a condition
+    outside it reads, a value that reached a comparison band); the switches of rates that the states of
+    the ways reached there (`Ways.switched`); and whether the ways arrive there with incoming steps,
+    which the run books before the stages (`Ways.accept_incoming`) and commits after the opening ones
+    (`Run.finish_arrival`), or an instance settled an event of its own there."""
+
+    at: float
+    changed: set
+    switched: set
+    arrives: bool
+
+
 class Tx:
     """The uncommitted work of one stage: its writes (engine name -> value, in order), its moves, the
     starts that it queued and the edits made at its stops. `stage` says whether a breakpoint may stop
@@ -229,7 +249,7 @@ class Tx:
         self.origin = ''
         self.writes = {}
         self.moves = []  # (source, destination, amount, origin)
-        self.balances = {}  # exact physical balances written by this stage
+        self.residues = []  # (stock, residue) of an end that a move put on its bound
         self.starts = []  # (member, event, arguments, argument evidence)
         self.captures = {}  # actual reads of earlier captures of this firing
         self.argument_writes = {}  # parameters assigned by this stage, including equal-value writes
@@ -263,7 +283,19 @@ class _Savepoint:
     and starts, the draws of its children's entries), the pieces and the times of change of what it
     writes, the definitions that it gives, and the transfers of its edits. The children that it
     started stay in the plan, and the record holds only the occurrences that its trace starts
-    (`Recorder.record`)."""
+    (`Recorder.record`).
+
+    Why a savepoint, and not a snapshot of the declared state of the run (`saved.py`, what a
+    checkpoint holds): a run commits often, and a commit seldom fails, so the savepoint takes only
+    what a commit can change. On the commits of one run of each of three timing cases of
+    `tools.verify` (prototype_5y, 777 commits; washington_dc, 144; cyber_wartime, 304), at fd64e77, a
+    savepoint took 5 to 10 microseconds for each commit. A snapshot of the declared state took 290 to
+    3,450 microseconds, 60 to 360 times as long, and a copy of only the parts that `discard` takes
+    back took 64 to 810 microseconds. On prototype_5y, a run of about 9 s, the snapshots add about
+    2.7 s. The cost of the savepoint is that it names each part of the record that a commit changes:
+    a part that a commit changes and that it does not name stays in the record of a stage that fails.
+    The tests of a stage that fails check that its record holds nothing of the stage
+    (tests/engine/test_audit_after_g2.py, tests/reference/test_events.py)."""
 
     def __init__(self, run, tx):
         recorder, plan = run.recorder, run.plan
@@ -275,10 +307,9 @@ class _Savepoint:
             names.update(plan.described_of.get(name, ()))
         self.stock_edits = [
             (mapping, {name: mapping[name] for name in tx.writes if name in mapping})
-            for mapping in (run.stock_state.balances, run.env, run.written)
+            for mapping in (run.env, run.written)
         ]
         self.names = tuple(tx.writes)
-        self.log = len(plan.log)
         self.rankings = {
             (store, side): plan.rankings.get((store, side)) for store, side, *_ in tx.allocations
         }
@@ -304,12 +335,8 @@ class _Savepoint:
                 mapping.pop(name, None)
             mapping.update(previous)
         del recorder.trace[self.trace :]
-        del plan.log[self.log :]
-        for end, before in self.rankings.items():
-            if before is None:
-                plan.rankings.pop(end, None)
-            else:
-                plan.rankings[end] = before
+        for (store, side), before in self.rankings.items():
+            plan.allocate(store, side, before)
         recorder.cut(self.pieces)
         _cut(run.changes, self.changes)
         for store, count in self.transfers.items():
@@ -318,16 +345,7 @@ class _Savepoint:
             else:
                 del recorder.transfers[store][1][count:]
         for name, (count, value) in self.defined.items():
-            found = plan.defined.get(name)
-            if found is None or len(found) <= (count or 0):
-                continue  # the commit gave it no definition
-            # The value takes back its definition, so that what reads it is found again (`Plan.define`).
-            plan.define(name, value.node if value.kind == FORMULA else None, run.now, found[0][0])
-            if count is None:
-                del plan.defined[name]
-            else:
-                del found[count:]
-            plan.values[name] = value
+            plan.take_back(name, count, value, run.now)
 
 
 def _length(lists, name):
@@ -367,7 +385,6 @@ class Moment:
         # Where a breakpoint stopped the run: _SETUP, or (the stages of its round, the place of the
         # stopped one).
         self.held = None
-        self._paths = {}
 
     # ---- rounds -----------------------------------------------------------------------------------
 
@@ -406,14 +423,13 @@ class Moment:
         else:
             self.rounds(self.run.now, held)
 
-    def at(self, t, changed, met, switched):
-        """Run the moment at t. Rebuild what changed in the ways, including the stores that met
-        a bound, the flows whose rates switched and the keyed reads that step there."""
-        run = self.run
-        run.now = t
-        run.moved.update(changed)
-        run.moved.update(met)
-        run.moved.update(switched)
+    def at(self, arrival):
+        """Run the moment that the ways reached (`Arrival`), where the run stands (`Run.next_moment`).
+        Rebuild what changed in the ways, including the flows whose rates switched and the keyed reads
+        that step there."""
+        run, t = self.run, arrival.at
+        run.moved.update(arrival.changed)
+        run.moved.update(arrival.switched)
         run.changed.update(run.keyed_changes(t))
         self._round(0)
         self.rounds(t)
@@ -432,7 +448,7 @@ class Moment:
                 self._round(self.round + 1)
                 if self.round == 1:
                     for at, name, kind in run.contacts:
-                        comparison = f'{kind} of {name} and the moment at {t:g} h'
+                        comparison = f'{kind} of {name} and the moment at {digits(t)} h'
                         value = self.plan.values.get(name)
                         owner = (
                             value.key.owner if value is not None and value.key else name.rpartition('.')[0]
@@ -446,13 +462,10 @@ class Moment:
                             near=((name, comparison, at - t, run.clock.crossing),),
                         )
                 if self.round > limit:
-                    raise SimulationError(self._round_limit(t, limit))
+                    raise SimulationError(self._round_limit(t, limit), kind='round_limit')
                 self.again = False
                 # What is due is fixed when the moment begins: its first round opens it (`Clock`).
                 queue = run.occurrences.due(t, self.round == 1)
-                # A run can stop in the stages of a round: each solver takes its next solve on a fresh
-                # instance with its basis, so that its state there is data (`saved.py`).
-                run.ways.renew()
             else:
                 queue, held = held[0][held[1] :], None
             self.phase = 'stages'
@@ -479,7 +492,7 @@ class Moment:
         )
         events = ', '.join(f'{name} ({count} starts)' for name, count in started.items())
         return (
-            f'more than {limit} rounds at t = {t:g} h: the limit max_rounds is {limit} rounds at one '
+            f'more than {limit} rounds at t = {digits(t)} h: the limit max_rounds is {limit} rounds at one '
             f'time. Events started at this time: {events or "none"}.'
         )
 
@@ -498,9 +511,11 @@ class Moment:
         if ran:
             try:
                 self.execute(step.body, tx, made.scope)
-            except (SimulationError, ExpressionError, ArithmeticError) as problem:
+            except (SimulationError, ExpressionError, ArithmeticError, Outside) as problem:
                 raise SimulationError(
-                    f'{problem} [stage {live.step + 1} of {made.id}, t = {run.now:g} h]'
+                    f'{problem} [stage {live.step + 1} of {made.id}, t = {digits(run.now)} h]',
+                    kind=kind_of(problem),
+                    details=getattr(problem, 'details', None),
                 ) from None
             run.recorder.entry(run.now, 'commit', step.origin, made.id, **tx.details())
         elif tx.near:
@@ -513,14 +528,14 @@ class Moment:
 
     def truth(self, expression, scope, origin, tx=None):
         """The value of an expression of a scope now, through a stage's own writes."""
-        return self.run.truth(self.run.occurrences.node(expression, scope, origin), tx)
+        return self.run.truth(self.plan.bound(expression, scope, origin), tx)
 
     def test(self, expression, scope, origin, tx):
         """The answer of a test of a stage (a guard, an `if`, the guard of a case), with its near-ties
         added to the stage's (`near_ties`). They are found from the values that the answer
         read, so no draw is made again; a boolean formula's comparisons are read through it."""
         run = self.run
-        node = run.occurrences.node(expression, scope, origin)
+        node = self.plan.bound(expression, scope, origin)
         seen = {}
 
         def read(name):
@@ -573,27 +588,19 @@ class Moment:
             elif isinstance(statement, p.Switch):
                 self.execute(self.select(statement, tx, scope), tx, scope)
             else:
-                raise SimulationError(f'{statement!r} is no statement')
+                raise InternalFault(f'{statement!r} is no statement')
         tx.mark = len(self.run.recorder.trace)
 
     def resolved(self, path, scope, origin):
-        """What a path of a scope names, found once."""
-        plan = self.plan
-        key = (id(path), plan.owner_of(scope))
-        found = self._paths.get(key)
-        if found is None:
-            size = plan.size()
-            found = self._paths[key] = (plan.resolve(path, scope, origin), path)
-            if plan.size() != size:
-                plan.log.append(('resolve', path, key[1], origin))  # it named values (`saved.py`)
-        return found[0]
+        """What a path of a scope names, which the plan found once (`Plan.resolved`)."""
+        return self.plan.resolved(path, scope, origin)
 
     def statement_point(self, path, scope, origin, tx):
         """Resolve a dynamic target using the state at this statement, including prior writes."""
         if isinstance(path.start, Lookup):
             source = self.resolved(path.start.source, scope, origin)
             if source[0] == 'dynamic' and not source[2]:
-                key = self.run.occurrences.node(path.start.key, scope, origin)
+                key = self.plan.bound(path.start.key, scope, origin)
 
                 def read(name):
                     return self.run.value(name, tx=tx)
@@ -611,40 +618,51 @@ class Moment:
                         *source[3:],
                     )
                 except ExpressionError as problem:
-                    raise SimulationError(f'{origin}: {problem}') from problem
-                for step in path.steps:
-                    point = self.plan._step(point, step, origin)
-                return point
+                    raise SimulationError(f'{origin}: {problem}', kind='evaluation') from problem
+                return self.plan.steps(point, path.steps, origin)
         return self.resolved(path, scope, origin)
 
     def target(self, path, scope, origin, tx):
         point = self.statement_point(path, scope, origin, tx)
         if point[0] != 'value':
-            raise SimulationError(f'{origin}: the target of an assignment is no value')
+            raise SimulationError(f'{origin}: the target of an assignment is no value', kind='type_error')
         return point[1]
 
-    def checked(self, name, value, origin):
-        """A value that a write gives a value with bounds: on its bound when it misses it by less
-        than its tolerance, a failure when it misses it by more."""
-        exact = isinstance(value, Fraction)
-        bounds = self.run.stock_state.bounds(name) if exact else self.run.bounds.get(name)
-        if bounds is None or isinstance(value, bool) or not isinstance(value, int | float | Fraction):
-            return value
-        if not finite_number(value):
-            raise SimulationError(f'{origin}: {name} would take the value {value!r}')
-        if not exact:
-            value = float(value)
+    def ranged(self, name, value, bounds, traffic=None):
+        """A number that a write gives a value with the range `bounds`: the number inside the range;
+        the bound when it misses the range by no more than the band of the value there (`Books.band`),
+        as a value within its band of a bound is on it and only a breach past the band fails
+        (docs/design/decisions.md, change 29, rules 3 and 4; changes 31 and 32 under change 37); else
+        None. Past the band of the stock, `traffic()`, where given, gives the amounts in and out of the
+        stock that made the number, whose roundoff the band also takes. The one test of an assignment
+        (`checked`) and of each end of a move (`move`)."""
         lower, upper = bounds
         if lower <= value <= upper:
             return value
         nearest = lower if value < lower else upper
-        slack = self.run.amount_tolerance(name, float(value))
-        if abs(value - nearest) <= (rational(slack) if exact else slack):
-            return nearest
+        books = self.run.books
+        band = books.band(name, nearest, value)
+        if traffic is not None and abs(value - nearest) > band:
+            band = books.band(name, nearest, value, traffic())
+        return nearest if abs(value - nearest) <= band else None
+
+    def checked(self, name, value, origin, traffic=None):
+        """A value that an assignment gives a value with bounds: on its bound when it misses it by no
+        more than its band, a failure when it misses it by more (`ranged`). The band of a stock takes
+        the roundoff of `traffic()`, as for an end of a move (`assigned`)."""
+        bounds = self.run.bounds.get(name)
+        if bounds is None or isinstance(value, bool) or not isinstance(value, int | float):
+            return value
+        if not finite_number(value):
+            raise SimulationError(f'{origin}: {name} would take the value {value!r}', kind='not_finite')
+        kept = self.ranged(name, float(value), bounds, traffic)
+        if kept is not None:
+            return kept
         plan = self.plan
         raise SimulationError(
             f'{name} = {quantity(plan, name, value)} is outside its range '
-            f'{span(plan, name, lower, upper)} at t = {self.run.now:g} h'
+            f'{span(plan, name, *bounds)} at t = {digits(self.run.now)} h',
+            kind='outside_range',
         )
 
     def assign(self, statement, tx, scope):
@@ -653,7 +671,9 @@ class Moment:
         if isinstance(statement.value, p.Priority | p.Proportional):
             point = self.statement_point(statement.target, scope, statement.origin, tx)
             if point[0] != 'allocation':
-                raise SimulationError(f'{statement.origin}: an allocation is the allocation of an endpoint')
+                raise SimulationError(
+                    f'{statement.origin}: an allocation is the allocation of an endpoint', kind='type_error'
+                )
             run.occurrences.writable(point[1], statement.origin)
             ranking = None
             if isinstance(statement.value, p.Priority):
@@ -677,28 +697,26 @@ class Moment:
             return
         if isinstance(statement.value, Formula):
             # The following statements in this stage already see the new calculation.
-            node = run.occurrences.node(statement.value.expr, scope, statement.origin)
+            node = self.plan.bound(statement.value.expr, scope, statement.origin)
             tx.writes[name] = Defined(node)
             tx.define(name, statement.origin)
             return
+        value = self.truth(statement.value, scope, statement.origin, tx)
         if name in self.plan.stocks:
-            node = run.occurrences.node(statement.value, scope, statement.origin)
-            amount = self.amount(node, tx, exact_stocks=True)
-            if not finite_number(amount):
-                raise SimulationError(f'{statement.origin}: {name} would take the value {amount!r}')
-            value = rational(amount)
-            if statement.op != '=':
-                current = self.stage_balance(name, tx)
-                value = current + value if statement.op == '+=' else current - value
-            balance = self.checked(name, value, statement.origin)
-            tx.balances[name] = balance
-            tx.writes[name] = float(balance)
-        else:
-            value = self.truth(statement.value, scope, statement.origin, tx)
-            if statement.op != '=':
-                current = run.value(name, tx=tx)
-                value = current + value if statement.op == '+=' else current - value
-            tx.writes[name] = self.checked(name, value, statement.origin)
+            # A stock has one level, a float (docs/design/decisions.md, change 37): `=`, `+=` and `-=`
+            # calculate on it, and test it as a move of the change does (`assigned`).
+            if not finite_number(value):
+                raise SimulationError(
+                    f'{statement.origin}: {name} would take the value {value!r}', kind='not_finite'
+                )
+            value = float(value)
+        change = None
+        if statement.op != '=':
+            current = run.value(name, tx=tx)
+            change = value
+            value = current + value if statement.op == '+=' else current - value
+        traffic = partial(self.assigned, name, tx, value, change) if name in self.plan.stocks else None
+        tx.writes[name] = self.checked(name, value, statement.origin, traffic)
         found = self.plan.values.get(name)  # none for a distribution-valued value
         if name in tx.defined or (found is not None and found.kind == FORMULA):
             # A request or a capacity that was a formula now holds the number (spec: "A scalar
@@ -707,52 +725,80 @@ class Moment:
 
     def move(self, statement, tx, scope):
         """`move amount from source to destination`: both inventories are checked before anything
-        changes, and the exact requested amount is debited and credited together. Two ends
-        that name one store (two arguments of an event that name one member) give and take the same
-        amount together: the debit and the credit cancel, and its inventory stays as it is. A move of
-        an amount at a store of a finished occurrence writes it, and fails; a move of nothing goes on
-        (`Occurrences.writable`)."""
+        changes, and the requested amount, a float, is debited and credited together. An end that the
+        move leaves outside its range within its band goes on its bound: the band of the stock there,
+        or the roundoff of the moves that made its level (`moved`, `numerics.residue_band`). The other
+        end moves by the amount: the difference is a residue of that end, which the commit books
+        (`ranged`; docs/design/decisions.md, change 32 under change 37). Past the band the move fails,
+        and nothing is moved. Two ends that name one store (two arguments of an event that name one
+        member) give and take the same amount together: the debit and the credit cancel, and its
+        inventory stays as it is. A move of an amount at a store of a finished occurrence writes it,
+        and fails; a move of nothing goes on (`Occurrences.writable`)."""
         run, origin, plan = self.run, statement.origin, self.plan
-        node = run.occurrences.node(statement.amount, scope, origin)
+        node = self.plan.bound(statement.amount, scope, origin)
         source = self.target(statement.source, scope, origin, tx)
         destination = self.target(statement.destination, scope, origin, tx)
-        amount = (
-            self.stage_balance(source, tx)
-            if self.stock_read(node, tx) == source
-            else self.amount(node, tx, exact_stocks=False)
-        )
+        amount = self.stage_level(source, tx) if self.stock_read(node, tx) == source else run.truth(node, tx)
         if not finite_number(amount) or amount < 0:
             raise SimulationError(
-                f'{origin}: a move takes a finite amount from 0, not {quantity(plan, source, amount)}'
+                f'{origin}: a move takes a finite amount from 0, not {quantity(plan, source, amount)}',
+                kind='bad_amount',
             )
-        requested = rational(amount)
         amount = float(amount)
         for end in (source, destination):
-            run.occurrences.writable(end, origin, requested)
-        if source == destination or requested == 0:
+            run.occurrences.writable(end, origin, amount)
+        if source == destination or amount == 0:
             tx.moves.append((source, destination, amount, origin))
             return
         endpoints = (
-            (source, self.stage_balance(source, tx) - requested),
-            (destination, self.stage_balance(destination, tx) + requested),
+            (source, self.stage_level(source, tx) - amount),
+            (destination, self.stage_level(destination, tx) + amount),
         )
+        levels = []
         for name, after in endpoints:
-            low, high = run.stock_state.bounds(name)
-            if not low <= after <= high or not finite_number(after):
+            bounds = run.bounds.get(name, (-math.inf, math.inf))
+            traffic = partial(self.moved, name, tx, amount)
+            level = self.ranged(name, after, bounds, traffic) if finite_number(after) else None
+            if level is None:
                 raise SimulationError(
-                    f'{origin}: the move of {quantity(plan, source, requested)} from {source} to {destination} '
+                    f'{origin}: the move of {quantity(plan, source, amount)} from {source} to {destination} '
                     f'fails: {name} would hold {quantity(plan, name, after)}, outside its range '
-                    f'{span(plan, name, low, high)}; nothing is moved'
+                    f'{span(plan, name, *bounds)}; nothing is moved',
+                    kind='outside_range',
                 )
-        for name, after in endpoints:
-            tx.balances[name] = after
-            tx.writes[name] = float(after)
+            levels.append((name, after, level))
+        for name, after, level in levels:
+            tx.writes[name] = level
+            if level != after:
+                tx.residues.append((name, level - after))
         tx.moves.append((source, destination, amount, origin))
 
-    def stage_balance(self, store, tx):
+    def assigned(self, name, tx, value, change=None):
+        """The amounts that made the level `value` that an assignment gives the stock `name`: those of an
+        end of a move of its change (`moved`), the operand of `+=` and `-=`, and for `=` (`change` None)
+        the difference from the level of the stock in the stage. So `x -= 5 L` and `move 5 L from x to y`
+        give `x` one band (`ranged`)."""
+        if change is None:
+            change = value - self.stage_level(name, tx)
+        return self.moved(name, tx, abs(change))
+
+    def moved(self, name, tx, amount):
+        """The amounts that made the level that a write of `amount` gives a stock, an end of a move or an
+        assignment (`assigned`): the moves of the stock in the run so far (`Books.moved`), those of the
+        stage `tx` before this write, and this write. At a stage the books have just read the stock: its
+        legs carried nothing since."""
+        staged = sum(
+            moved
+            for source, destination, moved, _ in tx.moves
+            if source != destination and name in (source, destination)
+        )
+        return self.run.books.moved(name) + staged + amount
+
+    def stage_level(self, store, tx):
+        """The level of a stock in the stage `tx`: what the stage wrote, else its level now."""
         if store in tx.writes:
-            return tx.balances[store] if store in tx.balances else rational(tx.writes[store])
-        return self.run.stock_balance(store, self.run.now)
+            return tx.writes[store]
+        return self.run.level(store)
 
     def stock_read(self, node, tx):
         """Follow only identity reads, using definitions as they stand at this statement."""
@@ -771,8 +817,8 @@ class Moment:
         found = run.definition(name, tx)
         if found is not None and found.kind == FORMULA and name not in run.frozen:
             return found.node
-        dynamic = self.plan.dynamic.get(name)
-        if dynamic is not None and dynamic.op == 'at':
+        dynamic = self.plan.collections.get(name)
+        if dynamic is not None and dynamic.dynamic and dynamic.selects:
             point = dynamic.member_at(
                 self.plan.members(dynamic.source),
                 self.plan,
@@ -782,22 +828,6 @@ class Moment:
             )
             return nodes.ref(self.plan.project(point, dynamic.steps))
         return None
-
-    def amount(self, node, tx, *, exact_stocks):
-        """Stock assignments use physical balances throughout their arithmetic. An ordinary
-        move expression uses the evaluated stock reading; an identity move spends the balance."""
-        run = self.run
-
-        def balance_of(name):
-            if exact_stocks:
-                if name in self.plan.stocks:
-                    return self.stage_balance(name, tx)
-                return self.stock_definition(name, tx)
-            return None
-
-        return run.stock_state.amount(
-            node, run.units_for(tx), lambda name: run.value(name, tx=tx), balance_of
-        )
 
     def argument(self, node, tx):
         """Read an argument or a trigger capture once, keeping its actual branches and caller."""
@@ -827,7 +857,7 @@ class Moment:
         point = self.resolved(statement.event, scope, statement.origin)
         args, observations = [], []
         for expression in statement.args:
-            node = run.occurrences.node(expression, scope, statement.origin)
+            node = self.plan.bound(expression, scope, statement.origin)
             arg, direct, dependencies = self.argument(node, tx)
             args.append(float(arg) if isinstance(arg, int) and not isinstance(arg, bool) else arg)
             observations.append((tuple(direct), tuple((n, tuple(r)) for n, r in dependencies.items())))
@@ -837,7 +867,7 @@ class Moment:
             tx.starts.append((point[1], point[2], args, evidence))
             return
         if point[0] != 'many' or any(each[0] != 'event' for each in point[1].points):
-            raise SimulationError(f'{statement.origin}: a start of what is no event')
+            raise SimulationError(f'{statement.origin}: a start of what is no event', kind='type_error')
         entries = point[1]
 
         def read(name):
@@ -863,7 +893,7 @@ class Moment:
             case.guard is None or self.test(case.guard, scope, case.origin, tx) for case in statement.cases
         ]
         tx.origin = statement.origin
-        node = run.occurrences.node(statement.selector, scope, statement.origin)
+        node = self.plan.bound(statement.selector, scope, statement.origin)
         producer = node.name if isinstance(node, nodes.Ref) else None
         if producer in plan.draws:
             barred = {case.member for case, ok in zip(statement.cases, eligible) if not ok}
@@ -904,12 +934,13 @@ class Moment:
         for store, side, ranking in tx.allocations:
             # The endpoint shares its flows by its new rule once its set settles again.
             self.plan.allocate(store, side, ranking)
-            self.plan.log.append(('allocate', store, side, ranking))
             run.changed.add(store)
         for name, value in tx.writes.items():
-            run.write(name, value, tx.balances.get(name))
+            run.write(name, value)
         for member, event, args, evidence in tx.starts:
             run.occurrences.register(member, event, args, evidence)
+        for name, residue in tx.residues:  # last: a failure of the commit books none (`_Savepoint`)
+            run.books.book(name, residue)
         if tx.starts:
             run.recorder.refresh_needed()
 
@@ -1001,8 +1032,9 @@ def split_ties(run, store, side):
     of the boundary claim by no more than the tolerance of what it reads, while the class after it
     claims more than that. What the endpoint has is its capacity, or less: what flows into the store
     while it is at its lower bound, for its outflow, and what flows out of it while it is at its upper
-    bound, for its inflow (within the store's tolerance). A connection claims its request in its
-    direction within its capacity. An endpoint that nothing limits shares no split."""
+    bound, for its inflow (by the one test of a stock on its bound, `numerics.on_bound`). A connection
+    claims its request in its direction within its capacity. An endpoint that nothing limits shares no
+    split."""
     plan = run.plan
     end = plan.ends[(store, side)]
     classes = run.classes_of(store, side, plan.rankings[(store, side)], {c: c for c in end.flows})
@@ -1012,9 +1044,10 @@ def split_ties(run, store, side):
     if end.capacity is not None:
         limits.append((float(run.value(end.capacity)), end.capacity, f'the capacity of {store}.{side}'))
     lower, upper = run.bounds[store]
-    bound = lower if side == 'outflow' else upper
+    bound, direction = (lower, -1) if side == 'outflow' else (upper, 1)
     level = float(run.value(store))
-    if math.isfinite(bound) and abs(level - bound) <= run.amount_tolerance(store, level, bound):
+    floor = max(run.own_scale(store), abs(bound)) if math.isfinite(bound) else 0.0
+    if on_bound(level, bound, direction, run.plan.units.comparisons.factor, floor):
         other = 'inflow' if side == 'outflow' else 'outflow'
         total = sum(float(run.value(f'{c}.actual_rate')) for c in plan.incident(store, other))
         limits.append(
@@ -1033,9 +1066,7 @@ def split_ties(run, store, side):
     for k in range(len(classes) - 1):
         ahead += claims[k]
         difference = limit - ahead
-        band = plan.units.comparisons.band(
-            nodes.ref(operand), rate, limit, ahead, lambda n: lazily(n, run.value, plan.units, run.now)
-        )
+        band = plan.units.comparisons.band(nodes.ref(operand), rate, limit, ahead)
         if claims[k + 1] > band and against('eq', difference, band):
             served = [c for members in classes[: k + 1] for c in members]
             comparison = (
@@ -1084,7 +1115,7 @@ def near_ties(
 
     def decided(part):
         """(the answer of a part, the near-ties of the comparisons that decide it), as a computation
-        of `walk.walked`: each part through a boolean formula is one that it yields, so a chain of
+        of `fold.walked`: each part through a boolean formula is one that it yields, so a chain of
         them is no limit of Python's."""
         if isinstance(part, nodes.Ref):
             value = definition(part.name)
@@ -1123,7 +1154,7 @@ def near_ties(
                 if not ((a == b) if op == 'eq' else (a != b)):
                     return False, []
                 continue
-            difference, band = comparisons.gap_band(left, right, a, b, side)
+            difference, band = comparisons.gap_band(left, right, a, b)
             answer = against(op, difference, band)
             if band_entry is not None:
                 tie = []
@@ -1137,10 +1168,8 @@ def near_ties(
             exact_count = (
                 any(
                     isinstance(part, nodes.Ref)
-                    and (
-                        (part.name in plan.reductions and plan.reductions[part.name].op == 'count')
-                        or (part.name in plan.dynamic and plan.dynamic[part.name].op == 'count')
-                    )
+                    and part.name in plan.collections
+                    and plan.collections[part.name].op == 'count'
                     for part in (left, right)
                 )
                 and a == b

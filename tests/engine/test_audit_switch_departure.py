@@ -28,7 +28,7 @@ from napkin.program.build import (
 )
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
-from tests.engine.test_clock_moments import HORIZON, TIMES, UNITS, network
+from tests.engine.networks import HORIZON, TIMES, UNITS, network
 from tests.reference.from_program import run_of, value_at
 
 
@@ -66,7 +66,7 @@ def test_an_unconstrained_pump_runs_when_its_initially_stationary_driver_departs
     if split:
         other = b.entity('unrelated', event('wait', after(q(Fraction(1, 4), 'h'))))
         b.setup(start(other.wait))
-    program, config = b.finish(), Configuration(Request(1))
+    program, config = b.finish(), Configuration(Request(1), method='sparse' if way == 'sparse' else None)
     machine = Run(Plan.of(program, config))
     record = machine.run()
     assert record.failure is None, record.failure

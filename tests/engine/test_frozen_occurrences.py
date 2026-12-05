@@ -43,10 +43,11 @@ from pathlib import Path
 import pytest
 
 from napkin import store
-from napkin.engine.timeline import Plan, Run, read, run
+from napkin.core.errors import digits
+from napkin.engine.timeline import Plan, Run, dumps, read, run
 from napkin.model.compile import compile_text
-from napkin.program.artifact import Artifact
-from napkin.program.checkpoint import Breakpoint, Checkpoint, CheckpointError, decode, dumps
+from napkin.program.artifact import Artifact, value_of
+from napkin.program.checkpoint import Breakpoint, Checkpoint, CheckpointError
 from napkin.program.config import Request
 from napkin.program.record import Key
 from tests.engine.resume_parity import assert_resume_parity
@@ -379,7 +380,8 @@ GUARDED = """
     crew.watch.start()
     """
 STAGE = Breakpoint('crew.watch.step[0]')
-# A write by a statement, and one by a flow that the stage opens.
+# A write by a statement, and one by a flow that the stage opens. The flow fails once it has carried
+# 1e-10 L, 1e-10 h after 3 h, a time that the message writes with its digits.
 GUARDED_WRITES = {
     'statement': (
         'job.size = 1 L',
@@ -388,8 +390,8 @@ GUARDED_WRITES = {
     ),
     'flow': (
         'pipe.request = 1 L/h',
-        'the flow crew.watch#0.pipe carries 1 L/h into crew.repair#0.batch at t = 3 h: crew.repair#0.batch '
-        'belongs to the finished occurrence crew.repair#0, which is frozen',
+        f'the flow crew.watch#0.pipe carries 1 L/h into crew.repair#0.batch at t = {digits(3 + 1e-10)} h: '
+        'crew.repair#0.batch belongs to the finished occurrence crew.repair#0, which is frozen',
     ),
 }
 
@@ -400,13 +402,13 @@ def guarded(go, write):
 
 FRESH = """
 import sys
-from napkin.engine.timeline import resume
+from napkin.engine.timeline import loads, resume
 from napkin.program.artifact import load
-from napkin.program.checkpoint import encode, loads
+from napkin.program.canonical import value_bytes
 
 program = load(sys.argv[1]).program
 with open(sys.argv[2], 'rb') as file:
-    print(encode(resume(program, loads(file.read()))))
+    print(value_bytes(resume(program, loads(file.read()))).hex())
 """
 
 
@@ -424,7 +426,7 @@ def in_a_fresh_process(program, checkpoint, folder):
         timeout=120,
     )
     assert done.returncode == 0, done.stderr
-    return decode(done.stdout.strip())
+    return value_of(bytes.fromhex(done.stdout))
 
 
 @pytest.mark.parametrize('write', sorted(GUARDED_WRITES))
@@ -440,10 +442,8 @@ def test_a_run_stopped_before_the_write_fails_by_name_when_it_resumes_three_ways
     # An edit of the finished repair's value is refused by name, and changes nothing.
     with pytest.raises(CheckpointError, match=r'finished occurrence crew\.repair#0, which is frozen'):
         made.edit(Key('crew.repair#0', ('size',)), 2.0)
-    assert_resume_parity(
-        found.program, found.configuration, straight, in_a_fresh_process(found.program, stopped, tmp_path)
-    )
-    assert_resume_parity(found.program, found.configuration, straight, made.resume())
+    assert_resume_parity(straight, in_a_fresh_process(found.program, stopped, tmp_path))
+    assert_resume_parity(straight, made.resume())
 
 
 @pytest.mark.parametrize('write', sorted(GUARDED_WRITES))
@@ -460,7 +460,7 @@ def test_an_edit_at_a_stop_that_enables_the_write_gives_the_failure_three_ways(w
     assert resumed.failure.t == (3 + 1e-10 if write == 'flow' else 3) and GUARDED_WRITES[write][1] in message(
         resumed
     )
-    assert_resume_parity(found.program, found.configuration, resumed, fresh)
+    assert_resume_parity(resumed, fresh)
 
 
 @pytest.mark.parametrize('case', ['the time opens it', 'it rises with the water'])
@@ -476,10 +476,8 @@ def test_a_flow_opened_between_moments_fails_at_its_time_after_a_resume_three_wa
     made = Run(Plan.of(found.program, found.configuration), (Breakpoint('crew.tick.step[0]'),))
     stopped = made.run()
     assert isinstance(stopped, Checkpoint) and stopped.stop.t == 2.5
-    assert_resume_parity(
-        found.program, found.configuration, straight, in_a_fresh_process(found.program, stopped, tmp_path)
-    )
-    assert_resume_parity(found.program, found.configuration, straight, made.resume())
+    assert_resume_parity(straight, in_a_fresh_process(found.program, stopped, tmp_path))
+    assert_resume_parity(straight, made.resume())
 
 
 @pytest.mark.parametrize('write', sorted(GUARDED_WRITES))

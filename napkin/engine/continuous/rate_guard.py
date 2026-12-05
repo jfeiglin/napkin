@@ -3,7 +3,7 @@
 Radau interpolates a quadratic rate through its three collocation points. An
 interval bound on its absolute error times the step length also bounds the
 amount missed on every prefix. This checks authored requests and capacities.
-The solver and physical transfer ledger still decide what can be delivered.
+Local sharing and the declared solvers still decide what can be delivered.
 The roundoff of the floating calculation is an estimate (`_roundoff`), not a bound.
 """
 
@@ -13,19 +13,17 @@ import math
 from functools import cache, lru_cache
 
 import numpy as np
-from scipy.integrate._ivp.radau import C
 
 from ...core import derivatives, expr, intervals, ops
 from ...core.comparisons import against
 from ...core.errors import ExpressionError
-from ..errors import SimulationError
-from ..solvers import retry_shorter
+from ..failures import SimulationError
+from ..numerics import PROOF_HALVINGS
+from .scipy_adapter import C, retry_shorter, shortest_step, snapshot
 from .transfers import _WEIGHTS
 
 # What a proof can raise when a bound is unavailable.
 _UNPROVED = (ExpressionError, ArithmeticError, LookupError, TypeError, ValueError, RecursionError)
-# The most halvings of a step's proof cell before the guard retries the physical step.
-DEPTH = 4
 
 
 def _bind(run, name, definition, fixed, aliases, operands, sides):
@@ -73,12 +71,7 @@ def _bind(run, name, definition, fixed, aliases, operands, sides):
         # Keep the original comparison: a named operand's declared scale
         # can place the switch far from the mathematical equality. Supply
         # its value through the prover's ordinary ranges and aliases.
-        reads = set(expr.names(part))
-        if isinstance(part, expr.Compare):
-            # Selecting a named operand's scale can read the condition in its
-            # definition. Use the same controls as the expression evaluator.
-            reads.update(run.plan.units.comparisons.control_names(part.operands))
-        for read in sorted(reads - {'t'}):
+        for read in sorted(set(expr.names(part)) - {'t'}):
             ref = expr.ref(read)
             if moving(ref):
                 aliases[read] = bind(ref)
@@ -199,18 +192,20 @@ def _subdivided(error, start, end, allowance):
 
     `error(a, b)` bounds the integrated error on the cell [a, b]. A prefix meets its cells, so its
     error is at most the sum of their errors: all cells share the one allowance. Halve the cell with
-    the largest error, to DEPTH halvings of the step, until the sum fits."""
+    the largest error, to PROOF_HALVINGS halvings of the step, until the sum fits."""
     middle = start + (end - start) / 2
     cells = [(error(start, middle), start, middle, 1), (error(middle, end), middle, end, 1)]
     while (total := math.fsum(cell[0] for cell in cells)) > allowance:
         # Stop when the cells cannot fit even if each halving left halves their errors. This only
         # saves work: the step is then retried. A cell with no finite bound yet can still fit.
         hoped = (
-            size / 2 ** (DEPTH - depth) for size, _, _, depth in cells if size < math.inf or depth == DEPTH
+            size / 2 ** (PROOF_HALVINGS - depth)
+            for size, _, _, depth in cells
+            if size < math.inf or depth == PROOF_HALVINGS
         )
         if math.fsum(hoped) > allowance:
             return None
-        worst = max(cell for cell in cells if cell[3] < DEPTH)
+        worst = max(cell for cell in cells if cell[3] < PROOF_HALVINGS)
         cells.remove(worst)
         _, a, b, depth = worst
         middle = a + (b - a) / 2
@@ -237,7 +232,7 @@ def _stage_range(stages, a, b):
 
 def _shorter_step(start, end):
     """The retry size, or None when Radau cannot take a shorter physical step."""
-    minimum = 10 * (math.nextafter(start, end) - start)  # Radau._step_impl
+    minimum = shortest_step(start, end)
     if start + minimum >= end:
         return None
     return max(minimum, (end - start) / 2)
@@ -339,7 +334,7 @@ class RateGuard:
             return False
         return low >= 0 or high <= 0
 
-    def _order(self, op, left, right, time, policy, read):
+    def _order(self, op, left, right, time, policy):
         """Test two moving operands on the same clock. Keep their correlated change."""
         if not time or left not in self.operands or right not in self.operands:
             return None
@@ -352,7 +347,7 @@ class RateGuard:
             a, b = self._smooth(a, prove), self._smooth(b, prove)
             if a is None or b is None:
                 return None
-            low, high = policy.band_interval(left, right, prove(a), prove(b), read)
+            low, high = policy.band_interval(left, right, prove(a), prove(b))
             difference = expr.binary('sub', a, b)
             speed = max(map(abs, prove(derivatives.derivative(difference, 't', memo=self.memo))))
             radius = max(middle - start, end - middle)
@@ -517,7 +512,7 @@ def step(solver, guard):
     original_limit = solver.max_step
     try:
         while True:
-            held = dict(vars(solver))
+            held = snapshot(solver)
             message = solver.step()
             if solver.status == 'failed':
                 return message

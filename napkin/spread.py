@@ -19,8 +19,7 @@ script asks for it:
   horizon of the run): the caller selects them (D10).
 - `with_scales=True` also returns the comparison scale of each sampled value at its reading time.
 - `samples` and `seed` are the sampling settings (`SamplingSettings`); `jobs` the processes that run
-  the samples (1: this process), `progress(done, total)` is called as samples finish, and `cancel`
-  (an event, such as a `threading.Event`) stops the study between samples with `study.Cancelled`.
+  the samples (1: this process).
 
 A pool starts its processes with `spawn`, and each imports the main module of the program that made
 it: a script that uses more than one process calls `spread` under `if __name__ == '__main__':`.
@@ -44,8 +43,6 @@ def spread(
     seed=0,
     with_scales=False,
     jobs=1,
-    progress=None,
-    cancel=None,
 ):
     """The Monte Carlo study of a run of a model (see the module): a `MonteCarlo`."""
     settings = SamplingSettings(samples, seed)
@@ -60,9 +57,7 @@ def spread(
         paths,
         times,
         settings,
-        model=model.table,
+        table=model.table,
         with_scales=with_scales,
         jobs=jobs,
-        progress=progress,
-        cancel=cancel,
     )

@@ -1,42 +1,44 @@
-"""One HiGHS instance that a run keeps, with its program and its basis, and the QP of HiGHS.
+"""One HiGHS instance for one program, with its basis, and the QP of HiGHS.
 
     min c.x   with   row_lower <= A x <= row_upper,   lower <= x <= upper
 
-This is the solver that SciPy bundles, read through SciPy's private interface
-(`scipy.optimize._highspy`), as `napkin/engine/continuous/highs.py` reads it, on one thread. A `Kept`
-instance belongs to one run of the engine and never to a compiled plan, so that its state follows
-from that run's own problems and the same run, repeated, answers bit for bit alike (`solver`, the
-owner's rule of reproducibility). Costs, bounds, columns and rows change in
-place, and each `run` starts from the basis of the last one. HiGHS marks its basis invalid after a
-deletion, so `delete_cols` and `delete_rows` carry it over by hand (prototype A3: 300 flows that join
-a kept program of 30,000 places cost 0.90 s, against 6.12 s for the program formed fresh).
+This is HiGHS through its public Python interface, `highspy`, read through the names of
+`napkin/engine/solve/highs.py` (the one module that imports it), on one thread. A program makes its
+`Kept` instance fresh from its arrays and, as its warm start, a basis that it is given as data (the
+status of each column and row, a number of `HighsBasisStatus`). So an answer follows from its program
+and that basis alone, never from the path of an instance, and a run that resumes from a checkpoint,
+which holds the basis, answers as the run that did not stop (docs/design/decisions.md, change 45).
+Inside one program only its cost and its bounds change in place (the objectives and pins of
+`ranked`), and each `run` starts from the basis of the last one.
 
-The signs of HiGHS for a minimum: the dual of a column is its reduced cost d = c - A'y, at least zero
-at a lower bound and at most zero at an upper bound; the dual y of a row is at least zero when the
-row rests on its lower side and at most zero on its upper side.
+The numbers of a run are those of its final basis, not HiGHS's own (`Kept._vertex`): the columns and
+rows that are not basic rest on their bounds, and one exact solve with the basis matrix gives the
+values of the basic ones and the duals (`exact.Factor`). HiGHS holds a row to its tolerance, 1e-7: it
+gave the fair level 10/11 of `repro:tier` (`tools/verify.py`) as 0.9090909090909103 in the working
+units of the library before (docs/design/decisions.md, change 45). The basis gives
+0.9090909090909091, the nearest float, which pins and fair levels then read. The signs: the dual of a
+column is its reduced cost d = c - A'y, at least zero at a lower bound and at most zero at an upper
+bound; the dual y of a row is at least zero when the row rests on its lower side and at most zero on
+its upper side.
 
-A kept instance can fail where a fresh one holding the same program does not. HiGHS scales a program
-when it first solves it and extends those factors as columns and rows join, and it keeps its
-factorization of the basis from run to run, updating it at each iteration (up to 5,000 updates by
-default). Two failures at 30,000 places (`scratch/rewrite/b1/solve/bench.py` at af5428b) came from that state:
+A run whose status says nothing of the program (not in STATED), whose basis is singular, or whose
+basic values miss a row or a bound of the program by more than HIGHS_MISS times the primal tolerance
+of the run, relative to the size of its terms, is no answer (`Kept.run`), and the solve stops by name
+(`ranked.solve`). A program or a change of it that HiGHS refuses stops the solve with a
+`SolveFailure` (`numerical`) too.
 
-- need x1.45: the 678th program of the run, a fair-sharing program at the tightest primal tolerance,
-  reached an optimal basis of the scaled program; on the program itself a bound then missed by
-  1.3e-7, the cleanup met a basis change that HiGHS had made taboo, and HiGHS stopped with the status
-  kUnknown. A fresh instance with the same program, scaled afresh, found that basis optimal with no
-  iteration, and the dual simplex and a cold solve gave the same optimum to 1e-14.
-- need x1.7: over runs of warm fair-sharing programs the values drifted from the rows that they
-  answer, up to 1.1e-4 on a balance row (3.4e-5 of the size of its terms) at the 145th, which HiGHS,
-  checking its own updated activities, reported as optimal; its t* was 3.4e-7 above that of the same
-  program solved cold on a fresh instance, the claims it held cut the face, and the 147th program
-  was infeasible. Fair sharing now refactorizes every 100 updates (`fair.UPDATES`): the largest
-  drift over those programs was then 5.1e-8 of the size, and t* that of the fresh instance.
-
-So a run whose status says nothing of the program (not in STATED), or whose answer misses a row or
-a bound of the program by more than MISS times the primal tolerance of the run, relative to the size
-of its terms (a check of A x on the instance's own matrix, `Kept.A`), is made again on a fresh
-instance with the same program, options and basis, then on one with no basis (`Kept.run`). The
-program is the same, so the answer is the same; only the work grows.
+HiGHS ends on a basis whose values meet the program to its tolerance, 1e-10 at its tightest, so the
+vertex of that basis can break a row or a bound by less: with two requests 1e-12 apart
+(`tests/engine/test_allocation_bound_band.py`), a fair level t rested on its upper bound and the row
+of a held store was basic, broken by 1e-12, the numbers of no answer. `Kept.mend` takes a vertex that
+breaks a row or a bound by more than EXACT_MET of the size of its terms (a row's terms and its bound,
+a column's value and its bound) to a basis whose vertex meets the program, by the pivots of the dual
+simplex, each with the exact numbers of its basis. The value that breaks its bound by the most leaves
+the basis, onto that bound. Of the columns and rows that rest and can move it toward the bound, the
+one whose dual reaches zero first enters (the ratio test, with Harris's tolerance RANKED_DUAL), so
+each dual keeps its sign and the basis stays optimal: above, t leaves its bound and the row holds.
+The instance then holds the new basis. A vertex that no pivot can mend, or that EXACT_PIVOTS pivots
+do not mend, is no answer (`ranked.exact`).
 
 `quadratic` solves the convex QP of a distance step on an instance of its own, the exact fallback of
 the distance method.
@@ -48,38 +50,40 @@ from contextlib import contextmanager
 
 import numpy as np
 import scipy.sparse as sp
-from scipy.optimize._highspy import _core as highs
+
+from ..numerics import EXACT_MET, EXACT_PIVOTS, HIGHS_MISS, HIGHS_TIGHT, RANKED_DUAL
+from . import exact, highs
+from .failures import NUMERICAL, SolveFailure
 
 INF = highs.kHighsInf
 Status = highs.HighsModelStatus
 OPTIMAL, EMPTY = Status.kOptimal, Status.kModelEmpty
-BASIC = highs.HighsBasisStatus.kBasic
-AT_LOWER = highs.HighsBasisStatus.kLower
-AT_UPPER = highs.HighsBasisStatus.kUpper
-AT_ZERO = highs.HighsBasisStatus.kZero
+BASIC = int(highs.HighsBasisStatus.kBasic)
+AT_LOWER = int(highs.HighsBasisStatus.kLower)
+AT_UPPER = int(highs.HighsBasisStatus.kUpper)
+AT_ZERO = int(highs.HighsBasisStatus.kZero)
 ERROR = highs.HighsStatus.kError
+# The step that a `SolveFailure` names when HiGHS refuses a program or a change of the instance.
+STEP = 'the instance of HiGHS'
 # The statuses that say something of the program. Any other (kUnknown, an error of HiGHS) says nothing
-# of it, and the run is made again on a fresh instance (`Kept.run`).
+# of it: the run is no answer (`Kept.run`).
 STATED = (OPTIMAL, EMPTY, Status.kInfeasible, Status.kUnbounded, Status.kUnboundedOrInfeasible)
-# An optimum whose values miss the program by more than this many times the primal tolerance of its
-# run, relative to the size of the terms, is no answer either (`Kept.run`).
-MISS = 10.0
 DUAL_SIMPLEX = 1  # HiGHS's simplex_strategy for the dual simplex
 PRIMAL_SIMPLEX = 4  # and for the primal simplex
-# The tightest tolerances that HiGHS takes, for a second run whose duals must be exact (`Kept.tight`).
-TIGHT = 1e-10
 
 
 class Run:
-    """What one run of HiGHS gives: its status, the values and duals of the columns and the rows, the
-    objective, and the simplex iterations that it took; `Kept.run` adds whether it answers the
-    program and by how much its values miss it: relative to the size of the terms (`missed`), and in
-    the program's own working units (`missed_by`), as HiGHS holds a row to its primal tolerance."""
+    """What one run of HiGHS gives: its status, the values and duals of the columns and the rows of
+    its final basis (`Kept._vertex`), the objective, the simplex iterations that it took, and the
+    status of each column and row in that basis (numbers of `HighsBasisStatus`); `Kept.run` adds
+    whether it answers the program and by how much its values miss it: relative to the size of the
+    terms (`missed`), and in the program's own working units (`missed_by`)."""
 
-    def __init__(self, status, x, d, row_value, y, objective, iterations):
-        self.status, self.x, self.d, self.row_value, self.y = status, x, d, row_value, y
-        self.objective, self.iterations = objective, iterations
-        self.answered, self.missed, self.missed_by = None, None, None
+    def __init__(self, status, iterations):
+        self.status, self.iterations = status, iterations
+        self.x = self.d = self.row_value = self.y = self.objective = None
+        self.columns = self.rows = None
+        self.answered, self.missed, self.missed_by, self.singular = None, None, None, False
 
 
 def _options():
@@ -118,206 +122,71 @@ def _model(A, row_lower, row_upper, lower, upper, cost):
 
 
 class Kept:
-    """One HiGHS instance with its program and basis (see the module text)."""
+    """One HiGHS instance with its program (see the module text): the program `A`, its row bounds, its
+    column bounds and its cost (none: zero), and a basis to start from (`(column statuses, row
+    statuses)`, each status a number of `HighsBasisStatus`), or None."""
 
-    def __init__(self, A, row_lower, row_upper, lower, upper):
+    def __init__(self, A, row_lower, row_upper, lower, upper, basis=None, cost=None):
         self.m, self.n = A.shape
-        self.A = sp.csr_array(A)  # the matrix that the instance holds, for the check of each answer
-        self.s = highs._Highs()
+        self.A = sp.csr_array(A)  # the program's matrix, for the values of a basis and their check
+        self.cost = np.zeros(self.n) if cost is None else _f64(cost).copy()
+        self.s = highs.Highs()
         self.s.passOptions(_options())
-        if self.s.passModel(_model(A, row_lower, row_upper, lower, upper, np.zeros(self.n))) == ERROR:
-            raise ValueError('HiGHS refused the program')
-        # the bounds that the instance holds, so that a change sends only what differs
+        if self.s.passModel(_model(A, row_lower, row_upper, lower, upper, self.cost)) == ERROR:
+            raise SolveFailure(NUMERICAL, STEP, 'HiGHS refused the program')
+        # the bounds that the instance holds
         self.lower, self.upper = _f64(lower).copy(), _f64(upper).copy()
         self.row_lower, self.row_upper = _f64(row_lower).copy(), _f64(row_upper).copy()
-        self.iterations = 0  # the simplex iterations of every run of the instance
-        self.renewals = 0  # the fresh instances that took its place (`run`)
+        if basis is not None:
+            self._set_basis(*basis)
 
     # -- changes in place --------------------------------------------------------------------------
     def set_cost(self, cost):
         """The whole cost vector."""
+        self.cost = _f64(cost).copy()
         if self.n:
-            self.s.changeColsCost(self.n, _i32(np.arange(self.n)), _f64(cost))
+            self.s.changeColsCost(self.n, _i32(np.arange(self.n)), self.cost)
 
     def set_bounds(self, index, lower, upper):
-        """The bounds of the columns `index` (a column may come twice, with one bound: a flow's
-        claim and its endpoint's, held together). HiGHS takes a set of columns only with each once,
-        and changes nothing otherwise, so each is sent once, and a change that it refuses stops the
-        solve rather than leave the instance apart from its program."""
+        """The bounds of the columns `index`. A change that HiGHS refuses stops the solve rather than
+        leave the instance apart from its program."""
         index = _i32(index)
         if len(index):
             self.lower[index], self.upper[index] = lower, upper
-            index = _i32(np.unique(index))
             status = self.s.changeColsBounds(
                 len(index), index, _f64(self.lower[index]), _f64(self.upper[index])
             )
             if status == ERROR:
-                raise ValueError('HiGHS refused the bounds of columns')
+                raise SolveFailure(NUMERICAL, STEP, 'HiGHS refused the bounds of columns')
 
     def set_row_bounds(self, index, lower, upper):
         """The bounds of the rows `index`."""
         index = np.asarray(index, dtype=np.int64)
         self.row_lower[index], self.row_upper[index] = lower, upper
-        # the binding of SciPy changes the bounds of one row a call
+        # the binding of highspy changes the bounds of one row a call
         change = self.s.changeRowBounds
         for i, low, high in zip(
             index.tolist(), self.row_lower[index].tolist(), self.row_upper[index].tolist()
         ):
-            change(i, low, high)
+            if change(i, low, high) == ERROR:
+                raise SolveFailure(NUMERICAL, STEP, 'HiGHS refused the bounds of rows')
 
-    def bounds(self, lower, upper):
-        """Every column's bounds, sending only those that differ from the instance's."""
-        changed = np.flatnonzero((self.lower != lower) | (self.upper != upper))
-        self.set_bounds(changed, lower[changed], upper[changed])
-
-    def row_bounds(self, lower, upper):
-        """Every row's bounds, sending only those that differ from the instance's."""
-        changed = np.flatnonzero((self.row_lower != lower) | (self.row_upper != upper))
-        self.set_row_bounds(changed, lower[changed], upper[changed])
-
-    def add_cols(self, lower, upper, columns):
-        """New columns at the end, with zero cost; `columns` is a sparse matrix (rows x new columns).
-        Gives their positions. A new column is not basic, so the basis stays valid."""
-        k = len(lower)
-        columns = sp.csc_array(columns)
-        columns.sort_indices()
-        if (
-            self.s.addCols(
-                k,
-                _f64(np.zeros(k)),
-                _f64(lower),
-                _f64(upper),
-                columns.nnz,
-                _i32(columns.indptr[:-1]),
-                _i32(columns.indices),
-                _f64(columns.data),
-            )
-            == ERROR
-        ):
-            raise ValueError('HiGHS refused the new columns')
-        self.lower, self.upper = np.r_[self.lower, lower], np.r_[self.upper, upper]
-        self.A = sp.csr_array(sp.hstack([self.A, columns]))
-        first, self.n = self.n, self.n + k
-        return np.arange(first, self.n)
-
-    def add_rows(self, lower, upper, rows):
-        """New rows at the end; `rows` is a sparse matrix (new rows x columns). Gives their positions.
-        A new row is basic, so the basis stays valid."""
-        rows = sp.csr_array(rows)
-        rows.sort_indices()
-        k = rows.shape[0]
-        if (
-            self.s.addRows(
-                k,
-                _f64(lower),
-                _f64(upper),
-                rows.nnz,
-                _i32(rows.indptr[:-1]),
-                _i32(rows.indices),
-                _f64(rows.data),
-            )
-            == ERROR
-        ):
-            raise ValueError('HiGHS refused the new rows')
-        self.row_lower, self.row_upper = np.r_[self.row_lower, lower], np.r_[self.row_upper, upper]
-        self.A = sp.csr_array(sp.vstack([self.A, rows]))
-        first, self.m = self.m, self.m + k
-        return np.arange(first, self.m)
-
-    def delete_cols(self, index):
-        """Delete columns and keep the basis: each deleted column that was basic gives its place to
-        a row that was not."""
-        index = np.unique(np.asarray(index, dtype=np.int64))
-        if not len(index):
-            return
+    def basis(self):
+        """The basis that HiGHS holds, as data: (column statuses, row statuses), each a number of
+        `HighsBasisStatus`; None where it holds none."""
         basis = self.s.getBasis()
-        cols, rows = list(basis.col_status), list(basis.row_status)
-        self.s.deleteCols(len(index), _i32(index))
-        self.lower, self.upper = np.delete(self.lower, index), np.delete(self.upper, index)
-        self.A = sp.csr_array(self.A[:, np.setdiff1d(np.arange(self.n), index)])
-        self.n -= len(index)
-        if basis.valid:
-            gone = set(index.tolist())
-            lost = sum(1 for j in gone if cols[j] == BASIC)
-            cols = [status for j, status in enumerate(cols) if j not in gone]
-            for i, status in enumerate(rows):
-                if not lost:
-                    break
-                if status != BASIC:
-                    rows[i] = BASIC
-                    lost -= 1
-            self._set_basis(cols, rows)
-
-    def delete_rows(self, index):
-        """Delete rows and keep the basis: each deleted row that was not basic takes a basic column
-        out of the basis, one of its own columns where one is basic."""
-        index = np.unique(np.asarray(index, dtype=np.int64))
-        if not len(index):
-            return
-        basis = self.s.getBasis()
-        cols, rows = list(basis.col_status), list(basis.row_status)
-        tight = [i for i in index.tolist() if rows[i] != BASIC] if basis.valid else []
-        held = {i: [int(j) for j in self.s.getRowEntries(i)[1]] for i in tight}
-        self.s.deleteRows(len(index), _i32(index))
-        self.row_lower, self.row_upper = np.delete(self.row_lower, index), np.delete(self.row_upper, index)
-        self.A = sp.csr_array(self.A[np.setdiff1d(np.arange(self.m), index)])
-        self.m -= len(index)
-        if basis.valid:
-            gone = set(index.tolist())
-            rows = [status for i, status in enumerate(rows) if i not in gone]
-            spare = (j for j, status in enumerate(cols) if status == BASIC)
-            for i in tight:
-                choice = next((j for j in held[i] if cols[j] == BASIC), None)
-                if choice is None:
-                    choice = next((j for j in spare if cols[j] == BASIC), None)
-                if choice is None:
-                    # no basic column is left: a basic row gives its place
-                    k = next(k for k, status in enumerate(rows) if status == BASIC)
-                    rows[k] = _resting(self.row_lower[k], self.row_upper[k])
-                else:
-                    cols[choice] = _resting(self.lower[choice], self.upper[choice])
-            self._set_basis(cols, rows)
-
-    def fresh(self):
-        """A fresh instance with this one's program and basis, made from the arrays that it holds:
-        what a solver starts from after a moment (`solver.Solver.renew`), on every path, and what a
-        restored run makes from the same arrays and basis as data."""
-        basis = self.s.getBasis()
-        return Kept.of(
-            self.A,
-            self.row_lower,
-            self.row_upper,
-            self.lower,
-            self.upper,
-            (list(basis.col_status), list(basis.row_status)) if basis.valid else None,
-        )
-
-    @classmethod
-    def of(cls, A, row_lower, row_upper, lower, upper, basis):
-        """An instance with a program and a basis (`(column statuses, row statuses)`, or None)."""
-        made = cls(A, row_lower, row_upper, lower, upper)
-        if basis is not None:
-            made._set_basis(*basis)
-        return made
+        if not basis.valid:
+            return None
+        return [int(each) for each in basis.col_status], [int(each) for each in basis.row_status]
 
     def _set_basis(self, cols, rows):
         basis = highs.HighsBasis()
-        basis.col_status = cols
-        basis.row_status = rows
+        basis.col_status = [highs.HighsBasisStatus(each) for each in cols]
+        basis.row_status = [highs.HighsBasisStatus(each) for each in rows]
         basis.valid = True
         basis.alien = True  # HiGHS checks the basis and mends it where its matrix is singular
-        self.s.setBasis(basis)
-
-    def start_at_upper(self, columns):
-        """Make each of `columns` rest on its upper bound in the basis, where it is not basic."""
-        basis = self.s.getBasis()
-        if basis.valid:
-            cols = list(basis.col_status)
-            moved = [column for column in np.atleast_1d(columns).tolist() if cols[column] != BASIC]
-            for column in moved:
-                cols[column] = AT_UPPER
-            if moved:
-                self._set_basis(cols, list(basis.row_status))
+        if self.s.setBasis(basis) == ERROR:
+            raise SolveFailure(NUMERICAL, STEP, 'HiGHS refused the basis')
 
     @contextmanager
     def option(self, name, value):
@@ -331,36 +200,156 @@ class Kept:
 
     # -- solve -------------------------------------------------------------------------------------
     def run(self):
-        """One run of HiGHS from the present basis. A run that is no answer (`_checked`) is made again
-        on a fresh instance with the basis that HiGHS holds, and then, if that one is no answer
-        either, on a fresh instance with no basis, by the dual simplex (see the module text). Gives
-        the last run; its `answered` tells whether it is one."""
-        run = self._checked(self._once())
-        if not run.answered:
-            self._renew(keep_basis=True)
-            run = self._checked(self._once())
-        if not run.answered:
-            self._renew(keep_basis=False)
-            with self.option('simplex_strategy', DUAL_SIMPLEX):
-                run = self._checked(self._once())
-        return run
-
-    def _checked(self, run):
-        """`run` with `answered`: its status says something of the program, and an optimum holds the
-        rows and bounds to MISS times the primal tolerance of the run (`_missed`)."""
+        """One run of HiGHS from the present basis, with the numbers of its final basis and
+        `answered`: whether it is an answer (see the module text)."""
+        s = self.s
+        if s.run() == ERROR:
+            run = Run(Status.kSolveError, 0)
+            run.answered = False
+            return run
+        run = Run(s.getModelStatus(), max(0, s.getInfo().simplex_iteration_count))
         run.answered = run.status in STATED
-        if run.status == OPTIMAL:
-            run.missed, run.missed_by = self._missed(run.x)
-            run.answered = run.missed <= MISS * self.s.getOptionValue('primal_feasibility_tolerance')[1]
+        if run.status == EMPTY:
+            # no column is left: the answer is empty
+            run.status = OPTIMAL
+            run.x, run.d, run.objective = np.zeros(0), np.zeros(0), 0.0
+            run.row_value, run.y = np.zeros(self.m), np.zeros(self.m)
+            run.missed = run.missed_by = 0.0
+        elif run.status == OPTIMAL:
+            basis = self.basis()
+            try:
+                if basis is None:
+                    raise exact.Singular('HiGHS holds no basis of its optimum')
+                self._vertex(run, *basis)
+            except exact.Singular:
+                run.answered, run.singular = False, True
+                return run
+            run.missed, run.missed_by = self._missed(run.x, run.row_value)
+            run.answered = run.missed <= HIGHS_MISS * s.getOptionValue('primal_feasibility_tolerance')[1]
         return run
 
-    def _missed(self, x):
+    def _vertex(self, run, columns, rows):
+        """The numbers of the basis (columns, rows) on `run`: each column and row that is not basic on
+        its bound, the basic ones and the duals by one exact solve with the basis matrix, the rows
+        that are not basic over the basic columns (`exact.Factor`). Gives the basic columns, the rows
+        that rest, their rows of the program and the factor of the basis matrix."""
+        columns, rows = np.array(columns), np.array(rows)
+        A, cost = self.A, self.cost
+        basic, tight = columns == BASIC, rows != BASIC
+        x = np.where(columns == AT_UPPER, self.upper, np.where(columns == AT_LOWER, self.lower, 0.0))
+        x[basic | ~np.isfinite(x)] = 0.0
+        side = np.where(rows == AT_UPPER, self.row_upper, np.where(rows == AT_LOWER, self.row_lower, 0.0))
+        side[~np.isfinite(side)] = 0.0
+        B, T = np.flatnonzero(basic), np.flatnonzero(tight)
+        if len(B) != len(T):
+            raise exact.Singular('the basis has not one basic column for each row that rests')
+        rest = sp.csr_array(A[T] if len(T) < self.m else A)
+        factor = exact.Factor(rest[:, B])
+        x[B] = factor.solve(side[T] - rest.astype(np.longdouble) @ x.astype(np.longdouble))
+        y = np.zeros(self.m)
+        y[T] = factor.solve(cost[B], transposed=True)
+        d = cost - A.T @ y
+        d[B] = 0.0
+        value = A @ x
+        value[T] = side[T]
+        run.x, run.d, run.row_value, run.y = x, d, value, y
+        run.objective = float(cost @ x)
+        run.columns, run.rows = columns, rows
+        return B, T, rest, factor
+
+    def mend(self, run):
+        """`run` where the vertex of its basis meets each row and bound of the program to EXACT_MET of
+        the size of its terms, else the run of the basis that dual simplex pivots from its basis reach
+        (see the module text). None where no pivot can move a value that breaks a bound toward it, or
+        where EXACT_PIVOTS pivots reach no such basis."""
+        if run.columns is None:
+            return run  # a program with no column: no basis, and no value to break a bound
+        columns, rows = np.array(run.columns), np.array(run.rows)
+        n, basis = self.n, None
+        for pivots in range(EXACT_PIVOTS + 1):
+            leaving, rise = self._breach(run)
+            if leaving < 0:
+                if pivots:
+                    self._set_basis(columns.tolist(), rows.tolist())
+                    run.missed, run.missed_by = self._missed(run.x, run.row_value)
+                return run
+            if pivots == EXACT_PIVOTS:
+                return None
+            try:
+                if basis is None:
+                    basis = self._vertex(run, columns, rows)
+                entering = self._entering(run, leaving, rise, basis)
+                if entering < 0:
+                    return None
+                for index, status in ((leaving, AT_LOWER if rise else AT_UPPER), (entering, BASIC)):
+                    if index < n:
+                        columns[index] = status
+                    else:
+                        rows[index - n] = status
+                basis = self._vertex(run, columns, rows)
+            except exact.Singular:
+                return None
+
+    def _breach(self, run):
+        """The column or the row (an index over the columns, then the rows) whose value on `run` breaks
+        a bound by the most, relative to the size of its terms (a row's terms and its bound, a column's
+        value and its bound), where that is more than EXACT_MET, and whether it is below its lower
+        bound; -1 where each value meets its bounds."""
+        value = np.r_[run.x, run.row_value]
+        size = np.r_[np.abs(run.x), abs(self.A) @ np.abs(run.x)]
+        lower, upper = np.r_[self.lower, self.row_lower], np.r_[self.upper, self.row_upper]
+        with np.errstate(invalid='ignore'):
+            below = (lower - value) / (size + np.abs(lower))
+            above = (value - upper) / (size + np.abs(upper))
+        below[~(lower - value > EXACT_MET * (size + np.abs(lower)))] = 0.0
+        above[~(value - upper > EXACT_MET * (size + np.abs(upper)))] = 0.0
+        worst = np.maximum(below, above)
+        if not len(worst) or worst.max() <= 0.0:
+            return -1, False
+        index = int(np.argmax(worst))
+        return index, bool(below[index] > 0.0)
+
+    def _entering(self, run, leaving, rise, basis):
+        """The column or the row that enters the basis where the basic value `leaving` goes onto the
+        bound that it breaks (its lower one: `rise`), by the ratio test of the dual simplex with
+        Harris's tolerance, RANKED_DUAL: of the columns and rows that rest and can move the value
+        toward that bound, the one whose dual reaches zero first, so that each dual keeps its sign,
+        and among those within the tolerance of it, the one that moves the value most. -1 where none
+        can move it."""
+        B, T, rest, factor = basis
+        n, A = self.n, self.A
+        if leaving < n:
+            own = np.zeros(n)
+            right = np.zeros(len(B))
+            right[np.searchsorted(B, leaving)] = 1.0
+        else:
+            own = A[[leaving - n]].toarray().ravel()
+            right = own[B]
+        g = factor.solve(right, transposed=True)
+        # the change of the leaving value for one unit of each column, and of each row that rests
+        alpha = np.r_[own - rest.T @ g, np.zeros(self.m)]
+        alpha[n + T] = g
+        size = np.r_[np.abs(own) + abs(rest).T @ np.abs(g), np.full(self.m, np.abs(g).max(initial=0.0))]
+        status = np.r_[run.columns, run.rows]
+        dual = np.r_[run.d, run.y]
+        open_ = np.r_[self.lower < self.upper, self.row_lower < self.row_upper]
+        toward = alpha if rise else -alpha
+        moves = (status != BASIC) & open_ & (np.abs(alpha) > EXACT_MET * size)
+        up = moves & ((status == AT_LOWER) | (status == AT_ZERO)) & (toward > 0.0)
+        down = moves & ((status == AT_UPPER) | (status == AT_ZERO)) & (toward < 0.0)
+        can = up | down
+        if not can.any():
+            return -1
+        slack = np.where(up, np.maximum(dual, 0.0), np.maximum(-dual, 0.0))[can]
+        step = np.abs(alpha[can])
+        within = slack / step <= ((slack + RANKED_DUAL) / step).min()
+        return int(np.flatnonzero(can)[within][np.argmax(step[within])])
+
+    def _missed(self, x, value):
         """The most by which the values x miss a row or a bound of the program: relative to the size
-        of the row's terms or of the value, and in the program's working units. The rows are A x on
-        the matrix that the instance holds, never the activities that HiGHS updates."""
+        of the row's terms or of the value, and in the program's working units."""
         if not len(x):
             return 0.0, 0.0
-        value = self.A @ x
         rows = np.maximum(self.row_lower - value, value - self.row_upper)
         columns = np.maximum(self.lower - x, x - self.upper)
         relative = max(
@@ -369,57 +358,20 @@ class Kept:
         )
         return float(relative), float(max(rows.max(initial=0.0), columns.max(initial=0.0)))
 
-    def _renew(self, keep_basis):
-        """A fresh HiGHS instance in place of this one, with its program and options, and with its
-        basis where `keep_basis` is set and HiGHS holds one. HiGHS scales the program afresh (a
-        program that it is passed loses its scale factors) and starts its simplex data afresh."""
-        old = self.s
-        basis = old.getBasis() if keep_basis else None
-        s = highs._Highs()
-        s.passOptions(old.getOptions())
-        if s.passModel(old.getLp()) == ERROR:
-            raise ValueError('HiGHS refused the program')
-        if basis is not None and basis.valid:
-            s.setBasis(basis)
-        self.s = s
-        self.renewals += 1
-
-    def _once(self):
-        """One run of HiGHS from the present basis, as it ends."""
-        s = self.s
-        if s.run() == ERROR:
-            return Run(Status.kSolveError, None, None, None, None, None, 0)
-        status = s.getModelStatus()
-        info = s.getInfo()
-        iterations = max(0, info.simplex_iteration_count)
-        self.iterations += iterations
-        if status == EMPTY:
-            # no column is left: the answer is empty
-            zeros = np.zeros(self.m)
-            return Run(OPTIMAL, np.zeros(0), np.zeros(0), zeros, zeros, 0.0, iterations)
-        solution = s.getSolution()
-        return Run(
-            status,
-            np.array(solution.col_value),
-            np.array(solution.col_dual),
-            np.array(solution.row_value),
-            np.array(solution.row_dual),
-            info.objective_function_value,
-            iterations,
-        )
-
     def tight(self):
         """One more run from the present basis with the tightest tolerances of HiGHS, so that its
-        duals are exact where the first run left a dual of the wrong sign within its tolerance."""
+        basis is optimal where the first run left a dual of the wrong sign or a value off its row
+        within HiGHS's tolerance (`ranked.exact`)."""
         with (
-            self.option('dual_feasibility_tolerance', TIGHT),
-            self.option('primal_feasibility_tolerance', TIGHT),
+            self.option('dual_feasibility_tolerance', HIGHS_TIGHT),
+            self.option('primal_feasibility_tolerance', HIGHS_TIGHT),
         ):
             return self.run()
 
 
-def _resting(lower, upper):
-    """The status of a column that leaves the basis: on a finite bound, or at zero when it is free."""
+def resting(lower, upper):
+    """The status of a column or a row that is not basic: on a finite bound, or at zero when it is
+    free."""
     if np.isfinite(lower):
         return AT_LOWER
     if np.isfinite(upper):
@@ -431,7 +383,7 @@ def quadratic(A, row_lower, row_upper, lower, upper, target, weight, iterations)
     """min 1/2 sum w (x - c)^2 over the rows and bounds, by the QP of HiGHS on an instance of its own
     with at most `iterations` iterations. Gives (status, x, iterations taken)."""
     n = A.shape[1]
-    s = highs._Highs()
+    s = highs.Highs()
     s.passOptions(_options())
     if s.passModel(_model(A, row_lower, row_upper, lower, upper, -weight * target)) == ERROR:
         return Status.kSolveError, None, 0

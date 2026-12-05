@@ -39,7 +39,9 @@ unchanged and with its kept draws, which is the same as going on in place.)
 Between two moments every rate is constant, or a known polynomial in time, and each store is
 integrated exactly (`network.motion`). The next moment is the earliest of: a stage that is due,
 a reset timer, the first contact of a watched condition with its boundary, a store that meets a
-bound, and the horizon.
+bound, and the horizon. At a moment of contacts, each stock of a contact goes exactly on its target,
+and the ledger books the difference as the residue of the contact (docs/design/decisions.md, change
+37); a stock with two targets keeps its level, a tie that the trace reports (`Run._place`).
 """
 
 import dataclasses
@@ -51,7 +53,7 @@ from statistics import NormalDist
 from typing import NamedTuple
 
 from . import network
-from .errors import Diagnostic, FrozenTransfer, NotCovered, Paused, PlacementConflict, RunFailed
+from .errors import Diagnostic, FrozenTransfer, NotCovered, Paused, RunFailed
 from .evaluate import (
     SINK,
     SOURCE,
@@ -74,9 +76,24 @@ from .evaluate import (
     Scope,
     View,
     label,
+    largest,
 )
-from .exact import solve_affine
-from .model import Assign, Branch, Config, E, Flow, Move, Start, Switch, Until, lit, number, scale_of, show
+from .model import (
+    After,
+    Assign,
+    Branch,
+    Config,
+    E,
+    Flow,
+    Move,
+    Start,
+    Switch,
+    Until,
+    lit,
+    number,
+    scale_of,
+    show,
+)
 from .poly import Irrational, Poly, plain
 from .stocks import planned_stocks
 
@@ -97,9 +114,6 @@ class Entry(NamedTuple):
     round: int = 0
     origin: str = ''
     placements: tuple = ()
-    reason: str = ''
-    violations: tuple = ()
-    attempts: tuple = ()
 
 
 def _allowance_root(volume, remaining, lo, hi):
@@ -184,14 +198,19 @@ class Run:
         self.flow_at = {}  # (owner, name) -> FlowRT, for every flow ever made
         self.fields = {}  # Cell -> its declaration
         self.transferred, self.own_scales = {}, {}
+        # What the floors read (docs/language/numerics.md): what the program can make, never the
+        # state of the run. Any occurrence of an event and its parts (`any_occurrence`), numbered
+        # apart from the run's; the formula that each value is declared with, once the setup has
+        # made them all; each definition that a stage can make (`definitions_of`).
+        self.anyone, self.any_numbers = {}, itertools.count(-1, -1)
+        self.declared_formulas, self.made_definitions = None, None
         self.stores = set()  # cells that hold stock: an end of a flow or of a move
         self.triggers, self.scheduled, self.awaiting = [], [], []
         self.ledger, self.trace, self.frames, self.draws = [], [], [], []
         self.cache = {}
         self.components, self.component_of, self.solved_cells, self.settling = [], {}, set(), None
         self.moving, self.stops = [], []
-        self.contacts, self.bound_contacts, self.contact_levels = [], [], {}
-        self.contact_targets = {}
+        self.contacts, self.bound_contacts, self.contact_targets = [], [], {}
         self.departures = {}
         self.flow_numbers, self.occ_numbers = itertools.count(), itertools.count(1)
         self.sites = _sites(model)
@@ -242,6 +261,7 @@ class Run:
         for cell in sorted(stores, key=label):
             if isinstance(self.view.cells[cell], Fraction):
                 self._open_store(cell)
+        self.declared_formulas = {c: v for c, v in self.view.cells.items() if isinstance(v, FormulaV)}
 
     def _start_value(self, ent, inst, f):
         scope = Scope(ent)
@@ -264,9 +284,9 @@ class Run:
             v = ev.val(lit(given))
         else:
             v = UNSET if f.init is None else ev.val(f.init)
-        return self._range(cell, f, ev, v, admission=f.kind == 'input')
+        return self._range(cell, f, ev, v)
 
-    def _range(self, cell, f, ev, v, *, admission=False):
+    def _range(self, cell, f, ev, v):
         lo = None if f.lo is None else ev.num(f.lo)
         hi = None if f.hi is None else ev.num(f.hi)
         scale = ev.num(f.scale) if f.scale is not None else self.model.units.get(f.unit)
@@ -285,7 +305,7 @@ class Run:
             if abs(v - lo) <= band:
                 v = lo
         self.view.bounds[cell] = (lo, hi)
-        self._in_range(cell, v, admission=admission)
+        self._in_range(cell, v)
         return v
 
     def on_stock_target(self, cell, level, bound):
@@ -306,14 +326,16 @@ class Run:
         edge = target + direction * factor * scale
         return target / (1 - factor) if abs(edge) > scale and factor < 1 else edge
 
-    def _in_range(self, cell, v, *, admission=False):
+    def _in_range(self, cell, v):
+        """A value outside its range fails the run past the comparison band of its bound (change 29,
+        rule 4)."""
         if not isinstance(v, Fraction):
             return
         lo, hi = self.view.bounds.get(cell, (None, None))
         if (lo is None or lo <= v) and (hi is None or v <= hi):
             return
         edge = lo if lo is not None and v < lo else hi
-        factor = max(self.config.rtol, self.config.atol_factor) if admission else self.config.atol_factor
+        factor = max(self.config.rtol, self.config.atol_factor)
         if abs(v - edge) > factor * max(self.own_scales[cell], abs(v), abs(edge)):
             raise RunFailed(f'{label(cell)} = {v} is outside its range [{lo}, {hi}] at t = {self.view.t} h')
 
@@ -398,6 +420,7 @@ class Run:
             self._meet_store(cell)
         self.flow_at[owner, decl.name] = f
         self.view.live.append(f)
+        self.view.made.append(f)
         return f
 
     def _meet_store(self, cell):
@@ -489,6 +512,7 @@ class Run:
             if cell in self.stores and isinstance(old, Fraction):
                 self.ledger.append(('edit', t, cell, value - old))
             view.cells[cell] = value
+            network.written(self, cell)
             if old != value:
                 view.entered[cell] = t
         else:
@@ -565,7 +589,6 @@ class Run:
             raise NotCovered(
                 f'the next moment after t = {t} h is a contact at an irrational time (about {float(first):.6g} h)'
             )
-        self.contact_levels = {}
         self.contact_targets = {}
         moment = min(known) if known else None
         if moment is None or moment - first > self.config.crossing:
@@ -595,7 +618,7 @@ class Run:
         """Group only contacts inside the time window and each moving stock's own band.
         An earlier ineligible root must be visited before reconsidering the scheduled instant."""
         view, delta = self.view, moment - self.view.t
-        levels, targets, departures = {}, {}, {}
+        targets, departures = {}, {}
         grouped = False
         for root, cell, bound in self.bound_contacts:
             if isinstance(root, Irrational) or abs(root - delta) > self.config.crossing:
@@ -605,7 +628,6 @@ class Run:
                     return False  # the earlier contact has its own moment
                 continue
             grouped = True
-            levels[cell] = bound, root
             targets.setdefault(cell, set()).add(bound)
         for root, scope, pair, difference, condition in self.contacts:
             if isinstance(root, Irrational) or abs(root - delta) > self.config.crossing:
@@ -635,7 +657,6 @@ class Run:
                 (cell,) = cells
                 level = at_root.cells[cell]
                 targets.setdefault(cell, set()).add(level)
-                levels.setdefault(cell, (level, root))
             elif len(cells) > 1:
                 at_root.t = moment
                 at_root.cells.update((c, p(delta)) for c, p in view.levels.items())
@@ -651,331 +672,29 @@ class Run:
                 departures[ev.contact_key(pair)] = Departure(
                     moment, moment + self.config.crossing, difference(delta), side
                 )
-        self.contact_levels, self.contact_targets = levels, targets
+        self.contact_targets = targets
         self.departures.update(departures)
         return grouped
 
-    def _placements(self, tau):
-        """Directed corrections for all single-store placements, using the incoming polynomials."""
-        levels = self.view.levels
-        residual = {cell: target - levels[cell](tau) for cell, (target, _) in self.contact_levels.items()}
-        pending = [c for c, delta in residual.items() if delta or len(self.contact_targets[c]) > 1]
-        if not pending:
-            return self.moving, {}
-        rates = {name: poly for _, _, poly, name in self.moving}
-        legs = sorted(
-            (
-                leg
-                for flow in self.view.live
-                for leg in (flow.legs.values() if flow.kind == 'legs' else (flow,))
-            ),
-            key=lambda leg: leg.number,
-        )
-        zero = Poly([0])
-        moving = [(leg.src, leg.dst, rates.get(leg.label, zero), leg.label) for leg in legs]
-        placements = dict(self.contact_levels)
-        incidence = {}
-        distributions = []
-        while pending:
-            cell = pending.pop()
-            if cell in incidence:
-                continue
-            target, root = placements[cell]
-            signs = incidence[cell] = [int(dst == cell) - int(src == cell) for src, dst, _, _ in moving]
-            # The first nonzero derivative on the incoming side gives the direction even at a turn.
-            derivative = levels.get(cell, zero)
-            earlier = 1
-            while not derivative.constant:
-                derivative = Poly([i * term for i, term in enumerate(derivative.c) if i])
-                direction = earlier * derivative(root)
-                if direction:
-                    break
-                earlier = -earlier
-            else:
-                lower, upper = self.view.bounds.get(cell, (None, None))
-                direction = -1 if target == lower else 1 if target == upper else 0
-                if not direction and cell not in self.contact_levels:
-                    # A resting neighbor keeps its accepted level, including its residual.
-                    direction = -1 if self.on_stock_target(cell, target, lower) else 1
-            speeds = [sign * poly(root) for sign, (_, _, poly, _) in zip(signs, moving)]
-            weights = [abs(speed) if speed * direction > 0 else 0 for speed in speeds]
-            if not any(weights):
-                # A pipe can approach zero exactly at contact. The first nonzero
-                # incoming polynomial term gives its limiting proportional share.
-                terms = [
-                    poly(Poly([root, -1])) * (sign * direction)
-                    for sign, (_, _, poly, _) in zip(signs, moving)
-                ]
-                positive = []
-                for i, term in enumerate(terms):
-                    if term.sign_after() > 0:
-                        power = next(k for k, coefficient in enumerate(term.c) if coefficient)
-                        positive.append((i, power, term.c[power]))
-                if positive:
-                    order = min(k for _, k, _ in positive)
-                    for i, k, v in positive:
-                        if k == order:
-                            weights[i] = v
-            total = sum(weights)
-            distributions.append(
-                [Fraction(weight * sign, total or 1) for weight, sign in zip(weights, signs)]
-            )
-            # The reference omits constant levels from its polynomial table. Follow only
-            # adjusted legs to discover an exactly placed or stationary endpoint they can reopen.
-            for weight, (src, dst, _, _) in zip(weights, moving):
-                if not weight:
-                    continue
-                for other in (src, dst):
-                    if other is None or other in incidence:
-                        continue
-                    if other not in placements:
-                        level = self.view.cells[other]
-                        if other in levels or not any(
-                            self.on_stock_target(other, level, edge)
-                            for edge in self.view.bounds.get(other, ())
-                        ):
-                            continue
-                        placements[other], residual[other] = (level, tau), 0
-                    pending.append(other)
-        amounts = self._placement_amounts(tau, moving, placements, incidence, distributions, residual)
-        return moving, amounts
-
-    def _placement_amounts(self, tau, moving, placements, incidence, distributions, residual):
-        """Solve each set of constraints that acts on shared legs independently."""
-        cells = list(incidence)
-        touched = [{leg[3] for leg, weight in zip(moving, weights) if weight} for weights in distributions]
-        candidates = set().union(*touched)
-        problems, shared = network.placement_problems(self, candidates)
-        stock_legs = {}
-        for src, dst, _, name in moving:
-            if name not in candidates:
-                continue
-            for end in (src, dst):
-                if end is None:
-                    continue
-                owner = _holder(end.owner)
-                frozen = isinstance(owner, Occ) and not self.view.cells[Cell(owner, 'active')]
-                if frozen or any(x is not None for x in self.view.bounds.get(end, ())):
-                    stock_legs.setdefault(end, set()).add(name)
-        shared.extend(legs for legs in stock_legs.values() if len(legs) > 1)
-        adjacent = [set() for _ in cells]
-        for j, weights in enumerate(distributions):
-            for i, cell in enumerate(cells):
-                linked = any(w and s for w, s in zip(weights, incidence[cell]))
-                if i != j and (linked or any(legs & touched[i] and legs & touched[j] for legs in shared)):
-                    adjacent[i].add(j)
-                    adjacent[j].add(i)
-        accepted = Counter()
-        ties = []
-        remaining = set(range(len(cells)))
-        while remaining:
-            pending = [min(remaining)]
-            group = []
-            while pending:
-                i = pending.pop()
-                if i in remaining:
-                    remaining.remove(i)
-                    group.append(i)
-                    pending.extend(adjacent[i] & remaining)
-            equations, readings = [], []
-            for i in group:
-                cell = cells[i]
-                target = placements[cell][0]
-                actual = target - residual[cell]
-                row = [sum(s * w for s, w in zip(incidence[cell], distributions[j])) for j in group]
-                for level in self.contact_targets.get(cell, {target}):
-                    equations.append((row, level - actual))
-                    readings.append((cell, actual, level))
-            solution = solve_affine(equations, len(group))
-            corrections = {}
-            error = None
-            if solution is not None:
-                for k, (_, _, _, name) in enumerate(moving):
-                    amount = sum(
-                        distributions[i][k] * coefficient for i, coefficient in zip(group, solution[0])
-                    )
-                    if amount:
-                        corrections[name] = amount
-                admission = []
-                for i in group:
-                    cell = cells[i]
-                    if cell in self.contact_levels:
-                        target, root = self.contact_levels[cell]
-                        if root != tau:
-                            admission.append(self._admission_edge(cell, target, root, tau))
-                error = self._placement_rule(tau, moving, corrections, problems, admission)
-                if error is None:
-                    accepted.update(corrections)
-                    continue
-            details = tuple(sorted((label(cell), actual, target) for cell, actual, target in readings))
-            missed = any(not self.on_stock_target(cell, a, b) for cell, a, b in readings)
-            ties.append((details, missed, error))
-        at = self.view.t + tau
-        for details, _, reason in sorted(ties, key=lambda item: item[0]):
-            self.trace.append(
-                Entry(
-                    'near-tie',
-                    at,
-                    'stock placement',
-                    placements=details,
-                    reason=str(reason or ''),
-                    violations=getattr(reason, 'violations', ()),
-                    attempts=getattr(reason, 'attempts', ()),
-                )
-            )
-        if any(missed for _, missed, _ in ties):
-            details = tuple(sorted(row for rows, _, _ in ties for row in rows))
-            reasons = tuple(sorted({str(reason) for _, _, reason in ties if reason}))
-            conflict = PlacementConflict(at, details, reasons)
-            frozen = [reason for _, _, reason in ties if isinstance(reason, FrozenTransfer)]
-            if frozen:
-                gross = self._frozen_error(
-                    tau,
-                    {v for reason in frozen for v in reason.violations},
-                    [a for reason in frozen for a in reason.attempts],
-                )
-                conflict.violations, conflict.attempts = gross.violations, gross.attempts
-            raise conflict
-        return accepted
-
-    def _admission_edge(self, cell, target, root, tau):
-        """Enclose the start of the connected incoming time/stock band containing this moment.
-
-        An independent observation just before that edge can keep its own physical books.
-        A correction may therefore use only the hard-rate room accumulated after it.
-        """
-        start = max(Fraction(0), root - self.config.crossing)
-        level = self.view.levels[cell]
-        points = [start, tau]
-        if len(level.c) == 3:
-            turn = -level.c[1] / (2 * level.c[2])
-            if start < turn < tau:
-                points.insert(1, turn)
-        for i in range(len(points) - 2, -1, -1):
-            lo, hi = points[i : i + 2]
-            if self.on_stock_target(cell, level(lo), target):
-                continue
-            # On this monotone piece the first admissible stock value is a rational
-            # threshold even if the time when a quadratic reaches it is irrational.
-            sign = 1 if level(lo) > target else -1
-            boundary = self.stock_band_edge(cell, target, sign)
-            if level(hi) == boundary:
-                return hi, hi
-            time = (level(Poly([lo, 1])) - boundary).first_root()
-            if isinstance(time, Fraction):
-                return lo + time, lo + time
-            # An irrational edge is never rounded into a decision. The hard-row check
-            # must give the same answer at both enclosing rational times.
-            for _ in range(100):
-                mid = (lo + hi) / 2
-                if self.on_stock_target(cell, level(mid), target):
-                    hi = mid
-                else:
-                    lo = mid
-            return lo, hi
-        return start, start
-
-    def _placement_rule(self, tau, moving, corrections, problems, admission):
-        """A preferred landing is legal only if its actual transfers obey all hard rules."""
-        view = self.view
-        changes = Counter()
-        for src, dst, _, name in moving:
-            if name in corrections:
-                changes[src] -= corrections[name]
-                changes[dst] += corrections[name]
-        for cell, difference in changes.items():
-            if cell is None or not difference:
-                continue
-            lower, upper = view.bounds.get(cell, (None, None))
-            start = view.levels[cell](tau) if cell in view.levels else view.cells[cell]
-            proposed = start + difference
-            if (lower is not None and proposed < lower) or (upper is not None and proposed > upper):
-                return RunFailed(
-                    f'placement at {view.t + tau} h would put {label(cell)} at {proposed}, '
-                    f'outside its range [{lower}, {upper}]'
-                )
-        failure = network.check_placement(self, problems, tau, moving, corrections)
-        if failure is None and admission:
-            outside, inside = map(max, zip(*admission, strict=True))
-            failure = network.check_placement(self, problems, tau, moving, corrections, start=inside)
-            if (
-                failure is not None
-                and outside != inside
-                and network.check_placement(self, problems, tau, moving, corrections, start=outside) is None
-            ):
-                raise NotCovered('hard-rate room cannot be decided at the irrational stock-band edge')
-        return failure or self._frozen_placement(tau, moving, corrections, post=False)
-
-    def _frozen_placement(self, tau, moving, corrections, *, post):
-        """Check one simultaneous placement against the gross books of its frozen endpoints."""
-        if not corrections:
-            return None
-        routes = {flow.label for flow in self.view.live if flow.kind == 'reversible'}
-        changes, additions = Counter(), {}
-        for src, dst, rate, name in moving:
-            if name not in corrections:
-                continue
-            orientation = 1
-            leg = name
-            if name in routes:
-                incoming = rate(Poly([tau, -1])).sign_after()
-                orientation = -1 if incoming < 0 else 1
-                leg += '.forward' if orientation == 1 else '.backward'
-            gross = orientation * corrections[name]
-            for cell, sign in ((src, -orientation), (dst, orientation)):
-                owner = _holder(cell.owner) if cell is not None else None
-                if not isinstance(owner, Occ) or self.view.cells[Cell(owner, 'active')]:
-                    continue
-                side = 'inflow' if sign > 0 else 'outflow'
-                key = cell, side
-                changes[key] += gross
-                if gross > 0:
-                    additions.setdefault(key, []).append((label(cell), side, leg, gross))
-        violations = [
-            (*item, self.config.atol_factor * self.own_scales[key[0]])
-            for key, delta in changes.items()
-            if self.transferred.get(key, 0) + delta > self.config.atol_factor * self.own_scales[key[0]]
-            for item in additions.get(key, ())
-        ]
-        if violations:
-            return self._frozen_error(tau, [row[:3] for row in violations], violations)
-        if post:
-            for key, delta in changes.items():
-                self.transferred[key] = self.transferred.get(key, 0) + delta
-        return None
-
-    def _frozen_error(self, tau, violations, attempts=()):
+    def _frozen_error(self, tau, violations):
         order = {c.label: c.number for f in self.view.live for c in network.connections(f)}
         names = sorted(violations, key=lambda v: (v[0], v[1] != 'outflow', order[v[2]]))
-        attempted = {row[:3]: row for row in attempts}
-        return FrozenTransfer(
-            self.view.t + tau, names, [attempted[name] for name in names if name in attempted]
-        )
+        return FrozenTransfer(self.view.t + tau, names)
 
     def _advance(self, nxt):
-        """Move every store exactly to the time `nxt`, and account for what each flow carried."""
+        """Move every store exactly to the time `nxt`, and account for what each flow carried. At a
+        moment of contacts, each stock of a contact goes on its target (`_place`)."""
         view = self.view
         tau = nxt - view.t
         failure = self._frozen_transfer(tau)
         if failure is not None:
-            tau, problem = failure
+            tau = failure[0]
             nxt = view.t + tau
-        moving, corrections = self.moving, {}
-        if self.contact_levels and failure is None:
-            try:
-                moving, corrections = self._placements(tau)
-                problem = self._frozen_placement(tau, moving, corrections, post=True)
-            except RunFailed as rejected:
-                problem = rejected
-            if problem is not None:
-                failure = tau, problem
-                moving, corrections = self.moving, {}
-
         changes = Counter()
-        for src, dst, p, name in moving:
-            if p.c == (0,) and name not in corrections:
+        for src, dst, p, name in self.moving:
+            if p.c == (0,):
                 continue
-            amount = p.integral()(tau) + corrections.get(name, 0)
+            amount = p.integral()(tau)
             self.ledger.append(('flow', view.t, nxt, name, src, dst, amount))
             if src is not None:
                 changes[src] -= amount
@@ -983,7 +702,9 @@ class Run:
                 changes[dst] += amount
         for cell, change in changes.items():
             view.cells[cell] += change
-            if failure is None:
+        if failure is None:
+            self._place(nxt)
+            for cell in changes:
                 self._in_range(cell, view.cells[cell])
         for var, p in view.rates.items():
             view.results[var] = p(tau)
@@ -1000,6 +721,24 @@ class Run:
         view.t, view.levels, view.rates = nxt, {}, {}
         if failure is not None:
             raise failure[1]
+
+    def _place(self, at):
+        """Put each stock of a contact of this moment (`_grouped`) exactly on its target: the
+        difference is the residue of the contact, which the ledger books (docs/design/decisions.md,
+        change 37). No correction of the legs puts it there: what each flow carried stays. A stock
+        that meets two targets or more keeps its level: a tie, which the trace reports (change 29,
+        rule 5)."""
+        cells = self.view.cells
+        for cell, targets in sorted(self.contact_targets.items(), key=lambda item: label(item[0])):
+            level = cells[cell]
+            if len(targets) > 1:
+                placements = tuple(sorted((label(cell), level, each) for each in targets))
+                self.trace.append(Entry('near-tie', at, 'stock placement', placements=placements))
+                continue
+            (target,) = targets
+            if level != target:
+                self.ledger.append(('residue', at, cell, target - level))
+                cells[cell] = target
 
     def _moment(self, setup=False):
         t = self.view.t
@@ -1294,13 +1033,20 @@ class Run:
             tx.moves.append((src, dst, amount, s.origin))
             return
         after = {src: ev.cell(src) - amount, dst: ev.cell(dst) + amount}
-        for c, v in after.items():  # both inventories are checked before anything changes
+        for c, v in tuple(after.items()):  # both inventories are checked before anything changes
             lo, hi = self.view.bounds.get(c, (None, None))
-            if (lo is not None and v < lo) or (hi is not None and v > hi):
+            edge = lo if lo is not None and v < lo else hi if hi is not None and v > hi else None
+            if edge is None:
+                continue
+            if not self.on_stock_target(c, v, edge):
                 raise RunFailed(
                     f'move of {amount} from {label(src)} to {label(dst)} fails: {label(c)} would hold {v}, '
                     f'outside its range [{lo}, {hi}]; nothing is moved'
                 )
+            # An end within the band of its bound is on it, and the other end still moves the amount
+            # (change 29, rules 3 and 4; change 32 under change 37): the commit notes the difference as a
+            # write (`_publish`).
+            after[c] = edge
         tx.writes.update(after)
         tx.moves.append((src, dst, amount, s.origin))
 
@@ -1346,6 +1092,7 @@ class Run:
                     ('write', t, cell, value - old - moved[cell])
                 )  # a direct write: from or to outside
             view.cells[cell] = value
+            network.written(self, cell)
             if old != value:  # `elapsed` restarts only when the committed value differs
                 view.entered[cell] = t
         starts, tx.starts, tx.writes, tx.moves = tx.starts, [], {}, []
@@ -1370,9 +1117,7 @@ class Run:
         for name, v in zip(event.params, args):  # each argument within its parameter's range
             if name in event.ranges:
                 cell = Cell(occ, name)
-                view.cells[cell] = self._range(
-                    cell, event.ranges[name], Ev(self, view, scope), v, admission=True
-                )
+                view.cells[cell] = self._range(cell, event.ranges[name], Ev(self, view, scope), v)
         decls = event.locals
         for i, d in enumerate(decls):
             later = _forward(d, decls[i + 1 :])
@@ -1466,14 +1211,16 @@ class Run:
             self._schedule(occ, Ev(self, snapshot, self.scope_of(occ), may_draw=True).val(step.delay), step)
 
     def _complete(self, occ):
-        """Normal completion. A store of the occurrence must be empty (the retirement rule). Each
-        formula of the occurrence, its flows' settings included, keeps the result it has now, or
-        the reason why it has none (decision D7); then its flows leave their endpoints."""
+        """Normal completion. A store of the occurrence must be empty, within the comparison band of
+        the store at zero (the retirement rule; exact sums leave no roundoff). Each formula of the
+        occurrence, its flows' settings included, keeps the result it has now, or the reason why it
+        has none (decision D7); then its flows leave their endpoints."""
         view, t = self.view, self.view.t
+        factor = max(self.config.rtol, self.config.atol_factor)
         for name in sorted(occ.met_stores):
             cell = Cell(occ, name)
             left = view.cells[cell]
-            if abs(left) > self.config.atol_factor * max(self.own_scales[cell], abs(left)):
+            if abs(left) > factor * max(self.own_scales[cell], abs(left)):
                 raise RunFailed(
                     f'{occ.label} cannot finish at t = {t} h: its store {label(cell)} still holds {self._quantity(cell, left)}. '
                     'Wait for it to drain, move the rest to a named stock, or send it to SINK.'
@@ -1481,11 +1228,7 @@ class Run:
         retiring = [
             cell for cell, v in view.cells.items() if isinstance(v, FormulaV) and _holder(cell.owner) is occ
         ]
-        frozen = {cell: self._frozen(cell, occ) for cell in retiring}
-        for cell, (value, floor) in frozen.items():
-            view.cells[cell] = value
-            if floor is not None:
-                view.frozen_scales[cell] = floor
+        view.cells.update({cell: self._frozen(cell, occ) for cell in retiring})
         for (owner, _), f in list(self.flow_at.items()):
             if owner is occ and f in view.live:
                 view.live.remove(f)
@@ -1495,20 +1238,14 @@ class Run:
             self.again = True
 
     def _frozen(self, cell, occ):
-        """The result that a formula of a finishing occurrence keeps, or the recorded reason."""
+        """The result that a formula of a finishing occurrence keeps, or the recorded reason. Its floor
+        stays its event's (`declared`)."""
         try:
-            evaluator = Ev(self, self.view, Scope())
-            value = plain(evaluator.cell(cell))
-            field = self.fields.get(cell)
-            floor = None
-            if type(value) in (int, Fraction) and (field is None or field.scale is None):
-                formula = self.view.cells[cell]
-                floor = evaluator.formula_scopes[cell].operand(formula.expr)[0]
-            return value, floor
+            return plain(Ev(self, self.view, Scope()).cell(cell))
         except RunFailed as e:
             return Failed(
                 f'{label(cell)} was not available when {occ.label} finished at t = {self.view.t} h: {e}'
-            ), None
+            )
 
     # --- step 4: conditions ------------------------------------------------------------------------
 
@@ -1621,6 +1358,177 @@ class Run:
     def incident(self, flows, end):
         """The connections of an endpoint among the given flows."""
         return network.incident(flows, end)
+
+    # --- floors: what the program can make (docs/language/numerics.md) -----------------------------
+
+    def declared(self, ref, unit):
+        """(floor, unit size) of what an occurrence holds, the same for each occurrence of its event:
+        of a parameter or a local, its declared scale (its value where the program fixes it, else
+        the largest value that it can take, else the size of its unit), else the size of its declared
+        unit; of a flow, a leg, an endpoint or a built-in value, `unit`, the size of its unit. None
+        for what no occurrence holds."""
+        target = ref.var[1] if isinstance(ref, Res) else ref.owner if isinstance(ref, Cell) else None
+        if not isinstance(_holder(target), Occ):
+            return None
+        decl = None
+        if isinstance(ref, Cell) and isinstance(ref.owner, Occ):
+            event = ref.owner.event
+            decl = event.declared.get(ref.name) or next(
+                (d for d in event.locals if not isinstance(d, Flow) and d.name == ref.name), None
+            )
+        if decl is None:
+            return unit, unit
+        size = self.model.units.get(decl.unit) or (scale_of(decl.unit) if decl.unit else Fraction(1))
+        if decl.scale is None:
+            return size, size
+        values = _Fixed(self, self.view, Scope()).sides(decl.scale)
+        return (size if values is None else largest(values)), size
+
+    def any_occurrence(self, ent, event):
+        """An occurrence that stands for each occurrence of an event of a member: the run never starts
+        it, and what it holds has the floors that its event declares (`declared`)."""
+        key = ent, event.name
+        if key not in self.anyone:
+            self.anyone[key] = Occ(next(self.any_numbers), ent, event, -1, ())
+        return self.anyone[key]
+
+    def any_part(self, occ, name):
+        """What a name of an occurrence of `any_occurrence` names: a parameter, a local or a built-in
+        value as a cell, a flow as one that the run never makes; None for any other name. A parameter
+        or a local that names a member or an occurrence is not covered."""
+        event = occ.event
+        decl = next((d for d in event.locals if d.name == name), None)
+        if name in event.entity_params or (decl is not None and getattr(decl, 'refers_to', ())):
+            raise NotCovered(f'{occ.ent.id}.{event.name}.{name}: what it names, for any occurrence')
+        if name in BUILTIN or name in event.params or (decl is not None and not isinstance(decl, Flow)):
+            return Cell(occ, name)
+        if decl is None:
+            return None
+        if (occ, name) not in self.anyone:
+            self.anyone[occ, name] = self._any_flow(decl, occ, Scope(occ.ent, occ), strict=False)
+        return self.anyone[occ, name]
+
+    def _any_scopes(self, occ):
+        """The scopes of an occurrence of `any_occurrence`: one for each member that each parameter of
+        its event that names a member can name."""
+        params = sorted(occ.event.entity_params)
+        members = [
+            [e for e in self.ents.values() if e.template.name == occ.event.entity_params[p]] for p in params
+        ]
+        return [Scope(occ.ent, occ, dict(zip(params, chosen))) for chosen in itertools.product(*members)]
+
+    def _any_flows(self, occ):
+        """Every flow of an occurrence of `any_occurrence`, with its ends, in each of its scopes."""
+        if (occ, None) not in self.anyone:
+            self.anyone[occ, None] = [
+                self._any_flow(decl, occ, scope)
+                for scope in self._any_scopes(occ)
+                for decl in occ.event.locals
+                if isinstance(decl, Flow)
+            ]
+        return self.anyone[occ, None]
+
+    def _any_flow(self, decl, occ, scope, strict=True):
+        """A flow of an occurrence of `any_occurrence`, with its ends: its settings and its rates have
+        its unit's size as their floor (`declared`). An end that the run chooses is not covered, or,
+        not `strict`, none."""
+        ev = Ev(self, self.view, scope)
+
+        def end(path):
+            try:
+                found = ev.ref(path)
+            except (RunFailed, NotCovered) as e:
+                if strict:
+                    raise NotCovered(f'{occ.label}.{decl.name}: an end that the run chooses ({e})') from None
+                return None
+            return found if isinstance(found, Cell) else None
+
+        f = FlowRT(next(self.any_numbers), decl, occ, ev.scope, 'directed', label=f'{occ.label}.{decl.name}')
+        if decl.legs:
+            f.kind = 'legs'
+            for spec in decl.legs:
+                leg = LegRT(next(self.any_numbers), f, spec.name, end(spec.source), end(spec.sink), spec)
+                f.legs[spec.name] = leg
+        else:
+            f.src, f.dst = end(decl.source), end(decl.sink)
+            if decl.reversible:
+                f.kind = 'reversible'
+                f.legs['forward'] = LegRT(next(self.any_numbers), f, 'forward', f.src, f.dst)
+                f.legs['backward'] = LegRT(next(self.any_numbers), f, 'backward', f.dst, f.src)
+        return f
+
+    def flows_ever(self, end):
+        """Every flow that the program can make that can meet an endpoint: of an occurrence's store,
+        the occurrence's own flows; else each flow of a member and each flow of any occurrence of an
+        event of a member (`_any_flows`)."""
+        holder = _holder(end.cell.owner)
+        if isinstance(holder, Occ):
+            if holder.ordinal < 0:
+                return self._any_flows(holder)
+            return [f for (owner, _), f in self.flow_at.items() if owner is holder]
+        found = [f for (owner, _), f in self.flow_at.items() if not isinstance(_holder(owner), Occ)]
+        for ent in self.ents.values():
+            for event in ent.template.events:
+                found += self._any_flows(self.any_occurrence(ent, event))
+        return found
+
+    def definitions_of(self, cell):
+        """Every definition that the program can make of a value of a member or of the root: the
+        formula that it is declared with, then each that a stage can give it (`definitions_ever`),
+        None for a number in place of a formula, each once; none for a value that never holds a
+        formula. While the setup makes the members, no stage has run: a value has the formula that it
+        holds."""
+        if self.declared_formulas is None:
+            present = self.view.cells.get(cell)
+            return (present,) if isinstance(present, FormulaV) else ()
+        if self.made_definitions is None:
+            self.made_definitions = False  # a target that reads a floor would loop
+            self.made_definitions = self.definitions_ever()
+        if self.made_definitions is False:
+            raise NotCovered('a target of a definition that the run chooses by a comparison')
+        made = self.made_definitions.get(cell, ())
+        declared = self.declared_formulas.get(cell)
+        if declared is None and all(f is None for f in made):
+            return ()
+        found = {}
+        for f in (declared, *made):
+            if f is None:
+                found.setdefault(None, f)
+                continue
+            names = tuple(sorted((name, id(value)) for name, value in f.scope.extra.items()))
+            found.setdefault((show(f.expr), id(f.scope.this), id(f.scope.occ), names), f)
+        return tuple(found.values())
+
+    def definitions_ever(self):
+        """{cell: [FormulaV or None, ...]}: each definition that a stage of the program can make of a
+        value of a member or of the root, a formula or a number in place of a request's or a
+        capacity's formula. A stage of the setup in its scope; a stage of an event on each member
+        that has the event, in each scope of any of its occurrences (`_any_scopes`); a trigger only
+        starts. A keyed target names each member that its key can select (`Ev.selection`). A
+        definition of what an occurrence holds counts nowhere: its event declares its floor."""
+        bodies = [(self.model.setup, Scope())]
+        for ent in self.ents.values():
+            for event in ent.template.events:
+                for scope in self._any_scopes(self.any_occurrence(ent, event)):
+                    bodies += [(step.body, scope) for step in event.steps if isinstance(step, After)]
+        found = {}
+        for body, scope in bodies:
+            for s in _statements(body):
+                if not isinstance(s, Assign) or not isinstance(s.value, E):
+                    continue
+                formula = s.value._k == 'formula'
+                if not formula and not (s.target._k == 'attr' and s.target._a[1] in ('request', 'capacity')):
+                    continue
+                ev = Ev(self, self.view, scope)
+                try:
+                    cells = ev.selection(s.target)
+                    cells = [ev.ref(s.target)] if cells is None else cells
+                except RunFailed as e:
+                    raise NotCovered(f'{show(s.target)}: a target that the run chooses ({e})') from None
+                for cell in cells:
+                    if isinstance(cell, Cell) and not isinstance(_holder(cell.owner), Occ):
+                        found.setdefault(cell, []).append(FormulaV(s.value._a[0], scope) if formula else None)
+        return found
 
     def key_of(self, member, view):
         """The natural key of a member: its occurrence's start time, or its zero-based creation number."""
@@ -1766,22 +1674,31 @@ class Run:
         """The times of the trace entries of one kind (and one label)."""
         return [e[1] for e in self.trace if e[0] == kind and (name is None or e[2] == name)]
 
+    def residues(self):
+        """The total residue of the contacts of each stock that has one (`_place`), by its name."""
+        found = Counter()
+        for e in self.ledger:
+            if e[0] == 'residue':
+                found[label(e[2])] += e[3]
+        return {name: amount for name, amount in found.items() if amount}
+
     def conservation(self):
-        """The account of every store: what is held equals what came in less what went out."""
+        """The account of every store: what is held equals what came in less what went out, with the
+        residues of the contacts (`_place`)."""
         held = sum((self.view.cells[c] for c in self.stores), Fraction(0))
         tot = Counter()
         for e in self.ledger:
             if e[0] == 'flow':
                 tot['from_source'] += e[6] if e[4] is None and e[5] is not None else 0
                 tot['to_sink'] += e[6] if e[5] is None and e[4] is not None else 0
-            elif e[0] in ('opening', 'write'):
+            elif e[0] in ('opening', 'write', 'residue'):
                 tot[e[0]] += e[3]
             elif e[0] == 'edit':
                 tot['write'] += e[3]  # an edit is also a direct transfer from or to outside
-        expected = tot['opening'] + tot['write'] + tot['from_source'] - tot['to_sink']
+        expected = tot['opening'] + tot['write'] + tot['residue'] + tot['from_source'] - tot['to_sink']
         return {
             'held': held,
-            **{k: tot[k] for k in ('opening', 'write', 'from_source', 'to_sink')},
+            **{k: tot[k] for k in ('opening', 'write', 'residue', 'from_source', 'to_sink')},
             'balanced': held == expected,
         }
 
@@ -1789,6 +1706,29 @@ class Run:
 def _in_unit(x, size):
     """A canonical number in the unit of the given size; anything that is not a number unchanged."""
     return x / size if isinstance(x, Fraction) else x
+
+
+class _Fixed(Ev):
+    """An evaluator for which the run gives each value that a name reads: the values that a declared
+    scale can take where the program fixes them (`Run.declared`)."""
+
+    def ref(self, e):
+        if e._k in ('name', 'attr'):
+            raise RunFailed('the run gives it')
+        return super().ref(e)
+
+
+def _statements(body):
+    """Each statement of a body, and of the bodies inside it."""
+    for s in body:
+        yield s
+        if isinstance(s, Branch):
+            yield from _statements(s.then)
+            yield from _statements(s.other)
+        elif isinstance(s, Switch):
+            for case in s.cases:
+                yield from _statements(case.body)
+            yield from _statements(s.default or ())
 
 
 def _holder(owner):

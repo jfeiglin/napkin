@@ -302,7 +302,7 @@ def test_a_flow_that_the_record_does_not_hold_is_not_recorded(everything):
     keys = () if everything else (Key('tank', ('water',)),)
     configuration = Configuration(Request(2, everything, keys))
     record = run(model.program, configuration)
-    (water,) = report(record, model.program, configuration, ['tank.water'], [2], model=model.declared).values
+    (water,) = report(record, model.program, configuration, ['tank.water'], [2], table=model.table).values
     assert water.values == pytest.approx((5,))
     (delivery,) = [used for used in water.trail if (used.kind, used.origin) == ('flow', 'clinic.delivery')]
     if everything:

@@ -13,18 +13,25 @@ from __future__ import annotations
 import math
 from fractions import Fraction
 
+import numpy as np
 import pytest
 
+from napkin.core.errors import ExpressionError, digits
 from napkin.engine import read, run
-from napkin.engine.timeline import Plan
-from napkin.engine.timeline.collections import Reduction
+from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline.collections import Collection, Stepped
+from napkin.engine.timeline.plan import RunPlan
+from napkin.model.compile import compile_text
 from napkin.program.build import (
     BOOL,
     SINK,
     Builder,
     TemplateHandle,
+    add,
+    after,
     assertion,
     count,
+    event,
     fall,
     fany,
     flow,
@@ -37,15 +44,21 @@ from napkin.program.build import (
     item,
     link,
     literal,
+    local,
     named,
+    param,
     q,
+    ref_to,
+    start,
     t,
     this,
     value,
 )
 from napkin.program.canonical import program_bytes
+from napkin.program.check import ProgramError
 from napkin.program.config import Configuration, InputValue, Request
 from napkin.program.record import Key, Unavailable
+from tests.engine.resume_parity import first_difference
 from tests.reference.from_program import run_of, value_at
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
@@ -68,19 +81,19 @@ def test_planning_a_sum_visits_its_members_once(monkeypatch):
     b.table('sites', sites, [{'id': f's{i}'} for i in range(80)])
     b.root(value('total', 'L', formula(fsum(sites.instances.double))))
     program = b.finish()
-    plan = Plan.of(program, Configuration(Request(1)))
+    plan = RunPlan(Plan.of(program, Configuration(Request(1))))
     visits = []
-    original = Reduction.reads
+    original = Collection.reads
 
-    def reads(reduction):
-        visits.append(reduction.name)
-        return original(reduction)
+    def reads(collection, plan=None):
+        visits.append(collection.name)
+        return original(collection, plan)
 
-    monkeypatch.setattr(Reduction, 'reads', reads)
+    monkeypatch.setattr(Collection, 'reads', reads)
     found = plan.expanded('total')
     assert found.leaves == {f'sites.s{i}.stock' for i in range(80)}
-    assert found.formulas == {'total', *plan.reductions, *(f'sites.s{i}.double' for i in range(80))}
-    assert visits == list(plan.reductions)
+    assert found.formulas == {'total', *plan.collections, *(f'sites.s{i}.double' for i in range(80))}
+    assert visits == list(plan.collections)
     assert at(run(program, Configuration(Request(1))), program, 'total', 0) == (160,)
 
 
@@ -237,7 +250,7 @@ def test_empty_reductions_have_their_meanings_and_min_and_max_fail_when_read():
         ),
     )
     failed = run(b.finish(), configured(1))
-    assert 'empty collection' in failed.failure.detail('message') and failed.failure.t == 0
+    assert failed.failure.detail('kind') == 'evaluation' and failed.failure.t == 0
 
 
 # ---- keys and keyed reads ---------------------------------------------------------------------------
@@ -322,7 +335,76 @@ def test_a_keyed_read_below_its_first_key_has_no_value_and_a_rate_that_reads_it_
     assert isinstance(before, Unavailable) and 'at(t)' in before.reason and after == 1
     failing = readings_program(rows)
     record = run(failing, configured(2))
-    assert 'at(t)' in record.failure.detail('message') and record.failure.t == 0
+    assert record.failure.detail('kind') == 'evaluation' and record.failure.t == 0
+
+
+def test_a_read_below_the_first_key_gives_the_key_with_the_digits_that_tell_it_apart():
+    """`:g` writes two keys one rounding apart alike; the reason of a read below the first key gives each
+    with its digits (`napkin.core.errors.digits`)."""
+    stepped = Stepped('readings.by(hour).at(t)', np.array([1.0, 2.0]), ('r0.factor', 'r1.factor'))
+    below = [math.nextafter(1.0, 0.0), math.nextafter(math.nextafter(1.0, 0.0), 0.0)]
+    reasons = []
+    for x in below:
+        with pytest.raises(ExpressionError) as refused:
+            stepped.place(x)
+        reasons.append(str(refused.value))
+    assert len(set(reasons)) == 2
+    assert all(digits(x) in reason for x, reason in zip(below, reasons, strict=True))
+
+
+PLACES = """scenario "No member"
+    horizon 1 h
+
+Place:
+    input need: L/h = 1 L/h
+    stock: L = 10 L in [0,]
+    flow use: this.stock -> SINK
+        request = REQUEST
+
+north: Place
+    need = 2 L/h
+south: Place
+    need = 3 L/h
+"""
+PLANNER = """
+planner:
+    share = solver:
+        inputs:
+            served = Place.instances
+        solve_for:
+            served.use.actual_rate
+        constraints:
+            CONSTRAINT
+        objective:
+            maximize(sum(served.use.actual_rate))
+"""
+EMPTY = 'max(Place.instances.where(need > 5 L/h).need)'
+BELOW = 'Place.instances.by(need).at(1 L/h).need'
+
+
+@pytest.mark.parametrize(
+    ('request_text', 'constraint'),
+    [
+        (EMPTY, None),
+        (BELOW, None),
+        ('this.need', f'sum(served.use.actual_rate) <= {EMPTY}'),
+        ('this.need', f'sum(served.use.actual_rate) <= {BELOW}'),
+        ('this.need', 'max(served.where(need > 5 L/h).use.actual_rate) <= 4 L/h'),
+        ('this.need', 'served.by(need).at(1 L/h).use.actual_rate <= 4 L/h'),
+    ],
+    ids=['request-max', 'request-at', 'solver-max', 'solver-at', 'unknown-max', 'unknown-at'],
+)
+def test_a_read_that_finds_no_member_stops_the_run_as_an_evaluation_wherever_it_is(request_text, constraint):
+    """`max` of an empty collection and a keyed read below its first key have no value: the run stops
+    at the read with the kind `evaluation`, in a request, in a declared solver's problem, and where
+    the solver reads its own unknowns through it (`Former`), as a formula of the record holds
+    `Unavailable` there."""
+    source = PLACES.replace('REQUEST', request_text)
+    if constraint is not None:
+        source += PLANNER.replace('CONSTRAINT', constraint)
+    model = compile_text(source, UNITS)
+    record = run(model.program, model.configuration)
+    assert (record.failure.t, record.failure.detail('kind')) == (0, 'evaluation')
 
 
 # ---- literals, assertions, initializers -------------------------------------------------------------
@@ -352,7 +434,84 @@ def test_a_literal_collection_reduces_its_members_and_names_each_once():
     assert at(record, program, 's.running', 0) == (1,)
     agrees_with_the_oracle(program, configured(1), ['s.total'], [0, 1])
     twice = run(stations('p2', 'p2'), configured(1))
-    assert 'names p2 twice' in twice.failure.detail('message') and twice.failure.t == 0
+    assert twice.failure.detail('kind') == 'member_twice' and twice.failure.t == 0
+
+
+def looking(spelled):
+    """A literal that names one pump twice, and the time at which the run reads it first. 'python' and
+    'text': an event whose local collection is the literal of its two pump parameters, which its stage
+    reads at 1 h; the setup starts it at 0 h with p1 for both. 'trigger': a trigger that starts its own
+    event at 2 h with an argument that reads the literal of a station's two links, both to p2."""
+    if spelled != 'python':
+        found = compile_text(LOOKING[spelled], UNITS)
+        return found.program, found.configuration, {'text': 1, 'trigger': 2}[spelled]
+    b = Builder(UNITS)
+    pump = b.template('Pump', input_('rate', 'L/h', 1), input_('running', BOOL, True))
+    for name in ('p1', 'p2'):
+        b.member(pump, name)
+    yard = b.entity(
+        'yard',
+        value('seen', '', 0),
+        event(
+            'look',
+            param('a', ref_to('Pump')),
+            param('b', ref_to('Pump')),
+            value('pumps', group_of('Pump'), literal(local.a, local.b)),
+            after(q(1, 'h'), add(this.seen, count(local.pumps.running))),
+        ),
+    )
+    b.setup(start(yard.look, named('p1'), named('p1')))
+    return b.finish(), configured(3), 1
+
+
+PUMPS_TEXT = """scenario "A literal that names one pump twice"
+    horizon 3 h
+Pump:
+    input rate: L/h = 1 L/h
+    input running: bool = true
+p1: Pump
+p2: Pump
+"""
+LOOKING = {
+    'text': PUMPS_TEXT
+    + """yard:
+    seen: number = 0
+    look = event(a: Pump, b: Pump):
+        pumps = <a, b>
+        after 1 h:
+            this.seen += count(pumps.running)
+yard.look.start(p1, p1)
+""",
+    'trigger': PUMPS_TEXT
+    + """Station:
+    primary: Pump
+    backup: Pump
+s: Station
+    primary = p2
+    backup = p2
+yard:
+    seen: number = 0
+    alarm = event(n: number):
+        when t >= 2 h:
+            this.alarm.start(count(<s.primary, s.backup>.running))
+        after 0 h:
+            this.seen = n
+""",
+}
+
+
+@pytest.mark.parametrize('spelled', ['python', 'text', 'trigger'])
+def test_a_literal_that_names_a_member_twice_stops_the_run_where_the_run_reads_it(spelled):
+    """A literal that names a member twice, in a stage of an occurrence (which the plan binds as the
+    occurrence starts) or in the body of a trigger (which it binds as it is made), stops the run with
+    `member_twice` where the run first reads it (`Plan.fail`), rather than at its start or not at all.
+    A second run of the same plan stops alike: the first left nothing in the plan."""
+    program, configuration, read_at = looking(spelled)
+    plan = Plan.of(program, configuration)
+    first = Run(plan).run()
+    assert first.failure is not None and first.failure.detail('kind') == 'member_twice'
+    assert first.failure.t == read_at
+    assert first_difference(first, Run(plan).run()) is None
 
 
 def test_an_assertion_over_inputs_is_checked_once_at_the_start():
@@ -368,7 +527,8 @@ def test_an_assertion_over_inputs_is_checked_once_at_the_start():
 
 def test_initializers_follow_their_dependencies_across_members_and_a_cycle_fails():
     """y is declared before x, and reads it. Each cell starts one above the cell before it, through
-    a chain of links over 3,000 rows (no recursion follows it)."""
+    a chain of links over 3,000 rows (no recursion follows it). Two values that read each other are
+    refused before a run."""
     b = Builder(UNITS)
     b.entity('first', value('y', 'L', named('second').x * 2))
     b.entity('second', value('x', 'L', 3))
@@ -383,8 +543,11 @@ def test_initializers_follow_their_dependencies_across_members_and_a_cycle_fails
     b = Builder(UNITS)
     b.entity('first', value('y', 'L', named('second').x * 2))
     b.entity('second', value('x', 'L', named('first').y + q(1, 'L')))
-    record = run(b.finish(), configured(0))
-    assert 'reads itself' in record.failure.detail('message')
+    with pytest.raises(ProgramError) as raised:
+        b.finish()
+    [found] = raised.value.diagnostics
+    assert (found.code, found.part) == ('cycle', 'first.y')
+    assert 'first.y reads second.x reads first.y' in found.message
 
 
 # ---- many rows on arrays ----------------------------------------------------------------------------

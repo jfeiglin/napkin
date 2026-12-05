@@ -3,16 +3,26 @@
 The rates are the engine's own; the expected values come from the closed forms of the models in
 `tests/dynamics/models.py`: a linear field has its matrix as its derivative, the mixed model's level
 moves at supply + boost / 1 h - k x while its gate is open, and the pond, which the engine runs on the
-sparse integrator, at r + k (top - x) - d x."""
+sparse integrator, at r + k (top - x) - d x. Where a request is below zero, as one flow of logistic
+growth asks above its capacity, a run stops, and the field has no value."""
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
 
-from napkin.dynamics import STABLE, configured, equilibria, started, vector_field
+from napkin.dynamics import (
+    STABLE,
+    OutsideDomain,
+    configured,
+    equilibria,
+    equilibrium_at,
+    started,
+    vector_field,
+)
+from napkin.engine.failures import InternalFault, SimulationError
 from napkin.program.config import ConfigurationError
-from tests.dynamics.models import CENTRE, fold_in_time, linear, mixed, pond, scheduled
+from tests.dynamics.models import CENTRE, fold_in_time, linear, logistic, mixed, pond, scheduled
 
 A = ((-1.0, -2.0), (2.0, -1.0))
 K, SUPPLY = 0.5, 4.0  # the drain rate (1/h) and the supply (people/h) of the mixed model
@@ -89,3 +99,38 @@ def test_a_set_on_the_sparse_integrator_gives_its_field():
     assert rest.value('pond.x') == pytest.approx((rain + k * top) / (k + d), abs=1e-9)
     assert rest.eigenvalues[0].real == pytest.approx(-(k + d), rel=1e-6)
     assert rest.stability == STABLE
+
+
+def test_a_check_of_the_engine_that_fails_is_no_state_outside_the_domain(monkeypatch):
+    """A failure of the program at a state leaves the field with no value there (`OutsideDomain`). A
+    fault of the engine (`InternalFault`) is no state outside the domain: it leaves the field as it
+    is."""
+    field = vector_field(*linear(A))
+    x = np.array([CENTRE, CENTRE])
+
+    def failing(error):
+        def rates(t, y):
+            raise error
+
+        return rates
+
+    monkeypatch.setattr(field.engine, 'rates', failing(SimulationError('the rates fail', kind='bad_setting')))
+    with pytest.raises(OutsideDomain):
+        field(x)
+    monkeypatch.setattr(field.engine, 'rates', failing(InternalFault('the rates fail')))
+    with pytest.raises(InternalFault):
+        field(x)
+
+
+def test_the_field_has_no_value_where_a_request_is_below_zero():
+    # One flow asks x (K - x) / (K T), with K = 10 people and T = 5 h. Above K the request is below
+    # zero, and a run stops there (`bad_setting`). The derivative at K takes the backward difference.
+    field = vector_field(*logistic(one_flow=True))
+    assert field(np.array([9.0]))[0] == pytest.approx(9.0 * (10 - 9.0) / 10 / 5, abs=1e-12)
+    for x in (10.001, 11.0):
+        with pytest.raises(OutsideDomain, match=r'pop\.grow asks'):
+            field(np.array([x]))
+    assert field.jacobian(np.array([10.0])) == pytest.approx(np.array([[-0.2]]), rel=1e-5)
+    rest = equilibrium_at(field, np.array([10.0]))
+    assert (rest.stability, rest.kink) == (STABLE, False)
+    assert rest.eigenvalues[0].real == pytest.approx(-0.2, rel=1e-5)

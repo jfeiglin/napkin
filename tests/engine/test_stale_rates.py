@@ -14,7 +14,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, resume
+from napkin.engine.timeline import Plan, Run, dumps, loads, resume
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -39,7 +39,7 @@ from napkin.program.build import (
     value,
     when,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
 from tests.engine.test_checkpoints import in_a_fresh_process
@@ -57,11 +57,11 @@ STORES = {  # start, lower, upper
     'small': (2, 0, 8),
 }
 LOOK = 'ops.look.step[0]'  # the reading stage, where the runs with an edit stop
-BEFORE_SETUP = 'is read before'  # a result has no value until the setup commits
-# Where local sharing has no answer, the oracle has none (`NotCovered`) and the engine stops, naming
-# the stores; both find it where the flows first settle, after the setup's commit, from the state that
+BEFORE_SETUP = 'is read before'  # the oracle's words: a result has no value until the setup commits
+# Where local sharing has no answer, the oracle has none (`NotCovered`) and the engine stops by the kind
+# of its rule; both find it where the flows first settle, after the setup's commit, from the state that
 # the setup leaves (`run.Run.prepare`).
-NO_ANSWER = ('ring of stores', 'a request at an endpoint that the route')
+NO_ANSWER = {'sharing_undetermined', 'sharing_undefined'}
 
 
 def rate(number):
@@ -276,21 +276,22 @@ def compare(seed, edit=False):
         return
     exact = None
     for record in engine_records(program, configuration, change if edit else None):
-        message = None if record.failure is None else record.failure.detail('message')
-        if message is not None and record.failure.t == 0 and any(reason in message for reason in NO_ANSWER):
+        kind = None if record.failure is None else record.failure.detail('kind')
+        if kind in NO_ANSWER and record.failure.t == 0:
             continue
         if oracle is None:  # the setup fails
-            assert message is not None and record.failure.t == 0, (seed, str(failed))
+            assert kind is not None and record.failure.t == 0, (seed, str(failed))
             continue
         if failed is not None:
-            assert message is not None, (seed, str(failed))
+            assert kind is not None, (seed, str(failed))
+            message = record.failure.detail('message')
             assert record.failure.t == pytest.approx(float(oracle.view.t)), (seed, str(failed), message)
-            assert (BEFORE_SETUP in message) == (BEFORE_SETUP in str(failed)), (seed, str(failed), message)
-            if BEFORE_SETUP in message:
+            assert (kind == 'read_too_early') == (BEFORE_SETUP in str(failed)), (seed, str(failed), message)
+            if kind == 'read_too_early':
                 assert oracle.view.t == 0, (seed, message)
             horizon = oracle.view.t - Fraction(1, 10**9)  # what happens at the failure is not compared
         else:
-            assert message is None, (seed, message)
+            assert kind is None, (seed, record.failure.detail('message'))
             horizon = Fraction(HORIZON)
         times = [time for time in TIMES if time < horizon]
         if exact is None:
@@ -351,8 +352,8 @@ def seen(program, record, at):
 
 
 def failure(record):
-    """(the time of the failure of a run, its message), or (None, '') for a run that finished."""
-    return (None, '') if record.failure is None else (record.failure.t, record.failure.detail('message'))
+    """(the time of the failure of a run, its kind), or (None, None) for a run that finished."""
+    return (None, None) if record.failure is None else (record.failure.t, record.failure.detail('kind'))
 
 
 PIPE = named('tank').pipe
@@ -422,8 +423,8 @@ def test_a_rate_read_in_the_setup_is_read_before_the_flows_first_settle():
     b.entity('ops', value('seen', 'L/h', -1))
     b.setup(assign(named('ops').seen, PIPE.actual_rate))
     record = run(b.finish(), Configuration(Request(1)))
-    at, message = failure(record)
-    assert at == 0 and 'tank.pipe.actual_rate is read before' in message and 'setup' in message
+    assert failure(record) == (0, 'read_too_early')
+    assert 'tank.pipe.actual_rate' in record.failure.detail('message')
 
 
 def deliveries(*look, fired=None):

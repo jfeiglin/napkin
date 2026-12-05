@@ -1,0 +1,20 @@
+# Section 3.2 of the audit. pulse_three_answers.scn with an endpoint capacity that never binds.
+# At the audit the capacity made the plan choose Sparse, and `seen` read 0 L at 19 h in place of
+# 2 L, with no failure. Since L3 the plan chooses Component; both read 2 L (Sparse since repair 1).
+# tests/audit/test_repro_feedback.py runs this model on Sparse too.
+scenario "A pulse beside an endpoint capacity that never binds"
+    horizon 19 h
+
+tank:
+    clock: L = 0 L
+    x: L = 0 L in [0 L,]
+        outflow.capacity = 1000 L/h
+    seen: L = 0 L
+    flow tick: SOURCE -> this.clock
+        request = 1 L/h
+    flow up: SOURCE -> this.x
+        request = 2 L/h
+    flow down: this.x -> SINK
+        request = formula(this.clock * 0.2 / (1 h))
+    flow mark: SOURCE -> this.seen
+        request = formula(1 L/h if this.x > 9.9 L else 0 L/h)

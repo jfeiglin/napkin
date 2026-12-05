@@ -1,26 +1,27 @@
-"""A store on a bound is released by one rule in every method (`napkin/engine/departure.py`, `settle`).
+"""A store on a bound is released by one test in every method (`napkin/engine/surfaces.py`, `released`).
 
-The rule (docs/design/decisions.md, change 10): a store rests on a bound while its rates keep it
-there; where its rates with it held move it off, it is free just after; where its rates with it free
-move it back past the bound that it left, no rates hold just after the moment, and the run stops by
-name. A net rate within the accuracy of the rates is no departure.
+The rule (rule E, docs/language/flows-and-solvers.md): one solve with each store held on its bounds
+decides. A store whose net rate with it held moves it off by more than the band of a release
+(`numerics.RELEASE_FACTOR` of the traffic at the store) is free just after; every other store stays
+on its bound. Under rule E the rates are the same with the store free: the face that the net rate
+leaves limits nothing.
 
 The model: a tank of 1 L that empties at 1 h, whose inflow and outflow are flows with legs. Local
 sharing at the empty tank has a closed form (groups in supply order); the test takes it from the
-general solver instead (`selection.select`), whose answers the rule must hold too. Its inflow reads a
-moving clock (the sparse integrator) or nothing that moves (lines). Held at its lower bound, the tank
-gives its outflow what comes in: 1 L/h of the 2 L/h that it asks.
+general path instead (`sharing.general`, the sweeps of rule E). Its inflow reads a moving clock (the
+sparse integrator) or nothing that moves (lines). Held at its lower bound, the tank gives its outflow
+what comes in: 1 L/h of the 2 L/h that it asks.
 
-The general solver holds each claim only to `selection.FEASIBLE` of its size. A wrapper of `select`
-gives the outflow's served fraction short by a part `slack` of itself, as the solver may, after the
-solver has measured its own answer, so that the slack is in no measured error:
+A wrapper of the general path gives the outflow's served fraction short by a part `slack` of itself,
+which no answer of rule E does:
 
-- within the solver's accuracy (1e-10), the tank stays on its bound in both methods, and the
-  departure that the rates cannot decide is a near-tie of the trace;
-- beyond it (1e-6), the tank held fills, so it is released; free, its outflow takes 2 L/h and empties
-  it back past its bound. Both methods stop by name at 1 h, and neither lets the tank fall below its
-  bound. (The sparse integrator had its own copy of the rule, without the second part: it released
-  the tank and let it fall at 1 L/h for the rest of the run.)
+- within the band of a release (1e-13), the tank stays on its bound in both methods;
+- beyond it (1e-6), the tank held fills, so it leaves its bound at 1 h in both methods, and neither
+  lets it fall below its bound. Lines keeps the rates of the one solve: free, the tank rises at the
+  slack. The sparse integrator also finds its rates again with the tank free (`surfaces.held_flags`),
+  where the wrapper gives the outflow the 2 L/h that it asks, which empties the tank back past its
+  bound: it stops by name. (It once had its own copy of the rule: it released the tank and let it
+  fall at 1 L/h for the rest of the run.)
 """
 
 from __future__ import annotations
@@ -28,9 +29,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from napkin.engine import departure
-from napkin.engine.errors import SimulationError
-from napkin.engine.timeline import Plan, Run, network
+from napkin.engine import sharing, surfaces
+from napkin.engine.failures import SimulationError
+from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
@@ -68,22 +69,21 @@ tank:
 
 
 def with_slack(monkeypatch, slack):
-    """The general solver, giving each served fraction inside its bounds short by `slack` of itself
-    after the solver has measured its answer. Gives the number of such fractions of each call."""
-    monkeypatch.setattr(network.Instant, '_groups', lambda self, part: None)  # the general solver
-    real = network.select
+    """The general path, giving each served fraction inside its bounds (0 and 1, its target 1) short
+    by `slack` of itself. Gives the number of such fractions of each call."""
+    monkeypatch.setattr(sharing, 'groups', lambda part: None)  # the general path
+    real = sharing.general
     calls = []
 
-    def select(rows, lower, upper, tiers, prefs, target, own_scales=1.0, measure=None):
-        found = real(rows, lower, upper, tiers, prefs, target, own_scales, measure)
-        lower, upper, target = (np.asarray(x, dtype=float) for x in (lower, upper, target))
-        inside = (found != 0) & (found != lower) & (found != upper) & (found != target)
+    def general(part):
+        found = real(part)
+        inside = (found != 0) & (found != 1)
         calls.append(int(inside.sum()))
         found = found.copy()
         found[inside] *= 1 - slack
         return found
 
-    monkeypatch.setattr(network, 'select', select)
+    monkeypatch.setattr(sharing, 'general', general)
     return calls
 
 
@@ -93,34 +93,34 @@ def ran(moving):
 
 
 @pytest.mark.parametrize('moving, method', CASES)
-def test_slack_within_the_solvers_accuracy_keeps_the_empty_tank_on_its_bound(monkeypatch, moving, method):
-    calls = with_slack(monkeypatch, 1e-10)
+def test_slack_within_the_band_of_a_release_keeps_the_empty_tank_on_its_bound(monkeypatch, moving, method):
+    calls = with_slack(monkeypatch, 1e-13)
     live, record = ran(moving)
     assert live.ways.sets[live.ways.set_of['tank.water']][0].way == method
     assert record.failure is None
-    assert any(calls), 'the general solver gave the outflow a fraction inside its bounds'
+    assert any(calls), 'the general path gave the outflow a fraction inside its bounds'
     water = record.history(Key('tank', ('water',)))
     for at in (1.5, 2, 3, HORIZON):
-        assert abs(water.at(at)) <= 1e-9, (at, water.at(at))
+        assert water.at(at) == 0, (at, water.at(at))
     # 2 L/h until the tank is empty at 1 h, then the 1 L/h that comes in.
     assert record.history(Key('tank', ('used',))).at(HORIZON) == pytest.approx(5, rel=1e-8)
-    ties = [entry for entry in record.trace if entry.kind == 'settle' and entry.part == 'tank.water']
-    assert ties and all(entry.detail('departure') is not None for entry in ties)
 
 
 @pytest.mark.parametrize('moving, method', CASES)
-def test_a_tank_that_held_fills_and_free_empties_past_its_bound_stops_by_name(monkeypatch, moving, method):
+def test_a_tank_that_held_fills_leaves_its_bound_and_never_falls_below_it(monkeypatch, moving, method):
     with_slack(monkeypatch, 1e-6)
     _, record = ran(moving)
-    assert record.failure is not None
-    message = record.failure.detail('message')
-    assert message.startswith('tank.water: local sharing has no rates that hold just after the moment'), (
-        message
-    )
-    assert 'held at its lower bound' in message and 'switch back and forth at its bound' in message
-    assert record.failure.t == pytest.approx(1.0, abs=1e-6)
     water = record.history(Key('tank', ('water',)))
-    assert water.at(record.failure.t) >= -1e-9
+    if method == 'sparse':
+        # No rates hold just after the moment at the lower bound of tank.water.
+        assert record.failure.detail('kind') == 'chattering'
+        assert record.failure.detail('message').startswith(surfaces.no_rates('tank.water', True))
+        assert record.failure.t == pytest.approx(1.0, abs=1e-6)
+        assert water.at(record.failure.t) >= -1e-9
+    else:
+        assert record.failure is None, record.failure
+        for at in (1.5, 2, 3, HORIZON):
+            assert water.at(at) == pytest.approx(1e-6 * (at - 1), rel=1e-6), (at, water.at(at))
 
 
 def test_the_rule_leaves_each_bound_on_its_own():
@@ -130,7 +130,7 @@ def test_the_rule_leaves_each_bound_on_its_own():
     def nets(low, high, watched):
         return np.array([1.0, 1.0])
 
-    low, high = departure.settle([True, True], [False, True], nets, str)
+    low, high = surfaces.held_flags([True, True], [False, True], nets, str)
     assert low.tolist() == [False, False] and high.tolist() == [False, True]
 
 
@@ -141,9 +141,8 @@ def test_the_rule_stops_where_a_released_store_moves_back_past_its_bound():
         return np.array([1e-6 if low[0] else -1.0])
 
     with pytest.raises(SimulationError) as stopped:
-        departure.settle([True], [False], nets, lambda i: 's')
-    assert str(stopped.value) == departure.no_rates('s', True)
-    assert 'held at its lower bound' in str(stopped.value)
+        surfaces.held_flags([True], [False], nets, lambda i: 's')
+    assert stopped.value.kind == 'chattering' and str(stopped.value) == surfaces.no_rates('s', True)
 
 
 def test_the_rule_releases_until_the_flags_stay():
@@ -155,7 +154,7 @@ def test_the_rule_releases_until_the_flags_stay():
         reads.append((low.tolist(), high.tolist()))
         return np.array([1.0, 1.0 if not low[0] else -1.0])
 
-    low, high = departure.settle([True, True], [False, False], nets, str)
+    low, high = surfaces.held_flags([True, True], [False, False], nets, str)
     assert low.tolist() == [False, False] and high.tolist() == [False, False]
     assert reads == [
         ([True, True], [False, False]),

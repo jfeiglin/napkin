@@ -8,7 +8,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.model import semantic as s
-from napkin.model.compile import library_units
+from napkin.model.compile import compile_text, library_units
 from napkin.model.language.parse import parse
 from napkin.model.language.problems import LanguageError
 from napkin.model.library import empty_library
@@ -145,8 +145,15 @@ def test_a_distribution_converts_its_arguments_to_one_unit():
 
 
 def test_an_input_range_must_hold_the_support_of_its_distribution():
-    refused('input x = uniform(1 h, 3 h).draw() in [2 h, 12 h]\n', 'range', 1)
-    refused('input x = normal(2 h, 1 h).draw() in [0 h, 12 h]\n', 'range', 1)
+    """The analysis keeps a written range; that it holds the support is the program's rule, which the
+    compiler refuses at the input."""
+    for text in (
+        'input x = uniform(1 h, 3 h).draw() in [2 h, 12 h]\n',
+        'input x = normal(2 h, 1 h).draw() in [0 h, 12 h]\n',
+    ):
+        with pytest.raises(LanguageError) as caught:
+            compile_text(text, UNITS)
+        assert [(p.code, p.line, p.column) for p in caught.value.problems] == [('range', 1, 1)]
     value = root('input x = uniform(1 h, 3 h).draw() in [1 h, 12 h]\n', 'x')
     assert value.upper == s.Const(12, value.type)
 
@@ -403,7 +410,6 @@ def test_a_status_display_keeps_its_cases_in_written_order_with_their_texts():
         ('x = 1\nx = 2\n', 'duplicate_name', 2),
         ('x: L\n', 'no_value', 1),
         ('x = this.y\n', 'unknown_name', 1),
-        ('x = y.diff(z)\n', 'not_in_v1', 1),
     ],
 )
 def test_the_declared_model_refuses_with_a_code_and_a_line(text, code, line):
@@ -427,5 +433,9 @@ def test_a_cycle_of_starting_values_is_refused():
     ],
 )
 def test_a_flow_is_refused_with_a_code(member, code):
+    """A flow is refused by the analysis or, once it is a program, by the program's checker
+    (`flow_end` of a number that is no store, `flow_units` of two dimensions): by the compiler."""
     text = 'tank:\n    input rate: L/h = 3\n    level = formula(this.water)\n    water: L = 8\n    energy: Wh = 1\n'
-    refused(text + textwrap.indent(member, '    '), code)
+    with pytest.raises(LanguageError) as caught:
+        compile_text(textwrap.dedent(text + textwrap.indent(member, '    ')), UNITS)
+    assert code in caught.value.codes, caught.value

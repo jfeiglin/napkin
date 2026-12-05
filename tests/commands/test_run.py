@@ -304,6 +304,7 @@ def test_napkin_run_lists_no_occurrence_and_reads_one_by_its_id(tmp_path, capsys
     ]
 
 
+@pytest.mark.smoke
 def test_the_tank_of_the_spec_delivers_3_litres_an_hour_until_2_h_40_min(tmp_path, capsys):
     """8 L at 3 L/h: empty at 8/3 h = 2 h 40 min; the request stays 3 L/h and the capacity 5 L/h."""
     model = package(tmp_path / 'tank', TANK, UNITS)
@@ -380,6 +381,23 @@ def test_a_run_that_stops_prints_the_values_before_it_stopped_then_why(tmp_path,
     text_mode = napkin(capsys, 'run', model)
     assert text_mode.code == 1
     assert text_mode.err.splitlines()[-1].endswith('[run]')
+
+
+def test_a_part_that_the_engine_does_not_run_prints_its_reason(tmp_path, capsys):
+    """A formula reads a capacity that the flow leaves out: the run stops at its start with a failure
+    of the kind `outside`, and the command prints the reason and no table."""
+    text = TANK.replace('        capacity = 5 L/h\n', '').replace(
+        '    readonly water: L = 8 in [0, 20]\n',
+        '    readonly water: L = 8 in [0, 20]\n    seen: formula(L/h) = formula(clinic.delivery.capacity)\n',
+    )
+    model = package(tmp_path / 'refused', text, UNITS)
+    found = napkin(capsys, 'run', model, '--json')
+    assert found.code == 1
+    (problem,) = found.doc['diagnostics']
+    assert (problem['code'], problem['message']) == (
+        'engine',
+        'the engine does not run this: tank.seen: clinic.delivery.capacity, a capacity left out, has no value',
+    )
 
 
 @pytest.mark.parametrize(

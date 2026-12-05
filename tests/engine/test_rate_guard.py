@@ -6,16 +6,17 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from scipy.integrate import Radau
-from scipy.integrate._ivp.radau import C
 
-from napkin.core import expr
 from napkin.engine.continuous import rate_guard
+from napkin.engine.continuous.scipy_adapter import C
 from napkin.engine.continuous.transfers import CollocationRates, radau_amount
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.field import at_start
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.engine.timeline.declared import MovingDeclared
 from napkin.engine.timeline.rate_scope import rate_node
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.record import Key
+from tests import texts
 from tests.engine.test_public_engine import compiled
 from tests.engine.test_threshold_transfer_placement import use_method
 
@@ -27,7 +28,7 @@ yard:
     water: L = 0 L
 """)
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare()
+    at_start(run)
     g = rate_guard.RateGuard(run, {}, {}, None)
     g.rates.append(('input', node, (0,)))
     return g
@@ -42,7 +43,7 @@ class Entries:
 
 
 def test_a_retried_trial_keeps_accepted_collocation_transfers_and_all_solver_work():
-    g = guard(expr.read('t ** 3'))
+    g = guard(texts.read('t ** 3'))
     # Make a trial with a simple field so Radau accepts a long step itself.
     evaluations = []
 
@@ -98,7 +99,7 @@ def test_rejecting_a_trial_with_cached_newton_factors_matches_a_clean_half_step(
 
 def test_a_later_unavailable_bound_cannot_hide_an_earlier_material_interval():
     # Valid on the left half. The full estimate cannot prove a finite range to the right.
-    g = guard(expr.read('exp(800*t)'))
+    g = guard(texts.read('exp(800*t)'))
     solver = SimpleNamespace(t_old=0.0, t=1.0, rtol=1e-9, atol=[1e-10], y=[0.0], y_old=[0.0])
     assert g.check(solver) is None
     solver.t = 0.5
@@ -107,7 +108,7 @@ def test_a_later_unavailable_bound_cannot_hide_an_earlier_material_interval():
 
 def test_a_finite_but_undecidable_opening_subdivides_to_crossing():
     # The interval prover has no branch refinement for a general membership predicate.
-    g = guard(expr.read('1 if within(t, 0, 1) else 10'))
+    g = guard(texts.read('1 if within(t, 0, 1) else 10'))
     solver = SimpleNamespace(t_old=0.0, t=1.0, rtol=1e-9, atol=[1e-10], y=[0.0], y_old=[0.0])
     assert g.check(solver) is None
     solver.t = g.crossing
@@ -141,7 +142,7 @@ def test_an_unresolved_rate_at_the_minimum_solver_step_keeps_the_accepted_trial(
     solver = Radau(
         lambda t, y: [1.0], start, [0.0], end, first_step=end - start, rtol=1e-9, atol=np.array([1e-10])
     )
-    g = guard(expr.read('1e8 * exp(-((t-100000000.0000005)/1e-7)**2)'))
+    g = guard(texts.read('1e8 * exp(-((t-100000000.0000005)/1e-7)**2)'))
     assert rate_guard.step(solver, g) is None
     step = solver.dense_output()
     assert solver.status == 'running' and step.t == start + 10 * np.spacing(start)
@@ -181,7 +182,7 @@ def test_outward_bounds_enclose_small_log1p_and_expm1():
     import math
 
     for name in ('log1p', 'expm1'):
-        lower, upper = g.prove.over({'t': (1e-17, 2e-17)})(expr.read(f'{name}(t)'))
+        lower, upper = g.prove.over({'t': (1e-17, 2e-17)})(texts.read(f'{name}(t)'))
         fn = getattr(math, name)
         assert lower <= fn(1e-17) <= fn(2e-17) <= upper
 
@@ -189,7 +190,7 @@ def test_outward_bounds_enclose_small_log1p_and_expm1():
 def test_a_pulse_due_to_roundoff_marks_the_accepted_step():
     # In real arithmetic the inflow is constant. Its floating evaluation
     # gives 16,384 extra units/h on (8191, 8192), between the stage nodes.
-    g = guard(expr.read('1e15 + (((1e20 + (t + 1)) - 1e20) - ((1e20 + t) - 1e20))'))
+    g = guard(texts.read('1e15 + (((1e20 + (t + 1)) - 1e20) - ((1e20 + t) - 1e20))'))
 
     def net(t, _y):
         return [1e15 + (((1e20 + (t + 1)) - 1e20) - ((1e20 + t) - 1e20)) - 1e15]
@@ -207,7 +208,7 @@ def test_a_pulse_due_to_roundoff_marks_the_accepted_step():
 
 
 @pytest.mark.parametrize('method', ('sparse', 'component', 'moving_declared'))
-def test_a_large_affine_through_flow_marks_roundoff_at_an_empty_store(method, monkeypatch):
+def test_a_large_affine_through_flow_marks_roundoff_at_an_empty_store(method):
     model = use_method(
         """scenario "An affine rate through an empty store"
     horizon 4 h
@@ -221,7 +222,6 @@ yard:
         request = 20000000 L/h
 """,
         method,
-        monkeypatch,
         'fill',
     )
     record = Run(Plan.of(model.program, model.configuration)).run()
@@ -249,7 +249,7 @@ yard:
         request = formula(10 L/h if t <= this.threshold else 0 L/h)
 """)
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare()
+    at_start(run)
     name = 'yard.fill.request'
     guard = rate_guard.RateGuard(run, {name: ('yard.water',)}, {'yard.water': 0}, rate_node)
     _, node, _ = guard.rates[0]
@@ -271,7 +271,7 @@ def test_outward_sum_bounds_hold_through_cancellation():
     g = guard(None)
     # The left-to-right floating sum loses both small addends. Its exact
     # mathematical sum, used in the derivative remainder, is two.
-    lo, hi = g.prove(expr.read('sum(1e20, 1, 1, -1e20)'))
+    lo, hi = g.prove(texts.read('sum(1e20, 1, 1, -1e20)'))
     assert lo <= 0 < 2 <= hi
 
 
@@ -288,7 +288,7 @@ yard:
         request = formula(10 L/h if {test} else 0 L/h)
 """)
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare()
+    at_start(run)
     name = 'yard.fill.request'
     g = rate_guard.RateGuard(run, {name: ('yard.water',)}, {'yard.water': 0}, rate_node)
     _, node, _ = g.rates[0]
@@ -304,7 +304,7 @@ yard:
     ('method', 'reinstall'),
     [('sparse', True), ('component', True), ('moving_declared', True), ('sparse', False)],
 )
-def test_a_pulse_on_the_selected_clock_arm_inside_its_band(method, reinstall, monkeypatch):
+def test_a_pulse_on_the_selected_clock_arm_inside_its_band(method, reinstall):
     import math
 
     # A narrower band also puts the start outside it. The clock contact then
@@ -330,7 +330,6 @@ yard:
         request = {rate}
 {change}""",
         method,
-        monkeypatch,
         'fill',
     )
     key = Key('yard', ('water',))
@@ -344,7 +343,7 @@ yard:
 
 @pytest.mark.parametrize('method', ('sparse', 'component', 'moving_declared'))
 @pytest.mark.parametrize('curved', (False, True))
-def test_two_close_clock_edges_or_a_curved_time_test_can_enclose_a_pulse(method, curved, monkeypatch):
+def test_two_close_clock_edges_or_a_curved_time_test_can_enclose_a_pulse(method, curved):
     window = '((t - 1.25006 h) / (1 h)) ** 2 < 0.0000000025' if curved else 't > 1.25001 h and t < 1.25011 h'
     model = use_method(
         f"""scenario "A short window"
@@ -355,7 +354,6 @@ yard:
         request = formula(10 L/h if {window} else 0 L/h)
 """,
         method,
-        monkeypatch,
         'fill',
     )
     key = Key('yard', ('water',))
@@ -375,7 +373,6 @@ yard:
         request = formula(10 L/h if t > 1.25001 h and t < 1.250010005 h else 0 L/h)
 """,
         'moving_declared',
-        monkeypatch,
         'fill',
     )
     batches = []
@@ -475,7 +472,7 @@ yard:
 def test_a_cell_bound_sees_the_halfway_error_that_a_whole_step_hides():
     # The quadratic through t**3 at the three Radau nodes integrates [0, 1] exactly, but [0, 0.5]
     # 0.003125 short. A cell has no nodes of its own: no bound may shrink the step's remainder to it.
-    g = guard(expr.read('t ** 3'))
+    g = guard(texts.read('t ** 3'))
     _, node, _ = g.rates[0]
     nodes = SimpleNamespace(t_old=0.0, h=1.0, leg_rates=tuple(float(c) ** 3 for c in C))
     assert radau_amount(nodes, 1.0, None) == pytest.approx(0.25, rel=1e-12)
@@ -518,7 +515,6 @@ yard:
         request = formula(10 L/h if {test} else 0 L/h)
 """,
             method,
-            monkeypatch,
             'fill',
         )
         checks.clear()
@@ -528,3 +524,29 @@ yard:
         assert not tuple(record.entries('rate_unresolved'))
         counts.append(len(checks))
     assert counts[1] <= 2 * counts[0]
+
+
+@pytest.mark.parametrize('method', ('sparse', 'component', 'moving_declared'))
+def test_a_switch_whose_two_moving_sides_turn_inside_a_step_gives_no_note(method):
+    # Both sides of the switch move with the clock, and their difference turns at 2.95 h, between its
+    # roots (5.9 ∓ √2.81) / 2 h: the step over that time does not hold the switch on one side
+    # (`RateGuard.holds`), so the guard of the authored rate reads the switch. On each cell of the step
+    # away from the roots, the guard decides the switch from its two moving sides together
+    # (`RateGuard._order`), and the rate there is one constant: the step needs no note. The request is
+    # 10 L/h outside the roots and 1 L/h between them.
+    model = use_method(
+        """scenario "A switch whose two sides turn inside a step"
+    horizon 6 h
+yard:
+    water: L = 0 L scale 1 L
+    flow fill: SOURCE -> this.water
+        request = formula(10 L/h if (t - 3 h) * (t - 3 h) / (1 h) > 1 h - t / 10 else 1 L/h)
+""",
+        method,
+        'fill',
+    )
+    record = Run(Plan.of(model.program, model.configuration)).run()
+    assert record.failure is None and record.end == 6
+    water = record.history(Key('yard', ('water',))).at(6)
+    assert water == pytest.approx(60 - 9 * np.sqrt(2.81), rel=1e-12)
+    assert not tuple(record.entries('rate_unresolved'))

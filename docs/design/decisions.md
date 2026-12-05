@@ -10,10 +10,18 @@ the entry says what replaced it.
 | D0 to D17 | The rulings of gate G0 (`scratch/rewrite/g0-decisions.md` at commit `af5428b`) | 2026-11-18 |
 | Changes 1 to 29 | "Changes after G0" in `scratch/rewrite/PLAN.md` at commit `af5428b` | 2026-11-18 to 2026-11-21 |
 | Changes 30 to 35 | The decisions of the last round of the owner | after 2026-11-21 |
+| Changes 36 to 43 | The rulings of the owner on the decisions that [the audit of December 2026](../audit/README.md#8-decisions-that-the-owner-must-take) asked for | 2026-12-03 |
+| Change 44 | Package S1 of [the repair of the engine](../progress.md): merge 3 of the audit | 2026-12-04 |
+| Change 45 | Package S2 of [the repair of the engine](../progress.md): merge 5 of the audit | 2026-12-04 |
 
-An identifier such as `R-A5-05` names a ruling of a prototype. These rulings are in
-`scratch/rewrite/rulings.md` and in the `FINDINGS.md` file of each prototype, at commit
-`af5428b` ([the archive](README.md#archive)). The words in **bold** type have the meanings
+Each change from 36 names the package of work that applies it, in
+[the repair of the engine](../progress.md). Until that package merges, the code follows the earlier
+rule.
+
+An identifier such as `R-A5-05` names a ruling of a prototype. [spec/rulings.md](spec/rulings.md)
+defines each identifier that the code and this page cite. It is a copy of
+`scratch/rewrite/rulings.md` at commit `af5428b`. The `FINDINGS.md` file of each prototype in
+[the archive](README.md#archive) gives more. The words in **bold** type have the meanings
 that [the terms](../language/README.md#terms) give. [docs/language/changes.md](../language/changes.md)
 gives what replaced each word of the old language.
 
@@ -106,6 +114,7 @@ accuracy. Its size never changes its equations, and never freezes a moving rate.
   of the model.
 
 **Later changes.** [Change 1](#change-1) replaced the prototype translations that used `none`.
+[Change 43](#change-43) amends the refusal of `none` by name.
 
 ### D5
 
@@ -275,8 +284,8 @@ cases.
 - The old second pass over the rules and the pickles of whole runs are removed. The **record**
   holds the histories and the traces.
 - A model writes the old numeric checks of `Partition` as ordinary assertions.
-- The old comparison tool keeps only the checks of names, values and traces that a migration needs
-  (`tools/compare.py`).
+- The old comparison tool kept only the checks of names, values and traces that a migration needs.
+  The migration is complete, and the tool is removed: `tools/verify.py` compares two builds.
 - The compiler keeps a conservative account of what can happen under a configuration, including
   conclusions from the finite transitions of events and enum states. "This event cannot fire with
   the plant closed" and "this event could fire, and did not fire in this run" answer different
@@ -351,6 +360,8 @@ at `[0, 0]` or full or empty stocks make several rates depend on one another
 (`napkin/engine/timeline/network.py`). [docs/language/flows-and-solvers.md](../language/flows-and-solvers.md)
 gives the rules of local allocation.
 
+Amended by [change 36](#change-36) and [change 44](#change-44) (which rule E supersedes for local sharing).
+
 ### Change 3
 
 **Moving rates at any size ([D3](#d3)).** A large connected set whose rates read moving values runs
@@ -418,6 +429,8 @@ between algorithms, tolerances and budgets follows this order.
     engine does not calculate more precisely. It finds the near-tie and reports it, for example
     "this trigger fired within tolerance of its threshold".
 
+Amended by [change 37](#change-37).
+
 ### Change 11
 
 **Reproducibility.** The owner, 2026-11-19. This states what "one run" of [D9](#d9) gives again.
@@ -439,6 +452,8 @@ exact sum at an endpoint stays as a way to be deterministic.
 **The language has no `delayed`.** The owner, 2026-11-19. `delayed(x, D)` is removed. The parser
 refuses it by name. A delayed observation is an event that waits (`after D:`) and then writes.
 `elapsed` and the reporting lag of the caller ([D10](#d10)) stay.
+
+Amended by [change 43](#change-43).
 
 ### Change 13
 
@@ -488,6 +503,8 @@ refused at the end of a route. This revises the G0 rule that also refused a tall
 - `napkin play` and `napkin.Session` (`napkin/session.py`) are clients of these checkpoints.
   [docs/language/events.md](../language/events.md) gives breakpoints, checkpoints and edits as a
   model author uses them.
+
+Amended by [change 39](#change-39).
 
 ### Change 16
 
@@ -544,6 +561,8 @@ What trades precision or robustness for speed is deferred, with its plan, to
   (`scratch/rewrite/a5/check.py` at commit `af5428b`) runs the old and the new model to the
   horizon. It fails on a difference that the `changed.md` file of the package does not list.
 
+Amended by [change 43](#change-43).
+
 ### Change 20
 
 **A trigger on a value that turns.** The owner, 2026-11-19. This extends the G0 rule that a trigger
@@ -585,6 +604,8 @@ in `roles.toml`, which the publisher and the interface read. For the pictures, `
 `[role]` table beside its `[icon]`, for example `operator = ["pump", "Utility"]`. `napkin draw` takes
 from it the icon of each card that `[icon]` does not name. It also takes from it the words "who
 acts" and the group of the card ([change 19](#change-19)).
+
+Amended by [change 43](#change-43).
 
 ### Change 24
 
@@ -740,6 +761,8 @@ crossing tolerance. It lists each contributing leg by the name of its stock, out
 then in the order of declaration. The text names the first five and counts the rest. JSON and Python
 keep the full ordered list, and the tests compare it with the independent interpreter.
 
+Amended by [change 37](#change-37) and [change 40](#change-40).
+
 ### Change 30
 
 **Entity and flow numbers start at 0.** The owner. The natural key of an instance is its creation
@@ -762,6 +785,8 @@ start of `receive` on `tank`.
   (`napkin/engine/timeline/moment.py`).
 
 This applies "a stock by its use" of [D13](#d13) and [change 14](#change-14).
+
+Amended by [change 37](#change-37).
 
 ### Change 32
 
@@ -876,3 +901,514 @@ is 10⁻¹³ L/h (`tests/engine/test_published_answers.py`, which promised that 
 an oversubscribed store) is not limited by the store: it is served in full where the exact fraction
 is less. The old programs did the same. The amount is below the roundoff of the store, so no reading
 shows it, and the guard allows it.
+
+Amended by [change 44](#change-44). Superseded by rule E ([change 36](#change-36)): since the second step
+of E2 (2271a35), local sharing forms no linear program, and each share reaches the oracle's at every
+scale (`tests/engine/test_program_units.py`).
+
+### Change 36
+
+**Rule E: each endpoint shares by its own allocation, and a flow gets the least offer of its
+points.** The owner, 2026-12-03, on decision 1 of the audit. Package E2 applies it. Before that,
+package E1 writes an exact reference of the rule and counts the answers that change.
+
+- A point shares a limit among its own flows. A point is an endpoint with a capacity, a request
+  on an endpoint, or a stock exactly on a bound. An empty stock shares what arrives, a full stock
+  shares what leaves, and a junction at `[0, 0]` does both.
+- Each point shares by its own allocation: `proportional()`, or the ranks of `priority(...)` with
+  proportional shares inside a rank. After the tiers of its allocation, a point can give a flow more
+  than its request ([D15](#d15)), but never more than a capacity.
+- Each point offers a rate to each of its claims. A claim gets the least offer among its points. A
+  flow with legs is one claim at one served fraction. A route is one signed claim.
+- Points that depend on one another make a group, and the groups follow the order of dependence.
+  The answer of a group is a joint fixed point: each claim gets the least offer of its points.
+
+Examples from the audit:
+
+- `slide.scn`: an empty queue receives 1 L/h. Its outflow shares the inflow capacity of a sink,
+  2 L/h, with a rival. The queue offers its outflow 1 L/h, so the sink gives the rival the other
+  1 L/h.
+- `order_one_tank.scn` and `order_two_tanks.scn`: `f1` and `f2` share an outflow capacity of 1 L/h,
+  and `f2` fills a full tank. The tank offers `f2` 1/6 of the 1 L/h that leaves it, beside a claim
+  of 5 L/h. So `f2` gets 1/6 L/h and `f1` gets 5/6 L/h, with one full tank or with two.
+
+The engine and the reference interpreter held rule T: one order of the claims for the whole coupled
+part (`claim_order`, `napkin/engine/timeline/network.py`). Under rule T, `slide.scn` stops at 0 h,
+and `order_two_tanks.scn` gives 1 L/h and 0 L/h. The patch of the sliding bound
+(`docs/scoping/sliding-bound.patch`) holds rule T, so it does not merge.
+
+**What it amends.** [Change 2](#change-2) says that each endpoint shares locally. Under rule T, a
+stock two steps away changed the split at an endpoint. This change restores change 2, and adds the
+rule for a flow that meets several points: the least offer.
+
+**Why.** Rule E is the sentence "Each endpoint decides with the values that it reads" of
+[flows-and-solvers.md](../language/flows-and-solvers.md#sharing-is-local). A distant stock no longer
+changes a local split in a jump (sections 4.1, 4.4 and 7.6 of the audit). The flags of the bounds no
+longer order the claims, so the test of a release (`settle`) becomes a test of a sign. The answers
+change where a claim meets two points. Package E1 lists these cases in the catalogue and in the cases
+of `tools/verify.py`.
+
+**Rulings of the repair, 2026-12-04.** The owner sees them in the final report.
+
+- **R1, the least raise.** "The pull of an empty stock and the push of a full stock: each raises the
+  flows on the other side of the stock until the stock balances" means the least raise that balances
+  it. The push raises the flows that take out only by what comes in beyond what they ask. The pull
+  raises the flows that bring in only by what the flows that take out ask beyond what comes in. So at
+  a stock on both bounds (a junction), at most one of the two is active: the side that asks less is
+  raised to the other side. Example: 1 L/h comes into a junction. Of its two outflows, one asks for
+  nothing and one asks for 3/2 L/h. The outflows ask more than what comes in, so the push raises
+  nothing: they get 0 L/h and 1 L/h (seed 46 of `tests/engine/test_local_sharing.py`). Without R1,
+  the push could raise the first outflow to any rate from 0 L/h to 1/4 L/h.
+- **R2, the greatest state.** The spec says "a ring of stocks at their bounds can carry a rate around
+  it: a flow that asks for it moves it", and "a flow carries the most that its requests, pulls and
+  pushes ask". So where several states agree and one of them is the greatest, the engine uses it,
+  with a note in the trace. In the greatest state, each flow carries at least as much as in every
+  other state, and no flow changes its direction between the states. Only then does the rule of one
+  class at each endpoint apply, and then `sharing_undetermined`. Example: a ring of an empty stock
+  and two junctions can carry any rate from 0 to 1, and the engine uses 1 (seed 147 of
+  `tests/engine/test_stale_rates.py`). A ring of two empty stocks with nothing else can carry any
+  rate, so no state is the greatest, and the run stops.
+- **R3, the limit of the exact search.** The engine finds every state of rule E of a set of rates
+  that depend on one another by an exact search, in exact fractions of the floats of the set. A set
+  without a route whose points and flows make no cycle has one state, which the sweeps of its points
+  reach. The search of one set has a limit (`SHARING_SEARCH`, 5,000 steps, at most about a third of
+  a second). A set that needs more steps takes the state that its sweeps reach, if each point
+  agrees with that state within the comparison band. A note in the trace says that this state is not
+  proven to be the only state or the greatest. If the sweeps reach no such state, the run stops with
+  `sharing_undetermined`, and the message says that the set is too large for the search.
+- **R4, the flows that a declared solver does not name.** Rule T goes from the declared solvers too.
+  A flow that the solver does not name has the rate that rule E gives it when no solver names a flow
+  of the set, at the bounds that the problem holds, and the problem holds that rate fixed. The
+  `priority(...)` of the endpoints ranks only the flows that the solver names. A stock at its lower
+  bound whose connections are all of flows that the solver names passes the ranks downstream. So
+  where the first junction of [solver.md](../engine/solver.md#what-a-solver-decides) ranks A ahead of
+  the onward pipe, A gets 1 L/h and B and C get nothing, as before. If the fixed rates leave the hard
+  rows of the solver no answer, the run stops with `solve_failed`, and the message names the solver,
+  those flows with their rates, and the rows that they meet.
+- **R5, the claim of an endpoint, layer by layer** (2026-12-05). An endpoint with a request claims
+  it in each layer of the flows that the solver names there and that can carry flow: in layer L,
+  over its flows of layer L or an earlier one, with the flows that the solver does not name at their
+  fixed rates. The last of these claims is the whole claim. Before, its one claim was in the first
+  tier, so a flow ranked last took a share of it beside the flows ranked first. Example: seed 294 of
+  `tests/engine/test_claim_order.py`. The junction s1 ranks f0 ahead of f1 in its outflow of
+  1.5 L/h, and the inflow of s0, where f1 ends, asks 2 L/h: f0 gets 1.5 L/h and f1 nothing (the
+  claim in the first tier gave each 0.75 L/h). The whole claim does not wait for the last layer of
+  its flows either: a flow ranked last would then hold the claim back from the flows ranked first.
+  In seed 279, the outflow of s0 ranks f2, f1 and f0 within 3 L/h, and f2 and f0 end at the inflow
+  of s1, of 1.5 L/h, which asks 5 L/h and ranks f2 ahead of f0. f2 asks 1 L/h, f1 2 L/h, f0
+  nothing. f2 and f1 get 1.5 L/h each. With the whole claim in the layer of f0, f2 would get 1 L/h
+  and f1 2 L/h, and closing f0 would raise f2 to 1.5 L/h.
+- **R6, one graph for the layers** (2026-12-05), an error of the engine. The layers of a declared
+  solver come from one graph of the flows that it names: a rank puts a flow in a later layer than
+  each flow ranked ahead of it, a junction of the solver's own (R4) puts each of its outflows in no
+  earlier layer than each of its inflows, and the flows of a cycle that holds a rank share one layer
+  (R-A2-12). The engine gave each outflow of such a junction the largest layer of its inflows after
+  it counted the ranks, which broke the ranks among the outflows: in seeds 321 and 620 of
+  `tests/engine/test_claim_order.py`, two outflows that the junction ranks took one layer.
+
+### Change 37
+
+**One float level for each stock.** The owner, 2026-12-03, on decision 2 of the audit. Package D2
+applies it, and package D2c removes the exact ledger.
+
+- The level of a stock is the float of its method: the state of Radau, a straight line, or the
+  closed form of Component.
+- An assignment stores a float. A `move` subtracts one float from its source and adds the same float
+  to its destination.
+- At a contact, the engine puts the level exactly on the bound or the threshold. The difference is
+  the residue of the contact. The engine records it and checks it: a residue outside the comparison
+  band stops the run with a named failure (`contact_residue`).
+- The rate of change of a stock that is held on its bound is zero, so the stock reads its bound.
+- The engine checks the residue of each step: the change of the level against the amounts of the
+  legs. The record holds the total residue of each stock.
+- The amounts of the legs are for the record only. They never make a level.
+- The exact ledger goes. So do its reconciliation (`napkin/engine/timeline/stocks.py`), the decimal
+  amounts and the quadrature of the legs (`napkin/engine/continuous/transfers.py`), and its hooks in
+  the rate functions of four methods. One quadrature stays, for the amount that a curved rate carries
+  through a finished occurrence after it retires (`certified_amount`, `Occurrences.carried`).
+
+**What it amends.**
+
+- [Change 10](#change-10): conservation holds to roundoff, and the engine checks it. The books of a
+  stock no longer balance exactly.
+- The ruling on physical balances in [change 29](#change-29). Rule 1 holds to roundoff: a contact
+  moves the level by its residue, and the record holds the residue. Rule 2 goes: no correction on
+  the legs puts a stock on a bound. Rules 3, 4 and 5 stay.
+- [Change 31](#change-31): `=`, `+=` and `-=` on a stock calculate on its level. A stock has no exact
+  balance. An assignment that misses a bound by no more than the band of a residue of the stock there
+  puts it on the bound, as a move of the change that it writes does (`Moment.ranged`, the one test of
+  an assignment and of the ends of a move): `x -= 5 L` and `move 5 L from x to y` test `x` alike.
+- [Change 32](#change-32): a move whose result leaves an end outside its range by no more than the
+  band of a residue of the stock at that bound puts the end on the bound, as an assignment does. The
+  other end moves by exactly the amount. The difference is a residue of the end, which the engine
+  records and checks. A move that leaves an end outside by more fails and moves nothing, and a
+  leftover inside the range stays.
+- The band of a residue, of a contact, of a write (an end of a move, an assignment) or of a step: the
+  largest of the band of the stock at its target or over the step, the roundoff of the arithmetic
+  that made the level or that the step compares, and what the level moves within the precision of the
+  time of a contact or the legs of a step within the precision of its two times
+  (`numerics.residue_band`). The roundoff is 32 units of the float epsilon times the
+  traffic of the stock: what its flows carried since the engine last read it, its moves in the run so
+  far, and the amount of the write. The traffic of a step is the size of its two levels and of the
+  amounts of the legs from the start of the instance at both reads; after 1e8 L, such an amount comes
+  in steps of 1.5e-8 L (the band of a step: 2026-12-05). The time of a contact is a float, located
+  to within 4 units of the float epsilon times (1 h + the time): its residue may be the rate of the
+  level times that. Float limits, no modeling tolerance.
+- The times of a step (2026-12-05): the amount of a request on the clock reads the decimal of a time
+  (`transfers.ClockLeg`), and the level reads the float. The decimal is within half a unit in the last
+  place of the float (`numerics.time_precision`). A rate that holds or moves on a line over a step is
+  at most twice its mean at either end. So the band of a step also covers twice the mean rate of its
+  legs times that precision at each of its two times.
+- A start value is a write with no traffic. A stored number that starts outside its range, at the
+  start of the run or as a local at the start of its occurrence, starts on the bound within the band
+  of the value there, and stops the run past it (`Run.start_ranged`). An input and a parameter are
+  admitted within the comparison band and keep their value. A stock of an occurrence finishes empty
+  within the band of a residue of the stock at zero, with its traffic (`Occurrences.complete`). The
+  amount tolerance of a run (`atol_factor` times the scale of a stock) is the absolute tolerance of
+  an integrator and the tolerance of the record, and no band.
+- These rules follow rule 4 of change 29, which stays under this change: the run fails only when it
+  breaks a hard rule by more than the band of that rule. They are the repair's reading of that rule,
+  2026-12-04; the owner sees them in the final report.
+
+**Why.** A stock had two levels: the exact balance of what its legs posted, and the float level of
+its method. About 750 of the 1,025 lines of `stocks.py` only reconcile the two. Three defects of the
+audit come from the two levels:
+
+- A residue of 2 × 10⁻¹⁷ of the amount that moved stops a run (section 4.2).
+- A stock that is held on its bound moves through it (section 3.7).
+- A checkpoint of a catalogue model does not make its state again (section 3.5).
+
+The exact ledger gave books that balance as an identity, but it gave no accuracy: each exact amount
+was the exact image of a float. One level with a checked residue keeps the books defensible without
+the reconciliation.
+
+### Change 38
+
+**A switch with no side that holds: the state rests on the switch, at the average rate.** The owner,
+2026-12-03, on decision 3 of the audit. Package C2 applies it, with the one locator of crossings of
+package C1.
+
+A switch is a comparison in a rate, for example `3 L/h if this.stock <= 10 L else 0 L/h`. Let g be
+the left side of the comparison minus its right side. At the switch, σ− is the rate of change of g
+with the rates of the lower side, where g is below zero. σ+ is the same with the rates of the upper
+side.
+
+- Where σ− > 0 > σ+, each side moves the state onto the switch. The state rests on the switch.
+- At rest, each rate is α times its rate on the lower side plus 1 − α times its rate on the upper
+  side. Here α = σ+ / (σ+ − σ−), so g stays at zero. This is the solution of Filippov.
+- The trace records each rest, with α. The rest ends when one side no longer moves the state onto
+  the switch.
+- Where several switches rest at the same time, the engine calculates one α for each switch. If the
+  answer is not unique, the run stops with a named failure (`sliding_undetermined`).
+
+Example from the audit: `relay.scn` makes 3 L/h while its stock is at or below 10 L, and sells
+2 L/h. The stock falls from 20 L and reaches 10 L at 5 h. There σ− = 1 L/h and σ+ = −2 L/h, so
+α = 2/3. The stock rests at 10 L, and `make` runs at 2 L/h.
+
+**What it amends.** This replaces the rule of [numerics.md](../language/numerics.md) "If no side
+holds, the run stops: the rates chatter." Package C2 changes that page. No earlier ruling on this
+page gives that rule.
+
+**Why.** Some models have an answer at rest on a switch. Examples are a relay, a thermostat, and a
+stock that approaches its goal through `max(0 L, …)` (sections 4.5 and 3.1 of the audit). The engine
+could hold one side or the other, but no state between them, so these runs stopped. The solution of
+Filippov is the standard solution of a differential equation with a discontinuous rate. The entry in
+the trace tells the modeler that a rate is an average, and not one of the written branches.
+
+### Change 39
+
+**A run resumes from its saved state only.** The owner, 2026-12-03, on decision 4 of the audit.
+Package Z1 applies it, with packages L1, L2 and X1.
+
+- A checkpoint holds the whole state of the run. Each class of the engine declares its state. One
+  serializer saves and loads each declared state.
+- Nothing replays a run: not the plan, not a session, and not the reader of a record.
+- The live run and the resumed run start the integrator again at the same points. So a run that
+  resumes with no edit gives the record of the run that did not stop, bit for bit. A moment that
+  leaves a set as it stands starts no solver of the set: the step that an earlier moment kept goes
+  on to its end, where both runs start the next solver with the decision of that step unless a
+  contact ends it there (`Sparse.stands`, `Sparse.step`, package M1b).
+- `napkin play --from` loads a checkpoint and continues from it.
+
+`tests/audit/test_repro_resume.py` checks the rule on a catalogue model and on a small model with a
+set on the Sparse method.
+
+**What it amends.** [Change 15](#change-15) asked a resumed run with no edit for the same decisions,
+and for values within the limits of [reproducibility](../language/numerics.md#reproducibility). Now
+the record is the same, bit for bit.
+
+**Why.** Saved state resumes at once, and a replay runs the whole run again to the stop. The audit
+found two faults of saved state, and this rule removes their causes:
+
+- `napkin/engine/timeline/saved.py` listed the state of each class field by field, and it missed
+  one field (section 3.5).
+- The live run of Sparse kept its solver across windows, and the checkpoint kept only the last step
+  (section 5.8).
+
+### Change 40
+
+**The compiler calculates the floor of each comparison band.** The owner, 2026-12-03, on decision 6
+of the audit. Package F6 applies it.
+
+- The compiler calculates the floor of each comparison once, from the declared scales and the sizes
+  of the units. The program holds the floor.
+- The engine and the reference interpreter read the floor from the program. Nothing carries a scale
+  through the formulas during the run.
+
+**What it amends.** [Change 29](#change-29) gives the floor by rules that follow the formula: sums,
+products, conditionals, keyed reads and frozen formulas. The compiler now applies these rules, once
+for each comparison. Three of these rules read the run. They take the selected side of a
+conditional, the selected member of a keyed read, and the finish of a frozen formula. Package F6
+gives their rule at compile time, in [numerics.md](../language/numerics.md).
+
+**Why.** The floors at run time take about 1,050 lines and 12 consumers (section 5.9 of the audit).
+Six places clear their cache by hand. A floor that the program shows is easier to defend than a
+floor that 12 consumers calculate again.
+
+**Amendment, 2026-12-04.** "Once" means once for each run, before it starts, and at compile time
+wherever the program fixes the operands: a literal scale, a constant, the size of a unit. Where a
+scale reads an input of the run, the plan evaluates the rule once, from the program and the inputs
+of the run. No floor depends on the state of the run. A read that can select among the arms of a
+conditional, the members of a keyed read, a lookup or a `where`, or the definitions of a value that
+a stage defines again, has the largest of their floors: of every member and every definition that
+the program can make, not of those that the run has made so far. A parameter or a local of an
+event, and a flow of an event, has its declared scale, else the size of its declared unit, the same
+for each occurrence: also a formula of an occurrence, while it runs and after it freezes. The rules
+are in [numerics.md](../language/numerics.md#how-a-floor-goes-through-an-expression).
+
+**Amendment, 2026-12-05: what the engine does.** The plan finds every floor once, when it is built,
+from the program alone (`napkin/engine/timeline/floors.py`, `Plan.comparison_quantity`). A declared
+scale that reads a value is evaluated once, when the run starts (`Plan.comparison_scales`). The program
+file holds no floor, and the checker calculates none: one mechanism serves the floors that the program
+fixes and those that read an input of the run. This replaces "The program holds the floor" above and
+"at compile time wherever the program fixes the operands" in the amendment of 2026-12-04. What stays is
+the aim of the decision: no floor depends on the state of the run, nothing carries a scale through the
+formulas during the run, and the reference interpreter applies the same rules
+(`tests/reference/evaluate.py`).
+
+### Change 41
+
+**napkin calls HiGHS through `highspy`.** The owner, 2026-12-03. Package H1 applies it.
+
+- `highspy`, the public Python interface of HiGHS, is a dependency of napkin. The lock file fixes its
+  version.
+- It replaces the three imports of `scipy.optimize._highspy._core`, a private module of SciPy, in
+  `napkin/engine/continuous/highs.py`, `napkin/engine/solve/kept.py` and
+  `napkin/engine/timeline/saved.py`.
+
+**Why.** A minor release of SciPy can change or remove a private module, and the project allows
+`scipy>=1.18,<2` (section 5.11 of the audit).
+
+### Change 42
+
+**What stays public, and what goes.** The owner, 2026-12-03, on decision 9 of the audit.
+
+- `napkin.dynamics` stays. Package DY1 moves it onto the public parts of the engine:
+  `Configuration.method` and the rate field of the integration loop. Its hooks in the engine go
+  (`Run.prepare(now=True)`, `Run._now` and the `refresh` methods).
+- The program file stays (`napkin/program/artifact.py`). It becomes the program section of the
+  checkpoint file. A checkpoint file then holds the program, the configuration and the declared state
+  of the run ([change 39](#change-39); package X1).
+- Package F1 removes the estimators that no production code uses: `replicate_interval`, `spent`,
+  `until_narrow`, `control_variate`, `TooManyPaths`, `every_path` and `weighted`
+  (`napkin/engine/estimators.py`). `mean_interval` and `quantile_interval` stay.
+- Package F1 removes the families `beta` and `bernoulli` of `napkin/distributions.py`. The program
+  checker already refuses them.
+
+This extends [change 15](#change-15): the program file of change 15 becomes a part of each
+checkpoint file.
+
+**Why.** The audit found that only tests used each of these (sections 6.2 and 6.7). For each, it
+asked for a user and a test, or for its removal.
+
+### Change 43
+
+**The hints for language 0.0.1 go.** The owner, 2026-12-03, on decision 8 of the audit. Package F1
+applies it.
+
+- The parser and the model recognize old forms only to refuse each with a hint that names what
+  replaced it. The hints take about 185 lines in five files, with about 30 tests (section 6.3 of the
+  audit). The hints and their tests go.
+- Text in an old form gets the error of any text that the language does not hold. No old form
+  returns to the language.
+- [docs/language/changes.md](../language/changes.md) still gives what replaced each word of the old
+  language.
+
+**What it amends.** [D4](#d4), [change 12](#change-12), [change 19](#change-19) and
+[change 23](#change-23) refuse a removed word by name: `none`, `delayed`, `timescales` and `role`.
+Each word stays out of the language, but its refusal by name goes.
+
+**Why.** The changelog calls the engine unreleased, so no model outside this repository is in the
+old language (section 6.3 of the audit).
+
+### Change 44
+
+**Local sharing on the solve library: one builder of the selection program, and one fair order.**
+Package S1 of [the repair of the engine](../progress.md) applies merge 3 of
+[the audit](../audit/README.md#75-stage-3-merge-the-copies) (its sections 5.1, 5.3 and 5.4).
+
+- **One builder.** Local sharing forms the problem of a coupled part that no closed form answers
+  with the builder of the declared solvers, without constraints and objectives
+  (`former.Sharing.program`). The solve library answers it as it answers a declared solver, and the
+  engine publishes the answer the same way (`network.Instant._general`, `declared.published`). The
+  answer of a part depends only on the numbers of its problem, so the network keeps the answers by
+  those numbers: the parts of a large network repeat. A change of the library's answer in its
+  publication (a polish, a paired answer) holds each row and bound to `SHARING_ROW` of its terms,
+  the precision of local sharing (`Answer.admits`); a declared solver's holds them to
+  `ANSWER_CHECK`. The library reads each problem in its own working units (`solve/scaled.py`), in
+  place of the units of [change 35](#change-35). A program with a term that HiGHS drops still stops
+  the run by name (`solve.scaled.dropped`, the kind `sharing_scale`), and the models of change 35
+  that run (`tests/engine/test_program_units.py`) keep their answers.
+- **A request at an endpoint that a route meets** has no answer of the selection order. Its claim
+  would maximize the positive part of the route's signed rate, and a maximized positive part is not
+  convex: it is `nonlinear` in
+  [the language of a solver](../language/flows-and-solvers.md#the-language-of-a-solver). The
+  reference interpreter covers no such request either. Local sharing and a declared solver stop the
+  run with one message that names the endpoint and the route (`network.no_request`), with the kinds
+  `sharing_undefined` and `solver_language`.
+- **One fair order** (`napkin/engine/solve/fair.py`). Fair sharing holds each claim at its level
+  exactly: a lower bound at the level, which is an equality in exact arithmetic, because a held
+  claim cannot rise. Where a later rank has no answer on the levels held so, the solve runs once
+  more with each level held `HIGHS_FEASIBILITY` below it. The engine publishes a route that an
+  answer leaves near zero at zero (`declared.polished`).
+
+**What it amends.** [Change 2](#change-2) says that the solve library serves only the declared
+solvers. Local sharing now uses it for each part that needs the selection order. Each endpoint still
+shares locally, by rule T (`network.claim_order`), until package E2 applies [change 36](#change-36).
+The units of [change 35](#change-35) go with `selection.py`, and the engine's access to HiGHS
+(`continuous/highs.py` in [change 41](#change-41)) moves into the library as `solve/highs.py`. The
+guard of change 35 stays, in the library's terms: a coefficient of a working row (each row over its
+largest coefficient, each rate in its own unit and each served fraction in [0, 1]) that HiGHS drops,
+while it is more than the roundoff of its row.
+
+**A known limit.** The library holds a row to the tolerance of HiGHS, 10⁻⁷ of its largest
+coefficient, as it does for a declared solver. A term above what HiGHS drops and below that tolerance
+does not hold its claim at the level of its row. A flow with legs that takes 2·10⁻⁹ L/h of an empty
+store that 1 L/h fills, beside a use that asks 100 L/h of it, is served in full where it can have
+1/(100 + 2·10⁻⁹); at 10⁻⁷ L/h it is served 0.0122 (`tests/engine/test_program_units.py`, marked
+xfail). The programs of change 35 stopped that run by name up to 10⁻⁷ L/h, and from 10⁻⁶ L/h both
+give the exact share. On parts written by hand, a claim of 1.4·10⁻⁹ to 1.4·10⁻⁷ of the largest flow
+that it meets (the part at which the cyber prototype stopped) gets up to 5.8·10⁻⁸ of that flow more
+than its share, and a leg whose capacity is 3·10⁻⁹ below its request can be served in full: rank 4
+of change 35 held those rows exactly.
+
+**Why.** The two builders already differed on a request at an endpoint with a route, and two ways
+of holding a level gave two contracts of precision (sections 5.1 and 5.4 of the audit). The
+evidence chose the way of holding a level:
+
+- With each level held `HIGHS_FEASIBILITY` below it, local sharing on the library failed 28 tests
+  against the reference interpreter. A share of 1/4 L/h came out 1.9·10⁻⁷ L/h short, and a route
+  with no share carried 1.2·10⁻⁶ L/h (`tests/engine/test_local_sharing.py`, seed 8 with routes).
+  With each level held exactly, 22 of them pass. The other 6 had a route at 10⁻¹² L/h or less
+  beside a junction, which the publication now puts at zero.
+- On a random network (`tests/engine/solve/test_random.py`, seed 9), the slack of 10⁻⁷ in the first
+  level came out 1.15·10⁻⁶ high in a later one. The levels held exactly agree with a brute force at
+  the tightest tolerances of HiGHS to 3·10⁻¹⁴.
+- An equality at a computed level made a later program of 30,000 places infeasible (prototype A3).
+  The second solve holds each level as the library held it before this change, `HIGHS_FEASIBILITY`
+  below it, which answered there.
+
+**The answers that change** (`tools/verify.py` against `b87e85c`, the commit before the package): no
+case of `quick`. Two cases of `repro` by one rounding, each now the float nearest its exact value:
+the rate k of `order_one_tank`, 5/6 (k shares the 1 L/h that leaves the full tank with f2, 5 to 1),
+and the rival of `tier`, 1/11. Three cases of `timing`, the prototype: its first answers of local
+sharing that differ are one rounding apart, those of `selection.py` the floats nearest the exact
+values (`_rational_lp` of `tests/reference/order.py`) and those of the library one rounding from
+them; the integration of the stocks carries that to a curve 8·10⁻¹⁰ apart and one check time more
+or less. Each of the 434 programs of the half-year run is within 1.2·10⁻¹⁴ of its exact answer.
+
+**Superseded for local sharing by rule E.** Since the second step of E2 (2271a35), local sharing finds
+the states of rule E exactly (`napkin/engine/sharing.py`, [change 36](#change-36)) and forms no
+program: `former.Sharing.program` and `network.Instant._general` are gone, and the solve library
+answers only the declared solvers. What this change says of the one builder and the one fair order
+holds for the declared solvers.
+
+Amended by [change 45](#change-45).
+
+### Change 45
+
+**The solve library makes a fresh HiGHS instance for each program, and it calculates the numbers of
+an answer from the final basis.** Package S2 of [the repair of the engine](../progress.md) applies
+merge 5 of [the audit](../audit/README.md#75-stage-3-merge-the-copies) (its sections 5.4 and 7.5) and
+the remedies of review e6 (`docs/audit/reviews/e6-declared-solve.md`, F2 and F6).
+
+- **A fresh instance for each program.** Each program of a solve gets a new HiGHS instance from its
+  arrays (`solve/kept.py`): the objectives one instance, each program of fair sharing its own. The
+  one state of a solver between two solves is data: the basis of its last program, the status of
+  each column and row by the key of its unknown or row (`solver.Basis`). A checkpoint holds it
+  (`timeline/saved.py`), so a run that resumes answers as the run that did not stop
+  ([change 39](#change-39)). The edits of an instance in place go: the columns and rows that it
+  added and deleted, its renewal at a moment (`Ways.renew`), the copy of its working units in a new
+  order (`Scaled.reordered`), and the retries of a run that only a warm instance needed.
+- **Exact numbers in one step.** The library reads no number of a linear program from HiGHS. It
+  reads the final basis and calculates its numbers: the basic values and the duals by one LU solve
+  with the basis matrix, refined against residuals in extended precision (`solve/exact.py`,
+  `kept.Kept._vertex`). The working units are powers of two (`scaled.power`), which round no number,
+  so these are the numbers of the author's problem. The pins of an optimum come from the statuses
+  and the duals of that basis. Fair sharing holds the claims of one level by rows that make their
+  fractions equal, on the optimal face of the program, so no rounded level enters the face. The
+  distance step ends with such solves on its active set (`distance._exact`): first the unknowns that
+  its rows fix whatever the minimum, by a solve of those rows alone (`distance._fixed`), so that a
+  route that a held store keeps at zero is zero; then the others. The engine publishes the answer as
+  it is.
+- **The numbers of a basis meet the program.** HiGHS ends on a basis whose values meet the program
+  to its tolerance, 10⁻¹⁰ at its tightest, so the numbers of that basis can break a row by less. Two
+  requests that differ by 10⁻¹² (`tests/engine/test_allocation_bound_band.py`) ended on a basis with
+  the fair level on its upper bound and the row of a held store broken by 10⁻¹². Where the numbers
+  of a basis break a row or a bound by more than `EXACT_MET` (10⁻¹³) of the magnitude of their terms,
+  pivots of the dual simplex, each with exact numbers, now go to a basis whose numbers meet the
+  program, and its duals keep their signs (`kept.Kept.mend`). A level serves its claims in full only
+  on its upper bound: `FAIR_FULL` read a level within 10⁻⁹ of one as one, and requests held in full
+  at a level of 1 - 10⁻¹¹ left a face that no answer meets. `FAIR_FULL` goes. The distance step
+  changes its active set where its exact answer breaks a row or a bound by more than `EXACT_MET`
+  (`distance._exact`): its method met a target 10⁻¹² past a row at once, with no coordinate free.
+- **What goes with it.** The tight programs of fair sharing and `FAIR_BASIS_UPDATES`; the second
+  solve with each level held `HIGHS_FEASIBILITY` below it (the repair of [change 44](#change-44));
+  the publication of a declared solver's answer (`declared.published`: the paired closed form, the
+  polish, the clip) and its rule of replacement (`Answer.admits`); the polish that put a route near
+  zero at zero (change 44); the second solve of a departure (`DeclaredWay._refined_answer`), whose
+  failure was swallowed: a rate at a face is now known to its own roundoff; and the rule of the
+  distance method that counted its rows as met to `HIGHS_FEASIBILITY` after a stall, since the ranks
+  met them only to that. `POLISH_ON_BOUND`, `RANKED_ON_BOUND`, `FAIR_BASIS_UPDATES`, `ANSWER_ROUNDOFF`
+  and `DISTANCE_STALL_STEPS` go from `numerics.py`.
+- **One guard of a dropped term.** A term of the working matrix that HiGHS would drop stops the
+  solve with the new name `dropped term` (`scaled.dropped`), for a declared solver and for local
+  sharing. Local sharing stops the run with the kind `sharing_scale`, as before.
+- **A claim below the precision of HiGHS.** A claim whose request is 10⁻⁹ or less of the largest
+  term of its row is no claim of fair sharing, as [change 35](#change-35) said: it has no level, and
+  it gets what the others leave. HiGHS drops the coefficient of the level in its row, so its program
+  reads the claim as served in full, and a level held exactly would hold that.
+- **The limit of change 44 that stays.** A claim whose dual is `FAIR_DUAL` (10⁻⁹) or less is not
+  held at its level. A later program of its tier can raise it, and then a held claim of its part
+  falls by that dual times the rise, in served fraction. The flow with legs of change 44, which
+  takes 2·10⁻⁹ or 10⁻⁷ L/h beside a use that asks 100 L/h, has a dual of 2·10⁻¹¹ or 10⁻⁹: it is
+  served in full, and the use gets about 2·10⁻⁹ or 10⁻⁷ L/h less than its share (a strict xfail of
+  `tests/engine/test_program_units.py` when this was written; since rule E, local sharing solves no
+  program, and the test asserts the exact share). From 10⁻⁶ L/h both get the exact
+  share. The duals of a basis are exact now, but HiGHS stops at a basis that is optimal to its
+  tolerance, so a dual of 10⁻⁹ or less does not prove that the claim is at its level.
+- **Each failure of the solve path has a name.** A singular basis, a status that says nothing of the
+  program, and numbers that miss the program stop the solve with `numerical`, with the size of the
+  program (`ranked.solve`).
+
+**What it amends.** [Change 44](#change-44): its second solve with each level held below it goes,
+and the library, not the publication, puts a route that a held store keeps at zero.
+
+**Why.** A floating-point simplex gives each rank only to 10⁻⁷, and a warm instance that the solve
+edits in place gives an answer that depends on the path of the instance. Twenty rungs of retry and
+fallback came from these (review e6, F2). In the verify sets at `d3743ca`, `repro:tier` held a fair
+level at 10/11 + 1.2·10⁻¹⁵, the value of HiGHS, and the distance step met a face that was empty by
+1.2·10⁻¹⁵: its method failed, and the QP of HiGHS answered. The five-year prototype went to the
+retry of the distance method 1,332 times and to the QP 334 times; now no case of the verify sets
+goes to either, or to the rule of a stall.
+
+**The answers that change** (`tools/verify.py` against `d3743ca`, the commit before the package): no
+case of `quick`. One case of `repro` by one rounding: the rate of f1 in `order_one_tank` at 0 h is
+now 0.8333333333333334, the float nearest its exact value 5/6 (the outflow capacity of the source,
+1 L/h, less the 1/6 L/h of f2), where it was 0.8333333333333333. In `repro:tier` the level of make is
+now 0.9090909090909091, the float nearest 10/11, the distance step needs no QP, and the record does
+not change. Three cases of `timing`, the prototype: the first answer of local sharing that differs is
+one rounding apart (`cna_access.work` beside `cna_target_development.develop`, 0.9950739822387392
+before and 0.9950739822387393 now), and each value of the 636 distinct programs of the half-year run
+is now the float nearest its exact value (`_rational_lp` of `tests/reference/order.py`). The
+integration of the stocks carries that to a curve 8·10⁻¹⁰ apart and to the times of a few checks.

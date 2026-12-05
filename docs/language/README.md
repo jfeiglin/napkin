@@ -91,7 +91,7 @@ scenario "Piano tuners"
 | `horizon D` | The end of the default run, a time such as `30 days`. A package needs it. |
 | `scope "…"` | Whom or what the values cover |
 | `library "PATH"` | The folder of a shared library of units and evidence (its `vocabulary.json`), from the folder of the main file |
-| `resolution D` | The longest step of the integration (`max_step`) in the default run |
+| `resolution D` | The step cap of the integration (`max_step`) in the default run. Its meaning depends on the method ([numerics.md](numerics.md#numerical-settings)). |
 
 A variant writes its own scenario line. Each line that it writes replaces the line of the main
 file. A variant cannot name a library: it reads the library of its package. The title of a variant
@@ -247,8 +247,7 @@ refills                         0       1       1       1
 - These words name nothing else: `true`, `false`, `this`, `t`, `SOURCE`, `SINK`, `and`, `or`,
   `not`, `if`, `else`, `in`, `from`, `to` and `when`. The same holds for `after`, `until`, `reset`,
   `switch`, `move`, `assert`, `flow`, `record`, `readonly`, `input`, `formula`, `event`, `solver`,
-  `enum`, `bool` and `scale`. Two more words are reserved because the old language used them
-  ([changes.md](changes.md)). The keywords of Python are free names.
+  `enum`, `bool` and `scale`. The keywords of Python are free names.
 - `napkin fmt` writes a file in the layout of the formatter. The layout keeps each order that
   changes the meaning of the model.
 
@@ -268,7 +267,7 @@ these meanings, and only these terms for these concepts.
 | **value** | A named quantity, Boolean or enum that a member holds. |
 | **input** | A value that a named run or an edit can set before the run (`input rate = …`). |
 | **formula** | A value that the engine calculates from other values when it reads it (`formula(…)`). |
-| **stock** | A value that a flow or a `move` touches. The engine keeps an exact balance for each stock. |
+| **stock** | A value that a flow or a `move` touches. A stock has one level, the float of the method that moves it, and what moves is conserved to roundoff ([numerics.md](numerics.md#contacts-and-placement)). |
 | **flow** | A transfer of a quantity per time between two stocks, or between a stock and `SOURCE` or `SINK`. |
 | **route** | A flow in both directions (`<->`). A route has two **legs**, one for each direction. |
 | **leg** | One direction of a route (`forward`, `backward`), or one transfer of a flow with legs. |

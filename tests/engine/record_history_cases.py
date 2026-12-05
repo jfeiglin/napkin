@@ -10,7 +10,7 @@ from napkin.engine import read, run
 from napkin.engine.report import report
 from napkin.model.compile import compile_text
 from napkin.program.record import Key
-from tests.engine.stock_balance_cases import LOWER, _model, _move
+from tests.engine.stock_balance_cases import LOWER, _model, _move, breach, held, plus
 from tests.reference.from_program import run_of, values_at
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}, 'pL': ({'volume': 1}, Fraction(1, 10**12))}
@@ -25,32 +25,42 @@ class History:
     failure: bool = False
 
 
-def postings(seed, returns):
+def postings(seed, kind):
     rng = Random(seed)
     multiple = 1 if not seed else rng.randrange(1, 300)
     initial = Decimal(4_000_000 * multiple)
-    # Scale the small posting along with the principal to exercise different representable neighbors.
-    step = Decimal('3e-10') * multiple
+    # Scale the small posting along with the principal to exercise different representable neighbors:
+    # whole units in the last place of the principal, which the float of the stock holds
+    # (docs/design/decisions.md, change 37). The last move of the second stage leaves the stock one
+    # step past its bound: a step past the band of the stock there fails the stage (`breach`), and a
+    # small one, within the band, puts the stock on its bound (change 32 under change 37).
+    step = breach(initial) if kind == 'failed-cutoff' else held(Decimal('3e-10') * multiple, initial)
     fields = (
         ('stock', initial, f' in [0 L, {initial} L]'),
         ('supply', 4 * step, LOWER),
         ('receipt', 0, LOWER),
     )
-    if returns:
+    if kind == 'return':
         second = (_move(step, 'receipt', 'stock'),)
     else:
         second = (_move(step, 'supply', 'receipt'), _move(2 * step, 'supply', 'stock'))
     source = _model(fields, ((_move(step, 'stock', 'receipt'),), second))
+    taken = plus(initial, -step)
+    stock, receipt, supply = {
+        'return': (initial, 0, 4 * step),
+        'failed-cutoff': (taken, step, 4 * step),
+        'within-band': (initial, 2 * step, step),
+    }[kind]
     return History(
-        'posting.return' if returns else 'posting.failed-cutoff',
+        'posting.' + kind,
         source,
         (0, 1, Fraction(3, 2), 2),
         {
-            'stock': (initial, initial - step, initial - step, initial if returns else initial - step),
-            'receipt': (0, step, step, 0 if returns else step),
-            'supply': (4 * step,) * 4,
+            'stock': (initial, taken, taken, stock),
+            'receipt': (0, step, step, receipt),
+            'supply': (4 * step, 4 * step, 4 * step, supply),
         },
-        not returns,
+        kind == 'failed-cutoff',
     )
 
 
@@ -140,8 +150,8 @@ yard.work.start()
 
 
 def cases(seed):
-    yield postings(seed, False)
-    yield postings(seed, True)
+    for kind in ('failed-cutoff', 'return', 'within-band'):
+        yield postings(seed, kind)
     for mode in ('tiny', 'repeat', 'visible'):
         yield elapsed(seed, mode)
     yield same_time(seed, True)

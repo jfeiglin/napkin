@@ -3,8 +3,9 @@
 Each case builds the smallest program that breaks one invariant that an engine relies on, and
 `finish()` refuses it with the code of that invariant and the origin of the part. Two cases that the
 builders cannot write (a node with a name that has no read, a constant None) change a record of a
-valid program. The last tests show what the rules permit: the forms that the spec gives as the right
-way to write what a refused case tried.
+valid program. The tests that follow show what the rules permit: the forms that the spec gives as the
+right way to write what a refused case tried. The last tests read the paths of a program resolved
+(`check.resolved`), the one table by which the checker and the proofs know what each path names.
 """
 
 import re
@@ -16,6 +17,7 @@ import pytest
 import napkin.program.build as builders
 import napkin.program.check as checker
 from napkin.core import expr as nodes
+from napkin.core import units
 from napkin.program import parts as p
 from napkin.program.build import (
     BOOL,
@@ -65,8 +67,10 @@ from napkin.program.build import (
     value,
     when,
 )
-from napkin.program.check import ProgramError, check
-from napkin.program.refs import Distribution, Expr, Formula
+from napkin.program.check import Found, ProgramError, Scope, check
+from napkin.program.config import Configuration, Request
+from napkin.program.proofs import Proofs
+from napkin.program.refs import THIS, Distribution, Expr, Formula, Local, Named, Path
 
 from .examples import UNITS
 
@@ -143,7 +147,39 @@ def priority_elsewhere(b):
     )
 
 
+def priority_of_nothing(b):
+    """A stage that gives the outflow of a store a priority over a flow that names nothing."""
+    tank(
+        b,
+        flow('drain', this.water, SINK, request=q(1, 'L/h')),
+        event('go', after(q(1, 'h'), assign(this.water.outflow.allocation, priority(this.nothing)))),
+    )
+
+
 GO = 'tank.go.step[0].do[0]'  # the first statement of the first stage of `tank.go`
+DRAIN = flow('drain', this.water, SINK, request=q(1, 'L/h'))
+FILL = flow('fill', SOURCE, this.water, request=q(1, 'L/h'))
+FROM_F = formula(fsum(this.water.outflow.flows.where(item.source == this.f).actual_rate))
+OUT_OF_F = value('r', 'L/h', formula(this.f.outflow.actual_rate))
+STATIONS = builders.TemplateHandle('Station').instances
+PUMPS = builders.TemplateHandle('Pump').instances
+
+
+def with_categorical(b):
+    """A categorical distribution `d` over a new enum."""
+    kind = b.enum('Kind', 'A', 'B')
+    return (value('d', builders.dist_of(kind), categorical(kind, A=1, B=1)),)
+
+
+def pumps(b, *parts):
+    """Two members of `Pump`, a station of each, and the root's parts given."""
+    pump = b.template('Pump', input_('rate', 'L/h', 1))
+    b.member(pump, 'p1')
+    b.member(pump, 'p2')
+    station = b.template('Station', value('pumps', group_of('Pump'), literal(named('p1'), named('p2'))))
+    b.member(station, 's1')
+    b.root(*parts)
+
 
 # (code, what the case declares, the origin that the refusal names)
 CASES = [
@@ -152,10 +188,12 @@ CASES = [
     ('unknown_name', lambda b: b.entity('tank', value('water', 'L', 8), volume=3), 'tank'),
     ('unknown_name', lambda b: b.root(value('total', 'L', formula(named('nowhere').water))), 'total'),
     ('unknown_name', lambda b: tank(b, event('go', after(q(1, 'h'), start(this.water)))), GO),
+    ('unknown_name', priority_of_nothing, GO),
     ('duplicate_name', lambda b: tank(b, value('water', 'L', 2)), 'tank'),
     ('duplicate_name', lambda b: (b.entity('a'), b.member('a', 'a')), 'members'),
     ('unknown_unit', lambda b: b.entity('tank', value('water', 'gal', 8)), 'tank.water'),
     ('kind', lambda b: b.entity('gate', value('open', BOOL, True, lower=0)), 'gate.open'),
+    ('kind', lambda b: tank(b, value('pick', 'L', 0, lower=0, upper=formula(this.water))), 'tank.pick'),
     (
         'kind',
         lambda b: tank(b, value('ready', BOOL, False, outflow=endpoint(capacity=q(1, 'L/h')))),
@@ -280,6 +318,15 @@ CASES = [
         ),
         GO,
     ),
+    (
+        'unit',
+        lambda b: tank(
+            b,
+            value('sand', 'g', 0, lower=0),
+            event('go', after(q(0, 'h'), move(q(1, 'L'), this.water, this.sand))),
+        ),
+        GO,
+    ),
     ('formula_draws', lambda b: tank(b, value('next', 'h', formula(draw(uniform(1, 3, 'h'))))), 'tank.next'),
     (
         'formula_draws',
@@ -328,6 +375,9 @@ CASES = [
         ),
         'tank.s',
     ),
+    ('nonlinear', lambda b: tank(b, solver('s', unknown('open', BOOL))), 'tank.s.open'),
+    ('type', lambda b: tank(b, solver('s', unknown('note', builders.TEXT))), 'tank.s.note'),
+    ('kind', lambda b: tank(b, solver('s', value('kept', 'L', formula(this.water)))), 'tank.s.kept'),
     ('priority_item', route_bare_in_priority, 'tank.other.outflow'),
     ('priority_item', priority_elsewhere, 'tank.spare.outflow'),
     ('enum_member', enum_outside, 'door.state'),
@@ -335,6 +385,18 @@ CASES = [
     ('distribution', lambda b: tank(b, value('d', None, Distribution('uniform', (1, 2, 3), 'h'))), 'tank.d'),
     ('distribution', lambda b: tank(b, value('d', None, Distribution('poisson', (1,), 'h'))), 'tank.d'),
     ('distribution', lambda b: tank(b, value('later', 'L', this.water.draw())), 'tank.later'),
+    (
+        'distribution',
+        lambda b: tank(b, value('pause', 'h', draw(uniform(5, 1, 'h')))),
+        'tank.pause',
+    ),
+    ('unit', lambda b: tank(b, value('mixed', 'L', formula(this.water + q(2, 'h')))), 'tank.mixed'),
+    ('unit', lambda b: tank(b, value('pause', 'h', this.water)), 'tank.pause'),
+    ('unit', lambda b: tank(b, event('go', after(q(3, 'L')))), 'tank.go.step[0]'),
+    ('unit', lambda b: tank(b, flow('drain', this.water, SINK, request=2)), 'tank.drain.request'),
+    ('type', lambda b: tank(b, value('low', BOOL, formula(this.water < True))), 'tank.low'),
+    ('type', lambda b: tank(b, event('go', after(q(1, 'h'), switch(this.water, case('A'))))), GO),
+    ('cycle', lambda b: tank(b, value('a', 'L', formula(this.b)), value('b', 'L', this.a)), 'tank.a'),
     ('collection', lambda b: tank(b, value('total', 'L', formula(fsum(this.water)))), 'tank.total'),
     ('duplicate_literal', twice_in_literal, 'station.pumps'),
     ('where_live', live_where, 'total'),
@@ -360,6 +422,25 @@ CASES = [
         ),
         GO,
     ),
+    # What the plan refused at the start of a run, which the check of a program refuses now.
+    ('type', lambda b: tank(b, DRAIN, value('seen', 'L/h', formula(this.drain))), 'tank.seen'),
+    ('type', lambda b: tank(b, FILL, value('seen', 'L', formula(this.fill.source))), 'tank.seen'),
+    ('type', lambda b: tank(b, DRAIN, value('r', 'L/h', formula(this.water.outflow.flows))), 'tank.r'),
+    ('type', lambda b: tank(b, DRAIN, value('r', 'L/h', formula(this.water.outflow.allocation))), 'tank.r'),
+    ('type', lambda b: tank(b, DRAIN, value('r', 'L/h', formula(fsum(this.water.outflow.flows)))), 'tank.r'),
+    (
+        'type',
+        lambda b: tank(b, DRAIN, value('f', 'L', formula(q(1, 'L'))), value('r', 'L/h', FROM_F)),
+        'tank.r',
+    ),
+    ('type', lambda b: pumps(b, value('s', '', formula(fsum(PUMPS)))), 's'),
+    ('unknown_name', lambda b: tank(b, value('low', 'L', formula(this.water.lower))), 'tank.low'),
+    ('flow_end', lambda b: tank(b, value('f', 'L', formula(q(1, 'L'))), OUT_OF_F), 'tank.r'),
+    ('flow_end', lambda b: tank(b, value('r', 'L/h', formula(this.water.outflow.actual_rate))), 'tank.r'),
+    ('collection', lambda b: pumps(b, value('s', 'L/h', formula(fsum(STATIONS.pumps.rate)))), 's'),
+    ('kind', lambda b: pumps(b, value('e', ref_to('Pump'), named('p1'))), 'e'),
+    ('kind', lambda b: tank(b, value('d', builders.dist_of('L'), this.water)), 'tank.d'),
+    ('type', lambda b: b.entity('m', *with_categorical(b), value('s', '', formula(this.d.mean == 0))), 'm.s'),
 ]
 
 
@@ -378,7 +459,7 @@ def test_each_code_has_a_case():
     for line in checker.__doc__.splitlines():
         if line.startswith('- `'):
             documented.update(re.findall(r'`(\w+)`', line.split(':')[0]))
-    assert len(documented) == 31
+    assert len(documented) == 35
     assert documented - {'unbound_symbol', 'none_value'} == {case[0] for case in CASES}
 
 
@@ -454,6 +535,19 @@ def test_what_the_rules_permit():
     assert check(b.finish()) == ()
 
 
+def test_a_move_joins_two_stores_of_one_dimension_in_two_units():
+    """A move between stores of two units of one dimension (Wh and kWh) joins two stores of one
+    dimension, as the analysis of a model text accepts it."""
+    b = Builder(UNITS)
+    b.entity(
+        'battery',
+        value('charge', 'Wh', 5, lower=0),
+        value('bank', 'kWh', 0, lower=0),
+        event('go', after(q(0, 'h'), move(q(1, 'Wh'), this.charge, this.bank))),
+    )
+    assert check(b.finish()) == ()
+
+
 def test_the_example_of_the_builders_docstring_finishes():
     """The tank of `build.py`'s docstring, as it is written there."""
     source = builders.__doc__.split('::', 1)[1].split('An expression is written', 1)[0]
@@ -502,6 +596,273 @@ def test_a_solver_that_names_one_value_twice_is_its_one_writer():
         two.finish()
 
 
+def filled(b, name, *values):
+    """A tank `name` whose store `water` a flow `fill` fills, with the settings of the store given."""
+    return b.entity(
+        name,
+        value('water', 'L', 1, lower=0, upper=20, **dict(values)),
+        flow('fill', SOURCE, this.water, capacity=q(5, 'L/h')),
+    )
+
+
+def read_by_two(read):
+    """Two tanks, each filled by a flow that a solver of its own determines (`a.own` the first's,
+    `b.own` the second's), and what `read(b, first, second)` adds, which may read the first's water."""
+
+    def make(b):
+        first = filled(b, 'first')
+        second = filled(b, 'second', *read(b, first, None, 'store'))
+        problem = read(b, first, second, 'problem')
+        for name, tank, extra in (('a', first, ()), ('b', second, problem)):
+            b.entity(
+                name,
+                solver(
+                    'own',
+                    given('x', tank.fill),
+                    *extra,
+                    solve_for(local.x.actual_rate),
+                    builders.maximize(local.x.actual_rate),
+                ),
+            )
+        read(b, first, second, 'entities')
+
+    return make
+
+
+def solver_reads(b, first, second, where):
+    if where != 'problem':
+        return ()
+    limit = builders.constraint(local.x.actual_rate <= local.level / q(1, 'h'))
+    return (given('level', first.water), limit)
+
+
+def request_reads(captured=False):
+    def read(b, first, second, where):
+        if where == 'entities':
+            request = first.water / q(1, 'h')
+            b.entity(
+                'drain', flow('out', second.water, SINK, request=request if captured else formula(request))
+            )
+        return ()
+
+    return read
+
+
+def formula_reads(b, first, second, where):
+    if where == 'entities':
+        gauge = b.entity('gauge', value('level', 'L', formula(first.water * 2)))
+        b.entity('drain', flow('out', second.water, SINK, request=formula(gauge.level / q(1, 'h'))))
+    return ()
+
+
+def endpoint_reads(b, first, second, where):
+    return (('inflow', endpoint(capacity=formula(first.water / q(1, 'h')))),) if where == 'store' else ()
+
+
+def storeless_reads(b, first, second, where):
+    if where == 'entities':
+        b.entity('pipe', flow('out', SOURCE, SINK, request=formula(first.water / q(1, 'h')), unit='L/h'))
+    return ()
+
+
+def unmoved_reads(b, first, second, where):
+    if where == 'problem':
+        still = b.entity('still', value('water', 'L', 3))
+        limit = builders.constraint(local.x.actual_rate <= local.level / q(1, 'h'))
+        return (given('level', still.water), limit)
+    return ()
+
+
+def solvers_of_no_flow(b):
+    """Two solvers that determine no flow, each with a relation that reads a store that a flow moves."""
+    first = filled(b, 'first')
+    for name in ('a', 'b'):
+        b.entity(
+            name,
+            value('pick', 'L', 0),
+            solver(
+                'own',
+                given('level', first.water),
+                solve_for(this.pick),
+                builders.constraint(this.pick <= local.level),
+                builders.maximize(this.pick),
+            ),
+        )
+
+
+JOINED = [
+    read_by_two(solver_reads),
+    read_by_two(request_reads()),
+    read_by_two(formula_reads),
+    read_by_two(endpoint_reads),
+    solvers_of_no_flow,
+]
+
+
+@pytest.mark.parametrize('make', JOINED, ids=['solver', 'request', 'formula', 'endpoint', 'no_flow'])
+def test_two_solvers_that_a_live_read_joins_are_refused_as_the_run_refuses_them(make, monkeypatch):
+    """A solver, or a formula of a request or a capacity of a flow or of an endpoint, that reads a
+    stored number that a flow moves joins that flow's set (`Plan.connect`): two solvers that such a
+    read joins are refused with both named. Unchecked, the run refuses the same at its start."""
+    from napkin.engine import run
+    from napkin.program import solvers
+
+    (found,) = refusals(make)
+    assert found.code == 'two_solvers' and 'a.own and b.own meet in one calculation' in found.message
+    monkeypatch.setattr(solvers, '_coupled', lambda program, paths: [])
+    b = Builder(UNITS)
+    make(b)
+    failure = run(b.finish(), Configuration(Request(1))).failure
+    assert failure.t == 0 and failure.detail('kind') == 'two_solvers', failure
+
+
+@pytest.mark.parametrize(
+    'read',
+    [request_reads(captured=True), storeless_reads, unmoved_reads],
+    ids=['captured', 'storeless', 'unmoved'],
+)
+def test_a_read_that_joins_no_moving_store_joins_no_solvers(read):
+    """A request captured once reads nothing live; the settings of a flow with no store at either end
+    join no set; a store that no flow moves joins nothing. The run joins none of them either."""
+    from napkin.engine import run
+
+    b = Builder(UNITS)
+    read_by_two(read)(b)
+    assert run(b.finish(), Configuration(Request(1))).failure is None
+
+
+FIRST, SECOND = named('first'), named('second')
+
+
+def owned(problem=(), *, owner=(), first=(), others=()):
+    """Two tanks, each filled by a flow that a solver of its own determines (`a.own` fills `first`,
+    `b.own` fills `second`); `b.own` has the parts `problem`, its entity the parts `owner`, `first`
+    the parts `first`, and each of `others` adds parts to the builder."""
+
+    def make(b):
+        b.entity(
+            'first',
+            value('water', 'L', 1, lower=0, upper=20),
+            flow('fill', SOURCE, this.water, capacity=q(5, 'L/h')),
+            *first,
+        )
+        filled(b, 'second')
+        for name, tank, extra, parts in (('a', 'first', (), ()), ('b', 'second', problem, owner)):
+            fill = given('x', named(tank).fill)
+            rate = local.x.actual_rate
+            b.entity(name, *parts, solver('own', fill, *extra, solve_for(rate), builders.maximize(rate)))
+        for other in others:
+            other(b)
+
+    return make
+
+
+def limited(name, source, reading):
+    """An input of `b.own` and a limit of its fill by what it reads."""
+    return (given(name, source), builders.constraint(local.x.actual_rate <= reading))
+
+
+def pipe(b):
+    """A flow with no store at either end, whose request reads the store of `first`."""
+    b.entity('pipe', flow('out', SOURCE, SINK, request=formula(FIRST.water / q(1, 'h')), unit='L/h'))
+
+
+def drain(request):
+    def add(b):
+        b.entity('drain', flow('out', SECOND.water, SINK, request=formula(request)))
+
+    return add
+
+
+def at_one_hour(name, event_part, *args):
+    """The event `go` of the entity `name`, with `event_part`, which lasts 5 h; a stage starts it at
+    1 h."""
+
+    def add(b):
+        b.entity(name, event('go', *event_part, after(q(5, 'h'))))
+        b.entity('starter', event('kick', after(q(1, 'h'), start(named(name).go, *args))))
+        b.setup(start(named('starter').kick))
+
+    return add
+
+
+def occurrences(b):
+    b.entity('spill', event('go', value('seen', 'L', formula(FIRST.water)), after(q(5, 'h'))))
+    b.setup(start(named('spill').go))
+
+
+# Each join that the rules of the solvers do not follow, and the time at which the run refuses it.
+RUN_JOINS = {
+    'where': (
+        owned(
+            limited('pool', literal(FIRST).where(item.size > q(0, 'L')), fsum(local.pool.water) / q(1, 'h')),
+            first=(input_('size', 'L', 20),),
+        ),
+        0,
+    ),
+    'by': (owned(limited('pool', literal(FIRST).by('water'), fsum(local.pool.water) / q(1, 'h'))), 0),
+    'lookup': (
+        owned(limited('pool', literal(FIRST).by('water'), local.pool.at(t * q(1, 'L/h')).water / q(1, 'h'))),
+        0,
+    ),
+    'setting': (owned(limited('p', named('pipe').out, local.p.request), others=(pipe,)), 0),
+    'rate': (owned(others=(pipe, drain(named('pipe').out.actual_rate))), 0),
+    'dynamic': (
+        owned(
+            limited('runs', named('spill').go.occurrences, fsum(local.runs.seen) / q(1, 'h')),
+            others=(occurrences,),
+        ),
+        0,
+    ),
+    'bound': (
+        owned(
+            (solve_for(this.pick), builders.maximize(this.pick)),
+            owner=(value('pick', 'L', 0, lower=0, upper=FIRST.water),),
+        ),
+        0,
+    ),
+    'event_flow': (
+        owned(
+            others=(
+                at_one_hour(
+                    'spill', [flow('out', SECOND.water, SINK, request=formula(FIRST.water / q(1, 'h')))]
+                ),
+            )
+        ),
+        1,
+    ),
+    'parameter_end': (
+        owned(
+            others=(
+                at_one_hour(
+                    'mover',
+                    [
+                        param('there', ref_to('first')),
+                        flow('out', SECOND.water, local.there.water, request=q(1, 'L/h')),
+                    ],
+                    FIRST,
+                ),
+            ),
+        ),
+        1,
+    ),
+}
+
+
+@pytest.mark.parametrize(('make', 'at'), RUN_JOINS.values(), ids=RUN_JOINS)
+def test_two_solvers_that_only_the_run_joins_stop_the_run_with_their_kind(make, at):
+    """The rules of the solvers follow only the reads that they resolve exactly (docs/compiler.md):
+    the program passes them, and the run joins the two sets, at its start or at the moment that
+    connects the flow, and stops with the kind `two_solvers`."""
+    from napkin.engine import run
+
+    b = Builder(UNITS)
+    make(b)
+    failure = run(b.finish(), Configuration(Request(2))).failure
+    assert (failure.t, failure.detail('kind')) == (at, 'two_solvers'), failure
+    assert 'a.own' in failure.detail('message') and 'b.own' in failure.detail('message')
+
+
 def test_a_message_names_the_part():
     found = refusals(lambda b: tank(b, flow('drain', this.waterr, SINK, request=q(1, 'L/h'))))
     assert any('this.waterr' in each.message for each in found)
@@ -532,3 +893,96 @@ def test_a_flow_of_an_event_may_end_at_an_entity_parameters_store():
     )
     b.setup(start(keeper.pour, keeper))
     assert check(b.finish()) == ()
+
+
+def located_tank():
+    """A tank with an input, a link to a place, a flow, an event that takes a place and a solver
+    with two inputs; and two formulas that read the size of the place that a lookup by size finds,
+    by a fixed key and by a key that moves."""
+    b = Builder(UNITS)
+    place = b.template('Place', input_('size', 'L', 1), value('level', 'L', 0))
+    b.member(place, 'north', size=q(2, 'L'))
+    b.member(place, 'south', size=q(3, 'L'))
+    by_size = place.instances.by('size')
+    tank(
+        b,
+        input_('rate', 'L/h', 1),
+        link('home', 'Place'),
+        flow('drain', this.water, SINK, request=q(1, 'L/h')),
+        event('go', param('spot', ref_to('Place')), after(q(1, 'h'))),
+        value('steady', 'L', formula(by_size.at(this.home.size).size)),
+        value('moving', 'L', formula(by_size.at(this.water).size)),
+        solver(
+            's', given('cap', this.home.size), given('now', this.water), unknown('x', 'L'), minimize(local.x)
+        ),
+        home='north',
+    )
+    return b.finish()
+
+
+def formula_read(template, name):
+    """The one path that the formula `name` of a template reads."""
+    ((_, path),) = template.part(name).init.expr.reads
+    return path
+
+
+def test_the_paths_of_a_program_are_resolved_once():
+    """`check.resolved(program)`: what each path names in a scope, at its start and at each step
+    (`chain`), and the type and unit of a read of it (`domain`), found once for each program and read
+    by the checker and the proofs alike. What gives an expression no value, a flow, has no domain; a
+    path that names nothing ends in None, without a refusal."""
+    program = located_tank()
+    paths = checker.resolved(program)
+    assert checker.resolved(program) is paths
+    assert Proofs(program, Configuration(Request(1))).paths is paths
+    tank_, place = program.template('tank'), program.template('Place')
+    on_tank = Scope(tank_)
+    water = paths.of(Path(THIS, ('water',)), on_tank)
+    assert paths.of(Path(THIS, ('water',)), on_tank) is water
+    assert water.chain == (Found('member', tank_), Found('value', tank_.part('water'), tank_))
+    assert water.domain == units.Unit((('volume', 1),))
+    linked = Found('value', tank_.part('home'), tank_)
+    size = paths.of(Path(THIS, ('home', 'size')), on_tank)
+    assert size.chain[1:] == (linked, Found('value', place.part('size'), place))
+    assert paths.of(Path(THIS, ('home',)), on_tank).domain == units.Unit(kind='entity of Place')
+    rate = units.Unit((('time', -1), ('volume', 1)))
+    assert paths.of(Path(THIS, ('drain', 'request')), on_tank).domain == rate
+    assert paths.of(Path(THIS, ('drain',)), on_tank).domain is None
+    nowhere = paths.of(Path(THIS, ('nowhere',)), on_tank)
+    assert (nowhere.chain, nowhere.domain, nowhere.fixed) == ((Found('member', tank_), None), None, False)
+    # A bare name of a solver's input is its binding, and a path from it names what its source names.
+    in_solver = Scope(tank_, solver=tank_.part('s'))
+    assert paths.bare('cap', in_solver) == Found('input', tank_.part('s').inputs[0], tank_.part('s'))
+    assert paths.found(Path(Local('cap')), in_solver) == size.found
+
+
+def test_a_path_is_fixed_when_it_names_what_is_fixed_by_what_is_fixed():
+    """The one rule of fixedness. A path names what keeps one value for the run when it names a
+    member, an input or a link (`check.fixed`); it is fixed (`Resolved.fixed`) when it also selects
+    that by what is fixed: not through the occurrences of an event, which a start adds to, a lookup
+    by a fixed key, an input of a solver by a fixed source."""
+    program = located_tank()
+    paths = checker.resolved(program)
+    tank_ = program.template('tank')
+    on_tank, in_solver = Scope(tank_), Scope(tank_, solver=tank_.part('s'))
+    spot = Path(Named('tank'), ('go', 'occurrences', 'spot'))
+    # (path, scope, whether it names what is fixed, whether it is fixed)
+    cases = [
+        (Path(THIS), on_tank, True, True),  # a member
+        (Path(THIS, ('water',)), on_tank, False, False),  # a stored value
+        (Path(THIS, ('rate',)), on_tank, True, True),  # an input
+        (Path(THIS, ('home',)), on_tank, True, True),  # a link
+        (Path(THIS, ('home', 'size')), on_tank, True, True),  # an input of the member linked
+        (Path(THIS, ('home', 'level')), on_tank, False, False),
+        (Path(THIS, ('steady',)), on_tank, False, False),  # a formula, whatever it reads
+        (Path(THIS, ('drain',)), on_tank, False, False),
+        (formula_read(tank_, 'steady'), on_tank, True, True),  # found by a fixed key
+        (formula_read(tank_, 'moving'), on_tank, True, False),  # found by a key that moves
+        (spot, Scope(), True, False),  # the place that each occurrence of `go` takes
+        (Path(Local('cap')), in_solver, True, True),  # an input of a solver bound to an input
+        (Path(Local('now')), in_solver, False, False),
+        (Path(Local('x')), in_solver, False, False),  # an unknown of the solver
+    ]
+    for path, scope, names_fixed, fixed in cases:
+        resolved = paths.of(path, scope)
+        assert (checker.fixed(resolved.found), resolved.fixed) == (names_fixed, fixed), path

@@ -5,7 +5,7 @@
    them reads is evaluated there and then, at time 0). The order is found as the values are asked,
    with no recursion, so a chain through the rows of a large table is no limit: an evaluation that
    asks for a read that is not known yet waits while that read is computed (`Pending`, on the stack
-   of `walk.walked`), so a side that its evaluation does not take is never read (`reads.py`). A draw is executed there,
+   of `fold.walked`), so a side that its evaluation does not take is never read (`reads.py`). A draw is executed there,
    keyed by its site and its member (`chance.py`); each is an entry of the trace. An input that the configuration sets must lie in its admitted range. A selection over immutable fields
    is evaluated once (`kept_of`), as is the sorted index of the keys of
    each keyed read (`stepped_of`). Then each assertion over inputs is checked once; one that does not
@@ -13,7 +13,9 @@
 2. **The sizes.** A store's size helps set its integrator tolerance (D8): its
    `scale` when it declares one, else the largest of one of its unit, its start value, its finite
    bounds and the largest start value of the stores that flows connect it to. Physical guards and
-   fitted histories use the quantity's own scale. A store must start within its bounds. A store of an occurrence takes its size when the occurrence starts.
+   fitted histories use the quantity's own scale. A stored number starts within its range, as a write
+   with no traffic: on its bound within the band of the value there, and past it the run stops
+   (`start_ranged`). A store of an occurrence takes its size when the occurrence starts.
 3. **Moments** (`moment.py`): the setup is round zero at time 0, after whose commit every connected
    set starts and the flows first settle; then, at each moment, rounds of stages, the settling of the
    sets that the round touched (`ways.py`), and the conditions (`triggers.py`). Occurrences are in `occurrences.py`.
@@ -36,7 +38,7 @@
 
 A stage reads its own direct writes first (`value`). A store follows its set between commits.
 Formulas, reductions, keyed reads and dynamic reads use the values and members they read
-(`_derived`, on the stack of `walk.walked`). A finished occurrence keeps its frozen formulas.
+(`_derived`, on the stack of `fold.walked`). A finished occurrence keeps its frozen formulas.
 `changed_at` gives the time of a stored value's last change. Other stored values come from `env`.
 A draw executes when an expression of a stage, an entry, a delay or a firing reads it (`truth`).
 
@@ -45,55 +47,57 @@ Every stage and firing reads the rates and results of the last sharing at its ti
 A flow that leaves keeps its last shared rate until then. Setup precedes the first sharing.
 
 A run that fails stops there: its record holds the failure, as the last entry of its trace, and the
-histories to the time at which it stopped, without the stage that failed. A run that a breakpoint
-stops gives its checkpoint, whose record so far ends with a `pause` entry, and `resume` goes on in
-place (`checkpoints.py`). A record that stops early gives no value after its stop (`Record.after`).
+histories to the time at which it stopped, without the stage that failed. Each error that stops a
+run is such a failure, with its kind (`FAILURES`, `failures.kind_of`): also a part that the engine
+does not run (`Outside`), which the run meets when it first reads the part, and a fault of the
+engine (`InternalFault`, the kind `internal`), which only the boundary of a run catches (`_go`,
+and `timeline.run` for the plan). A plan that refuses a part or meets a fault gives a record with
+no history and only the failure, at 0 h (`refused`). A run whose record cannot make the histories
+to its failure gives a record with the failure alone (`alone`). A run that a breakpoint stops gives
+its checkpoint, whose record so far ends with a `pause` entry, and `resume` goes on in place
+(`checkpoints.py`). A record that stops early gives no value after its stop (`Record.after`).
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from contextlib import contextmanager
 from copy import copy
-from dataclasses import dataclass, replace
-
-import numpy as np
 
 from ...core import expr as nodes
 from ...core.comparisons import Comparisons, band_width, collapsed_interval
-from ...core.errors import ExpressionError
+from ...core.errors import ExpressionError, digits
+from ...core.fold import walked
 from ...expressions import evaluate
 from ...program.checkpoint import CheckpointError
 from ...program.config import ConfigurationError
-from ...program.record import Unavailable
-from ..continuous.system import run_settings, step_cap
-from ..continuous.walk import walked
-from ..errors import SimulationError
+from ...program.record import Entry, Manifest, Record, Unavailable
+from ..continuous.system import step_cap
+from ..failures import InternalFault, Outside, SimulationError, kind_of
+from .books import Books
 from .chance import Chance
 from .checkpoints import Breaks, Stopped
-from .collections import dynamic_value, index_of, kept, looked_up, reduced
+from .collections import Members
 from .contacts import Placements, contact_batch
-from .moment import Clock, Defined, Moment, quantity, span
+from .moment import Arrival, Clock, Defined, Moment, quantity, span
 from .occurrences import Occurrences
 from .plan import (
     CHANGED,
-    DECLARED,
     DESCRIBED,
-    DYNAMIC,
     FORMULA,
     LEGS,
-    LOOKUP,
     RATE,
-    REDUCE,
     RESULT,
     STARTS,
     STATE,
     Pending,
+    RunPlan,
 )
 from .reads import lazily
 from .record import HistoryFull, Recorder
 from .saved import restore
-from .stocks import Stocks, probed
+from .stocks import Stocks
 from .triggers import Triggers
 from .ways import Ways
 
@@ -101,6 +105,8 @@ _MISSING = object()
 
 # Reads in these phases use the preceding sharing. The settling itself reads the committed inputs.
 UNSETTLED = ('stages', 'conditions')
+# The errors that stop a run: each is the failure of the run, with its kind (`failures.kind_of`).
+FAILURES = (SimulationError, ExpressionError, ArithmeticError, Outside)
 
 
 def _literal(node, units):
@@ -120,38 +126,16 @@ def _literal(node, units):
     return None
 
 
-@dataclass(frozen=True)
-class Stepped:
-    """A keyed read by the time with fixed keys (`Plan.stepped`): the engine name of the value of
-    the member that it selects from each distinct key of its kept entries (`times`) to the next; it
-    reads that value, as it is then. Below the first key it fails."""
-
-    spelled: str
-    times: np.ndarray
-    names: tuple
-
-    def place(self, t, incoming=False):
-        """The place of the key interval of time t, or an ExpressionError below the first key."""
-        place = int(np.searchsorted(self.times, t, side='left' if incoming else 'right')) - 1
-        if place < 0:
-            raise ExpressionError(f'{self.spelled}: no member has a key at or below {t:g}')
-        return place
-
-    def name_at(self, t, incoming=False):
-        """The engine name of the value that the read selects at time t."""
-        return self.names[self.place(t, incoming)]
-
-
 class Run:
-    """See the module. `breakpoints` stop the run (`checkpoints.py`)."""
+    """See the module. `breakpoints` stop the run (`checkpoints.py`). The run changes its own plan, made
+    from `plan` (`plan.RunPlan`), and no other."""
 
     def __init__(self, plan, breakpoints=()):
-        self.plan = plan
+        self.plan = plan = RunPlan(plan)
         self.cap = step_cap(plan.numerics)
-        self.settings = run_settings(plan.numerics, self.cap)
         self.recorder = Recorder(plan, {}, {})
         self.recorder.run = self
-        self.now = 0.0  # also carries the time of a numerical trial for diagnostics
+        self.now = 0.0  # the time of the run; a trial of a way reads at its own time (`trial`)
         self.accepted = 0.0  # the physical cutoff chosen by the timeline
         self.unchecked_time_rates = {}  # mixed time-dependent setting -> first settled installation
         self.env = {'t': 0.0}  # the values of the start, and later each value held between moments
@@ -161,6 +145,7 @@ class Run:
         self.started = False  # once true, `value_of` reads the present
         self.written = {}  # a store of a set that a commit of this moment wrote, and its value
         self.stock_state = Stocks(self)
+        self.books = Books(self)  # the residues of the stocks (`books.py`)
         self.frozen = {}  # a formula of a finished occurrence -> its value or `Unavailable` (D7)
         self.limit = plan.horizon  # the next moment that the run knows (`next_moment`)
         # Whether the last moment is the horizon and nothing else, which a longer run does not have
@@ -168,7 +153,7 @@ class Run:
         self.bare = False
         self.clock = Clock(plan)  # when something is due (`moment.Clock`)
         self._keyed = None  # {key time: the keyed reads by the time that change there}
-        self._sources = (0, {})  # (how many dynamic reads the plan names, them by their collection)
+        self._sources = (0, {})  # (how many reads of collections the plan names, dynamic ones by source)
         # Written names and changed collections, and the stores and flows due for rebuilding.
         self.published = {}  # plain answers of the last sharing, at the current moment
         self.arriving = False
@@ -182,8 +167,8 @@ class Run:
         self.bound_at = {}
         self.changed, self.moved = set(), set()
         self.joined, self.left = [], []  # the flows that join and that leave at this moment
-        # The sets that wait for the settling of the setup: those of declared solvers, and those that
-        # read their rates or results.
+        # The sets that wait for the settling of the setup's commit: every set of a run (`prepare`); of
+        # a reader's run, those that wait for the solve of the setup (`napkin/engine/field.py`).
         self.waiting = []
         self.changes = {}  # a stored value -> the times of the commits that changed it (`elapsed`)
         self.checkpoint = None  # the checkpoint of a run stopped at a breakpoint, until `resume`
@@ -209,37 +194,35 @@ class Run:
         if value.kind == RATE or name in plan.shared:
             raise SimulationError(
                 f'{name} is read before its flows first settle: a starting value reads it, and the '
-                'rates settle after the setup; read it through a formula, or capture it in a stage'
+                'rates settle after the setup; read it through a formula, or capture it in a stage',
+                kind='read_too_early',
             )
         if value.kind == RESULT:
-            raise SimulationError(f'{name} is read before its first solve: a starting value reads it')
-        if value.kind in (REDUCE, LOOKUP):
-            derived = plan.reductions.get(name) or plan.keyed[name]
-            tests = {read for test in derived.tests if test is not None for read in nodes.names(test)} - {'t'}
-            missing = sorted(read for read in tests if read not in env)
+            raise SimulationError(
+                f'{name} is read before its first solve: a starting value reads it', kind='read_too_early'
+            )
+        collection = plan.collections.get(name)
+        if collection is not None and not collection.dynamic:
+            missing = sorted(read for read in collection.tested() if read not in env)
             if missing:
                 return missing
             entries = self.kept_of(name)
-            if value.kind == REDUCE:
-                return (
-                    [derived.names[k] for k in entries if derived.names[k] not in env]
-                    if derived.names
-                    else []
-                )
-            if self._known.get(id(derived.keys)) is not derived.keys:
-                reads = {derived.keys[k] for k in entries if isinstance(derived.keys[k], str)}
+            if not collection.selects:
+                return [read for read in collection.asked(Members(entries)) if read not in env]
+            if self._known.get(id(collection.keys)) is not collection.keys:
+                reads = {collection.keys[k] for k in entries if isinstance(collection.keys[k], str)}
                 missing = sorted(read for read in reads if read not in env)
                 if missing:
                     return missing
                 # The keys of this collection are known: the keyed reads that share it ask no more.
-                self._known[id(derived.keys)] = derived.keys
+                self._known[id(collection.keys)] = collection.keys
             found = self._found(name)
             return [] if found is None or found in env else [found]
         return []
 
     def _found(self, name):
         """The engine name of the value that a keyed read finds at the start, or None."""
-        keyed, entries = self.plan.keyed[name], self.kept_of(name)
+        keyed, entries = self.plan.collections[name], self.kept_of(name)
         index = self._index(name)
         x = float(lazily(keyed.key, self.value_of, self.plan.units, 0.0))
         place = index.find(x)
@@ -251,9 +234,13 @@ class Run:
         plan, env = self.plan, self.env
         if name in plan.draws:
             return self.chance.draw(name)
-        kind = plan.values[name].kind
-        if kind == DYNAMIC:
+        collection = plan.collections.get(name)
+        if collection is not None and collection.dynamic:
             return self.value(name)
+        if collection is not None:
+            index = self._index(name) if collection.selects else None
+            return collection.value(env.__getitem__, plan.units, 0.0, Members(self.kept_of(name), index))
+        kind = plan.values[name].kind
         if kind == CHANGED:
             return 0.0
         if kind == DESCRIBED:
@@ -261,11 +248,6 @@ class Run:
         found = _literal(plan.values[name].node, plan.units)
         if found is not None:
             return found
-        if kind == REDUCE:
-            return reduced(plan.reductions[name], env.__getitem__, plan.units, self.kept_of(name))
-        if kind == LOOKUP:
-            index = (self._index(name), self.kept_of(name))
-            return looked_up(plan.keyed[name], env.__getitem__, plan.units, 0.0, index)
         node = plan.values[name].node
         if isinstance(node, nodes.Ref):
             if node.name not in env:
@@ -289,7 +271,7 @@ class Run:
         return walked(self._starting(name, set()))
 
     def _starting(self, name, waiting):
-        """The computation of a starting value (`walk.walked`): after what it reads, each computed
+        """The computation of a starting value (`fold.walked`): after what it reads, each computed
         first on the driver's stack, and evaluated again once they are known (`Pending`). A read
         that waits already is one of the values that wait for this one: a cycle."""
         env = self.env
@@ -306,7 +288,9 @@ class Run:
                 if read in env:
                     continue
                 if read in waiting:
-                    raise SimulationError(f'{read}: a starting value that reads itself')
+                    # The check of a program refuses starting values that read each other (`cycle`),
+                    # but not through a key or a collection, whose members only the run knows.
+                    raise SimulationError(f'{read}: a starting value that reads itself', kind='reads_itself')
                 yield self._starting(read, waiting)
         waiting.discard(name)
         return env[name]
@@ -338,31 +322,32 @@ class Run:
         return tuple(classes) + ((rest,) if rest else ())
 
     def kept_of(self, name):
-        """The places of the entries that the where tests of a reduction or a keyed read keep: the
-        selection is shared only when the members and enclosing operands are immutable."""
+        """The places of the entries that the where tests of a read of resolved entries keep
+        (`Collection.kept`): the selection is shared only when the members and enclosing operands
+        are immutable."""
         found = self._kept.get(name)
         if found is None:
-            derived = self.plan.reductions.get(name) or self.plan.keyed[name]
+            derived = self.plan.collections[name]
             if not self.plan.fixed_filter(name):
-                return kept(derived.tests, self.value_of, self.plan.units)
+                return derived.kept(self.value_of, self.plan.units)
             shared = self._kept.get(id(derived.tests))
             if shared is None or shared[1] is not derived.tests:
                 shared = self._kept[id(derived.tests)] = (
-                    kept(derived.tests, self.value_of, self.plan.units),
+                    derived.kept(self.value_of, self.plan.units),
                     derived.tests,
                 )
             found = self._kept[name] = shared[0]
         return found
 
     def _index(self, name):
-        """The index of the keys of a keyed read's kept entries at the start, which the keyed reads
-        of one collection share."""
+        """The index of the keys of a keyed read's kept entries at the start (`Collection.index`),
+        which the keyed reads of one collection share."""
         found = self._indexes.get(name)
         if found is None:
-            keyed = self.plan.keyed[name]
+            keyed = self.plan.collections[name]
             shared = self._indexes.get((id(keyed.keys), id(keyed.tests)))
             if shared is None or shared[1] is not keyed.keys:
-                made = index_of(keyed, self.value_of, self.plan.units, self.kept_of(name))[0]
+                made = keyed.index(self.value_of, self.plan.units, self.kept_of(name))[0]
                 shared = self._indexes[(id(keyed.keys), id(keyed.tests))] = (made, keyed.keys)
             found = self._indexes[name] = shared[0]
         return found
@@ -375,12 +360,10 @@ class Run:
         return self._index(name), self.kept_of(name)
 
     def stepped_of(self, name):
-        """The stepped keyed read `name` (`Stepped`), from the keys of its kept entries."""
+        """The stepped keyed read `name` (`collections.Stepped`), from the keys of its kept entries."""
         if name not in self._stepped:
-            keyed, entries, index = self.plan.keyed[name], self.kept_of(name), self._index(name)
-            times = index.times()
-            names = tuple(keyed.names[entries[index.find(key)]] for key in times.tolist())
-            self._stepped[name] = Stepped(keyed.spelled, times, names)
+            keyed = self.plan.collections[name]
+            self._stepped[name] = keyed.stepped(self.kept_of(name), self._index(name))
         return self._stepped[name]
 
     def start(self):
@@ -402,22 +385,19 @@ class Run:
         def scale_of(name, node):
             if name not in self.scales:
                 if name in resolving:
-                    raise SimulationError(f'{name}: a comparison scale that reads itself')
+                    raise SimulationError(
+                        f'{name}: a comparison scale that reads itself', kind='reads_itself'
+                    )
                 resolving.add(name)
                 try:
                     self.scales[name] = abs(number(node))
-                    plan.comparison_scales[name] = self.scales[name]
+                    plan.evaluated({name: self.scales[name]})
                 finally:
                     resolving.remove(name)
             return self.scales[name]
 
-        comparisons = plan.units.comparisons
-        declared = comparisons.named
-        comparisons.floors.clear()
-        comparisons.named = lambda name: plan.comparison_quantity(
-            name, plan.comparison_scales, resolve=scale_of
-        )
-        try:
+        # A floor that reads a declared scale that reads a value evaluates it, once (`floors.Floors`).
+        with plan.floors.evaluating(scale_of):
             for name, value in plan.values.items():
                 if value.kind == DESCRIBED:
                     self.value_of(name)  # recorded from its value at the start
@@ -442,8 +422,6 @@ class Run:
                         f'{name} = {quantity(plan, name, initial)} is outside its admitted range '
                         f'{span(plan, name, low, high)}'
                     )
-        finally:
-            comparisons.named = declared
         for name in sorted(plan.stocks):
             self.stock_state.open(name, self.env[name], node=plan.values[name].node)
         return {name: found for name, found in self.env.items() if name != 't'}
@@ -453,11 +431,12 @@ class Run:
         the run at its start."""
         plan = self.plan
         if plan.failures:
-            raise SimulationError(plan.failures[0])
+            raise plan.failures[0]
         for origin, member, node in plan.asserts:
             if not lazily(node, self.value_of, plan.units, 0.0):
                 raise SimulationError(
-                    f'{origin}: the assertion does not hold{f" for {member}" if member else ""}'
+                    f'{origin}: the assertion does not hold{f" for {member}" if member else ""}',
+                    kind='assertion',
                 )
 
     def own_scale(self, name):
@@ -468,19 +447,43 @@ class Run:
         unit = self.plan.values[name].unit
         return self.plan.units.scale(unit) if unit else 1.0
 
-    def amount_tolerance(self, name, *amounts):
-        """Conservation slack for this inventory, independent of connected stores and bounds."""
-        return self.plan.numerics.atol_factor * max(self.own_scale(name), max(map(abs, amounts), default=0.0))
+    def amount_tolerance(self, name):
+        """`atol_factor` times the own scale of a quantity: the absolute tolerance of a stock in an
+        integrator (`sparse.py`, `declared.py`) and the tolerance of its history in the record
+        (`recorder.tolerance`). It is no band: a value at a bound or a target is tested with the band of
+        the value there (`Books.band`, `numerics.on_bound`; tests/architecture/test_numerics.py)."""
+        return self.plan.numerics.atol_factor * self.own_scale(name)
 
     def comparison_band(self, name, a, b):
         return band_width(self.plan.units.comparisons.factor, self.own_scale(name), a, b)
 
     def admitted(self, name, low, high, value):
-        """An input or parameter is inside its declared range up to the comparison band."""
+        """An input or parameter is inside its declared range up to the comparison band. A number
+        that is not finite has no band: outside its range, it is past any band (`start_ranged`)."""
         if low <= value <= high:
             return True
+        if not math.isfinite(value):
+            return False
         end = low if value < low else high
         return abs(value - end) <= self.comparison_band(name, value, end)
+
+    def start_ranged(self, name, value):
+        """The number with which a stored value starts, at the start of the run or of its occurrence. A
+        start value is a write with no traffic (`Moment.ranged`): inside its range it is `value`; within
+        the band of the value at a bound it is the bound, on which a stock opens exactly
+        (`Stocks.open`); past that band it is None, and the run stops. An input and a parameter are
+        admitted instead (`admitted`)."""
+        bounds = self.bounds[name]
+        if not math.isfinite(value) and not bounds[0] <= value <= bounds[1]:
+            return None  # past any band
+        kept = self.moment.ranged(name, value, bounds)
+        if kept is not None and kept != value:
+            self.env[name] = kept
+            opened = self.stock_state.openings.get(name)
+            if opened is not None:
+                edge = 1 if value > kept else 0
+                self.stock_state.openings[name] = self.stock_state.bounds(name)[edge], opened[1]
+        return kept
 
     def range_endpoint(self, node, fallback):
         """The exact canonical quantity of a literal bound, or its evaluated snapshot."""
@@ -497,7 +500,7 @@ class Run:
         if low > high:
             point = collapsed_interval(self.plan.units.comparisons.factor, self.own_scale(name), low, high)
             if point is None:
-                raise SimulationError(f'{name}: the range [{low}, {high}] is reversed')
+                raise SimulationError(f'{name}: the range [{low}, {high}] is reversed', kind='reversed_range')
             low, band = point
             high = low
             if abs(value - low) <= band:
@@ -551,8 +554,9 @@ class Run:
         return value
 
     def units_for(self, tx):
-        """Use the stage's definitions for literal operands, inherited floors and selected members.
-        A later redefinition starts a new comparison cache. Committed reads keep the plan's cache."""
+        """Use the stage's definitions for literal operands and selected members. A later redefinition
+        starts a new cache of literal values; the floors, which no definition changes, are the plan's.
+        Committed reads keep the plan's cache."""
         plan = self.plan
         if tx is None or not tx.defined:
             return plan.units
@@ -565,8 +569,9 @@ class Run:
             units.comparisons = Comparisons(
                 units,
                 plan.units.comparisons.factor,
-                lambda name: plan.comparison_quantity(name, plan.comparison_scales, lookup, units=units),
+                lambda name: plan.comparison_quantity(name, lookup),
             )
+            units.comparisons.floors = plan.units.comparisons.floors
             units.comparisons.concrete_definitions = True
             tx.units = units
         return tx.units
@@ -596,30 +601,26 @@ class Run:
                     if kind == RESULT or name.rsplit('.', 1)[0] in plan.solved_flows
                     else 'the flows first settle'
                 )
-                raise SimulationError(f'{name} is read before {first}: the setup reads it')
+                raise SimulationError(
+                    f'{name} is read before {first}: the setup reads it', kind='read_too_early'
+                )
             if name in self.published:
                 return self.ways.shared_value(name)
             if kind != RESULT:
                 return 0.0  # a flow that this round added has not shared yet
         if name == 't':
             return t
+        if kind == STATE and name in plan.stocks:
+            return self.level(name, t)
         if name in self.written:
             return self.written[name]
-        if kind == STATE and t == self.now == self.accepted and name in self.ways.set_of:
-            way = self.ways.instance_of(name)
-            if getattr(way, 'trial', None) is None and self.moment.phase != 'settle':
-                return probed(float(self.stock_balance(name, t)))
-        if t == self.now and name in self.bound_at:
-            return self.bound_at[name]
-        if t == self.now and name in self.opening_levels:
-            return self.opening_levels[name]
         if kind is None and name in plan.draws:
             return self.chance.draw(name, tx=tx)
         if kind == RATE:
             return self.ways.rate(name, t)
         if kind == RESULT:
             if name not in self.ways.result_of:
-                raise SimulationError(f'{name} is read before its first solve')
+                raise SimulationError(f'{name} is read before its first solve', kind='read_too_early')
             return self.ways.result(name, t)
         if kind == CHANGED:
             return self.changed_at(name, tx)
@@ -631,7 +632,7 @@ class Run:
                 if isinstance(frozen, Unavailable):
                     raise ExpressionError(frozen.reason)
                 return frozen
-        if kind in (FORMULA, REDUCE, LOOKUP, DYNAMIC):
+        if kind == FORMULA or name in plan.collections:
             return walked(self._derived(name, t, tx, {}, set(), observations=observations))
         if name in self.ways.set_of:
             return self.ways.value(name, t)
@@ -640,6 +641,41 @@ class Run:
         except KeyError:
             raise ExpressionError(f'{name} has no value yet') from None
 
+    def level(self, name, t=None):
+        """The level of the stock `name` at time t, now by default: every read of the level of a stock
+        comes here (`value`, `present`). A stock has one level, the float of its method
+        (docs/design/decisions.md, change 37; `books.py`). Its sources, in this order: the write of a
+        store of a set in this round (`written`); at the time of the moment, the level that a contact
+        placed (`bound_at`), or the one that the placement of a contact kept (`opening_levels`); at the
+        time that the timeline accepted, the incoming step of the method of its set, continued to the
+        moment that it joins (`Way.incoming_level`), unless a declared solver tries its step there or
+        the moment settles; else the trajectory of that method (`Way.level_at`); else the value that
+        it holds between moments (`env`)."""
+        t = self.now if t is None else float(t)
+        if name in self.written:
+            return self.written[name]
+        way = self.ways.instance_of(name) if name in self.ways.set_of else None
+        accepted = (
+            way is not None
+            and t == self.now == self.accepted
+            and way.trial is None
+            and self.moment.phase != 'settle'
+        )
+        if t == self.now and name in self.bound_at:
+            level = self.bound_at[name]
+        elif t == self.now and name in self.opening_levels:
+            level = self.opening_levels[name]
+        elif accepted:
+            level = way.incoming_level(name, t)
+        elif way is not None:
+            return way.level_at(name, t)
+        else:
+            try:
+                return self.env[name]
+            except KeyError:
+                raise ExpressionError(f'{name} has no value yet') from None
+        return level
+
     def _is_derived(self, name, tx):
         """Whether a value is computed from others where it is read: a formula (not frozen), a
         reduction, a keyed or a dynamic read, or a calculation that a stage gave it."""
@@ -647,21 +683,24 @@ class Run:
             return isinstance(tx.writes[name], Defined)
         if self.moment.phase in UNSETTLED and name in self.plan.shared:
             return False
+        if name in self.plan.collections:
+            return True
         found = self.plan.values.get(name)
-        kind = found.kind if found is not None else None
-        return kind in (REDUCE, LOOKUP, DYNAMIC) or (kind == FORMULA and name not in self.frozen)
+        return found is not None and found.kind == FORMULA and name not in self.frozen
 
     def in_region(self, name, t, region):
         """Read a calculation on the branches selected for its segment."""
         found = self.plan.values.get(name)
-        if name in region.defined or (
-            found is not None and found.kind in (FORMULA, REDUCE, LOOKUP, DYNAMIC) and name not in self.frozen
+        if (
+            name in region.defined
+            or name in self.plan.collections
+            or (found is not None and found.kind == FORMULA and name not in self.frozen)
         ):
             return walked(self._derived(name, t, None, {}, set(), region))
         return self.value(name, t)
 
     def _derived(self, name, t, tx, known, waiting, region=None, observations=None):
-        """The value of a derived value (`_is_derived`) at time t, as a computation of `walk.walked`
+        """The value of a derived value (`_is_derived`) at time t, as a computation of `fold.walked`
         (re-audit 15): what it reads is read as its evaluation asks for it (`reads.py`), and each
         derived value among those that this read has not computed yet (`known`) is computed first,
         on the driver's stack, after which it is evaluated again with the reads that it made kept.
@@ -702,10 +741,14 @@ class Run:
                     if each in known:
                         continue
                     if each in waiting:
-                        raise SimulationError(f'{each}: a value that reads itself at t = {t:g} h') from None
+                        raise SimulationError(
+                            f'{each}: a value that reads itself at t = {digits(t)} h', kind='reads_itself'
+                        ) from None
                     try:
                         known[each] = yield self._derived(each, t, tx, known, waiting, region, observations)
                     except Exception as problem:  # raised where the evaluation reads it, as a call raises
+                        if isinstance(problem, InternalFault):  # a fault of the engine leaves now
+                            raise
                         known[each] = _Failed(problem)
                 continue
             waiting.discard(name)
@@ -719,32 +762,16 @@ class Run:
             units, value = plan.units, plan.values[name]
         else:
             units, value = self.units_for(tx), self.definition(name, tx)
-        kind = value.kind
-        if kind == FORMULA or (region is not None and name in region.defined):
+        if value.kind == FORMULA or (region is not None and name in region.defined):
             node = value.node if region is None else region.expression(value.node)
             return read(node.name) if isinstance(node, nodes.Ref) else lazily(node, read, units, t)
-        if kind == REDUCE:
-            reduction = plan.reductions[name]
-            entries = (
-                kept(reduction.tests, read, units) if tx is not None and tx.writes else self.kept_of(name)
-            )
-            if reduction.names is not None:
-                self._ask((reduction.names[k] for k in entries), tx, known)
-            return reduced(reduction, read, units, entries)
-        if kind == LOOKUP:
-            entry = region.keyed(name) if region is not None else None
-            if entry is not None:
-                return read(entry)
-            if tx is not None and tx.writes:
-                return looked_up(plan.keyed[name], read, units, t)
-            if plan.stepped(name):
-                return read(self.stepped_of(name).name_at(t))
-            return looked_up(plan.keyed[name], read, units, t, self.index_for(name))
-        dynamic = plan.dynamic[name]
-        members = plan.members(dynamic.source)
-        if dynamic.keep is None and dynamic.steps and dynamic.op not in ('at', 'latest'):
-            self._ask((plan.project(point, dynamic.steps) for point in members), tx, known)
-        return dynamic_value(dynamic, members, plan, read, t, units)
+        held = region.keyed(name) if region is not None else None  # the entry of its segment
+        if held is not None:
+            return read(held)
+        collection = plan.collections[name]
+        members = collection.present(self, read, units, fresh=tx is not None and bool(tx.writes))
+        self._ask(collection.asked(members, plan), tx, known)
+        return collection.value(read, units, t, members, plan)
 
     def _ask(self, names, tx, known):
         """Raise `Pending` for the derived names among `names` that the read in progress has not
@@ -773,13 +800,8 @@ class Run:
         """The time at which a stored value last changed at a commit: of a write of this stage that
         differs from the committed value, now (R-A2-08); else of its last change, or its start."""
         stored = self.plan.changed[name]
-        if tx is not None and stored in tx.writes:
-            if stored in self.plan.stocks:
-                changed = self.moment.stage_balance(stored, tx) != self.stock_balance(stored, self.now)
-            else:
-                changed = tx.writes[stored] != self.value(stored)
-            if changed:
-                return float(self.now)
+        if tx is not None and stored in tx.writes and tx.writes[stored] != self.value(stored):
+            return float(self.now)
         found = self.changes.get(stored)
         return found[-1] if found else self.changed_start(stored)
 
@@ -790,23 +812,17 @@ class Run:
 
     # ---- what a moment changes ---------------------------------------------------------------------
 
-    def stock_balance(self, store, t):
-        return self.stock_state.stock_balance(store, t)
-
-    def post_stock(self, store, t, amounts=None):
-        return self.stock_state.post_stock(store, t, amounts)
-
     def present(self, name):
-        """The published value of a stage or checkpoint, including a stock's accepted prefix."""
+        """The published value of a stage or checkpoint: of a stock, its level now (`level`)."""
+        if name in self.plan.stocks:
+            return self.level(name)
         if name in self.written:
             return self.written[name]
-        if name in self.plan.stocks:
-            return float(self.stock_balance(name, self.now))
         if name in self.published:
             return self.ways.shared_value(name)
         return self.env.get(name)
 
-    def write(self, name, value, balance=None):
+    def write(self, name, value):
         """A commit writes a value: a store of a set waits for the settling, any other value holds
         it from now on. A definition (`Defined`), and a number in place of a request's or a
         capacity's formula, changes what the value is from now on (`define`)."""
@@ -817,7 +833,10 @@ class Run:
             if isinstance(value, Defined):
                 return
         if name in plan.stocks:
-            changed = self.stock_state.replace(name, value, balance)
+            before = self.level(name)
+            changed = before != value
+            if changed and name in self.ways.set_of:
+                self.books.jump(name, value - before)  # a write, which no leg moved
         else:
             changed = self.env.get(name, _MISSING) != value
         if name in self.ways.set_of:
@@ -845,13 +864,10 @@ class Run:
 
     def define(self, name, node):
         """A commit gives a value a new definition: a formula's node, or None for a captured number
-        in place of a formula (`Plan.define`). What reads the value is touched, so the sets that read
+        in place of a formula (`RunPlan.define`). What reads the value is touched, so the sets that read
         it are built again and read it so; a record of some keys keeps what the new one reads."""
         plan = self.plan
         plan.define(name, node, self.now, plan.start_of(name))
-        # The source of the node, an expression of a statement that a stage read, for `saved.py`.
-        source = None if node is None else self.occurrences.sources[id(node)]
-        plan.log.append(('define', name, source, self.now, plan.start_of(name)))
         self.changed.add(name)
         self.recorder.binding_changed(name, self.now)
         self.recorder.refresh_needed()
@@ -865,6 +881,7 @@ class Run:
     def hold(self, store, value):
         """A store that no flow meets any more holds its value."""
         self.env[store] = value
+        self.books.held(store)
         self.recorder.add(store, self.now, value, 0.0)
 
     def flow_joins(self, flow):
@@ -878,25 +895,10 @@ class Run:
         self._present(flow, False)
 
     def _present(self, flow, joins):
-        plan = self.plan
-        plan.log.append(('present', flow, joins))
-        for connection in plan.flows[flow].connections:
-            for side, store in zip(('outflow', 'inflow'), (connection.source, connection.sink)):
-                if store is None:
-                    continue
-                present = plan.end_flows.setdefault((store, side), [])
-                if store in self.ways.set_of and (store, side) not in self.stock_state.ends:
-                    self.stock_state.ends[store, side] = tuple(present)
-                if joins:
-                    present.append(connection.name)
-                    plan.end_history.setdefault((store, side), []).append(connection.name)
-                else:
-                    present.remove(connection.name)
-                plan._end_points.pop((store, side), None)
-                end = plan.ends.get((store, side))
-                if end is not None:
-                    plan.ends[(store, side)] = replace(end, flows=tuple(present))
-                self.changed.add(('flows', store, side))
+        for (store, side), before in self.plan.present(flow, joins):
+            if store in self.ways.set_of and (store, side) not in self.stock_state.ends:
+                self.stock_state.ends[store, side] = before
+            self.changed.add(('flows', store, side))
 
     def flow_left(self, flow):
         """Record zero for the departing flow's rate or fraction from this time on."""
@@ -920,12 +922,13 @@ class Run:
         names = {item for item in changes if isinstance(item, str)}
         sources = {item for item in changes if isinstance(item, tuple)}
         if sources:
-            dynamic = self.plan.dynamic
-            if self._sources[0] != len(dynamic):  # the plan names dynamic reads as the run reads them
+            collections = self.plan.collections
+            if self._sources[0] != len(collections):  # the plan names reads as the run reads them
                 index = {}
-                for name, found in dynamic.items():
-                    index.setdefault(found.source, []).append(name)
-                self._sources = (len(dynamic), index)
+                for name, found in collections.items():
+                    if found.dynamic:
+                        index.setdefault(found.source, []).append(name)
+                self._sources = (len(collections), index)
             names.update(name for source in sources for name in self._sources[1].get(source, ()))
         return names
 
@@ -939,63 +942,37 @@ class Run:
 
     # ---- the run ----------------------------------------------------------------------------------
 
-    def prepare(self, now=True):
-        """The values at the start, the checks of the setup, the size and the bounds of each store,
-        the tolerances that the record keeps, and the instances of the ways of the connected sets
-        at time 0: (the values, the sizes, the instances). A run (`now` false) starts no set here:
-        every set waits for the settling of the setup's commit, where the flows first settle, so that
-        what local sharing has no answer for (a ring of stores) fails there, from the state that the
-        setup leaves, as the oracle has it; `now` starts the sets at the start, for a reader of the run
-        at its start (`dynamics/field.py`)."""
+    def prepare(self):
+        """The start of every run: the values at the start, the checks of the setup, the size and the
+        bounds of each store, and the tolerances that the record keeps. Gives the values at the start,
+        each stored number within its range (`start_ranged`).
+        No set starts here: every set waits for the settling of the setup's commit, where the flows
+        first settle, so that what local sharing has no answer for (a ring of stores) fails there, from
+        the state that the setup leaves, as the oracle has it. A reader of the run at its start starts
+        the sets itself (`napkin/engine/field.py`, `at_start`)."""
         plan = self.plan
         values = self.start()
         self.recorder.constants = values
         self.check()
-        self.sizes = self.sizes_of(values)
-        outside = [
-            name
-            for name, value in plan.values.items()
-            if value.kind == STATE
-            and not value.boolean
-            and isinstance(values.get(name), float | int)
-            and not self.bounds[name][0] - self.amount_tolerance(name, values[name])
-            <= values[name]
-            <= self.bounds[name][1] + self.amount_tolerance(name, values[name])
-        ]
+        outside = []
+        for name, value in plan.values.items():
+            found = values.get(name)
+            if value.kind == STATE and not value.boolean and isinstance(found, float | int):
+                kept = self.start_ranged(name, found)
+                if kept is None:
+                    outside.append(name)
+                else:
+                    values[name] = kept
         if outside:
-            raise SimulationError(f'State bounds violated: {outside}')
+            raise SimulationError(f'State bounds violated: {outside}', kind='outside_range')
+        self.sizes = self.sizes_of(values)
         for name in self.sizes:
             self.recorder.tolerance[name] = self.amount_tolerance(name)
         for flow in plan.flows.values():
             self.tolerate(flow)
-        self.started = plan.started = True
-        if now:
-            self.ways.build(self._now(plan.sets), self.env, 0.0)
-        else:
-            self.waiting = list(plan.sets)
-        return values, self.sizes, list(self.ways.instances)
-
-    def _now(self, sets):
-        """The sets that start at the start, for a reader of the run there (`prepare`): those of no
-        declared solver and that read none of their rates and results, which settle after the setup's
-        commit (`waiting`)."""
-        given = set()
-        waiting = [connected for connected in sets if connected.way == DECLARED]
-        for connected in waiting:
-            given |= self._given(connected)
-        while True:
-            more = [connected for connected in sets if connected not in waiting and connected.rates & given]
-            if not more:
-                break
-            waiting += more
-            for connected in more:
-                given |= self._given(connected)
-        self.waiting = waiting
-        return [connected for connected in sets if connected not in waiting]
-
-    def _given(self, connected):
-        names = {name for flow in connected.flows for name in self.plan.rates_of_flow(flow)}
-        return names | set(connected.results)
+        self.started = True
+        self.waiting = list(plan.sets)
+        return values
 
     def tolerate(self, flow):
         """The error allowance of the delivered value that the record fits, in its own units."""
@@ -1040,7 +1017,7 @@ class Run:
         return made
 
     def _start(self):
-        self.prepare(now=False)
+        self.prepare()
         self.moment.setup()
 
     def _resume(self):
@@ -1057,22 +1034,28 @@ class Run:
             self.chance.kept = {(site, owner) for site, owner, _ in self.chance.made}
             self.checkpoint = self.breaks.checkpoint(stopped.stop)
             return self.checkpoint
-        except (SimulationError, ExpressionError, ArithmeticError) as problem:
+        except (*FAILURES, InternalFault) as problem:
+            # A fault of the engine stops the run here, as a failure of the kind `internal`: no
+            # handler of the engine takes it but the boundary of a run (`failures.InternalFault`).
             if self.arriving and self.moment.phase == 'stages':
                 self.finish_arrival()
-            details = {
-                field: getattr(problem, field)
-                for field in ('violations', 'attempts', 'placements')
-                if hasattr(problem, field)
-            }
-            if 'attempts' in details or 'placements' in details:
-                # An inadmissible placement rejects the entire batch. Publish
-                # the accepted incoming balances and keep any outgoing stage unrun.
+            found = getattr(problem, 'details', {})
+            fields = ('violations', 'placements', 'solve', 'step')
+            details = {field: found[field] for field in fields if field in found}
+            if 'placements' in details:
+                # A contact that misses its targets (`contact_residue`) rejects the entire batch. Publish
+                # the accepted incoming levels and keep any outgoing stage unrun.
                 self.bound_at.clear()
                 self.accepted = self.now
                 self.ways.cut(self.now)
-            self.ways.record_accepted(self.now)
-            return self.recorder.record(self.now, self.recorder.failure(self.now, str(problem), **details))
+            failure = self.recorder.failure(self.now, str(problem), kind=kind_of(problem), **details)
+            try:
+                self.ways.record_accepted(self.now)
+                return self.recorder.record(self.now, failure)
+            except FAILURES:
+                # The record cannot make the histories to the failure: it orders its values and finds
+                # the failure again (a formula that reads itself through a key, `Plan.ordered`).
+                return alone(self.plan.configuration, failure)
         return self.recorder.record(self.plan.horizon)
 
     def loop(self):
@@ -1080,12 +1063,31 @@ class Run:
         due (`moment.Clock`)."""
         horizon = self.plan.horizon
         while self.now < horizon:
-            moment = self.next_moment()
-            if self.arriving and self.saved_arrival is None:
-                self.ways.accept_incoming(moment[0])
-            self.recorder.boundary(moment[0])
-            self.moment.at(*moment)
+            arrival = self.next_moment()
+            if arrival.arrives and self.saved_arrival is None:
+                self.ways.accept_incoming(arrival.at)
+                self.books.step(arrival.at)
+            self.recorder.boundary(arrival.at)
+            self.moment.at(arrival)
         self.ways.finish(horizon, not self.bare)
+
+    def stand_at(self, t):
+        """The run stands at time t, which it accepted: where the next event of a way settles
+        (`_settle_event`), where a restore puts it (`saved.restore`), and where a flow that a
+        finished occurrence forbids stops it (`Occurrences._violation`)."""
+        self.now = self.accepted = t
+
+    @contextmanager
+    def trial(self, t):
+        """A trial of a way at time t, ahead of the run: a step that its integration tries
+        (`Sparse._prepare_step`, `MovingDeclared._next`). What the trial reads reads at t, as a read
+        of the run at its time does (`value`, `level`); after the trial, whatever it did, the run
+        stands where it stood. Only run.py moves the time of the run."""
+        now, self.now = self.now, t
+        try:
+            yield
+        finally:
+            self.now = now
 
     def discrete(self):
         """The next time after now at which a stage is due, a trigger rearms or a keyed read by the
@@ -1106,145 +1108,176 @@ class Run:
         """{key time inside the run: the keyed reads by the time that change there}, made once."""
         if self._keyed is None:
             self._keyed = {}
-            for name in self.plan.keyed:
-                if self.plan.stepped(name):
+            for name, collection in self.plan.collections.items():
+                if collection.indexed and self.plan.stepped(name):
                     for at in self.stepped_of(name).times.tolist():
                         if 0 < at <= self.plan.horizon:
                             self._keyed.setdefault(float(at), []).append(name)
         return self._keyed
 
     def next_moment(self):
-        """Run the ways to the next moment; gives its time, the engine names that changed in the
-        ways at that time (an event of an instance that a condition or a set reads), the stores that
-        met a bound there, at an event of an instance at the time of the moment, and the switches of
-        rates that the ways' states reached there (`Ways.switched`)."""
+        """Run the ways to the next moment and give what they reach there (`moment.Arrival`). The next
+        event of the ways (`Ways.peek`) that comes before the moment settles in its own instance
+        (`_settle_event`), and the run goes on, unless a set or a condition outside the instance reads
+        what it changed: then the event is the moment. Else the moment is the known one or the event's
+        (`_moment`), with the contacts that join it (`_group`), and the ways arrive there (`_arrive`)."""
         before = self.now
         limit = float(self.discrete())
         self.limit = self.clock.apart(limit)
+        self.ways.requeue()
         while True:
             at, instance = self.ways.peek()
             at = float(at)
             contact = float(self.triggers.next_contact())
-            moment = min(limit, contact)
-            if contact < limit and self.clock.within(contact, limit):
-                # A known moment due at a contact is one moment with it (`moment.Clock`), at the time
-                # that the run knows exactly: the contact holds there within its tolerance.
-                moment = limit
-            independent = not (
-                at < moment
-                and not self.clock.within(at, moment)
-                and not instance.stores
-                and any(instance.timing_events(at))
-            )
-            if not independent:
-                moment = at  # a switch in an output rate cuts its suppliers' incoming segments here
-            if at < moment and independent and not self.clock.within(at, moment):
-                coalesced = self.ways.coalesced_clock(at, instance)
-                if coalesced is not None:
-                    moment = coalesced
-            levels = Placements()
-            if at < moment and independent and not self.clock.within(at, moment):
-                # An internal switch settles its own stores. A correction to a supplier
-                # requires all of its readers to re-share at this event.
-
-                for located, pair in instance.crossed_operands(at, at):
-                    self.triggers.anchor(levels, *pair, at, located)
-                if any(
-                    name not in instance.stores and self.value(name, at) != level
-                    for name, level in levels.items()
-                ):
-                    moment, independent = at, False
+            moment, independent, levels = self._moment(at, instance, self._known_moment(limit, contact))
             if at < moment and (
                 not self.clock.within(at, moment) or not any(instance.timing_events(self.clock.apart(moment)))
             ):
-                # A flow at a store of a finished occurrence carries no rate up to the event.
-                self.occurrences.carried(self.now, at)
-                self.now = self.accepted = at
-                through = self.clock.apart(at)
-                apart = min(instance.separate_contacts(at, through), default=math.inf)
-                if apart <= through:
-                    through = math.nextafter(apart, -math.inf)
-                _, faces = contact_batch(self.bounds, instance.contacts_at(at, through))
-                faces.include(levels)
-                if faces:
-                    levels = self.stock_state.place(faces, at)
-                stores, rates, jumped = instance.step(levels) if levels else instance.step()
-                self.recorder.boundary(at, internal=True)
-                changed = set(stores) | set(rates)
-                readers = self.ways.touched_outside(changed if jumped else rates, instance)
-                if not jumped:
-                    readers -= self.ways.followers  # these sets follow each smooth step of their suppliers
-                if readers or (jumped and self.triggers.reads_any(changed)):
-                    # The instance settled its event itself: no stage is due at its time.
-                    aligned = self.ways.observe(at)
-                    return at, changed | aligned, set(), self.ways.switched(at)
-                flows = [
-                    name.rsplit('.', 1)[0] for name in rates if name.rsplit('.', 1)[0] in self.plan.flows
-                ]
-                if jumped and flows and not self.ways.moving(self.ways.set_of[flows[0]]):
-                    self.ways.publish(instance, at, flows=flows)
-                self.triggers.predict(changed)
+                arrival = self._settle_event(at, instance, levels)
+                if arrival is not None:
+                    return arrival
                 continue
-            proposed = moment
-            while True:
-                threshold = self.clock.apart(moment)
-                if moment < proposed:
-                    # An independent clock sits at the proposed later moment. After
-                    # separating an earlier stock, leave that clock and its stage there.
-                    threshold = min(threshold, math.nextafter(proposed, -math.inf))
-                cutoffs = {}
-                earlier = [at for at in self.triggers.separate_contacts(moment, threshold) if at < moment]
-                if independent:
-                    for way in self.ways.instances:
-                        way.lookahead(moment, threshold)
-                        first = min(way.separate_contacts(moment, threshold), default=math.inf)
-                        if first < moment:
-                            earlier.append(first)
-                        elif first <= threshold:
-                            cutoffs[way] = math.nextafter(first, -math.inf)
-                if not earlier:
-                    break
-                moment, independent = min(earlier), True
-            self.clock.separate = moment if moment < proposed else None
-            self.arrival_through = threshold
-            self.arrival_limits = cutoffs
-            self.occurrences.carried(self.now, moment)
-            self.now = moment
-            self.contacts, faces = contact_batch(
-                self.bounds,
-                (
-                    event
-                    for way in self.ways.instances
-                    if independent
-                    for event in way.contacts_at(moment, cutoffs.get(way, threshold))
-                ),
-            )
-            self.ways.opening(moment)
-            self.bound_at = dict(faces)
-            levels, changed, crossings = self.triggers.arrival_at(moment, faces)
-            if self.consumed:
-                self.consumed = {pair: times for pair, times in self.consumed.items() if max(times) >= moment}
-            if self.contacts or not independent:
+            return self._arrive(*self._group(moment, independent), before, contact)
+
+    def _known_moment(self, limit, contact):
+        """The next moment that the run knows: the earlier of `limit` (the next stage, timer or key time,
+        `discrete`) and the next predicted contact. A known moment due at the contact is one moment with
+        it (`moment.Clock`), at the time that the run knows exactly: the contact holds there within its
+        tolerance."""
+        if contact < limit and self.clock.within(contact, limit):
+            return limit
+        return min(limit, contact)
+
+    def _moment(self, at, instance, moment):
+        """(the moment, whether the ways are independent of the event that comes first in them, the
+        levels at which the operands of its switches cross) for the next event of the ways, at `at` in
+        `instance`, and the known moment `moment`. An event apart from the moment of an instance with no
+        stores is the moment: a switch in an output rate ends its suppliers' incoming segments there. Else
+        it can anchor an authored clock that another physical root meets (`Ways.coalesced_clock`), and it
+        is the moment where a switch of its crosses the level of a store outside the instance."""
+        levels = Placements()
+        if not (at < moment and not self.clock.within(at, moment)):
+            return moment, True, levels
+        if not instance.stores and any(instance.timing_events(at)):
+            return at, False, levels
+        coalesced = self.ways.coalesced_clock(at, instance)
+        if coalesced is not None:
+            moment = coalesced
+        if at < moment and not self.clock.within(at, moment):
+            # An internal switch settles its own stores. A correction to a supplier
+            # requires all of its readers to re-share at this event.
+            for located, pair in instance.crossed_operands(at, at):
+                self.triggers.anchor(levels, *pair, at, located)
+            if any(
+                name not in instance.stores and self.value(name, at) != level
+                for name, level in levels.items()
+            ):
+                return at, False, levels
+        return moment, True, levels
+
+    def _settle_event(self, at, instance, levels):
+        """The instance steps through its event at `at`, before the moment, with the stores of `levels`
+        placed, and settles it in its own set. Gives the moment there (no stage is due at its time:
+        nothing arrives) where a set outside the instance or a watched condition reads what changed;
+        else None, and the predictions that read it are made again."""
+        # A flow at a store of a finished occurrence carries no rate up to the event.
+        self.occurrences.carried(self.now, at)
+        self.stand_at(at)
+        through = self.clock.apart(at)
+        apart = min(instance.separate_contacts(at, through), default=math.inf)
+        if apart <= through:
+            through = math.nextafter(apart, -math.inf)
+        _, faces = contact_batch(self.bounds, instance.contacts_at(at, through))
+        faces.include(levels)
+        if faces:
+            levels = self.books.place(faces, at)[0]
+        stores, rates, jumped = instance.step(levels) if levels else instance.step()
+        self.ways.stepped(instance)
+        self.recorder.boundary(at, internal=True)
+        changed = set(stores) | set(rates)
+        readers = self.ways.touched_outside(changed if jumped else rates, instance)
+        if not jumped:
+            readers -= self.ways.followers  # these sets follow each smooth step of their suppliers
+        if readers or (jumped and self.triggers.reads_any(changed)):
+            aligned = self.ways.observe(at)
+            return Arrival(at, changed | aligned, self.ways.switched(at), arrives=False)
+        flows = [name.rsplit('.', 1)[0] for name in rates if name.rsplit('.', 1)[0] in self.plan.flows]
+        if jumped and flows and not self.ways.moving(self.ways.set_of[flows[0]]):
+            self.ways.publish(instance, at, flows=flows)
+        self.triggers.predict(changed)
+        return None
+
+    def _group(self, moment, independent):
+        """The contacts that join the moment, by the clock's rule (`moment.Clock`): a contact inside its
+        band that cannot join it (`separate_contacts`) comes first, and the earliest such is the moment
+        instead. Gives (the moment, whether the ways are independent of it, the far edge of its band,
+        the cutoff of each way whose contacts in the band end before a separate one, the moment that
+        was first proposed)."""
+        proposed = moment
+        while True:
+            threshold = self.clock.apart(moment)
+            if moment < proposed:
+                # An independent clock sits at the proposed later moment. After
+                # separating an earlier stock, leave that clock and its stage there.
+                threshold = min(threshold, math.nextafter(proposed, -math.inf))
+            cutoffs = {}
+            earlier = [at for at in self.triggers.separate_contacts(moment, threshold) if at < moment]
+            if independent:
                 for way in self.ways.instances:
-                    for located, pair in way.crossed_operands(moment, cutoffs.get(way, threshold)):
-                        self.triggers.anchor(levels, *pair, moment, located)
-                        self.consumed[tuple(map(nodes.text, pair))] = located, moment
-            self.accepted = moment
-            if levels:
-                decided = self.stock_state.place(levels, moment)
-                self.bound_at = {name: decided[name] for name in self.stock_state.changed}
-                self.opening_levels.update(
-                    (name, level) for name, level in decided.items() if name not in self.bound_at
-                )
-                self.moved.update(self.bound_at)
-            self.triggers.landed(crossings, moment)
-            self.arriving = True
-            self.bare = (
-                moment == self.plan.horizon
-                and not self.contacts
-                and not self._besides(before, moment, contact)
+                    if way.looks_ahead:
+                        way.lookahead(moment, threshold)
+                    first = min(way.separate_contacts(moment, threshold), default=math.inf)
+                    if first < moment:
+                        earlier.append(first)
+                    elif first <= threshold:
+                        cutoffs[way] = math.nextafter(first, -math.inf)
+            if not earlier:
+                return moment, independent, threshold, cutoffs, proposed
+            moment, independent = min(earlier), True
+
+    def _arrive(self, moment, independent, through, cutoffs, proposed, before, contact):
+        """The ways arrive at the moment that `_group` gave: the contacts that join it (`contact_batch`)
+        and the stores that they and the switches that cross there put on their levels (`Books.place`),
+        which the state of the moment holds until its opening stages have run (`finish_arrival`). Gives
+        its `Arrival`."""
+        self.clock.separate = moment if moment < proposed else None
+        self.arrival_through = through
+        self.arrival_limits = cutoffs
+        self.occurrences.carried(self.now, moment)
+        self.now = moment
+        self.contacts, faces = contact_batch(
+            self.bounds,
+            (
+                event
+                for way in self.ways.instances
+                if independent
+                for event in way.contacts_at(moment, cutoffs.get(way, through))
+            ),
+        )
+        self.ways.opening(moment)
+        self.bound_at = dict(faces)
+        levels, changed, crossings = self.triggers.arrival_at(moment, faces)
+        if self.consumed:
+            self.consumed = {pair: times for pair, times in self.consumed.items() if max(times) >= moment}
+        if self.contacts or not independent:
+            for way in self.ways.instances:
+                for located, pair in way.crossed_operands(moment, cutoffs.get(way, through)):
+                    self.triggers.anchor(levels, *pair, moment, located)
+                    self.consumed[tuple(map(nodes.text, pair))] = located, moment
+        self.accepted = moment
+        if levels:
+            decided, placed = self.books.place(levels, moment)
+            self.bound_at = {name: decided[name] for name in placed}
+            self.opening_levels.update(
+                (name, level) for name, level in decided.items() if name not in self.bound_at
             )
-            return moment, changed, set(), set()
+            self.moved.update(self.bound_at)
+        self.triggers.landed(crossings, moment)
+        self.arriving = True
+        self.bare = (
+            moment == self.plan.horizon and not self.contacts and not self._besides(before, moment, contact)
+        )
+        return Arrival(moment, changed, set(), arrives=True)
 
     def consumed_in(self, surfaces, t):
         """Located switches of this set still consumed at t, including on a rebuilt or restored set."""
@@ -1279,7 +1312,6 @@ class Run:
         through = self.arrival_through if self.contacts else t
         self.moved.update(self.ways.observe(t, self.arrival_limits, through))
         self.moved.update(self.ways.switched(t))
-        self.now = t
 
     def _besides(self, before, t, contact):
         """Whether a moment at time t is due for more than the horizon: a stage, a timer, a key time
@@ -1287,6 +1319,29 @@ class Run:
         found = [self.occurrences.next_due(), self.triggers.next_timer(), contact]
         found += [at for at in self.key_times() if at > before]
         return any(at is not None and self.clock.due(at, t) for at in found)
+
+
+def refused(configuration, refusal):
+    """The record of a run whose plan refuses a part of the program (`Outside`) or a formula that reads
+    itself (`Plan.expanded`), or meets a fault of the engine (`InternalFault`): it holds no history,
+    and its trace holds only the failure, at 0 h, of the kind of the refusal (`kind_of`)."""
+    details = (('message', str(refusal)), ('kind', kind_of(refusal)))
+    return alone(configuration, Entry(0.0, 0, 'failure', '', '', details))
+
+
+def alone(configuration, failure):
+    """The record of a run under a configuration that holds no history: its trace holds only the
+    entry of its failure."""
+    request = configuration.request
+    manifest = Manifest(
+        request.horizon,
+        request.everything,
+        request.keys,
+        check_times=(0.0,),
+        method=configuration.method,
+        numerics=configuration.numerics,
+    )
+    return Record(manifest, (), (failure,), failure)
 
 
 class _Failed:

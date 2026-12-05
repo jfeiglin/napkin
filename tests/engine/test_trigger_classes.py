@@ -4,9 +4,10 @@
 A condition is read at every round on the settled state; between moments, each of its comparisons
 that reads what moves gives the first time at which its answer can change (`timeline/triggers.py`).
 So a discrete condition fires at the commit that makes it true, a clock at its time, a crossing of a
-store at its first contact, also through formulas, behind a gate or with a clock, and comparisons of
-two stores or of the time with a store at the root of their lines. A strict comparison of what moves
-has no first instant and is a diagnostic. In the fixture a tank holds 10 L and drains at 1 L/h, a
+store at its first contact, also through formulas, behind a gate or with a clock, or in `any` or `all`
+of the members of a read that change in a run, and comparisons of two stores or of the time with a
+store at the root of their lines. A strict comparison of what moves has no first instant and is a
+diagnostic. In the fixture a tank holds 10 L and drains at 1 L/h, a
 basin fills from 0 at 1 L/h, a clock opens a gate at 2 h and another counts a call at 4 h; each time
 below is worked by hand from those lines.
 """
@@ -25,6 +26,8 @@ from napkin.program.build import (
     after,
     assign,
     event,
+    fall,
+    fany,
     flow,
     formula,
     input_,
@@ -124,3 +127,37 @@ def test_a_condition_fires_at_the_time_of_its_class(make, expected):
 )
 def test_a_strict_comparison_of_what_moves_is_a_diagnostic(make):
     assert 'strict threshold' in fired(make())
+
+
+def occurrences_fired(reduce, joins):
+    """The times at which a trigger on `reduce` of the yes/no formula of the occurrences of an event
+    fires, at most once: a tank holds 10 L and drains at 1 L/h, and each occurrence of `job` holds
+    `low = water <= 3 L`. The job starts at 0 h, or at 1 h (`joins`), and lasts 10 h."""
+    b = Builder({'h': {'time': 1}, 'L': {'volume': 1}})
+    plant = b.entity(
+        'plant',
+        value('water', 'L', 10, lower=0),
+        flow('drain', this.water, SINK, request=q(1, 'L/h')),
+        event('job', value('low', BOOL, formula(this.water <= liters(3))), after(hours(10))),
+        event('kick', after(hours(1), start(this.job))),
+        event('alarm', when(reduce(this.job.occurrences.low), start(this.alarm), reset=reset_when(False))),
+    )
+    b.setup(start(plant.kick) if joins else start(plant.job))
+    record = run(b.finish(), Configuration(Request(12)))
+    assert record.failure is None, record.failure
+    return [entry.t for entry in record.entries('fire', 'plant.alarm.when[0]')]
+
+
+@pytest.mark.parametrize(
+    ('reduce', 'joins', 'expected'),
+    [(fany, False, 7), (fany, True, 7), (fall, False, 7), (fall, True, 0)],
+    ids=['any', 'any of a member that joins', 'all', 'all of no member yet'],
+)
+def test_any_or_all_of_the_occurrences_of_an_event_fires_at_the_first_contact_of_a_member(
+    reduce, joins, expected
+):
+    """`any` and `all` of the members of a read that change in a run change only where the formula of
+    a member does: at 7 h, where the tank falls to 3 L, for a member that is there from the start and
+    for one that joins at 1 h. `all` of no member holds, so with the job at 1 h it fires at the start.
+    (On fc54814 the trigger missed the contact of a member and fired at 10 h, where the tank empties.)"""
+    assert occurrences_fired(reduce, joins) == pytest.approx([expected], abs=1e-9)

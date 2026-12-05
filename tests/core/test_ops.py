@@ -13,8 +13,9 @@ import random
 import pytest
 
 from napkin import expressions
-from napkin.core import evaluation, expr, ops
+from napkin.core import evaluation, expr, intervals, ops, units
 from napkin.core.errors import ExpressionError
+from tests import texts
 from tests.units import library
 
 UNITS = expressions.UnitSystem(library()['units'])
@@ -24,14 +25,14 @@ ONE = ('exp', 'expm1', 'ln', 'log1p', 'sqrt', 'erf', 'abs')
 
 def value(node, env):
     """The value of a node at a point, by the present evaluator of its text read again."""
-    return expressions.evaluate(expr.read(expr.text(node)), env, UNITS)
+    return expressions.evaluate(texts.read(expr.text(node)), env, UNITS)
 
 
 def applied(name, args):
     """The node of one operation on some nodes."""
-    if name in expr.UNARY.values():
+    if name in texts.UNARY.values():
         return expr.unary(name, *args)
-    if name in expr.BINARY.values():
+    if name in texts.BINARY.values():
         return expr.binary(name, *args)
     if name in expr.COMPARE.values():
         return expr.compare([name], args)
@@ -43,7 +44,7 @@ def applied(name, args):
 
 
 def test_each_operation_that_a_node_can_have_has_a_contract_and_no_other_name_has_one():
-    of_nodes = {*expr.UNARY.values(), *expr.BINARY.values(), *expr.COMPARE.values(), 'and', 'or', 'if'}
+    of_nodes = {*texts.UNARY.values(), *texts.BINARY.values(), *expr.COMPARE.values(), 'and', 'or', 'if'}
     assert set(ops.OPERATIONS) == of_nodes | expr.FUNCTIONS
     for name, operation in ops.OPERATIONS.items():
         assert operation.name == name and operation.units in ops.UNIT_RULES
@@ -52,13 +53,13 @@ def test_each_operation_that_a_node_can_have_has_a_contract_and_no_other_name_ha
         assert len(operation.monotone) == count and set(operation.monotone) <= {'+', '-', 'sign', 'none'}
     # The operation of a node, and none for a node that is no operation.
     for source, name in (('-x', 'neg'), ('x ** y', 'pow'), ('x < y <= z', 'lt'), ('x or y', 'or')):
-        assert ops.operation_of(expr.read(source)) == name
+        assert ops.operation_of(texts.read(source)) == name
     assert (
-        ops.operation_of(expr.read('x if y else z')) == 'if'
-        and ops.operation_of(expr.read('min(x)')) == 'min'
+        ops.operation_of(texts.read('x if y else z')) == 'if'
+        and ops.operation_of(texts.read('min(x)')) == 'min'
     )
-    for source in ('x', '2.5', 'x is y'):
-        assert ops.operation_of(expr.read(source)) is None
+    for source in ('x', '2.5'):
+        assert ops.operation_of(texts.read(source)) is None
 
 
 def test_the_number_of_arguments_is_the_one_that_the_evaluator_takes():
@@ -73,10 +74,10 @@ def test_the_number_of_arguments_is_the_one_that_the_evaluator_takes():
                 args = ['x', 'y', 'z']  # the bounds in their order
             source = f'{name}({", ".join(args)})'
             if ops.arity_holds(operation, count):
-                assert math.isfinite(expressions.evaluate(expr.read(source), env, UNITS))
+                assert math.isfinite(expressions.evaluate(texts.read(source), env, UNITS))
             else:
                 with pytest.raises(ExpressionError, match='Invalid argument count'):
-                    expressions.evaluate(expr.read(source), env, UNITS)
+                    expressions.evaluate(texts.read(source), env, UNITS)
     assert ops.arity_holds(ops.OPERATIONS['and'], 3) and not ops.arity_holds(ops.OPERATIONS['add'], 3)
 
 
@@ -300,7 +301,7 @@ def test_any_and_all_of_members_are_the_or_and_the_and_of_them(name, op):
         joined = expr.ref(names[0]) if count == 1 else expr.boolean(op, [expr.ref(m) for m in names])
         assert value(listed, env) is value(joined, env) is (any if name == 'any' else all)(env.values())
     # A member that decides the value stops the reading, as `or` and `and` do: the next one would fail.
-    decided = expr.read(f'{name}(c, 1 / zero > 0)')
+    decided = texts.read(f'{name}(c, 1 / zero > 0)')
     assert value(decided, {'c': name == 'any', 'zero': 0}) is (name == 'any')
     with pytest.raises(ExpressionError):
         value(decided, {'c': name != 'any', 'zero': 0})
@@ -308,35 +309,24 @@ def test_any_and_all_of_members_are_the_or_and_the_and_of_them(name, op):
 
 def test_one_member_of_a_list_is_that_member():
     env = {'x': 2.5, 'flag': True}
-    assert value(expr.read('sum(x)'), env) == 2.5
-    assert value(expr.read('any(flag)'), env) is True and value(expr.read('all(flag)'), env) is True
+    assert value(texts.read('sum(x)'), env) == 2.5
+    assert value(texts.read('any(flag)'), env) is True and value(texts.read('all(flag)'), env) is True
 
 
 def test_the_unit_and_the_interval_of_a_sum_are_those_of_its_chain():
     symbols = {name: UNITS.parse_unit('people') for name in 'abc'}
-    listed, joined = expr.read('sum(a, b, c)'), chain('add', 'abc')
-    assert expressions.compile_expression(expr.read(expr.text(listed)), symbols, UNITS).unit == (
-        expressions.compile_expression(expr.read(expr.text(joined)), symbols, UNITS).unit
-    )
+    listed, joined = texts.read('sum(a, b, c)'), chain('add', 'abc')
+    assert units.unit_of(listed, symbols, UNITS)[0] == units.unit_of(joined, symbols, UNITS)[0]
     with pytest.raises(ExpressionError):
-        expressions.compile_expression(
-            expr.read('sum(a, b, t)'), {**symbols, 't': UNITS.parse_unit('h')}, UNITS
-        )
+        units.unit_of(texts.read('sum(a, b, t)'), {**symbols, 't': UNITS.parse_unit('h')}, UNITS)
     choose = random.Random('interval')
     for _ in range(100):
         ranges = {}
         for name in 'abc':
             low = choose.uniform(-50, 50)
             ranges[name] = (low, low + choose.uniform(0, 30))
-        prove = expressions.domain_prover(ranges, UNITS)
-        low, high = prove(expr.read(expr.text(listed)))
-        assert (low, high) == prove(expr.read(expr.text(joined)))
+        prove = intervals.prover(ranges, UNITS)
+        low, high = prove(listed)
+        assert (low, high) == prove(joined)
         assert low == ranges['a'][0] + ranges['b'][0] + ranges['c'][0]
         assert high == ranges['a'][1] + ranges['b'][1] + ranges['c'][1]
-
-
-def test_a_text_of_a_function_over_a_list_is_read_as_its_one_node():
-    for source in ('sum(a, b, c)', 'any(a > 1, b > 1)', 'all(a > 1)'):
-        node = expr.read(source)
-        assert isinstance(node, expr.Call) and node.function in expr.LISTED
-        assert expr.read(expr.text(node)) is node

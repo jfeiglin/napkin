@@ -50,19 +50,33 @@ reads zero and a flow that leaves keeps its opening rate until the settling reti
 
 from __future__ import annotations
 
+import heapq
 import math
+from bisect import insort
 from dataclasses import replace
-from itertools import chain
 
 from ...core import expr as nodes
-from ..continuous.walk import walked
-from ..errors import SimulationError
+from ...core.fold import walked
+from ..failures import InternalFault, SimulationError
 from .component import ComponentWay
 from .declared import DeclaredWay, MovingDeclared
 from .family import Family
 from .lines import Lines
-from .plan import COMPONENT, DECLARED, FAMILY, FORMULA, LINES, ROUTE, SPARSE
+from .plan import (
+    COMPONENT,
+    DECLARED,
+    FAMILY,
+    LINES,
+    ROUTE,
+    SPARSE,
+    choose,
+    method_of,
+)
 from .sparse import Sparse
+
+# The class of each method by its name (`plan.METHODS`), the name under which a checkpoint saves an
+# instance (`saved.py`).
+WAYS = {way.method: way for way in (Family, Lines, ComponentWay, Sparse, DeclaredWay, MovingDeclared)}
 
 
 def _moves(connected):
@@ -72,8 +86,6 @@ def _moves(connected):
 
 class Ways:
     """The instances of the ways of one run (see the module)."""
-
-    _check_continuation = None  # Verification can check the dense derivative against fresh rates.
 
     def __init__(self, run):
         self.run, self.plan = run, run.plan
@@ -90,8 +102,12 @@ class Ways:
         self.followers = set()  # ids of sets that sample another instance's incoming segment
         self.grouped = set()  # the ids of the sets that integrate with others in one instance
         self._next = 0
-        self.deadlines = {}  # Sparse instance -> earliest scheduled change of its equations
-        self.shared_deadline = self.plan.horizon
+        # The queue of next events (`peek`): the rank of each instance in cut order (None: to find
+        # again), a heap of (time, rank, entry, instance) for the instances whose next event holds,
+        # the entry of each such instance, and the instances that each peek asks, in cut order.
+        self._ranks = None
+        self._due, self._held, self._asked = [], {}, []
+        self._entries = 0
 
     # ---- what the ways hold now ----------------------------------------------------------------
 
@@ -114,7 +130,7 @@ class Ways:
     def held_rate(self, name):
         """Whether the active expression for a rate holds through the present segment."""
         way = self.instance_of(name.rsplit('.', 1)[0])
-        return isinstance(way, Family | Lines) or (isinstance(way, Sparse) and name in way.held_rates)
+        return way is not None and (way.holds_rates or name in way.held_rates)
 
     def publish(self, instance, t, incoming=False, flows=None):
         instance.publish(t, incoming, flows)
@@ -181,13 +197,44 @@ class Ways:
         return [*readers, *(way for way in self.instances if way not in first)]
 
     def peek(self):
-        """(the time of the next event of an instance, the instance), or (inf, None)."""
-        found = (math.inf, None)
-        for instance in self.cut_order():
-            at = instance.peek()
-            if at < found[0]:
-                found = (at, instance)
-        return found
+        """(the time of the next event of an instance, the instance), or (inf, None); of instances
+        whose next events come at one time, the first in cut order (`cut_order`). A queue keeps the
+        time of each instance whose next event holds (`Way.holds_peek`) until it steps (`stepped`) or
+        the run passes a moment (`requeue`). Each peek asks the others, in cut order, as a scan of every
+        instance would: an instance makes its next step or segment when it is first asked."""
+        if self._ranks is None:
+            order = self.cut_order()
+            self._ranks = {instance: rank for rank, instance in enumerate(order)}
+            self._due, self._held, self._asked = [], {}, list(order)
+        found = (math.inf, math.inf, None)
+        asked = []
+        for instance in self._asked:
+            at, rank = instance.peek(), self._ranks[instance]
+            if instance.holds_peek:
+                self._entries += 1
+                self._held[instance] = self._entries
+                heapq.heappush(self._due, (at, rank, self._entries, instance))
+            else:
+                asked.append(instance)
+                if (at, rank) < found[:2]:
+                    found = (at, rank, instance)
+        self._asked = asked
+        due, held = self._due, self._held
+        while due and held.get(due[0][3]) != due[0][2]:
+            heapq.heappop(due)
+        if due and due[0][:2] < found[:2]:
+            found = (due[0][0], due[0][1], due[0][3])
+        return (found[0], found[2]) if found[0] < math.inf else (math.inf, None)
+
+    def stepped(self, instance):
+        """The instance stepped through its next event: the queue asks it again (`peek`)."""
+        if self._held.pop(instance, None) is not None:
+            insort(self._asked, instance, key=self._ranks.__getitem__)
+
+    def requeue(self):
+        """The run is past a moment, where every instance stood: each finds its next event again
+        (`peek`)."""
+        self._ranks = None
 
     def coalesced_clock(self, at, first):
         """A solitary internal event settles in its set. When another physical root meets an
@@ -198,7 +245,8 @@ class Ways:
         through = run.clock.apart(at)
         pairs = {}
         for instance in self.instances:
-            instance.lookahead(at, through)
+            if instance.looks_ahead:
+                instance.lookahead(at, through)
             pairs.update((pair, located) for located, pair in instance.crossed_operands(at, through))
         clocks = []
         for pair, located in pairs.items():
@@ -222,10 +270,11 @@ class Ways:
         return None
 
     def accept_incoming(self, t):
-        """Before the stages of a moment at t: every way books its incoming transfers, then each that
-        records on arrival records its incoming step while the inputs that it reads are those of the step
-        (`Way.records_on_arrival`)."""
-        ways = self.cut_order()
+        """Before the stages of a moment at t: every way that the moment touches books its incoming
+        transfers, then each that records on arrival records its incoming step while the inputs that it
+        reads are those of the step (`Way.records_on_arrival`). A way that stands at t (`Way.stands`)
+        keeps its step as it is."""
+        ways = [way for way in self.cut_order() if not way.stands(t)]
         for way in ways:
             way.commit_through(t)
         for way in ways:
@@ -233,8 +282,9 @@ class Ways:
                 way.record_through(t)
 
     def unrecorded(self, t):
-        """The ways whose booked history through t has not reached the recorder."""
-        return (way for way in self.cut_order() if way.has_unrecorded(t))
+        """The ways whose booked history through t has not reached the recorder: only a way that does
+        not record on arrival can have such (`Way.records_on_arrival`)."""
+        return (way for way in self.cut_order() if not way.records_on_arrival and way.has_unrecorded(t))
 
     def project(self, recorder, t):
         """Give `recorder` (the terminal or a checkpoint's) the booked history through t that it lacks."""
@@ -242,9 +292,18 @@ class Ways:
             way.record_through(t, recorder)
 
     def record_accepted(self, t):
-        """At a terminal failure, record what each way booked whose history can be read."""
-        for way in self.cut_order():
-            way.record_accepted(t)
+        """At a terminal failure at time t, as at a moment (`accept_incoming`): every way books its step
+        to t, as a cut does, and records it there; a way that does not record on arrival records as far
+        as the history of its step can be read (`Sparse.record_accepted`). So each history reaches the
+        stop, and no read of the record follows a piece past the end of its step."""
+        ways = self.cut_order()
+        for way in ways:
+            way.commit_through(min(t, way.probe_until))  # a way books no further than its step
+        for way in ways:
+            if way.records_on_arrival:
+                way.record_through(min(t, way.probe_until))
+            else:
+                way.record_accepted(t)
 
     def cut(self, t):
         """Every instance stands at time t. Give the stores brought to a bound by the cut."""
@@ -254,11 +313,21 @@ class Ways:
         return met
 
     def observe(self, t, limits=None, through=None):
-        """Advance the incoming prefixes. Only ordinary arrivals snap the contacts due here."""
+        """Every instance stands at time t. Only ordinary arrivals snap the contacts due here: a way that
+        records on arrival snaps them and cuts (`Way.arrive`), and any other observation cuts it; a way
+        that does not snaps them and ends its step at t (`Sparse.observe`). A way that the moment leaves
+        as it is (`Way.stands`) is not observed."""
         changed = set()
         for way in self.cut_order():
+            if way.stands(t):
+                continue
             bound = limits.get(way, through) if limits is not None else None
-            changed.update(way.observe(t, bound) or ())
+            if not way.records_on_arrival:
+                changed.update(way.observe(t, bound))
+            elif bound is not None:
+                changed.update(way.arrive(t, bound))
+            else:
+                changed.update(way.cut(t) or ())
         return changed
 
     def switched(self, t):
@@ -267,12 +336,6 @@ class Ways:
         way whose rates move between moments says which of its switches its window reached at its
         end (`switched_at(t)`); a way whose rates hold between moments reaches none."""
         return {flow for instance in self.instances for flow in instance.switched_at(t)}
-
-    def renew(self):
-        """A round's stages begin: each declared solver's next solve starts on a fresh instance with
-        its basis (`solve.Solver.renew`)."""
-        for solver in self.kept.values():
-            solver.renew()
 
     def finish(self, t, moment=True):
         """At the horizon: each instance stands there and the lines settle what left a bound. Where
@@ -284,7 +347,7 @@ class Ways:
         ends there as in one that goes on."""
         self.cut(t)
         for instance in self.instances:
-            if isinstance(instance, Lines) or (moment and isinstance(instance, ComponentWay | Sparse)):
+            if moment or not instance.moves:
                 instance.finish(t)
 
     def touched_by(self, names):
@@ -298,63 +361,6 @@ class Ways:
             found |= self.readers.get(name, set())
         return found
 
-    def schedule_deadlines(self):
-        """Give each group its earliest known stage that can change its settled equations.
-        Use the same installed readers and group membership that settlement uses. A later
-        condition can act anywhere when these writes or the new sharing affect its test."""
-        run = self.run
-        self.deadlines = {}
-        self.shared_deadline = self.plan.horizon
-        changes_due = chain(
-            run.occurrences.scheduled_changes(),
-            ((at, run.occurrences.condition_changes(key)) for at, key in run.triggers.rearms()),
-            ((at, run.keyed_changes(at)) for at in run.key_times() if at > run.now),
-        )
-        for at, changes in changes_due:
-            if at >= self.shared_deadline:
-                continue
-            touched = self.scheduled_sets(changes)
-            if touched is None:
-                self.shared_deadline = at
-            else:
-                for key in touched:
-                    way = self.sets[key][1]
-                    self.deadlines[way] = min(at, self.deadlines.get(way, at))
-
-    def scheduled_sets(self, changes):
-        """Transitive effect of possible writes, new sharings and same-time firings on installed sets."""
-        run, plan = self.run, self.plan
-        if changes is None:
-            return None
-        pending = set(changes)
-        seen, watched, touched = set(), set(), set()
-        while pending:
-            names = run.names_for(pending)
-            for name in tuple(names):
-                value = plan.values.get(name)
-                if value is not None and value.kind == FORMULA and name in pending:
-                    return None  # a replacing definition can connect a previously independent producer
-                names.update(plan.described_of.get(name, ()))
-                if name in plan.changed_of:
-                    names.add(plan.changed_of[name])
-            seen.update(pending)
-            pending.clear()
-            affected = self.touched_by(names) - touched
-            while affected:
-                affected.update(self.group_members(affected))
-                touched.update(affected)
-                for key in affected:
-                    names.update(self._given(self.sets[key][0]))
-                affected = self.readers_of_rates(affected) - touched
-            keys = {key for name in names for key in run.triggers.readers.get(name, ()) if key[0] != 'assert'}
-            for key in keys - watched:
-                next_changes = run.occurrences.condition_changes(key)
-                if next_changes is None:
-                    return None
-                pending.update(next_changes - seen)
-            watched.update(keys)
-        return touched
-
     def group_members(self, touched):
         """Sets that share the trajectory of any touched group."""
         instances = {self.sets[key][1] for key in touched & self.grouped}
@@ -362,11 +368,17 @@ class Ways:
 
     def moving_sources(self, sets):
         """The ids of the sets now whose rates move between moments and that the settings of the
-        connected sets `sets` read: they integrate with them (`build`)."""
+        connected sets `sets` of stores read: they integrate with them (`build`). A pipe and a declared
+        solver's set follow such a set where it is (`integration`). A rate names its set by its flow
+        and a result by its solver. In a run whose flows join and leave, the actual rate of an endpoint
+        is a read of the flows there, which names none, but a setting that reads it reads their rates
+        now too (`Plan.settings_reads`): flows of the set of its store, which a moment that changes
+        them builds again. So the settling (`Moment._region`) builds each such set again, and
+        `integration` meets no moving rate of a set that stays."""
         found = set()
         for connected in sets:
-            if not connected.stores and connected.solver is None:
-                continue  # an empty state follows its producer's installed trajectory
+            if connected.solver is not None or not connected.stores:
+                continue  # it follows its producer's installed trajectory
             for name in connected.rates:
                 key = self.result_of.get(name)
                 if key is None:
@@ -379,6 +391,20 @@ class Ways:
         """Whether the rates of a set now move between moments: by its way, or because it integrates
         with a set whose rates move."""
         return _moves(self.sets[key][0]) or key in self.grouped
+
+    def producers(self, names):
+        """{name: the instance that gives it}, in the order of the names, for each rate and result of
+        `names` that a set now gives (`_given`: a result, the rate of a flow, or of an endpoint of a
+        store) and whose rates move between moments: what a declared solver's set follows
+        (`MovingDeclared`)."""
+        found = {}
+        for name in sorted(names):
+            owners = {self.result_of.get(name), *(self.set_of.get(name.rsplit('.', n)[0]) for n in (1, 2))}
+            for key in sorted(owners - {None}):
+                connected, instance = self.sets[key]
+                if instance is not None and self.moving(key) and name in self._given(connected):
+                    found[name] = instance
+        return found
 
     def touched_outside(self, names, instance):
         """The ids of the sets that hold or read any of `names`, outside an instance: the sets that
@@ -406,10 +432,6 @@ class Ways:
     def restart_at_moment(self, affected, made, changed_names, joined, left):
         """Replace the region found by Moment.settle. Other installed Radau groups may continue."""
         run, t = self.run, self.run.now
-        check = self._check_continuation
-        if check is not None:
-            # Retired ways are marked dead. A replacement at the same time is a different object.
-            previous = tuple(self.instances)
         stay = set()
         if affected or made or left:
             for key in affected:
@@ -423,9 +445,7 @@ class Ways:
                     stay.add(store)
                     if store not in values:
                         values[store] = float(run.value(store))
-                    if store not in self.plan.moving:
-                        self.plan.moving.add(store)
-                        self.plan.log.append(('moving', store))
+                    self.plan.moves(store)
             for store, value in values.items():
                 if store not in stay:
                     run.hold(store, value)
@@ -443,15 +463,6 @@ class Ways:
         if made:
             self.build(made, values, t)
         run.bound_at = {}
-        if check is not None:
-            for way in previous:
-                if (
-                    isinstance(way, Sparse)
-                    and way.alive
-                    and way.stores
-                    and (way.pending is not None or way.solver is not None)
-                ):
-                    check(way, t)
         return stay
 
     def retire(self, ids, t):
@@ -465,10 +476,9 @@ class Ways:
             self.sets[key][1].advance(t)
         for key in retiring:
             connected, instance = self.sets[key]
-            # Both ends consume the same accepted physical leg before its installation retires.
-            amounts = {} if len(connected.stores) > 1 else None
             for store in connected.stores:
-                values[store] = self.run.stock_state.release_stock(store, t, amounts)
+                values[store] = level = self.run.level(store, t)
+                self.run.books.retire(store, t, level)  # the books read its last step (`books.py`)
             del self.sets[key]
             instance.retire(key)
             self.sampled.pop(key, None)
@@ -495,9 +505,62 @@ class Ways:
     def build(self, sets, values, t):
         """New instances for connected sets at time t, from `values`, the value of each of their
         stores there: level by level, the family's sets and the lines' sets of one level in one
-        instance each, every component and sparse set alone."""
+        instance each, every component and sparse set alone, and the sets that integrate together
+        in one instance of the sparse integrator. The method of a set that integrates with another
+        is `plan.choose`'s, from what the set alone could not tell it (`integration`)."""
         if not sets:
             return []
+        made, level, joined, integrates = self.integration(sets)
+        forced = self.plan.configuration.method
+        for index in (index for index, flag in enumerate(integrates) if flag):
+            way = choose(replace(made[index].group, integrates=True), forced)
+            if not made[index].stores and made[index].solver is None:
+                # A pipe with no stock runs alone; the sets that integrate in one instance keep
+                # their own ways in it.
+                made[index] = replace(made[index], way=way, moves=True)
+        created = []
+        for members in joined:
+            if len(members) < 2:
+                continue
+            members.sort(key=lambda index: level[index])
+            keys = [self._register(made[index], level[index]) for index in members]
+            self.grouped.update(keys)
+            instance = WAYS[SPARSE](self.run, [made[index] for index in members], values, t, keys)
+            self._hold(instance, keys)
+            created.append(instance)
+        alone = {members[0] for members in joined if len(members) == 1}
+        for depth in sorted(set(level)):
+            here = [index for index in range(len(made)) if level[index] == depth and index in alone]
+            groups = {}
+            for index in here:
+                groups.setdefault(made[index].way, []).append(index)
+            for way in (FAMILY, LINES, COMPONENT, SPARSE, DECLARED):
+                members = groups.get(way, [])
+                if not members:
+                    continue
+                if WAYS[way].gathers:
+                    keys = [self._register(made[index], depth) for index in members]
+                    instance = WAYS[way](self.run, [made[index] for index in members], values, t, keys)
+                    self._hold(instance, keys)
+                    created.append(instance)
+                    continue
+                for index in members:
+                    key = self._register(made[index], depth)
+                    instance = WAYS[method_of(made[index])](self.run, [made[index]], values, t, [key])
+                    self._hold(instance, [key])
+                    created.append(instance)
+        return created
+
+    def integration(self, sets):
+        """What `build` reads of new connected sets beyond each set alone: (the sets, their levels,
+        the groups of the indexes of the sets that integrate in one instance, in the order of their
+        first sets, and whether each set integrates with another). A set of stores whose settings read
+        a rate of another new set that moves between moments integrates with it, in one instance. A
+        pipe with no stock that reads such a rate, of a new set or of a set that stays, integrates
+        alone, and follows the steps of that set (`Sparse`). A declared solver's set that reads such a
+        rate moves, and follows those steps too (`MovingDeclared`). A set of stores reads no moving rate
+        of a set that stays: the settling builds that set again with it (`moving_sources`). One that
+        reads a rate or a result of a declared solver's set that moves stops the run (`moving_read`)."""
         rate_sets = {}  # the rates and results of the sets that stay, by the set that gives each
         if any(connected.rates for connected in sets):
             for key, (connected, _) in self.sets.items():
@@ -511,7 +574,7 @@ class Ways:
         level = [None] * len(made)
 
         def level_of(index, path):
-            """The level of a new set, as a computation of `walk.walked`, so that a chain of sets that
+            """The level of a new set, as a computation of `fold.walked`, so that a chain of sets that
             read the rates of the next is no limit: each new set whose rates it reads is one that it
             yields. `path` holds the sets on the way to it, which the driver walks depth first."""
             if level[index] is not None:
@@ -521,7 +584,8 @@ class Ways:
                     f'{(made[index].flows or (made[index].solver,))[0]}: requests or capacities of '
                     "connected sets that read one another's actual rates or results: a relation between "
                     'the rates of two calculations needs one declared solver that owns them both, '
-                    'which states it as a constraint'
+                    'which states it as a constraint',
+                    kind='rate_relation',
                 )
             path.add(index)
             found = 0
@@ -547,89 +611,43 @@ class Ways:
             return index
 
         moving = [False] * len(made)  # whether the rates of each new set move between moments
+        integrates = [False] * len(made)
         for index in sorted(range(len(made)), key=lambda index: level[index]):
             connected = made[index]
             moving[index] = _moves(connected)
             for name in connected.rates:
                 owner = new_rates.get(name)
-                if not connected.stores and connected.solver is None:
-                    producer = rate_sets.get(name)
-                    moves = (
-                        moving[owner] if owner is not None else producer is not None and self.moving(producer)
-                    )
-                    if moves:
-                        made[index] = replace(connected, way=SPARSE, moves=True)
-                        moving[index] = True
+                producer = rate_sets.get(name)
+                moves = moving[owner] if owner is not None else producer is not None and self.moving(producer)
+                if not moves:
+                    continue
+                if connected.solver is not None or not connected.stores:
+                    integrates[index] = moving[index] = True  # it follows the steps of the producer
                     continue
                 if owner is None:
-                    if name in rate_sets and self.moving(rate_sets[name]):
-                        raise SimulationError(
-                            f'{name}: a rate that moves, read by a set built again without its own set'
-                        )
-                    continue
-                if not moving[owner]:
-                    continue
+                    # The settling built the set that gives it again with this one (`moving_sources`).
+                    raise InternalFault(f'{name}: a moving rate of a set that stays, read by new stores')
                 moving[index] = True
-                found = made[owner]
-                if DECLARED in (found.way, connected.way):
+                if made[owner].way == DECLARED:
                     raise SimulationError(
-                        f'{(connected.flows or (connected.solver,))[0]}: a request, a capacity or a '
-                        f'problem that reads {name}, a rate or a result of another connected set that '
-                        "moves between moments, where one of the two is a declared solver's: the engine "
-                        'integrates the set of a moving solver alone, so it does not run one that follows '
-                        'it or that it follows'
+                        f'{connected.flows[0]}: a request or a capacity of a set of stores reads {name}, a '
+                        "rate or a result of a declared solver's set that moves between moments. The "
+                        'engine does not integrate a set of stores with a moving solver (docs/known-issues.md)',
+                        kind='moving_read',
                     )
                 together[root(index)] = root(owner)
+        for index, connected in enumerate(made):
+            if connected.way == DECLARED and moving[index] and not connected.moves:
+                # A declared solver's set that follows a set that moves moves too (`MovingDeclared`).
+                made[index] = replace(connected, moves=True, group=replace(connected.group, moves=True))
         joined = {}
         for index in range(len(made)):
             joined.setdefault(root(index), []).append(index)
-        created = []
         for members in joined.values():
-            if len(members) < 2:
-                continue
-            members.sort(key=lambda index: level[index])
-            keys = [self._register(made[index], level[index]) for index in members]
-            self.grouped.update(keys)
-            low = level[members[0]]
-            instance = Sparse(
-                self.run,
-                [made[index] for index in members],
-                values,
-                t,
-                keys[0],
-                [level[index] - low for index in members],
-            )
-            self._hold(instance, keys)
-            created.append(instance)
-        alone = {members[0] for members in joined.values() if len(members) == 1}
-        for depth in sorted(set(level)):
-            here = [index for index in range(len(made)) if level[index] == depth and index in alone]
-            groups = {}
-            for index in here:
-                groups.setdefault(made[index].way, []).append(index)
-            for way in (FAMILY, LINES, COMPONENT, SPARSE, DECLARED):
-                members = groups.get(way, [])
-                if not members:
-                    continue
-                if way in (FAMILY, LINES):
-                    keys = [self._register(made[index], depth) for index in members]
-                    kind = Family if way == FAMILY else Lines
-                    instance = kind(self.run, [made[index] for index in members], values, t, keys)
-                    self._hold(instance, keys)
-                    created.append(instance)
-                    continue
+            if len(members) > 1:
                 for index in members:
-                    key = self._register(made[index], depth)
-                    if way == COMPONENT:
-                        instance = ComponentWay(self.run, made[index], values, t, key)
-                    elif way == DECLARED:
-                        kind = MovingDeclared if made[index].moves else DeclaredWay
-                        instance = kind(self.run, made[index], values, t, key)
-                    else:
-                        instance = Sparse(self.run, [made[index]], values, t, key)
-                    self._hold(instance, [key])
-                    created.append(instance)
-        return created
+                    integrates[index] = True
+        return made, level, list(joined.values()), integrates
 
     def _register(self, connected, depth, key=None):
         """A new set: its id, its level and what it reads; a restored set keeps its own id
@@ -652,9 +670,9 @@ class Ways:
         for key in keys:
             self.sets[key] = (self.sets[key][0], instance)
         self.instances.append(instance)
-        if isinstance(instance, Sparse) and instance.following:
+        if instance.following:
             self.followers.add(instance.key)
-        if isinstance(instance, MovingDeclared):
+        if instance.samples_at_opening:
             self.moving_solvers[instance.key] = None
         instance.prepare_clock_rates(observe=True)
         instance.begin()

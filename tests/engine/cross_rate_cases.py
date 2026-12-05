@@ -159,10 +159,10 @@ def engine_rows(model, keys, times):
     machine = Run(Plan.of(model.program, model.configuration))
     record = machine.run()
     way = machine.ways.instance_of('yard.pipe')
-    method = type(way).__name__
+    method = way.method
     levels = {
         flow: level
-        for group, level in zip(getattr(way, 'sets', ()), getattr(way, 'set_levels', ()), strict=True)
+        for group, level in (zip(way.sets, way.set_levels, strict=True) if method == 'sparse' else ())
         for flow in group.flows
     }
     path = method, levels
@@ -208,7 +208,7 @@ def check_cross_rate(seed):
                     if case.multiplier != 1:
                         expected_flows.insert(1, 'yard.relay')
                     ordered = [levels.get(flow, -1) for flow in expected_flows]
-                    if method != 'Sparse' or ordered[0] < 0 or ordered != sorted(set(ordered)):
+                    if method != 'sparse' or ordered[0] < 0 or ordered != sorted(set(ordered)):
                         engine['dependency order'] = expected_flows, path
                     engine.update(_compare(case, mode, times, observed))
                     if engine:

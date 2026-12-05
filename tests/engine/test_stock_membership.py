@@ -1,12 +1,12 @@
-"""Stock ledgers follow their declaration roles through setup, occurrence entry and checkpoint replay."""
+"""Stock ledgers follow their declaration roles through setup, occurrence entry and a checkpoint's restore."""
 
 import pytest
 
 from napkin.commands.run import Offered
-from napkin.engine.timeline import Plan, Run, read
+from napkin.engine.timeline import Plan, Run, dumps, loads, read
 from napkin.model.compile import compile_text
 from napkin.program import artifact
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.record import Unavailable
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
@@ -153,8 +153,8 @@ yard.visit.start()
     live = Run(Plan.of(model.program, model.configuration), (Breakpoint('yard.visit.step[0]'),))
     assert isinstance(live.run(), Checkpoint)
     edited = live.edit('yard.visit#0.remembered', 5)
-    replay = Run.restored(Plan.of(model.program, model.configuration), loads(dumps(edited)))
-    for machine in (live, replay):
+    restored = Run.restored(Plan.of(model.program, model.configuration), loads(dumps(edited)))
+    for machine in (live, restored):
         record = machine.resume()
         assert record.failure is None and len(record.entries('finish')) == 1
         assert read(record, model.program, ['yard.visit#0.remembered'], [2])[0].values == (6,)

@@ -4,7 +4,6 @@ import pytest
 
 from napkin.core import expr as nodes
 from napkin.engine.timeline import Plan, Run
-from napkin.engine.timeline.sparse import Sparse
 from napkin.model.compile import compile_text
 
 SOURCE = """scenario "Meter"
@@ -25,10 +24,10 @@ yard:
 def installed():
     model = compile_text(SOURCE, {'L': {'volume': 1}, 'h': {'time': 1}})
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare(now=False)
+    run.prepare()
     run.moment.setup()
     (way,) = run.ways.instances
-    assert isinstance(way, Sparse) and len(way.levels) == 2
+    assert way.method == 'sparse' and len(way.levels) == 2
     return way
 
 

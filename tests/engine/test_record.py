@@ -12,7 +12,8 @@ import math
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline import Outside
+from napkin.engine.numerics import FIT_RELATIVE
+from napkin.engine.timeline.plan import COMPONENT, SPARSE
 from napkin.engine.timeline.record import Reader, key_of, unit_of
 from napkin.program.build import (
     BOOL,
@@ -46,6 +47,7 @@ from napkin.program.config import (
     Request,
 )
 from napkin.program.record import Curve, History, Key, Piece, Unavailable
+from tests import texts
 from tests.comparison_bands import band_samples
 
 UNITS = {
@@ -171,18 +173,64 @@ def test_a_drain_in_proportion_follows_its_exponential_through_curved_pieces():
     assert any(isinstance(piece.curve, Curve) for piece in record.history(Key('tank', ('water',))).pieces)
 
 
+def slow_drain(scale):
+    """A basin whose source of 1000 L drains at source / 720 h into a sink of the declared `scale`."""
+    b = Builder(UNITS)
+    b.entity(
+        'basin',
+        value('source', 'L', 1000),
+        value('sink', 'L', 0, scale=scale),
+        flow('drain', this.source, this.sink, request=formula(this.source / q(720, 'h'))),
+    )
+    return b.finish()
+
+
+def drained(t):
+    """What the sink of `slow_drain` holds at t hours: 1000 (1 - exp(-t / 720)) L."""
+    return -1000 * math.expm1(-t / 720)
+
+
+@pytest.mark.parametrize('scale', [None, 1e9])
+def test_each_step_of_the_solver_records_the_cubic_that_it_computed(scale):
+    """The tolerance of the sink in the record is atol_factor times its scale: 0.1 L for a scale of
+    1e9 L, far above what it holds. The piece of a step of the solver is the cubic that the step
+    computed all the same (change 34). A line within that tolerance would be off the step by up to
+    f'' L^2 / 8 between the step's ends: 6e-4 L on the last step here. So each reading inside a step
+    is as near as the solver holds the source, rtol times its 1000 L."""
+    program = slow_drain(scale)
+    record = run(program, configured(30, method=SPARSE))
+    times = [k / 100 for k in range(3001)]
+    readings = at(record, program, 'basin.sink', *times)
+    worst = max(abs(found - drained(t)) for t, found in zip(times, readings, strict=True))
+    assert worst <= record.manifest.numerics.rtol * 1000
+    pieces = record.history(Key('basin', ('sink',))).pieces
+    assert all(len(piece.curve.coefficients) == 4 for piece in pieces if piece.curve is not None)
+
+
+@pytest.mark.parametrize('scale', [None, 1e9])
+def test_the_closed_form_of_a_drain_is_within_the_tolerance_of_the_record(scale):
+    """The same basin on Component: one closed form over 2000 h with no moment, which the record fits
+    (`record.fitted`). Each reading inside its pieces is within the tolerance of the sink in the record:
+    atol_factor times its scale (one litre with none), or FIT_RELATIVE of what it holds."""
+    program = slow_drain(scale)
+    record = run(program, configured(2000, method=COMPONENT))
+    tolerance = max(record.manifest.numerics.atol_factor * (scale or 1), FIT_RELATIVE * 1000)
+    times = [k / 2 for k in range(4001)]
+    readings = at(record, program, 'basin.sink', *times)
+    assert max(abs(found - drained(t)) for t, found in zip(times, readings, strict=True)) <= tolerance
+
+
 def test_a_capacity_holds_the_rate_until_the_request_falls_below_it():
     """Requested water / 1 h with a capacity of 2 L/h: 2 L/h until the tank holds 2 L at 3 h, then
-    the request: water = 2 exp(-(t - 3)). The segment ends at the switch of `min`."""
+    the request: water = 2 exp(-(t - 3)). The rate is the capacity just before 3 h and the request
+    just after."""
     program = tank(request=formula(named('tank').water / q(1, 'h')), capacity=q(2, 'L/h')).finish()
     record = run(program, configured(5))
     assert at(record, program, 'tank.water', 1.5, 3, 4) == pytest.approx([5, 2, 2 * math.exp(-1)], rel=1e-9)
-    assert at(record, program, 'clinic.delivery.actual_rate', 1, 4.5) == pytest.approx(
-        [2, 2 * math.exp(-1.5)], rel=1e-9
+    assert at(record, program, 'clinic.delivery.actual_rate', 1, 2.99, 3.01, 4.5) == pytest.approx(
+        [2, 2, 2 * math.exp(-0.01), 2 * math.exp(-1.5)], rel=1e-9
     )
     assert at(record, program, 'clinic.delivery.capacity', 4) == pytest.approx([2])
-    times = [piece.t for piece in record.history(Key('tank', ('water',))).pieces]
-    assert min(abs(t - 3) for t in times) < 1e-9
 
 
 def test_a_store_that_no_flow_touches_holds_its_start_and_the_record_keeps_what_is_asked():
@@ -199,6 +247,7 @@ def test_a_store_that_no_flow_touches_holds_its_start_and_the_record_keeps_what_
 # ---- the reader ---------------------------------------------------------------------------------------
 
 
+@pytest.mark.smoke
 def test_the_reader_names_each_path_by_its_member_and_gives_its_declared_unit():
     b = Builder(UNITS)
     b.entity('panel', value('stored', 'Wh', 2000), flow('feed', SOURCE, this.stored, request=q(1, 'kW')))
@@ -255,13 +304,30 @@ def test_a_curved_piece_reads_the_increase_of_its_series():
 def test_a_run_that_fails_keeps_its_failure_in_the_record():
     program = tank(input_('initial', 'L', 8), water=this.initial).finish()
     record = run(program, configured(3, inputs=(InputValue('tank', 'initial', Quantity(-1, 'L')),)))
-    assert 'State bounds violated' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'outside_range'
     assert record.failure.kind == 'failure' and record.trace[-1] == record.failure
 
 
 def test_a_negative_request_stops_the_run():
     program = tank(request=q(-1, 'L/h')).finish()
-    assert 'Negative flow rates' in run(program, configured(3)).failure.detail('message')
+    assert run(program, configured(3)).failure.detail('kind') == 'bad_setting'
+
+
+def test_the_recorder_writes_only_the_kinds_of_an_entry_of_a_record():
+    """A trace holds the kinds of `record.KINDS` only: any other is a defect of the engine
+    (`InternalFault`), and the trace stays as it was."""
+    from napkin.engine.failures import InternalFault
+    from napkin.engine.timeline import Plan
+    from napkin.engine.timeline.record import Recorder
+    from napkin.program.record import KINDS
+
+    program = tank().finish()
+    recorder = Recorder(Plan.of(program, configured(1)), {}, {})
+    for kind in KINDS:
+        recorder.entry(0.0, kind, 'tank.water')
+    with pytest.raises(InternalFault):
+        recorder.entry(0.0, 'commits', 'tank.water')
+    assert [entry.kind for entry in recorder.trace] == list(KINDS)
 
 
 def test_a_collection_assigned_in_a_stage_is_refused_with_the_reason_of_the_spec():
@@ -277,50 +343,60 @@ def test_a_collection_assigned_in_a_stage_is_refused_with_the_reason_of_the_spec
         value('total', 'L/h', formula(fsum(this.pumps.rate))),
         event('drop', after(q(1, 'h'), assign(this.pumps, literal(named('p1'))))),
     )
-    with pytest.raises(Outside, match='links are fixed for the run'):
-        run(b.finish(), configured(2))
+    record = run(b.finish(), configured(2))
+    assert (record.failure.t, record.failure.detail('kind')) == (0, 'outside')
+    assert 'links are fixed for the run' in record.failure.detail('message')
 
 
 def test_a_request_that_reads_an_actual_rate_of_its_own_set_needs_a_declared_solver():
     """A request that reads the rate of a flow that shares its tank is a relation between two
-    unknowns of one calculation, which local sharing does not state: the run fails at its start,
-    naming the rate that it reads, and says that a declared solver states such a relation."""
+    unknowns of one calculation, which local sharing does not state: the run fails at its start
+    (`rate_relation`: a declared solver states such a relation), naming the rate that it reads."""
     echo = flow('echo', SOURCE, this.water, request=formula(named('clinic').delivery.actual_rate))
     record = run(tank(echo).finish(), configured(1))
-    message = record.failure.detail('message')
-    assert record.failure.t == 0
-    assert 'clinic.delivery.actual_rate' in message and 'needs a declared solver' in message
+    assert record.failure.t == 0 and record.failure.detail('kind') == 'rate_relation'
+    assert 'clinic.delivery.actual_rate' in record.failure.detail('message')
 
 
 @pytest.mark.parametrize('selective', [False, True])
-def test_held_formula_keeps_lazy_branches_scale_selectors_and_full_history(monkeypatch, selective):
+def test_held_formula_keeps_lazy_branches_and_full_history(monkeypatch, selective):
+    """A held formula records what the eager reads record. The choice of a fine and a coarse value has
+    the larger floor of the two in both branches (docs/language/numerics.md): a sample inside the
+    coarse band is positive at no time, and a sample outside both bands at each time."""
     from napkin.engine.timeline import Plan, Run
     from napkin.engine.timeline import record as recording
     from napkin.program.build import ifelse, start
 
     keys = tuple(Key('tank', (field,)) for field in ('positive', 'mix'))
     config = Configuration(Request(2, everything=not selective, keys=keys if selective else ()))
-    sample = 1e-8  # The addition to the stock stays the same in both branches.
+    inside = 1e-8  # The addition to the stock stays the same in both branches.
     (width,) = band_samples(config, 1, multiples=(10,))
-    fine_scale = sample / width
-    b = tank(
-        value('fine', 'L', sample, scale=fine_scale),
-        value('coarse', 'L', sample, scale=100 * fine_scale),
-        value('choose', BOOL, False),
-        value('chosen', 'L', formula(ifelse(this.choose, this.coarse, this.fine))),
-        value('positive', BOOL, formula(this.chosen > q(0, 'L'))),
-        value('mix', 'L', formula(this.chosen + this.water)),
-        event('switch', after(q(1, 'h'), assign(this.choose, True))),
-    )
-    b.setup(start(named('tank').switch))
-    program = b.finish()
-    actual = Run(Plan.of(program, config)).run()
+    fine_scale = inside / width
+
+    def program_of(sample):
+        b = tank(
+            value('fine', 'L', sample, scale=fine_scale),
+            value('coarse', 'L', sample, scale=100 * fine_scale),
+            value('choose', BOOL, False),
+            value('chosen', 'L', formula(ifelse(this.choose, this.coarse, this.fine))),
+            value('positive', BOOL, formula(this.chosen > q(0, 'L'))),
+            value('mix', 'L', formula(this.chosen + this.water)),
+            event('switch', after(q(1, 'h'), assign(this.choose, True))),
+        )
+        b.setup(start(named('tank').switch))
+        return b.finish()
+
+    programs = [program_of(sample) for sample in (inside, 100 * inside)]
+    actual = [Run(Plan.of(program, config)).run() for program in programs]
     monkeypatch.setattr(recording, '_held_formula', lambda *_: None)
-    eager = Run(Plan.of(program, config)).run()
+    eager = [Run(Plan.of(program, config)).run() for program in programs]
     assert actual == eager
-    assert actual.failure is None
-    assert at(actual, program, 'tank.positive', 0, 1, 2) == (True, False, False)
-    assert at(actual, program, 'tank.mix', 0, 1, 2) == pytest.approx((8.00000001, 5.00000001, 2.00000001))
+    assert all(record.failure is None for record in actual)
+    assert at(actual[0], programs[0], 'tank.positive', 0, 1, 2) == (False, False, False)
+    assert at(actual[1], programs[1], 'tank.positive', 0, 1, 2) == (True, True, True)
+    assert at(actual[0], programs[0], 'tank.mix', 0, 1, 2) == pytest.approx(
+        (8.00000001, 5.00000001, 2.00000001)
+    )
 
 
 def test_held_formula_only_reads_the_selected_unavailable_operand():
@@ -328,7 +404,7 @@ def test_held_formula_only_reads_the_selected_unavailable_operand():
     from napkin.core.units import UnitSystem
     from napkin.engine.timeline.record import _held_formula
 
-    node = expr.read('chosen if ready else absent')
+    node = texts.read('chosen if ready else absent')
     units = UnitSystem({})
     missing = Unavailable('the occurrence has finished')
     fields = {'chosen': 7.0, 'absent': missing}

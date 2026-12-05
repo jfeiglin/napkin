@@ -565,6 +565,7 @@ class Event:
     origin: str = ''
     ranges: dict = field(default_factory=dict)
     entity_params: dict = field(default_factory=dict)  # parameter -> accepted receiver template
+    declared: dict = field(default_factory=dict)  # parameter -> its declaration: its unit, its scale
 
 
 def event(name, params=(), locals=(), triggers=(), steps=()):

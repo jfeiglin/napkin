@@ -15,7 +15,6 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline import Outside
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -23,14 +22,19 @@ from napkin.program.build import (
     endpoint,
     flow,
     formula,
+    given,
     legs,
+    local,
     priority,
     q,
     route,
+    solve_for,
+    solver,
     t,
     this,
     value,
 )
+from napkin.program.check import ProgramError
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
 from tests.reference.from_program import run_of, value_at
@@ -217,7 +221,7 @@ def test_the_ends_of_a_flow_and_of_a_leg_name_their_stores():
 
 
 def test_the_end_of_a_flow_at_the_outside_holds_no_value():
-    """SOURCE and SINK are no stores: a read of an end there is refused by name."""
+    """SOURCE and SINK are no stores: the check of the program refuses a read of an end there."""
     b = Builder(UNITS)
     b.entity(
         'm',
@@ -225,22 +229,31 @@ def test_the_end_of_a_flow_at_the_outside_holds_no_value():
         flow('fill', SOURCE, this.tank, request=rate(1)),
         value('from', 'L', formula(this.fill.source)),
     )
-    program = b.finish()
-    with pytest.raises(Outside, match=r'm\.fill\.source is SOURCE, which holds no value'):
-        run(program, Configuration(Request(1)))
+    with pytest.raises(ProgramError, match=r'`this\.fill\.source` is SOURCE or SINK, which holds no value'):
+        b.finish()
 
 
-def test_a_request_at_an_endpoint_that_a_route_meets_has_no_answer_and_names_the_endpoint():
+@pytest.mark.parametrize(
+    ('solved', 'kind', 'where'),
+    [(False, 'sharing_undefined', 'local sharing'), (True, 'solver_language', 'the solver plan.share')],
+)
+def test_a_request_at_an_endpoint_that_a_route_meets_has_no_answer_and_names_the_endpoint(
+    solved, kind, where
+):
     """The positive part of a route's rate in a claim would make fair sharing maximize a convex
-    function; the oracle does not settle it either: the run stops and names the endpoint."""
+    function (a maximized positive part is `nonlinear` in the language of a solver); the oracle does
+    not settle it either: the run stops and names the endpoint and the route, one rule in local
+    sharing and in a declared solver, with the kind of each."""
     b = Builder(UNITS)
     west = b.entity('west', value('water', 'L', 10, lower=0, outflow=endpoint(request=rate(1))))
     east = b.entity('east', value('water', 'L', 10, lower=0))
-    b.entity('channel', route('link', west.water, east.water, request=rate(1)))
+    channel = b.entity('channel', route('link', west.water, east.water, request=rate(1)))
+    if solved:
+        b.entity('plan', solver('share', given('link', channel.link), solve_for(local.link.actual_rate)))
     record = run(b.finish(), Configuration(Request(1)))
-    assert record.failure is not None
+    assert (record.failure.t, record.failure.detail('kind')) == (0, kind)
     message = record.failure.detail('message')
-    assert 'west.water.outflow' in message and 'channel.link' in message
+    assert 'west.water.outflow' in message and 'channel.link' in message and where in message
 
 
 def test_a_store_that_only_receives_elsewhere_can_be_an_end_of_a_route():
@@ -263,6 +276,7 @@ def test_a_store_that_only_receives_elsewhere_can_be_an_end_of_a_route():
     agrees_with_the_oracle(program, 2, keys, [0, 1, 2])
 
 
+@pytest.mark.smoke
 def test_a_leg_request_that_moves_keeps_its_flow_at_its_fraction():
     """The labor leg asks a tenth of the crew's hours each hour, and nothing limits either leg: the
     fraction is 1, the hours fall as 100 exp(-t / 10) and the work leg moves 8 L/h."""

@@ -24,7 +24,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, resume
+from napkin.engine.timeline import Plan, Run, dumps, loads, resume
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -46,7 +46,7 @@ from napkin.program.build import (
     value,
     when,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key, Unavailable
 from tests.reference.errors import NotCovered, RunFailed
@@ -76,8 +76,10 @@ def program(seed):
             rng.randint(0, len(parts)),
             flow('pipe', SOURCE, named('plant').water, request=formula(local.x / q(2, 'h'))),
         )
-    read_one = rng.choice([local.double, local.more, local.waited, None])
-    target = named('plant').when if read_one is local.waited else named('plant').seen
+    choices = [local.double, local.more, local.waited, None]
+    read_one = rng.choice(choices)
+    # A time is kept in the time `when`, a volume in `seen`.
+    target = named('plant').when if read_one is choices[2] else named('plant').seen
     body = [] if read_one is None else [assign(target, read_one)]
     how = rng.choice(['setup', 'stage', 'firing'])
     amount = q(rng.choice([0, 2]), 'L')

@@ -18,7 +18,7 @@ def test_staffing_reserve_is_centered_and_reproducible(workforce_model):
             [path],
             [0, config.request.horizon],
             settings,
-            model=workforce_model.table,
+            table=workforce_model.table,
         )
 
     first = sampled()

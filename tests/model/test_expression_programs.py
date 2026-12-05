@@ -14,8 +14,8 @@ import random
 
 import pytest
 
-from napkin.core import expr
 from napkin.expressions import ExpressionError, UnitSystem, compile_program, evaluate
+from tests import texts
 from tests.units import UNITS
 
 REGISTRY = UnitSystem(UNITS)
@@ -33,7 +33,10 @@ def outcome(compute):
 
 def test_a_known_input_is_written_into_the_program():
     program = compile_program(
-        [('c.twice', expr.read('p.a * 2'))], [expr.read('c.twice + x')], constants={'p.a': 3}, units=REGISTRY
+        [('c.twice', texts.read('p.a * 2'))],
+        [texts.read('c.twice + x')],
+        constants={'p.a': 3},
+        units=REGISTRY,
     )
     env = {'x': 1.0}
     assert program(env, REGISTRY) == (7.0,)
@@ -45,8 +48,8 @@ def test_a_known_input_is_written_into_the_program():
 
 def test_an_assignment_that_reads_only_known_values_is_known_and_the_next_one_reads_it():
     program = compile_program(
-        [('c.a', expr.read('p.a + 1')), ('c.b', expr.read('c.a * x'))],
-        [expr.read('c.b')],
+        [('c.a', texts.read('p.a + 1')), ('c.b', texts.read('c.a * x'))],
+        [texts.read('c.b')],
         constants={'p.a': 1},
         units=REGISTRY,
     )
@@ -57,7 +60,7 @@ def test_an_assignment_that_reads_only_known_values_is_known_and_the_next_one_re
 
 def test_an_assignment_hides_a_known_input_of_the_same_name():
     program = compile_program(
-        [('p.a', expr.read('x + 1'))], [expr.read('p.a * 2')], constants={'p.a': 5}, units=REGISTRY
+        [('p.a', texts.read('x + 1'))], [texts.read('p.a * 2')], constants={'p.a': 5}, units=REGISTRY
     )
     env = {'x': 1.0}
     assert program(env, REGISTRY) == (4.0,)
@@ -67,14 +70,14 @@ def test_an_assignment_hides_a_known_input_of_the_same_name():
 def test_a_branch_that_a_known_test_leaves_out_never_runs():
     known = compile_program(
         [],
-        [expr.read('x if p.flag else 1 / p.zero')],
+        [texts.read('x if p.flag else 1 / p.zero')],
         constants={'p.flag': True, 'p.zero': 0},
         units=REGISTRY,
     )
     assert known({'x': 2.5}, REGISTRY) == (2.5,)
     # With a test that the program reads, each branch runs only when the test takes it.
     read = compile_program(
-        [], [expr.read('x if flag else 1 / p.zero')], constants={'p.zero': 0}, units=REGISTRY
+        [], [texts.read('x if flag else 1 / p.zero')], constants={'p.zero': 0}, units=REGISTRY
     )
     assert read({'x': 2.5, 'flag': True}, REGISTRY) == (2.5,)
     with pytest.raises(ZeroDivisionError):
@@ -89,11 +92,11 @@ def test_a_known_term_of_and_or_or_decides_only_when_no_term_that_runs_comes_fir
         ('p.yes and x > 0', {'x': 1.0}, True),
         ('p.no or x > 0', {'x': -1.0}, False),
     ]:
-        program = compile_program([], [expr.read(source)], constants=constants, units=REGISTRY)
+        program = compile_program([], [texts.read(source)], constants=constants, units=REGISTRY)
         assert program(env, REGISTRY) == (expected,), source
     # A term that comes first still runs, and a name that it reads and that no one gives fails.
     program = compile_program(
-        [], [expr.read('missing.name > 0 and p.no')], constants=constants, units=REGISTRY
+        [], [texts.read('missing.name > 0 and p.no')], constants=constants, units=REGISTRY
     )
     with pytest.raises(ExpressionError):
         program({}, REGISTRY)
@@ -116,10 +119,10 @@ def test_a_known_term_of_and_or_or_decides_only_when_no_term_that_runs_comes_fir
 def test_a_known_part_that_fails_stays_code_and_fails_when_a_run_reaches_it(source):
     constants = {'p.zero': 0, 'p.one': 1.0, 'p.big': 1000.0, 'p.huge': 1e308}
     with pytest.raises(FAILURES):
-        evaluate(expr.read(source), constants, REGISTRY)
+        evaluate(texts.read(source), constants, REGISTRY)
     # Making the program does not fail: only the run that reaches the part does.
     program = compile_program(
-        [], [expr.read(f'0 if x > 0 else {source}')], constants=constants, units=REGISTRY
+        [], [texts.read(f'0 if x > 0 else {source}')], constants=constants, units=REGISTRY
     )
     assert program({'x': 1.0}, REGISTRY) == (0,)
     with pytest.raises(FAILURES):
@@ -146,10 +149,10 @@ def test_the_sign_of_zero_and_the_type_of_each_value_are_kept():
         "'on' if p.yes else 'off'",
     ]
     for source in sources:
-        node = expr.read(source)
+        node = texts.read(source)
         (got,) = compile_program([], [node], constants=constants, units=REGISTRY)({}, REGISTRY)
         assert outcome(lambda: got) == outcome(lambda: evaluate(node, constants, REGISTRY)), source
-    (negative,) = compile_program([], [expr.read('-p.zero')], constants=constants, units=REGISTRY)(
+    (negative,) = compile_program([], [texts.read('-p.zero')], constants=constants, units=REGISTRY)(
         {}, REGISTRY
     )
     assert math.copysign(1.0, negative) == -1.0
@@ -161,8 +164,8 @@ def test_a_reader_gives_the_code_of_each_name_and_its_values_are_checked():
         return (places[name], False) if name in places else (f'_missing({name!r})', True)
 
     program = compile_program(
-        [('c.r', expr.read('x * t'))],
-        [expr.read("c.r + p.v if m == 'on' else -c.r")],
+        [('c.r', texts.read('x * t'))],
+        [texts.read("c.r + p.v if m == 'on' else -c.r")],
         units=REGISTRY,
         read=read,
         arguments=('Y', 'T', 'S', 'V', 'R'),
@@ -255,15 +258,19 @@ def direct_read(name):
 @pytest.mark.parametrize(
     ('source', 'level', 'opened', 'shut'),
     [
-        ("x.s * (m.mode == 'open') == 5e-10", 0, True, False),
-        ("x.s / (1 + 2 * (m.mode == 'open')) == 5e-10", 0, False, True),
+        ("x.s * (m.mode == 'open') == 5e-10", 0, True, True),
+        ("x.s * (m.mode == 'open') == 5e-9", 0, False, False),
+        ("x.s / (1 + 2 * (m.mode == 'open')) == 5e-10", 0, True, True),
+        ("x.s / (1 + 2 * (m.mode == 'open')) == 5e-9", 0, False, False),
         ("(m.mode == 'open') / x.s >= 0.25", 2, True, False),
     ],
 )
-def test_a_coefficient_used_by_a_comparison_reads_the_current_mode(source, level, opened, shut):
-    """At zero the first two expressions have scale floors of 1 or zero, and 1/3 or 1.
-    The last numerator gives 1/2 or zero. All programs read the mode anew at each call."""
-    node = expr.read(source)
+def test_a_coefficient_that_the_run_gives_counts_as_one_in_a_floor(source, level, opened, shut):
+    """A test of the mode is a number that the run gives: a floor counts it as one in either mode
+    (docs/language/numerics.md), where it read 1 or zero, and 1/3 or 1, of the mode. At zero the
+    first two expressions have the floor 1: 5e-10 lies inside its band, 5e-9 outside the bands of
+    both rules. The value of each program reads the mode anew at each call."""
+    node = texts.read(source)
     for lean in (False, True):
         program = compile_program([], [node], units=REGISTRY, lean=lean)
         direct = compile_program(
@@ -326,8 +333,8 @@ def test_a_lean_program_fails_where_a_reader_could_hide_a_value_that_is_not_fini
         return evaluate(output, env, REGISTRY)
 
     cases = (
-        ([], expr.read(hider.format(big))),
-        ([('c.one', expr.read(big))], expr.read(hider.format('c.one'))),
+        ([], texts.read(hider.format(big))),
+        ([('c.one', texts.read(big))], texts.read(hider.format('c.one'))),
     )
     for assignments, output in cases:
         lean = compile_program(
@@ -366,7 +373,7 @@ def test_a_program_gives_what_each_evaluation_gives_on_random_expressions():
         constants = {name: value for name, value in inputs.items() if rng.random() < 0.7}
         states = {name: rng.choice([0.0, 1.0, -2.0, 3.5, 1e-310, 2.0]) for name in STATES}
         env = {**inputs, **states, 'm.mode': rng.choice(['open', 'shut']), 't': rng.choice([0.0, 5.0])}
-        formula, source = expr.read(expression(rng, 2)), expr.read(expression(rng, rng.randrange(1, 5)))
+        formula, source = texts.read(expression(rng, 2)), texts.read(expression(rng, rng.randrange(1, 5)))
         reference = dict(env)
         first = outcome(lambda: evaluate(formula, reference, REGISTRY))
         if first == ('fails',):

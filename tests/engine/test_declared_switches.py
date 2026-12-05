@@ -6,8 +6,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read
-from napkin.engine.timeline import Plan, Run, resume
-from napkin.engine.timeline.declared import MovingDeclared
+from napkin.engine.timeline import Plan, Run, dumps, loads, resume
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -33,7 +32,7 @@ from napkin.program.build import (
     this,
     value,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
 from tests.reference.from_program import run_of, value_at
@@ -84,7 +83,7 @@ def test_a_moving_solver_drains_at_the_incoming_rate_until_the_tank_reaches_two_
     cfg = Configuration(Request(2, everything=not filtered, keys=keys if filtered else ()))
     work = Run(Plan.of(model, cfg))
     straight = work.run()
-    assert isinstance(work.ways.instance_of('tank.water'), MovingDeclared)
+    assert work.ways.instance_of('tank.water').method == 'moving_declared'
     paused = Run(Plan.of(model, cfg), [Breakpoint('tank.note_rates.step[0]')])
     stop = paused.run()
     expected_stock = 4 - 2 * stage_time
@@ -100,13 +99,13 @@ def test_a_moving_solver_drains_at_the_incoming_rate_until_the_tank_reaches_two_
     elif separate:
         first, second, exact = 1, 1, 3 - stage
     else:
-        first, second, exact = 2, 1, 4 - 2 * stage if fraction < 0 else 2
+        first, second, exact = 2, 1, 2
     final = 1 if separate else exact - (2 - stage)
     assert [value_at(oracle, model, key, stage) for key in keys] == [first, second, exact]
     assert value_at(oracle, model, keys[2], 2) == final
     if fraction == -0.025:
         # The same hard rule blocks an early landing, but this time the stock is on the
-        # threshold for sharing. Keep precisely the amount its incoming transfer left.
+        # threshold for sharing: the contact puts it there.
         edit = [(Key('tank', ('note',)), 1)]
         restored, error = run_of(model, cfg, [('tank.note_rates.step[0]', None, edit)])
         assert error is None
@@ -115,11 +114,16 @@ def test_a_moving_solver_drains_at_the_incoming_rate_until_the_tank_reaches_two_
         changed, error = run_of(model, cfg, [('tank.note_rates.step[0]', None, [(keys[2], 3)])])
         assert error is None
         assert [value_at(changed, model, key, stage) for key in keys] == [2, 2, 3]
+        # The engine and the reference interpreter put the tank on its threshold: the half nanolitre
+        # that the drain did not carry is the residue of the contact, inside its band
+        # (docs/design/decisions.md, change 37).
+        assert oracle.residues() == {'tank.water': 2 * stage - 2}
         gross = paused.ways.instance_of('tank.drain').transferred('tank.drain', stage_time)
-        retained = float(4 - gross)
-        assert stop.state.value('tank.water') == retained
-        assert retained == pytest.approx(expected_stock, abs=4e-15, rel=0)
-        assert 0 < retained - 2 <= paused.comparison_band('tank.water', retained, 2)
+        left = float(4 - gross)
+        assert stop.state.value('tank.water') == 2
+        assert left == pytest.approx(expected_stock, abs=4e-15, rel=0)
+        assert 0 < left - 2 <= paused.comparison_band('tank.water', left, 2)
+        assert paused.books.residues['tank.water'] == pytest.approx(2 - left, abs=4e-15, rel=0)
     edited = paused.edit(Key('tank', ('note',)), 1)
     for record in (straight, paused.resume(), resume(model, loads(dumps(edited)))):
         assert record.failure is None
@@ -134,11 +138,14 @@ def test_a_moving_solver_drains_at_the_incoming_rate_until_the_tank_reaches_two_
             assert len(contacts) == 1 and contacts[0].t == stage_time
             assert contacts[0].detail('located') == pytest.approx(1, abs=2e-12)
         assert before.values[0] == first and afterward.values[0] == second
-        assert water.values == pytest.approx((float(exact), float(final)), abs=1e-14, rel=0)
         if fraction == -0.025:
-            assert water.values[0] == retained
+            assert water.values[0] == 2
+            assert water.values[1] == pytest.approx(stage_time, abs=1e-14, rel=0)
+        else:
+            assert water.values == pytest.approx((float(exact), float(final)), abs=1e-14, rel=0)
 
 
+@pytest.mark.smoke
 def test_rebuilding_a_moving_solver_keeps_a_clock_switch_that_the_previous_moment_grouped():
     """A clock limit falls from 4 to 1 L/h. Two later moments still precede its raw 2 h root."""
     b = Builder({'h': {'time': 1}, 'L': {'volume': 1}})
@@ -210,6 +217,43 @@ def test_a_declared_limit_falls_to_zero_on_its_incoming_segment(source):
     assert rate.values == pytest.approx((1 / 2, 0, 0))
 
 
+def test_a_declared_limit_that_falls_to_zero_on_a_curve_ends_its_segment_at_the_switch():
+    """The meter fills at 2t L/h, so the limit `fmax(0 L/h, 1 L/h - meter/h)` is 1 - t² L/h and
+    reaches zero at 1 h on a curve. The segment holds the branch 1 L/h - meter/h, which has no answer
+    past the switch (the drain cannot run below zero), and the straight line of a step reaches the
+    switch later than the curve. At a trial state past the switch the program's own branches answer
+    (`MovingDeclared._trial`), so the step goes on and the segment ends at the switch: the tank
+    delivers 1/2 - 1/24 = 11/24 L by 1/2 h and 2/3 L in total."""
+    b = Builder({'h': {'time': 1}, 'L': {'volume': 1}})
+    tank = named('tank')
+    b.entity(
+        'tank',
+        value('water', 'L', 10, lower=0),
+        value('meter', 'L', 0),
+        flow('tick', SOURCE, this.meter, request=formula(2 * t * q(1, 'L/h/h'))),
+        flow('drain', this.water, SINK, request=q(4, 'L/h')),
+    )
+    b.entity(
+        'owner',
+        solver(
+            'share',
+            given('out', tank.drain),
+            solve_for(local.out.actual_rate),
+            constraint(local.out.actual_rate <= fmax(q(0, 'L/h'), q(1, 'L/h') - tank.meter / q(1, 'h'))),
+            maximize(local.out.actual_rate),
+        ),
+    )
+    model = b.finish()
+    work = Run(Plan.of(model, Configuration(Request(2))))
+    record = work.run()
+    assert record.failure is None
+    assert work.ways.instance_of('tank.water').method == 'moving_declared'
+    water, rate = read(record, model, ['tank.water', 'tank.drain.actual_rate'], [0.5, 1, 2])
+    assert water.values == pytest.approx((10 - 11 / 24, 10 - 2 / 3, 10 - 2 / 3), abs=1e-8)
+    assert rate.values == pytest.approx((3 / 4, 0, 0), abs=1e-8)
+
+
+@pytest.mark.smoke
 def test_a_source_to_sink_pipe_follows_the_moving_rate_of_a_declared_solver():
     """The solver supplies 4 − t L/h and the independent pipe asks for that answer."""
     b = Builder({'h': {'time': 1}, 'L': {'volume': 1}})
@@ -231,14 +275,16 @@ def test_a_source_to_sink_pipe_follows_the_moving_rate_of_a_declared_solver():
     work = Run(Plan.of(program, Configuration(Request(1))))
     record = work.run()
     assert record.failure is None
-    assert isinstance(work.ways.instance_of('tank.water'), MovingDeclared)
+    assert work.ways.instance_of('tank.water').method == 'moving_declared'
     for reading in read(record, program, ['tank.drain.actual_rate', 'tap.pipe.actual_rate'], [0, 0.5, 1]):
         assert reading.values == pytest.approx((4, 3.5, 3))
 
 
 @pytest.mark.parametrize('declared', [False, True], ids=['local', 'declared'])
 def test_two_storeless_rates_feed_the_field_of_the_stock_they_read(declared):
-    """A 4 L stock drains at its level times 1/h. Its level and rate are both 4 exp(-t)."""
+    """A 4 L stock drains at its level times 1/h. Its level and rate are both 4 exp(-t). A solver
+    determines each rate that its constraints read, so the declared one bounds the drain by the request
+    of the copy, which is its rate (nothing caps a flow from a source to a sink)."""
     b = Builder({'h': {'time': 1}, 'L': {'volume': 1}})
     tank, tap = named('tank'), named('tap')
     b.entity(
@@ -255,7 +301,7 @@ def test_two_storeless_rates_feed_the_field_of_the_stock_they_read(declared):
                     'share',
                     given('drain', tank.drain),
                     solve_for(local.drain.actual_rate),
-                    constraint(local.drain.actual_rate <= tap.copy.actual_rate),
+                    constraint(local.drain.actual_rate <= tap.copy.request),
                     maximize(local.drain.actual_rate),
                 ),
             ]

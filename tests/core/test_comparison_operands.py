@@ -1,48 +1,51 @@
-"""The comparison walk shares expression structure across evaluations."""
+"""The comparison walk shares expression structure across evaluations, and reads no value of the run."""
 
 import sys
 from fractions import Fraction
 
 from napkin.core import comparisons, expr
-from napkin.core.comparisons import Binding, Comparisons, SelectedScale
+from napkin.core.comparisons import Binding, Comparisons
 
 
-def test_shared_operands_read_the_current_choice_and_binding_in_order():
+def test_a_selection_is_one_operand_with_the_largest_floor_of_its_sides():
+    """A choice and a read that selects among members are each one operand, whose floor is the largest
+    of their sides' floors: nothing cancels through them, and a side that no quantity supplies counts
+    with the size of its values."""
     flag, x, y, alias = map(expr.ref, ('flag', 'x', 'y', 'alias'))
     choice = expr.if_else(flag, x, y)
     roots = (expr.binary('sub', choice, choice), expr.binary('add', alias, choice))
-    picked = SelectedScale(lambda read: choice if read('first') else y, {'first'}, ('x', 'y'))
-    bindings = {'x': Fraction(1, 3), 'y': 5, 'alias': picked}
-    values = {'flag': True, 'first': True}
+    bindings = {'x': Fraction(1, 3), 'y': 5, 'alias': (choice, y)}
     calls = []
 
     def bind(name):
         calls.append(name)
         return Binding(1, bindings[name])
 
-    def read(node):
-        if isinstance(node, SelectedScale):
-            return node.choose(lambda name: read(expr.ref(name)))
-        calls.append(node.name)
-        return values[node.name]
-
     policy = Comparisons(None, named=bind)
-    cancelled, combined = policy.operands(roots, read)
-    assert calls == ['flag', 'x', 'alias', 'first']
-    assert cancelled.terms == {x: 0} and combined.terms == {x: 2 * float(Fraction(1, 3))}
+    cancelled, combined = policy.operands(roots)
+    assert sorted(calls) == ['alias', 'x', 'y']  # no read of `flag`: a floor reads no value of the run
+    assert cancelled.terms == {choice: 0} and cancelled.floor == 0
+    assert combined.terms == {alias: 5, choice: 5} and combined.floor == 5
 
-    calls.clear()
-    values.update(flag=False, first=False)
-    bindings['y'] = 7
-    cancelled, combined = policy.operands(roots, read)
-    assert calls == ['flag', 'y', 'alias', 'first']
-    assert cancelled.floor == 0 and combined.terms == {y: 14}
+    mixed = expr.if_else(flag, x, expr.const(-8))
+    (scale,) = Comparisons(None, named=bind).operands((mixed,))
+    assert scale.terms == {mixed: 8} and scale.floor == 8
 
-    calls.clear()
-    bindings['alias'] = x
-    _, combined = policy.operands(roots, read)
-    assert calls == ['flag', 'y', 'alias', 'x']
-    assert combined.terms == {x: float(Fraction(1, 3)), y: 7}
+
+def test_a_number_that_a_choice_gives_scales_a_quantity_by_its_largest_size():
+    flag, x = expr.ref('flag'), expr.ref('x')
+    policy = Comparisons(None, named=lambda name: Binding(1, 2.0))
+    factor = expr.if_else(flag, expr.const(0.5), expr.const(-3))
+    product = expr.binary('mul', x, factor)
+    quotient = expr.binary('div', x, factor)
+    fixed = expr.binary('mul', x, expr.const(-3))
+    ran = expr.binary('mul', x, expr.compare(['gt'], [x, expr.const(0)]))
+    assert policy.floor(product, expr.const(0)) == 6.0
+    assert policy.floor(quotient, expr.const(0)) == 4.0  # the smallest size but zero divides
+    assert policy.operands((fixed,))[0].terms == {x: -6.0}  # a fixed number scales the terms
+    assert policy.floor(ran, expr.const(0)) == 2.0  # a number that the run gives counts as one
+    by_zero = expr.binary('div', x, expr.if_else(flag, expr.const(0), expr.const(4)))
+    assert policy.floor(by_zero, expr.const(0)) == 0.5  # a division by zero adds nothing
 
 
 def test_deep_inline_operations_and_named_scale_definitions_use_an_explicit_stack():
@@ -55,7 +58,7 @@ def test_deep_inline_operations_and_named_scale_definitions_use_an_explicit_stac
     bindings[f'n{depth}'] = body
     bindings['leaf'] = Fraction(1, 3)
     policy = Comparisons(None, named=lambda name: Binding(1, bindings[name]))
-    (scale,) = policy.operands((expr.ref('n0'),), None)
+    (scale,) = policy.operands((expr.ref('n0'),))
     assert scale.terms == {leaf: Fraction(1, 3)} and scale.floor == Fraction(1, 3)
 
 
@@ -74,47 +77,40 @@ def test_row_views_reuse_the_walk_and_read_their_own_bindings(monkeypatch):
     policy = Comparisons(None, named=lambda name: Binding(1, sizes[name]))
     for row, expected in [('small', 4), ('large', 14)]:
         view = policy.for_row(None, lambda name: f'{row}.{name}')
-        (scale,) = view.operands((root,), None)
+        (scale,) = view.operands((root,))
         assert scale.terms == {quantity: expected}
     assert compiled == [root]
 
 
-def test_a_floor_that_reads_the_state_walks_again_only_when_a_value_that_it_read_changes(monkeypatch):
+def test_a_floor_is_found_once_from_its_bindings(monkeypatch):
     flag, x, y = map(expr.ref, ('flag', 'x', 'y'))
     left, right = expr.if_else(flag, x, y), expr.const(0)
     policy = Comparisons(None, named=lambda name: Binding(1, {'x': Fraction(1, 3), 'y': 5}[name]))
-    values = {'flag': True}
     walks = []
     operands = Comparisons.operands
 
-    def walked(self, roots, read):
+    def walked(self, roots):
         walks.append(roots)
-        return operands(self, roots, read)
+        return operands(self, roots)
 
     monkeypatch.setattr(Comparisons, 'operands', walked)
-
-    def floor():
-        return policy.floor(left, right, lambda node: values[node.name])
-
-    assert floor() == Fraction(1, 3) and len(walks) == 1
-    assert floor() == Fraction(1, 3) and len(walks) == 1  # the same value read: the same walk
-    values['flag'] = False
-    assert floor() == 5 and len(walks) == 2
-    policy.floors.clear()  # what clears the floors clears the memo with them
-    assert floor() == 5 and len(walks) == 3
+    assert policy.floor(left, right) == 5 and len(walks) == 1
+    assert policy.floor(left, right) == 5 and len(walks) == 1
 
 
-def test_a_row_keeps_its_policy_and_what_it_learned_until_the_floors_are_cleared():
+def test_a_row_keeps_its_policy_and_what_it_learned_until_a_definition_clears_the_literals():
     from types import SimpleNamespace
 
     from napkin.core.arrays import _Pass
 
     policy = Comparisons(None, named=lambda name: Binding(1, 1))
     registry = SimpleNamespace(comparisons=policy)
-    run = _Pass({}, registry, 2, {'this.x': ('a.x', 'b.x')}, None)
+    run = _Pass({}, registry, 2, {'this.x': ('a.x', 'b.x')})
     key = (expr.ref('this.x'), expr.const(0), (('this.x', ('a.x', 'b.x')),))
     first = run.row_policy(0, key)
     assert run.row_policy(0, key) is first and run.row_policy(1, key) is not first
     assert run.row_policy(0) is not first  # without a key, a row's policy is made for that read only
-    policy.floors.clear()
+    policy.floors.clear()  # no floor changes it
+    assert run.row_policy(0, key) is first
+    policy.literals.clear()  # a new definition
     assert run.row_policy(0, key) is not first

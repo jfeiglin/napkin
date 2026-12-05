@@ -44,7 +44,7 @@ def test_sources_follow_only_pipes_incident_at_the_report_time(full):
     assert r.failure is None
     observed = []
     for t in (1.25, 2.75, 0.5, 1.75):
-        (row,) = report(r, c.program, config, [path], [t], model=c.declared).values
+        (row,) = report(r, c.program, config, [path], [t], table=c.table).values
         observed.append(
             (row.values[0], {source for part in row.trail if part.exercised for source in part.records})
         )

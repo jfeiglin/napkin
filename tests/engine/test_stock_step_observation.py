@@ -1,18 +1,19 @@
-"""A stock gets one trajectory per accepted Radau step, including at a stop inside it."""
+"""A stock gets one trajectory per accepted Radau step. A step ends at each moment, and a stop gives the
+booked prefix of the incoming step."""
 
 import math
 from dataclasses import replace
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, plan, resume, saved
+from napkin.engine.field import at_start
+from napkin.engine.timeline import Plan, Run, dumps, loads, resume, saved
 from napkin.engine.timeline.moment import Tx, _Savepoint
 from napkin.engine.timeline.record import requested
 from napkin.model.compile import compile_text
-from napkin.program.checkpoint import Breakpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Request
-from napkin.program.record import BalancePoint, Entry, Key, Unavailable
-from tests.engine.resume_parity import assert_resume_parity
+from napkin.program.record import Entry, Key, Unavailable
 
 WATER = Key('tank', ('water',))
 PULSE = Key('tank', ('pulse',))
@@ -36,15 +37,20 @@ tank.tick.start()
 """
 
 
+def on_sparse(source):
+    """The compiled model of a source, whose run uses the sparse integrator (`Configuration.method`)."""
+    model = compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
+    return replace(model, configuration=replace(model.configuration, method='sparse'))
+
+
 @pytest.fixture
-def model(monkeypatch):
-    monkeypatch.setattr(plan, 'LIMIT', 0)
-    return compile_text(SOURCE, {'L': {'volume': 1}, 'h': {'time': 1}})
+def model():
+    return on_sparse(SOURCE)
 
 
 def test_a_projection_shares_the_raw_lists_that_it_does_not_change(model):
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare()
+    at_start(run)
     recorder = run.recorder
     recorder.add_pieces('tank.water', [(0.0, 10.0, 0.0)])
     view = recorder.projection()
@@ -58,18 +64,18 @@ def test_a_projection_shares_the_raw_lists_that_it_does_not_change(model):
 
 def test_projected_first_step_has_its_own_raw_and_assembled_history(model):
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare()
+    at_start(run)
     way = run.ways.instance_of('tank.water')
     way.last_step = 1
     end = way.peek()
     first, second = end / 4, end / 2
     run.now = first
-    way.observe(first)
+    way.commit_through(first)  # the books of the arrival (`Ways.accept_incoming`), before its stop
     live_raw = tuple(run.recorder.pieces.get('tank.water', ()))
     live_histories = dict(run.recorder._histories)
     for at in (first, second):
         run.now = at
-        way.observe(at)
+        way.commit_through(at)
         view, _ = saved.at_stop(run)
         assert view is not run.recorder and way.recorded_through is None
         observation = view.record(at, pause=Entry(at, 0, 'pause', ''), ongoing=True)
@@ -94,23 +100,20 @@ def test_projected_first_step_has_its_own_raw_and_assembled_history(model):
     assert raw[0] == 0 and raw[2].length == end
 
 
-def test_exact_opening_survives_a_later_physical_post_before_the_first_projection(monkeypatch):
-    from fractions import Fraction
-
-    monkeypatch.setattr(plan, 'LIMIT', 0)
-    source = SOURCE.replace('water: L = 10 L', 'water: L = 10.000000000000000001 L')
-    model = compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
+def test_the_opening_level_survives_a_later_step_before_the_first_projection():
+    # The level of a stock is a float (docs/design/decisions.md, change 37): its opening is the float of
+    # its literal, which the record keeps through a projection and the step after it.
+    model = on_sparse(SOURCE.replace('water: L = 10 L', 'water: L = 10.000000000000000001 L'))
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare()
+    at_start(run)
     way = run.ways.instance_of('tank.water')
     way.last_step = 1
     end = way.peek()
     t = end / 4
-    opening = Fraction('10.000000000000000001')
-    assert run.stock_state.balances['tank.water'][0] == opening
-    way.observe(t)
-    assert run.stock_state.post_stock('tank.water', t)
-    assert run.stock_state.balances['tank.water'][0] != opening
+    opening = 10.0
+    assert run.level('tank.water') == opening
+    way.commit_through(t)
+    assert run.level('tank.water', t) != opening
     view = run.recorder.projection()
     way.record_through(t, view)
     assert view.pieces['tank.water'][0][1] == opening
@@ -122,17 +125,14 @@ def test_disk_checkpoint_exposes_only_the_accepted_stock_prefix(model, tmp_path)
     live = Run(Plan.of(model.program, model.configuration), (Breakpoint('tank.pause.step[0]'),))
     checkpoint = live.run()
     time = checkpoint.stop.t
-    way = live.ways.instance_of('tank.water')
-    start, end = way.pending[:2]
-    assert start < time < end
-    raw = dict(dict(dict(checkpoint.saved)['recorder'])['pieces'])['tank.water']
-    assert raw[-1][0] == start
+    raw = dict(dict(dict(saved.decoded(checkpoint.saved))['recorder'])['pieces'])['tank.water']
+    start, _, curve = raw[-1]
+    # The incoming step ended at the moment of the stop (`Sparse.observe`).
+    assert start < time <= start + curve.length
+    # The step of the method gives the level at the stop: the record needs no point of its own.
     stock = checkpoint.record.history(WATER)
-    assert stock.pieces[-2].curve == raw[-1][2]
-    assert start + stock.pieces[-2].curve.length > time
-    assert isinstance(stock.pieces[-1], BalancePoint)
-    assert stock.pieces[-1].t == time
-    assert stock.pieces[-1].value == float(live.stock_balance('tank.water', time))
+    assert stock.pieces[-1].curve == curve
+    assert checkpoint.record.value(WATER, time) == pytest.approx(live.level('tank.water', time), rel=1e-15)
     assert isinstance(checkpoint.record.value(WATER, math.nextafter(time, math.inf)), Unavailable)
 
     path = tmp_path / 'inside-step.napkin'
@@ -141,7 +141,7 @@ def test_disk_checkpoint_exposes_only_the_accepted_stock_prefix(model, tmp_path)
     assert restored.record == checkpoint.record
     direct = Run(Plan.of(model.program, model.configuration)).run()
     for record in (live.resume(), resume(model.program, restored)):
-        assert_resume_parity(model.program, model.configuration, direct, record)
+        assert record == direct
 
 
 def test_latest_eligible_check_on_either_side_of_each_charged_start(model):
@@ -150,9 +150,7 @@ def test_latest_eligible_check_on_either_side_of_each_charged_start(model):
 
     request = Request(2, everything=False, keys=(WATER, PULSE))
     whole = run(request)
-    charged = sorted(
-        p.t for h in whole.histories if whole.manifest.names(h.key) for p in h.pieces[: h.charged_pieces()]
-    )
+    charged = sorted(p.t for h in whole.histories if whole.manifest.names(h.key) for p in h.pieces)
     assert 1 in charged
     for budget in range(1, len(charged) + 2):
         bounded = run(replace(request, pieces=budget))
@@ -161,16 +159,15 @@ def test_latest_eligible_check_on_either_side_of_each_charged_start(model):
         cutoff = max(t for t in whole.manifest.check_times if sum(at < t for at in charged) <= budget)
         assert bounded.end == cutoff
         if bounded.failure:
-            assert all(not isinstance(p, BalancePoint) for h in bounded.histories for p in h.pieces)
             assert isinstance(bounded.value(WATER, bounded.end), Unavailable)
         else:
             assert bounded == whole
 
 
-def test_live_and_offline_cuts_inside_the_same_stock_step_are_identical(monkeypatch):
-    from napkin.program.checkpoint import decode, encode
+def test_live_and_offline_budget_cuts_of_a_moving_stock_are_identical():
+    from napkin.program.artifact import value_of
+    from napkin.program.canonical import value_bytes
 
-    monkeypatch.setattr(plan, 'LIMIT', 0)
     source = (
         SOURCE.split('    tick = event():')[0]
         + """    tick = event():
@@ -181,7 +178,7 @@ def test_live_and_offline_cuts_inside_the_same_stock_step_are_identical(monkeypa
 tank.tick.start()
 """
     )
-    model = compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
+    model = on_sparse(source)
     request = Request(2, everything=False, keys=(WATER, PULSE))
 
     def run(request):
@@ -191,23 +188,21 @@ tank.tick.start()
     postings = whole.history(PULSE).pieces
     assert [(p.t, p.value) for p in postings] == [(0, 0), (0.125, 1), (0.25, 2)]
     stock = whole.history(WATER)
-    crossing = next(p for p in reversed(stock.pieces) if p.t < 0.125)
-    assert crossing.curve is not None and crossing.t + crossing.curve.length > 0.25
-    starts = sorted(p.t for h in whole.histories for p in h.pieces[: h.charged_pieces()])
+    before = next(p for p in reversed(stock.pieces) if p.t < 0.125)
+    assert before.curve is not None and before.t + before.curve.length >= 0.125  # it ends at the moment
+    starts = sorted(p.t for h in whole.histories for p in h.pieces)
     first, second = starts.index(0.125), starts.index(0.25)
     live = run(replace(request, pieces=first))
     offline = whole.within(first)
-    retrimmed = decode(encode(whole.within(second))).within(first)
+    retrimmed = value_of(value_bytes(whole.within(second))).within(first)
     assert live.end == offline.end == 0.125
-    assert encode(live) == encode(retrimmed) == encode(offline)
+    assert value_bytes(live) == value_bytes(retrimmed) == value_bytes(offline)
     at = math.nextafter(live.end, 0)
     assert live.value(WATER, at) == pytest.approx(10 + at / 2 + 0.375 * at**2, rel=1e-12)
 
 
-def test_real_posting_ends_the_moving_step_and_the_new_balance_holds(monkeypatch):
-    monkeypatch.setattr(plan, 'LIMIT', 0)
-    source = SOURCE.replace('this.pulse = 1', 'this.water = 20 L\n            this.on = 0')
-    model = compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
+def test_real_posting_ends_the_moving_step_and_the_new_balance_holds():
+    model = on_sparse(SOURCE.replace('this.pulse = 1', 'this.water = 20 L\n            this.on = 0'))
     record = Run(Plan.of(model.program, model.configuration)).run()
     assert record.failure is None
     stock = record.history(WATER)
@@ -217,22 +212,24 @@ def test_real_posting_ends_the_moving_step_and_the_new_balance_holds(monkeypatch
     assert [stock.at(t) for t in (1, 1.5, 2)] == [20, 20, 20]
     (posting,) = [p for p in stock.pieces if p.t >= 1]
     assert posting.t == 1 and posting.rate == 0 and posting.curve is None
-    assert not isinstance(posting, BalancePoint) and stock.charged_pieces() == len(stock.pieces)
 
 
 def test_private_prefix_uses_the_same_joint_fit_as_the_completed_step(model):
     """One stock's subdivided fit also supplies the common grid of its held neighbour."""
     import numpy as np
-    from scipy.integrate._ivp.radau import RadauDenseOutput
 
+    from napkin.engine.continuous.scipy_adapter import step_solution
     from napkin.engine.timeline.record import fitted
 
     start, end = 1000.0, 1000.0000001
-    solution = RadauDenseOutput(
+    solution = step_solution(
         start, end, np.array([10.0, 4.0]), np.array([[0.0, 0.0, 0.0], [0.5, 0.25, 0.25]])
     )
+    # A step whose books did not sample the network (`CollocationRates.finish`): the record fits it
+    # (`Sparse._collocated`).
+    solution.samples = None
     run = Run(Plan.of(model.program, model.configuration))
-    run.prepare()
+    at_start(run)
     way = run.ways.instance_of('tank.water')
     way.stores = ('tank.water', 'tank.spare')
     way.kept_stores = [0, 1]
@@ -297,7 +294,7 @@ tank.observe.start()
     whole = run(1000)
     assert whole.failure is None
     water = whole.history(WATER)
-    starts = [p.t for p in water.pieces[: water.charged_pieces()]]
+    starts = [p.t for p in water.pieces]
     observed = next(e.t for e in whole.entries('commit', 'tank.observe.step[0]'))
     limit = sum(1 for t in starts if t < observed)
     # Before, at, and after the observation as well as the earliest unstable

@@ -16,6 +16,11 @@ gap between two rows, the answer is that of the tighter, and each later rank has
    an hour, so the tank holds 2 e^-t L. From 3 L the pipe carries 2 L/h to 0.5 h, where the bounds
    meet, then the water, 2 e^-(t - 0.5) L, until `want` falls to 1 L/h at 1 h: 1 L/h until the water
    is 1 L, at 1 + 2 e^-0.5 - 1 h, where they meet again, then e^-(t - that) L.
+3. By the basis: HiGHS ends on a basis whose values meet the program to its tolerance, 1e-10 at its
+   tightest, so the vertex of that basis can break a row by less (`kept.Kept.mend`). The fair program
+   of a use that asks 1e-12 more than a supply of 0.1 gives (tests/engine/test_allocation_bound_band.py)
+   on the basis with its level on its upper bound: the row of the store broken by 1e-12. One pivot of
+   the dual simplex gives the exact optimum; where no pivot can, the run is no answer.
 """
 
 from __future__ import annotations
@@ -24,8 +29,11 @@ import math
 
 import numpy as np
 import pytest
+import scipy.sparse as sp
 
-from napkin.engine.solve import FLOW, Problem, Solver
+from napkin.engine.solve import FLOW, NUMERICAL, Problem, SolveFailure, Solver, ranked
+from napkin.engine.solve.kept import AT_LOWER, AT_UPPER, BASIC, INF, OPTIMAL, Kept
+from napkin.engine.solve.kept import Run as Numbers
 from napkin.engine.timeline import Plan, Run, read
 from napkin.program.build import (
     SINK,
@@ -47,6 +55,7 @@ from napkin.program.build import (
     value,
 )
 from napkin.program.config import Configuration, Request
+from tests.engine.solve.forms import at_most
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 # Several gaps a decade from 1e-12 to 1e-6, and at the tight tolerance of HiGHS (1e-10). Gaps of 1.5
@@ -66,7 +75,7 @@ def tie(gap, swapped=False, scale=1.0):
     u = problem.unknown(('flow', 'pipe'), 0.0, np.inf, FLOW, 10.0 * scale, scale)
     rows = [('wanted', 2.0 * scale), ('left', (2.0 - gap) * scale)]
     for name, limit in reversed(rows) if swapped else rows:
-        problem.at_most(name, {u: 1.0}, limit)
+        at_most(problem, name, {u: 1.0}, limit)
     problem.minimize({u: -1.0})
     problem.claim({u: 1.0}, 10.0 * scale, 0)
     return problem
@@ -136,3 +145,60 @@ def test_a_moving_solver_whose_two_bounds_meet_goes_on_with_the_tighter(water):
     found = read(record, program, ['plant.w0'], times)[0].values
     for t, value_ in zip(times, found, strict=True):
         assert value_ == pytest.approx(by_hand(water, t), rel=1e-5, abs=1e-7), (t, value_)
+
+
+REQUEST = 0.100000000001  # the use's request (L/h): 1e-12 more than the supply's 0.1
+
+
+def on(kept, columns, rows):
+    """The numbers of the basis (columns, rows) of `kept`, as a run of HiGHS that ended on it gives
+    them (`kept.Kept.run`)."""
+    numbers = Numbers(OPTIMAL, 0)
+    kept._vertex(numbers, columns, rows)
+    numbers.missed, numbers.missed_by = kept._missed(numbers.x, numbers.row_value)
+    return numbers
+
+
+def store(basis):
+    """The fair program of the module's third part, on the basis `basis` ((columns, rows) statuses):
+    max t with use - REQUEST t >= 0 (the claim), use - supply <= 0 (the store), supply at 0.1, t at
+    most one; its columns supply, use, t. Gives the instance and the numbers of the basis."""
+    A = sp.csr_array([[-1.0, 1.0, 0.0], [0.0, 1.0, -REQUEST]])
+    kept = Kept(A, [-INF, 0.0], [0.0, INF], [0.1, 0.0, -INF], [0.1, INF, 1.0], cost=[0.0, 0.0, -1.0])
+    return kept, on(kept, *basis)
+
+
+def test_a_basis_whose_vertex_breaks_a_row_goes_to_the_exact_optimum():
+    """The level t on its upper bound and the store's row basic: use = request, the row broken by
+    1e-12. The row leaves onto its bound and t enters: use = supply = 0.1, t = 0.1 / request, and each
+    dual has the sign of its bound. The instance holds the new basis."""
+    kept, numbers = store(([AT_LOWER, BASIC, AT_UPPER], [BASIC, AT_LOWER]))
+    assert numbers.x.tolist() == [0.1, REQUEST, 1.0]
+    assert numbers.row_value[0] > 0.0  # the store's row, broken
+    mended = kept.mend(numbers)
+    assert (mended.columns.tolist(), mended.rows.tolist()) == ([AT_LOWER, BASIC, BASIC], [AT_UPPER, AT_LOWER])
+    assert mended.x.tolist() == [0.1, 0.1, 0.1 / REQUEST]
+    assert mended.row_value.tolist() == [0.0, 0.0]
+    assert mended.y[0] < 0.0 < mended.y[1]  # the store's row on its upper side, the claim on its lower
+    assert kept.basis() == (mended.columns.tolist(), mended.rows.tolist())
+    assert ranked.exact(kept, kept.run(), 'fair sharing, tier 1').x.tolist() == [0.1, 0.1, 0.1 / REQUEST]
+
+
+def test_a_basis_that_meets_its_program_stays():
+    kept, numbers = store(([AT_LOWER, BASIC, BASIC], [AT_UPPER, AT_LOWER]))
+    assert kept.mend(numbers) is numbers
+    assert numbers.x.tolist() == [0.1, 0.1, 0.1 / REQUEST]
+
+
+def test_a_vertex_that_no_pivot_can_mend_is_no_answer():
+    """At most 0.1 and at least 0.1 + 1e-12 (within HiGHS's tolerance of each other): no basis meets
+    both, and no pivot can move the broken row toward its bound."""
+    A = sp.csr_array([[1.0], [1.0]])
+    kept = Kept(A, [-INF, REQUEST], [0.1, INF], [0.0], [INF], cost=[1.0])
+    numbers = on(kept, [BASIC], [BASIC, AT_LOWER])
+    assert numbers.missed_by < 1e-11  # within each tolerance of HiGHS
+    assert kept.mend(numbers) is None
+    with pytest.raises(SolveFailure) as caught:
+        ranked.exact(kept, numbers, 'objective 1')
+    assert (caught.value.name, caught.value.step) == (NUMERICAL, 'objective 1')
+    assert 'no pivot of the dual simplex mends it' in str(caught.value)

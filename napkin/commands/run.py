@@ -39,7 +39,9 @@ values as the record holds them (`{"unavailable": reason}` for a value that has 
 "text", "case"}` for a status display), its lag and its note, and its evidence trail (with the
 settings of the options that the run takes); the records that the trails cite; the near-ties; why
 the run stopped; the diagnostics; and every warning of the model, with its place (`warnings`: the
-text gives the parts that rest on no record as one line that counts them, `common.warn`).
+text gives the parts that rest on no record as one line that counts them, `common.warn`). Only the
+JSON document prints the evidence trails, so only `--json` builds them: they cost more than the
+values (`napkin.engine.report`).
 
 The run goes through the run store (`napkin.store`): a run that the store holds is read, not run
 again; `NAPKIN_STORE=off` turns it off.
@@ -134,7 +136,8 @@ def main(args):
     lags = lags_of(model, args.lag, known)
     paths = chosen(named(model, record), known, args.value)
     paths += [path for path in lags if path not in paths]
-    found = reported(model, record, configuration, paths, times, lags, options_of(model, args.run))
+    options = options_of(model, args.run)
+    found = reported(model, record, configuration, paths, times, lags, options, trails=args.json)
     # The times after the run stopped hold nothing: the table ends there, and `stopped` says why.
     times = [(text, t) for text, t in times if t <= found.end]
     stopped = [] if found.stopped is None else [common.problem('run', found.stopped, entry)]
@@ -161,21 +164,22 @@ def main(args):
 
 def recorded(program, configuration, entry):
     """The record of a run of a program, through the run store (`napkin.store.run`, `common.stored`):
-    the stored record when one covers the run, else a new run. A part that the engine does not run,
-    and a configuration that the program cannot take, are a Failed."""
+    the stored record when one covers the run, else a new run. A part that the engine does not run
+    (a failure of the kind `outside`), and a configuration that the program cannot take, are a
+    Failed."""
     from .. import store
-    from ..engine.timeline import Outside
     from ..program.config import ConfigurationError
 
     common.stored()
     try:
-        return store.run(program, configuration)
-    except Outside as error:
-        raise common.Failed(
-            [common.problem('engine', f'the engine does not run this: {error}', entry)]
-        ) from None
+        record = store.run(program, configuration)
     except ConfigurationError as error:
         raise common.Failed([common.problem('configuration', error, entry)]) from None
+    failure = record.failure
+    if failure is not None and failure.detail('kind') == 'outside':
+        message = f'the engine does not run this: {failure.detail("message")}'
+        raise common.Failed([common.problem('engine', message, entry)])
+    return record
 
 
 def held(record, program=None, ledgers=True):
@@ -190,7 +194,7 @@ def held(record, program=None, ledgers=True):
     else:
         from ..engine.timeline.record import Reader, stock_ledgers
 
-        keys = Reader(record, program).keys()
+        keys = Reader.of(record, program).keys()
         if ledgers:
             keys = [*keys, *stock_ledgers(program, record)]
     return [name_of(key) for key in dict.fromkeys(keys)]
@@ -202,7 +206,6 @@ class Offered:
 
     def __init__(self, record, program):
         self.record, self.program, self.held = record, program, held(record, program)
-        self._reader = None
 
     def refused(self, path):
         """Why a path names no value that the record reads, or None for one that it does: a path that
@@ -214,11 +217,9 @@ class Offered:
             return None
         from ..engine.timeline.record import Reader, absent, declaration, key_of
 
-        if self._reader is None:
-            self._reader = Reader(self.record, self.program)
         try:
             key = key_of(self.program, path)
-            self._reader.checked(key)
+            Reader.of(self.record, self.program).checked(key)
             if absent(key, declaration(self.program, key)) is not None:
                 return None
         except KeyError as error:
@@ -332,9 +333,10 @@ def options_of(model, run):
     return options_of(model.declared, run)
 
 
-def reported(model, record, configuration, paths, times, lags, options=()):
-    """The report of the paths at the times (`napkin.engine.report.report`), with the texts and the
-    evidence of the declared model, under the options that the run takes."""
+def reported(model, record, configuration, paths, times, lags, options=(), *, trails=False):
+    """The report of the paths at the times (`napkin.engine.report.report`), with the texts of the
+    declared model and, with `trails`, the evidence trails of its values under the options that the
+    run takes: only the JSON document prints them, and they cost more than the values."""
     from ..engine.report import report
 
     return report(
@@ -346,6 +348,7 @@ def reported(model, record, configuration, paths, times, lags, options=()):
         lags,
         table=model.table,
         options=options,
+        trails=trails,
     )
 
 
@@ -548,10 +551,6 @@ def document(model, entry, args, configuration, times, found, stopped):
         'stopped': found.stopped,
         'violations': [
             {'stock': stock, 'direction': side, 'leg': leg} for stock, side, leg in found.violations
-        ],
-        'attempts': [
-            {'stock': stock, 'direction': side, 'leg': leg, 'correction': correction, 'allowance': allowance}
-            for stock, side, leg, correction, allowance in found.attempts
         ],
         'placements': [
             {'stock': stock, 'actual': actual, 'target': target} for stock, actual, target in found.placements

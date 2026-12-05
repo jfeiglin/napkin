@@ -3,6 +3,7 @@ part with Python's own operations, by the rules of the language (each value that
 finite and real; a choice, `and` and `or` compute only what they need; a name with no value fails when
 it is reached). It shares no code with the code that the package writes for a node."""
 
+import itertools
 import math
 import operator
 from decimal import MAX_EMAX, MIN_EMIN, Decimal, localcontext
@@ -51,31 +52,126 @@ def real(value):
     return value
 
 
+# The most values of a number that no quantity supplies that a floor follows (`comparisons.SIDES`).
+SIDES = 16
+SIDE_OPERATIONS = {**ARITHMETIC, 'pow': operator.pow}
+CALL_SIDES = {
+    'min': lambda *v: min(v),
+    'max': lambda *v: max(v),
+    'sum': lambda *v: sum(v),
+    'clip': lambda x, low, high: min(max(x, low), high),
+    'abs': abs,
+}
+
+
+def _kept(values):
+    values = tuple(dict.fromkeys(values))
+    if len(values) <= SIDES:
+        return values
+    nonzero = [value for value in values if value]
+    return tuple(dict.fromkeys((min(values), max(values), *([min(nonzero, key=abs)] if nonzero else ()))))
+
+
+def _sides(node):
+    """The values that a number that no quantity supplies can take: one where the node fixes it, each
+    of a choice's sides; None where a value of the run gives it."""
+    if not expr.names(node):
+        try:
+            value = walked(node, {})
+        except FAILURES:
+            return None
+        value = float(value) if isinstance(value, bool) else value
+        return (value,) if isinstance(value, (int, float)) and math.isfinite(value) else None
+    if isinstance(node, expr.IfElse):
+        parts, rule = (node.body, node.orelse), None
+    elif isinstance(node, expr.Call) and node.function == 'q':
+        unit = float(SCALES[node.args[1].value])
+        parts, rule = node.args[:1], lambda v: v * unit
+    elif isinstance(node, expr.Unary) and node.op in ('neg', 'pos'):
+        parts, rule = node.children, (lambda v: -v) if node.op == 'neg' else (lambda v: v)
+    elif isinstance(node, expr.Binary) and node.op in SIDE_OPERATIONS:
+        parts, rule = node.children, SIDE_OPERATIONS[node.op]
+    elif isinstance(node, expr.Call) and node.function in CALL_SIDES:
+        parts, rule = node.args, CALL_SIDES[node.function]
+    else:
+        return None
+    found = [_sides(part) for part in parts]
+    if any(values is None for values in found):
+        return None
+    if rule is None:
+        return _kept(value for values in found for value in values)
+    results = []
+    for chosen in itertools.product(*found):
+        try:
+            result = rule(*chosen)
+        except (ArithmeticError, ValueError, TypeError):
+            continue
+        if isinstance(result, complex) or not math.isfinite(result):
+            continue
+        results.append(result)
+    return _kept(results)
+
+
+def _largest(values):
+    return (
+        Decimal(1) if values is None else max((abs(Decimal(value)) for value in values), default=Decimal(0))
+    )
+
+
 def _scale(node, env):
-    """The walk's floor and signed contributions. Every independent name has scale one."""
+    """The walk's floor and signed contributions. Every independent name has scale one. A choice is one
+    operand with the largest floor of its sides; a number that no quantity supplies scales a quantity
+    by the values that it can take."""
     if isinstance(node, expr.Ref):
         return Decimal(1), {node: Decimal(1)}
     if isinstance(node, expr.IfElse):
-        return _scale(node.body if walked(node.test, env) else node.orelse, env)
+        arms = [(arm, *_scale(arm, env)) for arm in (node.body, node.orelse)]
+        if not any(terms for _, _, terms in arms):
+            return Decimal(0), {}
+        size = max(floor if terms else _largest(_sides(arm)) for arm, floor, terms in arms)
+        return size, {node: size}
     if isinstance(node, expr.Binary) and node.op == 'pow':
         base, terms = _scale(node.left, env)
         if not terms:
             return Decimal(0), {}
-        exponent = Decimal(walked(node.right, env))
-        size = Decimal(0) if not base and exponent < 0 else Decimal(1) if exponent == 0 else base**exponent
-        return size, terms if exponent == 1 else {node: size} if terms else {}
+        exponents = _sides(node.right)
+        if exponents is None or exponents in ((1,), (1.0,)):
+            return base, terms
+        sizes = []
+        for exponent in map(Decimal, exponents):
+            sizes.append(
+                Decimal(0) if not base and exponent < 0 else Decimal(1) if exponent == 0 else base**exponent
+            )
+        size = max(sizes)
+        return size, {node: size}
     if isinstance(node, expr.Binary):
         (a, left), (b, right) = (_scale(child, env) for child in node.children)
         if node.op in ('mul', 'div'):
             if left and not right:
-                k = Decimal(walked(node.right, env))
-                factor = k if node.op == 'mul' else 1 / k
-                return a * abs(factor), {n: c * factor for n, c in left.items()}
-            if right and not left:
-                k = Decimal(walked(node.left, env))
+                values = _sides(node.right)
                 if node.op == 'mul':
-                    return abs(k) * b, {n: k * c for n, c in right.items()}
-                a = abs(k)
+                    if values is not None and len(values) == 1:
+                        k = Decimal(values[0])
+                        return a * abs(k), {n: c * k for n, c in left.items()}
+                    size = a * _largest(values)
+                    return size, {node: size}
+                divisors = [Decimal(1)] if values is None else [abs(Decimal(v)) for v in values if v]
+                if not divisors:
+                    return Decimal(0), {}
+                if values is not None and len(values) == 1:
+                    k = 1 / Decimal(values[0])
+                    return a * abs(k), {n: c * k for n, c in left.items()}
+                size = a / min(divisors)
+                return size, {node: size}
+            if right and not left:
+                values = _sides(node.left)
+                if node.op == 'mul':
+                    if values is not None and len(values) == 1:
+                        k = Decimal(values[0])
+                        return abs(k) * b, {n: k * c for n, c in right.items()}
+                    size = _largest(values) * b
+                    return size, {node: size}
+                a = _largest(values)
             size = a * b if node.op == 'mul' else a / b if b else Decimal(0)
             return size, {node: size} if left or right else {}
         parts = [(a, left), (b, right)]

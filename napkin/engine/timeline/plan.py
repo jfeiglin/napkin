@@ -4,6 +4,15 @@ A plan reads a program (`napkin/program`) and gives each value that a run holds 
 and an expression over those names: a node of `napkin/core/expr`, whose names are engine names. The
 continuous engine and the record read these names; nothing reads the spelling of a path.
 
+A plan is made once and changes nothing after: from the end of its constructor each of its tables is
+immutable (`_frozen`), so that many runs can start from one plan. A run changes a plan of its own
+(`RunPlan`), which copies each table that a run changes, in its order: what its occurrences declare
+(`RunPlan.occurrence`), the definitions that its commits give (`RunPlan.define`), the allocations
+and the connections of its endpoints (`allocate`, `present`), the stores that move (`moves`), the
+declared scales that it evaluates (`evaluated`), and what its reads find once. A checkpoint saves the
+state of the run as data and a restore loads it (`RunPlan.run_state`, `load_run_state`); a reader of
+a record declares the occurrences of the record in a plan of its own.
+
 - **Names.** A value is named by its key in the record (`record.Key`): `tank.water`,
   `sites.clinic.level`; the actual rate, the request and the capacity of a flow
   `clinic.delivery.actual_rate`, `clinic.delivery.request`, `clinic.delivery.capacity`; a value of
@@ -20,7 +29,11 @@ continuous engine and the record read these names; nothing reads the spelling of
   A `where` over flows compares the ends of each member, `item.source` and `item.sink`, by
   identity with a store (`collections.MemberFilter`, `_ends`): each such comparison is answered for each
   flow here, or, over the flows of an endpoint whose members change in a run, for each member as
-  the dynamic read reads it (`Dynamic.keep`).
+  the dynamic read reads it (`Collection.keep`).
+- **Reads of collections.** A reduction, a keyed read and a dynamic read are each one
+  `collections.Collection`, in `collections` by its engine name (`_collect`), which every evaluator
+  reads through it. A reduction whose where reads what can change is a formula over its members
+  instead (`Collection.formula`).
 - **Kinds.** An input is fixed for the run: the configuration's value, or its default. A stored value
   starts from its initializer. Each of these, a link (the id of the member that it names), a draw,
   and a request or a capacity that is captured once, is evaluated at the start of the run, in the
@@ -57,8 +70,9 @@ continuous engine and the record read these names; nothing reads the spelling of
   legs are its connections, each with its own request, capacity and unit, and the actual rate
   `served_fraction * request`, a formula. `.source` and `.sink` of a directed flow, a leg of a
   route or a leg of a flow with legs name the store at that end (at SOURCE or SINK they hold no
-  value: a type error). A route ends at stores only; a store is a tally only by its use, when no
-  flow takes from it, and the route takes from both of its ends, so no end of a route is one.
+  value, and the check of the program refuses a read of one). A route ends at stores only; a store
+  is a tally only by its use, when no flow takes from it, and the route takes from both of its
+  ends, so no end of a route is one.
 - **Endpoints.** A stored number that supplies a connection has `outflow`, one that receives has
   `inflow` (`End`): a request (zero when left out), a capacity (none when left out), the actual rate
   (the sum of its connections' actual rates, a formula) and `flows`, the collection of its
@@ -72,30 +86,41 @@ continuous engine and the record read these names; nothing reads the spelling of
 - **Connected sets.** A flow joins the ends of its connections, and a request or a capacity, of a
   connection or of an endpoint at its ends, that reads a store, through formulas, reductions or
   directly, joins that store to the flow's set: what a rate reads that moves is in its own set.
-  Each set has its way (`Connected.way`): a set of one directed flow with no endpoint settings whose
+  Each set has its way (`Connected.way`), which `choose` gives it: the method that the configuration
+  forces (`Configuration.method`), where it applies to the set, else the engine's own rule. By that
+  rule a set of one directed flow with no endpoint settings whose
   rates read nothing that moves runs on arrays with every other such set (`family.py`); any other
   set whose rates read nothing that moves runs on lines (`lines.py`), at any size; a set whose rates
-  move runs as one component of the continuous engine (`component.py`) when its flows are directed,
-  each store meets at most one flow on each side, it has no endpoint settings and at most `LIMIT`
-  stores, and on the sparse integrator otherwise (`sparse.py`). A stored value that no flow meets
-  holds its value between moments. A directed flow with no store at either end moves nothing, and
-  its set gives `min(request, capacity)` on lines or follows its moving inputs, settles as every rate
-  does and stops at zero with its occurrence. A request or a capacity may read an
+  move runs as one component (`component.py`), whose segments take a closed form where one holds,
+  when its flows are directed and no keyed read that it reads moves, whatever its size and its
+  endpoint settings; any other runs on the sparse integrator (`sparse.py`). A stored value that no
+  flow meets holds its value between moments. A directed flow
+  with no store at either end moves nothing, and its set gives `min(request, capacity)` on lines or
+  follows its moving inputs, settles as every rate does and stops at zero with its occurrence. A
+  request or a capacity may read an
   actual rate or a served fraction of another set (`Connected.rates`), which settles first; of its
   own set it has no answer of local sharing, and is refused. `connect` finds the sets of any flows,
   at the start and at each moment that changes them.
 - **Events.** Each member's events (`events`) and the triggers of each of them on it (`Trigger`,
   with its condition, captures and reset as nodes) are known from the start. An occurrence is
-  made in a run (`occurrence`): its parameters, its built-in fields `started`, `done` and `active`,
+  made in a run (`RunPlan.occurrence`): its parameters, its built-in fields `started`, `done` and `active`,
   its locals and the requests and capacities of its flows are values named under its id
   (`tank.receive#0.remaining`), its flows and their legs take the next creation numbers, and its
-  bare names are its `Frame`. `replay` makes the occurrences of a record again, for a reader.
-- **Dynamic reads.** A read of a collection whose members change in a run (`Dynamic`): the
+  bare names are its `Frame`. A restore and a reader declare the occurrences that a run made from
+  their ids, arguments, starts and references (`RunPlan.declare_occurrence`).
+- **Statements.** Each expression and path of the statements and steps is bound once (`bound`,
+  `resolved`): those of the setup and of the triggers when the plan is made, those of the steps of an
+  occurrence when the plan declares it. So what a statement names (a draw, a reduction, the time of a
+  change) is named before the statement runs, and no read of a run names a value. A part that the
+  plan refuses as it binds it stops the run where the run first reads it (`_early`, `_late`).
+- **Dynamic reads.** A read of a collection whose members change in a run (`Collection.dynamic`): the
   occurrences of an event (`count(this.refill.occurrences)`, `.occurrences.at(t)`, the time of the
   newest start, which `since(e)` reads: `since(e)` is the node `t - ` that time, so it moves as the
   time does) and,
   when events own flows, the flows of an endpoint and its actual rate. `members` gives the members
-  now, `members_at` at a time of a record, and `project` the value that a member projects.
+  now, `members_at` at a time of a record, and `project` the value that a member projects. Its
+  members change only at moments, but what they project can move between them: a set that reads
+  one that moves so runs on no component, which would hold it as one number (`dynamic_moves`).
 - **Assertions** over inputs (`asserts`) are checked once, at the start of the run; an assertion that
   reads anything else is over state (`checks`), and the run checks it after every round, just after
   every moment and between moments (`triggers.py`). Enum members and texts are values that compare
@@ -111,7 +136,7 @@ continuous engine and the record read these names; nothing reads the spelling of
 
 - **Definitions.** A commit that gives a formula, a request or a capacity `= formula(...)` gives it
   a new definition from then on, and a number written to a request or a capacity that was a formula
-  captures it (`define`): what reads it reads the new one, and the trace keeps each definition
+  captures it (`RunPlan.define`): what reads it reads the new one, and the trace keeps each definition
   (the detail `defines` of a commit), from which a reader reads the value of each time
   (`definitions_of`).
 
@@ -122,19 +147,24 @@ lets through.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import math
 from bisect import bisect_right
+from copy import copy
 from dataclasses import dataclass, replace
+from itertools import pairwise
+from types import MappingProxyType
 
 from ...core import expr as nodes
-from ...core.comparisons import Binding, SelectedScale
+from ...core.comparisons import Binding
 from ...core.errors import ExpressionError
+from ...core.fold import walked
 from ...core.units import rational
 from ...expressions import UnitSystem, evaluate
 from ...program import parts as p
-from ...program.check import Resolver, Scope
-from ...program.config import ConfigurationError, Quantity
+from ...program.check import Found, Scope, resolved
+from ...program.config import METHODS, ConfigurationError, Quantity
 from ...program.record import Key, occurrence_owner
 from ...program.refs import (
     By,
@@ -159,23 +189,10 @@ from ...program.refs import (
     Where,
     spelled,
 )
-from ..continuous.walk import walked
-from ..errors import SimulationError
-from .collections import (
-    Dynamic,
-    Entries,
-    Keyed,
-    MemberFilter,
-    OccurrenceHistory,
-    Reduction,
-    aggregate_node,
-    guarded_reduction,
-    kept,
-    member_at,
-    node_of,
-    selected,
-)
-from .pools import Keys, pools_of
+from ..failures import InternalFault, Outside, SimulationError
+from .collections import Collection, Entries, Keys, MemberFilter, OccurrenceHistory, member_at
+from .floors import Floors
+from .pools import pools_of
 
 # The kinds of the values of a plan.
 INPUT = 'input'  # fixed for the run
@@ -184,9 +201,11 @@ CAPTURE = 'capture'  # a request or a capacity captured once, at the start
 FORMULA = 'formula'  # evaluated at each read
 RATE = 'rate'  # the actual rate of a flow, which the continuous engine gives
 LINK = 'link'  # fixed: the id of the member that a link names, a text
-REDUCE = 'reduce'  # a reduction of a collection (`Plan.reductions`), evaluated at each read
-LOOKUP = 'lookup'  # a keyed read `.at(x)` (`Plan.keyed`)
-DYNAMIC = 'dynamic'  # a read of a collection whose members change in a run (`Plan.dynamic`)
+# A read of a collection, evaluated at each read, has one of three kinds. An evaluator reads it through
+# its `collections.Collection` (`Plan.collections`), not by its kind.
+REDUCE = 'reduce'  # a reduction of resolved entries
+LOOKUP = 'lookup'  # a keyed read `.at(x)` of resolved entries
+DYNAMIC = 'dynamic'  # a read of a collection whose members change in a run
 CHANGED = 'changed'  # the time at which a stored value last changed at a commit (`elapsed`)
 DESCRIBED = 'described'  # `.mean` or `.std` of a distribution-valued value (`Plan.described`)
 RESULT = 'result'  # a value that a declared solver determines (`Plan.results`): its answer
@@ -194,17 +213,13 @@ STARTS = (INPUT, STATE, CAPTURE, LINK)  # the kinds that the start of a run eval
 FIXED = (INPUT, LINK)  # what an assertion over inputs may read
 BUILTINS = p.OCCURRENCE_PROPERTIES
 SIDES = ('outflow', 'inflow')  # the endpoints of a stored number
-# The ways of a connected set (`Connected.way`).
-FAMILY, LINES, COMPONENT, SPARSE, DECLARED = 'family', 'lines', 'component', 'sparse', 'declared'
+# The methods of a connected set (`choose`): `Connected.way` is one of the first five, and a set of a
+# declared solver on MovingDeclared is `DECLARED` with `Connected.moves` (`method_of`).
+FAMILY, LINES, COMPONENT, SPARSE, DECLARED, MOVING_DECLARED = METHODS
+SOLVED = (DECLARED, MOVING_DECLARED)  # the methods of a set of a declared solver; the others are plain
 # The kinds of a flow (`Flow.kind`), and the roles of a connection (`Connection.role`).
 DIRECTED, ROUTE, LEGS = 'directed', 'route', 'legs'
 DIRECT, FORWARD, BACKWARD, LEG = 'direct', 'forward', 'backward', 'leg'
-LIMIT = 150  # the most stores of a component of the continuous engine (R-A4a-04)
-
-
-class Outside(Exception):
-    """A part of a program that this engine does not run: the message names the part and the
-    reason, a rule of the spec or a type error that the program's check lets through."""
 
 
 def name_of(key):
@@ -327,6 +342,75 @@ class End:
 
 
 @dataclass(frozen=True)
+class Group:
+    """What the choice of the method of a connected set reads of the set (`choose`): its name (its
+    first flow, or its solver); whether a declared solver owns it; whether it moves (its settings, or
+    its solver's problem, read the time or a stock that moves); its number of stocks; whether it is
+    one directed flow, and whether all its flows are directed; whether an endpoint of its stocks has
+    a setting (`Plan.settled`); whether a keyed read or a dynamic read that it reads moves (`looked`:
+    `Plan.lookup_moves`, `Plan.dynamic_moves`); and whether it integrates
+    with another set (`Ways.integration`): it reads a rate of another set that moves between moments,
+    or another set reads its rates so."""
+
+    name: str
+    solver: bool
+    moves: bool
+    stores: int
+    single: bool
+    directed: bool
+    settled: bool
+    looked: bool
+    integrates: bool = False
+
+
+def holds(method, group):
+    """Whether a method can hold a connected set (docs/engine/methods.md). Declared holds a declared
+    solver's set whose problem does not move, and MovingDeclared every declared solver's set. Of the
+    other sets: Sparse holds each; Lines each that does not move; Family each that does not move and
+    is one directed flow with no endpoint settings; Component each with stocks whose flows are
+    directed and that reads no keyed or dynamic read that moves, at any size and with any endpoint
+    settings: a closed form holds each such read as one number through its segment, and a segment
+    that takes no closed form runs as on Sparse. A set that integrates with another runs with it on
+    Sparse."""
+    if method in SOLVED:
+        return group.solver and (method == MOVING_DECLARED or not group.moves)
+    if group.solver:
+        return False
+    if method == SPARSE:
+        return True
+    if group.integrates:
+        return False
+    if method == COMPONENT:
+        return group.stores > 0 and group.directed and not group.looked
+    return not group.moves and (method == LINES or (group.single and not group.settled))
+
+
+def choose(group, forced=None):
+    """The method of a connected set (docs/engine/methods.md, "How the plan chooses a method"): the
+    method `forced` (`Configuration.method`) where it applies to the set, a plain method to a set of
+    no declared solver and Declared or MovingDeclared to a declared solver's, else the engine's own
+    rule. A forced method that cannot hold a set that it applies to (`holds`) stops the run, and
+    names the set: no other method runs it."""
+    if forced is not None and (forced in SOLVED) == group.solver:
+        if not holds(forced, group):
+            raise SimulationError(
+                f'{group.name}: the method {forced}, which the configuration chooses, cannot hold this '
+                'connected set (docs/engine/methods.md)',
+                kind='method_cannot_hold',
+            )
+        return forced
+    if group.solver:
+        return MOVING_DECLARED if group.moves else DECLARED
+    if group.integrates:
+        return SPARSE
+    if not group.stores:  # a pipe with no stock at either end
+        return SPARSE if group.moves else LINES
+    if not group.moves:
+        return FAMILY if group.single and not group.settled else LINES
+    return COMPONENT if holds(COMPONENT, group) else SPARSE
+
+
+@dataclass(frozen=True)
 class Connected:
     """A connected set of stores and flows, the formulas and reductions that its rates read, each
     after those that it reads, the keyed reads by the time that they read, and its way: `FAMILY`,
@@ -335,18 +419,26 @@ class Connected:
     settings read, so it settles after them; `reads` is every engine name that its settings read,
     through formulas, reductions and dynamic reads, so that a moment knows which writes touch it. A
     set of a declared solver has its id (`solver`), its results other than rates (`results`), and
-    whether what its problem reads moves between moments (`moves`)."""
+    whether what its problem reads moves between moments (`moves`), or whether it runs on
+    MovingDeclared. `group` is what the choice of its way read of it (`choose`), when the plan made
+    it; a set that a checkpoint restores has none, and keeps its way."""
 
     stores: tuple[str, ...]
     flows: tuple[str, ...]
     formulas: tuple[str, ...]
-    stepped: tuple[str, ...] = ()
-    way: str = COMPONENT
-    rates: frozenset = frozenset()
-    reads: frozenset = frozenset()
-    solver: str | None = None
-    results: tuple[str, ...] = ()
-    moves: bool = False
+    stepped: tuple[str, ...]
+    way: str
+    rates: frozenset
+    reads: frozenset
+    solver: str | None
+    results: tuple[str, ...]
+    moves: bool
+    group: Group | None = dataclasses.field(default=None, compare=False, repr=False)
+
+
+def method_of(connected):
+    """The method of a connected set: its way, or MovingDeclared for `DECLARED` with `moves`."""
+    return MOVING_DECLARED if connected.way == DECLARED and connected.moves else connected.way
 
 
 @dataclass(frozen=True)
@@ -388,6 +480,16 @@ class _Unnamed(Exception):
     def __init__(self, key, init, scope, origin):
         super().__init__(key)
         self.key, self.init, self.scope, self.origin = key, init, scope, origin
+
+
+class _Refused:
+    """What binding a part of a statement or a step raised (`Plan._early`): the run raises it where it
+    first reads the part (`Plan._late`)."""
+
+    __slots__ = ('problem',)
+
+    def __init__(self, problem):
+        self.problem = problem
 
 
 def _renamed(node, names):
@@ -435,12 +537,14 @@ def _uses(item, start):
 
 @dataclass(frozen=True)
 class Frame:
-    """The bare names of an occurrence or of a trigger: its id (`tank.receive#0`,
-    `grinder.refill.when[0]`) and the point that each name stands for (`('value', engine name)`,
-    `('flow', engine name)` or `('member', id)` of an entity parameter)."""
+    """The bare names of an occurrence, of a trigger or of a solver: its id (`tank.receive#0`,
+    `grinder.refill.when[0]`), the point that each name stands for (`('value', engine name)`,
+    `('flow', engine name)` or `('member', id)` of an entity parameter), and the scope of the check
+    (`check.Scope`) in which its expressions resolve."""
 
     owner: str
     names: dict
+    scope: Scope
 
 
 @dataclass(frozen=True)
@@ -495,7 +599,9 @@ class Occurrence:
     """An occurrence of an event as a plan holds it: its id, its receiver, its event and its scope;
     the engine names of its values in the order in which its entry gives them a value (D14: its
     parameters, its built-in fields, then its locals and the plain settings of its flows in written
-    order); its stored numbers, its flows and its formulas, which freeze at its finish."""
+    order); its stored numbers, its flows and its formulas, which freeze at its finish; the occurrences
+    that its references name, and its arguments. Its id, its time of start (`started`), its arguments
+    and its references make it again (`RunPlan.occurrence`)."""
 
     id: str
     member: str
@@ -506,14 +612,17 @@ class Occurrence:
     flows: tuple
     formulas: tuple
     references: tuple = ()
+    args: tuple = ()
 
 
 class Plan:
     """See the module. `values` are in the order of the program: the root's, then each template's
-    members in their order; `draws`, `flows` and `sets` likewise."""
+    members in their order; `draws`, `flows` and `sets` likewise. Once made, a plan changes nothing:
+    each of its tables is immutable (`_frozen`), and a run changes a copy of its own (`RunPlan`)."""
 
     def __init__(self, program, configuration):
         self.program, self.configuration = program, configuration
+        self.paths = resolved(program)  # what each path names, as the check of the program resolves it
         self.horizon = float(configuration.request.horizon)
         self.numerics = configuration.numerics
         # Each unit at the exact scale of the program, so that a quantity converts once, rounded once
@@ -521,10 +630,12 @@ class Plan:
         self.units = UnitSystem(
             {unit.name: {'dimensions': dict(unit.dimension), 'scale': unit.scale} for unit in program.units}
         )
+        # Each declared scale that the run evaluates: at its start, of each value of a member or of the
+        # root (the floors read these), and at an occurrence's start, of its values (`Run.own_scale`).
         self.comparison_scales = {}
-        self.frozen_scales = {}
-        self.units.comparisons.factor = max(self.numerics.rtol, self.numerics.atol_factor)
-        self.units.comparisons.named = lambda name: self.comparison_quantity(name, self.comparison_scales)
+        self.floors = Floors(self)  # the floor of each value, from the program alone
+        self.units.comparisons.factor = self.numerics.comparison_factor
+        self.units.comparisons.named = self.comparison_quantity
         self.units.comparisons.concrete_definitions = True
         self.pools = pools_of(program)
         self.values, self.draws, self.flows, self.distributions = {}, {}, {}, {}
@@ -532,7 +643,9 @@ class Plan:
         self.changed_of = {}  # a stored value -> the engine name of its CHANGED value
         self.described = {}  # `d.mean` or `d.std` -> (the distribution-valued value, `mean` or `std`)
         self.described_of = {}  # a distribution-valued value -> the engine names of its `.mean`, `.std`
-        self.reductions, self.keyed = {}, {}
+        # The engine name of each read of a collection -> its `collections.Collection`, in the order in
+        # which the plan names them (`_collect`).
+        self.collections = {}
         self.ends, self.rankings = {}, {}  # (store, side) -> End; -> the items of a priority(...)
         self.connections = {}  # the engine name of each connection -> its `Connection`
         # The engine name of each flow and of each connection -> (what it is, its Flow or
@@ -544,33 +657,41 @@ class Plan:
         # (`checks`), checked after every round and moment and watched between moments.
         self.asserts, self.checks = [], []
         self.failures = []  # the errors of the setup that the plan finds: the run fails with them
-        self.started = False  # once the run has started, an error that the plan finds stops it
+        self._making = True  # until the plan is made: an error that it finds then waits in `failures`
         self._derived = {}  # (owner, read) -> the engine name of a reduction or a keyed read
-        # (the id of a named collection's init, the owner of its scope) -> what it names (`_named`),
-        # and whether a resolution of one is under way, which a nested one waits for.
-        self._collection_points, self._naming = {}, False
+        # (the id of a named collection's init, the owner of its scope) -> what it names (`_named`).
+        self._collection_points = {}
+        # What the plan is finding now, which a nested search of the same kind waits for: `naming`, a
+        # named collection (`_named`); `expanding`, an expansion (`_expansion_of`); and `binding`, a part
+        # of a statement or a step, whose errors wait for the run's first read of it (`_early`).
+        self._busy = set()
         self._chosen_of = {}  # a shared key sequence and its predicates -> natural key index
         self._fixed_filters = {}  # test tuple identity -> (tuple, whether all operands are immutable)
         self._fixed_lookups = {}  # the keyed reads that the inputs were found to fix (`_fixed`)
         self._expanded = {}
-        self._expanding = False  # while an expansion is found: a read of one not found yet asks for it
+        # A node that reads several names -> what it reads (`expansion`), kept from its second read on,
+        # until a definition changes; and the nodes read once so far.
+        self._expansions, self._read_once = {}, set()
         self._places = {}  # the place of each value in `values`, for `ordered`
         self._given = {(item.member, item.name): item for item in configuration.inputs}
         self._copies = []  # (distribution-valued value, the value whose distribution it copies, origin)
         # A value that a commit gave a new definition -> [(time, its `Value` from then on)], the
-        # first its own from its start (`define`); `version` counts the definitions.
-        self.defined, self.version = {}, 0
+        # first its own from its start (`define`); and the name of each definition (`version`).
+        self.defined, self._definitions = {}, []
         # (a collection that reads no `this`, steps) -> its members' tests, keys, values and
         # the collection (`_keyed`); (ids of those) -> what they read that can change (`_members_part`)
-        self._collections, self._members = {}, {}
-        self._statements = None  # the statements of the program by their origin (`definitions_of`)
-        # What a run changes of the plan, in order, which a restored run makes again (`saved.py`): the
-        # occurrences, the values that a first read of an expression names, the definitions and the
-        # allocations that commits give, the flows that join and leave, the stores that start to move.
-        self.log = []
+        self._shared, self._members = {}, {}
+        self._statements = dict(_program_statements(program))  # by their origin (`definitions_of`)
+        # (the id of an expression or a path of a statement or a step, the owner of its scope) -> (its
+        # node over engine names, or what the path names; the expression or the path), bound once
+        # (`bind`): at the end of the plan for the setup and the triggers, at its declaration for an
+        # occurrence (`occurrence`).
+        self._nodes, self._points = {}, {}
+        # (the id of a where over members that change in a run, a member) -> the test of the where bound
+        # to that member, and the where (`member_test`).
+        self._member_tests = {}
         self._refuse_parts()
         self._occurrence_settings = _occurrence_settings(program)
-        self.dynamic = {}  # engine name -> `Dynamic`: a read of a collection that changes in a run
         self.events = {}  # (member id, event name) -> (template, row, member, Event)
         self.occurrences = {}  # (member id, event name) -> points indexed by start time
         self.frames = {}  # occurrence id -> its scope (template, row, member, Frame)
@@ -592,6 +713,12 @@ class Plan:
         # The values of each scope, then the flows, whose ends are values, then the expressions of
         # each: an expression may read a part that comes later.
         self._declared, self._planned = [], False
+        # The stores of the program and of its occurrences -> (their value, their scope); the
+        # connections that meet each endpoint (store, side) from the start; the endpoints whose
+        # request or capacity a statement sets (`_declare_ends`); the stocks, and the locals of events
+        # that are stocks in each occurrence (`_stock_targets`).
+        self._stores, self._incident, self._set_ends = {}, {}, set()
+        self.stocks, self._stock_locals = set(), set()
         members = [
             (template, row, member)
             for template in program.templates
@@ -623,7 +750,7 @@ class Plan:
         for name, found in list(self.distributions.items()):
             # The `.mean` and `.std` of a distribution of a member or of the root, which a caller may read.
             for which in ('mean', 'std') if found.family != 'categorical' else ():
-                self._described(name, which, '')
+                self._described(name, which)
         for make in self._declared:
             make()
         self._planned = True  # what is declared from now on is made at once (`end_of`)
@@ -638,88 +765,26 @@ class Plan:
             for event in scope[0].events
             for index in range(len(event.triggers))
         ]
-        self._connect()
-        self._classify_asserts()
+        self.moving = self._moving()
+        self.sets = tuple(self.connect(list(self.flows), self.moving))
+        self.asserts = self._classify_asserts()
+        self._bind(program.setup, None)
+        for trigger in self.triggers:
+            self._bind(trigger.body, trigger.scope)
+        self._making = False
+        for name, value in list(vars(self).items()):
+            setattr(self, name, _frozen(value))
 
-    def comparison_quantity(self, name, scales, lookup=None, resolve=None, latest=None, *, units=None):
-        """The value's unit, its floor and the formula that supplies its live value."""
-        units = self.units if units is None else units
+    def comparison_quantity(self, name, lookup=None):
+        """The value's unit, its floor and the formula that supplies its value now (`lookup(name)` gives
+        the value as a transaction or a reader sees it). The floor follows from the program alone
+        (`floors.Floors`): no floor depends on the state of a run."""
+        unit, floor = self.floors.of(name)
         value = self.values.get(name) if lookup is None else lookup(name)
-        unit = units.scale(value.unit) if value is not None and value.unit else 1.0
-        if latest is None and name in self.frozen_scales:
-            return Binding(unit, self.frozen_scales[name])
         definition = value.node if value is not None and value.kind == FORMULA else None
-        if name in scales:
-            return Binding(unit, scales[name], definition)
-        if value is not None:
-            if value.scale is not None:
-                if resolve is not None:
-                    return Binding(unit, resolve(name, value.scale), definition)
-                if not nodes.names(value.scale):
-                    return Binding(unit, abs(float(evaluate(value.scale, {}, units))), definition)
-            elif value.kind == FORMULA:
-                return Binding(unit, definition, definition)
-            elif value.kind == DYNAMIC and self.dynamic[name].op == 'at':
-                projection = self.dynamic[name]
-                if projection.key is None and projection.keep is None and projection.by is None:
-                    members = self.occurrences[projection.source[1:]]
-                    point = latest(members) if latest is not None else members[-1] if members else None
-                    if point is not None:
-                        selected_node = nodes.ref(self.project(point, projection.steps))
-                        return Binding(unit, selected_node, selected_node)
-
-                def choose(read):
-                    members = self.members_at(projection.source, read)
-                    point = projection.member_at(members, self, read, None, units)
-                    return nodes.ref(self.project(point, projection.steps))
-
-                names = tuple(self.project(m, projection.steps) for m in self.members_ever(projection.source))
-                controls = self.dynamic_reads(name) - set(names)
-                if projection.key is not None:
-                    controls.update(nodes.names(projection.key))
-                return Binding(unit, SelectedScale(choose, controls, names))
-            elif value.kind == DYNAMIC and self.dynamic[name].op in ('sum', 'min', 'max'):
-                dynamic = self.dynamic[name]
-
-                def choose(read):
-                    members = dynamic.selected(self.members_at(dynamic.source, read), read, units)
-                    return aggregate_node(
-                        dynamic.op, (self.project(m, dynamic.steps) for m in members), dynamic.spelled
-                    )
-
-                names = tuple(self.project(m, dynamic.steps) for m in self.members_ever(dynamic.source))
-                return Binding(unit, SelectedScale(choose, self.dynamic_reads(name) - set(names), names))
-            elif value.kind == REDUCE and self.reductions[name].op in ('sum', 'min', 'max'):
-                reduction = self.reductions[name]
-                if not reduction.names:
-                    return Binding(unit, unit)
-                if all(test is None for test in reduction.tests):
-                    selected_node = node_of(reduction, range(len(reduction.tests)))
-                    return Binding(unit, selected_node, selected_node)
-
-                def choose(read):
-                    return node_of(reduction, kept(reduction.tests, read, units))
-
-                tests = {n for test in reduction.tests if test is not None for n in nodes.names(test)}
-                return Binding(unit, SelectedScale(choose, tests, reduction.names))
-            elif value.kind == LOOKUP:
-                keyed = self.keyed[name]
-                fixed = self._chosen(keyed)
-                if fixed:
-                    selected_node = nodes.ref(fixed)
-                    return Binding(unit, selected_node, selected_node)
-
-                def choose(read):
-                    k = selected(keyed, read, units, None)
-                    if k is None:
-                        raise ExpressionError(f'{keyed.spelled}: no member at this key')
-                    return nodes.ref(keyed.names[k])
-
-                keys = set(nodes.names(keyed.key))
-                keys.update(k for k in keyed.keys if isinstance(k, str))
-                keys.update(n for test in keyed.tests if test is not None for n in nodes.names(test))
-                return Binding(unit, SelectedScale(choose, keys, keyed.names))
-        return Binding(unit, unit, definition)
+        if definition is None and name in self.collections:
+            definition = self.collections[name].definition(self)
+        return Binding(unit, floor, definition)
 
     @classmethod
     def of(cls, program, configuration):
@@ -747,19 +812,22 @@ class Plan:
         node = self.node(check.test, scope, check.origin)
         self.asserts.append((check.origin, member, node))
 
-    def fail(self, message):
-        """An error of the setup that the plan finds: the run fails with it at its start, or now when
-        the run has started (a part of an occurrence is planned when the occurrence starts)."""
-        if self.started:
-            raise SimulationError(message)
-        self.failures.append(message)
+    def fail(self, problem):
+        """An error of the setup that the plan finds (a `SimulationError`): the run fails with it at its
+        start, or now when the run has started (a part of an occurrence is planned when the occurrence
+        starts). One in a part of a statement or a step that the plan binds stops the run where it
+        first reads that part (`_early`)."""
+        if not self._making or 'binding' in self._busy:
+            raise problem
+        self.failures.append(problem)
 
     def _classify_asserts(self):
-        """An assertion that reads what is not fixed by the inputs is over state (`checks`)."""
+        """The assertions over inputs: one that reads what is not fixed by the inputs is over state
+        (`checks`)."""
         fixed = []
         for check in self.asserts:
             (fixed if self._fixed(self.expansion(check[2])) else self.checks).append(check)
-        self.asserts = fixed
+        return fixed
 
     def _fixed(self, found):
         """Whether what an expansion reads is fixed by the inputs: inputs, links, and keyed reads
@@ -776,7 +844,7 @@ class Plan:
                 value = self.values.get(leaf)
                 if value is None or value.kind in FIXED:
                     continue  # a draw, which only an input's initializer executes
-                if value.kind != LOOKUP:
+                if leaf not in self.collections or not self.collections[leaf].indexed:
                     return False
                 lookups.append(leaf)
             for leaf in lookups:
@@ -787,10 +855,10 @@ class Plan:
         return True
 
     def fixed_filter(self, name):
-        """Whether membership can be reused across states and historical reads. Only direct reads
-        of immutable fields qualify. A formula can be redefined even if its opening is constant."""
-        derived = self.reductions.get(name) or self.keyed[name]
-        return self._fixed_tests(derived.tests)
+        """Whether the kept entries of a read of resolved entries can be reused across states and
+        historical reads. Only direct reads of immutable fields qualify. A formula can be redefined
+        even if its opening is constant."""
+        return self._fixed_tests(self.collections[name].tests)
 
     def _fixed_tests(self, tests):
         found = self._fixed_filters.get(id(tests))
@@ -829,22 +897,22 @@ class Plan:
         keys is then the same for the whole run."""
         if not self.fixed_filter(name):
             return False
-        found = self._members_part(self.keyed[name], False)
+        found = self._members_part(self.collections[name], False)
         return not (found.leaves or found.formulas or found.stepped or found.time)
 
     def stepped(self, name):
         """Whether a keyed read is by the time with keys that the inputs fix: it selects a member at
         each of its key times, which are moments of the run, and reads that member's value then
-        (`run.Stepped`). Any other keyed read is evaluated where it is read (`collections.looked_up`)."""
-        return self.keyed[name].by_time and self.fixed_keys(name)
+        (`collections.Stepped`). Any other keyed read is evaluated where it is read."""
+        return self.collections[name].by_time and self.fixed_keys(name)
 
     def lookup_reads(self, name):
         """What a keyed read reads that can change (`Expanded`): its key, and what its members read
         that the inputs do not fix (of a stepped one, the values of its members only). A constant key
         over the natural keys of entries that no test filters selects one entry when the plan is made
         (re-audit 15): the read reads that entry alone, so a value that the others read is no cycle."""
-        keyed = self.keyed[name]
-        chosen = self._chosen(keyed)
+        keyed = self.collections[name]
+        chosen = self.chosen(name)
         if chosen is not None:
             return Expanded() if chosen is False else self.expanded(chosen)
         values = self._members_part(keyed, True)
@@ -852,11 +920,14 @@ class Plan:
             return values
         return Expanded.union([self._members_part(keyed, False), values, self.expansion(keyed.key)])
 
-    def _chosen(self, keyed):
-        """The engine name of the entry that a keyed read selects when the plan is made (`lookup_reads`),
-        False when its key is below the first, or None when only a run selects it. Whether the
-        entries have natural keys and no test, and their index, are found once for the entries
-        that keyed reads share."""
+    def chosen(self, name):
+        """The engine name of the entry that a keyed read of resolved entries selects when the plan is
+        made (`lookup_reads`), False when its key is below the first, or None when only a run selects
+        it, or when `name` is no such read. Whether the entries have natural keys and no test, and
+        their index, are found once for the entries that keyed reads share."""
+        keyed = self.collections.get(name)
+        if keyed is None or not keyed.indexed:
+            return None
         if not isinstance(keyed.key, nodes.Const) or isinstance(keyed.key.value, bool | str):
             return None
         found = self._chosen_of.get((id(keyed.keys), id(keyed.tests)))
@@ -872,11 +943,23 @@ class Plan:
         return False if place is None else keyed.names[place]
 
     def lookup_moves(self, name, moving):
-        """Whether a keyed read changes between moments, where `moving` holds the stores that do:
-        the value of a member that it can select moves, or, for one that is not stepped, its key or
-        a key of its members does, the time included (a stepped one changes its member only at its
-        key times, which are moments)."""
+        """Whether `name` is a keyed read of resolved entries that changes between moments, where
+        `moving` holds the stores that do: the value of a member that it can select moves, or, for one
+        that is not stepped, its key or a key of its members does, the time included (a stepped one
+        changes its member only at its key times, which are moments)."""
+        if name not in self.collections or not self.collections[name].indexed:
+            return False
         found = self.reads_now(self.lookup_reads(name))
+        return found.time or any(leaf in moving for leaf in found.leaves)
+
+    def dynamic_moves(self, name, moving):
+        """Whether `name` is a read of members that change in a run whose value changes between
+        moments, where `moving` holds the stores that do: what selects and keeps its members now, or
+        what they project, reads one of those stores or the time (`reads_now`). Its members change
+        only at moments."""
+        if not self._changing(name):
+            return False
+        found = self.reads_now(Expanded(leaves=frozenset({name})))
         return found.time or any(leaf in moving for leaf in found.leaves)
 
     def _number_flow(self, name):
@@ -907,12 +990,6 @@ class Plan:
     def size(self):
         """How much the plan has named: a read that names a value, a draw or a derived read grows it."""
         return len(self.values), len(self.draws), len(self._derived), len(self.failures)
-
-    def statement(self, origin):
-        """The statement of the program at an origin."""
-        if self._statements is None:
-            self._statements = dict(_program_statements(self.program))
-        return self._statements[origin]
 
     @staticmethod
     def owner_of(scope):
@@ -946,7 +1023,9 @@ class Plan:
             self._declare_distribution(value, scope, name, init)
             return
         if not isinstance(value.type, (p.Number, p.Bool, p.EnumType, p.Text)):
-            raise Outside(f'{value.origin}: a value of type {type(value.type).__name__} (a type error)')
+            raise InternalFault(
+                f'{value.origin}: a value of type {type(value.type).__name__}, which the check passed'
+            )
         unit = value.type.unit if isinstance(value.type, p.Number) else ''
         boolean = isinstance(value.type, p.Bool)
         given = self._given.pop((key.owner, value.name), None)
@@ -1005,26 +1084,25 @@ class Plan:
             init = given.value
         if isinstance(init, Path):
             point = self.resolve(init, scope, value.origin)
-            if point[0] != 'value':
-                raise Outside(f'{value.origin}: {spelled(init)} holds no distribution (a type error)')
             self._copies.append((name, point[1], value.origin))
             return
         if not isinstance(init, Distribution):
-            raise Outside(
-                f'{value.origin}: a distribution-valued value that is no distribution (a type error)'
-            )
+            raise InternalFault(f'{value.origin}: a distribution-valued value that is no distribution')
         self.distributions[name] = init
 
     def _copied(self):
         """The distributions that paths name, once those that they name are known."""
-        pending, self._copies = self._copies, []
+        pending = list(self._copies)
+        self._copies.clear()
         while pending:
             left = [item for item in pending if item[1] not in self.distributions]
             for name, target, _ in pending:
                 if target in self.distributions:
                     self.distributions[name] = self.distributions[target]
             if len(left) == len(pending):
-                raise Outside(f'{left[0][2]}: {left[0][1]} holds no distribution (a type error)')
+                raise InternalFault(
+                    f'{left[0][2]}: {left[0][1]} holds no distribution, and the check passed it'
+                )
             pending = left
 
     def _given_node(self, given, name, unit, boolean, value_type=None):
@@ -1104,7 +1182,7 @@ class Plan:
         rate = Key(owner, (flow.name, 'actual_rate'))
         if flow.kind == p.REVERSIBLE:
             if None in ends:
-                raise Outside(f'{flow.origin}: a reversible route that ends at SOURCE or SINK (a type error)')
+                raise InternalFault(f'{flow.origin}: a reversible route that ends at SOURCE or SINK')
             made = Flow(name, *ends, request, capacity, flow.unit, ROUTE)
             self._add(Value(name_of(rate), rate, RATE, None, flow.unit))
             for leg in made.connections:
@@ -1175,8 +1253,6 @@ class Plan:
         during a run"). An endpoint that a formula reads is declared when its path is read
         (`end_of`), as the plan is made; one that a path names only through an occurrence, when the
         occurrence starts."""
-        self._incident, self._stores = {}, {}
-        self._set_ends = set()  # (store, side): an endpoint whose request or capacity a statement sets
         self._open_capacities(self.program.setup, [None], local=False)
         for template in self.program.templates:
             for event in template.events:
@@ -1190,8 +1266,8 @@ class Plan:
                     if end is not None:
                         self._incident.setdefault((end, side), []).append(connection.name)
         if self.dynamic_ends:
-            self.end_flows = {pair: list(flows) for pair, flows in self._incident.items()}
-            self.end_history = {pair: list(flows) for pair, flows in self._incident.items()}
+            self.end_flows.update((pair, list(flows)) for pair, flows in self._incident.items())
+            self.end_history.update((pair, list(flows)) for pair, flows in self._incident.items())
         met = set(self._incident) | {
             (point[1], side)
             for scope in members
@@ -1203,7 +1279,7 @@ class Plan:
             for point in self._reached(end, scope, event, flow.origin)
             if point[0] == 'value'
         }
-        self.stocks = {store for store, _ in met}
+        self.stocks.update(store for store, _ in met)
         scopes = [(value, None) for value in self.program.root]
         scopes += [(value, scope) for scope in members for value in scope[0].values]
         for value, scope in scopes:
@@ -1220,8 +1296,7 @@ class Plan:
     def _stock_targets(self, members):
         """A stock is an endpoint of a flow or a move anywhere in the program. Occurrence names
         do not yet exist: retain the slot's role and instantiate it along with each occurrence."""
-        self._stock_locals = set()
-        resolver = Resolver(self.program)
+        paths = resolved(self.program)
         by_template = {}
         for scope in members:
             by_template.setdefault(scope[0].name, []).append(scope)
@@ -1229,7 +1304,7 @@ class Plan:
         def target(path, context, scopes, origin):
             if not isinstance(path, Path):
                 return
-            found = resolver.resolve(path, context, origin)
+            found = paths.found(path, context)
             if (
                 found is None
                 or found.kind != 'value'
@@ -1279,7 +1354,7 @@ class Plan:
         statements, or an event) name, resolved in each scope of `scopes` that runs them: the paths
         from `this`, a member, the root or the instances of a template (`local` false), or from the
         bare names of an occurrence (`local`). A path from anything else (a where, a keyed read), and
-        one that does not resolve here or names no endpoint (a type error), is resolved when it runs,
+        one that does not resolve here or names no endpoint, is resolved when it runs,
         as before."""
         starts = (Local,) if local else (This, Named, Root, Instances)
         for path, side, origin, sets in _named_ends(part):
@@ -1385,14 +1460,17 @@ class Plan:
         flows = tuple(self._incident.get((store, side), ()))
         setting = getattr(value, side)
         if setting is None and not flows and not self.dynamic_ends:
-            raise Outside(f'{origin}: {store}.{side}, which no flow meets (a type error)')
+            # The check refuses a side that no flow of the template meets (`check.Resolver.met`); a
+            # flow that meets one member of a template meets no other.
+            raise Outside(f'{origin}: {store}.{side}: no flow meets it, and it has no settings')
         found = self.values.get(store)
         if found is None or found.kind != STATE or found.boolean:
-            raise Outside(f'{value.origin}: {side} of a value that is no stored number (a type error)')
+            raise InternalFault(f'{value.origin}: {side} of a value that is no stored number')
         first = len(self._declared)
         self._declare_end(store, value, scope, side, setting or p.Endpoint(), flows, late=self._planned)
         if self._planned:
-            makers, self._declared = self._declared[first:], self._declared[:first]
+            makers = self._declared[first:]
+            del self._declared[first:]
             for make in makers:
                 make()
         return self.ends[(store, side)]
@@ -1430,10 +1508,13 @@ class Plan:
         if self.dynamic_ends:
             # The flows present at the endpoint change in a run: its actual rate is their sum then.
             spelling = f'{store}.{side}.actual_rate'
-            self.dynamic[name_of(rate)] = Dynamic(
-                name_of(rate), 'sum', ('flows', store, side), ('actual_rate',), spelling
+            self._collect(
+                Collection(
+                    name_of(rate), 'sum', spelling, source=('flows', store, side), steps=('actual_rate',)
+                ),
+                unit,
+                key=rate,
             )
-            self._add(Value(name_of(rate), rate, DYNAMIC, None, unit))
         else:
             total = None
             for flow in flows:
@@ -1463,7 +1544,9 @@ class Plan:
                 entries = point[1]
                 items.append(('keyed', tuple(zip(entries.keys, (each[1] for each in entries.points)))))
             else:
-                raise Outside(f'{origin}: priority({spelled(path)}), which names no flow (a type error)')
+                raise InternalFault(
+                    f'{origin}: priority({spelled(path)}) names no flow, and the check passed it'
+                )
         mine = set(self.ends[(store, side)].flows)
         mine.update(self.end_flows.get((store, side), ()))
         for item in items:
@@ -1472,35 +1555,21 @@ class Plan:
                 if flow not in mine:
                     whole = self._parts[flow][0] in (ROUTE, LEGS)
                     self.fail(
-                        f'{origin}: priority(...) at {store}.{side} names {flow}, which is not a flow of '
-                        f'that endpoint{"; name its leg of that direction" if whole else ""}'
+                        SimulationError(
+                            f'{origin}: priority(...) at {store}.{side} names {flow}, which is not a flow of '
+                            f'that endpoint{"; name its leg of that direction" if whole else ""}',
+                            kind='priority_flow',
+                        )
                     )
         return tuple(items)
 
-    def allocate(self, store, side, ranking):
-        """Install an endpoint's resolved priority, or restore proportional sharing."""
-        if ranking is None:
-            self.rankings.pop((store, side), None)
-        else:
-            self.rankings[(store, side)] = ranking
-
     # ---- definitions that commits give ----------------------------------------------------------
 
-    def define(self, name, node, t, start):
-        """A commit gives a value a new definition from time t on: a `formula(...)` (its node over
-        engine names), or for a request or a capacity that was a formula, a captured number (node
-        None), which the run holds. `start` is the time from which the value exists. What reads the
-        value reads the new definition from then on: the expansions are found again."""
-        value = self.values[name]
-        found = self.defined.setdefault(name, [(start, value)])
-        made = value.redefined(node)
-        self.values[name] = made
-        found.append((t, made))
-        self._expanded.clear()
-        self.units.comparisons.floors.clear()
-        self._fixed_lookups.clear()
-        self._members.clear()  # what the members of a keyed read read is found again too
-        self.version += 1
+    @property
+    def version(self):
+        """The count of the definitions that commits gave: what reads a value under its definition keeps
+        it under this count (`occurrences.Occurrences`, `record.Recorder`)."""
+        return len(self._definitions)
 
     def original(self, name):
         """A value as the program declares it, before any commit gave it a new definition."""
@@ -1511,8 +1580,6 @@ class Plan:
         """{engine name: [(time, its `Value` from then on)]} of the values whose definitions the
         commits of a trace changed (the detail `defines` of a commit or a firing): the first is the
         value as declared, from its start. A reader reads each with the definition of the time."""
-        if self._statements is None:
-            self._statements = dict(_program_statements(self.program))
         found = {}
         for entry in trace:
             if entry.kind not in ('commit', 'fire'):
@@ -1558,14 +1625,6 @@ class Plan:
                 found |= set(nodes.names(value.node)) - {'t'}
         return found
 
-    def expanded_ever(self, name):
-        """What a value reads through formulas and reductions under any definition that it had."""
-        parts = [self.expanded(name)]
-        for _, value in self.defined.get(name, ()):
-            if value.kind == FORMULA:
-                parts.append(self.expansion(value.node))
-        return Expanded.union(parts)
-
     # ---- events -------------------------------------------------------------------------------
 
     def _declare_solver(self, solver, scope):
@@ -1578,7 +1637,7 @@ class Plan:
         becomes a value of kind RESULT whose initializer is its reference in every solve."""
         template, row, member = scope
         sid = f'{member.id}.{solver.name}'
-        frame = Frame(sid, {})
+        frame = Frame(sid, {}, Scope(template, solver=solver))
         inner = (template, row, member, frame)
         own = []
         for unknown in solver.unknowns:
@@ -1618,7 +1677,12 @@ class Plan:
                     found = self.values.get(each[1]) if each[0] == 'value' else None
                     taken = self.results.get(each[1]) or self.solved_flows.get(each[1].rsplit('.', 1)[0])
                     if found is not None and taken is not None and taken != sid:
-                        self.fail(f'{solver.origin}: {each[1]} has two writers: {taken} and {sid}')
+                        self.fail(
+                            SimulationError(
+                                f'{solver.origin}: {each[1]} has two writers: {taken} and {sid}',
+                                kind='two_writers',
+                            )
+                        )
                     elif taken == sid:
                         continue  # named again, by an input: the solver is its one writer
                     elif found is not None and found.kind == RATE:
@@ -1635,9 +1699,8 @@ class Plan:
                         self.results[each[1]] = sid
                         values.append(each[1])
                     else:
-                        raise Outside(
-                            f'{solver.origin}: a solver cannot determine {spelled(entry)}: name a stored '
-                            "number, a flow's actual_rate, or a served_fraction (a type error)"
+                        raise InternalFault(
+                            f'{solver.origin}: a solver cannot determine {spelled(entry)}, and the check passed it'
                         )
             constraints = tuple(
                 (
@@ -1672,7 +1735,7 @@ class Plan:
         template, row, member = scope
         trigger = event.triggers[index]
         key = f'{member.id}.{event.name}.when[{index}]'
-        frame = Frame(key, {})
+        frame = Frame(key, {}, Scope(template, trigger=trigger))
         inner = (template, row, member, frame)
         captures = []
         for capture in trigger.captures:
@@ -1688,14 +1751,1701 @@ class Plan:
             key, trigger.origin, member.id, event.name, test, tuple(captures), reset, trigger.body, inner
         )
 
+    def _flow_settings(self, name):
+        """The engine names of the requests and capacities of a flow (or of its legs), in order."""
+        found = []
+        for which in ('request', 'capacity'):
+            for each in (f'{name}.{which}', *(f'{leg}.{which}' for leg in self._legs_of(name))):
+                if each in self.values and each not in found:
+                    found.append(each)
+        return found
+
+    def _legs_of(self, name):
+        flow = self.flows.get(name)
+        if flow is None or flow.kind != LEGS:
+            return ()
+        return tuple(leg.name for leg in flow.legs)
+
+    # ---- expressions ----------------------------------------------------------------------------
+
+    def node(self, expression, scope, origin, item=None):
+        """The node of an expression of a scope, with engine names; `item` is the point of the member
+        that the test of a `where` is about (`('member', id)`)."""
+        return self._bound(expression, scope, origin, item)[0]
+
+    # ---- the statements and the steps, bound once -------------------------------------------------
+
+    def bound(self, expression, scope, origin):
+        """The node of an expression of a statement or a step in a scope (`node`), which the plan bound
+        once: the setup's and the triggers' when it was made, an occurrence's when it was declared
+        (`_bind`). So no read in a run names a value of the plan: a run's plan is what its program, its
+        configuration and its occurrences make (docs/design/decisions.md, change 39)."""
+        return self._late(self._nodes, expression, scope, origin, self.node)
+
+    def resolved(self, path, scope, origin):
+        """What a path of a statement in a scope names (`resolve`), found once, as `bound`."""
+        return self._late(self._points, path, scope, origin, self.resolve)
+
+    def _late(self, found, part, scope, origin, make):
+        """What `_once` gives, for a read of a run: one that names a value is an error of the engine. A
+        part whose binding raised (`_early`) raises the same now."""
+        size = self.size()
+        made = self._once(found, part, scope, origin, make)
+        if isinstance(made, _Refused):
+            raise made.problem
+        if self.size() != size:
+            what = spelled(part) if isinstance(part, Path) else 'an expression'
+            raise InternalFault(
+                f'{origin}: {what} names a value that the plan did not bind when it was made or when its '
+                'occurrence was declared'
+            )
+        return made
+
+    @staticmethod
+    def _once(found, part, scope, origin, make):
+        key = (id(part), Plan.owner_of(scope))
+        made = found.get(key)
+        if made is None:
+            # The part is kept with what it gives, so that its id names it while the plan lasts.
+            made = found[key] = (make(part, scope, origin), part)
+        return made[0]
+
+    def _node_once(self, expression, scope, origin):
+        return self._early(self._nodes, expression, scope, origin, self.node)
+
+    def _point_once(self, path, scope, origin):
+        return self._early(self._points, path, scope, origin, self.resolve)
+
+    def _early(self, found, part, scope, origin, make):
+        """`_once` as the plan binds a statement or a step (`_bind`): what the part gives, or else what
+        finding it raised (an error of the setup too, `fail`), kept for the run to raise where it
+        first reads the part (`_late`). So the plan refuses a part of a statement when the run first
+        reads it, as it did when it bound each part there: a part that the run never reads stops no
+        run (`failures.KINDS`, 'outside')."""
+        key = (id(part), Plan.owner_of(scope))
+        made = found.get(key)
+        if made is None:
+            self._busy.add('binding')
+            try:
+                value = make(part, scope, origin)
+            except Exception as problem:  # the run raises it at its first read of the part (`_late`)
+                if isinstance(problem, InternalFault):  # a fault of the engine leaves now
+                    raise
+                value = _Refused(problem)
+            finally:
+                self._busy.discard('binding')
+            made = found[key] = (value, part)
+        return made[0]
+
+    def _bind(self, statements, scope):
+        """Bind each expression and path of statements in a scope, in the order in which a stage reads
+        them (`moment.py`): the target of an assignment, then its value; the amount of a move, then its
+        ends; the event of a start, then its arguments; the test of an `if`, then its bodies; the guards
+        of a switch, its selector, then its bodies."""
+        for statement in statements:
+            origin = statement.origin
+            if isinstance(statement, p.Assign):
+                self._bind_point(statement.target, scope, origin)
+                value = statement.value
+                if isinstance(value, p.Priority):
+                    for item in value.items:
+                        self._bind_point(item, scope, origin)
+                elif isinstance(value, Formula):
+                    self._node_once(value.expr, scope, origin)
+                elif isinstance(value, Expr):
+                    self._node_once(value, scope, origin)
+            elif isinstance(statement, p.Move):
+                self._node_once(statement.amount, scope, origin)
+                self._bind_point(statement.source, scope, origin)
+                self._bind_point(statement.destination, scope, origin)
+            elif isinstance(statement, p.Start):
+                self._point_once(statement.event, scope, origin)
+                for expression in statement.args:
+                    self._node_once(expression, scope, origin)
+            elif isinstance(statement, p.If):
+                self._node_once(statement.test, scope, origin)
+                self._bind(statement.then, scope)
+                self._bind(statement.orelse, scope)
+            elif isinstance(statement, p.Switch):
+                for case in statement.cases:
+                    if case.guard is not None:
+                        self._node_once(case.guard, scope, case.origin)
+                self._node_once(statement.selector, scope, origin)
+                for case in statement.cases:
+                    self._bind(case.body, scope)
+                self._bind(statement.orelse, scope)
+
+    def _bind_point(self, path, scope, origin):
+        """Bind a path that a statement writes or names (`moment.Moment.statement_point`): through a
+        keyed read of a collection whose members change in a run, its source and its key, from whose
+        member the run steps; else the path."""
+        if isinstance(path.start, Lookup):
+            source = self._point_once(path.start.source, scope, origin)
+            if isinstance(source, _Refused):
+                return  # the run stops at its source (`moment.Moment.statement_point`)
+            if source[0] == 'dynamic' and not source[2]:
+                self._node_once(path.start.key, scope, origin)
+                return
+        self._point_once(path, scope, origin)
+
+    def _bind_steps(self, event, scope):
+        """Bind the steps of an occurrence of an event: the delay, the guard and the statements of each
+        stage, and the test of each gate."""
+        for step in event.steps:
+            if isinstance(step, p.Until):
+                self._node_once(step.test, scope, step.origin)
+                continue
+            self._node_once(step.delay, scope, step.origin)
+            if step.guard is not None:
+                self._node_once(step.guard, scope, step.origin)
+            self._bind(step.body, scope)
+
+    def _bound(self, expression, scope, origin, item=None, answered=()):
+        """The node of an expression with engine names, and the engine name of each of its names
+        (None when it reads an entity, whose name becomes a text). The names `answered` have no read
+        and stay as they are (`_ends`)."""
+        if not isinstance(expression, Expr):
+            raise InternalFault(f'{origin}: an initializer of kind {type(expression).__name__} for a value')
+        names, binding = {name: nodes.ref(name) for name in answered}, {}
+        for name, read in expression.reads:
+            if isinstance(read, Time):
+                names[name] = nodes.ref('t')
+                if binding is not None:
+                    binding[name] = 't'
+            elif isinstance(read, Path):
+                point = self.resolve(read, scope, origin, item)
+                if point[0] == 'value':
+                    names[name] = nodes.ref(point[1])
+                    if binding is not None:
+                        binding[name] = point[1]
+                elif point[0] in ('member', 'occurrence'):
+                    names[name], binding = nodes.const(point[1]), None
+                else:
+                    raise InternalFault(f'{origin}: {spelled(read)} gives no value, and the check passed it')
+            elif isinstance(read, Reduce):
+                found = self._reduction(read, scope, origin, item)
+                names[name] = nodes.ref(found)
+                if binding is not None:
+                    binding[name] = found
+            elif isinstance(read, Draw):
+                found = self._draw(read, scope, origin)
+                names[name] = nodes.ref(found)
+                if binding is not None:
+                    binding[name] = found
+            elif isinstance(read, Elapsed):
+                # The time since the value last changed at a commit: the time less that of the change.
+                changed = self._changed(read, scope, origin, item)
+                names[name], binding = nodes.binary('sub', nodes.ref('t'), nodes.ref(changed)), None
+            elif isinstance(read, EnumValue):
+                names[name] = nodes.const(read.member)
+            elif isinstance(read, Since):
+                point = self.resolve(read.event, scope, origin, item)
+                if point[0] != 'event':
+                    raise InternalFault(
+                        f'{origin}: {spelled(read)} of what is no event, and the check passed it'
+                    )
+                # The time since the newest start moves as the time does: the time less that start.
+                found = self._dynamic(read, 'latest', ('occurrences', point[1], point[2]), (), scope, item)
+                names[name], binding = nodes.binary('sub', nodes.ref('t'), nodes.ref(found)), None
+            else:
+                raise InternalFault(f'{origin}: the read {spelled(read)}, which the check passed')
+        node = _renamed(expression.node, names)
+        return node, (None if binding is None else tuple(sorted(binding.items())))
+
+    # ---- paths ------------------------------------------------------------------------------------
+
+    def resolve(self, path, scope, origin, item=None):
+        """What a path names, for a member's (`scope` = (template, row, member)) or the root's
+        expression: `('value', engine name)`, `('member', id)`, `('flow', engine name)` of a flow or
+        a connection, or `('many', Entries)`. What its start and each of its steps name is the
+        check's (`check.resolved`): the plan follows it on the members."""
+        if isinstance(path.start, Lookup):
+            return ('value', self._keyed(path, scope, origin, item))
+        chain = self.paths.of(path, self._checked(scope, item)).chain
+        if chain[-1] is None:
+            raise InternalFault(f'{origin}: {spelled(path)} names nothing, and the check passed it')
+        point = self._start(path.start, chain[0], scope, origin, item)
+        for step, found in zip(path.steps, chain[1:], strict=True):
+            point = self._step(point, step, found, origin)
+        return point
+
+    def steps(self, point, steps, origin):
+        """The point that steps from a member of a collection name (`_step`), each step as the check
+        names it from what that member is (`_found_of`)."""
+        found = self._found_of(point)
+        for step in steps:
+            found = self.paths.step(found, step)
+            if found is None:
+                raise InternalFault(f'{origin}: the step {step} of {point} names nothing')
+            point = self._step(point, step, found, origin)
+        return point
+
+    def _checked(self, scope, item=None):
+        """The scope of the check (`check.Scope`) of an expression of a scope of the plan, with what
+        the member of a where (`item`, a point) is."""
+        if scope is None:
+            checked = Scope()
+        elif len(scope) > 3:
+            checked = scope[3].scope
+        else:
+            checked = Scope(scope[0])
+        return checked if item is None else replace(checked, item=self._found_of(item))
+
+    def _found_of(self, point):
+        """What a member of a collection is, as the check names it (`check.Found`): a member of its
+        template, an occurrence of its event, or a flow of an endpoint."""
+        if point[0] == 'member':
+            return Found('member', self.program.member(point[1])[0])
+        if point[0] == 'occurrence':
+            checked = self.frames[point[1]][3].scope
+            return Found('occurrence', checked.event, checked.template)
+        if point[0] == 'flow':
+            return Found('flow')
+        raise InternalFault(f'{point}: no member of a collection')
+
+    def _start(self, start, found, scope, origin, item):
+        """The point of the start of a path, which names `found` (`check.Found`)."""
+        if isinstance(start, This):
+            return ('member', scope[2].id)
+        if isinstance(start, Root):
+            return ('root',)
+        if isinstance(start, Named):
+            return ('member', start.id)
+        if isinstance(start, Item):
+            return item
+        if isinstance(start, Instances):
+            ids = [member.id for member in found.part.members]
+            points = tuple(('member', id) for id in ids)
+            return (
+                'many',
+                Entries(found.part.name, points, (None,) * len(ids), tuple(range(len(ids))), True),
+            )
+        if isinstance(start, Literal):
+            return ('many', self._literal(start, scope, origin, item))
+        if isinstance(start, Where):
+            source = self.resolve(start.source, scope, origin, item)
+            if source[0] == 'dynamic':
+                return self._dynamic_where(source, start, scope, origin)
+            if source[0] != 'many':
+                raise Outside(f'{origin}: {spelled(start.source)} is no collection')
+            return ('many', self._where(source[1], start.test, scope, origin))
+        if isinstance(start, By):
+            source = self.resolve(start.source, scope, origin, item)
+            if source[0] == 'dynamic' and not source[2]:
+                return (*source[:4], start.key)
+            if source[0] != 'many':
+                raise Outside(f'{origin}: {spelled(start.source)} is no collection')
+            entries, key = source[1], self.paths.step(replace(found, many=False), start.key)
+            # A projection preserves the previous keys and their tie order. A new key
+            # belongs to the member at this point, which may be reached through a link.
+            indexed = zip(entries.points, entries.tests)
+            if not entries.whole:
+                indexed = sorted(indexed, key=lambda entry: self.creation_number(entry[0]))
+            points, tests, keys = [], [], []
+            for point, test in indexed:
+                keyed = self._step(point, start.key, key, origin)
+                if keyed[0] != 'value':
+                    raise Outside(f'{origin}: `by({start.key})`, which names no value')
+                points.append(point)
+                tests.append(test)
+                keys.append(keyed[1])
+            return ('many', Entries(entries.template, tuple(points), tuple(tests), tuple(keys)))
+        if isinstance(start, Local):
+            return self._bare(scope[3].names[start.name], scope, origin)
+        raise InternalFault(f'{origin}: the start of a path {type(start).__name__}, which the check passed')
+
+    def _bare(self, point, scope, origin):
+        """The point that a bare name of a scope stands for: what it names, or, for a named
+        collection, the collection that its init names in that scope (`_named`)."""
+        return self._named(point[1], scope, origin) if point[0] == p.COLLECTION else point
+
+    def _named(self, init, scope, origin):
+        """A named collection (`tanks = Tank.instances`, of the root, of a member or of an event) is
+        the collection that its init names, resolved in the scope that declares it, once: every read
+        over it is the read over the collection written in its place (re-audit 15). A collection
+        named from another (`c2 = c1.where(...)`, a node's `kids` from its child's) resolves on an
+        explicit stack, so a chain of them is no limit: a resolution that needs one not resolved yet
+        stops (`_Unnamed`), that one resolves first, and it starts again."""
+        key = (id(init), self.owner_of(scope))
+        found = self._collection_points.get(key)
+        if found is not None:
+            return found
+        if 'naming' in self._busy:
+            raise _Unnamed(key, init, scope, origin)
+        stack = [(key, init, scope, origin)]
+        self._busy.add('naming')
+        try:
+            while stack:
+                top = stack[-1]
+                try:
+                    point = self.resolve(top[1], top[2], top[3])
+                except _Unnamed as needed:
+                    if any(needed.key == each[0] for each in stack):
+                        raise Outside(f'{needed.origin}: a collection that names itself (a cycle)') from None
+                    stack.append((needed.key, needed.init, needed.scope, needed.origin))
+                    continue
+                self._collection_points[top[0]] = point
+                stack.pop()
+        finally:
+            self._busy.discard('naming')
+        return self._collection_points[key]
+
+    def _step(self, point, name, found, origin):
+        """The point that a step from a point names: what the check names (`found`, a `check.Found`)
+        on the point's member."""
+        kind, named = point[0], found.kind
+        if kind == 'root':
+            if found.part.kind == p.COLLECTION:
+                return self._named(found.part.init, None, origin)
+            return ('value', name)
+        if kind == 'member' and named == 'value':
+            part = found.part
+            if part.kind in (p.LINK, p.COLLECTION):
+                template, row = self.program.member(point[1])
+                member = template.members[row]
+                if part.kind == p.COLLECTION:
+                    return self._named(member.value(name) or part.init, (template, row, member), origin)
+                target = self.program.template(part.type.template)
+                return ('member', target.members[member.link(name)].id)
+            return ('value', f'{point[1]}.{name}')
+        if kind == 'member' and named in ('flow', 'event', 'solver'):
+            return ('flow', f'{point[1]}.{name}') if named == 'flow' else (named, point[1], name)
+        if kind == 'solver' and named == 'unknown':
+            return ('value', f'{point[1]}.{point[2]}.{name}')
+        if kind == 'event' and named == 'occurrence':
+            return ('dynamic', ('occurrences', point[1], point[2]), (), None, None)
+        if kind == 'dynamic':
+            return ('dynamic', point[1], point[2] + (name,), *point[3:])
+        if kind == 'occurrence' and named == 'property':
+            return ('value', f'{point[1]}.{name}')  # a built-in field
+        if kind == 'occurrence':
+            return self._bare(self.frames[point[1]][3].names[name], self.frames[point[1]], origin)
+        if kind == 'flow':
+            return self._flow_step(point[1], name, found, origin)
+        if kind == 'many':
+            entries = point[1]
+            points = tuple(self._step(each, name, found, origin) for each in entries.points)
+            return ('many', replace(entries, points=points, whole=False))
+        if kind == 'value' and named == 'endpoint':
+            self.end_of(point[1], name, origin)
+            return ('end', point[1], name)
+        if kind == 'value' and named == 'property':
+            return ('value', self._described(point[1], name))  # its mean or its standard deviation
+        if kind == 'end' and named == 'flow':
+            end = self.ends[(point[1], point[2])]
+            if self.dynamic_ends:
+                return ('dynamic', ('flows', point[1], point[2]), (), None, None)
+            points = tuple(('flow', flow) for flow in end.flows)
+            keys = tuple(self.number(flow) for flow in end.flows)
+            return ('many', Entries(None, points, (None,) * len(points), keys))
+        if kind == 'end' and name == 'allocation':
+            return ('allocation', point[1], point[2])
+        if kind == 'end':
+            end = self.ends[(point[1], point[2])]
+            value = {'request': end.request, 'capacity': end.capacity, 'actual_rate': end.actual_rate}[name]
+            if value is None:
+                raise Outside(f'{origin}: {point[1]}.{point[2]}.capacity, a capacity left out, has no value')
+            return ('value', value)
+        raise InternalFault(f'{origin}: the step {name} of a {kind} names a {named}, and the check passed it')
+
+    def _flow_step(self, name, step, found, origin):
+        """The point that a step from a flow or a connection names (`found`, the check's): a leg of a
+        route or of a flow with legs, a value of it, or the store at one of its ends (`.source`,
+        `.sink`)."""
+        what, made = self._parts[name]
+        if found.kind in ('leg', 'flow'):
+            return ('flow', f'{name}.{step}')
+        if step == 'served_fraction':
+            return ('value', f'{name}.served_fraction')
+        if step in ('source', 'sink'):
+            return ('value', made.source if step == 'source' else made.sink)
+        if step == 'capacity' and what in (FORWARD, BACKWARD):
+            # A flow of an endpoint can be a leg of a route, whose capacity is the route's.
+            raise Outside(
+                f'{origin}: {name}.capacity: a leg of a route has no capacity of its own: read the route'
+            )
+        if step == 'capacity':
+            if made.capacity is None:
+                raise Outside(f'{origin}: {name}.capacity, a capacity left out, has no value')
+            return ('value', made.capacity)
+        return ('value', f'{name}.{step}')
+
+    def _many(self, path, scope, origin, item):
+        point = self.resolve(path, scope, origin, item)
+        if point[0] != 'many':
+            raise Outside(f'{origin}: {spelled(path)} is no collection')
+        return point[1]
+
+    def _literal(self, literal, scope, origin, item):
+        """`<a, b>`: the members that the paths name, in their order of creation, each once. One that
+        names a member twice is an error of the setup (`fail`, kind `member_twice`)."""
+        found, template = {}, None
+        for path in literal.items:
+            point = self.resolve(path, scope, origin, item)
+            if point[0] != 'member':
+                raise Outside(f'{origin}: {spelled(path)} in a literal is no member')
+            owner, row = self.program.member(point[1])
+            template = owner.name
+            if point[1] in found:
+                self.fail(
+                    SimulationError(
+                        f'{origin}: the literal {spelled(Path(literal))} names {point[1]} twice',
+                        kind='member_twice',
+                    )
+                )
+            found[point[1]] = row
+        ids = sorted(found, key=found.get)
+        return Entries(
+            template, tuple(('member', id) for id in ids), (None,) * len(ids), tuple(found[id] for id in ids)
+        )
+
+    def _where(self, entries, test, scope, origin):
+        """The entries that a where test keeps: its constant parts folded, the rest per entry. Over
+        flows, the comparisons of their ends are answered for each flow (`_ends`)."""
+        reverse = self._reverse(entries, test, scope)
+        if reverse is not None:
+            return reverse
+        points, tests, keys, ends, answered = [], [], [], None, {}
+        for point, before, key in zip(entries.points, entries.tests, entries.keys):
+            if point[0] == 'value':
+                raise Outside(
+                    f'{origin}: a where over values, which the language leaves out: a collection holds '
+                    'entities, flows or occurrences; put the value on a member and reduce the field'
+                )
+            if point[0] == 'flow':
+                if ends is None:
+                    ends = self._ends(test, scope, origin)
+                if point not in answered:
+                    answered[point] = ends.bind(self, point)
+                node = answered[point]
+            elif point[0] == 'member':
+                node = self.node(test, scope, origin, item=point)
+            else:
+                raise InternalFault(
+                    f'{origin}: a where over a collection of {point[0]}s, which the check passed'
+                )
+            if not nodes.names(node):
+                if not evaluate(node, {}, self.units):
+                    continue
+                node = None
+            if before is not None and node is None:
+                node = before
+            elif before is not None:
+                # A where of a where keeps both tests, in order: one flat conjunction, so a chain of
+                # narrowings (`c2 = c1.where(...)`) makes no deeper node (re-audit 15).
+                terms = (
+                    [*before.values] if isinstance(before, nodes.BoolOp) and before.op == 'and' else [before]
+                )
+                if node not in terms:
+                    terms.append(node)
+                node = nodes.boolean('and', terms)
+            points.append(point)
+            tests.append(node)
+            keys.append(key)
+        return Entries(entries.template, tuple(points), tuple(tests), tuple(keys))
+
+    def _reverse(self, entries, test, scope):
+        """The entries of `T.instances.where(link == this)` from the reverse index of the link, or
+        None for any other test."""
+        node = test.node
+        if scope is None or not isinstance(node, nodes.Compare) or list(node.ops) != ['eq']:
+            return None
+        if not all(isinstance(part, nodes.Ref) for part in node.operands):
+            return None
+        reads = [test.read(part.name) for part in node.operands]
+        this = [read for read in reads if read == Path(This())]
+        linked = [read for read in reads if isinstance(read, Path) and isinstance(read.start, Item)]
+        if len(this) != 1 or len(linked) != 1 or len(linked[0].steps) != 1:
+            return None
+        if not entries.whole:
+            return None
+        pool, field = self.pools[entries.template], linked[0].steps[0]
+        if field not in pool.links or pool.links[field][0] != scope[0].name:
+            return None
+        rows = pool.back(field).of(scope[1]).tolist()
+        return Entries(
+            entries.template,
+            tuple(entries.points[row] for row in rows),
+            (None,) * len(rows),
+            tuple(entries.keys[row] for row in rows),
+        )
+
+    def _dynamic_where(self, source, start, scope, origin):
+        """Bind the enclosing operands now and the fields of each new member on demand."""
+        if source[2]:
+            raise Outside(f'{origin}: a where needs a collection of members')
+        if source[1][0] == 'flows':
+            test = self._ends(start.test, scope, origin)
+        else:
+            test = MemberFilter(lambda plan, point: plan.node(start.test, scope, origin, item=point))
+        return (*source[:3], replace(test, before=source[3]), source[4])
+
+    def _ends(self, test, scope, origin):
+        """The test of a where over flows (`collections.MemberFilter`): each comparison of an end of the
+        member (`item.source`, `item.sink`) by `==` or `!=` with a stored number of the scope, or
+        with the member's other end, is an atom that each flow answers by identity; the rest of the
+        test is bound as any expression of the scope. An end read in any other way is refused."""
+        atoms = []
+
+        def end(part):
+            read = test.read(part.name) if isinstance(part, nodes.Ref) else None
+            return isinstance(read, Path) and isinstance(read.start, Item)
+
+        def side(part):
+            read = test.read(part.name)
+            if end(part):
+                if read.steps not in (('source',), ('sink',)):
+                    raise InternalFault(
+                        f'{origin}: {spelled(read)} in a where over flows, which the check passed'
+                    )
+                return ('end', read.steps[0])
+            point = self.resolve(read, scope, origin) if isinstance(read, Path) else None
+            found = self.values.get(point[1]) if point is not None and point[0] == 'value' else None
+            if found is None or found.kind != STATE or found.boolean:
+                raise InternalFault(
+                    f'{origin}: {spelled(read)} beside an end of a flow, which the check passed'
+                )
+            return ('store', point[1])
+
+        def folded(node):
+            if isinstance(node, nodes.Compare) and any(end(part) for part in node.operands):
+                if list(node.ops) not in (['eq'], ['ne']) or not all(
+                    isinstance(part, nodes.Ref) for part in node.operands
+                ):
+                    raise InternalFault(
+                        f'{origin}: {nodes.notation(node)} of an end of a flow, which the check passed'
+                    )
+                atoms.append((node.ops[0], *(side(part) for part in node.operands)))
+                return nodes.ref(f'?{len(atoms) - 1}')
+            if isinstance(node, nodes.Ref):
+                if end(node):
+                    raise InternalFault(
+                        f'{origin}: an end of a flow alone in a where, which the check passed'
+                    )
+                return node
+            if isinstance(node, nodes.Const):
+                return node
+            if isinstance(node, nodes.Unary):
+                return nodes.unary(node.op, folded(node.operand))
+            if isinstance(node, nodes.Binary):
+                return nodes.binary(node.op, folded(node.left), folded(node.right))
+            if isinstance(node, nodes.Compare):
+                return nodes.compare(node.ops, [folded(part) for part in node.operands])
+            if isinstance(node, nodes.BoolOp):
+                return nodes.boolean(node.op, [folded(part) for part in node.values])
+            if isinstance(node, nodes.IfElse):
+                return nodes.if_else(*(folded(part) for part in (node.test, node.body, node.orelse)))
+            return nodes.call(node.function, [folded(part) for part in node.args])
+
+        node = folded(test.node)
+        left = nodes.names(node)
+        rest = Expr(node, tuple((name, read) for name, read in test.reads if name in left))
+        answered = [f'?{k}' for k in range(len(atoms))]
+        bound = self._bound(rest, scope, origin, answered=answered)[0]
+        outer = {name: nodes.ref(name) for name in nodes.names(bound) if name not in answered}
+
+        def bind(plan, point):
+            if not atoms:
+                return bound
+            connection = plan.connections[point[1]]
+            ends = {
+                'source': connection.source if connection.source is not None else ('SOURCE',),
+                'sink': connection.sink if connection.sink is not None else ('SINK',),
+            }
+            names = dict(outer)
+            for k, (op, *sides) in enumerate(atoms):
+                a, b = (ends[field] if kind == 'end' else field for kind, field in sides)
+                names[f'?{k}'] = nodes.const((a == b) == (op == 'eq'))
+            return _renamed(bound, names)
+
+        return MemberFilter(bind)
+
+    def member_test(self, keep, point):
+        """The test of a where over members that change in a run (`collections.MemberFilter`), bound
+        to one member that this plan holds: bound once, and kept with the where, so that its id names
+        it while the plan lasts."""
+        key = (id(keep), point)
+        found = self._member_tests.get(key)
+        if found is None:
+            found = self._member_tests[key] = (keep.bind(self, point), keep)
+        return found[0]
+
+    def _derived_name(self, read, scope, item):
+        """The engine name of a reduction or a keyed read: its spelling, after the member that it
+        reads through `this` and the member of a where that it reads through `item`."""
+        owner = scope[2].id if scope is not None and _uses(read, This) else ''
+        if scope is not None and len(scope) > 3 and _uses(read, Local):
+            owner = scope[3].owner
+        if item is not None and _uses(read, Item):
+            owner = f'{owner}@{item[1]}'
+        key = (owner, read)
+        if key in self._derived:
+            return key, self._derived[key]
+        name = f'{owner}|{spelled(read)}'
+        while name in self.values:
+            name += "'"
+        return key, name
+
+    def _reduction(self, read, scope, origin, item):
+        """The engine name of a reduction, which the plan holds in `reductions`."""
+        key, name = self._derived_name(read, scope, item)
+        if key in self._derived:
+            return name
+        point = self.resolve(read.source, scope, origin, item)
+        if point[0] == 'dynamic':
+            return self._dynamic(read, read.op, point[1], point[2], scope, item, *point[3:])
+        entries = self._many(read.source, scope, origin, item)
+        names = entries.names
+        if names is None and (
+            read.op != 'count' or any(point[0] not in ('member', 'flow') for point in entries.points)
+        ):
+            raise InternalFault(f'{origin}: {spelled(read)} of members or flows, which the check passed')
+        if names is not None and not entries.points and read.op == 'count':
+            names = None
+        self._derived[key] = name
+        reduction = Collection(name, read.op, spelled(read), tests=entries.tests, names=names)
+        unit = self._unit_of(names[0]) if names and read.op in ('sum', 'min', 'max') else ''
+        boolean = read.op in ('any', 'all')
+        if self._fixed_tests(entries.tests):
+            self._collect(reduction, unit, boolean)
+        else:
+            fallback = None
+            if read.op in ('min', 'max'):
+                # An extremum has no identity. Repeating a retained value preserves its answer.
+                # If none qualifies, the lookup raises at the read, just like an empty extremum.
+                selected = f'{name}|retained'
+                retained = Collection(
+                    selected,
+                    'at',
+                    f'{reduction.spelled}: {read.op} of an empty collection',
+                    tests=entries.tests,
+                    keys=tuple(range(len(names))),
+                    names=names,
+                    key=nodes.const(len(names)),
+                )
+                self._collect(retained, unit)
+                fallback = nodes.ref(selected)
+            self._add(Value(name, None, FORMULA, reduction.formula(fallback), unit, boolean))
+        return name
+
+    def _keyed(self, path, scope, origin, item):
+        """The engine name of a keyed read `.at(x)` and the steps after it, which the plan holds in
+        `keyed`."""
+        key, name = self._derived_name(path, scope, item)
+        if key in self._derived:
+            return name
+        lookup = path.start
+        by_time = isinstance(lookup.key.node, nodes.Ref) and isinstance(
+            lookup.key.read(lookup.key.node.name), Time
+        )
+        # The members of a collection that reads no `this` are the same for every member that reads
+        # it with its own key: they are found once, and shared (`_members_part`).
+        shared = not any(_uses(lookup.source, kind) for kind in (This, Item, Local))
+        found = self._shared.get((lookup.source, path.steps)) if shared else None
+        if found is None:
+            source = self.resolve(lookup.source, scope, origin, item)
+            if source[0] == 'dynamic':
+                if source[2]:
+                    raise Outside(f'{origin}: {spelled(path)} needs a collection of members')
+                timed = by_time and source[1][0] == 'occurrences' and source[4] is None
+                selector = None if timed else self.node(lookup.key, scope, origin, item)
+                return self._dynamic(
+                    path, 'at', source[1], path.steps, scope, item, *source[3:], selector=selector
+                )
+            entries = self._many(lookup.source, scope, origin, item)
+            points = entries.points
+            chain = self.paths.of(path, self._checked(scope, item)).chain
+            for step, stepped in zip(path.steps, chain[1:], strict=True):
+                points = tuple(self._step(point, step, stepped, origin) for point in points)
+            if any(point[0] != 'value' for point in points):
+                raise InternalFault(
+                    f'{origin}: {spelled(path)} reads a member or a flow whole, and the check passed it'
+                )
+            found = (entries.tests, entries.keys, tuple(point[1] for point in points), lookup.source)
+            if shared:
+                # The same source, written again (each member's own formula), is the same collection.
+                self._shared[(lookup.source, path.steps)] = found
+        tests, keys, names, _ = found
+        x = self.node(lookup.key, scope, origin, item)
+        self._derived[key] = name
+        unit = self._unit_of(names[0]) if names else ''
+        boolean = bool(names) and self.values[names[0]].boolean
+        self._collect(
+            Collection(
+                name, 'at', spelled(path), tests=tests, keys=keys, names=names, key=x, by_time=by_time
+            ),
+            unit,
+            boolean,
+        )
+        return name
+
+    def _dynamic(self, read, op, source, steps, scope, item, keep=None, by=None, selector=None):
+        """The engine name of a read of a collection whose members change in a run; `keep` is the test
+        of a where over its flows (`_ends`)."""
+        key, name = self._derived_name(read, scope, item)
+        if key in self._derived:
+            return name
+        self._derived[key] = name
+        unit, boolean = self._projected_type(source, tuple(steps))
+        if op in ('any', 'all', 'count', 'latest'):
+            unit, boolean = '', op in ('any', 'all')
+        self._collect(
+            Collection(
+                name, op, spelled(read), key=selector, source=source, steps=tuple(steps), keep=keep, by=by
+            ),
+            unit,
+            boolean,
+        )
+        return name
+
+    def _collect(self, collection, unit, boolean=False, key=None):
+        """Hold a read of a collection (`collections.Collection`) in `collections`, with its value."""
+        self.collections[collection.name] = collection
+        if collection.dynamic:
+            kind = DYNAMIC
+        elif collection.selects:
+            kind = LOOKUP
+        else:
+            kind = REDUCE
+        self._add(Value(collection.name, key, kind, None, unit, boolean))
+
+    def _projected_type(self, source, steps):
+        """Unit and boolean kind of a projected value, including before the first member arrives."""
+        if not steps:
+            return '', False
+        field = steps[0]
+        if source[0] == 'flows':
+            if steps in (('request',), ('capacity',), ('actual_rate',)):
+                return self._unit_of(self.ends[source[1:]].request), False
+        elif len(steps) == 1:
+            if field in ('done', 'active'):
+                return '', True
+            if field == 'started':
+                return 'h', False
+            event = self.events[(source[1], source[2])][3]
+            part = next((part for part in (*event.params, *event.locals) if part.name == field), None)
+            if isinstance(part, p.Value):
+                return _type_of(part.type)
+        return '', False
+
+    def project(self, point, steps):
+        """The engine name that the steps from a member of a dynamic collection name. A refusal that
+        the steps meet (a capacity that a flow of an endpoint leaves out) names the member, whose read
+        the run makes as it goes."""
+        point = self.steps(point, steps, 'a member of a collection that changes in the run')
+        if point[0] != 'value':
+            raise InternalFault(f'{point}: a member of a collection read whole, and the check passed it')
+        return point[1]
+
+    def _unit_of(self, name):
+        value = self.values.get(name)
+        return value.unit if value is not None else ''
+
+    def _source(self, source, scope, origin):
+        """What a draw draws: a distribution written in place, or the engine name of a
+        distribution-valued value."""
+        if isinstance(source, Distribution):
+            return source
+        point = self.resolve(source, scope, origin)
+        if point[0] != 'value' or point[1] not in self.distributions:
+            raise InternalFault(f'{origin}: a draw of {spelled(source)}, which holds no distribution')
+        return point[1]
+
+    def _draw(self, read, scope, origin):
+        """The engine name of a draw (`Drawn`), keyed by its owner and its site."""
+        owner = self.owner_of(scope)
+        name = f'{owner}|{read.site}'
+        if name not in self.draws:
+            self.draws[name] = Drawn(name, self._source(read.source, scope, origin), read.site, owner)
+        return name
+
+    def _stored(self, read, path, scope, origin, item):
+        """The engine name of the stored value that `elapsed` reads: a value that a run holds (an
+        input, a stored value, a link or a captured setting), of a member, of the root or of an
+        occurrence."""
+        point = self.resolve(path, scope, origin, item)
+        found = self.values.get(point[1]) if point[0] == 'value' else None
+        if found is None or found.kind not in STARTS:
+            self.fail(
+                SimulationError(
+                    f'{origin}: {spelled(read)} reads a stored value, and {spelled(path)} is none',
+                    kind='not_stored',
+                )
+            )
+            return None
+        return point[1]
+
+    def _changed(self, read, scope, origin, item):
+        """The engine name of the time at which the value that `elapsed` reads last changed at a
+        commit (a value of kind CHANGED)."""
+        stored = self._stored(read, read.value, scope, origin, item)
+        if stored is None:
+            return 't'  # the run fails at its start
+        name = f'{stored}|changed'
+        if name not in self.values:
+            self._add(Value(name, None, CHANGED, None, ''))
+            self.changed[name], self.changed_of[stored] = stored, name
+        return name
+
+    def _described(self, distribution, which):
+        """The engine name of the mean or the standard deviation of a distribution-valued value (a
+        value of kind DESCRIBED, recorded under its path: it reads no draw, and changes when a stage
+        replaces the distribution)."""
+        name = f'{distribution}.{which}'
+        if name not in self.values:
+            found = self.distributions[distribution]
+            if found.family == 'categorical':
+                raise InternalFault(f'{distribution}: the {which} of a categorical, which the check passed')
+            owner, _, field = distribution.rpartition('.') if '.' in distribution else ('', '', distribution)
+            self._add(Value(name, Key(owner, (field, which)), DESCRIBED, None, found.unit))
+            self.described[name] = (distribution, which)
+            self.described_of.setdefault(distribution, []).append(name)
+        return name
+
+    # ---- what a value reads --------------------------------------------------------------------------
+
+    def reads(self, name):
+        """The names that the value `name` reads, directly (a read of a collection: what it reads,
+        `Collection.reads`, but of a keyed read of resolved entries what can change of what it reads,
+        `lookup_reads`)."""
+        collection = self.collections.get(name)
+        if collection is not None and not collection.indexed:
+            return collection.reads(self)
+        if collection is not None:
+            chosen = self.chosen(name)
+            if chosen is not None:
+                return set() if chosen is False else {chosen}  # a constant key reads its entry alone
+            found = self.lookup_reads(name)
+            return set(found.leaves | found.formulas | found.stepped) - {name}
+        if name in self.changed:
+            return {self.changed[name]}
+        node = self.values[name].node
+        return set() if node is None else set(nodes.names(node)) - {'t'}
+
+    def members_ever(self, source):
+        """The points of every member that a dynamic collection had in the run so far."""
+        if source[0] == 'occurrences':
+            return self.members(source)
+        return [('flow', connection) for connection in self.end_history.get((source[1], source[2]), ())]
+
+    occurrence_of = staticmethod(occurrence_owner)
+
+    def members_at(self, source, value, t=None):
+        """The points of the members of a dynamic collection at the time at which `value` reads: the
+        occurrences that have started, or the connections of members and of active occurrences.
+        `value(name)` raises LookupError for a value that does not exist yet."""
+        if source[0] == 'occurrences':
+            history = self.members(source)
+            if t is not None:
+                return history.through(t)
+
+            def future(point):
+                try:
+                    value(f'{point[1]}.started')
+                except LookupError:
+                    return True
+                return False
+
+            return history.prefix(bisect_right(history, False, key=future))
+        found = []
+        for point in self.members_ever(source):
+            owner = self.occurrence_of(point[1])
+            if owner is not None:
+                try:
+                    if not value(f'{owner}.active'):
+                        continue
+                except LookupError:
+                    continue
+            found.append(point)
+        return found
+
+    def expanded(self, name):
+        """What a value reads through formulas and reductions (`Expanded`): a formula and a read of
+        resolved entries are followed, any other value is a leaf. Each is found once, after what it
+        reads (`walked`): a read of one that is not found yet inside the finding of another asks for
+        it (`Pending`)."""
+        found = self._expanded.get(name)
+        if found is not None:
+            if found is _VISITING:
+                raise SimulationError(f'{name}: a formula that reads itself', kind='reads_itself')
+            return found
+        if name == 't':
+            return Expanded(time=True)
+        value = self.values.get(name)
+        collection = self.collections.get(name)
+        if value is None or (value.kind != FORMULA and (collection is None or collection.dynamic)):
+            return Expanded(leaves=frozenset({name}))
+        if 'expanding' in self._busy:
+            raise Pending(name)
+        return walked(self._expansion_of(name))
+
+    def _expansion_of(self, name):
+        """The computation of `expanded(name)` (`walked`): found again once each expansion that it
+        asks for is found."""
+        self._expanded[name] = _VISITING
+        value = self.values[name]
+        collection = self.collections.get(name)
+        try:
+            if collection is not None and not collection.selects:
+                # Keep our place while the walker expands a member of a wide reduction.
+                parts = []
+                for read in self.reads(name):
+                    self._busy.add('expanding')
+                    try:
+                        part = self.expanded(read)
+                    except Pending:
+                        part = yield self._expansion_of(read)
+                    parts.append(part)
+                found = Expanded.union(parts)
+            else:
+                while True:
+                    self._busy.add('expanding')
+                    try:
+                        found = (
+                            self.expansion(value.node) if value.kind == FORMULA else self.lookup_reads(name)
+                        )
+                        break
+                    except Pending as pending:
+                        (read,) = pending.names
+                        yield self._expansion_of(read)
+        except BaseException:
+            self._expanded.pop(name, None)
+            raise
+        finally:
+            self._busy.discard('expanding')
+        if collection is not None and collection.selects and self.stepped(name):
+            found = Expanded(found.leaves, found.formulas, found.stepped | {name}, found.time)
+        elif collection is not None and collection.selects:
+            # Any other keyed read is evaluated where it is read, from what it reads: it is a leaf
+            # beside them, so that what holds values between moments holds it too.
+            found = Expanded(found.leaves | {name}, found.formulas, found.stepped, found.time)
+        else:
+            found = Expanded(found.leaves, found.formulas | {name}, found.stepped, found.time)
+        self._expanded[name] = found
+        return found
+
+    def expansion(self, node):
+        """What a node reads through formulas and reductions (`Expanded`). Of a node that reads one name
+        (with the time or not), it is what that name reads (`expanded`): no set is copied. Of a node
+        that reads several, it is kept from its second read on, when its names all have their values,
+        until a commit defines a value again (`define`). So the definition of a formula, which only its
+        expansion reads, keeps no copy of what its names read, and a node that many values read is
+        found twice."""
+        found = self._expansions.get(node)
+        if found is not None:
+            return found
+        names = nodes.names(node)
+        read = sorted(names - {'t'})
+        if len(read) == 1:
+            found = self.expanded(read[0])
+            if 't' in names and not found.time:
+                found = Expanded(found.leaves, found.formulas, found.stepped, True)
+            return found
+        found = Expanded.union([Expanded(time='t' in names), *(self.expanded(name) for name in read)])
+        if all(name == 't' or name in self.values for name in names):
+            if node in self._read_once:
+                self._read_once.discard(node)
+                self._expansions[node] = found
+            else:
+                self._read_once.add(node)
+        return found
+
+    def expansion_of(self, names):
+        """What several values read through formulas and reductions (`Expanded`)."""
+        return Expanded.union(self.expanded(name) for name in names)
+
+    def rigid(self, flow, held):
+        """Whether a flow provably never carries more than its request now: its capacity is its
+        request at every state, or both hold between moments and the capacity holds at most the
+        request (`held(name)` gives what a captured setting or an input holds now, which a stage may
+        have written). The capacity is the request at every state where both give one value
+        (`formula(this.use.request)` gives the request: `meaning`), or are formulas of one
+        expression."""
+        if flow.capacity is None:
+            return False
+        request, capacity = self.meaning(flow.request), self.meaning(flow.capacity)
+        if request.name == capacity.name:
+            return True
+        if request.kind == FORMULA or capacity.kind == FORMULA:
+            return request.kind == capacity.kind and request.node == capacity.node
+        if request.kind in (CAPTURE, INPUT) and capacity.kind in (CAPTURE, INPUT):
+            return float(held(capacity.name)) <= float(held(request.name))
+        return False
+
+    def meaning(self, name):
+        """The value that a name gives at every state: its own, or, for a formula that only names
+        another value, what that value gives."""
+        value, seen = self.values[name], {name}
+        while (
+            value.kind == FORMULA
+            and isinstance(value.node, nodes.Ref)
+            and value.node.name in self.values
+            and value.node.name not in seen
+        ):
+            seen.add(value.node.name)
+            value = self.values[value.node.name]
+        return value
+
+    # ---- the connected sets ---------------------------------------------------------------------
+
+    def settings_of(self, flow):
+        """The engine names of what a flow's value reads: the request and capacity of each of its
+        connections, and the request and capacity of the endpoints at their ends."""
+        return list(dict.fromkeys(name for c in flow.connections for name in self.connection_settings(c)))
+
+    def connection_settings(self, connection):
+        """The rate settings of one physical connection and its two endpoints."""
+        yield connection.request
+        if connection.capacity is not None:
+            yield connection.capacity
+        for side, store in zip(SIDES, (connection.source, connection.sink)):
+            end = self.ends.get((store, side))
+            if end is not None:
+                yield end.request
+                if end.capacity is not None:
+                    yield end.capacity
+
+    def settled(self, end):
+        """Whether an endpoint has a capacity or a request that is not left out, or one that a run can
+        give it: a statement that sets its request or its capacity (an edit changes stored values
+        only). The way of its sets follows what a run can make of it, not its start value."""
+        request = self.values[end.request]
+        return (
+            end.capacity is not None
+            or (end.store, end.side) in self._set_ends
+            or not (isinstance(request.node, nodes.Const) and request.node.value == 0)
+        )
+
+    def _moving(self):
+        """The stores that the flows of the program meet, whose levels move: the connected sets of the
+        program (`sets`) connect their flows (see the module)."""
+        return {
+            end
+            for flow in self.flows.values()
+            for connection in flow.connections
+            for end in (connection.source, connection.sink)
+            if end
+        }
+
+    def incident(self, store, side):
+        """The connections present at a side of a store now, in their order of creation."""
+        found = self.end_flows if self.dynamic_ends else self._incident
+        return tuple(found.get((store, side), ()))
+
+    def members(self, source):
+        """The points of the members of a dynamic collection now: every occurrence of an event that
+        has started, or the connections present at an endpoint."""
+        if source[0] == 'occurrences':
+            return self.occurrences[source[1:]]
+        endpoint = source[1:]
+        if endpoint not in self._end_points:
+            self._end_points[endpoint] = tuple(('flow', c) for c in self.end_flows.get(endpoint, ()))
+        return self._end_points[endpoint]
+
+    def settings_reads(self, flow):
+        """What the settings of a flow read (`Expanded`), through the members of their dynamic reads
+        now (`reads_now`)."""
+        found = self.reads_now(self.expansion_of(self.settings_of(flow)))
+        if flow.kind == DIRECTED and flow.source is None and flow.sink is None:
+            return found
+        return self.field_inputs(found)
+
+    def inputs_now(self, found):
+        """What an expansion reads now: through its dynamic reads (`reads_now`) and through the fields of
+        the rates that it reads (`field_inputs`). The one rule for what an input reads at this time."""
+        return self.field_inputs(self.reads_now(found)) if found.leaves else found
+
+    def field_inputs(self, found):
+        """The leaves of a stock's field. A rate defined solely by its request and capacity is
+        arithmetic on the trial state, including when that field changes the stock it reads."""
+        formulas = set()
+        parts, pending = [found], list(found.leaves)
+        while pending:
+            name = pending.pop()
+            value = self.values.get(name)
+            if value is None or value.kind != RATE or value.node is None or name in formulas:
+                continue
+            formulas.add(name)
+            inner = self.reads_now(self.expansion(value.node))
+            pending.extend(inner.leaves)
+            parts.append(inner)
+        if not formulas:
+            return found
+        all_reads = Expanded.union(parts)
+        return Expanded(
+            all_reads.leaves - formulas, all_reads.formulas | formulas, all_reads.stepped, all_reads.time
+        )
+
+    def reads_now(self, found):
+        """An expansion with what the members of its dynamic reads project now, and what those read,
+        beside the names of the dynamic reads themselves: the expansion itself, where it has none."""
+        seen, pending = set(), [leaf for leaf in found.leaves if self._changing(leaf)]
+        if not pending:
+            return found
+        parts = [found]
+        while pending:
+            name = pending.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            for consulted_name in sorted(self.collections[name].consulted(self)):
+                inner = self.expanded(consulted_name)
+                parts.append(inner)
+                pending += [leaf for leaf in inner.leaves if self._changing(leaf)]
+        return Expanded.union(parts)
+
+    def reads_none_of(self, node, names, found):
+        """Whether what a node reads now holds none of `names` (`t` for the time): the leaves of
+        `reads_now(field_inputs(expansion(node)))`, and the time if that reads it. The linear form of a
+        trigger asks this of each of its parts (`triggers._form`). A node reads now what its names read
+        now, together. A formula reads what its definition reads; a reduction, what its entries, their
+        keys and their tests read (`reads`, as `_expansion_of` follows them); any other value, what
+        each leaf of its expansion reads now. So each node and each name is found once (`found` keeps
+        them, for calls with these `names` while the members of the dynamic reads do not change), and
+        a part of a chain of formulas costs the names that it reads, not the length of the chain."""
+        known = found.get(node)
+        if known is None:
+            known = walked(self._none_in_node(node, names, found))
+        return known
+
+    def _none_in_node(self, node, names, found):
+        """The computation of `reads_none_of` for a node (`walked`): the time, then its names."""
+        read = nodes.names(node)
+        known = not ('t' in read and 't' in names)
+        if known:
+            known = yield from self._none_in_names(sorted(read - {'t'}), names, found)
+        found[node] = known
+        return known
+
+    def _none_in_names(self, read, names, found):
+        """The computation of `reads_none_of` for the names `read` (`walked`), each kept in `found`: of a
+        formula, its definition; of a reduction, each of its reads (both found after them); of any
+        other value (a leaf of its own, a keyed read), each leaf of its expansion, through what that
+        leaf reads now (`reads_now`, `field_inputs`), found at once."""
+        for name in read:
+            known = found.get(name)
+            if known is None:
+                expanded = self.expanded(name)
+                if name not in expanded.formulas:  # no formula and no reduction (`_expansion_of`)
+                    known = not (expanded.time and 't' in names) and all(
+                        self._none_in_leaf(leaf, names) for leaf in sorted(expanded.leaves)
+                    )
+                elif name not in self.collections:  # a formula
+                    definition = self.values[name].node
+                    known = found.get(definition)
+                    if known is None:
+                        known = yield self._none_in_node(definition, names, found)
+                else:  # a reduction
+                    known = yield self._none_in_names(sorted(self.reads(name)), names, found)
+                found[name] = known
+            if not known:
+                return False
+        return True
+
+    def _none_in_leaf(self, leaf, names):
+        """Whether what a leaf of an expansion reads now (`reads_now`, `field_inputs`) holds none of
+        `names` (`reads_none_of`)."""
+        now = self.reads_now(self.field_inputs(Expanded(leaves=frozenset({leaf}))))
+        return not (now.time and 't' in names) and now.leaves.isdisjoint(names)
+
+    def _changing(self, name):
+        """Whether `name` is a read of a collection whose members change in a run."""
+        collection = self.collections.get(name)
+        return collection is not None and collection.dynamic
+
+    def _settling(self, name):
+        """Whether `name` is a read of the actual rates or the served fractions of the flows of an
+        endpoint whose flows change in a run, which settles with them."""
+        collection = self.collections.get(name)
+        return collection is not None and collection.reads_rates
+
+    def connect(self, flows, moving, solvers=None):
+        """The connected sets of some flows (`Connected`): a flow joins the stores at its ends and
+        the stores of `moving` that its settings read (through formulas, reductions and the members
+        of dynamic reads), and the flows that one declared solver determines are one set, with the
+        solver, whose way is `DECLARED`; a solver that determines no flow of `flows` is a set of its
+        own when it is one of `solvers` (all of them when that is None). A set that two solvers
+        would share fails, naming both: one solver must own the joint decision. A setting that reads
+        an actual rate, a served fraction or a result of another set makes the set settle after that
+        one; of its own set, it is a relation between the unknowns of one calculation, which only a
+        declared solver can state, as a relation of its own."""
+        parent = {}
+
+        def root(item):
+            parent.setdefault(item, item)
+            while parent[item] != item:
+                parent[item] = parent[parent[item]]
+                item = parent[item]
+            return item
+
+        def join(a, b):
+            parent[root(a)] = root(b)
+
+        joined = {}  # the stores of `moving` that some leaves read -> the same, joined once
+
+        def moving_of(leaves):
+            """The stores of `moving` among some leaves. The first time that a set of such stores
+            comes, they are joined together: what reads them joins the first of them."""
+            stores = frozenset(filter(moving.__contains__, leaves))
+            found = joined.get(stores)
+            if found is None:
+                found = joined[stores] = tuple(stores)
+                for a, b in pairwise(found):
+                    join(('store', a), ('store', b))
+            return found
+
+        reads, near = {}, {}  # near: the stores of `moving` that a flow's settings or a problem read
+        storeless = set()
+        for name in flows:
+            flow = self.flows[name]
+            root(name)
+            for connection in flow.connections:
+                for end in (connection.source, connection.sink):
+                    if end is not None:
+                        join(('store', end), name)
+            found = reads[name] = self.settings_reads(flow)
+            if flow.kind == DIRECTED and flow.source is None and flow.sink is None:
+                storeless.add(name)
+            elif stores := near.setdefault(name, moving_of(found.leaves)):
+                join(('store', stores[0]), name)
+            if name in self.solved_flows:
+                join(('solver', self.solved_flows[name]), name)
+        problems = {}  # what the problem of each solver reads beyond the settings of its flows
+        mine = {item[1] for item in parent if isinstance(item, tuple) and item[0] == 'solver'}
+        for sid in sorted(mine | set(self.solvers if solvers is None else solvers)):
+            root(('solver', sid))
+            found = problems[sid] = self.field_inputs(
+                self.reads_now(Expanded.union(self.expansion(node) for node in self.solvers[sid].nodes(self)))
+            )
+            if stores := near.setdefault(('solver', sid), moving_of(found.leaves)):
+                join(('store', stores[0]), ('solver', sid))
+        sets, stores_of, owner = {}, {}, {}
+        for item in list(parent):
+            if isinstance(item, tuple) and item[0] == 'solver':
+                key = root(item)
+                sets.setdefault(key, ([], []))
+                if key in owner:
+                    self.fail(
+                        SimulationError(
+                            f'two solvers meet in one calculation: {owner[key]} and {item[1]}; one solver '
+                            'must own the joint decision',
+                            kind='two_solvers',
+                        )
+                    )
+                owner[key] = item[1]
+        added = set()  # (a set, the id of some stores that `moving_of` joined): added once
+
+        def add(key, stores):
+            if stores and (key, id(stores)) not in added:
+                added.add((key, id(stores)))
+                stores_of.setdefault(key, set()).update(stores)
+
+        for sid in problems:
+            add(root(('solver', sid)), near[('solver', sid)])
+        for name in flows:
+            sets.setdefault(root(name), ([], []))[1].append(name)
+            for connection in self.flows[name].connections:
+                for end in (connection.source, connection.sink):
+                    if end is not None:
+                        stores_of.setdefault(root(name), set()).add(end)
+            if name not in storeless:
+                add(root(name), near[name])
+        place = self._place_of()
+        for key, (stores, _) in sets.items():
+            stores.extend(sorted(stores_of.get(key, ()), key=place))
+        made = []
+        for key, (stores, members) in sets.items():
+            sid = owner.get(key)
+            found = Expanded.union(reads[flow] for flow in members)
+            own = {f'{flow}.actual_rate' for flow in members} | {
+                f'{flow}.served_fraction' for flow in members
+            }
+            for flow in members:
+                own |= {f'{c.name}.actual_rate' for c in self.flows[flow].connections}
+            rates = {leaf for leaf in found.leaves if self._is_rate(leaf) or leaf in self.results}
+            rates |= {leaf for leaf in found.leaves if self._settling(leaf)}
+            results = self.solvers[sid].values if sid is not None else ()
+            own |= set(results)
+            mine = sorted(rates & own) + sorted(leaf for leaf in rates if self._rate_of_store(leaf, stores))
+            if mine:
+                self.fail(
+                    SimulationError(
+                        f'{members[0] if members else sid}: a request or a capacity that reads {mine[0]}, an '
+                        'unknown of its own calculation: a relation between rates needs a declared solver, '
+                        'which states it as a constraint',
+                        kind='rate_relation',
+                    )
+                )
+            if sid is not None:
+                # The problem of the solver reads its relations, objectives and the domains of its
+                # results too; its own unknowns are no inputs.
+                found = Expanded.union([self.reads_now(found), problems.get(sid) or Expanded()])
+                rates = {
+                    leaf
+                    for leaf in found.leaves
+                    if leaf not in own
+                    and (self._is_rate(leaf) or leaf in self.results or self._settling(leaf))
+                }
+            moves = found.time or any(leaf in moving for leaf in found.leaves)
+            settled = any(
+                self.settled(self.ends[(store, side)])
+                for store in stores
+                for side in SIDES
+                if (store, side) in self.ends
+            )
+            # A route and a flow with legs are unknowns of the network: lines or the sparse integrator.
+            directed = all(self.flows[flow].kind == DIRECTED for flow in members)
+            # A keyed read or a dynamic read that moves between moments is evaluated at each state: no
+            # component holds it as a number of its segment.
+            looked = any(
+                self.lookup_moves(leaf, moving) or self.dynamic_moves(leaf, moving)
+                for leaf in found.leaves | found.stepped
+            )
+            if sid is None and not stores and members and members[0] in storeless:
+                # A pipe with no stock of its own follows the changing stores on their installed
+                # segments. Their levels are dependencies in the same order as moving rate reads.
+                rates.update(leaf for leaf in found.leaves if leaf in moving)
+            group = Group(
+                (members or (sid,))[0],
+                sid is not None,
+                moves,
+                len(stores),
+                len(members) == 1 and directed,
+                directed,
+                settled,
+                looked,
+            )
+            try:
+                method = choose(group, self.configuration.method)
+            except SimulationError as refusal:
+                self.fail(refusal)
+                method = choose(group)  # the run stops at its start, with the refusal
+            way = DECLARED if method == MOVING_DECLARED else method
+            if sid is not None:
+                moves = method == MOVING_DECLARED
+            made.append(
+                Connected(
+                    tuple(stores),
+                    tuple(members),
+                    tuple(self.ordered(found.formulas)),
+                    tuple(sorted(found.stepped)),
+                    way,
+                    frozenset(rates),
+                    self._connection_reads(found, own),
+                    sid,
+                    results,
+                    moves,
+                    group,
+                )
+            )
+        return made
+
+    def _connection_reads(self, found, own):
+        """The full dependency list, including selection fields fixed for the run.
+
+        Stepper eligibility uses the smaller numeric expansion from lookup_reads. A field
+        can be fixed and still be consulted when selecting a row. `Collection.reads` supplies
+        the same conservative candidates to the planner and to selective recording.
+        """
+        names = found.leaves | found.formulas | found.stepped
+        pending = [name for name in names if self._indexed(name)]
+        seen = set()
+        extra = set()
+        while pending:
+            name = pending.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            if self.chosen(name) is not None:
+                continue  # the numeric expansion already includes the selected entry
+            for field in self.collections[name].reads() - names - extra:
+                extra.add(field)
+                part = self.expanded(field)
+                dependencies = part.leaves | part.formulas | part.stepped
+                extra.update(dependencies)
+                pending.extend(other for other in dependencies if self._indexed(other) and other not in seen)
+        names |= extra
+        return names - own
+
+    def _indexed(self, name):
+        """Whether `name` is a keyed read of resolved entries (`Collection.indexed`)."""
+        collection = self.collections.get(name)
+        return collection is not None and collection.indexed
+
+    def setting_ends(self, name):
+        """The endpoints (store, side) of the connections whose request or capacity is `name`."""
+        if len(self._settings_index[0]) != len(self.connections):
+            index = {}
+            for connection in self.connections.values():
+                for setting in (connection.request, connection.capacity):
+                    if setting is not None:
+                        for side, store in zip(SIDES, (connection.source, connection.sink)):
+                            if store is not None:
+                                index.setdefault(setting, []).append((store, side))
+            known, found = self._settings_index
+            known.clear()
+            known.update(self.connections)
+            found.clear()
+            found.update(index)
+        return self._settings_index[1].get(name, ())
+
+    def rates_of_flow(self, flow):
+        """The engine names of what the network gives of a flow, which other sets may read: its
+        actual rate or its served fraction, and the actual rates of the endpoints at its ends."""
+        found = self.flows[flow]
+        names = [f'{flow}.served_fraction' if found.kind == LEGS else f'{flow}.actual_rate']
+        for connection in found.connections:
+            for side, store in zip(SIDES, (connection.source, connection.sink)):
+                end = self.ends.get((store, side)) if store is not None else None
+                if end is not None:
+                    names.append(end.actual_rate)
+        return names
+
+    def _rate_of_store(self, name, stores):
+        """Whether a dynamic read is the actual rate of an endpoint of one of `stores`."""
+        dynamic = self.collections.get(name)
+        return (
+            dynamic is not None
+            and dynamic.dynamic
+            and dynamic.source[0] == 'flows'
+            and dynamic.source[1] in stores
+        )
+
+    def _place_of(self):
+        """The place of each value in `values`, as a key of a sort."""
+        if len(self._places) != len(self.values):
+            self._places.update((name, place) for place, name in enumerate(self.values))
+        return self._places.__getitem__
+
+    def ordered(self, formulas, ever=False):
+        """Formulas and reductions in an order in which each comes after those that it reads (with
+        `ever`, under any definition that it had in the run)."""
+        done, order = set(), []
+        formulas = set(formulas)
+        reads = self.reads_ever if ever else self.reads
+        # Depth first on an explicit stack: a name is placed once what it reads is.
+        for first in sorted(formulas, key=self._place_of()) if formulas else ():
+            stack, path = [(first, None)], set()
+            while stack:
+                name, waiting = stack[-1]
+                if waiting is None:
+                    if name in done:
+                        stack.pop()
+                        continue
+                    if name in path:
+                        raise SimulationError(f'{name}: a formula that reads itself', kind='reads_itself')
+                    path.add(name)
+                    waiting = [read for read in sorted(reads(name), reverse=True) if read in formulas]
+                    stack[-1] = (name, waiting)
+                if waiting:
+                    stack.append((waiting.pop(), None))
+                    continue
+                stack.pop()
+                path.discard(name)
+                done.add(name)
+                order.append(name)
+        return order
+
+
+class RunPlan(Plan):
+    """The plan of one run (see the module): the plan of its program, with a copy of each table that a
+    run changes, in the same order, which the run alone changes. It holds the occurrences that the run
+    declares and what each adds (`occurrence`), the definitions that its commits give (`define`), the
+    allocations of its endpoints (`allocate`), the connections present at each endpoint whose flows
+    change in a run (`present`), the stores that move (`moves`) and the declared scales that it
+    evaluates (`evaluated`). It also holds what its reads find once: the expansions, the members of
+    a dynamic read now, the test of a where bound to each member, and the like. A run makes one
+    (`Run`), and so does a restore of a run (`saved.restore`, through the run) and a reader of a
+    record (`record.Reader`). The plan of the program changes nothing."""
+
+    def __init__(self, plan):
+        # What a run only reads, as the plan holds it: the program and its configuration, the events,
+        # the triggers, the declared solvers, the assertions and the connected sets of the start.
+        vars(self).update(vars(plan))
+        # The units, the comparisons and the floors of the run, which read the run's tables.
+        self.units = copy(plan.units)
+        self.units.comparisons = plan.units.comparisons.copied(self.units, self.comparison_quantity)
+        self.floors = plan.floors.copied(self)
+        # What its occurrences add, and the state of the run besides (`run_state`).
+        self.comparison_scales = plan.comparison_scales.copy()
+        self.values, self.draws, self.flows = plan.values.copy(), plan.draws.copy(), plan.flows.copy()
+        self.distributions, self.collections = plan.distributions.copy(), plan.collections.copy()
+        self.changed, self.changed_of = plan.changed.copy(), plan.changed_of.copy()
+        self.described, self.described_of = plan.described.copy(), _lists(plan.described_of)
+        self.ends, self.rankings = plan.ends.copy(), plan.rankings.copy()
+        self.connections, self._parts = plan.connections.copy(), plan._parts.copy()
+        self._numbers, self.frames = plan._numbers.copy(), plan.frames.copy()
+        self._stores, self._derived = plan._stores.copy(), plan._derived.copy()
+        self.shared, self.stocks, self._set_ends = set(plan.shared), set(plan.stocks), set(plan._set_ends)
+        self.moving = set(plan.moving)
+        self.occurrences = {key: found.copied() for key, found in plan.occurrences.items()}
+        self.defined, self._definitions = _lists(plan.defined), list(plan._definitions)
+        self.end_flows, self.end_history = _lists(plan.end_flows), _lists(plan.end_history)
+        # What an occurrence declares passes through these, as it did as the plan was made; the makers
+        # of what it declares wait on `_declared` until its values are known (`end_of`).
+        self._given, self._copies = plan._given.copy(), list(plan._copies)
+        self._busy, self._declared = set(plan._busy), []
+        # What its reads find once.
+        self._nodes, self._points = plan._nodes.copy(), plan._points.copy()
+        self._member_tests = plan._member_tests.copy()
+        self._expanded, self._expansions = plan._expanded.copy(), plan._expansions.copy()
+        self._read_once = set(plan._read_once)
+        self._fixed_lookups, self._fixed_filters = plan._fixed_lookups.copy(), plan._fixed_filters.copy()
+        self._members, self._shared = plan._members.copy(), plan._shared.copy()
+        self._chosen_of = plan._chosen_of.copy()
+        self._collection_points, self._places = plan._collection_points.copy(), plan._places.copy()
+        self._end_points = plan._end_points.copy()
+        known, found = plan._settings_index
+        self._settings_index = (known.copy(), _lists(found))
+
+    # ---- what the run changes of its endpoints and its stores ---------------------------------------
+
+    def allocate(self, store, side, ranking):
+        """Install an endpoint's resolved priority, or restore proportional sharing."""
+        if ranking is None:
+            self.rankings.pop((store, side), None)
+        else:
+            self.rankings[(store, side)] = ranking
+
+    def present(self, flow, joins):
+        """A flow of an occurrence joins the collections of the endpoints that it meets (`joins`), or
+        leaves them: the connections present at each endpoint, each connection that was ever present
+        there, and the flows of its `End`. Gives (the endpoint (store, side), the connections present
+        there before) for each connection of the flow at each of its ends, in order."""
+        before = []
+        for connection in self.flows[flow].connections:
+            for side, store in zip(SIDES, (connection.source, connection.sink)):
+                if store is None:
+                    continue
+                present = self.end_flows.setdefault((store, side), [])
+                before.append(((store, side), tuple(present)))
+                if joins:
+                    present.append(connection.name)
+                    self.end_history.setdefault((store, side), []).append(connection.name)
+                else:
+                    present.remove(connection.name)
+                self._end_points.pop((store, side), None)
+                end = self.ends.get((store, side))
+                if end is not None:
+                    self.ends[(store, side)] = replace(end, flows=tuple(present))
+        return before
+
+    def joined_ever(self, flow):
+        """Each connection of a flow of an occurrence in the history of the endpoints that it meets
+        (`members_ever`), as a reader declares the occurrences that a record's trace starts, of a run
+        that it does not run (`record.Reader`)."""
+        for connection in self.flows[flow].connections:
+            for side, store in zip(SIDES, (connection.source, connection.sink)):
+                if store is not None:
+                    self.end_history.setdefault((store, side), []).append(connection.name)
+
+    def moves(self, store):
+        """A store that a connected set made at a moment holds (`ways.Ways.restart_at_moment`): it
+        moves between moments from then on."""
+        self.moving.add(store)
+
+    def evaluated(self, scales):
+        """The declared scales that the run evaluated ({engine name: scale}, or (name, scale) pairs),
+        which the floors read (`floors.Floors`): of the values of the program at the start of the run
+        (`Run.start`), of the values of an occurrence at its start (`occurrences.Occurrences`), and as
+        a restore and a reader find them."""
+        self.comparison_scales.update(scales)
+
+    # ---- definitions that commits give ----------------------------------------------------------
+
+    def define(self, name, node, t, start):
+        """A commit gives a value a new definition from time t on: a `formula(...)` (its node over
+        engine names), or for a request or a capacity that was a formula, a captured number (node
+        None), which the run holds. `start` is the time from which the value exists. What reads the
+        value reads the new definition from then on: the expansions are found again."""
+        value = self.values[name]
+        found = self.defined.setdefault(name, [(start, value)])
+        made = value.redefined(node)
+        self.values[name] = made
+        found.append((t, made))
+        self._expanded.clear()
+        self._expansions.clear()
+        self._read_once.clear()
+        self.units.comparisons.literals.clear()  # a literal operand can name it; no floor changes
+        self._fixed_lookups.clear()
+        self._members.clear()  # what the members of a keyed read read is found again too
+        self._definitions.append(name)
+
+    def take_back(self, name, count, value, t):
+        """Take back the definitions that a failed commit gave a value at t (`moment._Savepoint`): it is
+        `value` again, with the `count` definitions that it had (None: it had none). The version counts
+        one more, so that what reads the value is found again (`define`)."""
+        found = self.defined.get(name)
+        if found is None or len(found) <= (count or 0):
+            return  # the commit gave it no definition
+        self.define(name, value.node if value.kind == FORMULA else None, t, found[0][0])
+        if count is None:
+            del self.defined[name]
+        else:
+            del found[count:]
+        self.values[name] = value
+
+    # ---- what a run changes of the plan, as data ------------------------------------------------
+
+    def run_state(self):
+        """What a run changed of the plan besides its occurrences, which a checkpoint saves
+        (`saved.py`): the definitions that commits gave (`define`: the start of the value, then the
+        time and the node of each), the allocations of the endpoints (`allocate`), the connections
+        present at each endpoint whose flows change in a run and each connection that was ever
+        present there, the flows of each endpoint, and the stores that move."""
+        return (
+            (
+                'definitions',
+                tuple(
+                    (name, found[0][0], tuple((t, made.node) for t, made in found[1:]))
+                    for name, found in self.defined.items()
+                ),
+            ),
+            ('rankings', tuple(self.rankings.items())),
+            ('end_flows', tuple((end, tuple(flows)) for end, flows in self.end_flows.items())),
+            ('end_history', tuple((end, tuple(flows)) for end, flows in self.end_history.items())),
+            ('ends', tuple((end, found.flows) for end, found in self.ends.items())),
+            ('moving', tuple(sorted(self.moving))),
+        )
+
+    def load_run_state(self, found):
+        """Give a plan whose run's occurrences it declared what `run_state` gave. What reads a value
+        that a commit defined again reads its definition: the expansions are found again (`define`)."""
+        for name, start, definitions in found['definitions']:
+            value = self.values[name]
+            made = self.defined[name] = [(start, value)]
+            for t, node in definitions:
+                value = value.redefined(node)
+                made.append((t, value))
+            self.values[name] = value
+            self._definitions.extend(name for _ in definitions)
+        self._expanded.clear()
+        self._expansions.clear()
+        self._read_once.clear()
+        self.units.comparisons.literals.clear()
+        self._fixed_lookups.clear()
+        self._members.clear()
+        self.rankings.clear()
+        self.rankings.update(found['rankings'])
+        self.end_flows.clear()
+        self.end_flows.update((end, list(flows)) for end, flows in found['end_flows'])
+        self.end_history.clear()
+        self.end_history.update((end, list(flows)) for end, flows in found['end_history'])
+        self._end_points.clear()
+        for end, flows in found['ends']:
+            self.ends[end] = replace(self.end_of(*end, ''), flows=flows)
+        self.moving.clear()
+        self.moving.update(found['moving'])
+
+    # ---- the occurrences that the run declares ---------------------------------------------------
+
     def occurrence(self, member, event_name, index, args, started, references=(), read_entry=None):
         """The values and flows of a new occurrence of an event on a member (`Occurrence`), the
         `index`-th start of that event on it: its parameters take the arguments (an entity's id for
         an entity parameter), `started` the time of its start, `done` false and `active` true."""
         template, row, receiver, event = self.events[(member, event_name)]
-        self.units.comparisons.floors.clear()
         occ = f'{member}.{event_name}#{index}'
-        frame = Frame(occ, {})
+        frame = Frame(occ, {}, Scope(template, event))
         scope = (template, row, receiver, frame)
         initial = []
         for param, arg in zip(event.params, args):
@@ -1771,9 +3521,7 @@ class Plan:
                 part.outflow is not None or part.inflow is not None or any(met.values())
             ):
                 if found is None or found.kind != STATE or found.boolean:
-                    raise Outside(
-                        f'{part.origin}: an endpoint of a value that is no stored number (a type error)'
-                    )
+                    raise InternalFault(f'{part.origin}: an endpoint of a value that is no stored number')
                 for side in SIDES:
                     if getattr(part, side) is not None or met[side]:
                         self._declare_end(
@@ -1788,7 +3536,8 @@ class Plan:
                 if property_name == 'capacity':
                     self._open_end_capacity(store, side)
         self._copied()
-        makers, self._declared = self._declared[first:], self._declared[:first]
+        makers = self._declared[first:]
+        del self._declared[first:]
         for make in makers:
             make()
         stores, formulas = [], []
@@ -1813,7 +3562,7 @@ class Plan:
                     # A distribution, then its `.mean` and `.std`, which a caller may read, from the start.
                     found = self.distributions[name]
                     for which in ('mean', 'std') if found.family != 'categorical' else ():
-                        initial.append(self._described(name, which, part.origin))
+                        initial.append(self._described(name, which))
                     continue
                 if value.kind == STATE and isinstance(part.type, p.Number):
                     stores.append(name)
@@ -1826,6 +3575,7 @@ class Plan:
             for setting in self._flow_settings(name):
                 (formulas if self.values[setting].kind == FORMULA else initial).append(setting)
         self.occurrences[(member, event_name)].append(occ, started)
+        self._bind_steps(event, scope)
         flows = tuple(name for name in flows if name in self.flows)
         return Occurrence(
             occ,
@@ -1837,6 +3587,7 @@ class Plan:
             flows,
             tuple(formulas),
             tuple(references.items()),
+            tuple(args),
         )
 
     def _referred(self, value, scope, occ, t, references, read_entry):
@@ -1874,1268 +3625,47 @@ class Plan:
                     entering=entering,
                 )
             except ExpressionError as problem:
-                raise SimulationError(f'{origin}: {problem}') from problem
+                raise SimulationError(f'{origin}: {problem}', kind='evaluation') from problem
             if not timed or source[3] is not None:
                 references[value.name] = point[1]
             return point
         found = self.resolve(path, scope, origin)
         if found[0] != 'occurrence':
-            raise Outside(f'{origin}: {value.name} refers to no occurrence (a type error)')
+            raise InternalFault(f'{origin}: {value.name} refers to no occurrence, and the check passed it')
         return found
 
-    def replay(self, trace):
-        """The occurrences of a run made again from the starts of its trace, in their order, so
-        that a reader of its record names what the run named."""
-        for entry in trace:
-            if entry.kind != 'start':
-                continue
-            head, number = entry.owner.rsplit('#', 1)
-            member, event = head.rsplit('.', 1)
-            made = self.occurrence(
-                member, event, int(number), entry.detail('args'), entry.t, entry.detail('references') or ()
-            )
-            for flow in made.flows:
-                for connection in self.flows[flow].connections:
-                    for side, store in zip(SIDES, (connection.source, connection.sink)):
-                        if store is not None:
-                            self.end_history.setdefault((store, side), []).append(connection.name)
-
-    def _flow_settings(self, name):
-        """The engine names of the requests and capacities of a flow (or of its legs), in order."""
-        found = []
-        for which in ('request', 'capacity'):
-            for each in (f'{name}.{which}', *(f'{leg}.{which}' for leg in self._legs_of(name))):
-                if each in self.values and each not in found:
-                    found.append(each)
-        return found
-
-    def _legs_of(self, name):
-        flow = self.flows.get(name)
-        if flow is None or flow.kind != LEGS:
-            return ()
-        return tuple(leg.name for leg in flow.legs)
-
-    # ---- expressions ----------------------------------------------------------------------------
-
-    def node(self, expression, scope, origin, item=None):
-        """The node of an expression of a scope, with engine names; `item` is the point of the member
-        that the test of a `where` is about (`('member', id)`)."""
-        return self._bound(expression, scope, origin, item)[0]
-
-    def _bound(self, expression, scope, origin, item=None, answered=()):
-        """The node of an expression with engine names, and the engine name of each of its names
-        (None when it reads an entity, whose name becomes a text). The names `answered` have no read
-        and stay as they are (`_ends`)."""
-        if not isinstance(expression, Expr):
-            raise Outside(
-                f'{origin}: an initializer of kind {type(expression).__name__} where a value is expected '
-                '(a type error)'
-            )
-        names, binding = {name: nodes.ref(name) for name in answered}, {}
-        for name, read in expression.reads:
-            if isinstance(read, Time):
-                names[name] = nodes.ref('t')
-                if binding is not None:
-                    binding[name] = 't'
-            elif isinstance(read, Path):
-                point = self.resolve(read, scope, origin, item)
-                if point[0] == 'value':
-                    names[name] = nodes.ref(point[1])
-                    if binding is not None:
-                        binding[name] = point[1]
-                elif point[0] in ('member', 'occurrence'):
-                    names[name], binding = nodes.const(point[1]), None
-                else:
-                    raise Outside(
-                        f'{origin}: {spelled(read)} where a value is expected: an expression gives a '
-                        'number, a yes/no or a text (a type error)'
-                    )
-            elif isinstance(read, Reduce):
-                found = self._reduction(read, scope, origin, item)
-                names[name] = nodes.ref(found)
-                if binding is not None:
-                    binding[name] = found
-            elif isinstance(read, Draw):
-                found = self._draw(read, scope, origin)
-                names[name] = nodes.ref(found)
-                if binding is not None:
-                    binding[name] = found
-            elif isinstance(read, Elapsed):
-                # The time since the value last changed at a commit: the time less that of the change.
-                changed = self._changed(read, scope, origin, item)
-                names[name], binding = nodes.binary('sub', nodes.ref('t'), nodes.ref(changed)), None
-            elif isinstance(read, EnumValue):
-                names[name] = nodes.const(read.member)
-            elif isinstance(read, Since):
-                point = self.resolve(read.event, scope, origin, item)
-                if point[0] != 'event':
-                    raise Outside(f'{origin}: {spelled(read)} of what is no event (a type error)')
-                # The time since the newest start moves as the time does: the time less that start.
-                found = self._dynamic(read, 'latest', ('occurrences', point[1], point[2]), (), scope, item)
-                names[name], binding = nodes.binary('sub', nodes.ref('t'), nodes.ref(found)), None
-            else:
-                raise Outside(
-                    f'{origin}: the read {spelled(read)}, which no expression of the language has (a type '
-                    'error; `choose(...)` left it with change 15: store the value in a field and branch on '
-                    'it, and a breakpoint stops the run before the branch)'
-                )
-        node = _renamed(expression.node, names)
-        return node, (None if binding is None else tuple(sorted(binding.items())))
-
-    # ---- paths ------------------------------------------------------------------------------------
-
-    def resolve(self, path, scope, origin, item=None):
-        """What a path names, for a member's (`scope` = (template, row, member)) or the root's
-        expression: `('value', engine name)`, `('member', id)`, `('flow', engine name)` of a flow or
-        a connection, or `('many', Entries)`."""
-        if isinstance(path.start, Lookup):
-            return ('value', self._keyed(path, scope, origin, item))
-        point = self._start(path.start, scope, origin, item)
-        for step in path.steps:
-            point = self._step(point, step, origin)
-        return point
-
-    def _start(self, start, scope, origin, item):
-        if isinstance(start, This):
-            if scope is None:
-                raise Outside(f'{origin}: `this` at the root')
-            return ('member', scope[2].id)
-        if isinstance(start, Root):
-            return ('root',)
-        if isinstance(start, Named):
-            self.program.member(start.id)
-            return ('member', start.id)
-        if isinstance(start, Item):
-            if item is None:
-                raise Outside(f'{origin}: a member of a where, read outside its where')
-            return item
-        if isinstance(start, Instances):
-            template = self.program.template(start.template)
-            ids = [member.id for member in template.members]
-            points = tuple(('member', id) for id in ids)
-            return ('many', Entries(template.name, points, (None,) * len(ids), tuple(range(len(ids))), True))
-        if isinstance(start, Literal):
-            return ('many', self._literal(start, scope, origin, item))
-        if isinstance(start, Where):
-            source = self.resolve(start.source, scope, origin, item)
-            if source[0] == 'dynamic':
-                return self._dynamic_where(source, start, scope, origin)
-            if source[0] != 'many':
-                raise Outside(f'{origin}: {spelled(start.source)} is no collection')
-            return ('many', self._where(source[1], start.test, scope, origin))
-        if isinstance(start, By):
-            source = self.resolve(start.source, scope, origin, item)
-            if source[0] == 'dynamic' and not source[2]:
-                return (*source[:4], start.key)
-            if source[0] != 'many':
-                raise Outside(f'{origin}: {spelled(start.source)} is no collection')
-            entries = source[1]
-            # A projection preserves the previous keys and their tie order. A new key
-            # belongs to the member at this point, which may be reached through a link.
-            indexed = zip(entries.points, entries.tests)
-            if not entries.whole:
-                indexed = sorted(indexed, key=lambda entry: self.creation_number(entry[0]))
-            points, tests, keys = [], [], []
-            for point, test in indexed:
-                found = self._step(point, start.key, origin)
-                if found[0] != 'value':
-                    raise Outside(f'{origin}: `by({start.key})`, which names no value')
-                points.append(point)
-                tests.append(test)
-                keys.append(found[1])
-            return ('many', Entries(entries.template, tuple(points), tuple(tests), tuple(keys)))
-        if isinstance(start, Local):
-            frame = scope[3] if scope is not None and len(scope) > 3 else None
-            if frame is None or start.name not in frame.names:
-                raise Outside(f'{origin}: no bare name {start.name} in this scope (a type error)')
-            return self._bare(frame.names[start.name], scope, origin)
-        raise Outside(f'{origin}: the start of a path {type(start).__name__} (a type error)')
-
-    def _bare(self, point, scope, origin):
-        """The point that a bare name of a scope stands for: what it names, or, for a named
-        collection, the collection that its init names in that scope (`_named`)."""
-        return self._named(point[1], scope, origin) if point[0] == p.COLLECTION else point
-
-    def _named(self, init, scope, origin):
-        """A named collection (`tanks = Tank.instances`, of the root, of a member or of an event) is
-        the collection that its init names, resolved in the scope that declares it, once: every read
-        over it is the read over the collection written in its place (re-audit 15). A collection
-        named from another (`c2 = c1.where(...)`, a node's `kids` from its child's) resolves on an
-        explicit stack, so a chain of them is no limit: a resolution that needs one not resolved yet
-        stops (`_Unnamed`), that one resolves first, and it starts again."""
-        key = (id(init), self.owner_of(scope))
-        found = self._collection_points.get(key)
-        if found is not None:
-            return found
-        if self._naming:
-            raise _Unnamed(key, init, scope, origin)
-        stack, self._naming = [(key, init, scope, origin)], True
-        try:
-            while stack:
-                top = stack[-1]
-                try:
-                    point = self.resolve(top[1], top[2], top[3])
-                except _Unnamed as needed:
-                    if any(needed.key == each[0] for each in stack):
-                        raise Outside(f'{needed.origin}: a collection that names itself (a cycle)') from None
-                    stack.append((needed.key, needed.init, needed.scope, needed.origin))
-                    continue
-                self._collection_points[top[0]] = point
-                stack.pop()
-        finally:
-            self._naming = False
-        return self._collection_points[key]
-
-    def _step(self, point, name, origin):
-        """The point that a step from a point names."""
-        kind = point[0]
-        if kind == 'root':
-            part = self.program.root_value(name)
-            if part is None:
-                raise Outside(f'{origin}: no value {name} of the root')
-            if part.kind == p.COLLECTION:
-                return self._named(part.init, None, origin)
-            return ('value', name)
-        if kind == 'member':
-            template, row = self.program.member(point[1])
-            part = template.part(name)
-            if isinstance(part, p.Value):
-                if part.kind == p.LINK:
-                    target = self.program.template(part.type.template)
-                    return ('member', target.members[template.members[row].link(name)].id)
-                if part.kind == p.COLLECTION:
-                    member = template.members[row]
-                    return self._named(member.value(name) or part.init, (template, row, member), origin)
-                return ('value', f'{point[1]}.{name}')
-            if isinstance(part, p.Flow):
-                return ('flow', f'{point[1]}.{name}')
-            if isinstance(part, p.Event):
-                return ('event', point[1], name)
-            if isinstance(part, p.Solver):
-                return ('solver', point[1], name)
-            raise Outside(f'{origin}: {point[1]} has no {name} (a type error)')
-        if kind == 'solver':
-            found = f'{point[1]}.{point[2]}.{name}'
-            if self.results.get(found) != f'{point[1]}.{point[2]}':
-                raise Outside(
-                    f'{origin}: the solver {point[1]}.{point[2]} has no unknown {name} (a type error)'
-                )
-            return ('value', found)
-        if kind == 'event':
-            if name != 'occurrences':
-                raise Outside(f'{origin}: the {name} of the event {point[1]}.{point[2]} (a type error)')
-            return ('dynamic', ('occurrences', point[1], point[2]), (), None, None)
-        if kind == 'dynamic':
-            return ('dynamic', point[1], point[2] + (name,), *point[3:])
-        if kind == 'occurrence':
-            names = self.frames[point[1]][3].names
-            if name in names:
-                return self._bare(names[name], self.frames[point[1]], origin)
-            if name in BUILTINS:
-                return ('value', f'{point[1]}.{name}')
-            raise Outside(f'{origin}: {point[1]} has no {name} (a type error)')
-        if kind == 'flow':
-            return self._flow_step(point[1], name, origin)
-        if kind == 'many':
-            entries = point[1]
-            points = tuple(self._step(each, name, origin) for each in entries.points)
-            if any(each[0] == 'many' for each in points):
-                raise Outside(
-                    f'{origin}: a projection of collections, which is no collection: reduce it on the '
-                    'member, then reduce that value (a type error)'
-                )
-            return ('many', replace(entries, points=points, whole=False))
-        if kind == 'value' and name in SIDES and point[1] in self._stores:
-            self.end_of(point[1], name, origin)
-            return ('end', point[1], name)
-        if kind == 'value' and name in ('mean', 'std') and point[1] in self.distributions:
-            return ('value', self._described(point[1], name, origin))
-        if kind == 'end':
-            end = self.ends[(point[1], point[2])]
-            if name == 'flows' and self.dynamic_ends:
-                return ('dynamic', ('flows', point[1], point[2]), (), None, None)
-            if name == 'flows':
-                points = tuple(('flow', flow) for flow in end.flows)
-                keys = tuple(self.number(flow) for flow in end.flows)
-                return ('many', Entries(None, points, (None,) * len(points), keys))
-            if name == 'allocation':
-                return ('allocation', point[1], point[2])
-            found = {'request': end.request, 'capacity': end.capacity, 'actual_rate': end.actual_rate}
-            if name not in found:
-                raise Outside(
-                    f'{origin}: the {name} of {point[1]}.{point[2]}, which is no value (a type error)'
-                )
-            if found[name] is None:
-                raise Outside(f'{origin}: {point[1]}.{point[2]}.capacity, a capacity left out, has no value')
-            return ('value', found[name])
-        raise Outside(f'{origin}: the step {name} of a value, which names nothing of it (a type error)')
-
-    def _flow_step(self, name, step, origin):
-        """The point that a step from a flow or a connection names: a leg of a route or of a flow with
-        legs, a value of it, or the store at one of its ends (`.source`, `.sink`)."""
-        what, found = self._parts[name]
-        if what == ROUTE and step in (FORWARD, BACKWARD):
-            return ('flow', f'{name}.{step}')
-        if what == LEGS:
-            if step == 'served_fraction':
-                return ('value', f'{name}.served_fraction')
-            if f'{name}.{step}' in self._parts:
-                return ('flow', f'{name}.{step}')
-            raise Outside(
-                f'{origin}: {name} is a flow with legs, which has no {step}: read a leg (a type error)'
-            )
-        steps = {
-            DIRECTED: ('actual_rate', 'request', 'capacity', 'source', 'sink'),
-            LEG: ('actual_rate', 'request', 'capacity', 'source', 'sink'),
-            ROUTE: ('actual_rate', 'request', 'capacity'),
-            FORWARD: ('actual_rate', 'request', 'source', 'sink'),
-            BACKWARD: ('actual_rate', 'request', 'source', 'sink'),
-        }[what]
-        if step not in steps:
-            raise Outside(f'{origin}: the {step} of {name}, which it does not have (a type error)')
-        if step in ('source', 'sink'):
-            end = found.source if step == 'source' else found.sink
-            if end is None:
-                outside = 'SOURCE' if step == 'source' else 'SINK'
-                raise Outside(f'{origin}: {name}.{step} is {outside}, which holds no value (a type error)')
-            return ('value', end)
-        if step == 'capacity':
-            if found.capacity is None:
-                raise Outside(f'{origin}: {name}.capacity, a capacity left out, has no value')
-            return ('value', found.capacity)
-        return ('value', f'{name}.{step}')
-
-    def _many(self, path, scope, origin, item):
-        point = self.resolve(path, scope, origin, item)
-        if point[0] != 'many':
-            raise Outside(f'{origin}: {spelled(path)} is no collection')
-        return point[1]
-
-    def _literal(self, literal, scope, origin, item):
-        """`<a, b>`: the members that the paths name, in their order of creation, each once."""
-        found, template = {}, None
-        for path in literal.items:
-            point = self.resolve(path, scope, origin, item)
-            if point[0] != 'member':
-                raise Outside(f'{origin}: {spelled(path)} in a literal is no member')
-            owner, row = self.program.member(point[1])
-            template = owner.name
-            if point[1] in found:
-                self.failures.append(f'{origin}: the literal {spelled(Path(literal))} names {point[1]} twice')
-            found[point[1]] = row
-        ids = sorted(found, key=found.get)
-        return Entries(
-            template, tuple(('member', id) for id in ids), (None,) * len(ids), tuple(found[id] for id in ids)
-        )
-
-    def _where(self, entries, test, scope, origin):
-        """The entries that a where test keeps: its constant parts folded, the rest per entry. Over
-        flows, the comparisons of their ends are answered for each flow (`_ends`)."""
-        reverse = self._reverse(entries, test, scope)
-        if reverse is not None:
-            return reverse
-        points, tests, keys, ends = [], [], [], None
-        for point, before, key in zip(entries.points, entries.tests, entries.keys):
-            if point[0] == 'value':
-                raise Outside(
-                    f'{origin}: a where over values, which the language leaves out: a collection holds '
-                    'entities, flows or occurrences; put the value on a member and reduce the field'
-                )
-            if point[0] == 'flow':
-                if ends is None:
-                    ends = self._ends(test, scope, origin)
-                node = ends.node(point)
-            elif point[0] == 'member':
-                node = self.node(test, scope, origin, item=point)
-            else:
-                raise Outside(f'{origin}: a where over a collection of {point[0]}s (a type error)')
-            if not nodes.names(node):
-                if not evaluate(node, {}, self.units):
-                    continue
-                node = None
-            if before is not None and node is None:
-                node = before
-            elif before is not None:
-                # A where of a where keeps both tests, in order: one flat conjunction, so a chain of
-                # narrowings (`c2 = c1.where(...)`) makes no deeper node (re-audit 15).
-                terms = (
-                    [*before.values] if isinstance(before, nodes.BoolOp) and before.op == 'and' else [before]
-                )
-                if node not in terms:
-                    terms.append(node)
-                node = nodes.boolean('and', terms)
-            points.append(point)
-            tests.append(node)
-            keys.append(key)
-        return Entries(entries.template, tuple(points), tuple(tests), tuple(keys))
-
-    def _reverse(self, entries, test, scope):
-        """The entries of `T.instances.where(link == this)` from the reverse index of the link, or
-        None for any other test."""
-        node = test.node
-        if scope is None or not isinstance(node, nodes.Compare) or list(node.ops) != ['eq']:
-            return None
-        if not all(isinstance(part, nodes.Ref) for part in node.operands):
-            return None
-        reads = [test.read(part.name) for part in node.operands]
-        this = [read for read in reads if read == Path(This())]
-        linked = [read for read in reads if isinstance(read, Path) and isinstance(read.start, Item)]
-        if len(this) != 1 or len(linked) != 1 or len(linked[0].steps) != 1:
-            return None
-        if not entries.whole:
-            return None
-        pool, field = self.pools[entries.template], linked[0].steps[0]
-        if field not in pool.links or pool.links[field][0] != scope[0].name:
-            return None
-        rows = pool.back(field).of(scope[1]).tolist()
-        return Entries(
-            entries.template,
-            tuple(entries.points[row] for row in rows),
-            (None,) * len(rows),
-            tuple(entries.keys[row] for row in rows),
-        )
-
-    def _dynamic_where(self, source, start, scope, origin):
-        """Bind the enclosing operands now and the fields of each new member on demand."""
-        if source[2]:
-            raise Outside(f'{origin}: a where needs a collection of members')
-        if source[1][0] == 'flows':
-            test = self._ends(start.test, scope, origin)
-        else:
-            test = MemberFilter(lambda point: self.node(start.test, scope, origin, item=point))
-        return (*source[:3], replace(test, before=source[3]), source[4])
-
-    def _ends(self, test, scope, origin):
-        """The test of a where over flows (`collections.MemberFilter`): each comparison of an end of the
-        member (`item.source`, `item.sink`) by `==` or `!=` with a stored number of the scope, or
-        with the member's other end, is an atom that each flow answers by identity; the rest of the
-        test is bound as any expression of the scope. An end read in any other way is refused."""
-        atoms = []
-
-        def end(part):
-            read = test.read(part.name) if isinstance(part, nodes.Ref) else None
-            return isinstance(read, Path) and isinstance(read.start, Item)
-
-        def side(part):
-            read = test.read(part.name)
-            if end(part):
-                if read.steps not in (('source',), ('sink',)):
-                    raise Outside(
-                        f'{origin}: {spelled(read)} in a where over flows, which tests their ends, '
-                        'item.source and item.sink (a type error)'
-                    )
-                return ('end', read.steps[0])
-            point = self.resolve(read, scope, origin) if isinstance(read, Path) else None
-            found = self.values.get(point[1]) if point is not None and point[0] == 'value' else None
-            if found is None or found.kind != STATE or found.boolean:
-                raise Outside(
-                    f'{origin}: {spelled(read)} beside an end of a flow, which compares with a stored '
-                    'number, by identity (a type error)'
-                )
-            return ('store', point[1])
-
-        def folded(node):
-            if isinstance(node, nodes.Compare) and any(end(part) for part in node.operands):
-                if list(node.ops) not in (['eq'], ['ne']) or not all(
-                    isinstance(part, nodes.Ref) for part in node.operands
-                ):
-                    raise Outside(
-                        f'{origin}: {nodes.notation(node)}: an end of a flow compares with == or != to a '
-                        'stored number (a type error)'
-                    )
-                atoms.append((node.ops[0], *(side(part) for part in node.operands)))
-                return nodes.ref(f'?{len(atoms) - 1}')
-            if isinstance(node, nodes.Ref):
-                if end(node):
-                    raise Outside(
-                        f'{origin}: {spelled(test.read(node.name))} outside a comparison: an end of a '
-                        'flow compares with == or != to a stored number (a type error)'
-                    )
-                return node
-            if isinstance(node, nodes.Const):
-                return node
-            if isinstance(node, nodes.Unary):
-                return nodes.unary(node.op, folded(node.operand))
-            if isinstance(node, nodes.Binary):
-                return nodes.binary(node.op, folded(node.left), folded(node.right))
-            if isinstance(node, nodes.Compare):
-                return nodes.compare(node.ops, [folded(part) for part in node.operands])
-            if isinstance(node, nodes.BoolOp):
-                return nodes.boolean(node.op, [folded(part) for part in node.values])
-            if isinstance(node, nodes.IfElse):
-                return nodes.if_else(*(folded(part) for part in (node.test, node.body, node.orelse)))
-            return nodes.call(node.function, [folded(part) for part in node.args])
-
-        node = folded(test.node)
-        left = nodes.names(node)
-        rest = Expr(node, tuple((name, read) for name, read in test.reads if name in left))
-        answered = [f'?{k}' for k in range(len(atoms))]
-        bound = self._bound(rest, scope, origin, answered=answered)[0]
-        outer = {name: nodes.ref(name) for name in nodes.names(bound) if name not in answered}
-
-        def bind(point):
-            if not atoms:
-                return bound
-            connection = self.connections[point[1]]
-            ends = {
-                'source': connection.source if connection.source is not None else ('SOURCE',),
-                'sink': connection.sink if connection.sink is not None else ('SINK',),
-            }
-            names = dict(outer)
-            for k, (op, *sides) in enumerate(atoms):
-                a, b = (ends[field] if kind == 'end' else field for kind, field in sides)
-                names[f'?{k}'] = nodes.const((a == b) == (op == 'eq'))
-            return _renamed(bound, names)
-
-        return MemberFilter(bind)
-
-    def _derived_name(self, read, scope, item):
-        """The engine name of a reduction or a keyed read: its spelling, after the member that it
-        reads through `this` and the member of a where that it reads through `item`."""
-        owner = scope[2].id if scope is not None and _uses(read, This) else ''
-        if scope is not None and len(scope) > 3 and _uses(read, Local):
-            owner = scope[3].owner
-        if item is not None and _uses(read, Item):
-            owner = f'{owner}@{item[1]}'
-        key = (owner, read)
-        if key in self._derived:
-            return key, self._derived[key]
-        name = f'{owner}|{spelled(read)}'
-        while name in self.values:
-            name += "'"
-        return key, name
-
-    def _reduction(self, read, scope, origin, item):
-        """The engine name of a reduction, which the plan holds in `reductions`."""
-        key, name = self._derived_name(read, scope, item)
-        if key in self._derived:
-            return name
-        point = self.resolve(read.source, scope, origin, item)
-        if point[0] == 'dynamic':
-            return self._dynamic(read, read.op, point[1], point[2], scope, item, *point[3:])
-        entries = self._many(read.source, scope, origin, item)
-        names = entries.names
-        if names is None and (
-            read.op != 'count' or any(point[0] not in ('member', 'flow') for point in entries.points)
-        ):
-            raise Outside(f'{origin}: {spelled(read)} of members or flows (a type error)')
-        if names is not None and not entries.points and read.op == 'count':
-            names = None
-        self._derived[key] = name
-        reduction = Reduction(name, read.op, entries.tests, names, spelled(read))
-        unit = self._unit_of(names[0]) if names and read.op in ('sum', 'min', 'max') else ''
-        boolean = read.op in ('any', 'all')
-        if self._fixed_tests(entries.tests):
-            self.reductions[name] = reduction
-            self._add(Value(name, None, REDUCE, None, unit, boolean))
-        else:
-            fallback = None
-            if read.op in ('min', 'max'):
-                # An extremum has no identity. Repeating a retained value preserves its answer.
-                # If none qualifies, the lookup raises at the read, just like an empty extremum.
-                selected = f'{name}|retained'
-                keys = tuple(range(len(names)))
-                self.keyed[selected] = Keyed(
-                    selected,
-                    entries.tests,
-                    keys,
-                    names,
-                    nodes.const(len(names)),
-                    False,
-                    f'{reduction.spelled}: {read.op} of an empty collection',
-                )
-                self._add(Value(selected, None, LOOKUP, None, unit))
-                fallback = nodes.ref(selected)
-            self._add(Value(name, None, FORMULA, guarded_reduction(reduction, fallback), unit, boolean))
-        return name
-
-    def _keyed(self, path, scope, origin, item):
-        """The engine name of a keyed read `.at(x)` and the steps after it, which the plan holds in
-        `keyed`."""
-        key, name = self._derived_name(path, scope, item)
-        if key in self._derived:
-            return name
-        lookup = path.start
-        by_time = isinstance(lookup.key.node, nodes.Ref) and isinstance(
-            lookup.key.read(lookup.key.node.name), Time
-        )
-        # The members of a collection that reads no `this` are the same for every member that reads
-        # it with its own key: they are found once, and shared (`_members_part`).
-        shared = not any(_uses(lookup.source, kind) for kind in (This, Item, Local))
-        found = self._collections.get((lookup.source, path.steps)) if shared else None
-        if found is None:
-            source = self.resolve(lookup.source, scope, origin, item)
-            if source[0] == 'dynamic':
-                if source[2]:
-                    raise Outside(f'{origin}: {spelled(path)} needs a collection of members')
-                timed = by_time and source[1][0] == 'occurrences' and source[4] is None
-                selector = None if timed else self.node(lookup.key, scope, origin, item)
-                return self._dynamic(
-                    path, 'at', source[1], path.steps, scope, item, *source[3:], selector=selector
-                )
-            entries = self._many(lookup.source, scope, origin, item)
-            points = entries.points
-            for step in path.steps:
-                points = tuple(self._step(point, step, origin) for point in points)
-            if any(point[0] != 'value' for point in points):
-                raise Outside(
-                    f'{origin}: {spelled(path)}, a member or a flow read whole through `.at(...)`: an '
-                    'expression gives a number, a yes/no or a text (a type error)'
-                )
-            found = (entries.tests, entries.keys, tuple(point[1] for point in points), lookup.source)
-            if shared:
-                # The same source, written again (each member's own formula), is the same collection.
-                self._collections[(lookup.source, path.steps)] = found
-        tests, keys, names, _ = found
-        x = self.node(lookup.key, scope, origin, item)
-        self._derived[key] = name
-        self.keyed[name] = Keyed(name, tests, keys, names, x, by_time, spelled(path))
-        unit = self._unit_of(names[0]) if names else ''
-        boolean = bool(names) and self.values[names[0]].boolean
-        self._add(Value(name, None, LOOKUP, None, unit, boolean))
-        return name
-
-    def _dynamic(self, read, op, source, steps, scope, item, keep=None, by=None, selector=None):
-        """The engine name of a read of a collection whose members change in a run, which the plan
-        holds in `dynamic`; `keep` is the test of a where over its flows (`_ends`)."""
-        key, name = self._derived_name(read, scope, item)
-        if key in self._derived:
-            return name
-        self._derived[key] = name
-        self.dynamic[name] = Dynamic(name, op, source, tuple(steps), spelled(read), keep, selector, by)
-        unit, boolean = self._projected_type(source, tuple(steps))
-        if op in ('any', 'all', 'count', 'latest'):
-            unit, boolean = '', op in ('any', 'all')
-        self._add(Value(name, None, DYNAMIC, None, unit, boolean))
-        return name
-
-    def _projected_type(self, source, steps):
-        """Unit and boolean kind of a projected value, including before the first member arrives."""
-        if not steps:
-            return '', False
-        field = steps[0]
-        if source[0] == 'flows':
-            if steps in (('request',), ('capacity',), ('actual_rate',)):
-                return self._unit_of(self.ends[source[1:]].request), False
-        elif len(steps) == 1:
-            if field in ('done', 'active'):
-                return '', True
-            if field == 'started':
-                return 'h', False
-            event = self.events[(source[1], source[2])][3]
-            part = next((part for part in (*event.params, *event.locals) if part.name == field), None)
-            if isinstance(part, p.Value):
-                return _type_of(part.type)
-        return '', False
-
-    def project(self, point, steps, origin=''):
-        """The engine name that the steps from a member of a dynamic collection name."""
-        for step in steps:
-            point = self._step(point, step, origin)
-        if point[0] != 'value':
-            raise Outside(f'{origin}: a member of a collection read whole, not one of its values')
-        return point[1]
-
-    def _unit_of(self, name):
-        value = self.values.get(name)
-        return value.unit if value is not None else ''
-
-    def _source(self, source, scope, origin):
-        """What a draw draws: a distribution written in place, or the engine name of a
-        distribution-valued value."""
-        if isinstance(source, Distribution):
-            return source
-        point = self.resolve(source, scope, origin)
-        if point[0] != 'value' or point[1] not in self.distributions:
-            raise Outside(
-                f'{origin}: a draw of {spelled(source)}, which holds no distribution (a type error)'
-            )
-        return point[1]
-
-    def _draw(self, read, scope, origin):
-        """The engine name of a draw (`Drawn`), keyed by its owner and its site."""
-        owner = self.owner_of(scope)
-        name = f'{owner}|{read.site}'
-        if name not in self.draws:
-            self.draws[name] = Drawn(name, self._source(read.source, scope, origin), read.site, owner)
-        return name
-
-    def _stored(self, read, path, scope, origin, item):
-        """The engine name of the stored value that `elapsed` reads: a value that a run holds (an
-        input, a stored value, a link or a captured setting), of a member, of the root or of an
-        occurrence."""
-        point = self.resolve(path, scope, origin, item)
-        found = self.values.get(point[1]) if point[0] == 'value' else None
-        if found is None or found.kind not in STARTS:
-            self.fail(f'{origin}: {spelled(read)} reads a stored value, and {spelled(path)} is none')
-            return None
-        return point[1]
-
-    def _changed(self, read, scope, origin, item):
-        """The engine name of the time at which the value that `elapsed` reads last changed at a
-        commit (a value of kind CHANGED)."""
-        stored = self._stored(read, read.value, scope, origin, item)
-        if stored is None:
-            return 't'  # the run fails at its start
-        name = f'{stored}|changed'
-        if name not in self.values:
-            self._add(Value(name, None, CHANGED, None, ''))
-            self.changed[name], self.changed_of[stored] = stored, name
-        return name
-
-    def _described(self, distribution, which, origin):
-        """The engine name of the mean or the standard deviation of a distribution-valued value (a
-        value of kind DESCRIBED, recorded under its path: it reads no draw, and changes when a stage
-        replaces the distribution)."""
-        name = f'{distribution}.{which}'
-        if name not in self.values:
-            found = self.distributions[distribution]
-            if found.family == 'categorical':
-                raise Outside(f'{origin}: the {which} of a categorical distribution (a type error)')
-            owner, _, field = distribution.rpartition('.') if '.' in distribution else ('', '', distribution)
-            self._add(Value(name, Key(owner, (field, which)), DESCRIBED, None, found.unit))
-            self.described[name] = (distribution, which)
-            self.described_of.setdefault(distribution, []).append(name)
-        return name
-
-    # ---- what a value reads --------------------------------------------------------------------------
-
-    def reads(self, name):
-        """The names that the value `name` reads, directly (a reduction: what its entries read; a
-        keyed read: what can change of what it reads, `lookup_reads`)."""
-        if name in self.reductions:
-            return self.reductions[name].reads()
-        if name in self.keyed:
-            chosen = self._chosen(self.keyed[name])
-            if chosen is not None:
-                return set() if chosen is False else {chosen}  # a constant key reads its entry alone
-            found = self.lookup_reads(name)
-            return set(found.leaves | found.formulas | found.stepped) - {name}
-        if name in self.dynamic:
-            return self.dynamic_reads(name)
-        if name in self.changed:
-            return {self.changed[name]}
-        node = self.values[name].node
-        return set() if node is None else set(nodes.names(node)) - {'t'}
-
-    def dynamic_reads(self, name):
-        """The engine names that a dynamic read reads over the whole run: what each member that it
-        ever had projects, and the fields that say when each is a member."""
-        dynamic = self.dynamic[name]
-        members = self.members_ever(dynamic.source)
-        found = dynamic.controls(members, self) - {'t'}
-        for point in members:
-            if dynamic.steps:
-                found.add(self.project(point, dynamic.steps))
-            owner = point[1] if point[0] == 'occurrence' else self.occurrence_of(point[1])
-            if owner is not None:
-                found |= {f'{owner}.started', f'{owner}.active'}
-        return found
-
-    def members_ever(self, source):
-        """The points of every member that a dynamic collection had in the run so far."""
-        if source[0] == 'occurrences':
-            return self.members(source)
-        return [('flow', connection) for connection in self.end_history.get((source[1], source[2]), ())]
-
-    occurrence_of = staticmethod(occurrence_owner)
-
-    def members_at(self, source, value, t=None):
-        """The points of the members of a dynamic collection at the time at which `value` reads: the
-        occurrences that have started, or the connections of members and of active occurrences.
-        `value(name)` raises LookupError for a value that does not exist yet."""
-        if source[0] == 'occurrences':
-            history = self.members(source)
-            if t is not None:
-                return history.through(t)
-
-            def future(point):
-                try:
-                    value(f'{point[1]}.started')
-                except LookupError:
-                    return True
-                return False
-
-            return history.prefix(bisect_right(history, False, key=future))
-        found = []
-        for point in self.members_ever(source):
-            owner = self.occurrence_of(point[1])
-            if owner is not None:
-                try:
-                    if not value(f'{owner}.active'):
-                        continue
-                except LookupError:
-                    continue
-            found.append(point)
-        return found
-
-    def expanded(self, name):
-        """What a value reads through formulas and reductions (`Expanded`): a formula, a reduction
-        and a keyed read by the time are followed, any other value is a leaf. Each is found once,
-        after what it reads (`walked`): a read of one that is not found yet inside the finding of
-        another asks for it (`Pending`)."""
-        found = self._expanded.get(name)
-        if found is not None:
-            if found is _VISITING:
-                raise Outside(f'{name}: a formula that reads itself')
-            return found
-        if name == 't':
-            return Expanded(time=True)
-        value = self.values.get(name)
-        if value is None or value.kind not in (FORMULA, REDUCE, LOOKUP):
-            return Expanded(leaves=frozenset({name}))
-        if self._expanding:
-            raise Pending(name)
-        return walked(self._expansion_of(name))
-
-    def _expansion_of(self, name):
-        """The computation of `expanded(name)` (`walked`): found again once each expansion that it
-        asks for is found."""
-        self._expanded[name] = _VISITING
-        value = self.values[name]
-        try:
-            if value.kind == REDUCE:
-                # Keep our place while the walker expands a member of a wide reduction.
-                parts = []
-                for read in self.reads(name):
-                    self._expanding = True
-                    try:
-                        part = self.expanded(read)
-                    except Pending:
-                        part = yield self._expansion_of(read)
-                    parts.append(part)
-                found = Expanded.union(parts)
-            else:
-                while True:
-                    self._expanding = True
-                    try:
-                        found = (
-                            self.expansion(value.node) if value.kind == FORMULA else self.lookup_reads(name)
-                        )
-                        break
-                    except Pending as pending:
-                        (read,) = pending.names
-                        yield self._expansion_of(read)
-        except BaseException:
-            self._expanded.pop(name, None)
-            raise
-        finally:
-            self._expanding = False
-        if value.kind == LOOKUP and self.stepped(name):
-            found = Expanded(found.leaves, found.formulas, found.stepped | {name}, found.time)
-        elif value.kind == LOOKUP:
-            # Any other keyed read is evaluated where it is read, from what it reads: it is a leaf
-            # beside them, so that what holds values between moments holds it too.
-            found = Expanded(found.leaves | {name}, found.formulas, found.stepped, found.time)
-        else:
-            found = Expanded(found.leaves, found.formulas | {name}, found.stepped, found.time)
-        self._expanded[name] = found
-        return found
-
-    def expansion(self, node):
-        """What a node reads through formulas and reductions (`Expanded`)."""
-        names = nodes.names(node)
-        parts = [self.expanded(name) for name in sorted(set(names) - {'t'})]
-        return Expanded.union([Expanded(time='t' in names), *parts])
-
-    def expansion_of(self, names):
-        """What several values read through formulas and reductions (`Expanded`)."""
-        return Expanded.union(self.expanded(name) for name in names)
-
-    def rigid(self, flow, held):
-        """Whether a flow provably never carries more than its request now: its capacity is the same
-        formula as its request, or both are captured and the capacity holds at most the request
-        (`held(name)` gives what a captured setting holds now, which a stage may have written)."""
-        if flow.capacity is None:
-            return False
-        request, capacity = self.values[flow.request], self.values[flow.capacity]
-        if request.kind == FORMULA or capacity.kind == FORMULA:
-            return request.kind == capacity.kind and request.node == capacity.node
-        return float(held(capacity.name)) <= float(held(request.name))
-
-    # ---- the connected sets ---------------------------------------------------------------------
-
-    def settings_of(self, flow):
-        """The engine names of what a flow's value reads: the request and capacity of each of its
-        connections, and the request and capacity of the endpoints at their ends."""
-        return list(dict.fromkeys(name for c in flow.connections for name in self.connection_settings(c)))
-
-    def connection_settings(self, connection):
-        """The rate settings of one physical connection and its two endpoints."""
-        yield connection.request
-        if connection.capacity is not None:
-            yield connection.capacity
-        for side, store in zip(SIDES, (connection.source, connection.sink)):
-            end = self.ends.get((store, side))
-            if end is not None:
-                yield end.request
-                if end.capacity is not None:
-                    yield end.capacity
-
-    def settled(self, end):
-        """Whether an endpoint has a capacity or a request that is not left out, or one that a run can
-        give it: a statement that sets its request or its capacity (an edit changes stored values
-        only). The way of its sets follows what a run can make of it, not its start value."""
-        request = self.values[end.request]
-        return (
-            end.capacity is not None
-            or (end.store, end.side) in self._set_ends
-            or not (isinstance(request.node, nodes.Const) and request.node.value == 0)
-        )
-
-    def _connect(self):
-        """The connected sets of the flows of the program, and the way of each (see the module)."""
-        self.moving = {
-            end
-            for flow in self.flows.values()
-            for connection in flow.connections
-            for end in (connection.source, connection.sink)
-            if end
-        }
-        self.sets = tuple(self.connect(list(self.flows), self.moving))
-
-    def incident(self, store, side):
-        """The connections present at a side of a store now, in their order of creation."""
-        found = self.end_flows if self.dynamic_ends else self._incident
-        return tuple(found.get((store, side), ()))
-
-    def members(self, source):
-        """The points of the members of a dynamic collection now: every occurrence of an event that
-        has started, or the connections present at an endpoint."""
-        if source[0] == 'occurrences':
-            return self.occurrences[source[1:]]
-        endpoint = source[1:]
-        if endpoint not in self._end_points:
-            self._end_points[endpoint] = tuple(('flow', c) for c in self.end_flows.get(endpoint, ()))
-        return self._end_points[endpoint]
-
-    def settings_reads(self, flow):
-        """What the settings of a flow read (`Expanded`), through the members of their dynamic reads
-        now (`reads_now`)."""
-        found = self.reads_now(self.expansion_of(self.settings_of(flow)))
-        if flow.kind == DIRECTED and flow.source is None and flow.sink is None:
-            return found
-        return self.field_inputs(found)
-
-    def inputs_now(self, found):
-        """What an expansion reads now: through its dynamic reads (`reads_now`) and through the fields of
-        the rates that it reads (`field_inputs`). The one rule for what an input reads at this time."""
-        return self.field_inputs(self.reads_now(found)) if found.leaves else found
-
-    def field_inputs(self, found):
-        """The leaves of a stock's field. A rate defined solely by its request and capacity is
-        arithmetic on the trial state, including when that field changes the stock it reads."""
-        formulas = set()
-        parts, pending = [found], list(found.leaves)
-        while pending:
-            name = pending.pop()
-            value = self.values.get(name)
-            if value is None or value.kind != RATE or value.node is None or name in formulas:
-                continue
-            formulas.add(name)
-            inner = self.reads_now(self.expansion(value.node))
-            pending.extend(inner.leaves)
-            parts.append(inner)
-        if not formulas:
-            return found
-        all_reads = Expanded.union(parts)
-        return Expanded(
-            all_reads.leaves - formulas, all_reads.formulas | formulas, all_reads.stepped, all_reads.time
-        )
-
-    def reads_now(self, found):
-        """An expansion with what the members of its dynamic reads project now, and what those read,
-        beside the names of the dynamic reads themselves."""
-        seen, pending = set(), [leaf for leaf in found.leaves if leaf in self.dynamic]
-        parts = [found]
-        while pending:
-            name = pending.pop()
-            if name in seen:
-                continue
-            seen.add(name)
-            dynamic = self.dynamic[name]
-            members = self.members(dynamic.source)
-            consulted = dynamic.controls(members, self)
-            if dynamic.steps:
-                consulted.update(self.project(point, dynamic.steps) for point in members)
-            for consulted_name in sorted(consulted):
-                inner = self.expanded(consulted_name)
-                parts.append(inner)
-                pending += [leaf for leaf in inner.leaves if leaf in self.dynamic]
-        return Expanded.union(parts)
-
-    def connect(self, flows, moving, solvers=None):
-        """The connected sets of some flows (`Connected`): a flow joins the stores at its ends and
-        the stores of `moving` that its settings read (through formulas, reductions and the members
-        of dynamic reads), and the flows that one declared solver determines are one set, with the
-        solver, whose way is `DECLARED`; a solver that determines no flow of `flows` is a set of its
-        own when it is one of `solvers` (all of them when that is None). A set that two solvers
-        would share fails, naming both: one solver must own the joint decision. A setting that reads
-        an actual rate, a served fraction or a result of another set makes the set settle after that
-        one; of its own set, it is a relation between the unknowns of one calculation, which only a
-        declared solver can state, as a relation of its own."""
-        parent = {}
-
-        def root(item):
-            parent.setdefault(item, item)
-            while parent[item] != item:
-                parent[item] = parent[parent[item]]
-                item = parent[item]
-            return item
-
-        def join(a, b):
-            parent[root(a)] = root(b)
-
-        reads = {}
-        storeless = set()
-        for name in flows:
-            flow = self.flows[name]
-            root(name)
-            for connection in flow.connections:
-                for end in (connection.source, connection.sink):
-                    if end is not None:
-                        join(('store', end), name)
-            found = reads[name] = self.settings_reads(flow)
-            if flow.kind == DIRECTED and flow.source is None and flow.sink is None:
-                storeless.add(name)
-            else:
-                for leaf in found.leaves:
-                    if leaf in moving:
-                        join(('store', leaf), name)
-            if name in self.solved_flows:
-                join(('solver', self.solved_flows[name]), name)
-        problems = {}  # what the problem of each solver reads beyond the settings of its flows
-        mine = {item[1] for item in parent if isinstance(item, tuple) and item[0] == 'solver'}
-        for sid in sorted(mine | set(self.solvers if solvers is None else solvers)):
-            root(('solver', sid))
-            found = problems[sid] = self.field_inputs(
-                self.reads_now(Expanded.union(self.expansion(node) for node in self.solvers[sid].nodes(self)))
-            )
-            for leaf in found.leaves:
-                if leaf in moving:
-                    join(('store', leaf), ('solver', sid))
-        sets, stores_of, owner = {}, {}, {}
-        for item in list(parent):
-            if isinstance(item, tuple) and item[0] == 'solver':
-                key = root(item)
-                sets.setdefault(key, ([], []))
-                if key in owner:
-                    self.fail(
-                        f'two solvers meet in one calculation: {owner[key]} and {item[1]}; one solver '
-                        'must own the joint decision'
-                    )
-                owner[key] = item[1]
-        for sid, found in problems.items():
-            for leaf in found.leaves:
-                if leaf in moving:
-                    stores_of.setdefault(root(('solver', sid)), set()).add(leaf)
-        for name in flows:
-            sets.setdefault(root(name), ([], []))[1].append(name)
-            for connection in self.flows[name].connections:
-                for end in (connection.source, connection.sink):
-                    if end is not None:
-                        stores_of.setdefault(root(name), set()).add(end)
-            if name not in storeless:
-                for leaf in reads[name].leaves:
-                    if leaf in moving:
-                        stores_of.setdefault(root(name), set()).add(leaf)
-        place = self._place_of()
-        for key, (stores, _) in sets.items():
-            stores.extend(sorted(stores_of.get(key, ()), key=place))
-        meets = {}
-        for name in flows:
-            for connection in self.flows[name].connections:
-                for side, end in zip(SIDES, (connection.source, connection.sink)):
-                    if end is not None:
-                        meets[end, side] = meets.get((end, side), 0) + 1
-        made = []
-        for key, (stores, members) in sets.items():
-            sid = owner.get(key)
-            found = Expanded.union(reads[flow] for flow in members)
-            own = {f'{flow}.actual_rate' for flow in members} | {
-                f'{flow}.served_fraction' for flow in members
-            }
-            for flow in members:
-                own |= {f'{c.name}.actual_rate' for c in self.flows[flow].connections}
-            rates = {leaf for leaf in found.leaves if self._is_rate(leaf) or leaf in self.results}
-            rates |= {
-                leaf
-                for leaf in found.leaves
-                if leaf in self.dynamic
-                and self.dynamic[leaf].steps[-1:] in (('actual_rate',), ('served_fraction',))
-            }
-            results = self.solvers[sid].values if sid is not None else ()
-            own |= set(results)
-            mine = sorted(rates & own) + sorted(leaf for leaf in rates if self._rate_of_store(leaf, stores))
-            if mine:
-                self.fail(
-                    f'{members[0] if members else sid}: a request or a capacity that reads {mine[0]}, an '
-                    'unknown of its own calculation: a relation between rates needs a declared solver, '
-                    'which states it as a constraint'
-                )
-            if sid is not None:
-                # The problem of the solver reads its relations, objectives and the domains of its
-                # results too; its own unknowns are no inputs.
-                found = Expanded.union([self.reads_now(found), problems.get(sid) or Expanded()])
-                rates = {
-                    leaf
-                    for leaf in found.leaves
-                    if leaf not in own
-                    and (
-                        self._is_rate(leaf)
-                        or leaf in self.results
-                        or (
-                            leaf in self.dynamic
-                            and self.dynamic[leaf].steps[-1:] in (('actual_rate',), ('served_fraction',))
-                        )
-                    )
-                }
-            moves = found.time or any(leaf in moving for leaf in found.leaves)
-            settled = any(
-                self.settled(self.ends[(store, side)])
-                for store in stores
-                for side in SIDES
-                if (store, side) in self.ends
-            )
-            # A route and a flow with legs are unknowns of the network: lines or the sparse integrator.
-            directed = all(self.flows[flow].kind == DIRECTED for flow in members)
-            # A keyed read that moves between moments is evaluated at each state: no component holds
-            # it as a number of its segment.
-            looked = any(
-                leaf in self.keyed and self.lookup_moves(leaf, moving)
-                for leaf in found.leaves | found.stepped
-            )
-            if sid is not None:
-                way = DECLARED
-            elif not stores and members and members[0] in storeless:
-                # A pipe with no stock of its own follows the changing stores on their installed
-                # segments. Their levels are dependencies in the same order as moving rate reads.
-                rates.update(leaf for leaf in found.leaves if leaf in moving)
-                way = SPARSE if moves else LINES
-            elif not moves:
-                way = FAMILY if len(members) == 1 and not settled and directed else LINES
-            elif (
-                directed
-                and not settled
-                and not looked
-                and len(stores) <= LIMIT
-                and all(meets.get((store, side), 0) <= 1 for store in stores for side in SIDES)
-            ):
-                way = COMPONENT
-            else:
-                way = SPARSE
-            made.append(
-                Connected(
-                    tuple(stores),
-                    tuple(members),
-                    tuple(self.ordered(found.formulas)),
-                    tuple(sorted(found.stepped)),
-                    way,
-                    frozenset(rates),
-                    self._connection_reads(found, own),
-                    sid,
-                    results,
-                    moves,
-                )
-            )
-        return made
-
-    def _connection_reads(self, found, own):
-        """The full dependency list, including selection fields fixed for the run.
-
-        Stepper eligibility uses the smaller numeric expansion from lookup_reads. A field
-        can be fixed and still be consulted when selecting a row. Keyed.reads supplies
-        the same conservative candidates to the planner and to selective recording.
-        """
-        names = found.leaves | found.formulas | found.stepped
-        if self.keyed:
-            pending = [name for name in names if name in self.keyed]
-            seen = set()
-            extra = set()
-            while pending:
-                name = pending.pop()
-                if name in seen:
-                    continue
-                seen.add(name)
-                keyed = self.keyed[name]
-                chosen = self._chosen(keyed)
-                if chosen is not None:
-                    continue  # the numeric expansion already includes the selected entry
-                for field in keyed.reads() - names - extra:
-                    extra.add(field)
-                    part = self.expanded(field)
-                    dependencies = part.leaves | part.formulas | part.stepped
-                    extra.update(dependencies)
-                    pending.extend(
-                        other for other in dependencies if other in self.keyed and other not in seen
-                    )
-            names |= extra
-        return names - own
-
-    def setting_ends(self, name):
-        """The endpoints (store, side) of the connections whose request or capacity is `name`."""
-        if len(self._settings_index[0]) != len(self.connections):
-            index = {}
-            for connection in self.connections.values():
-                for setting in (connection.request, connection.capacity):
-                    if setting is not None:
-                        for side, store in zip(SIDES, (connection.source, connection.sink)):
-                            if store is not None:
-                                index.setdefault(setting, []).append((store, side))
-            self._settings_index = (dict(self.connections), index)
-        return self._settings_index[1].get(name, ())
-
-    def rates_of_flow(self, flow):
-        """The engine names of what the network gives of a flow, which other sets may read: its
-        actual rate or its served fraction, and the actual rates of the endpoints at its ends."""
-        found = self.flows[flow]
-        names = [f'{flow}.served_fraction' if found.kind == LEGS else f'{flow}.actual_rate']
-        for connection in found.connections:
-            for side, store in zip(SIDES, (connection.source, connection.sink)):
-                end = self.ends.get((store, side)) if store is not None else None
-                if end is not None:
-                    names.append(end.actual_rate)
-        return names
-
-    def _rate_of_store(self, name, stores):
-        """Whether a dynamic read is the actual rate of an endpoint of one of `stores`."""
-        dynamic = self.dynamic.get(name)
-        return dynamic is not None and dynamic.source[0] == 'flows' and dynamic.source[1] in stores
-
-    def _place_of(self):
-        """The place of each value in `values`, as a key of a sort."""
-        if len(self._places) != len(self.values):
-            self._places = {name: place for place, name in enumerate(self.values)}
-        return self._places.__getitem__
-
-    def ordered(self, formulas, ever=False):
-        """Formulas and reductions in an order in which each comes after those that it reads (with
-        `ever`, under any definition that it had in the run)."""
-        done, order = set(), []
-        formulas = set(formulas)
-        reads = self.reads_ever if ever else self.reads
-        # Depth first on an explicit stack: a name is placed once what it reads is.
-        for first in sorted(formulas, key=self._place_of()) if formulas else ():
-            stack, path = [(first, None)], set()
-            while stack:
-                name, waiting = stack[-1]
-                if waiting is None:
-                    if name in done:
-                        stack.pop()
-                        continue
-                    if name in path:
-                        raise Outside(f'{name}: a formula that reads itself')
-                    path.add(name)
-                    waiting = [read for read in sorted(reads(name), reverse=True) if read in formulas]
-                    stack[-1] = (name, waiting)
-                if waiting:
-                    stack.append((waiting.pop(), None))
-                    continue
-                stack.pop()
-                path.discard(name)
-                done.add(name)
-                order.append(name)
-        return order
+    def declare_occurrence(self, occ, args, started, references=()):
+        """The occurrence of an id (`member.event#index`) that a run made, declared from what the run
+        gave it (`occurrence`): its arguments, the time of its start and the occurrences that its
+        references name. A restore declares so the occurrences of a checkpoint (`saved.restore`), and a
+        reader those that the trace of a record starts (`record.Reader`), in their order of creation."""
+        head, index = occ.rsplit('#', 1)
+        member, event = head.rsplit('.', 1)
+        return self.occurrence(member, event, int(index), args, started, references)
+
+
+def _lists(table):
+    """A copy of a table of lists, with a copy of each list: the same entries, in the same order."""
+    return {key: list(entries) for key, entries in table.items()}
+
+
+def _frozen(value):
+    """A table of a plan made immutable, with the same entries in the same order: a dict a mapping that
+    reads it (`MappingProxyType`), a list a tuple, a set a frozenset, a history of occurrences one that
+    no occurrence joins, and each table that it holds so; anything else as it is, a tuple that holds
+    no table included."""
+    if isinstance(value, dict):
+        return MappingProxyType({key: _frozen(entry) for key, entry in value.items()})
+    if isinstance(value, list):
+        return tuple(_frozen(entry) for entry in value)
+    if isinstance(value, set):
+        return frozenset(value)
+    if isinstance(value, OccurrenceHistory):
+        return OccurrenceHistory(tuple(value.points), tuple(value.starts), value.stop)
+    if isinstance(value, tuple):
+        found = tuple(_frozen(entry) for entry in value)
+        return value if all(made is entry for made, entry in zip(found, value)) else found
+    return value
 
 
 _VISITING = Expanded(frozenset({'<visiting>'}))
@@ -3193,7 +3723,7 @@ def _program_statements(program):
 def _occurrence_settings(program):
     """Settings written through occurrence references. Declare a slot before installing the
     owner's flows. Each executing statement chooses which instance to write."""
-    found, resolver = {}, None
+    found, paths = {}, resolved(program)
     for body, scope in _statement_bodies(program):
         for statement in _statements(body):
             if not isinstance(statement, p.Assign):
@@ -3201,8 +3731,7 @@ def _occurrence_settings(program):
             path = statement.target
             if len(path.steps) < 2 or path.steps[-1] not in ('capacity', 'request', 'allocation'):
                 continue
-            resolver = resolver or Resolver(program)
-            owner = resolver.resolve(Path(path.start, path.steps[:-1]), scope, statement.origin)
+            owner = paths.found(Path(path.start, path.steps[:-1]), scope)
             if owner is None or not isinstance(owner.owner, p.Event):
                 continue
             if owner.kind == 'flow' and path.steps[-1] == 'capacity' and owner.part is not None:

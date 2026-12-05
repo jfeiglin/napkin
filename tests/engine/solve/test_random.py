@@ -9,8 +9,9 @@
    and closed routes, against brute force: linprog's `max t`, then one program for each pending
    claim, on the optimal face given as a row.
 
-A held claim keeps its level to 1e-7 of its request (`fair.FIX`), so an answer that follows from
-fair sharing is compared within 1e-5 of the sizes of its problem.
+A held claim keeps its level, or to 1e-7 of its request where the later ranks have no answer so
+(`numerics.HIGHS_FEASIBILITY`, `solve/fair.py`), so an answer that follows from fair sharing is
+compared within 1e-5 of the sizes of its problem.
 """
 
 from fractions import Fraction
@@ -23,6 +24,7 @@ from scipy.optimize import linprog
 from napkin.engine.solve import FLOW, INTERNAL, OTHER, Problem, Solver
 
 from . import exact
+from .forms import at_least, at_most, equal, positive_part, row
 
 F = Fraction
 
@@ -79,9 +81,9 @@ def library(spec):
     ]
     for i, (a, sense, b) in enumerate(spec['rows']):
         terms = {columns[j]: float(v) for j, v in enumerate(a) if v}
-        {'<=': p.at_most, '==': p.equal, '>=': p.at_least}[sense](('row', i), terms, float(b))
+        {'<=': at_most, '==': equal, '>=': at_least}[sense](p, ('row', i), terms, float(b))
     parts = [
-        p.positive_part(('unmet', j), {columns[j]: -1.0}, float(request)) for j, request in spec['parts']
+        positive_part(p, ('unmet', j), {columns[j]: -1.0}, float(request)) for j, request in spec['parts']
     ]
     for cost in spec['objectives']:
         p.minimize({columns[j]: float(v) for j, v in enumerate(cost) if v})
@@ -168,12 +170,12 @@ def test_the_distance_step_against_the_exact_nearest_point(seed):
     for i, (a, sense, low, high) in enumerate(rows):
         terms = {j: float(v) for j, v in enumerate(a) if v}
         if sense == '==':
-            p.equal(i, terms, float(low))
+            equal(p, i, terms, float(low))
             constraints.append((a, '==', low))
         else:
             lower = float(low) if sense in ('>=', 'both') else -np.inf
             upper = float(high) if sense in ('<=', 'both') else np.inf
-            p.row(i, terms, lower, upper)
+            row(p, i, terms, lower, upper)
             constraints += [(a, '>=', low)] if sense in ('>=', 'both') else []
             constraints += [(a, '<=', high)] if sense in ('<=', 'both') else []
     answer = Solver().solve(p)
@@ -243,9 +245,16 @@ def route_program(net, need, up):
     )
 
 
-def brute_levels(A, row_lower, row_upper, lower, upper, F, tol=1e-7):
+# The tightest feasibility tolerances of HiGHS.
+TIGHT = {'primal_feasibility_tolerance': 1e-10, 'dual_feasibility_tolerance': 1e-10}
+
+
+def brute_levels(A, row_lower, row_upper, lower, upper, F, tol=1e-9):
     """The lexicographic max-min of min(1, F x) by brute force: after each `max t`, one program for
-    each pending claim decides whether it can rise (A3's reference, with linprog)."""
+    each pending claim decides whether it can rise (A3's reference, with linprog at `TIGHT`). A held
+    claim keeps its level exactly: held 1e-7 below it, a later level of seed 9 comes out 1.15e-6
+    high (the slack of the first level, eleven times over), where the library's levels agree with
+    this reference to 3e-14."""
     n, K = A.shape[1], F.shape[0]
     equal = row_lower == row_upper
     ub_rows = sp.vstack([A[~equal], -A[~equal]]).tocsr()
@@ -265,7 +274,7 @@ def brute_levels(A, row_lower, row_upper, lower, upper, F, tol=1e-7):
         G = sp.vstack([sp.hstack([ub_rows, sp.csr_array((ub_rows.shape[0], 1))]), claim_rows, *extra_rows])
         E = sp.hstack([A[equal], sp.csr_array((int(equal.sum()), 1))])
         res = linprog(cost, A_ub=G, b_ub=np.r_[ub, rhs, extra], A_eq=E, b_eq=row_lower[equal],
-                      bounds=[*bounds, (None, 1.0)], method='highs')  # fmt: skip
+                      bounds=[*bounds, (None, 1.0)], method='highs', options=TIGHT)  # fmt: skip
         assert res.status == 0, res.message
         return -res.fun
 
@@ -280,7 +289,7 @@ def brute_levels(A, row_lower, row_upper, lower, upper, F, tol=1e-7):
             if program(np.r_[-F[[i]].toarray().ravel(), 0.0], [at_least], np.array([-top])) <= top + tol:
                 held.append(i)
         assert held, 'no claim is held'
-        levels[held], floors[held] = top, top - tol
+        levels[held], floors[held] = top, top
         pending[held] = False
     return levels
 
@@ -305,7 +314,8 @@ def test_fair_sharing_on_networks_against_brute_force(seed):
     cost = np.zeros(n)
     cost[at['short']] = 1.0
     p.minimize(cost)
-    p.claims(at['use'], need)
+    for column, request in zip(at['use'], need):
+        p.claim({int(column): 1.0}, float(request))
     answer = Solver().solve(p)
     # the reference's face of the objective: its optimum as a row, independent of pinning
     best = linprog(cost, A_ub=sp.vstack([A[need.size + len(up) :]]).multiply(-1), b_ub=-row_lower[need.size + len(up) :],

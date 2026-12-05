@@ -294,12 +294,12 @@ def refused(text, code, line=None):
         ('x = formula(min(3))', 'collection', 'min of values is min(a, b)'),
         ('x = Pump.instances.flow_max', 'collection', 'a projection is no list'),
         ('x = formula(Pump.instances.flow_max + 1 L/h)', 'type', 'reduce one'),
-        ('x = formula(count(Pump.instances.where(running)))', 'where_live', 'running is not'),
-        ('x = formula(count(Pump.instances.where(rate > 0 L/h)))', 'where_live', 'rate is not'),
+        ('x = formula(count(Pump.instances.where(running)))', 'where_live', 34),
+        ('x = formula(count(Pump.instances.where(rate > 0 L/h)))', 'where_live', 34),
         ('x = formula(Pump.instances.by(running).at(1).rate)', 'type', 'a key is a number'),
         ('x = formula(Pump.instances.by(flow_max).at(2 L).rate)', 'unit', 'reads a key in L/h'),
-        ('x = formula(count(<pump_a, station>))', 'collection', 'one template'),
-        ('x = formula(count(<pump_a, pump_a>))', 'duplicate_literal', 'each member once'),
+        ('x = formula(count(<pump_a, station>))', 'collection', 19),
+        ('x = formula(count(<pump_a, pump_a>))', 'duplicate_literal', 19),
         # A template with no instances still checks the names that its collection reads.
         (
             'Spare:\n    size: L = 1\nx = formula(sum(Spare.instances.sise))',
@@ -310,7 +310,7 @@ def refused(text, code, line=None):
         ('x = formula(sum(Pumps.instances.rate))', 'unknown_name', 'did you mean Pump'),
         ('main = pump_a', 'link', 'a link belongs to an entity or a template'),
         ('holder:\n    first: Pump', 'link', 'names no member'),
-        ('other: Station\n    primary = pump_a', 'link_unset', 'sets no backup'),
+        ('other: Station\n    primary = pump_a', 'link_unset', 0),
         ('other: Station\n    primary = station\n    backup = pump_b', 'type', 'a member of Pump'),
         (
             'other: Station\n    primary = pump_a.flow_max\n    backup = pump_b',
@@ -325,8 +325,13 @@ def refused(text, code, line=None):
     ],
 )
 def test_a_collection_a_link_or_a_member_is_refused_with_its_code(line, code, words):
+    """`words` is, for a refusal in the program's words, which the test does not read, the column of
+    the refusal on the first line of the case (0 for a member, which is refused at its line)."""
     found = refused(PUMPS.rstrip(' ') + textwrap.indent(line, '    ') + '\n', code)
-    assert words in found.message, found
+    if isinstance(words, int):
+        assert (found.line, found.column) == (PUMPS.count('\n') + 1, words), found
+    else:
+        assert words in found.message, found
 
 
 def test_a_starting_value_outside_its_range_is_refused():

@@ -211,9 +211,12 @@ statement fails, the run stops, and the stage commits nothing.
 | A value that a solver determines | Error: the value has two writers |
 | A value of a finished occurrence | The run stops: a finished occurrence is frozen |
 
-On a stock, `=`, `+=` and `-=` are exact. The engine calculates the new balance in exact rational
-arithmetic and checks it against the range of the stock. A new balance outside the range by more
-than the tolerance of the stock stops the run.
+On a stock, `=`, `+=` and `-=` calculate the new level in floats: a stock has one level, a float
+([numerics.md](numerics.md#contacts-and-placement)). The engine checks the new level against the
+range of the stock. A level outside the range by no more than the band of the stock at that bound
+goes on the bound. A level outside it by more stops the run. The band also takes the roundoff of the
+moves of the stock and of the change that the assignment writes, as for a move of that change:
+`x -= 5 L` and `move 5 L from x to y` test `x` alike.
 
 A number assigned to a `request` or a `capacity` replaces a formula. A later stage can give it a
 formula again with `=`. After the `=` of an assignment, a bare `in` is an error: write
@@ -237,9 +240,12 @@ mover:
 ```
 
 - The engine evaluates the amount once. It is finite and not below zero, in a unit of both stocks.
-- The engine checks both new balances against their ranges first. Then it debits and credits the
-  exact amount together.
-- A move that fails a check moves nothing, and the run stops with the stock and the amount.
+- The engine checks both new levels against their ranges first. Then it debits and credits the
+  amount, one float, together.
+- An end that the move leaves outside its range by no more than its band goes on its bound, and the
+  other end still moves the amount ([numerics.md](numerics.md#contacts-and-placement)).
+- A move that leaves an end outside its range by more moves nothing, and the run stops with the
+  stock and the amount.
 - Either end can be `readonly`. A formula or an input is no end.
 - A move of a nonzero amount at a stock of a finished occurrence is a write, and the run stops. A
   move of nothing goes on.
@@ -402,8 +408,17 @@ a rate that a solver publishes.
 
 - A strict comparison (`<`, `>`) on a value that changes between moments has no first instant. The
   run stops with a diagnostic: use an inclusive threshold (`<=`, `>=`).
-- A condition whose first contact the engine cannot certify stops the run by name. The engine never
-  polls at fixed times.
+- A condition whose first contact the engine cannot certify stops the run by name
+  (`contact_uncertified`). The engine never polls at fixed times. This is so for a condition that
+  reads the actual rate (or the served fraction) of a flow of a set whose rates move between
+  moments, or a result of a solver whose problem moves: the engine bounds how far a level, a time,
+  or a sum of them with fixed weights moves in a step, but not a rate that sharing gives anew at each
+  state. A tank at 10 L whose outflow asks `this.water / (2 h)` stops at 0 h with
+  `when this.out.actual_rate <= 2 L/h`. Compare what gives the rate instead: `this.water <= 4 L`, or
+  `this.out.request <= 2 L/h`, which reads the tank through its formula, fires at 1.83 h. Or read the
+  rate at the times of a clock (`when t >= 0.25 h`, `reset after 0.25 h`, and a test of the rate in
+  the stage), which sees it at the next tick: 2 h here
+  ([known issues](../known-issues.md#answers-and-stops-of-the-engine)).
 - When a flow joins or leaves a stock, the engine calculates the time of a contact again. A tank at
   10 L fills at 1 L/h. An occurrence drains 2 L/h more from 2 h to 4 h. The tank reaches 16 L at
   10 h, not at 6 h.
@@ -504,7 +519,8 @@ result of each of its formulas.
 - A saved reference to an occurrence keeps naming it after later starts.
 
 **The stocks of an occurrence.** Each stock that an occurrence owns must be empty when the
-occurrence finishes, within the conservation tolerance of the stock. The author can wait for it to
+occurrence finishes. It may keep less than its band at zero, or the roundoff of the amounts that
+went through it ([numerics.md](numerics.md#contacts-and-placement)). The author can wait for it to
 drain, or `move` the rest to a stock of an entity. The author can also send it to `SINK` through a
 declared flow. An occurrence that tries to finish with 8 L in its batch stops the run. The
 diagnostic names the stock, the amount, the occurrence and the time.
@@ -574,8 +590,8 @@ A breakpoint holds for every occurrence, or for one member or one occurrence aft
 `operator.decide.step[0]@operator`, or `depot.request_pump.step[0]@depot.request_pump#0` for the
 first occurrence only.
 
-If you resume without an edit, the run makes the same decisions in the same order, and its values
-agree within the limits in [Reproducibility](numerics.md#reproducibility). The draws stay the same.
+If you resume without an edit, the record is the record of the run that did not stop, bit for bit
+([Reproducibility](numerics.md#reproducibility)).
 
 ### Checkpoints
 

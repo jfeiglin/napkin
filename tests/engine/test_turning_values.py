@@ -33,10 +33,9 @@ import pytest
 from scipy.integrate import Radau
 
 from napkin.engine import run
-from napkin.engine.continuous import dense
+from napkin.engine.continuous import dense, loop
 from napkin.engine.continuous.kernels import MatrixExponential
 from napkin.engine.timeline import Plan, Run
-from napkin.engine.timeline.component import ComponentWay
 from napkin.engine.timeline.plan import COMPONENT, SPARSE
 from napkin.program.build import (
     SINK,
@@ -90,8 +89,9 @@ def watches(level=None, reading=None):
 
 def reservoir(way, *parts, cloud=9, horizon=3, ticking=False):
     """The reservoir of the module on `way`: `solver` (the continuous engine integrates a storm that
-    reads the time), `sparse` (the same storm, on the sparse integrator, which an outflow capacity
-    that never binds puts it on) or `closed` (a cloud of `cloud` L that rains into it: compartments)."""
+    reads the time), `sparse` (the same storm with an outflow capacity that never binds, on the sparse
+    integrator, which the configuration chooses) or `closed` (a cloud of `cloud` L that rains into it:
+    compartments)."""
     b = Builder(UNITS)
     outflow = endpoint(capacity=q(100, 'L/h')) if way == 'sparse' else None
     if way == 'closed':
@@ -112,7 +112,7 @@ def reservoir(way, *parts, cloud=9, horizon=3, ticking=False):
     )
     if ticking:
         b.setup(start(named('reservoir').tick))
-    return b.finish(), Configuration(Request(horizon))
+    return b.finish(), Configuration(Request(horizon), method='sparse' if way == 'sparse' else None)
 
 
 def parabola(level, horizon=4):
@@ -140,8 +140,6 @@ def test_a_reservoir_that_rises_and_falls_crosses_its_level_both_ways(way):
     assert {connected.way for connected, _ in made.ways.sets.values()} == {
         SPARSE if way == 'sparse' else COMPONENT
     }
-    # The solver integrates the storm that reads the time; the cloud's closed form integrates nothing.
-    assert bool(made.settings['integration_segments']) == (way == 'solver')
     assert fired(record, 'reservoir.high.when[0]') == pytest.approx([RISE], abs=1e-6)
     assert fired(record, 'reservoir.low.when[0]') == pytest.approx([0, FALL], abs=1e-6)
     assert record.near_ties() == ()
@@ -170,30 +168,28 @@ def test_a_value_that_touches_its_level_within_tolerance_fires_there_as_a_near_t
 
 
 def test_a_rise_and_fall_inside_one_step_is_found_though_the_ends_of_the_step_are_below(monkeypatch):
-    seen = []
-    breaks = ComponentWay.breaks
+    steps = []
+    accept = loop.accept_step
 
-    def spied(self, start, end):
-        found = breaks(self, start, end)
-        seen.append((start, end, found))
+    def spied(*args, **kwargs):
+        found = accept(*args, **kwargs)
+        steps.append((found[0].start, found[0].end))
         return found
 
-    monkeypatch.setattr(ComponentWay, 'breaks', spied)
+    monkeypatch.setattr(loop, 'accept_step', spied)
     delta = 1e-4
     up, down = 2 - math.sqrt(2 * delta), 2 + math.sqrt(2 * delta)
     record = run(*parabola(q(12 - delta, 'L')))
     assert record.failure is None
     assert fired(record, 'tank.high.when[0]') == pytest.approx([up], abs=1e-7)
-    # The prediction at 0 h reads the segment to the horizon step by step: no step of the solver ends
-    # between the two crossings, so the step that holds them has both its ends below the level.
-    start_, end, found = seen[0]
-    assert start_ == 0 and end == 4
-    assert found and not [at for at in found if up <= at <= down]
+    # No step of the solver ends between the two crossings: the step that holds them has both its ends
+    # below the level.
+    assert [(start, end) for start, end in steps if start < up and down < end]
 
 
 def test_a_strict_threshold_on_a_value_that_turns_is_still_a_diagnostic():
     record = run(*reservoir('solver', *watch('high', this.water > q(2, 'L'))))
-    assert 'strict threshold' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'strict_threshold'
     assert record.failure.t == 0
 
 
@@ -219,13 +215,13 @@ def test_a_resumed_run_crosses_where_the_run_straight_through_does_three_ways(wa
     stops, final, made = in_one_process(case)
     assert {connected.way for connected, _ in made.ways.sets.values()} == case.ways
     assert [stop.stop.t for stop in stops] == pytest.approx([0.2, 0.4054, 0.40547, 1, 2])
-    assert_resume_parity(case.program, case.configuration, straight, final)
+    assert_resume_parity(straight, final)
     (at,) = fired(final, 'reservoir.high.when[0]')
     assert at == pytest.approx(RISE, abs=1e-6) and stops[1].stop.t < at < stops[2].stop.t
     assert fired(final, 'reservoir.low.when[0]') == pytest.approx([0, FALL], abs=1e-6)
     results = in_a_fresh_process(case.program, stops, tmp_path)
     for expected, actual in zip([*stops[1:], final], results, strict=True):
-        assert_resume_parity(case.program, case.configuration, expected, actual)
+        assert_resume_parity(expected, actual)
 
 
 def test_the_motion_of_a_step_is_the_cubic_of_its_dense_output():

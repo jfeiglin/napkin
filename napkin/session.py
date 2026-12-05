@@ -1,4 +1,4 @@
-"""One run played through its checkpoints (docs/design/decisions.md, change 15): `Session`, its `Log`, and `play`.
+"""One run played through its checkpoints (docs/design/decisions.md, change 15): `Session`.
 
 A session plays one run of a program under a configuration. It sets breakpoints at locations of the
 compiled program (an event, a stage or a statement, for every occurrence or for one member or one
@@ -11,24 +11,12 @@ engine stops, edits and resumes (`napkin/engine/timeline/checkpoints.py`) and ch
 knows no player and no permission.
 What a stop shows, and which edits a person may make, is the caller's: `napkin play` is one caller.
 
-**The log** (`Log`) is what a session did: its breakpoints, each stop at which it waited, and each
-edit that it made, at the stop of its hit. A session made with a log plays it again: it passes each
-stop of the log before the last with the log's edits there, and waits at the last with its edits
-made, as the logged session did. Each stop must be the log's stop of its hit again, with its time
-within the tolerance in time of a crossing (`Numerics.crossing`), and the run must reach each stop
-of the log up to its horizon, or up to the end of its record where its budget ends it (a run stops by
-its budget where its record does, before any later stop), or the log is refused by name
-(`CheckpointError`). The run of a log (`play`) continues to the end. If the original session
-finished with no further edit, both runs make the same decisions in the same order, and their
-values agree within the limits in `docs/language/numerics.md`, "Reproducibility". The draws stay
-the same. The run store keeps the run of a log under its key
-(`napkin.store.run`).
-
 **Saving.** `save` writes the checkpoint at which the session waits, with its edits, and `load`
 goes on from it in a fresh process: the run is made again from the checkpoint's saved state, and
-nothing before the stop runs again (`napkin/engine/timeline/saved.py`). A checkpoint of another
-program, of another version of the engine or of another configuration is refused by name. The log
-of a restored session retains the stop identities saved with the checkpoint.
+nothing before the stop runs again (`napkin/engine/timeline/saved.py`, docs/design/decisions.md,
+change 39). A resumed run with no further edit gives the record of the run that did not stop, bit for
+bit (`docs/language/numerics.md`, "Reproducibility"). A checkpoint of another program, of another
+version of the engine or of another configuration is refused by name.
 
 **What a stop shows.** The values at a stop are those of the checkpoint's state, and any other value
 (a formula, a rate) is read from the record so far at the time of the stop (`napkin.engine.read`),
@@ -43,32 +31,22 @@ from __future__ import annotations
 
 import os
 import tempfile
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
 
-from .engine.timeline import Plan, Run, read
-from .engine.timeline.checkpoints import engine_version, program_digest
+from .engine.digest import engine_digest
+from .engine.timeline import Plan, Run, dumps, loads, read
 from .engine.timeline.plan import name_of
 from .engine.timeline.record import declaration, key_of, unit_of
 from .program import parts as p
-from .program.artifact import Location, SideTable
-from .program.checkpoint import Breakpoint, Checkpoint, CheckpointError, Edit, Stop, dumps, loads
+from .program.artifact import Location, SideTable, program_digest
+from .program.checkpoint import Checkpoint, CheckpointError, Edit, Stop
 from .program.record import Entry
 
 # The kinds of the values that a view shows by default: those that hold a number, a yes/no, an enum
 # member, a text or a link, and not a collection or a distribution.
 SHOWN = (p.INPUT, p.STATE, p.FORMULA, p.LINK)
-
-
-@dataclass(frozen=True)
-class Log:
-    """What a session did (see the module): its breakpoints, each stop at which it waited (the stop
-    of hit k is the k-th of the run), and each edit, at the stop of its hit, in order."""
-
-    breakpoints: tuple[Breakpoint, ...] = ()
-    stops: tuple[Stop, ...] = ()
-    edits: tuple[Edit, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -110,41 +88,24 @@ class View:
 class Session:
     """One run of a program under a configuration, played through its checkpoints (see the module).
 
-    `breakpoints` are where it stops, or `log` is a log that it plays again, at the log's breakpoints;
-    `table` is the program's side table (`napkin.program.artifact.SideTable`), which gives a location
+    `breakpoints` are where it stops; `table` is the program's side table (`napkin.program.artifact.SideTable`), which gives a location
     its place in the source and a value its label. An unknown location, or one in a trigger's body,
     is refused when the session is made (`CheckpointError`), and so is a part that the engine does not
-    run (`Outside`), a configuration that the program cannot take, and a log with an edit after its
-    last stop or at a hit with no recorded stop.
+    run (`Outside`), a formula that reads itself through a key where the plan meets it (a
+    `SimulationError` of the kind `reads_itself`) and a configuration that the program cannot take.
 
     - `checkpoint`: the checkpoint at which the run waits, or None;
-    - `record`: the record of the run once it reached its end, else None;
-    - `stops`: each stop at which the session waited, in order.
+    - `record`: the record of the run once it reached its end, else None.
     """
 
-    def __init__(self, program, configuration, breakpoints=(), *, table=None, log=None):
-        if log is not None and breakpoints:
-            raise ValueError('a session that plays a log again stops at the breakpoints of the log')
-        log = Log(tuple(breakpoints)) if log is None else log
-        self._begin(program, table, Run(Plan.of(program, configuration), log.breakpoints), log)
-        self._last = max((stop.hit for stop in log.stops), default=0)
-        self._expected = {stop.hit: stop for stop in log.stops}
-        for edit in log.edits:
-            if edit.hit > self._last:
-                raise CheckpointError(f'an edit of the log at the stop {edit.hit}, after its last stop')
-            if edit.hit not in self._expected:
-                raise CheckpointError(f'an edit of the log at stop {edit.hit} has no recorded stop')
-            self._edits_at.setdefault(edit.hit, []).append(edit)
+    def __init__(self, program, configuration, breakpoints=(), *, table=None):
+        self._begin(program, table, Run(Plan.of(program, configuration), tuple(breakpoints)), breakpoints)
 
-    def _begin(self, program, table, run, log):
+    def _begin(self, program, table, run, breakpoints):
         self.program, self.table = program, table if table is not None else SideTable()
-        self.breakpoints = tuple(log.breakpoints)
+        self.breakpoints = tuple(breakpoints)
         self._run = run
-        self._last, self._expected, self._edits_at = 0, {}, {}
-        self._refused = None
         self.checkpoint = self.record = None
-        self.stops = []
-        self._edits = ()
 
     @classmethod
     def restored(cls, program, checkpoint, *, configuration=None, table=None):
@@ -153,9 +114,9 @@ class Session:
         another program or of another version of the engine is refused by name (`CheckpointError`),
         as `napkin.engine.resume` refuses it, and so is one of another configuration than
         `configuration` (when it is given), with the fields that differ."""
-        if program_digest(program) != checkpoint.program:
+        if program_digest(program) != program_digest(checkpoint.program):
             raise CheckpointError('the checkpoint is of another program: the SHA-256 of its bytes differs')
-        if engine_version() != checkpoint.engine:
+        if engine_digest() != checkpoint.engine:
             raise CheckpointError(
                 'the checkpoint was made by another version of the engine: resume it with that version'
             )
@@ -172,9 +133,8 @@ class Session:
             )
         session = cls.__new__(cls)
         run = Run.restored(Plan.of(program, checkpoint.configuration), checkpoint)
-        session._begin(program, table, run, Log(checkpoint.breakpoints))
-        session.stops.extend(checkpoint.stops[:-1])
-        session._waits(checkpoint)
+        session._begin(program, table, run, checkpoint.breakpoints)
+        session.checkpoint = checkpoint
         return session
 
     @classmethod
@@ -192,62 +152,17 @@ class Session:
         """The configuration of the run."""
         return self._run.plan.configuration
 
-    @property
-    def log(self):
-        """The log of the session so far (`Log`)."""
-        return Log(self.breakpoints, tuple(self.stops), self._edits)
-
     def advance(self):
         """Go on to the next stop, from the start or from the stop at which the run waits, and give
-        its checkpoint (also `checkpoint`); or None, once the run reached its end (`record`). A
-        session that plays a log passes the stops of the log before its last first, each with the
-        log's edits there (see the module)."""
-        if self._refused is not None:
-            raise CheckpointError(self._refused)
+        its checkpoint (also `checkpoint`); or None, once the run reached its end (`record`)."""
         if self.record is not None:
             raise CheckpointError('the run reached its end: no stop follows')
         found = self._run.resume() if self.checkpoint is not None else self._run.run()
-        while isinstance(found, Checkpoint):
-            self._waits(found)
-            hit = found.stop.hit
-            for edit in self._edits_at.get(hit, ()):
-                # As the log holds it: a record key in declared units, or an engine name in canonical ones.
-                self.checkpoint = self._run.edit(edit.target, edit.value)
-            self._edits = self.checkpoint.edits
-            if hit >= self._last:
-                return self.checkpoint
-            found = self._run.resume()
-        # A stop of the log after the horizon of this run cannot come, nor one at or after the end of
-        # a record that its budget ends: a run stops by its budget where its record does, before any
-        # later stop (`program/record.py`, "The budget"). One before them must.
-        reached, horizon = (self.stops[-1].hit if self.stops else 0), self.configuration.request.horizon
-        crossing = self.configuration.numerics.crossing
-        budget = found.failure is not None and found.failure.detail('budget') is not None
-        missing = sorted(
-            hit
-            for hit, stop in self._expected.items()
-            if hit > reached and stop.t <= horizon and not (budget and stop.t + crossing >= found.end)
-        )
-        if missing:
-            self._refused = f'the log does not play again: the run ends before its stop {missing[0]}'
-            raise CheckpointError(self._refused)
+        if isinstance(found, Checkpoint):
+            self.checkpoint = found
+            return found
         self.checkpoint, self.record = None, found
         return None
-
-    def _waits(self, checkpoint):
-        """The session waits at the stop of a checkpoint, which must be the log's stop of its hit."""
-        stop = checkpoint.stop
-        expected = self._expected.get(stop.hit)
-        if expected is not None and not _same(stop, expected, checkpoint.configuration.numerics.crossing):
-            self.checkpoint = None
-            self._refused = (
-                f'the log does not play again: its stop {stop.hit} is before {expected.at} in '
-                f'{expected.owner or "the setup"} at {expected.t:g} h, and the run stops before '
-                f'{stop.at} in {stop.owner or "the setup"} at {stop.t:g} h'
-            )
-            raise CheckpointError(self._refused)
-        self.checkpoint, self._edits = checkpoint, checkpoint.edits
-        self.stops.append(stop)
 
     def edit(self, path, value):
         """Give a live stored value a new value at the stop at which the run waits: `path` names it as
@@ -258,12 +173,11 @@ class Session:
         (`CheckpointError`), with nothing changed. Gives the checkpoint with the edit."""
         self._waiting()
         self.checkpoint = self._run.edit(key_of(self.program, path), value)
-        self._edits = self.checkpoint.edits
         return self.checkpoint
 
     def save(self, path):
         """Write the checkpoint at which the run waits, with its edits, to `path`
-        (`napkin.program.checkpoint.dumps`): whole or not at all, through a new file in the same
+        (`napkin.engine.timeline.dumps`): whole or not at all, through a new file in the same
         folder. `load` goes on from it, in this process or another."""
         data = dumps(self._waiting())
         path = Path(path)
@@ -364,12 +278,6 @@ class Session:
         return Shown(name_of(key), value, unit, label, editable, choices, self.title(key.owner))
 
 
-def _same(stop, expected, crossing):
-    """Whether a stop is the log's stop: the same in all but its time, which is within `crossing` of
-    the log's, the time between two moments that the engine tells apart."""
-    return replace(stop, t=expected.t) == expected and abs(stop.t - expected.t) <= crossing
-
-
 def _declared(program, key):
     """(the part of the program that declares the value at a key, `declaration`: a value, a solver's
     own unknown, the store of an endpoint or a ledger, a flow or a leg, the event of a built-in
@@ -380,15 +288,4 @@ def _declared(program, key):
     return part, found.what in ('parameter', 'builtin')
 
 
-def play(program, configuration, log):
-    """The record of the run of a log (see the module): the program under the configuration, stopped
-    at each hit of the log's breakpoints, edited there by the log's edits of that hit, and resumed, to
-    the end; each stop of the log is checked, and every later stop passes. Raises `CheckpointError`
-    for a log that does not play again."""
-    session = Session(program, configuration, log=log)
-    while session.advance() is not None:
-        pass
-    return session.record
-
-
-__all__ = ['Log', 'Session', 'Shown', 'View', 'play']
+__all__ = ['Session', 'Shown', 'View']

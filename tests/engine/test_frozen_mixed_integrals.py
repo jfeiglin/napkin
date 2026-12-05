@@ -1,15 +1,12 @@
 """A curved neighbor cannot spend any of the exact frozen leg's allowance."""
 
 import math
+from dataclasses import replace
 from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, plan, read
-from napkin.engine.timeline.component import ComponentWay
-from napkin.engine.timeline.declared import DeclaredWay, MovingDeclared
-from napkin.engine.timeline.lines import Lines
-from napkin.engine.timeline.sparse import Sparse
+from napkin.engine.timeline import Plan, Run, read
 from napkin.model.compile import compile_text
 from napkin.program.record import Key
 
@@ -18,15 +15,15 @@ ALLOWANCE = Fraction(1, 10)
 MEANS = (repr(math.nextafter(0.1, 0)), '0.1', repr(math.nextafter(0.1, math.inf)))
 
 
-@pytest.mark.parametrize('method', [Lines, DeclaredWay, ComponentWay, Sparse, MovingDeclared])
+@pytest.mark.parametrize('method', ['lines', 'declared', 'component', 'sparse', 'moving_declared'])
 @pytest.mark.parametrize('mean', MEANS, ids=['just-below', 'equal', 'just-above'])
-def test_frozen_limit_uses_only_the_accepted_amount_of_its_physical_leg(method, mean, monkeypatch):
+def test_frozen_limit_uses_only_the_accepted_amount_of_its_physical_leg(method, mean):
     # At t=1 h the occurrence freezes and its one incoming leg opens. The buffer
     # remains interior, so the leg carries its full local request. The source
     # filling that buffer is *in the same calculation* and never touches batch.
     # In moving cases its reciprocal rate has no polynomial clock primitive.
     # Held controls use the equivalent fixed-input reciprocal and a constant leak.
-    held = method in (Lines, DeclaredWay)
+    held = method in ('lines', 'declared')
     clock = 'this.duration' if held else 't'
     leak = f'{mean} L/h' if held else f'formula(2 * {mean} L/h * (t - 1 h) / (1 h))'
     source = f"""scenario "A physical leg at a frozen threshold"
@@ -47,7 +44,7 @@ plant:
             leak.request = {leak}
         after 2 h
 """
-    if method in (DeclaredWay, MovingDeclared):
+    if method in ('declared', 'moving_declared'):
         # The solver determines supply. It leaves leak to local allocation.
         source += """provider:
     share = solver:
@@ -57,13 +54,12 @@ plant:
             supply.actual_rate
 """
     source += 'plant.retire.start()\nplant.watch.start()\n'
-    monkeypatch.setattr(plan, 'LIMIT', 0 if method is Sparse else 150)
     model = compile_text(source, UNITS)
-    run = Run(Plan.of(model.program, model.configuration))
+    run = Run(Plan.of(model.program, replace(model.configuration, method=method)))
     record = run.run()
     connection = 'plant.watch#0.leak'
     way = run.ways.instance_of(connection)
-    assert type(way) is method
+    assert way.method == method
     assert run.ways.instance_of('plant.supply') is way
 
     gross = Fraction(mean)  # held rectangle, or the ramp's triangular area over one hour
@@ -76,7 +72,5 @@ plant:
         threshold = 1 + (duration if held else math.sqrt(duration))
         assert record.failure is not None
         assert record.failure.t == pytest.approx(threshold, abs=5e-9, rel=0)
-        message = record.failure.detail('message')
-        assert f'the flow {connection} carries' in message
-        assert 'into plant.retire#0.batch' in message
-        assert 'belongs to the finished occurrence plant.retire#0, which is frozen' in message
+        assert record.failure.detail('kind') == 'frozen'
+        assert record.failure.detail('violations') == (('plant.retire#0.batch', 'inflow', connection),)

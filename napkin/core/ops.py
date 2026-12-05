@@ -6,7 +6,12 @@ of the language) has one `Operation` here, with what no consumer may decide for 
 - `arity`: the number of its arguments (None: one or more);
 - `units`: its rule for units, one of `UNIT_RULES`;
 - `domain`: where it has a value;
-- `kinks`: where it is not smooth, so that its derivative there is one-sided or has no meaning;
+- `kinks`: how it fails to be smooth, so that its derivative there is one-sided or has no meaning:
+  one of `KINKS`;
+- `switches`: where it is not smooth, as a function of its arguments: the pairs of arguments whose
+  order selects its piece (a corner) or its value (a yes/no), as nodes of `expr` made from the nodes
+  of its arguments (None for an operation with none of its own: a choice changes where its test
+  does);
 - `partials`: its partial derivative by each argument where it is smooth, as nodes of `expr` made from
   the nodes of its arguments (None for an argument, or for the operation, that has no derivative of
   its own: a condition);
@@ -20,6 +25,8 @@ of the language) has one `Operation` here, with what no consumer may decide for 
   `1 if it holds else 0`). It gives `(i, s)` where the operation is `s` times argument `i`, `ITSELF`
   where the operation is smooth, and None where the intervals cannot show one of the two. None for an
   operation with no kinks, and for a yes/no.
+- `linear`: how it is linear in its arguments, one of `LINEAR_RULES`, or None where no linear form
+  writes it.
 
 What a consumer does with an operation (how it evaluates it, which code it writes for it, how it draws
 it) is with that consumer, in a table from the name of the operation to its handler. `handlers` checks
@@ -62,6 +69,29 @@ UNIT_RULES = {
 REVERSED = 'the interval of a membership test is reversed'
 
 
+# How an operation fails to be smooth (`Operation.kinks`).
+KINKS = {
+    'smooth': 'It is smooth where it has a value.',
+    'step': 'Its value is a yes/no: it steps where its arguments make it change, and is flat elsewhere. '
+    'The order of the pairs in `switches` changes it.',
+    'choice': 'It is not smooth where the test changes, unless the two branches meet there.',
+    'corner': 'It is made of smooth pieces, and the order of the pairs in `switches` selects the piece: '
+    'where two of them are equal, its slope can change at once.',
+    'edge': 'It is smooth where its first argument is above zero. At zero, its slope can have no limit '
+    '(`sqrt`), or it has no derivative by its exponent (`pow`).',
+}
+SMOOTH, STEP = 'smooth', 'step'
+
+# How an operation is linear in its arguments (`Operation.linear`).
+LINEAR_RULES = {
+    'sum': 'It is the sum of its arguments, each times 1 where it rises with the argument and -1 where it '
+    'falls (`monotone`).',
+    'product': 'It is linear in one argument where the other is a fixed number.',
+    'quotient': 'It is linear in its dividend where its divisor is a fixed number that is not zero.',
+    'choice': 'It is linear where its test is fixed: it is the branch that the test takes.',
+}
+
+
 @dataclass(frozen=True)
 class Operation:
     name: str
@@ -72,6 +102,8 @@ class Operation:
     partials: Callable | None
     monotone: tuple
     active: Callable | None = None
+    switches: Callable | None = None
+    linear: str | None = None
 
 
 # What `Operation.active` gives where the operation is smooth as it is.
@@ -154,37 +186,46 @@ def _active_power(ranges):
     return ITSELF if whole or ranges[0][0] > 0 else None
 
 
-SMOOTH = 'It is smooth where it has a value.'
-STEP = 'Its value is a yes/no: it steps where its arguments make it change, and is flat elsewhere.'
+def _pairs(*args):
+    """`switches` of `min` and `max`: each pair of arguments."""
+    return tuple((a, b) for k, a in enumerate(args) for b in args[k + 1 :])
+
+
+def _ordered(left, right):
+    """`switches` of an order: its two sides."""
+    return ((left, right),)
+
+
 ALL = 'It has a value for all finite arguments whose result is finite.'
 
 OPERATIONS = {
     op.name: op
     for op in (
-        Operation('neg', 1, 'number', ALL, SMOOTH, lambda x: (_c(-1),), ('-',)),
-        Operation('pos', 1, 'number', ALL, SMOOTH, lambda x: (_c(1),), ('+',)),
+        Operation('neg', 1, 'number', ALL, SMOOTH, lambda x: (_c(-1),), ('-',), linear='sum'),
+        Operation('pos', 1, 'number', ALL, SMOOTH, lambda x: (_c(1),), ('+',), linear='sum'),
         Operation('not', 1, 'condition', 'It has a value for a yes/no.', STEP, None, ('-',)),
         Operation('and', None, 'condition', 'It has a value for yes/no arguments.', STEP, None, ('+',)),
         Operation('or', None, 'condition', 'It has a value for yes/no arguments.', STEP, None, ('+',)),
         Operation('eq', 2, 'compared', ALL, STEP, None, ('none', 'none')),
         Operation('ne', 2, 'compared', ALL, STEP, None, ('none', 'none')),
-        Operation('lt', 2, 'compared', ALL, STEP, None, ('-', '+')),
-        Operation('le', 2, 'compared', ALL, STEP, None, ('-', '+')),
-        Operation('gt', 2, 'compared', ALL, STEP, None, ('+', '-')),
-        Operation('ge', 2, 'compared', ALL, STEP, None, ('+', '-')),
+        Operation('lt', 2, 'compared', ALL, STEP, None, ('-', '+'), switches=_ordered),
+        Operation('le', 2, 'compared', ALL, STEP, None, ('-', '+'), switches=_ordered),
+        Operation('gt', 2, 'compared', ALL, STEP, None, ('+', '-'), switches=_ordered),
+        Operation('ge', 2, 'compared', ALL, STEP, None, ('+', '-'), switches=_ordered),
         Operation(
             'if',
             3,
             'choice',
             'It has the value of the branch that the test takes; the other branch is not asked.',
-            'It is not smooth where the test changes, unless the two branches meet there.',
+            'choice',
             lambda test, body, orelse: (None, _when(test, 1, 0), _when(test, 0, 1)),
             ('none', '+', '+'),
             lambda ranges: (1, 1) if ranges[0][0] > 0 else (2, 1) if ranges[0][1] < 1 else None,
+            linear='choice',
         ),
-        Operation('add', 2, 'same', ALL, SMOOTH, lambda x, y: (_c(1), _c(1)), ('+', '+')),
-        Operation('sub', 2, 'same', ALL, SMOOTH, lambda x, y: (_c(1), _c(-1)), ('+', '-')),
-        Operation('mul', 2, 'product', ALL, SMOOTH, lambda x, y: (y, x), ('sign', 'sign')),
+        Operation('add', 2, 'same', ALL, SMOOTH, lambda x, y: (_c(1), _c(1)), ('+', '+'), linear='sum'),
+        Operation('sub', 2, 'same', ALL, SMOOTH, lambda x, y: (_c(1), _c(-1)), ('+', '-'), linear='sum'),
+        Operation('mul', 2, 'product', ALL, SMOOTH, lambda x, y: (y, x), ('sign', 'sign'), linear='product'),
         Operation(
             'div',
             2,
@@ -193,6 +234,7 @@ OPERATIONS = {
             SMOOTH,
             lambda x, y: (_op('div', _c(1), y), _neg(_op('div', x, _op('mul', y, y)))),
             ('sign', 'sign'),
+            linear='quotient',
         ),
         Operation(
             'pow',
@@ -200,7 +242,7 @@ OPERATIONS = {
             'power',
             'The exponent is at most 1024 in size. A base below zero needs a whole exponent, and a '
             'base of zero an exponent that is not below zero.',
-            'It is smooth for a base above zero. By the exponent it has a derivative only there.',
+            'edge',
             lambda x, y: (
                 _op('mul', y, _op('pow', x, _op('sub', y, _c(1)))),
                 _op('mul', _op('pow', x, y), expr.call('ln', [x])),
@@ -213,22 +255,26 @@ OPERATIONS = {
             None,
             'same',
             ALL,
-            'It is not smooth where its two least arguments are equal.',
+            'corner',
             _first_extreme('lt', 'le'),
             ('+',),
             _active_extreme(True),
+            switches=_pairs,
         ),
         Operation(
             'max',
             None,
             'same',
             ALL,
-            'It is not smooth where its two largest arguments are equal.',
+            'corner',
             _first_extreme('gt', 'ge'),
             ('+',),
             _active_extreme(False),
+            switches=_pairs,
         ),
-        Operation('sum', None, 'same', ALL, SMOOTH, lambda *args: tuple(_c(1) for _ in args), ('+',)),
+        Operation(
+            'sum', None, 'same', ALL, SMOOTH, lambda *args: tuple(_c(1) for _ in args), ('+',), linear='sum'
+        ),
         Operation('any', None, 'condition', 'It has a value for yes/no arguments.', STEP, None, ('+',)),
         Operation('all', None, 'condition', 'It has a value for yes/no arguments.', STEP, None, ('+',)),
         Operation(
@@ -236,10 +282,11 @@ OPERATIONS = {
             3,
             'same',
             'The lower bound is not above the upper bound.',
-            'It is not smooth where the value is at a bound.',
+            'corner',
             _clip_partials,
             ('+', '+', '+'),
             _active_clip,
+            switches=lambda x, low, high: ((x, low), (x, high)),
         ),
         # `x in [lo, hi]`: x is read once, and the ends are checked each time the membership is
         # evaluated, so an interval that only a run reverses fails where the run reads it.
@@ -251,23 +298,25 @@ OPERATIONS = {
             STEP,
             None,
             ('none', '-', '+'),
+            switches=lambda x, low, high: ((low, x), (x, high)),
         ),
         Operation(
             'abs',
             1,
             'number',
             ALL,
-            'It is not smooth at zero.',
+            'corner',
             lambda x: (_when(expr.compare(['gt'], [x, _c(0)]), 1, -1),),
             ('none',),
             lambda ranges: (0, 1) if ranges[0][0] >= 0 else (0, -1) if ranges[0][1] <= 0 else None,
+            switches=lambda x: ((x, _c(0)),),
         ),
         Operation(
             'sqrt',
             1,
             'root',
             'The argument is not below zero.',
-            'It is smooth above zero; at zero its slope has no limit.',
+            'edge',
             lambda x: (_op('div', _c(1), _op('mul', _c(2), expr.call('sqrt', [x]))),),
             ('+',),
             lambda ranges: ITSELF if ranges[0][0] > 0 else None,
@@ -309,9 +358,9 @@ OPERATIONS = {
 
 
 def operation_of(node):
-    """The name of the operation of a node, or None for a constant, a reference and a part that is
-    outside the language. A chain of comparisons has one operation for each link: this gives the
-    first, and `node.ops` has them all."""
+    """The name of the operation of a node, or None for a constant, a reference and a node of a kind
+    that another module defines. A chain of comparisons has one operation for each link: this gives
+    the first, and `node.ops` has them all."""
     if isinstance(node, (expr.Unary, expr.Binary, expr.BoolOp)):
         return node.op
     if isinstance(node, expr.Compare):
@@ -328,11 +377,15 @@ def arity_holds(operation, count):
     return count >= 1 if operation.arity is None else count == operation.arity
 
 
+class Handlers(dict):
+    """A table of a consumer from the name of an operation to its handler, that `handlers` checked."""
+
+
 def handlers(consumer, table, unsupported=()):
-    """The table of a consumer, checked: `table` has one handler for each operation, but for those
-    that the consumer names in `unsupported`, and nothing else. A table that lacks an operation, or
-    names one that the language does not have, raises LookupError with the names."""
-    table, unsupported = dict(table), set(unsupported)
+    """The table of a consumer, checked (a `Handlers`): `table` has one handler for each operation,
+    but for those that the consumer names in `unsupported`, and nothing else. A table that lacks an
+    operation, or names one that the language does not have, raises LookupError with the names."""
+    table, unsupported = Handlers(table), set(unsupported)
     missing = sorted(OPERATIONS.keys() - table.keys() - unsupported)
     unknown = sorted((table.keys() | unsupported) - OPERATIONS.keys())
     both = sorted(table.keys() & unsupported)

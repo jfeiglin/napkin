@@ -30,7 +30,7 @@ compiler, [CONTRIBUTING.md](../CONTRIBUTING.md) and the design.
 | Page | What it is for |
 | --- | --- |
 | [engine/README.md](engine/README.md) | Follow one run from the program to the record: the plan, the moments and rounds, the record, the run store and the studies. |
-| [engine/methods.md](engine/methods.md) | Learn the six methods that calculate the stocks between moments, the contacts and the exact stock ledger. |
+| [engine/methods.md](engine/methods.md) | Learn the six methods that calculate the stocks between moments, the contacts and the level of a stock. |
 | [engine/solver.md](engine/solver.md) | Learn how the engine forms the problem of a declared solver, selects the answer, and fails. |
 | [engine/verification.md](engine/verification.md) | Find the checks of the engine, the test tiers, the generated corpus and the speed benchmarks. |
 | [engine/owners.md](engine/owners.md) | Find the owner of each decision of the engine, and the evidence of each fix to an owner. |
@@ -60,6 +60,7 @@ compiler, [CONTRIBUTING.md](../CONTRIBUTING.md) and the design.
 | [known-issues.md](known-issues.md) | Find the known issues, what to do about each, and the possible future features. |
 | [scoping/README.md](scoping/README.md) | Learn how a page plans a future feature before the work starts. |
 | [scoping/solver-speed.md](scoping/solver-speed.md) | Read the plan for the speed of declared solvers, and its measurements. |
+| [audit/README.md](audit/README.md) | Read the audit of the engine of December 2026: the defects that it found, the causes of the known issues, the dead code, and the plan to improve the engine. |
 
 ## The catalogue
 

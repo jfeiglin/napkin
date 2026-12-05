@@ -6,11 +6,10 @@ import math
 import textwrap
 from fractions import Fraction
 
-import numpy as np
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, resume, selection
+from napkin.engine.timeline import Plan, Run, resume
 from napkin.engine.timeline.record import Reader
 from napkin.model.compile import compile_text
 from napkin.program.build import (
@@ -85,7 +84,8 @@ def test_finished_stock_rejects_an_authored_nonzero_move():
     compiled = retired(move='0.02')
     record = run(compiled.program, compiled.configuration)
     assert record.failure is not None and record.failure.t == 0.5
-    assert 'plant.retire#0.batch belongs to the finished occurrence' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'frozen'
+    assert 'plant.retire#0.batch' in record.failure.detail('message')
     assert record.entries('move') == ()
     oracle, error = run_of(compiled.program, compiled.configuration)
     assert oracle.view.t == Fraction(1, 2)
@@ -112,16 +112,15 @@ def test_finished_stock_limits_cumulative_computed_transfer(rate, split, against
     expected = 0.5 + float(Fraction(1, 10**10) / Fraction(rate))
     assert record.failure is not None, record.end
     assert record.failure.t == pytest.approx(expected, abs=1e-8, rel=0)
-    assert 'plant.retire#0.batch belongs to the finished occurrence' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'frozen'
+    assert 'plant.retire#0.batch' in record.failure.detail('message')
     assert error is not None and float(oracle.view.t) == pytest.approx(expected, abs=1e-8, rel=0)
     if split:
         live = Run(Plan.of(compiled.program, compiled.configuration), (Breakpoint('plant.watch.step[1]'),))
         stopped = live.run()
         assert isinstance(stopped, Checkpoint)
-        assert_resume_parity(compiled.program, compiled.configuration, record, live.resume())
-        assert_resume_parity(
-            compiled.program, compiled.configuration, record, resume(compiled.program, stopped)
-        )
+        assert_resume_parity(record, live.resume())
+        assert_resume_parity(record, resume(compiled.program, stopped))
 
 
 @pytest.mark.parametrize(
@@ -165,18 +164,6 @@ def test_publishing_an_idle_route_preserves_its_stock(amount_unit, rate_unit, la
     idle, stock = read(record, program, ['pipes.idle.actual_rate', 'stock.water'], [0, 1])
     assert idle.values == (0, 0)
     assert stock.values == (10, 10)
-
-
-def test_local_sharing_keeps_an_idle_rate_zero_beside_a_large_unserved_request():
-    """For targets (30 million, 0), a cap of 10 million on the first fixes the nearest answer
-    at (10 million, 0). The first delivery stays put, so 1 on the second worsens the distance."""
-    rows = selection.Rows(2)
-    lower, upper = np.zeros(2), np.array([10_000_000, np.inf])
-    target = np.array([30_000_000, 0])
-    answer = np.array([10_000_000, 0])
-    candidate = np.array([10_000_000, 1])
-    kept = selection._kept(rows, lower, upper, target, [], answer, (candidate,))
-    assert kept.tolist() == [10_000_000, 0]
 
 
 def test_declared_solver_shares_two_source_to_sink_flows():
@@ -252,7 +239,7 @@ def test_a_small_inward_rate_releases_an_empty_store_with_a_large_upper_bound(de
     if declared:
         b.entity('provider', solver('dispatch', given('fill', tank.fill), solve_for(local.fill.actual_rate)))
     program = b.finish()
-    record = run(program, Configuration(Request(1)))
+    record = run(program, Configuration(Request(1), method=None if declared else 'sparse'))
     assert record.failure is None
     assert read(record, program, ['tank.water'], [0.5, 1])[0].values == pytest.approx(
         tuple(initial_rate * math.expm1(t) for t in (0.5, 1)), rel=5e-4, abs=0
@@ -343,7 +330,7 @@ def test_small_curved_delivery_keeps_its_shape_beside_a_large_store_bound(sharin
     if sharing == 'declared':
         b.entity('provider', solver('dispatch', given('fill', tank.fill), solve_for(local.fill.actual_rate)))
     program = b.finish()
-    record = run(program, Configuration(Request(1)))
+    record = run(program, Configuration(Request(1), method='sparse' if sharing == 'sparse' else None))
     assert record.failure is None
     fill, stock = read(record, program, ['tank.fill.actual_rate', 'tank.water'], [0.5, 1])
     assert fill.values == pytest.approx((0.00025, 0.001), abs=1e-10, rel=0)
@@ -392,10 +379,12 @@ def test_numeric_entry_inside_its_range_comparison_band_is_admitted(entry):
 @pytest.mark.parametrize(
     'initial_src, floor, initial_dst, ceiling, amount, fits',
     [
-        (1, 0, 1_000_000_000, 1_000_000_000, '0.02', False),
-        (1_000_000_000, 1_000_000_000, 0, 1, '0.02', False),
-        (1, 0, 999_999_999.99, 1_000_000_000, '0.02', False),
-        (1_000_000_000.01, 1_000_000_000, 0, 1, '0.02', False),
+        # Short by 0.02 L or 0.01 L, past the band of an end of a million litres (0.001 L); inside the
+        # band of a billion (1 L), a move puts the end on its bound (change 32 under change 37).
+        (1, 0, 1_000_000, 1_000_000, '0.02', False),
+        (1_000_000, 1_000_000, 0, 1, '0.02', False),
+        (1, 0, 999_999.99, 1_000_000, '0.02', False),
+        (1_000_000.01, 1_000_000, 0, 1, '0.02', False),
         (1_000_000_000, 0, 0, 1_000_000_000, '1000000000', True),
         (1_000_000_000.02, 1_000_000_000, 999_999_999.98, 1_000_000_000, '0.02', True),
     ],
@@ -424,7 +413,7 @@ def test_a_bounded_move_preserves_both_inventories(initial_src, floor, initial_d
     oracle, error = run_of(program, config)
     assert (record.failure is None) == (error is None) == fits
     if not fits:
-        assert 'nothing is moved' in record.failure.detail('message')
+        assert record.failure.detail('kind') == 'outside_range'
         assert not record.entries('move')
     else:
         assert record.entries('move')[0].detail('amount') == float(amount)
@@ -437,8 +426,9 @@ def test_a_bounded_move_preserves_both_inventories(initial_src, floor, initial_d
 
 
 def test_seven_moves_empty_their_source_across_a_checkpoint():
-    """Seven moves of 10/7 L transfer exactly 10 L. Subtracting the first six in floats
-    leaves less than the last request; the accumulated arithmetic allows that final transfer."""
+    """Seven moves of 10/7 L transfer exactly 10 L. Subtracting the first six in floats leaves less
+    than the last request, short by roundoff inside the band of the supply: the last move puts it on
+    0, and the sink receives the seven amounts (docs/design/decisions.md, change 32 under change 37)."""
     b = Builder(UNITS)
     amount = q(10, 'L') / 7
     yard = b.entity(
@@ -458,20 +448,5 @@ def test_seven_moves_empty_their_source_across_a_checkpoint():
     live = Run(Plan.of(program, config), (Breakpoint('yard.empty.step[6]'),))
     stopped = live.run()
     assert isinstance(stopped, Checkpoint)
-    assert_resume_parity(program, config, record, live.resume())
-    assert_resume_parity(program, config, record, resume(program, stopped))
-
-
-def test_a_positive_shortage_in_the_first_move_is_not_cumulative_roundoff():
-    """0.01000000000001 L exceeds the authored 0.01 L in an untouched store, by many ulps."""
-    b = Builder(UNITS)
-    yard = b.entity(
-        'yard',
-        value('supply', 'L', 0.01, lower=0, scale=1_000_000_000),
-        value('sink', 'L', 0, lower=0),
-        event('empty', after(q(1, 'h'), move(q(0.01000000000001, 'L'), this.supply, this.sink))),
-    )
-    b.setup(start(yard.empty))
-    program, config = b.finish(), Configuration(Request(1))
-    record = run(program, config)
-    assert record.failure is not None and not record.entries('move')
+    assert_resume_parity(record, live.resume())
+    assert_resume_parity(record, resume(program, stopped))

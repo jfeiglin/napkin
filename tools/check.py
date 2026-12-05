@@ -14,10 +14,17 @@ it rests on no record, the compiler's `no_record` warning (the evidence rule, ch
 the datum that its record cites, its `datum` warning: another number, or a value that only the run
 computes, which a datum, being a number, cannot be.
 
+--touched checks the changes since the merge base of HEAD with --base REV (default: the branch of
+the repair, `TOUCHED_BASE`). It runs ruff on the changed Python files, the tests marked `smoke`, and
+then the tests that guard the changed source files (`tools/guards.py`) with the tests of `ALWAYS`
+that exist, each with 2 workers. It does not run a changed test file for itself: check it with
+--tests PATH. --touched --plan shows the selection.
+
 --all retains the complete tests and catalogue publication comparison.
 --all --deep also runs exhaustive admission tests and replays three stored simulations.
---release adds release metadata, current declared spread studies and wheel checks and uses an
-empty run store. The current publication check covers briefs, readings, source dossiers and the source manifest.
+--release adds release metadata, current declared spread studies, the everyday tier on the oldest
+Python that napkin admits (`OLDEST`, --oldest-python PATH) and wheel checks and uses an empty run
+store. The current publication check covers briefs, readings, source dossiers and the source manifest.
 
 The run store reuses simulations, not compilation or rendering. A cache hit is not a
 promise of a fast full-catalogue check. Use targeted tests during development and run
@@ -36,13 +43,26 @@ import tempfile
 import time
 from pathlib import Path, PurePosixPath
 
-from . import catalogue
+from . import catalogue, guards
 from .catalogue import ROOT
 
 # The variable that selects the scenarios of the tests (tests/selection.py).
 SELECTION = 'NAPKIN_TEST_SCENARIOS'
 # One thread for the linear algebra of each process: the test workers already use every core.
 THREADS = {name: '1' for name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS')}
+# The folders and files that the full lint reads.
+LINTED = ('napkin', 'tools', 'tests', 'scenarios', 'docs', 'conftest.py')
+# The touched tier (--touched): its default base, its pytest workers, and the tests that it runs for
+# any change, when they exist.
+TOUCHED_BASE = 'claude/beautiful-mayer-k9x8gb'
+TOUCHED_JOBS = 2
+ALWAYS = ('tests/audit/', 'tests/engine/test_differential.py')
+# A line that marks a test function `smoke` (the marker of pyproject.toml).
+SMOKE = re.compile(r'^\s*@pytest\.mark\.smoke\b', re.MULTILINE)
+# The oldest Python that `pyproject.toml` admits (`requires-python`): a release also runs the everyday
+# tier on it (`oldest`), which leaves out the catalogue test.
+OLDEST = (3, 12)
+CATALOGUE_TEST = 'scenarios/tests/test_catalogue.py'
 
 
 def run(command, cwd=ROOT, environment=None):
@@ -64,8 +84,10 @@ def python(*arguments):
     return [sys.executable, '-B', *arguments]
 
 
-def lint():
-    paths = ('napkin', 'tools', 'tests', 'scenarios', 'conftest.py')
+def lint(paths=LINTED):
+    """Ruff's check and its format check of `paths` (none: nothing to do)."""
+    if not paths:
+        return 0
     return run(python('-m', 'ruff', 'check', *paths)) or run(
         python('-m', 'ruff', 'format', '--check', *paths)
     )
@@ -153,6 +175,37 @@ def changed_files(base='main'):
     if tracked is None or new is None:
         return None
     return sorted({name for name in (*tracked, *new) if name})
+
+
+def smoke_files(root=ROOT):
+    """The test files of `tests/` and `scenarios/` that mark a test function `smoke` (`SMOKE`)."""
+    files = sorted([*(root / 'tests').rglob('test_*.py'), *(root / 'scenarios').rglob('test_*.py')])
+    return [
+        path.relative_to(root).as_posix() for path in files if SMOKE.search(path.read_text(encoding='utf-8'))
+    ]
+
+
+def touched(changed, root=ROOT):
+    """The selection of the touched tier for the changed paths `changed` (`changed_files`), a dict:
+
+    - `lint`: the changed Python files that still exist;
+    - `smoke`: the test files that mark a test `smoke` (`smoke_files`);
+    - `tests`: the tests that guard the changed source files (`guards.guarding`), and the tests of
+      `ALWAYS` that exist;
+    - `guarded` and `unguarded`: the changed Python files that are not test files, with a pattern of
+      `guards.GUARDS` and with none;
+    - `changed_tests`: the changed test files, which the tier does not run for themselves."""
+    python_files = [path for path in changed if path.endswith('.py')]
+    sources = [path for path in python_files if not PurePosixPath(path).name.startswith('test_')]
+    guarded = [path for path in sources if guards.patterns_of(path)]
+    return {
+        'lint': [path for path in python_files if (root / path).is_file()],
+        'smoke': smoke_files(root),
+        'tests': guards.distinct([*guards.guarding(guarded), *(p for p in ALWAYS if (root / p).exists())]),
+        'guarded': guarded,
+        'unguarded': [path for path in sources if path not in guarded],
+        'changed_tests': [path for path in python_files if path not in sources],
+    }
 
 
 def readers_of(root=ROOT):
@@ -320,18 +373,13 @@ def wheel():
             if run(build, cwd=ROOT):
                 return 1
             remove_build_leftovers(ROOT)
-            isolated = {
-                key: None
-                for key in os.environ
-                if key.startswith('PYTHON') and key != 'PYTHONDONTWRITEBYTECODE'
-            }
 
             def fresh(command):
-                return run(command, cwd=temporary, environment=isolated)
+                return run(command, cwd=temporary, environment=isolated())
 
             if fresh([sys.executable, '-m', 'venv', environment]):
                 return 1
-            interpreter = environment / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+            interpreter = venv_python(environment)
             wheels = sorted(dist.glob('*.whl'))
             return (
                 fresh([interpreter, '-m', 'pip', 'install', '-c', ROOT / 'requirements.lock', *wheels])
@@ -340,6 +388,48 @@ def wheel():
             )
     finally:
         remove_build_leftovers(ROOT)
+
+
+def isolated():
+    """The environment of a command in a fresh environment of Python: without the `PYTHON*` variables
+    of this process, which would show it the modules of the checkout."""
+    return {key: None for key in os.environ if key.startswith('PYTHON') and key != 'PYTHONDONTWRITEBYTECODE'}
+
+
+def venv_python(environment):
+    """The interpreter of the virtual environment in the folder `environment`."""
+    return environment / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+
+
+def oldest(interpreter=None):
+    """The everyday tier on the oldest Python that `pyproject.toml` admits (`OLDEST`): `interpreter`, or
+    `python3.12` on the PATH. It makes a fresh environment outside the checkout with the locked
+    requirements, and runs the tests of the checkout there, with the run store off, so that each run
+    is calculated on that Python. An interpreter of another version, or none, fails the stage."""
+    version = '.'.join(map(str, OLDEST))
+    found = interpreter or shutil.which(f'python{version}')
+    if found is None:
+        print(f'No interpreter of Python {version} on the PATH: give one with --oldest-python PATH')
+        return 1
+    with tempfile.TemporaryDirectory(prefix='napkin-oldest-') as name:
+        temporary = Path(name)
+        environment = temporary / 'venv'
+        if run([found, '-m', 'venv', environment], cwd=temporary, environment=isolated()):
+            return 1
+        interpreter = venv_python(environment)
+        same = f'import sys; sys.exit(sys.version_info[:2] != {OLDEST!r})'
+        if run([interpreter, '-c', same], cwd=temporary, environment=isolated()):
+            print(f'{found} is not Python {version}')
+            return 1
+        install = [interpreter, '-m', 'pip', 'install', '-r', ROOT / 'requirements.lock']
+        if run(install, cwd=temporary, environment=isolated()):
+            return 1
+        everyday = ['-m', 'not deep', f'--ignore={CATALOGUE_TEST}']
+        options = ['-q', '-p', 'no:cacheprovider', '-n', 'auto', '--maxfail=1', *everyday]
+        return run(
+            [interpreter, '-B', '-m', 'pytest', *options],
+            environment={**isolated(), 'PYTHONPATH': str(ROOT), 'NAPKIN_STORE': 'off'},
+        )
 
 
 def stored_runs():
@@ -410,7 +500,12 @@ def main(argv=None):
     parser.add_argument(
         '--release',
         action='store_true',
-        help='The check of a release: notes, --deep, an empty store, the wheel',
+        help='The check of a release: notes, --deep, an empty store, the oldest Python, the wheel',
+    )
+    parser.add_argument(
+        '--oldest-python',
+        metavar='PATH',
+        help=f'With --release: the interpreter of Python {".".join(map(str, OLDEST))} (default: from the PATH)',
     )
     parser.add_argument(
         '--publish-jobs',
@@ -418,6 +513,16 @@ def main(argv=None):
         default=None,
         metavar='N',
         help='Publication workers (default: 1 for selected scenarios, 4 for the full catalogue)',
+    )
+    parser.add_argument(
+        '--touched',
+        action='store_true',
+        help='Lint the changed files, run the smoke tests and the tests that guard the changed modules',
+    )
+    parser.add_argument(
+        '--base',
+        metavar='REV',
+        help=f'With --touched: the changes since the merge base of HEAD with REV (default {TOUCHED_BASE})',
     )
     # The stage "Stored runs" of a deep check runs this in a process of its own (`verify_store`).
     parser.add_argument('--verify-store', type=positive_integer, metavar='N', help=argparse.SUPPRESS)
@@ -428,6 +533,17 @@ def main(argv=None):
         if store.default_directory() is None:
             parser.error('the store is off (NAPKIN_STORE=off)')
         return stored_runs_again(args.verify_store)
+    if args.base and not args.touched:
+        parser.error('--base needs --touched')
+    if args.oldest_python and not args.release:
+        parser.error('--oldest-python needs --release')
+    if args.touched:
+        if args.all or args.scenario or args.tests or args.release or args.deep:
+            parser.error(
+                '--touched selects its own tests: do not combine it with --all, --scenario, --tests, '
+                '--deep or --release'
+            )
+        return touched_check(parser, args.base or TOUCHED_BASE, args.test_jobs, args.plan)
     if args.all and (args.scenario or args.tests):
         parser.error('--all cannot be combined with --scenario or --tests')
     for test_path in args.tests or ():
@@ -489,6 +605,11 @@ def main(argv=None):
             if scope != () or args.tests
             else []
         ),
+        *(
+            [(f'Python tests on Python {".".join(map(str, OLDEST))}', lambda: oldest(args.oldest_python))]
+            if args.release
+            else []
+        ),
         *([('Evidence', lambda: evidence(scope))] if not paths_only and scope != () else []),
         *([('Stored runs', verify_store)] if deep and scope is None and not paths_only else []),
         *(
@@ -522,8 +643,14 @@ def main(argv=None):
         print('Summary comparison: not selected')
     if args.plan:
         return 0
+    return execute(steps, release=args.release)
+
+
+def execute(steps, release=False):
+    """Run the stages `steps`, a list of (label, function), in order, and stop at the first that
+    fails: 0 when all pass, else 1. A release uses an empty run store."""
     with tempfile.TemporaryDirectory(prefix='napkin-release-store-') as empty:
-        if args.release:
+        if release:
             # A release never depends on stored runs: every run is simulated afresh.
             os.environ['NAPKIN_STORE'] = empty
         before = stored_runs()
@@ -538,6 +665,47 @@ def main(argv=None):
     if before is not None and after is not None:
         print(f'The check simulated {max(0, after - before)} runs; the run store holds {after}.')
     return 0
+
+
+def touched_check(parser, base, jobs, plan):
+    """The touched tier (--touched): print its selection (`touched`) for the changes since the merge
+    base of HEAD with `base`, then run it unless `plan`."""
+    changed = changed_files(base)
+    if changed is None:
+        parser.error(f'git cannot list the changes since the merge base of HEAD with {base}')
+    selected = touched(changed)
+    jobs = TOUCHED_JOBS if jobs is None else jobs
+    stages = [
+        ('Lint of the changed files', 'lint', lambda: lint(selected['lint'])),
+        ('Smoke tests', 'smoke', lambda: tests('smoke', paths=selected['smoke'], jobs=jobs)),
+        # The smoke stage already ran the smoke tests.
+        (
+            'Guarding tests',
+            'tests',
+            lambda: tests('not deep and not smoke', paths=selected['tests'], jobs=jobs),
+        ),
+    ]
+    steps = [(label, step) for label, key, step in stages if selected[key]]
+    count = len(changed)
+    print(
+        f'Scope: {count} changed {"file" if count == 1 else "files"} (since the merge base of HEAD with {base})'
+    )
+    for label, key in (
+        ('Guarded modules', 'guarded'),
+        ('Not guarded (no pattern in tools/guards.py; check their tests with --tests PATH)', 'unguarded'),
+        ('Changed tests (not run for themselves; check them with --tests PATH)', 'changed_tests'),
+        ('Lint', 'lint'),
+        ('Smoke test files (pytest -m smoke)', 'smoke'),
+        ('Guarding tests', 'tests'),
+    ):
+        print(f'{label}: {len(selected[key]) or "none"}')
+        for path in selected[key]:
+            print(f'  {path}')
+    print('Stages: ' + ', '.join(label for label, _ in steps))
+    print(f'Pytest workers: {jobs}')
+    if plan:
+        return 0
+    return execute(steps)
 
 
 if __name__ == '__main__':

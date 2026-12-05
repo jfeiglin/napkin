@@ -25,8 +25,8 @@ UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 
 def reservoir(horizon):
     """A reservoir, empty at first, that a storm of 9 e^-t L/h fills and that spills twice what it
-    holds each hour; an outflow capacity of 100 L/h, which never binds, puts it on the sparse
-    integrator. It holds 9 (e^-t - e^-2t) L."""
+    holds each hour, with an outflow capacity of 100 L/h, which never binds, on the sparse
+    integrator, which the configuration chooses. It holds 9 (e^-t - e^-2t) L."""
     b = Builder(UNITS)
     b.entity(
         'reservoir',
@@ -34,7 +34,7 @@ def reservoir(horizon):
         flow('storm', SOURCE, this.water, request=formula(q(9, 'L/h') * call('exp', -(t / q(1, 'h'))))),
         flow('spill', this.water, SINK, request=formula(this.water * 2 / q(1, 'h'))),
     )
-    return b.finish(), Configuration(Request(horizon))
+    return b.finish(), Configuration(Request(horizon), method=SPARSE)
 
 
 def test_a_storm_that_decays_past_the_smallest_float_runs_to_its_horizon():

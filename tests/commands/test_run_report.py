@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import textwrap
+from pathlib import Path
 
 import pytest
 
-from tests.commands.call import UNITS, napkin, package
+from tests.commands.call import TANK, UNITS, napkin, package
 from tests.comparison_bands import band_samples
 from tests.language.test_solvers import network
 
@@ -75,6 +77,17 @@ def test_frozen_stock_failure_keeps_every_leg_in_python_and_json(tmp_path, capsy
     for _, _, leg in expected[5:]:
         assert leg not in result.err
     assert '3 more' in result.err
+
+
+def test_the_json_document_of_a_run_has_the_keys_that_the_docs_name(tmp_path, capsys):
+    """docs/cli.md names each key of the document of `napkin run --json`, and the document has those
+    keys and no other."""
+    text = (Path(__file__).resolve().parents[2] / 'docs' / 'cli.md').read_text()
+    section = text.split('\n## napkin run\n', 1)[1].split('\n## ', 1)[0]
+    keys = section.split('prints one document with the keys ', 1)[1].split('Each entry', 1)[0]
+    result = napkin(capsys, 'run', package(tmp_path / 'tank', TANK, UNITS), '--json')
+    assert result.code == 0, result.err
+    assert set(result.doc) == set(re.findall(r'`([a-z_]+)`', keys))
 
 
 # The tank of the spec, with the clinic's pace an input that two options and two runs set.
@@ -290,6 +303,28 @@ def test_a_lag_that_is_not_one_is_a_usage_error(tmp_path, capsys, lag, message):
     assert message in found.err
 
 
+def test_the_text_of_a_run_builds_no_evidence_trail(tmp_path, capsys, monkeypatch):
+    """Repair 12 of the audit (section 3.10): only the JSON document prints the evidence trails, so only
+    `--json` builds them, because they cost more than the values. The trail builder is replaced by one
+    that fails: the text of the run prints its table, with a lag too, and the JSON document fails."""
+    from napkin.engine import report as reporting
+
+    class Refused:
+        def __init__(self, *args, **kwargs):
+            raise AssertionError('a report built an evidence trail')
+
+    model = package(tmp_path / 'decay', DECAY)
+    monkeypatch.setattr(reporting, '_Trail', Refused)
+    plain = napkin(capsys, 'run', model, '--at', '8h', '--value', 's.finished')
+    assert plain.code == 0 and plain.err == ''
+    assert plain.out.splitlines()[2].split() == ['s.finished', 'person', f'{100 * -math.expm1(-0.8):.6g}']
+    lagged = napkin(capsys, 'run', model, '--at', '8h', '--lag', 's.finished=2h..6h', '--value', 's.finished')
+    assert lagged.code == 0 and lagged.err == ''
+    assert lagged.out.splitlines()[2].split()[-1] == f'{mean_finished(8):.6g}'
+    with pytest.raises(AssertionError, match='a report built an evidence trail'):
+        napkin(capsys, 'run', model, '--json', '--at', '8h')
+
+
 CREW = """\
 scenario "Crews"
     horizon 6 h
@@ -434,7 +469,13 @@ yard.clock.start()
         )
         assert [entry.t for entry in record.entries('fire', 'yard.first.when[0]')] == [1]
         assert not public
+    elif not same_end:
+        # Each stock meets one target, and the contact puts it there: what the pipe did not carry is
+        # the residue of b (docs/design/decisions.md, change 37). Neither is a tie.
+        assert not public
+        assert dict(record.manifest.residues)['yard.b'] == pytest.approx(-gap, rel=1e-6, abs=0)
     else:
+        # The one stock meets two targets at once: it keeps its level, in the band of each.
         assert set(public) == {'yard.a == 3', f'{other} == {target:.17g}'}
         for comparison, tie in public.items():
             assert tie.message == cli[comparison]['message']

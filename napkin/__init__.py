@@ -22,15 +22,18 @@ The public Python API is the names of `_EXPORTS`:
   `Lag`, status displays, evidence trails and near-ties);
 - play: `Session` (one run stopped at breakpoints, shown and edited at each stop, saved, and resumed
   in this process or another: `napkin/session.py`);
-- study: `study` (the named runs of a model), `monte_carlo` (samples of one run) and the module
-  `spread` (a Monte Carlo study as a command asks for it);
+- study: `study` (the named runs of a model), `edits_for` (an edit document for a model's
+  revision), `monte_carlo` (samples of one run) and the module `spread` (a Monte Carlo study as a
+  command asks for it);
+- the run store: the module `store`, whose `use` and `default_directory` a script calls to keep its
+  runs between processes;
 - read the model: `instances` (the members of a template); `dynamics` (its rest states).
 
 Each one loads its module on first use, so `import napkin` loads no other module of the package, nor
-numpy or scipy. This file names the module of each export as text and never imports it: the run
-store's digest of the engine follows the import statements of the engine's files and of their
-packages, this file included (`store.closure`). Everything else is internal and may change in a minor
-version.
+numpy or scipy. This file names the module of each export as text and never imports it. Everything
+else is internal and may change in a minor version.
+
+`_exports` gives the lazy names of a package: of this one, of `napkin.engine` and of `napkin.model`.
 """
 
 from importlib import import_module as _import_module
@@ -60,37 +63,59 @@ __version__ = _version()
 # The version of the documents that the engine reads: the edit document (`napkin/schema/`).
 SCHEMA_VERSION = '0.0.1'
 
-# The public API: {name: the module that defines it}. A name that is its module's own last part is the
-# module itself (`napkin.dynamics`, `napkin.spread`).
+
+def _exports(namespace, table):
+    """(`__getattr__`, `__dir__`) of the package whose globals are `namespace`: its names load on first
+    use. `table` gives each name of the package the module that defines it, as its path in the
+    package (`'engine.timeline'` in `napkin`). A name whose path is the name itself is that module
+    (`'spread': 'spread'`). Any other name that does not start with `_` is a module of the package,
+    which loads on first use, or no attribute. A value is kept in the package after its first use.
+
+    The package file names each module as text and imports none of them: `import napkin` loads no
+    other module of the package. This is the one rule of the lazy names of the package
+    (`napkin`, `napkin.engine` and `napkin.model`)."""
+    package = namespace['__name__']
+
+    def __getattr__(name):
+        path = table.get(name)
+        if path is not None:
+            module = _import_module(f'{package}.{path}')
+            value = module if path == name else getattr(module, name)
+        elif name.startswith('_'):
+            raise AttributeError(f'module {package!r} has no attribute {name!r}')
+        else:
+            try:
+                value = _import_module(f'{package}.{name}')
+            except ModuleNotFoundError as missing:
+                if missing.name != f'{package}.{name}':
+                    raise
+                raise AttributeError(f'module {package!r} has no attribute {name!r}') from None
+        namespace[name] = value
+        return value
+
+    def __dir__():
+        return sorted({*namespace, *table})
+
+    return __getattr__, __dir__
+
+
+# The public API: {name: the module that defines it, as its path in the package}. `spread`, `store`
+# and `dynamics` are modules.
 _EXPORTS = {
-    'load_scenario': 'napkin.model.compile',
-    'load_package': 'napkin.package',
-    'run': 'napkin.engine.timeline',
-    'read': 'napkin.engine.timeline.record',
-    'report': 'napkin.engine.report',
-    'Lag': 'napkin.engine.report',
-    'Session': 'napkin.session',
-    'study': 'napkin.engine.study',
-    'monte_carlo': 'napkin.engine.uncertainty',
-    'spread': 'napkin.spread',
-    'instances': 'napkin.model.views',
-    'dynamics': 'napkin.dynamics',
+    'load_scenario': 'model.compile',
+    'load_package': 'package',
+    'run': 'engine.timeline',
+    'read': 'engine.timeline.record',
+    'report': 'engine.report',
+    'Lag': 'engine.report',
+    'Session': 'session',
+    'study': 'engine.study',
+    'edits_for': 'engine.study',
+    'monte_carlo': 'engine.uncertainty',
+    'spread': 'spread',
+    'store': 'store',
+    'instances': 'model.views',
+    'dynamics': 'dynamics',
 }
 __all__ = list(_EXPORTS)
-
-
-def __getattr__(name):
-    """An export of the public API, from its module, which loads on first use; the value is then kept
-    in this module. Any other name is no attribute, so `from napkin import store` still finds the
-    module `napkin.store`."""
-    path = _EXPORTS.get(name)
-    if path is None:
-        raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
-    module = _import_module(path)
-    value = module if path == f'{__name__}.{name}' else getattr(module, name)
-    globals()[name] = value
-    return value
-
-
-def __dir__():
-    return sorted({*globals(), *_EXPORTS})
+__getattr__, __dir__ = _exports(globals(), _EXPORTS)

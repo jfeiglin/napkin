@@ -16,7 +16,8 @@ import textwrap
 import numpy as np
 import pytest
 
-from napkin.engine.sampling import LIMIT, SamplingSettings, sample_seed, sampled, stream
+from napkin.engine.numerics import MOST_SAMPLES
+from napkin.engine.sampling import SamplingSettings, sample_seed, sampled, stream
 from napkin.engine.uncertainty import monte_carlo
 from napkin.model.compile import compile_text
 from napkin.program.config import MEDIAN, SAMPLED, Configuration, Request
@@ -51,7 +52,7 @@ def test_a_sample_is_its_study_s_configuration_in_sampled_mode():
         {'samples': 0},
         {'samples': 1.5},
         {'samples': True},
-        {'samples': LIMIT + 1},
+        {'samples': MOST_SAMPLES + 1},
         {'seed': -1},
         {'seed': 2**63},
         {'seed': 1.0},

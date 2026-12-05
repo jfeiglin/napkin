@@ -6,6 +6,7 @@ from __future__ import annotations
 import dataclasses
 
 from napkin import store
+from napkin.engine import digest
 from napkin.program.build import SINK, Builder, flow, named, q, value
 from napkin.program.config import SAMPLED, Configuration, Numerics, Request
 from napkin.program.record import Key
@@ -38,7 +39,7 @@ def test_what_a_run_computes_from_is_in_the_key():
     assert len(found) == 5
 
 
-def test_the_code_of_a_run_is_the_closure_of_its_entry_and_holds_no_compiler():
-    files = [path.relative_to(store.PACKAGE).as_posix() for path in store.closure()]
+def test_the_code_of_a_run_is_the_digest_of_the_engine_and_holds_no_compiler():
+    files = [path.relative_to(digest.PACKAGE).as_posix() for path in digest.files()]
     assert 'engine/timeline/__init__.py' in files and 'program/record.py' in files
     assert not [name for name in files if name.startswith('model/')]

@@ -204,7 +204,8 @@ yard.launch.start()
 
 
 def _run(program, config, expectations, times, *, reverse=False, continuous=False):
-    """Report run, reference and read-order results independently, including a failed lookup."""
+    """Report run, reference and read-order results independently, including a failed lookup. A
+    continuous run is the engine's on the sparse integrator (`Configuration.method`)."""
     errors = {}
     for reference in (False, True):
         who = 'reference' if reference else 'engine'
@@ -213,11 +214,11 @@ def _run(program, config, expectations, times, *, reverse=False, continuous=Fals
                 result, failure = run_of(program, config)
             else:
                 if continuous:
-                    machine = Run(Plan.of(program, config))
+                    machine = Run(Plan.of(program, replace(config, method='sparse')))
                     result = machine.run()
-                    actual = type(machine.ways.instance_of('yard.fill')).__name__
-                    if actual != 'Sparse':
-                        errors['method'] = actual, 'Sparse'
+                    actual = machine.ways.instance_of('yard.fill').method
+                    if actual != 'sparse':
+                        errors['method'] = actual, 'sparse'
                 else:
                     result = run(program, config)
                 failure = result.failure

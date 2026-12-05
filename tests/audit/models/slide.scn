@@ -1,0 +1,19 @@
+# Section 4.1 of the audit (a stock cannot slide on its bound): two stocks and three plain flows. At
+# the audit the run stopped at 0 h. Now it gives the answer that exists: fill 1 L/h, from_queue
+# 1 L/h, rival 1 L/h (rule E).
+scenario "A queue whose outflow shares an inflow capacity with a rival"
+    horizon 2 h
+
+queue:
+    stock: L = 0 L in [0 L,]
+    flow fill: SOURCE -> this.stock
+        request = 1 L/h
+        capacity = 1 L/h
+
+sink:
+    stock: L = 0 L
+        inflow.capacity = 2 L/h
+    flow from_queue: queue.stock -> this.stock
+        request = 3 L/h
+    flow rival: SOURCE -> this.stock
+        request = 1.5 L/h

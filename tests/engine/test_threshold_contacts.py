@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, read, resume, run
+from napkin.engine.timeline import Plan, Run, dumps, loads, read, resume, run
 from napkin.model.compile import load_scenario
 from napkin.program.build import (
     BOOL,
@@ -28,7 +28,7 @@ from napkin.program.build import (
     value,
     when,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, InputValue, Numerics, Quantity, Request
 from napkin.program.record import Key
 from tests.reference.from_program import run_of, value_at
@@ -110,6 +110,7 @@ def test_fast_reservoir_stays_exactly_on_the_crossed_threshold(factor, switched,
     )
 
 
+@pytest.mark.smoke
 def test_a_checkpoint_keeps_the_exact_threshold_of_an_invertible_formula():
     program = fast_tank(10_000)
     configuration = Configuration(Request(120))

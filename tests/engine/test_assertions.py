@@ -72,8 +72,8 @@ def test_a_store_that_leaves_its_interval_between_moments_fails_when_it_leaves()
     run fails just after 5 h, not at the refill."""
     record, oracle = tank(this.water >= q(5, 'L'), after(q(7, 'h'), assign(this.water, q(10, 'L'))))
     assert record.failure.t == pytest.approx(5)
-    message = record.failure.detail('message')
-    assert 'tank.assert[0]: the assertion does not hold for tank at t = 5 h' in message
+    assert record.failure.detail('kind') == 'assertion'
+    assert 'tank.assert[0]' in record.failure.detail('message')
     assert 'just after t = 5 h' in str(oracle)
 
 
@@ -81,7 +81,7 @@ def test_a_strict_assertion_fails_at_its_boundary():
     """`water > 5 L` no longer holds when the tank holds 5 L, at 5 h."""
     record, oracle = tank(this.water > q(5, 'L'), after(q(7, 'h')))
     assert record.failure.t == pytest.approx(5)
-    assert 'does not hold for tank at t = 5 h' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'assertion'
     assert 'fails at t = 5 h' in str(oracle)
 
 
@@ -89,7 +89,7 @@ def test_a_write_that_breaks_an_assertion_fails_at_its_commit():
     """A stage at 2 h takes 6 L of the 8 L left: 2 L is below the floor of 5 L at once."""
     record, oracle = tank(this.water >= this.floor, after(q(2, 'h'), subtract(this.water, q(6, 'L'))))
     assert record.failure.t == 2
-    assert 'at t = 2 h' in record.failure.detail('message') and 'at t = 2 h' in str(oracle)
+    assert record.failure.detail('kind') == 'assertion' and 'at t = 2 h' in str(oracle)
 
 
 def test_an_assertion_that_holds_throughout_lets_the_run_reach_its_horizon():
@@ -104,7 +104,7 @@ def test_an_assertion_on_a_curve_fails_where_its_store_crosses():
     record, _ = tank(this.water >= q(5, 'L'), after(q(8, 'h')), request=formula(this.water / q(10, 'h')))
     # The contact is found to the crossing tolerance (1e-8 h), at or just after the crossing.
     assert record.failure.t == pytest.approx(10 * math.log(2), abs=1e-7)
-    assert 'the assertion does not hold for tank' in record.failure.detail('message')
+    assert record.failure.detail('kind') == 'assertion'
 
 
 def test_an_assertion_still_inside_its_band_at_the_horizon_holds():
@@ -128,7 +128,7 @@ def test_a_failed_stage_records_the_paid_prefix_of_an_unrelated_solver():
         event('tick', after(q(1, 'h'), add(this.count, 1))),
     )
     b.setup(start(named('clock').tick))
-    live = Run(Plan.of(b.finish(), Configuration(Request(3))))
+    live = Run(Plan.of(b.finish(), Configuration(Request(3), method='sparse')))
     record = live.run()
     assert record.failure is not None and record.end == 1
     assert live.ways.sets[live.ways.set_of['tank.water']][0].way == 'sparse'
@@ -155,7 +155,8 @@ def test_a_leak_breaks_an_inclusive_assertion_only_at_the_band_exit(factor, meth
     )
     numeric = Numerics(rtol=factor, atol_factor=factor / 10)
     program = b.finish()
-    live = Run(Plan.of(program, Configuration(Request(2), numerics=numeric)))
+    forced = 'sparse' if method == 'sparse' else None
+    live = Run(Plan.of(program, Configuration(Request(2), numerics=numeric, method=forced)))
     record = live.run()
     assert live.ways.sets[live.ways.set_of['vat.stock']][0].way == method
     exit_time = (1000 - 999.999) + factor * 999.999
@@ -195,7 +196,5 @@ def test_a_strict_assertion_can_fail_at_the_settled_horizon():
 def test_an_assertion_over_inputs_is_checked_once_at_the_start():
     """`floor <= 4 L` reads an input only: with the floor at 5 L the run fails at its start."""
     record, oracle = tank(this.floor <= q(4, 'L'), after(q(1, 'h')))
-    assert record.failure.t == 0 and 'the assertion does not hold for tank' in record.failure.detail(
-        'message'
-    )
+    assert record.failure.t == 0 and record.failure.detail('kind') == 'assertion'
     assert oracle is not None

@@ -6,9 +6,9 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads, methods_for
 from napkin.model.compile import compile_text
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.record import Key
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
@@ -17,14 +17,12 @@ CEILING = '(2 - t / (1 h)) * (1 L/h)'
 # At 1 L/h that shifts a located time by the same number of hours. This
 # tolerance keeps the checks strictly on their own side of the 5e-9 h gap.
 KINK_ERROR = 1.5e-9
-METHODS = {
-    'family': 'Family',
-    'lines': 'Lines',
-    'component': 'ComponentWay',
-    'sparse': 'Sparse',
-    'declared': 'DeclaredWay',
-    'moving_declared': 'MovingDeclared',
-}
+METHODS = ('family', 'lines', 'component', 'sparse', 'declared', 'moving_declared')
+
+
+def configured(case, method):
+    """A compiled model whose run uses a method (`Configuration.method`)."""
+    return replace(case, configuration=replace(case.configuration, method=method))
 
 
 def gauge(method, target, horizon, *, mixed=False, empty=False, empty_at='0.5', ceiling='pipe', close=False):
@@ -78,22 +76,7 @@ yard.extra.start()
 """
         if ceiling == 'solver':
             source += f'        constraints:\n            pipe.actual_rate <= {CEILING}\n'
-    return compile_text(source, UNITS)
-
-
-def force(method, monkeypatch):
-    connect = Plan.connect
-
-    def groups(plan, *args, **kwargs):
-        found = connect(plan, *args, **kwargs)
-        if method in ('declared', 'moving_declared'):
-            return [
-                replace(group, moves=method == 'moving_declared') if group.way == 'declared' else group
-                for group in found
-            ]
-        return [replace(group, way=method) if group.stores else group for group in found]
-
-    monkeypatch.setattr(Plan, 'connect', groups)
+    return configured(compile_text(source, UNITS), method)
 
 
 def results(case, restore, *, breakpoint='yard.clock.step[0]', stop_at=1, method=None):
@@ -103,7 +86,7 @@ def results(case, restore, *, breakpoint='yard.clock.step[0]', stop_at=1, method
     run = Run(plan(), (Breakpoint(breakpoint),) if restore else ())
     record = run.run()
     if method:
-        assert type(run.ways.instance_of('yard.fill')).__name__ == METHODS[method]
+        assert run.ways.instance_of('yard.fill').method == method
     if restore:
         assert isinstance(record, Checkpoint) and record.stop.t == stop_at
         data = dumps(record)
@@ -124,10 +107,7 @@ def times(record, watch):
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
 @pytest.mark.parametrize('target', ['0.999999995', '1.000000005'])
-def test_a_time_near_stock_contact_keeps_its_true_time_on_either_side_of_the_stage(
-    method, target, monkeypatch
-):
-    force(method, monkeypatch)
+def test_a_time_near_stock_contact_keeps_its_true_time_on_either_side_of_the_stage(method, target):
     at = float(target)
     for empty, restore in ((False, False), (True, False), (True, True)):
         case = gauge(method, target, '1.1', empty=empty)
@@ -145,8 +125,7 @@ def test_a_time_near_stock_contact_keeps_its_true_time_on_either_side_of_the_sta
 
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
-def test_a_late_checkpoint_preserves_the_stock_crossing_beyond_the_hour(method, monkeypatch):
-    force(method, monkeypatch)
+def test_a_late_checkpoint_preserves_the_stock_crossing_beyond_the_hour(method):
     target = '1.000000005'
     for cut, restore in ((False, False), (True, False), (True, True)):
         case = gauge(method, target, '1.1', empty=cut, empty_at='0.99999')
@@ -158,8 +137,7 @@ def test_a_late_checkpoint_preserves_the_stock_crossing_beyond_the_hour(method, 
 
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
-def test_a_stage_at_the_horizon_does_not_consume_a_later_out_of_band_contact(method, monkeypatch):
-    force(method, monkeypatch)
+def test_a_stage_at_the_horizon_does_not_consume_a_later_out_of_band_contact(method):
     case = gauge(method, '1.000000005', '1')
     for restore in (False, True):
         record = results(case, restore)
@@ -170,10 +148,9 @@ def test_a_stage_at_the_horizon_does_not_consume_a_later_out_of_band_contact(met
 
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
-def test_one_stock_can_join_a_stage_without_consuming_another_stock_on_the_same_clock(method, monkeypatch):
+def test_one_stock_can_join_a_stage_without_consuming_another_stock_on_the_same_clock(method):
     # The same 5e-9 L gap fits the 10-L scale and lies outside the 1-L stock's band.
     threshold = '1.000000005'
-    force(method, monkeypatch)
     case = gauge(method, threshold, '1.1', mixed=True, empty=True)
     for restore in (False, True):
         record = results(case, restore)
@@ -187,8 +164,7 @@ def test_one_stock_can_join_a_stage_without_consuming_another_stock_on_the_same_
 @pytest.mark.parametrize(
     'method,ceiling', [('sparse', 'endpoint'), ('moving_declared', 'endpoint'), ('moving_declared', 'solver')]
 )
-def test_an_endpoint_or_declared_rate_ceiling_preserves_the_later_contact(method, ceiling, monkeypatch):
-    force(method, monkeypatch)
+def test_an_endpoint_or_declared_rate_ceiling_preserves_the_later_contact(method, ceiling):
     case = gauge(method, '1.000000005', '1.1', ceiling=ceiling)
     record = results(case, True)
     assert times(record, 'watch') == pytest.approx([1.000000005], abs=KINK_ERROR, rel=0)
@@ -196,17 +172,17 @@ def test_an_endpoint_or_declared_rate_ceiling_preserves_the_later_contact(method
     assert seen.values == pytest.approx([1], abs=KINK_ERROR, rel=0)
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
-def test_half_a_litre_on_a_small_remaining_stock_cannot_be_moved_to_a_nearby_stage(method, monkeypatch):
-    force(method, monkeypatch)
-    source = """scenario "Half a litre near a clock crossing"
+def half_litre(method, ceiling='2'):
+    """A pipe that empties 100000001 L at 1e8 L/h under a capacity of (`ceiling` - t / 1 h) times
+    1e8 L/h, which meets the request at `ceiling` - 1 h; a clock at 1 h and a watch at 0.5 L."""
+    source = f"""scenario "Half a litre near a clock crossing"
     horizon 1.000000008 h
 yard:
     stock: L = 100000001 L scale 0.000001 L
     seen: L = -1 L
     flow fill: this.stock -> SINK
         request = 100000000 L/h
-        capacity = formula((2 - t / (1 h)) * (100000000 L/h))
+        capacity = formula(({ceiling} - t / (1 h)) * (100000000 L/h))
     watch = event():
         when this.stock <= 0.5 L:
             this.watch.start()
@@ -227,14 +203,41 @@ yard.cut.start()
         solve_for:
             pipe.actual_rate
 """
-    case = compile_text(source, UNITS)
+    return configured(compile_text(source, UNITS), method)
+
+
+@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+def test_half_a_litre_on_a_small_remaining_stock_cannot_be_moved_to_a_nearby_stage(method):
+    case = half_litre(method)
     for restore in (False, True):
         record = results(case, restore)
         (seen,) = read(record, case.program, ['yard.seen'], [record.end])
         assert seen.values == pytest.approx([1], abs=1e-5, rel=0)
         # The final 1e-5 h before the clock provides only 0.005 L of extra
         # room. Achieving 0.5 L on that clock would spend 0.495 L beyond it.
-        # The half-litre crossing lies 5e-9 h later, under the falling cap.
+        # The half-litre crossing lies 5e-9 h later, under the falling cap. There the level of the
+        # method misses 0.5 L by 2e-8 L, the rate (1e8 L/h) times the last place of the time of the
+        # crossing: inside the band of the residue of the contact, which takes the precision of that
+        # time (docs/design/decisions.md, change 37).
+        assert times(record, 'watch') == pytest.approx([1.000000005], abs=1e-12, rel=0)
+
+
+@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+def test_half_a_litre_after_large_legs_keeps_the_books_of_its_step_off_the_clock_turn(method):
+    """The capacity meets the request at 1.0000001 h, after the horizon, not at the clock: no kink ends a
+    step at 1 h, and one instance carries the stock from its start to the watch at 0.5 L. The amount of
+    its leg from that start is a float of about 1e8 L, in steps of 2^-26 L (about 1.5e-8 L), at the
+    clock and at the watch. Their difference misses the change of the level over that step, 0.5 L, by up
+    to that roundoff: more than the comparison band of the stock over the step (1e-9 times its sizes,
+    about 1 L), and inside the band of a step, which takes the roundoff of the sums that the step
+    compares (`Books._close`, docs/design/decisions.md, change 37). The run goes on to its end on each
+    method that holds the set, also from a checkpoint at the clock."""
+    case = half_litre(method, '2.0000001')
+    assert method in methods_for(case.program, case.configuration)['yard.fill']
+    for restore in (False, True):
+        record = results(case, restore)
+        (seen,) = read(record, case.program, ['yard.seen'], [record.end])
+        assert seen.values == pytest.approx([1], abs=1e-5, rel=0)
         assert times(record, 'watch') == pytest.approx([1.000000005], abs=1e-12, rel=0)
 
 
@@ -264,8 +267,7 @@ def test_the_reference_keeps_each_stocks_exact_contact_time(target, horizon, mix
 
 
 @pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
-def test_a_stage_that_closes_the_pipe_cancels_only_its_later_contact(method, monkeypatch):
-    force(method, monkeypatch)
+def test_a_stage_that_closes_the_pipe_cancels_only_its_later_contact(method):
     for target in ('0.999999995', '1.000000005'):
         case = gauge(method, target, '1.1', close=True)
         request = case.configuration.request
@@ -288,7 +290,7 @@ def mixed_model(source, method):
         solve_for:
             pipe.actual_rate
 """
-    return compile_text(source, UNITS)
+    return configured(compile_text(source, UNITS), method)
 
 
 @pytest.mark.parametrize('method', METHODS)
@@ -304,9 +306,7 @@ def mixed_model(source, method):
     ],
     ids=['clock-early', 'clock-late', 'clock-in-band', 'stock-early', 'stock-banded-visit', 'stock-once'],
 )
-def test_each_moving_stock_qualifies_at_a_nearby_stage(
-    method, threshold, second_stock, reset, expected, monkeypatch
-):
+def test_each_moving_stock_qualifies_at_a_nearby_stage(method, threshold, second_stock, reset, expected):
     from tests.reference.from_program import run_of
 
     # In the two-stock case the gap changes at only 1 L/h, yet each stock
@@ -339,7 +339,6 @@ yard:
         capacity = 999 L/h
 """
     source += 'yard.clock.start()\n'
-    force(method, monkeypatch)
     case = mixed_model(source, method)
     empty = mixed_model(
         source.replace(
@@ -365,14 +364,12 @@ yard.clock.start()""",
     assert [e.t for e in oracle.trace if e.kind == 'fire'] == [Fraction(expected)]
 
 
-@pytest.mark.parametrize('method', METHODS)
+# Family, Lines and Component cannot hold the meter, a pipe with no stock whose rate moves.
+@pytest.mark.parametrize('method', ['sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('read_stock', [True, False], ids=['stock-and-rate', 'rate-only'])
-def test_a_measured_rate_is_a_threshold_operand_but_cannot_place_its_input_stock(
-    method, read_stock, monkeypatch
-):
+def test_a_measured_rate_is_a_threshold_operand_but_cannot_place_its_input_stock(method, read_stock):
     from tests.reference.from_program import run_of, value_at
 
-    force(method, monkeypatch)
     # A SOURCE -> SINK meter exposes an exact rate expression to the locator.
     # The first guard reads the inventory and a clock-driven meter. The second
     # sees only the meter output, even though locating it uses the inventory.

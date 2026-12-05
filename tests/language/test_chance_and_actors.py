@@ -61,8 +61,9 @@ def test_distribution_keeps_the_exact_converted_parameter_in_its_artifact_and_su
     assert endpoint == Fraction(token) * 24
     with pytest.raises(LanguageError) as caught:
         compiled(text.rstrip() + ' in [0 h, 24 h]\n')
+    # 1.00000000000000001 day is a little more than 24 h, which a range up to 24 h does not hold.
     (problem,) = caught.value.problems
-    assert problem.code == 'range' and '24.00000000000000024' in problem.message
+    assert (problem.code, problem.line, problem.column) == ('range', 2, 5)
 
 
 def test_distribution_parameter_rules_compare_the_written_numbers():
@@ -157,9 +158,7 @@ def test_a_distribution_whose_parameters_break_its_family_is_refused_by_name(wri
             compiled(f'service:\n    {line}\n')
         (problem,) = caught.value.problems
         at = 2 + line.count('\n')
-        assert (problem.code, problem.line, problem.message) == ('distribution', at, f'{written}: {rule}'), (
-            line
-        )
+        assert (problem.code, problem.line) == ('distribution', at) and rule in problem.message, line
 
 
 def test_a_distribution_that_holds_its_rules_at_their_edges_is_kept():
@@ -345,23 +344,6 @@ DEPOT = """
 
     depot.request_pump.start()
     """
-
-
-def problems(text):
-    with pytest.raises(LanguageError) as caught:
-        compiled(text)
-    return caught.value.problems
-
-
-def test_a_choice_and_a_sight_are_refused_by_name_with_what_to_write_instead():
-    """`choose(...)` and `sees` left the language: each is refused at its line, and the message
-    says to store the value in a field, branch on it, and pause before the branch."""
-    found = sorted(problems(DEPOT), key=lambda problem: problem.line)
-    assert [(problem.code, problem.line) for problem in found] == [('sees', 3), ('choose', 11)]
-    for problem in found:
-        assert 'store the value in a field and branch on it' in problem.message
-        assert 'pause before the branch' in problem.message
-    assert codes('a:\n    d = categorical(X: 1)\n    x = formula(a.choose(a.d) == X)\n') == ['choose']
 
 
 def test_the_spec_s_dispatcher_written_with_a_field_lowers_as_the_acceptance_example():

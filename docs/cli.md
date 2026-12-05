@@ -191,7 +191,9 @@ and exits 1.
 
 **`--json`** prints one document with the keys `model`, `title`, `run`, `edits`, `mode`, `horizon`,
 `times` (in hours) and `values`. The other keys are `records`, `near_ties`, `stopped`, `violations`,
-`attempts`, `placements`, `diagnostics` and `warnings`. Each entry of `values` has the `unit`, the
+`placements`, `rate_guard_note`, `diagnostics` and `warnings`. `rate_guard_note` tells how many
+time-dependent settings the explicit-time rate check excluded, or is empty
+([numerics.md](language/numerics.md#the-explicit-time-rate-check)). Each entry of `values` has the `unit`, the
 `label`, the member's `title`, the `values` at the times, the `lag`, the `note` and the evidence
 `trail`. A value with no reading is `{"unavailable": reason}`. A status display is
 `{"rating", "text", "case"}`.
@@ -532,7 +534,8 @@ digest of these parts:
 - the canonical bytes of the program;
 - the configuration and its request;
 - the code of the engine;
-- the versions of Python, numpy and scipy, and the machine.
+- the versions of Python and of the libraries that a run calls (numpy, scipy, highspy and qdldl), and
+  the machine.
 
 A label is in no key, so a new label reads the stored run.
 

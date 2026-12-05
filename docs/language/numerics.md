@@ -14,10 +14,12 @@ band**. It also tells what a declared scale can change, and which runs give the 
 5. [Scale hints](#scale-hints)
 6. [What a scale can change](#what-a-scale-can-change)
 7. [Contacts and placement](#contacts-and-placement)
-8. [Near-ties](#near-ties)
-9. [Numerical settings](#numerical-settings)
-10. [Reproducibility](#reproducibility)
-11. [The explicit-time rate check](#the-explicit-time-rate-check)
+8. [The band rule](#the-band-rule)
+9. [Where a change is placed](#where-a-change-is-placed)
+10. [Near-ties](#near-ties)
+11. [Numerical settings](#numerical-settings)
+12. [Reproducibility](#reproducibility)
+13. [The explicit-time rate check](#the-explicit-time-rate-check)
 
 ## The comparison band
 
@@ -81,13 +83,26 @@ unit of the result.
 | `x + 5 L`, `x - 5 L` | The floor of `x`. A literal offset leaves the floor as it is. |
 | `a + b`, `a - b` | The signed contributions of each quantity are added, also through its aliases. The floor is the largest absolute contribution among independent quantities. |
 | `3 * x`, `x / 3` | The floor of `x`, times or divided by the literal in canonical units |
+| `k * x`, `x / k`, `x ** k`, where no quantity supplies `k` | Where `k` can take several values that the program gives, as `2 if C else 3` can, the largest floor that they give: by the largest size, by the smallest size but zero, or by each exponent. Where the run gives `k`, as a count or a test does, its size counts as one. A division by zero adds nothing. |
 | `a * b`, `a / b` | The product or the quotient of the floors |
 | `x ** n`, `sqrt(x)` | The floor raised to `n`, or its square root |
 | `abs(x)`, `exp(x)` and the other functions of one plain number | The floor of `x` |
 | `min`, `max`, `clip` | The largest floor of the quantities that contribute |
-| `a if C else b` | The floor of the arm that the condition selects |
-| `c.at(k).x` | The floor of the member that the key selects |
-| A frozen formula of a finished occurrence | Its floor at the finish |
+| `a if C else b` | The larger floor of its two arms, whichever arm the condition selects. An arm of literals counts with the size of its value. Nothing cancels through the choice. |
+| `c.at(k).x` | The largest floor of the members that the key can select |
+| `sum`, `min` and `max` of `c.where(...).x` | The largest floor of the members of `c`, whichever the test keeps |
+| `sum`, `min`, `max` and `.at(k)` of a collection that grows during the run: the occurrences of an event, the flows of an endpoint | The largest floor of every member that the program can make, before the first one starts as after the last one ends |
+| A value that a stage can define again | The largest floor of every definition that the program can make, the declared one included. A number that a stage puts in place of a formula counts with the size of the value's unit. |
+| A parameter or a local of an event, a flow of an event and what it holds | Its declared `scale`, else the size of its declared unit, the same for each occurrence of the event: also a formula of an occurrence, while it runs and after it freezes |
+
+No floor depends on the state of a run: a floor follows from the program and the declared scales,
+once for each run. A read that can select among arms, members or definitions takes the largest of
+their floors, whichever one the run selects: of every member and every definition that the program
+can make, not of those that the run has made so far. A declared `scale` that reads an input is
+evaluated once, before the run starts. A declared `scale` of a parameter or a local of an event
+counts as the largest value that the program gives it, as `2 L if C else 3 L` gives 3 L, and with
+the size of its unit where the run gives it. The `scale` of a value of an occurrence, evaluated
+when the occurrence starts, is the value's own scale for its range and its stock: never its floor.
 
 In a comparison:
 
@@ -168,11 +183,11 @@ A declared scale is part of the model. It can change three things:
 | What | How |
 | --- | --- |
 | A comparison inside the band | The floor of a comparison is the scale. A smaller scale makes the band narrower, so a comparison can change its result. |
-| The accuracy of integration | The absolute tolerance of a stock is `atol_factor` times its size. |
+| The accuracy of integration | The absolute tolerance of a stock is `atol_factor` times its size. The record keeps each step of the Radau method as the step calculated it, whatever the scale. It fits a closed form of Component to the tolerance of the stock. |
 | The choice among equally optimal answers of a solver | The final distance step divides each unknown that is no flow by its scale ([flows-and-solvers.md](flows-and-solvers.md#the-selection-order)). |
 
-A scale never changes a hard rule. The books of a stock balance, a stock stays inside its range,
-and two equal claims get equal shares, whatever the scale.
+A scale never changes a hard rule. What moves is conserved, a stock stays inside its range, and two
+equal claims get equal shares, whatever the scale.
 
 In the solver below, `x + y == 1 h` has many answers. With no declared scale, each unknown uses the
 width of its domain, 10 h, and the final step selects `x = 0.5 h` and `y = 0.5 h`. With `scale 2 h` on `x` and `scale 1 h` on `y`, it selects `x = 0.8 h`
@@ -200,31 +215,76 @@ unit, declare a `scale`.
 ## Contacts and placement
 
 A **contact** is the time at which a stock reaches a bound or a threshold between two scheduled
-times. The engine locates it to the crossing tolerance in time.
+times. The engine places it as [Where a change is placed](#where-a-change-is-placed) says: at its
+root, to within 4 units of the float epsilon times (1 h + the time), and a change of a trigger's
+condition to within the crossing tolerance (`crossing`, [Numerical settings](#numerical-settings)).
 
 - A contact joins a nearby **moment** only when two tests pass. Its located time is within the
   crossing tolerance of the moment. The stock at the time of the moment is within its own band of
   the threshold or the bound. Else the contact is a moment of its own, at its located time.
 - An earlier contact runs before the stages that are due. A later contact waits across those stages
   when their writes keep it.
-- The books always balance. A transfer posts equally at both ends. A read, a group of events or a
-  located crossing moves no material.
-- When the flows can put a stock exactly on its bound or threshold, the engine posts a small
-  correction. It posts it on the legs that move the stock toward that value, in proportion to their
-  rates. This placement is a preference. A placement can break a hard relation of the author, a
-  frozen allowance, a capacity, or the range of another stock. In that case, the engine does not
-  make it.
+- A stock has one level: the float of the method that moves it. A `move` takes one float from its
+  source and gives the same float to its destination. A read, a group of events or a located
+  crossing moves no material.
+- A write that leaves a stock outside its range by no more than the band of a residue at that bound
+  puts the stock on the bound: an end of a `move`, or an assignment. That band is the band of the
+  stock there, or the roundoff of the arithmetic that made its level: 32 units of the float epsilon
+  times the amounts of the moves of the stock in the run so far and of this write. An assignment
+  writes its change, so `x -= 5 L` and `move 5 L from x to y` test `x` alike. The other end of a move
+  moves by the amount, and the difference is a residue of the end. A write that leaves a stock
+  outside its range by more stops the run (`outside_range`), and a move then moves nothing. A
+  leftover inside the range stays.
+- A start value is a write with no traffic: a stored number at the start of the run, or a local at
+  the start of its occurrence, that is outside its range by no more than the band of the value at
+  that bound starts on the bound. By more, it stops the run (`outside_range`). An input or a
+  parameter outside its range within that band keeps its value.
+- At a contact, the engine puts the stock exactly on its bound or threshold. The difference from the
+  level of its method is the **residue** of the contact. A residue passes when it is within the band
+  of the stock at its target, within the roundoff of the arithmetic that made the level, or within
+  what the level moves in the precision of the time of the contact. The roundoff is 32 units of the
+  float epsilon times the amounts that the flows of the stock carried since the engine last read it
+  and the amounts of its moves. The engine locates the time of a contact to within 4 units of the
+  float epsilon times (1 h + the time), and the level may move its rate times that. Else the residue
+  stops the run (`contact_residue`). No correction on the legs puts a stock on a bound.
+- A stock held on its bound reads its bound: while it is held, its level does not change.
+- Conservation holds to roundoff, and the engine checks it. At each moment, the change of the level
+  of each stock is the amount of its flows, to the residue of the step. The record holds the total
+  residue of each stock.
 - A run fails only when a hard rule breaks by more than its band.
 
 A contact can reach the threshold of a condition in a rate, for example
-`formula(1 L/h if this.tank > 5 L else 0 L/h)`. Then the engine selects the side of the condition on
-which the run continues:
+`formula(1 L/h if this.tank > 5 L else 0 L/h)`. Let g be the left side of the comparison minus its
+right side. σ− is the rate of change of g with the rates of the lower side, where g is below zero, and
+σ+ the same with the rates of the upper side. Then the engine selects the side of the condition on
+which the run continues ([change 38](../design/decisions.md#change-38)):
 
-- It selects the side toward which the state moves at the contact.
-- It checks that this side holds: with the rates of this side, the state stays on this side.
-- If the side does not hold, it tries the other sides of the conditions that meet at that time, in a
-  fixed order: on the threshold, below it, above it. It selects the first side that holds.
-- If no side holds, the run stops: the rates chatter.
+- Where σ− and σ+ have the same sign, the state crosses the switch: it continues on the side toward
+  which it moves.
+- Where σ− > 0 > σ+, each side moves the state onto the switch, and the state rests on it. Each rate
+  is α times its rate on the lower side plus 1 − α times its rate on the upper side, with
+  α = σ+ / (σ+ − σ−), so g stays at zero: the solution of Filippov. The trace records each rest with
+  its α (an entry `rest`). The engine calculates α again at each evaluation of the rates. The rest
+  ends where α reaches 0 or 1: there one side no longer moves the state onto the switch.
+- Where σ− < 0 < σ+, each side moves the state away from the switch. The run continues on the side
+  that the comparison takes at equality (`<=` and `>=` hold there, `<` and `>` do not), and the trace
+  records it (an entry `repel`).
+- Where σ− or σ+ is zero, the change of g over a short time on that side decides: the sign of the
+  second derivative of g, and where that is zero too, of the first derivative that is not, to the
+  fourth. Where the two sides give the same rates at the switch (of `min`, `max`, `clip` or `abs`),
+  the run continues on the side to which the state moves, and on the threshold where it moves to
+  neither side.
+- Where the switch is at a bound of a stock that the bound holds, σ− and σ+ are those of the held
+  stock. A side whose rates the bound keeps on the switch holds there, and the state does not rest.
+  Example: the outflows of a tank are cut off at and below 0 L, and an inflow is less than what they
+  ask. On its empty bound, the tank holds with the outflows open: they share what comes in.
+- Where several switches rest at the same time, the engine calculates one α for each switch, so that
+  each g stays at zero (the equivalent control). The answer is unique when the matrix of the
+  equivalent control is well conditioned (its condition number is at most 10⁶) and each α is from 0
+  to 1. Else the run stops (`sliding_undetermined`): the engine does not choose one of several
+  answers. Change the model so that the switches rest one at a time.
+- A moving declared solver does not average its answers: where its state would rest on a switch, the
+  run stops (`method_cannot_hold`).
 
 **Known limit: two sides can hold.** Example: tank A fills while tank B is below its mark and drains
 while B is above it, and B does the same with A. When both tanks are at their marks, "A rises and B
@@ -234,6 +294,77 @@ the same side. If you need a different result, change the model so that only one
 example, use different levels to start and to stop a flow, or give the flows a priority.
 
 The engine pages give the details ([engine/README.md](../engine/README.md)).
+
+## The band rule
+
+A **surface** is a value whose side the run reads inside a step: a stock against its bound, the two
+sides of a condition in a rate, of a trigger's condition or of a held comparison, and the level at
+which a held stock is released. Each surface has a band: the comparison band of what it compares (for
+a bound, the band of the stock at the bound). One rule says when a surface changes, for every surface
+and every method:
+
+- A step that starts on one side of a surface changes where it reaches the surface.
+- A step that starts on the band, at the surface or past it within the band, makes no event at its
+  start. Its event is the first exit from the band past the surface, or, after an exit from the band
+  on its own side, the first arrival at the surface. So a value that turns by less than the band at a
+  contact is no event, and no step ends where it starts.
+- A step that holds one side and starts past the band on the other side reads the surface the same
+  way, with the edge of the band on that side one band beyond its start. A moment that groups a switch
+  holds the side after the switch from up to the crossing tolerance before its time: the step reads
+  the switch again once the value comes over.
+- A step that holds an equality changes at the first exit from the band. When it starts out of the
+  band, the edge on that side is one band beyond its start.
+
+A trigger's condition changes where the difference of its sides enters or leaves its band: `x >= 5 L`
+holds from `5 L` less the band.
+
+A limit of local sharing reads the same way: a capacity, a request or a floor of a flow, or a
+capacity or a request of an endpoint that several flows meet. Its surface is the rates that it limits,
+and its band is the comparison band of those rates. A limit binds where the rates meet it to the
+roundoff of their sum. A step that starts with the rates within the band of a limit makes no event
+there, and rates that stay in the band make none: a request that equals its capacity for hours ends
+no step. A limit that the rates meet after they were out of its band changes which limits bind: the
+rates are continuous there and have a kink, and the step ends at it. The segment goes on with its
+decision ([methods.md](../engine/methods.md#sparse)).
+
+## Where a change is placed
+
+The engine finds the first change of a surface in a step from the most exact form that it has
+(`napkin/engine/locate.py`, `first_change`):
+
+- A closed form. A clock time. A line: a stock that moves at a held rate reaches a level at the start
+  of its line plus the distance over its rate, so a tank at 5 L that drains at 2 L/h is empty at
+  2.5 h exactly. The cubic of a step of the Radau method: the engine cuts it at its turns and decides
+  its sign in exact arithmetic near zero, so a touch counts and a miss narrower than the rounding of
+  the cubic does not.
+- A bound on how the value moves over each piece of the step. A piece that cannot reach an edge of the
+  band is skipped. A piece on which the value moves one way is decided by its ends. Any other piece is
+  halved, up to 4096 halvings of one step; past that, the run stops (`contact_uncertified`).
+- Else the reads of the step, at each multiple of the step cap inside it.
+- For a limit of local sharing: which limits bind where the step evaluated the rates, at its start,
+  at the three nodes of its Radau step and at the reads of the step cap inside a long step. Where a
+  request that is a line on the clock meets a hard limit that is a line on the clock, the time of the
+  kink is exact.
+
+Once the engine knows the two times between which a surface changes, it places the change:
+
+- the arrival at a surface at its root, within 4 units of the float epsilon times (1 h + the time),
+  the precision of the time of a contact in its residue band above; closer, to adjacent float times,
+  when the band of the operands is narrower;
+- the exit from a band at the first float time past the band;
+- a trigger's condition and the entry that a keyed read selects to the crossing tolerance, at the first
+  time read past the change.
+
+A change is after the start of its step: a root next to the start is placed at the first float time
+past it. A step past a kink of local sharing is taken again from its start to the kink: the step ends
+there, and the rates past the kink are those of the next step.
+
+At a contact of a condition, the engine puts the stock that the condition reads at the level of its
+root. Where the band of the condition is below the roundoff of its values, no level of the stock holds
+the band: a quotient, or a formula with no unit and a small scale. For example,
+`(this.clock * this.clock / (4000 L * 4000 L) - 0.5) / (1 - 0.5)` has a floor of 1.25 × 10⁻⁷ and a band of
+1.25 × 10⁻¹⁶ at 0, but near its root it rounds to 2.2 × 10⁻¹⁶. The contact then takes the level of the
+stock next to the root, on the side that the run reached, and the run goes on.
 
 ## Near-ties
 
@@ -250,7 +381,7 @@ case and marks it.
 - If a trigger fires because a comparison is inside its band, the `fire` entry also has a
   `band_entry` detail. It gives the deciding comparison, its signed difference and its band.
   The firing keeps this evidence even if the value leaves the band immediately after it fires.
-  For example, a draining stock can have a small positive balance when its empty-stock trigger fires.
+  For example, a draining stock can have a small positive level when its empty-stock trigger fires.
 - Sides that cross through the boundary are no near-tie. The time of the crossing decides.
 - `napkin run` gives a summary of the near-ties under its table ([cli.md](../cli.md)).
 
@@ -259,18 +390,19 @@ solver or another platform. The trace says where this can happen.
 
 ## Numerical settings
 
-The configuration of a run holds its numerical settings. A model sets only the longest step, with
+The configuration of a run holds its numerical settings. A model sets only the step cap, with
 `resolution` on its scenario line.
 
 | Setting | Default | What it sets |
 | --- | ---: | --- |
 | `rtol` | 1e-9 | Sets the relative tolerance for integration. It also affects the comparison factor. |
 | `atol_factor` | 1e-10 | Sets the absolute tolerance for a stock as a fraction of its scale. It also affects the comparison factor. |
-| `max_step` | 1 h | The longest step of integration. `resolution` sets it for the default run. |
+| `max_step` | 1 h | The step cap. `resolution` sets it for the default run. Its meaning depends on the method ([methods.md](../engine/methods.md#integration-tolerances)): on Component, the interval at which the engine reads the roots and the rates inside a long step; on MovingDeclared, the longest step of the solver. Sparse does not read it. |
 | `max_evaluations` | 2,000,000 | The most evaluations of the rates in one run |
-| `crossing` | 1e-8 h | The tolerance in time of a crossing, and the least time between two moments that the engine tells apart |
+| `crossing` | 1e-8 h | The least time between two moments that the engine tells apart. A time at most this after a moment is due at the moment, and a contact this close to a moment joins it ([Contacts and placement](#contacts-and-placement)). The engine places a change of a trigger's condition or of a keyed read to within it, and a stock's arrival at a bound closer, at its root ([Where a change is placed](#where-a-change-is-placed)). A run whose solver takes 1,000 steps in a row, each shorter than it, stops (`chattering`). |
 
-The engine chooses its own steps. A run that needs finer steps sets `max_step`.
+The engine chooses its own steps. A run that needs finer steps on Component or MovingDeclared sets
+`max_step`.
 
 ## Reproducibility
 
@@ -280,22 +412,30 @@ The engine chooses its own steps. A run that needs finer steps sets `max_step`.
   the stated tolerances, not bit for bit. So do another solver and another platform.
 - A threshold at the edge of its band can fire differently across those settings. The near-ties in
   the trace show where.
-- If you resume from a checkpoint without an edit, the run makes the same decisions in the same
-  order as the uninterrupted run. The recorded values agree closely. The solver can take different
-  steps. Inside a long step, the relative difference between two readings can exceed `rtol`.
-  A firing inside the band can stop a stock before it reaches a bound. In that case, only the run
-  that reaches the bound records that contact and the flow switches it causes. The firing in the
-  other run records the remaining difference and the band. All later decisions must agree.
+- If you resume from a checkpoint without an edit, the record is the record of the uninterrupted run,
+  bit for bit ([change 39](../design/decisions.md#change-39)). At each moment, each set whose rates
+  move books its step through the moment, and its solver stops. If the step continues past the band
+  of the moment, the set keeps the rest of the step, with the side of each switch and the switches on
+  which the state rests, and the next step starts a new solver at the end of that step. Else the step
+  ends at the moment, and the next step starts a new solver there. The new solver starts from the
+  state of the step: the time, the levels of the stores and the size of the first step. A checkpoint
+  saves that state and the step that the set keeps, so a restored run starts its solvers at the same
+  points and makes the same steps as the uninterrupted run.
   [Breakpoints, checkpoints and edits](events.md#breakpoints-checkpoints-and-edits).
-- A checkpoint saves the number of rate evaluations that the run has used. After a restore, the
-  solver can need more rate evaluations to prepare its next step. These evaluations use the remaining
-  `max_evaluations` allowance.
-- A restore starts each solver again at the checkpoint (a sparse group with the size of its last
-  step). A solver step that went across the checkpoint time in the uninterrupted run ends there in
-  the restored run. Thus the restored run can record one or two more pieces for each value that the
-  solver integrates. If the uninterrupted run has fewer pieces than that to spare in its piece
-  budget, the restored run can stop at an earlier check. A pause that continues in the same session
-  does not restore, and it changes nothing.
+- The file of a checkpoint holds the program's file, the run (its configuration with these settings,
+  its breakpoints, its stop and its edits) and that state, in canonical bytes
+  (`napkin/program/canonical.py`), each number bit for bit, and nothing else. A run resumed from the
+  file in another process makes the run again from that state alone, and gives the same record.
+- That state holds what the run added to its plan: each occurrence that it made, with its arguments,
+  its start and the occurrences that its references name, the definitions that its commits gave, the
+  allocations and the connections present at its endpoints. A restore declares the occurrences again,
+  in the order in which the run made them, and reads the rest as data. Nothing before the stop runs
+  again, and a session keeps no log of its edits to play again: it goes on from its checkpoint.
+- A record keeps the numerical settings of its run (`record.manifest.numerics`), and its reader reads
+  under them: a value that the reader works out from the record has the bands and the tolerances of
+  the run, whatever the default settings.
+- A checkpoint saves the number of rate evaluations that the run has used. A restored run uses the
+  remaining `max_evaluations` allowance.
 - A budget of a solver counts work, never seconds. A run that succeeds on one machine succeeds on
   another ([flows-and-solvers.md](flows-and-solvers.md#budgets)).
 - The draws of a sampled run are keyed by the seed, the place of the draw and its owner. Another

@@ -5,13 +5,12 @@ from fractions import Fraction
 from random import Random
 from traceback import format_exc
 
-from napkin.core.comparisons import DEFAULT_FACTOR
 from napkin.engine.timeline import read, run
 from napkin.model.compile import compile_text
 from napkin.model.language.problems import LanguageError
 from napkin.program.build import Builder, after, event, param, q, start, value
 from napkin.program.check import ProgramError
-from napkin.program.config import Configuration, Request
+from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
 from tests.comparison_bands import band_samples
 from tests.reference.from_program import run_of, values_at
@@ -133,7 +132,7 @@ def interval_limits(seed):
     rng = Random(seed)
     inside = Decimal('0.5') if seed == 0 else Decimal(rng.randint(1, 10)) / 10
     outside = 2 if seed == 0 else rng.randint(2, 12)
-    static_band = Decimal(str(DEFAULT_FACTOR))
+    static_band = Decimal(str(Numerics().comparison_factor))
     return {'inside': static_band * inside, 'outside': static_band * outside}
 
 
@@ -178,7 +177,8 @@ def range_differences(seed):
                     record = run(program, CONFIG)
                     accepted = record.failure is None
                     if accepted != should_accept or (
-                        record.failure is not None and 'range' not in record.failure.detail('message').lower()
+                        record.failure is not None
+                        and record.failure.detail('kind') not in ('outside_range', 'reversed_range')
                     ):
                         outcome = True if accepted else record.failure.detail('message')
                         differences[prefix + '.runtime'] = outcome, should_accept
@@ -201,9 +201,9 @@ def initializer_ranges(seed):
                 try:
                     program = compile_text(source, UNITS).program
                 except LanguageError as error:
-                    accepted = False
-                    detail = str(error)
-                    assert 'range' in detail.lower(), (seed, placement, unit, detail)
+                    # The compiler refuses the literal with its own words (not a failure of a run).
+                    assert 'range' in str(error).lower(), (seed, placement, unit, str(error))
+                    accepted, detail = False, str(error)
                 else:
                     record = run(program, CONFIG)
                     accepted = record.failure is None

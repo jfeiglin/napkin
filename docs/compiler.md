@@ -41,7 +41,7 @@ files -> logical lines -> tree -> declared model -> program -> Compiled
 | 2. Lex | `model/language/lex.py`, `lines(text)` and `tree(found)` | The logical lines and their tokens |
 | 3. Parse | `model/language/parse.py`, `parse(text)` | A tree: a `File` of `model/language/nodes.py` |
 | 4. Declare | `model/semantic.py`, `declare(tree, units, tables_reader, files)` | A `DeclaredModel`: names resolved, types and units checked |
-| 5. Lower | `model/lowering.py`, `lower(declared)` | A `Program` of `program/parts.py`, checked by `program/check.py` and `model/solvers.py` |
+| 5. Lower | `model/lowering.py`, `lower(declared)` | A `Program` of `program/parts.py`, checked by `program/check.py` and `program/solvers.py` |
 | 6. Report | `lowering.reports`, `support.unsupported`, `support.cited_data` | The warnings, which refuse nothing |
 | 7. Locate | `lowering.side_table(declared, program, file)` | The side table: the place, the label, the evidence and the title of each part |
 | 8. Identify | `model/identity.py`, `model_hash(declared, program, base)` | The model hash |
@@ -69,7 +69,7 @@ argument `tables` gives the text of each table that the model names, as `{'place
 from napkin.model.compile import compile_text
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
-TEXT = '''\
+TEXT = """\
 scenario "A tank"
     horizon 4 h
 
@@ -80,7 +80,7 @@ clinic:
     flow delivery: tank.water -> SINK
         capacity = 5 L/h
         request = 3 L/h
-'''
+"""
 model = compile_text(TEXT, UNITS)
 print([item.code for item in model.reports])  # ['no_record']
 ```
@@ -236,8 +236,8 @@ form of each line and resolves no name. It stops at the first line that it canno
   while the next factor is a bare name. So `48 h/2` stops before the `2`.
 - A name with a capital first letter is a template or a member of an enum. The name of a value
   starts with a small letter.
-- The parser refuses by name a word that the language no longer has, with the code `retired` and
-  the form to write now ([docs/language/changes.md](language/changes.md)).
+- The parser does not know the forms of the old language. Text in an old form gets the error of any
+  text that the language does not hold ([docs/language/changes.md](language/changes.md)).
 
 **The tree** (`model/language/nodes.py`) has one frozen dataclass for each kind of expression, type
 and line. The place in the file and the layout (comments, empty rows) take no part in equality. So
@@ -263,7 +263,7 @@ list of its rules. The main rules are these:
 | Members and links | A template is the schema of its members. An entity is the template of its one member. A link names one member, fixed for the run |
 | Cycles | The members' own connections give the order of the values. A cycle is the problem `cycle`, with its chain: `a reads b reads a` |
 | Flows and routes | A flow ends at `SOURCE`, `SINK` or a stored number. A route (`<->`) joins two stocks. Its legs are `forward` and `backward` |
-| Events | Stages, gates and triggers are steps in order. A plain initializer of an event local reads only what is above it |
+| Events | Stages, gates and triggers are steps in order. A plain initializer of an event local reads only what is above it (the checker's rule, `local_order`) |
 | Writes | An input, a link, an event and the ends of a flow are fixed for the run. `readonly` refuses `=`, `+=` and `-=`. No statement assigns what the run computes |
 | Lifetimes | A formula that a stage installs reads only what lives at least as long as its place |
 | Draws | A draw stands where a value is captured once. A formula and a condition that is read again make no draw |
@@ -289,10 +289,16 @@ of `program/build.py`, the same builder that tests use
    `Builder.setup`.
 4. `Builder.finish` gives each part its origin and each draw its site. It then runs the checker,
    `program/check.py`, `check(program)`.
-5. `model/solvers.py`, `problems(program)`, checks what each solver says about what it determines.
+5. If the checker refuses nothing, `Builder.finish` runs `program/solvers.py`, `problems(program)`,
+   which checks what each solver says about what it determines.
 
-A refusal of step 4 or 5 becomes a `Problem` at the line of the declared part that it names. So a
-model text and a program that a test builds have one set of rules.
+A refusal of step 4 or 5 becomes a `Problem` at the line and the column of the declared part that
+it names. Another part that its message names by its origin is given with its line
+(`plan.push.step[0].do[1] on line 12`).
+
+A program that a test builds passes the same steps 4 and 5, so a model text and a program that a
+test builds have one set of rules ([One set of rules](#one-set-of-rules)): the builder refuses
+`q(8, 'L') + q(1, 'h')` with `unit`, as the compiler does.
 
 ## The program
 
@@ -305,7 +311,7 @@ of napkin but `napkin.core`.
 | `program/refs.py` | What an expression reads: a `Path` from a start (`THIS`, `ROOT`, `ITEM`, `Named`, `Local`, a collection) through named steps, and the reads that the language writes as calls |
 | `program/config.py` | The configuration: inputs, mode, seed, limits, budgets, numerical settings and the request |
 | `program/record.py` | The record of a run: histories of pieces, the trace and the manifest |
-| `program/check.py` | The checker and the resolver of paths |
+| `program/check.py` | The checker, the resolver of paths, and the paths of a program resolved (`resolved`) |
 | `program/build.py` | The builder |
 | `program/canonical.py` | The canonical bytes of a program and of a configuration, and `decode`, which reads them back |
 | `program/artifact.py` | The program as a file, with its side table and its versions |
@@ -340,7 +346,7 @@ tank = b.entity('tank', value('water', 'L', 8, lower=0, upper=20, readonly=True)
 b.entity('clinic', flow('delivery', tank.water, SINK, capacity=q(5, 'L/h'), request=q(3, 'L/h')))
 built = b.finish()
 
-TEXT = '''\
+TEXT = """\
 scenario "A tank"
     horizon 4 h
 
@@ -351,7 +357,7 @@ clinic:
     flow delivery: tank.water -> SINK
         capacity = 5 L/h
         request = 3 L/h
-'''
+"""
 print(program_bytes(built) == program_bytes(compile_text(TEXT, UNITS).program))
 ```
 
@@ -362,8 +368,9 @@ constructors (`value`, `input_`, `link`, `flow`, `route`, `legs`, `event`, `afte
 
 `Builder.finish()` gives each part its origin from its place (`grinder.refill.step[0].do[1]`), and
 each draw its site (`<origin>.draw[0]`). It gives each flow with no unit the unit of its ends per
-hour. Then it runs `check.check`. A program that breaks a rule raises `ProgramError`. Each of its
-`diagnostics` has a `code`, a `part` (the origin) and a `message`:
+hour. Then it runs `check.check`, and the checks of the declared solvers (`program/solvers.py`). A
+program that breaks a rule raises `ProgramError`. Each of its `diagnostics` has a `code`, a `part`
+(the origin) and a `message`:
 
 ```python
 from napkin.program.build import SINK, Builder, flow, q, value
@@ -380,14 +387,120 @@ except ProgramError as error:
 # unknown_name clinic.delivery `tank.wter`: 'wter' names nothing
 ```
 
-`check.py` is the only place that states what an engine can rely on. The front end refuses most
-problems earlier, with its own message at the line. The checker refuses the same problems in a
-program that the builder makes. Its codes are in the module docstring of `program/check.py`. They
-include `unknown_name`, `unknown_unit`, `duplicate_name`, `range`, `kind`, `link_unset`, `no_value`,
+`check.py` is the only place that states what an engine can rely on. The checker refuses every
+program that breaks one of its rules, the builder's and a model text's, also by the units and the
+types of expressions and the cycles of starting values. The analysis of a model text refuses some of
+these problems earlier, by the same rule and with the same words, at the line and the column of the
+text ([One set of rules](#one-set-of-rules)). The codes of the checker are in the module docstring
+of `program/check.py`. They include
+`unknown_name`, `unknown_unit`, `duplicate_name`, `range`, `kind`, `link_unset`, `no_value`,
 `two_writers`, `readonly_write`, `fixed_write`, `result_write`, `assign_value`, `flow_end` and
 `parameter_end`. They also include `route_end`, `flow_units`, `move_end`, `formula_draws`,
 `trigger_start`, `local_order`, `solve_for`, `priority_item`, `enum_member`, `distribution`,
-`collection`, `duplicate_literal`, `where_live`, `status_fallback` and `arguments`.
+`collection`, `duplicate_literal`, `where_live`, `status_fallback`, `arguments`, `unit`, `type` and
+`cycle`.
+
+### One set of rules
+
+Both authoring paths end in `Builder.finish`, which runs the checker and the checks of the declared
+solvers. So each rule that a program can express is checked on every program, wherever it was
+written. The analysis of a model text refuses some of them earlier, because it needs their answer
+to build the program, or to give the refusal at the column of the operation. It then refuses by the
+checker's rule: a function of `check` gives the code and the words, and the analysis the place in
+the text. A few rules are the analysis's own, because they are about what only the text writes:
+
+| Rule | Model text (`model/semantic.py`) | Every program (`Builder.finish`) |
+| --- | --- | --- |
+| Units and types of expressions | Infers them before construction: a value with no declared type takes its initializer's (`y = formula(a + b)`), a bare number takes the declared unit, an enum member is found from its place. Refuses at the operation, by its own rules (`unit`, `type`): a program holds its types declared | `check.typed`: the rules of `core/units.py` (`unit_of`) over the type of each read, and the type that each place takes (`unit`, `type`) |
+| Cycles of starting values | `semantic.Order`, member by member, also through collections, `where` and fixed keys, by `check.values_cycle`. A value of a template whose type its own resolution needs is its own rule (`cycle`): only the analysis infers types | `check.cycles`, member by member through `this`, the root, ids and links. The plan refuses a formula that reads itself through a collection |
+| Rules of distribution parameters | Refuses at the distribution by `check.numbers_in_place`, `check.categorical_weights` and `check.parameter_rule` (the rule of each family, `check.distribution_rule`) | `check.distribution`, by the same functions |
+| Order of an event's plain locals (D14) | None | `check.local_order` |
+| Forms of declared solvers | Where each part is declared: an unknown that is no number, an entry of `solve_for` that a solver cannot determine, and an input that names no path. A yes/no or a member of an enum that a solver would choose is `nonlinear`. The codes and the words are those of `check.SOLVER_PARTS` | `program/solvers.py`, `problems`, the one definition of the rules of a solver (below). The checker refuses an unknown and an entry of `solve_for`, and the builder an input (`build.given`), with the same code and the same message as the model text (`check.SOLVER_PARTS`) |
+| What a path names, its type, and whether it is fixed for the run | Resolves the names of the text before any part exists: each read gets the type that the inference above needs, and a bare name is found from its place (a field of the member that a `where` tests, a capture, a local). A read is fixed by the rule of the text (`fixed_kind`: an input, a link, or a collection of fixed members), for the fields that a `where` tests, a keyed read and an assertion over inputs. A name that it cannot resolve is its own rule (`unknown_name`): a program holds its paths resolved | `check.resolved(program)`, the one resolution of the paths of a program (below) |
+| The writes of a statement, a draw in what is read again, lifetimes, the names of legs, a local of an event with no starting value, the range of an input that draws | None: the program holds them as the text writes them, and the checker refuses them at the line and the column of the part (`semantic.DeclaredPlace` places a setting, a reset and the test of a constraint) | `fixed_write`, `readonly_write`, `result_write`, `assign_value`, `lifetime`, `formula_draws`, `reserved`, `no_value`, `range` |
+| Names declared twice, the ends and the units of flows, the ends and the stores of moves, priorities, what a member leaves out, starting values outside their range, reversed intervals, members of enums, literals, wheres, starts of events | At the column of the text, by `check.declared_twice`, `fixed_end`, `no_store`, `parameter_end`, `move_end`, `move_units`, `no_endpoint`, `unitless_rate`, `route_claim`, `legs_claim`, `no_claim`, `claimed_twice`, `no_value`, `member_no_value`, `link_unset`, `outside_range`, `reversed_interval`, `not_member`, `literal_item`, `literal_templates`, `literal_twice`, `no_collection`, `nested_collection`, `live_in_where` and `start_arguments` | The same functions |
+| The arguments of a call | Its own rule (`arguments`): a program holds a history, a reduction, a filter, a distribution, a draw and a priority by their parts, with no call. It counts the arguments of a distribution as of any call | `arguments` of an operation and of a start; `distribution` for the number of the parameters of a distribution |
+| The types of collections | Its own rules (`collection`): an empty literal takes its type from its place, a reduction reduces a projection, a collection is no input, and an end of the flows of a collection is read as a store. A program holds its collections typed | `collection` of what a program holds |
+| A bare member of an enum | Its own rule (`enum_member`): a bare member takes its enum from its place, which only the analysis infers | `enum_member` of a member that its enum does not have |
+| A read of an end of a flow (`f.source`) | Its own rules (`flow_end`): the analysis writes the read as the path of the store, so a program has no such read | None |
+| A range or a scale on what is no number, or on a member | Its own rule (`range`): a program holds a range only on a number value | None |
+| A parameter of an event at an end of a move | `move_end`, as every end of a move that is no stored number, by `check.move_end` with the advice of D13 | `parameter_end`, as at an end of a flow (D13). The case keeps two codes: one code for both would change the code of a refusal |
+
+Each rule is written once
+([audit 3.9](audit/README.md#39-the-two-front-ends-accept-different-programs)): the analysis refuses
+by a rule of the program only through a function of `check`, or by a rule of its own of the table.
+`tests/architecture/test_front_ends.py` lists the rules of the analysis's own, with the reason of
+each, and fails when the analysis refuses with a code of the checker's in another way. It reads
+every code with which the checker refuses, also one that a function of the checker takes as an
+argument, and fails on a refusal of the checker whose code it cannot read.
+
+**The rules of a declared solver.** `program/solvers.py` defines them once, and `Builder.finish`
+applies them to every program:
+
+- the forms of its constraints and its objectives (`solver_form`). What selects or counts members in
+  a solver is known for the solve: the test of a `where`, the key of a lookup and the keys of the
+  members that it selects from (also of a lookup that reads the field that keys it,
+  `by(k).at(x).k`), and the values that `count(...)` counts;
+- what makes a problem nonlinear (`nonlinear`);
+- the rates that take part in its decision (`participant`);
+- one solver for each connected set of flows and stores (`two_solvers`), as far as the rules follow
+  the reads exactly (below).
+
+The run of a declared solver (`engine/timeline/former.py`) reads only programs that these rules
+accept. When it finds a form that they refuse, it raises an `InternalFault`, which stops the run
+with a failure of the kind `internal`: a defect of the engine or of the rules, not of the program.
+The run still refuses what only the run knows: a known number whose sign at the instant makes a
+positive part not convex, a request at an endpoint that a route meets, two solvers that one
+calculation joins in the run, an empty collection, a division by zero, and a lookup that finds no
+member at its key.
+
+The rules join two sets of flows and stores where a flow of an entity or of an event connects them,
+and where a solver, or a formula of a request or a capacity of a flow of an entity (or of an
+endpoint at its ends), reads a stored number that a flow of an entity moves. They follow only the
+reads that they resolve exactly. The run joins the sets at its start and at each moment that
+connects a flow (`Plan.connect`), and it also follows the reads that the rules do not follow:
+
+- a read through a `where`, a `by` or a lookup;
+- a read through the rate or a setting of a flow (a solver that reads `pipe.out.request`, a request
+  that reads `pipe.out.actual_rate`, where the request of `pipe.out` reads a moving store);
+- a read of the members of a dynamic collection (the occurrences of an event, and the flows of an
+  endpoint where events own flows);
+- a bound of a store that a solver determines;
+- the flow of an occurrence, which connects when the occurrence starts: a flow whose settings read a
+  moving store of another set, or whose end is a parameter of its event.
+
+Where such a join puts two solvers in one set, the run stops at its start, or at the moment that
+connects the flow, with the kind `two_solvers`: "two solvers meet in one calculation"
+(`tests/program/test_check.py` has a model of each join). The run also refuses two forms that the
+rules accept: `sum(...)` and `all(...)` of arguments that
+read an unknown (the analysis of a model text writes a sum of more than 150 operations as
+`sum(...)`), and a sum or an `all(...)` of values that read an unknown over more than one member of
+a `where` whose test is not fixed for the run.
+
+**The paths of a program, resolved.** `check.resolved(program)` gives a `check.Paths`, made once for
+each program and kept for the last programs that asked. `paths.of(path, scope)` gives each path of
+each scope once, as a `check.Resolved`: what its start and each of its steps name (`chain`, a
+`check.Found` each, from `Resolver.chain`), the type and unit of a read of it (`domain`, in the
+algebra of `core/units.py`), and whether it is fixed for the run (`fixed`). One rule says what is
+fixed (`check.fixed`): a member, an input and a link. A path is fixed when it names one of these
+through no occurrences of an event, and when each lookup on its way has a fixed key. A `where` may
+also read what is fixed for the life of its member: the ends of a flow, and the arguments and the
+start time of an occurrence (`where_live`). `paths.bare(name, scope)` gives what a bare name declares,
+and `paths.step(found, name)` what one step names. Its readers:
+
+- the checker: the type of each read (`typed`), and each second look at a path: a `where` test, the
+  end of a flow, the selector of a `switch`, a bare name of an event, the input of a solver;
+- the setup's reports (`check.reports`);
+- `program/proofs.py`: `Proofs` follows what each step names member by member. A link names its
+  member, a collection its members, an entity parameter each member of its template, and a reference
+  to an occurrence each occurrence of its event. A read is fixed when the table says so and when it
+  names one thing of one member.
+- `program/solvers.py`: the stores and the rates that a solver reads and determines, and the places
+  that each end of a flow and each `solve_for` entry name member by member (`_Rows`, which follows
+  what each step names through links and the members of collections).
+
+`program/reach.py` and the plan (`engine/timeline/plan.py`) make a `check.Resolver` of their own, and
+the plan also resolves each path again with its own resolver.
 
 ## Diagnostics
 
@@ -411,20 +524,22 @@ norec/model.scn:10: warning: service.rate: an input rests on no record: cite one
 ```
 
 The codes come from these steps. The lists name the common codes. The module of each step has the
-full list. A word or a form that the language no longer has gives `retired` or a code of its own,
-with the form to write now. [docs/language/changes.md](language/changes.md) lists each one.
+full list.
 
 | Step | Module | Codes |
 | --- | --- | --- |
 | Files | `model/language/modules.py` | `use`, `module`, `scenario` |
 | Lex | `model/language/lex.py` | `tab`, `indent`, `bracket`, `text`, `number` |
-| Parse | `model/language/parse.py` | `syntax`, `reserved`, `retired`, `layout`, `route_end` |
+| Parse | `model/language/parse.py` | `syntax`, `reserved`, `layout`, `route_end` |
 | Tables | `model/language/tables.py` | `table` |
-| Declare | `model/semantic.py` | `unknown_name`, `type`, `unit`, `range`, `cycle`, `link`, `property`, `flow_end`, `move_end`, `fixed_write`, `readonly_write`, `result_write`, `formula_draws`, `local_order`, `lifetime`, `draw`, `distribution`, `arguments`, `status` |
-| Check | `program/check.py` | See [The builder](#the-builder-the-second-authoring-path) |
-| Solvers | `model/solvers.py` | `solver_form`, `nonlinear`, `participant`, `two_solvers` |
+| Declare | `model/semantic.py` | `unknown_name`, `type`, `unit`, `range`, `cycle`, `link`, `property`, `flow_end`, `move_end`, `fixed_write`, `duplicate_name`, `priority_item`, `no_value`, `draw`, `distribution`, `arguments`, `status` |
+| Check | `program/check.py`, from `Builder.finish` | `readonly_write`, `result_write`, `assign_value`, `formula_draws`, `lifetime`, and the others of [The builder](#the-builder-the-second-authoring-path) |
+| Solvers | `program/solvers.py`, from `Builder.finish` | `solver_form`, `nonlinear`, `participant`, `two_solvers` |
 | Runs and edits | `model/runs.py` | `run`, `schema`, `model_hash`, `reference`, `input`, `value`, `bool`, `unit`, `meeting` |
 | Warnings | `model/support.py`, `program/check.py` | `no_record`, `datum`, `equal_keys`, `below_first_key` |
+
+The checker runs on a program, so `declare` refuses first: a text with problems of both steps shows
+those of the analysis, and the checker's refusals once they are fixed.
 
 The warnings refuse nothing:
 
@@ -501,9 +616,9 @@ run uses them to change its work.
 - `program/reach.py`, `reach(program, configuration)`, finds which events can start and which values
   each named state can take. It is conservative: "cannot start" is proved, "can start" says only that
   nothing rules it out. `napkin draw --run` uses it to leave out the events that cannot start.
-- `program/proofs.py`, `never_falls(program, configuration, key)`, proves that a value never falls
-  over a run. A lag of a report needs this proof. `reads(program, configuration, key)` gives the parts
-  that a value can read, for the evidence trail of a report.
+- `program/proofs.py`, `Proofs(program, configuration).never_falls(key)`, proves that a value never
+  falls over a run. A lag of a report needs this proof. `Proofs(program, configuration).reads(key)`
+  gives the parts that a value can read, for the evidence trail of a report.
 
 For the named run `standard` of `examples/incident_response_tempo`, `reach` gives these conclusions
 for two of its events:
@@ -544,7 +659,8 @@ The kinds at which a run can stop are `event`, `stage`, `gate`, `trigger`, `assi
 table and keeps the program's bytes.
 
 **The identity** of a program is its digest (`Artifact.digest`), the SHA-256 of its canonical bytes.
-A checkpoint names its program by this digest.
+The file of a checkpoint holds the program's file itself (`napkin/engine/timeline/checkpoints.py`), so
+a process that loads it needs nothing else to run the program again.
 
 ```python
 import napkin

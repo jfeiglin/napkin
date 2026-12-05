@@ -1,5 +1,5 @@
-"""Local sharing (`network.Instant`): a part that asks nothing gets its targets without the selection
-order, as the selection order gives them; and a network keeps one plan for each structure of an
+"""Local sharing (`sharing.share`): a part that asks nothing gets its targets, and a part that asks
+something gets the fixed point of rule E; and a network keeps one plan for each structure of an
 instant (`Network.plans`), which is the plan that the instant itself would make."""
 
 import math
@@ -8,7 +8,8 @@ import random
 import numpy as np
 import pytest
 
-from napkin.engine.errors import SimulationError
+from napkin.engine import sharing
+from napkin.engine.failures import SimulationError
 from napkin.engine.timeline.network import (
     BACKWARD,
     DIRECT,
@@ -55,16 +56,15 @@ def held_part(request):
 
 def test_a_part_that_asks_nothing_gets_its_targets_and_counts_as_solved():
     instant = held_part([-0.0, 0.0, 0.0, 0.0, 0.0])
-    assert instant.parts([0]) == [[0, 1, 2]]
-    instant.rate_errors = {1: 1e-9, 3: 1e-9, 7: 1.0}
+    # The legs ask nothing, so they cannot carry flow (`network.carrying`): the flow with legs is in no
+    # part, and the pipe and the route make the part.
+    assert instant.parts([0]) == [[0, 1]]
     found = instant.values()
     assert found.tolist() == [0.0, 0.0, 0.0]
-    assert np.signbit(found[0]) and not np.signbit(found[1])  # the pipe's request, -0.0, as it is
     assert instant.selected == 1
-    assert instant.rate_errors == {7: 1.0}  # the part's connections have no refinement error
 
 
-def test_a_part_that_asks_something_is_shared_by_the_selection_order():
+def test_a_part_that_asks_something_is_shared_by_rule_e():
     instant = held_part([0.0, 0.0, 0.0, 1.0, 0.0])
     pipe, link, served = instant.values().tolist()
     assert instant.selected == 1
@@ -182,22 +182,41 @@ def test_the_plan_of_a_structure_is_the_plan_of_each_instant_that_has_it(seed):
         if kept is None:
             continue
         shared += 1
-        fresh = [(part, instant._prepare(part)) for part in instant.parts(instant._seeds())]
+        fresh = [
+            (part, sharing.prepare(sharing.Part(instant, part))) for part in instant.parts(instant._seeds())
+        ]
         assert plain(kept) == plain(fresh)
     assert shared  # the draws give instants of one structure
 
 
-def test_a_part_that_fails_fails_again_at_the_next_instant_of_its_structure():
-    """Two empty stores that feed each other through pipes that carry what they ask, and a claim that
-    drains the first: the order of supply has no first store, and each instant says so."""
-    network = Network(
-        ['to_b', 'to_a', 'out'], ['a', 'b'], [0, 1, 0], [1, 0, -1], {}, np.zeros(3), np.zeros(2)
+def ring(request, capacity, network=None):
+    """Two empty stores that feed each other through pipes: the network (a new one where none is given),
+    and its instant."""
+    if network is None:
+        network = Network(['to_b', 'to_a'], ['a', 'b'], [0, 1], [1, 0], {}, np.zeros(2), np.zeros(2))
+    asked = Asked(
+        np.array([request, request]), np.array([capacity, capacity]), np.zeros((2, 2)), np.full((2, 2), INF)
     )
-    for wanted in (1.0, 2.0):
-        asked = Asked(
-            np.array([1.0, 1.0, wanted]), np.array([1.0, 1.0, INF]), np.zeros((2, 2)), np.full((2, 2), INF)
-        )
-        instant = Instant(network, asked, np.array([True, True]), np.array([False, False]))
-        with pytest.raises(SimulationError, match='ring of stores at their lower bound'):
+    return network, Instant(network, asked, np.array([True, True]), np.array([False, False]))
+
+
+def test_a_ring_with_a_capacity_takes_its_greatest_state_with_a_note():
+    """Pipes that ask more than their capacity: each common rate up to the capacity passes round the
+    ring, so rule E has more than one answer, and the greatest is the capacity (the ruling R2)."""
+    _, instant = ring(3.0, 1.0)
+    assert instant.values().tolist() == [1.0, 1.0]
+    ((flow, words),) = instant.notes
+    assert flow == 0 and words.startswith(sharing.GREATEST_NOTE)
+
+
+def test_a_part_that_fails_fails_again_at_the_next_instant_of_its_structure():
+    """Pipes without a capacity: the pull of each empty store raises the outflow of the other, so any
+    rate passes round the ring, without end. Rule E has more than one answer and none is the greatest,
+    and each instant says so."""
+    network = None
+    for request in (3.0, 4.0):
+        network, instant = ring(request, INF, network)
+        with pytest.raises(SimulationError) as stopped:
             instant.values()
+        assert stopped.value.kind == 'sharing_undetermined' and sharing.MANY in str(stopped.value)
         assert network.plans == {}

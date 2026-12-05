@@ -4,37 +4,36 @@
 problem of `order.select`, and publishes the answers. A calculation is "affected" when its assembled
 problem differs from the one that it solved last: only then is it solved again.
 
-**Sharing is local** (decision of G0). Each endpoint shares among its own flows by its own rule.
-Where a store holds nothing, the flows out of it can only pass on what flows into it, so their
-claims wait for the claims that bring that supply: claims are settled level by level in the
-direction of supply ("upstream supply first"). The level of a claim is the supply depth of the
-stores that it draws from: 0 for SOURCE or a store that holds stock, and one more than its deepest
-feeder for a store at its lower bound. So with 1 L/h into a junction that feeds A and a second
-junction of B and C, the first junction splits 1/2 and 1/2 and the second 1/4 and 1/4. Where a
-store is full, the flows into it can only take the room that its outflows make, so room is settled
-against the direction of flow: the claims into a full store wait for those into the full stores that
-its outflows fill, and the level of a claim is also at least the room depth of the stores that it
-fills (one more than the deepest full store that their outflows fill, 0 for none, so one full store
-shares on the levels of supply). Inside one level the fair-sharing rank of the selection order
-applies.
+**Sharing is local** (decision of G0; rule E). Each endpoint shares among its own flows by its own
+rule, and the rates of a calculation without a declared solver are the fixed point of rule E that
+the oracle finds (`sharing.py`, `_shared`): each capacity, each face of a store on a bound and each
+request is a point that limits or raises the flows that meet it, and every flow takes the least of
+what limits it and the most of what raises it. So with 1 L/h into a junction that feeds A and a
+second junction of B and C, the first junction splits 1/2 and 1/2 and the second 1/4 and 1/4. Where
+rule E has more than one fixed point, the one of one class at each endpoint answers if it is a fixed
+point; else the calculation is not covered.
 
-**A declared solver decides only what it names** (the owner's rule after G2). An endpoint's rule ranks
-every claim of its flows, named or not, and the solver's own sharing acts only among the claims that
-the endpoints' rules leave equal (`_places`). A flow of the calculation that the solver does not name
-keeps the local sharing of its endpoints: the solver sees it through its bounds and the rows that it
-meets, so that the books still balance, and its claim keeps its place of local sharing, as does every
-claim that shares an endpoint with it. The solver's own claims share across endpoints: a solver over
-the four requesting flows of the junctions gives A, B and C 1/3 each; one that names only the feed
-leaves 1/2, 1/4 and 1/4; and where the first junction ranks A ahead of the onward pipe, B and C,
-which that pipe serves, wait for A. A relation or an objective of the solver that reads a flow that it
-does not name is refused: to decide who is served, it names them.
+**A declared solver decides only what it names** (the owner's rule after G2). A flow of the
+calculation that the solver does not name keeps the local sharing of its endpoints: its value is that
+of rule E, with every flow of the calculation as local sharing has it, at the bounds that the problem
+holds (`_kept`), and the problem fixes it there, so that the books still balance. The endpoints' rules
+rank the claims of the flows that it names among themselves, in layers (`_layers`), and a store at its
+lower bound whose connections are all the solver's (its own junction, `_junctions`) passes the layers
+of its inflows to its outflows, whose own ranks stay: the claims of one layer share a tier, and an
+endpoint claims its request in each layer of the flows that the solver names there, over those of
+that layer or an earlier one (ruling R5 of change 36). So a solver over the four requesting flows of
+the junctions gives A, B and C 1/3 each; one that names only the feed leaves 1/2, 1/4 and 1/4; and
+where the first junction ranks A ahead of the onward pipe, B and C, which that pipe serves, wait for
+A. A relation or an objective of the solver that reads a flow that it does not name is refused: to
+decide who is served, it names them.
 
 **Just after the instant** (the rule of every moment): the rates over the interval after a moment are
 those of the state just after it, whether or not a moment falls there. So a solve reads its settings
 as just after the instant (mode 'germ': a comparison at the closed side of its switch answers for the
 instants after it), and again with the stores moving as its answer moves them where that changes them
-(`settle`); and a store holds its bound only while the answer keeps it there, for local sharing as for
-a declared solver (`solve`).
+(`settle`); and a store holds its bound only while the answer keeps it there: for local sharing, one
+solve with every store held decides (a sign test), and for a declared solver, the bounds that its
+answer leaves are released and it is solved again (`solve`).
 
 The structure of an instant is that of the connections that can carry flow: one of capacity zero,
 at its flow or at an endpoint, and a leg that asks nothing, pass neither supply nor room, close no
@@ -44,9 +43,10 @@ ring and rank in no class.
 the moment, and the times at which a rate input or a store bound asks for a new settlement.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 
+from . import sharing as rule_e
 from .errors import Diagnostic, NotCovered, RunFailed
 from .evaluate import Cell, Coll, End, Ev, FlowRT, LegRT, Res, Scope, Sol, _rows, label
 from .model import Unknown, show
@@ -257,17 +257,69 @@ def solve(run, comp):
     the interval after a moment are those of the state just after it, whether or not a moment falls
     there). So the settings are read as just after it (`_after`: a branch on the time at the closed
     side of its comparison takes its other branch), and a store holds its bound only where the answer
-    keeps it there: a store at a bound that the answer moves off is released, and the problem is
-    solved again without that bound, until the bounds that it holds stay. This is one rule for local
-    sharing and for a declared solver: where a store that local sharing holds at its lower bound
-    makes the claims that it supplies wait for its supply, an answer that fills it is no answer just
-    after, when it holds stock and they wait no more. Where the answer with a released store free
-    moves it back past its bound, no answer holds just after the instant: the run stops by name
-    (`NotCovered`, as the engine stops; docs/design/decisions.md, change 10), for local sharing and for a solver. The cache holds the problem that the solve settled on, with its
-    answer and its releases: it serves again where the problem is that one, as assembled or with the
-    bounds released that the cached answer moves off. The solve is noted once."""
+    keeps it there.
+
+    Local sharing is rule E: one solve with each store on its bounds, and a sign test. A store that
+    the answer moves off its bound is released, and the answer stands: the face of a store that its
+    net rate leaves limits nothing, and its pull or push raises nothing, so the answer holds with the
+    store free.
+
+    A declared solver: a store at a bound that the answer moves off is released, and the problem is
+    solved again without that bound, until the bounds that it holds stay. Where the answer with a
+    released store free moves it back past its bound, no answer holds just after the instant: the run
+    stops by name (`NotCovered`, as the engine stops; docs/design/decisions.md, change 10). The cache
+    holds the problem that the solve settled on, with its answer and its releases: it serves again
+    where the problem is that one, as assembled or with the bounds released that the cached answer
+    moves off. The solve is noted once."""
     comp.busy = True
     problem = _after(run, comp)
+    answer = (_settled if problem['sharing'] is not None else _released)(run, comp, problem)
+    run.view.results.update(answer)
+    for leg, request in problem['leg_request'].items():
+        run.view.results['rate', leg] = answer['frac', leg.flow] * request
+    comp.busy, comp.done = False, True
+
+
+def _settled(run, comp, problem):
+    """The answer of local sharing (rule E, `_shared`); the stores that the answer moves off their
+    bounds are released. The cache serves the answer again where the problem is the one that it
+    answered, or that problem with the stores released that the answer moved off (they have left
+    their bounds since, and nothing else changed: the engine does not share such a part again), until
+    a store of the part is written (`written`)."""
+    comp.released = frozenset()
+    cached = run.cache.get(comp.key)
+    if cached is not None and problem['signature'] in cached[0]:
+        answer = cached[1]
+    else:
+        answer = _select(run, comp, problem)
+        run._note('solve', 'network', origin='')
+    comp.released = frozenset(_moved(problem, answer, _one_bound(problem, comp), inward=True))
+    made = problem['sharing']
+    gone = {(label(cell), which) for cell, which in comp.released}
+    free = [
+        rule_e.Stock(s.name, s.lower and (s.name, 'lo') not in gone, s.upper and (s.name, 'hi') not in gone)
+        for s in made.stocks
+    ]
+    after = rule_e.problem(made.flows, [s for s in free if s.lower or s.upper], made.endpoints)
+    run.cache[comp.key] = ((problem['signature'], ('rule E', after)), answer)
+    comp.signature = problem['signature']
+    return answer
+
+
+def written(run, cell):
+    """A write of the store `cell` by a stage or by an edit, even of the level that it holds: the engine
+    shares the flows that meet it again (docs/language/events.md, "Edits": "The engine calculates the
+    rates that depend on the value again"), so the cache of `_settled` no longer serves their answer.
+    Where the answer released a store, the problem with that store free can have more than one state of
+    rule E: the edit of a junction in `tests/engine/test_local_sharing_rule.py`."""
+    if cell in run.stores:
+        for comp in run.components:
+            if not comp.sols and any(cell in stores_of(f) for f in comp.flows):
+                run.cache.pop(comp.key, None)
+
+
+def _released(run, comp, problem):
+    """The answer of a declared solver, with the bounds released that it moves off (see `solve`)."""
     answer = _cached(run, comp, problem)
     if answer is None:
         answer = _select(run, comp, problem)
@@ -282,27 +334,18 @@ def solve(run, comp):
             back = _moved(trial, found, leaving, inward=False)
             if back:
                 cell, which = sorted(back, key=lambda b: label(b[0]))[0]
-                who = (
-                    f'the solver {label(comp.sols[0][0])} has no answer that holds'
-                    if comp.sols
-                    else 'local sharing has no rates that hold'
-                )
                 raise NotCovered(
-                    f'{label(cell)}: {who} just after the moment: held at its '
-                    f'{"lower" if which == "lo" else "upper"} bound, its sharing moves it off, and free, back '
-                    'past it; the rates switch back and forth at its bound'
+                    f'{label(cell)}: the solver {label(comp.sols[0][0])} has no answer that holds just after '
+                    f'the moment: held at its {"lower" if which == "lo" else "upper"} bound, its sharing moves '
+                    'it off, and free, back past it; the rates switch back and forth at its bound'
                 )
             problem, answer = trial, found
         run.cache[comp.key] = (problem['signature'], answer)
         comp.signature = problem['signature']
-        who = label(comp.sols[0][0]) if comp.sols else 'network'
-        run._note('solve', who, origin=comp.sols[0][1].origin if comp.sols else '')
+        run._note('solve', label(comp.sols[0][0]), origin=comp.sols[0][1].origin)
     else:
         comp.signature = run.cache[comp.key][0]  # served again: the problem that it settled on
-    run.view.results.update(answer)
-    for leg, request in problem['leg_request'].items():
-        run.view.results['rate', leg] = answer['frac', leg.flow] * request
-    comp.busy, comp.done = False, True
+    return answer
 
 
 def _after(run, comp):
@@ -333,7 +376,10 @@ def _cached(run, comp, problem):
 
 
 def _select(run, comp, problem):
-    """The answer of the selection order for the problem of a component."""
+    """The answer of the problem of a component: by rule E for local sharing (`_shared`), else by the
+    selection order."""
+    if problem['sharing'] is not None:
+        return _shared(comp, problem['sharing'])
     try:
         return select(
             comp.vars,
@@ -346,6 +392,74 @@ def _select(run, comp, problem):
     except RunFailed as e:
         who = label(comp.sols[0][0]) if comp.sols else 'the flows ' + ', '.join(f.label for f in comp.flows)
         raise type(e)(f'{e} [{who}, t = {run.view.t} h]') from None
+
+
+def _shared(comp, made):
+    """The values of local sharing by rule E of the flows of a component (`_rule_e`)."""
+    values = _rule_e(made, comp.flows)
+    return {var_of(f): values[f.label] for f in comp.flows}
+
+
+def _kept(made, flows, unnamed):
+    """{label: value} by rule E (`_rule_e`) of the flows `unnamed` (labels) of the problem `made` of a
+    solver's component, whose flows are `flows`: only the parts that hold such a flow are solved, as
+    the engine does (`network.Instant.local`)."""
+    chosen = [part for part in rule_e.split(made) if any(flow.name in unnamed for flow in part.flows)]
+    stocks = {stock.name: stock for part in chosen for stock in part.stocks}
+    ends = {(end.stock, end.side): end for part in chosen for end in part.endpoints}
+    within = rule_e.problem(
+        [flow for part in chosen for flow in part.flows], list(stocks.values()), list(ends.values())
+    )
+    return _rule_e(within, flows)
+
+
+def _rule_e(made, flows):
+    """{label: value} of local sharing by rule E (`sharing.py` of this folder) of the problem `made`,
+    part by part (the flows that share a point): the one fixed point of the part. Where it has more than
+    one, the greatest of them, where one is (the ruling R2 under change 36: each flow carries at least
+    as much as in every other); else the fixed point of the part with one class at each endpoint, where
+    it has exactly one and it is a fixed point of the part (the engine notes each); else no answer, as
+    the engine stops (`sharing_undetermined`). `flows` are those that a failure names."""
+    values, one = {}, None
+    try:
+        solution = rule_e.solve(made)
+        for n, part in enumerate(solution.parts):
+            alone = solution.part(n)
+            found = alone.unique
+            if found is None:
+                found = alone.greatest
+            if found is None and part:
+                if one is None:
+                    ends = tuple(replace(e, priority=()) for e in made.endpoints)
+                    one = rule_e.solve(rule_e.Problem(made.flows, made.stocks, ends))
+                names = set(part[0].values)
+                same = [m for m, other in enumerate(one.parts) if other and set(other[0].values) == names]
+                single = one.part(same[0]).unique if same else None
+                if single is not None and any(
+                    all(single[name] == value for name, value in each.values.items()) for each in part
+                ):
+                    found = single
+            if found is None:
+                many = alone.continuum or len(part) > 1
+                raise NotCovered(
+                    f'local sharing: rule E has {"more than one answer" if many else "no answer"} for the '
+                    'flows '
+                    + ', '.join(f.label for f in flows)
+                    + (', none of them the greatest,' if many else ',')
+                    + ' and one class at each endpoint gives none'
+                )
+            values.update(found)
+    except rule_e.TooLarge:
+        raise NotCovered(
+            'local sharing: the search of the oracle of rule E is too large for the flows '
+            + ', '.join(f.label for f in flows)
+        ) from None
+    return values
+
+
+def _named(cell):
+    """The name of a store in a problem of rule E: None for SOURCE and SINK."""
+    return None if cell is None else label(cell)
 
 
 def _one_bound(problem, comp):
@@ -381,78 +495,6 @@ def _moved(problem, answer, bounds, inward):
     return found
 
 
-def placement_problems(run, candidates):
-    """Incoming hard rows and affected component legs for a candidate physical correction."""
-    problems = []
-    shared = []
-    for comp in run.components:
-        relevant = {
-            var_of(flow): {leg.label for leg in (flow.legs.values() if flow.kind == 'legs' else (flow,))}
-            & candidates
-            for flow in comp.flows
-        }
-        if not any(relevant.values()):
-            continue
-        problem = _after(run, comp)
-        problems.append((comp, problem, set.union(*relevant.values())))
-        shared.extend(legs for legs in relevant.values() if len(legs) > 1)
-        for row in problem['rows']:
-            variables = set(row.lin.c)
-            for part in row.lin.parts:
-                variables.update(part.c)
-            legs = set().union(*(relevant.get(v, ()) for v in variables))
-            if len(legs) > 1:
-                shared.append(legs)
-    return problems, shared
-
-
-def check_placement(run, problems, end, moving, corrections, *, start=0):
-    """Integrate the incoming hard rows over the whole interval or its stock-contact suffix."""
-    duration = end - start
-    accepted = {}
-    for _, _, poly, name in moving:
-        primitive = poly.integral()
-        accepted[name] = primitive(end) - primitive(start)
-
-    def integrated(lin, values):
-        # Unknowns are integrals of the rate or served fraction. Constants accrue
-        # only over the admitted duration, including a zero-width contact at its edge.
-        return (
-            lin.k * duration
-            + sum(c * values[v] for v, c in lin.c.items())
-            + sum(max(integrated(part, values), 0) for part in lin.parts)
-        )
-
-    for comp, problem, candidates in problems:
-        affected = candidates & corrections.keys()
-        if not affected:
-            continue
-        answer = {v: x * duration for v, x in run.view.results.items()}
-        for flow in comp.flows:
-            if flow.kind == 'legs':
-                fractions = set()
-                for leg in flow.legs.values():
-                    amount = accepted.get(leg.label, 0) + corrections.get(leg.label, 0)
-                    request = problem['leg_request'][leg]
-                    if request:
-                        fractions.add(amount / request)
-                    elif amount:
-                        return RunFailed(f'placement would put flow through closed leg {leg.label}')
-                if len(fractions) > 1:
-                    return RunFailed(f'placement would split the common served fraction of {flow.label}')
-                answer[var_of(flow)] = next(iter(fractions), Fraction(0))
-            else:
-                answer[var_of(flow)] = accepted.get(flow.label, 0) + corrections.get(flow.label, 0)
-        for row in problem['rows']:
-            residual = integrated(row.lin, answer)
-            if residual > 0 or (row.op == '==' and residual):
-                return RunFailed(
-                    f'placement at {run.view.t + end} h would break a hard flow condition on '
-                    + ', '.join(sorted(affected))
-                )
-    return None
-
-
 # --- one calculation as a problem ----------------------------------------------------------------------
 
 
@@ -464,30 +506,37 @@ def _canon(x):
     )
 
 
-def _layers(flows, rankings):
+def _layers(flows, rankings, junctions=()):
     """The priority layer of each flow. `rankings` holds, for each endpoint that ranks its
-    connections, its classes (sets of flows) from first to last. A flow is decided after every flow
-    that some endpoint ranks ahead of it; flows whose ranks contradict each other (a before b here,
-    b before a there) share a layer."""
-    ahead = {f: set() for f in flows}
+    connections, its classes (sets of flows) from first to last, and `junctions` the solver's own
+    junctions, each (its inflows, its outflows). A flow is decided after every flow that some
+    endpoint ranks ahead of it, and no earlier than each flow that arrives at a junction that it
+    leaves; flows that come before each other (a before b here, b before a there, or through
+    junctions) share a layer."""
+    edges = {f: [] for f in flows}  # the edges into each flow: (a flow before it, the layers between)
     for classes in rankings:
         for i, cls in enumerate(classes):
             for f in cls:
-                for earlier in classes[:i]:
-                    ahead[f] |= set(earlier)
+                edges[f] += [(g, 1) for earlier in classes[:i] for g in earlier]
+    for inflows, outflows in junctions:
+        for f in outflows:
+            edges[f] += [(g, 0) for g in inflows]
+    before = {f: {g for g, _ in edges[f]} for f in flows}
     changed = True
-    while changed:  # everything that is ahead of something ahead of f is ahead of f
+    while changed:  # everything that comes before something before f comes before f
         changed = False
         for f in flows:
-            more = set().union(*(ahead[g] for g in ahead[f])) - ahead[f] if ahead[f] else set()
+            more = set().union(*(before[g] for g in before[f])) - before[f] if before[f] else set()
             if more:
-                ahead[f] |= more
+                before[f] |= more
                 changed = True
     layer = {}
 
     def of(f):
         if f not in layer:
-            layer[f] = 1 + max((of(g) for g in ahead[f] if f not in ahead[g]), default=0)
+            same = {f} | {g for g in before[f] if f in before[g]}  # with the flows of its cycles
+            top = max((of(g) + steps for h in same for g, steps in edges[h] if g not in same), default=1)
+            layer.update(dict.fromkeys(same, top))
         return layer[f]
 
     return {f: of(f) for f in flows}
@@ -496,58 +545,6 @@ def _layers(flows, rankings):
 def _held(cell, which, comp):
     """The stock is in this bound's band and the allocation has not released it."""
     return (cell, which) in comp.faces and (cell, which) not in comp.released
-
-
-def _supply_depths(at_store, comp, shut):
-    """The supply depth of a store (None is SOURCE): 0 when it can supply from what it holds, and
-    for a store held at its lower bound one more than the deepest store that feeds it through a
-    connection that can carry flow (not in `shut`)."""
-    depth = {}
-
-    def of(cell, path=()):
-        if cell is None or not _held(cell, 'lo', comp):
-            return 0
-        if cell in path:
-            raise NotCovered(
-                f'{label(cell)}: a ring of stores at their lower bound passes supply around; the oracle '
-                'settles local sharing in the direction of supply'
-            )
-        if cell not in depth:
-            feeders = [c.src for c, _ in at_store[cell]['inflow'] if c not in shut]
-            depth[cell] = 1 + max((of(s, (*path, cell)) for s in feeders), default=0)
-        return depth[cell]
-
-    return of
-
-
-def _full(cell, comp):
-    """Whether a store is full: held at its upper bound and not at its lower bound."""
-    return cell is not None and _held(cell, 'hi', comp) and not _held(cell, 'lo', comp)
-
-
-def _room_depths(at_store, comp, shut):
-    """The room depth of a store (None is SINK). A full store, at its upper bound and not at its
-    lower bound, passes on the room that its outflows make through connections that can carry flow
-    (not in `shut`): its depth is one more than that of the deepest full store that they fill, and 0
-    when they fill none, so that one full store shares on the levels of supply. Any other store is at
-    depth 0: a store with room, and a store held at both bounds, which local sharing settles in the
-    direction of supply."""
-    depth = {}
-
-    def of(cell, path=()):
-        if not _full(cell, comp):
-            return 0
-        if cell in path:
-            raise NotCovered(
-                f'{label(cell)}: a ring of stores at their upper bound passes room around; the oracle settles '
-                'room against the direction of flow'
-            )
-        if cell not in depth:
-            fills = [c.dst for c, _ in at_store[cell]['outflow'] if c not in shut and _full(c.dst, comp)]
-            depth[cell] = max((1 + of(d, (*path, cell)) for d in fills), default=0)
-        return depth[cell]
-
-    return of
 
 
 def assemble(run, comp, ev, follow=None):
@@ -567,7 +564,11 @@ def assemble(run, comp, ev, follow=None):
     shut = (
         set()
     )  # the connections that cannot carry flow at this instant: a capacity of zero, a leg that asks nothing
-    ranked = set()  # the endpoints that rank their connections in more than one class
+    # The problem of rule E of a calculation: its flows, stocks on their bounds and endpoints with a
+    # setting, as `sharing.py` of this folder states them. It answers a calculation of local sharing (no
+    # declared solver), and the flows that a declared solver does not name (`_kept`).
+    local = not comp.sols
+    shared_flows, shared_stocks, shared_ends = [], [], []
 
     def fixed(value, what, flow=None):
         value = plain(value)
@@ -591,6 +592,7 @@ def assemble(run, comp, ev, follow=None):
         if f.kind == 'legs':
             x = Lin.var(('frac', f))
             rows += [relation(x, '>=', 0), relation(x, '<=', 1)]
+            parts = []
             for one in f.legs.values():
                 r = setting(fe, one, 'request') or Fraction(0)
                 cap = setting(fe, one, 'capacity')
@@ -601,6 +603,8 @@ def assemble(run, comp, ev, follow=None):
                     shut.add(one)
                 if cap is not None:
                     rows.append(relation(x * r, '<=', cap))
+                parts.append(rule_e.leg(one.name, _named(one.src), _named(one.dst), r, cap))
+            shared_flows.append(rule_e.legs(f.label, *parts))
             asks = any(leg_request[one] > 0 for one in f.legs.values())
             if asks:
                 claims.append((f, x, Fraction(1), connections(f), var_of(f) in decided))
@@ -628,6 +632,11 @@ def assemble(run, comp, ev, follow=None):
                     rows += [relation(x, '<=', cap), relation(x, '>=', -cap)]
                 if req != 0:  # the signed request names the direction of the one claim
                     claims.append((f, x if req > 0 else -x, abs(req), connections(f), var_of(f) in decided))
+            if f.kind == 'directed':
+                shared_flows.append(rule_e.directed(f.label, _named(f.src), _named(f.dst), req, cap))
+            else:
+                forward = f.legs['forward']
+                shared_flows.append(rule_e.route(f.label, _named(forward.src), _named(forward.dst), req, cap))
             # Every number is in the canonical unit of its dimension, so one canonical unit is 1.
             flow_targets['rate', f] = (req, Fraction(1))
         for c in connections(f):
@@ -670,6 +679,15 @@ def assemble(run, comp, ev, follow=None):
             rows.append(relation(net, '>=', 0))  # at its lower bound: what leaves must also arrive
         if _held(cell, 'hi', comp):
             rows.append(relation(net, '<=', 0))  # at its upper bound: what arrives must also leave
+        if local and ((cell, 'lo') in comp.faces or (cell, 'hi') in comp.faces):
+            # Rule E holds each store on its bounds; the answer releases those that it moves off.
+            shared_stocks.append(
+                rule_e.Stock(label(cell), (cell, 'lo') in comp.faces, (cell, 'hi') in comp.faces)
+            )
+        elif not local and (_held(cell, 'lo', comp) or _held(cell, 'hi', comp)):
+            # A solver holds the bounds that it has not released, and so does the local sharing of
+            # the flows that it does not name.
+            shared_stocks.append(rule_e.Stock(label(cell), _held(cell, 'lo', comp), _held(cell, 'hi', comp)))
         owner_ev = ev.fork(run.scope_of(cell.owner))
         for side in ('outflow', 'inflow'):
             end = End(cell, side)
@@ -684,9 +702,9 @@ def assemble(run, comp, ev, follow=None):
             if req > 0:
                 if total.parts:
                     raise NotCovered(f'{label(end)}.request with a reversible flow at that endpoint')
-                # the solver's where it determines every connection of the endpoint that can carry flow
-                mine = all(var_of(f) in decided for c, f in here if c not in shut)
-                claims.append((end, total, req, [c for c, _ in here], mine))
+                # the solver's where it determines a connection of the endpoint that can carry flow
+                mine = any(var_of(f) in decided for c, f in here if c not in shut)
+                claims.append((end, total, req, list(here), mine))
             alloc = owner_ev.setting(Cell(end, 'allocation'))
             if alloc is not None and alloc.classes:
                 present = dict(here)
@@ -701,14 +719,23 @@ def assemble(run, comp, ev, follow=None):
                 listed = [tuple(c for c in cls if c in present and c not in shut) for cls in alloc.classes]
                 rest = tuple(c for c, _ in here if c not in shut and not any(c in cls for cls in listed))
                 classes = [cls for cls in listed if cls] + ([rest] if rest else [])
-                rankings.append([{present[c] for c in cls} for cls in classes])
-                if len(classes) > 1:
-                    ranked.add(end)
+                # The endpoint ranks the flows that the solver determines among themselves.
+                mine = [{present[c] for c in cls if var_of(present[c]) in decided} for cls in classes]
+                rankings.append([cls for cls in mine if cls])
                 if req > 0:  # the preferred routes carry the aggregate request first
                     carried = Lin()
                     for cls in classes[:-1]:
                         carried = carried + sum((term(c, present[c]) for c in cls), Lin())
                         prefs.append((carried, req))
+            # The classes of rule E name connections: a flow, `flow.leg`, `route.forward`.
+            order = (
+                []
+                if alloc is None
+                else [tuple(label(c) for c in cls if c in dict(here)) for cls in alloc.classes]
+            )
+            order = [names for names in order if names]
+            if cap is not None or req > 0 or order:
+                shared_ends.append(rule_e.endpoint(label(cell), side, cap, req, order))
 
     for sol, decl, scope, claimed in comp.sols:
         se = ev.fork(scope)
@@ -765,23 +792,45 @@ def assemble(run, comp, ev, follow=None):
                 _refuse_undecided(sol, v, decided, show(e))
                 objectives.append((v if sense == 'min' else -v, show(e)))
 
-    # The endpoints' rules rank every claim, and the solver's own sharing acts only among the claims
-    # that they leave equal (the owner's rule after G2, `_places`).
-    tiers = {}
-    layer = _layers(comp.flows, rankings)
-    places = _places(at_store, comp, claims, shut, ranked, layer)
-    for (_, amount, r, _, _), place in zip(claims, places):
-        tiers.setdefault(place, []).append((amount, r))
-    tiers = [tiers[k] for k in sorted(tiers)]
-    signature = (
-        tuple(sorted((leg.label, request) for leg, request in leg_request.items())),
-        tuple(sorted((r.op, _canon(r.lin)) for r in rows)),
-        tuple(_canon(o) for o, _ in objectives),
-        tuple(tuple(sorted((_canon(a), r) for a, r in tier)) for tier in tiers),
-        tuple((_canon(a), r) for a, r in prefs),
-        tuple(sorted((label(v), x) for v, x in {**flow_targets, **other_targets}.items())),
-    )
+    if local:
+        # Local sharing is rule E: the problem holds every number that its answer reads.
+        shared = rule_e.problem(shared_flows, shared_stocks, shared_ends)
+        signature = ('rule E', shared)
+        tiers, prefs = [], []
+    else:
+        # The flows that the solver does not name keep local sharing (`_kept`), and the claims of those
+        # that it names share the tiers of their layers, passed downstream through its own junctions.
+        shared, tiers = None, {}
+        unnamed = {f.label for f in comp.flows if var_of(f) not in decided}
+        if unnamed:
+            kept = _kept(rule_e.problem(shared_flows, shared_stocks, shared_ends), comp.flows, unnamed)
+            for f in comp.flows:
+                if f.label in unnamed:
+                    rows.append(relation(Lin.var(var_of(f)), '==', kept[f.label]))
+        layer = _layers(comp.flows, rankings, _junctions(at_store, comp, decided, shut))
+        for node, amount, r, here, mine in claims:
+            if mine and not isinstance(node, End):
+                tiers.setdefault(layer.get(node, 1), []).append((amount, r))
+            elif mine:  # an endpoint's claim in each layer of its flows that the solver names (R5)
+                named = {layer.get(f, 1) for c, f in here if c not in shut and var_of(f) in decided}
+                for k in sorted(named):
+                    ahead = [
+                        (c, f)
+                        for c, f in here
+                        if c in shut or var_of(f) not in decided or layer.get(f, 1) <= k
+                    ]
+                    tiers.setdefault(k, []).append((sum((term(c, f) for c, f in ahead), Lin()), r))
+        tiers = [tiers[k] for k in sorted(tiers)]
+        signature = (
+            tuple(sorted((leg.label, request) for leg, request in leg_request.items())),
+            tuple(sorted((r.op, _canon(r.lin)) for r in rows)),
+            tuple(_canon(o) for o, _ in objectives),
+            tuple(tuple(sorted((_canon(a), r) for a, r in tier)) for tier in tiers),
+            tuple((_canon(a), r) for a, r in prefs),
+            tuple(sorted((label(v), x) for v, x in {**flow_targets, **other_targets}.items())),
+        )
     return {
+        'sharing': shared,
         'rows': rows,
         'objectives': objectives,
         'tiers': tiers,
@@ -794,131 +843,17 @@ def assemble(run, comp, ev, follow=None):
     }
 
 
-def _levels(at_store, comp, shut):
-    """How a claim is placed in the order of local sharing: a function of the connections that
-    serve it, the largest of the supply depth of the stores that they draw from and the room depth
-    of the stores that they fill. A depth is found only for a claim that asks for it."""
-    supply, room = _supply_depths(at_store, comp, shut), _room_depths(at_store, comp, shut)
-    return lambda conns: max((max(supply(c.src), room(c.dst)) for c in conns), default=0)
-
-
-def _places(at_store, comp, claims, shut, ranked, layer):
-    """The place of each claim in the order, as (level, layer) (the owner's rule after G2: an
-    endpoint's rule ranks every claim of its flows, named or not, and the solver's own sharing acts
-    only among the claims that the endpoints' rules leave equal).
-
-    Two claims that rank at one endpoint are linked, and so are the claims that a chain of such links
-    joins. Where a chain holds a claim that the solver does not determine, each of its claims keeps
-    its place of local sharing: its level (`_levels`) and its layer. The other claims are the
-    solver's: a claim waits for the decisions of local sharing that its stores' supply and room come
-    through, as there, and not for the solver's own connections, which pass the level of what they
-    carry on, except where an endpoint ranks one of them: there what it serves waits, as in local
-    sharing. The stores of a ring of the solver's connections share one level: the solver decides the
-    ring together. A claim reads all this through its connections that can carry flow; one that has
-    none is served nothing, and takes the first place."""
-    local = _levels(at_store, comp, shut)
-    supply = _supply_depths(at_store, comp, shut)
-    room = _room_depths(at_store, comp, shut)
-
-    def ends(node, conns):
-        if isinstance(node, End):
-            return {node}
-        found = {End(c.src, 'outflow') for c in conns if c.src is not None}
-        return found | {End(c.dst, 'inflow') for c in conns if c.dst is not None}
-
-    chain = {}  # each endpoint, and each claim, to the chain that holds it
-
-    def root(x):
-        while chain.get(x, x) != x:
-            x = chain[x]
-        return x
-
-    # A claim reads the structure through its connections that can carry flow; one that has none is
-    # served nothing, takes the first place and links nothing.
-    open_ = [[c for c in conns if c not in shut] for _, _, _, conns, _ in claims]
-    live = [bool(mine) for mine in open_]
-    for k, (node, _, _, _, _) in enumerate(claims):
-        for end in ends(node, open_[k]) if live[k] else ():
-            chain[root(('claim', k))] = root(end)
-    undecided = {root(('claim', k)) for k, claim in enumerate(claims) if live[k] and not claim[4]}
-    keeps = [root(('claim', k)) in undecided for k in range(len(claims))]
-    held = {
-        end for k, (node, *_) in enumerate(claims) if keeps[k] and live[k] for end in ends(node, open_[k])
-    }
-
-    def own(c):
-        """None where local sharing decides what connection c passes; else whether it is ranked."""
-        mine = ends(None, [c])
-        return None if mine & held else bool(mine & ranked)
-
-    def passing(active, inputs):
-        """The level of each active store: the largest of its inputs, a store's level plus a step or
-        a value; the stores of a ring share the largest of the inputs from outside it."""
-        cells = [cell for cell in at_store if active(cell)]
-        onward = {
-            cell: [item for kind, item, _ in inputs(cell) if kind == 'store' and active(item)]
-            for cell in cells
-        }
-        reach = {}
-        for cell in cells:
-            seen, stack = set(), [cell]
-            while stack:
-                for item in onward[stack.pop()]:
-                    if item not in seen:
-                        seen.add(item)
-                        stack.append(item)
-            reach[cell] = seen
-        ring = {cell: {cell} | {other for other in reach[cell] if cell in reach[other]} for cell in cells}
-        level = {}
-        for _ in range(len(cells) + 1):  # the rings form no cycle, so this ends
-            changed = False
-            for cell in cells:
-                best = 0
-                for member in ring[cell]:
-                    for kind, item, step in inputs(member):
-                        if kind == 'value':
-                            best = max(best, item + step)
-                        elif not (active(item) and item in ring[cell]):
-                            best = max(best, (level.get(item, 0) if active(item) else 0) + step)
-                if best != level.get(cell, 0):
-                    level[cell], changed = best, True
-            if not changed:
-                break
-        return lambda cell: level.get(cell, 0) if cell is not None and active(cell) else 0
-
-    def feeds(cell):
-        for c, _ in at_store[cell]['inflow']:
-            if c in shut:
-                continue
-            mine = own(c)
-            yield ('value', supply(c.src) + 1, 0) if mine is None else ('store', c.src, int(mine))
-
-    def drains(cell):
-        for c, _ in at_store[cell]['outflow']:
-            if c in shut:
-                continue
-            mine, step = own(c), int(_full(c.dst, comp))
-            if mine is None:
-                yield ('value', room(c.dst) + 1 if step else 0, 0)
-            elif step:
-                yield ('store', c.dst, int(mine))
-
-    def kept(k):
-        return local(open_[k]) if live[k] else 0
-
-    if all(keeps[k] or not live[k] for k in range(len(claims))):
-        return [(kept(k), layer.get(node, 1)) for k, (node, *_) in enumerate(claims)]
-    passed_supply = passing(lambda cell: cell is not None and _held(cell, 'lo', comp), feeds)
-    passed_room = passing(lambda cell: _full(cell, comp), drains)
-    return [
-        (
-            kept(k)
-            if keeps[k] or not live[k]
-            else max(max(passed_supply(c.src), passed_room(c.dst)) for c in open_[k]),
-            layer.get(node, 1),
-        )
-        for k, (node, *_) in enumerate(claims)
-    ]
+def _junctions(at_store, comp, decided, shut):
+    """The solver's own junctions, each (its inflows, its outflows), which pass the layers of its
+    claims downstream (`_layers`): a store at its lower bound whose connections that can carry flow
+    (not in `shut`) are all of flows that the solver determines (`decided`)."""
+    own = []
+    for cell, sides in at_store.items():
+        live = [(c, f) for side in ('outflow', 'inflow') for c, f in sides[side] if c not in shut]
+        inflows = [f for c, f in sides['inflow'] if c not in shut]
+        if _held(cell, 'lo', comp) and inflows and all(var_of(f) in decided for _, f in live):
+            own.append((inflows, [f for c, f in sides['outflow'] if c not in shut]))
+    return own
 
 
 def _refuse_undecided(sol, value, decided, text):
@@ -944,12 +879,13 @@ def _rises(comp, f, request):
     `t * 1 L/h/h` at 0 h or `since(e) * 1 L/h/h` when e starts: it follows its request (D3) unless
     an end of it is a store held at the bound that the flow would leave, which the flow cannot
     start to move by itself; such a flow, and one whose rate is zero below a positive request, is
-    held at zero, starved."""
+    held at zero, starved. A store that the solve releases at this moment holds no bound after it
+    (`_held`), so it does not starve the flow (audit 3.4)."""
     return (
         request(0) == 0
         and request.sign_after() > 0
-        and (f.src, 'lo') not in comp.faces
-        and (f.dst, 'hi') not in comp.faces
+        and not _held(f.src, 'lo', comp)
+        and not _held(f.dst, 'hi', comp)
     )
 
 

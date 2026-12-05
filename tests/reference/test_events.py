@@ -226,6 +226,25 @@ def test_a_rate_that_rises_from_zero_moves_its_store():
     assert (r.read(N.tank.water), r.read(N.tank.drain.actual_rate)) == (0, 0)
 
 
+def test_a_rate_that_rises_from_zero_leaves_a_store_that_its_inflow_releases():
+    """Audit 3.4: the store x starts empty on its bound, 2 L/h flows in, and the request of its
+    outflow is 0.2 t L/h/h. The inflow releases x at 0 h, so x holds no bound after the moment and
+    the outflow follows its request from 0 h: x = 2t - t^2/10, which is 1.9, 7.5, 10 and 1.9 L at 1,
+    5, 10 and 19 h. A store that its own solve releases does not starve a rising outflow."""
+    m = Model()
+    m.entity(
+        'tank',
+        fields=[value('x', 0, 0)],
+        flows=[
+            flow('up', SOURCE, this.x, request=2),
+            flow('down', this.x, SINK, request=formula(t * q(F(1, 5), 'L/h/h'))),
+        ],
+    )
+    r = Run(m, horizon=19).run()
+    assert [r.read(N.tank.x, at) for at in (1, 5, 10, 19)] == [F(19, 10), F(15, 2), 10, F(19, 10)]
+    assert [r.read(N.tank.down.actual_rate, at) for at in (1, 10)] == [F(1, 5), 2]
+
+
 def test_a_rate_that_reads_since_rises_from_the_start_of_its_event():
     """The request `since(e) * 1 L/h/h`, guarded by `count(e.occurrences) > 0`, is zero until e
     starts at 1 h and then rises: the tank of 100 L holds 100 - (t - 1)^2/2 litres after 1 h, 98 L

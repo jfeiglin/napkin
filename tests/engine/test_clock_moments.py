@@ -12,14 +12,13 @@ and after an edit and a resume. The named cases give the rates and levels worked
 
 from __future__ import annotations
 
-import random
-from dataclasses import replace
+from contextlib import suppress
 from fractions import Fraction
 
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, resume
+from napkin.engine.timeline import Plan, Run, dumps, loads, resume
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -30,7 +29,6 @@ from napkin.program.build import (
     endpoint,
     event,
     flow,
-    fmin,
     formula,
     ifelse,
     input_,
@@ -45,162 +43,14 @@ from napkin.program.build import (
     value,
     when,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, dumps, loads
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
+from tests.engine.networks import FACTORS, HORIZON, LOOK, TIMES, UNITS, compared, network, rate
 from tests.engine.resume_parity import assert_resume_parity
 from tests.engine.test_checkpoints import in_a_fresh_process
 from tests.reference.errors import NotCovered
 from tests.reference.from_program import run_of, value_at, values_at
-
-UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
-HORIZON = 4
-TIMES = [Fraction(k, 4) for k in range(4 * HORIZON + 1)]
-STORES = {  # start, lower, upper
-    'empty': (0, 0, None),
-    'stocked': (6, 0, None),
-    'full': (8, 0, 8),
-    'small': (2, 0, 10),
-}
-LOOK = 'ops.look.step[0]'  # the reading stage, where the runs with an edit stop
-# A component refuses a store that rests on a bound between flows whose rates move where local
-# sharing could raise a flow above its request (`component.Held`): the engine has no answer there.
-NO_ANSWER = ('rests on a bound between a flow in and a flow out',)
-COMPARE = ('lt', 'le', 'gt', 'ge')
-FACTORS = (
-    {'hour': 0, 'factor': 1},
-    {'hour': 1, 'factor': 2},
-    {'hour': 2, 'factor': 1},
-    {'hour': 3, 'factor': 3},
-)
-
-
-def rate(number):
-    return q(number, 'L/h')
-
-
-def compared(op, left, right):
-    return {'lt': left < right, 'le': left <= right, 'gt': left > right, 'ge': left >= right}[op]
-
-
-def network(seed, *, empty_time=None):
-    """A random program (see the module): stores `s<k>.water`, flows `f<k>.pipe`, the table
-    `readings`, and the operator `ops`, whose events read the rates. Gives the program, the keys to
-    compare, and an edit of a store (its key and a level within its bounds)."""
-    rng = random.Random(seed)
-    b = Builder(UNITS)
-    readings = b.template('Reading', input_('hour', 'h', 0), input_('factor', '', 1))
-    b.table('readings', readings, FACTORS)
-    factor = readings.instances.by('hour').at(t).factor
-    count = rng.randint(1, 2)
-    kinds = [rng.choice(list(STORES)) for _ in range(count)]
-    ends = list(range(count))
-
-    def level(s):
-        return named(f's{s}').water
-
-    def request():
-        """A request whose condition changes at a time that a stage or a key time meets often."""
-        r1, r2 = rng.choice([0, Fraction(1, 2), 1, 2]), rng.choice([Fraction(1, 2), 1, 2, 3])
-        kind = rng.choice(['constant', 'time', 'time', 'store', 'store', 'keyed', 'least'])
-        if kind == 'constant':
-            return rate(r2)
-        if kind == 'time':
-            test = compared(rng.choice(COMPARE), t, q(rng.choice([1, 2, 3]), 'h'))
-            return formula(ifelse(test, rate(r1), rate(r2)))
-        if kind == 'store':
-            test = compared(rng.choice(COMPARE), level(rng.choice(ends)), q(rng.choice([1, 2, 4, 6, 8]), 'L'))
-            return formula(ifelse(test, rate(r1), rate(r2)))
-        if kind == 'keyed':
-            return formula(factor * rate(r2))
-        return formula(fmin(rate(r2), ifelse(t >= q(rng.choice([1, 2, 3]), 'h'), rate(r1), rate(3))))
-
-    flows = []
-    for _ in range(rng.randint(1, 3)):
-        source = rng.choice([None, None, *ends])
-        sink = rng.choice([s for s in [None, *ends] if s != source or s is None])
-        if source is None and sink is None:
-            sink = rng.choice(ends)
-        flows.append((source, sink, request()))
-    for s, kind in enumerate(kinds):
-        start_level, lower, upper = STORES[kind]
-        capacity = rng.choice([None, None, None, rate(3)])
-        b.entity(
-            f's{s}',
-            value('water', 'L', start_level, lower=lower, upper=upper, outflow=endpoint(capacity=capacity)),
-        )
-
-    def end(s, outside):
-        return outside if s is None else level(s)
-
-    for k, (source, sink, asked) in enumerate(flows):
-        b.entity(f'f{k}', flow('pipe', end(source, SOURCE), end(sink, SINK), request=asked))
-
-    # The pipe of an occurrence of `deliver` drains `delivered`: its outflow has a flow to read.
-    delivered = rng.choice(ends)
-    met = {(delivered, 'outflow')}
-    for source, sink, _ in flows:
-        met |= {(source, 'outflow'), (sink, 'inflow')}
-    reads = [named(f'f{k}').pipe.actual_rate for k in range(len(flows))]
-    reads += [
-        getattr(level(s), side).actual_rate
-        for s in ends
-        for side in ('outflow', 'inflow')
-        if (s, side) in met
-    ]
-    picked = rng.choice(reads)
-    # The reading stage, at a time that crossings and key times meet often, and the next round's.
-    looking = [after(q(rng.choice([1, 2, 2, 3]), 'h'), assign(this.seen, rng.choice([picked, this.twice])))]
-    if rng.random() < 0.5:
-        looking.append(after(q(0, 'h'), assign(this.again, picked)))
-    parts = [
-        value('seen', 'L/h', -1),
-        value('again', 'L/h', -1),
-        value('noted', 'L/h', -1),
-        value('twice', 'L/h', formula(picked * 2)),
-        event('look', *looking),
-    ]
-    # Two firings at one time: the first starts `deliver`, whose pipe joins a store; the second
-    # captures, passes or waits on a rate (read after the first, before the flows settle again).
-    if rng.random() < 0.6:
-        at = q(rng.choice([1, 2, 3]), 'h')
-        pipe = flow('pipe', level(delivered), SINK, request=rate(rng.choice([1, 2])))
-        parts.append(
-            event(
-                'deliver', pipe, after(q(1, 'h')), when(t >= at, start(this.deliver), reset=reset_when(False))
-            )
-        )
-        watched = rng.choice([picked, level(delivered).outflow.actual_rate])
-        how = rng.choice(['capture', 'argument', 'delay', 'none'])
-        if how == 'capture':
-            note = when(
-                t >= at,
-                start(this.note, local.got),
-                reset=reset_when(False),
-                captures=(value('got', 'L/h', watched),),
-            )
-        else:
-            note = when(
-                t >= at, start(this.note, watched if how == 'argument' else rate(1)), reset=reset_when(False)
-            )
-        delay = watched * q(1, 'h*h/L') if how == 'delay' else q(0, 'h')
-        if how != 'none':
-            parts.append(
-                event(
-                    'note', param('copy', 'L/h'), after(delay, assign(named('ops').noted, local.copy)), note
-                )
-            )
-    b.entity('ops', *parts)
-    b.setup(start(named('ops').look))
-    if empty_time is not None:
-        idle = b.entity('unrelated', event('wait', after(q(empty_time, 'h'))))
-        b.setup(start(idle.wait))
-    keys = [Key(f's{s}', ('water',)) for s in ends] + [
-        Key('ops', (name,)) for name in ('seen', 'again', 'noted')
-    ]
-    edited = rng.choice(ends)
-    _, lower, upper = STORES[kinds[edited]]
-    return b.finish(), keys, (Key(f's{edited}', ('water',)), rng.choice([lower, upper or 5]))
 
 
 def engine_records(program, configuration, edit):
@@ -217,19 +67,17 @@ def engine_records(program, configuration, edit):
     return [made.resume(), resume(program, loads(dumps(edited)))]
 
 
-def compare(seed, edit=False):
+def compare(seed, edit=False, method=None):
     program, keys, change = network(seed)
-    configuration = Configuration(Request(HORIZON))
+    configuration = Configuration(Request(HORIZON), method=method)
     try:
         oracle, failed = run_of(program, configuration, [(LOOK, None, [change])] if edit else [])
-    except NotCovered:
-        return
+    except NotCovered as gap:
+        pytest.skip(f'the reference interpreter does not cover seed {seed}: {gap}')
     expected = None
     paths = ('edited in place', 'edited from a checkpoint') if edit else ('straight through',)
     for path, record in zip(paths, engine_records(program, configuration, change if edit else None)):
         message = None if record.failure is None else record.failure.detail('message')
-        if message is not None and any(reason in message for reason in NO_ANSWER):
-            continue
         if oracle is None:  # the setup fails
             assert message is not None and record.failure.t == 0, (seed, str(failed))
             continue
@@ -255,6 +103,12 @@ def compare(seed, edit=False):
                 )
 
 
+# The reference interpreter covers 199 of the seeds 0-199, straight through and after the edit (not
+# seed 105: a ring of two empty stores, where rule E has more than one answer and none is the greatest;
+# every method stops with `sharing_undetermined`).
+COVERED = 199
+
+
 @pytest.mark.parametrize('seed', range(200))
 def test_a_moment_s_own_changes_and_every_reader_agree_with_the_oracle(seed):
     compare(seed)
@@ -265,45 +119,54 @@ def test_an_edit_at_a_stop_before_the_read_agrees_in_place_and_resumed(seed):
     compare(seed, edit=True)
 
 
-@pytest.mark.parametrize(('method', 'seed'), [('component', 1218), ('sparse', 1218), ('sparse', 424)])
-def test_a_retiring_group_closes_its_own_legs_before_an_occurrence_joins(method, seed, monkeypatch):
+@pytest.mark.parametrize('edit', [False, True], ids=['straight', 'edited'])
+def test_the_reference_covers_at_least_the_seeds_that_it_covers_today(edit):
+    covered = 0
+    for seed in range(200):
+        program, _, change = network(seed)
+        with suppress(NotCovered):
+            run_of(program, Configuration(Request(HORIZON)), [(LOOK, None, [change])] if edit else [])
+            covered += 1
+    assert covered >= COVERED
+
+
+@pytest.mark.parametrize('method', ['sparse', 'component'])
+@pytest.mark.parametrize('seed', [1218, 424])
+def test_a_retiring_group_closes_its_own_legs_before_an_occurrence_joins(method, seed):
     # These stops add ops.deliver#0.pipe at a capped endpoint. A correction on the
-    # incoming group can use only the legs it carried before the join.
-    connect = Plan.connect
-
-    def force(plan, *args, **kwargs):
-        return [
-            replace(group, way=method) if group.way == 'sparse' else group
-            for group in connect(plan, *args, **kwargs)
-        ]
-
-    monkeypatch.setattr(Plan, 'connect', force)
-    compare(seed)
-    compare(seed, edit=True)
+    # incoming group can use only the legs it carried before the join. Component holds the group
+    # too, with the endpoint setting of its stock.
+    compare(seed, method=method)
+    compare(seed, edit=True, method=method)
 
 
-def test_an_opening_checkpoint_keeps_the_incoming_rates_that_justify_its_balance():
-    # The accepted left rates are all zero when ops.look stops at 2 h. Re-evaluating
-    # the field at its old step start would invent a proportional outgoing correction.
+def test_an_opening_checkpoint_restores_the_crumb_of_its_stock_and_resumes_as_the_run():
+    # The accepted left rates are all zero when ops.look stops at 2 h. A restored run reads the
+    # level of s1.water that the run stopped with, and resumes as the run does.
     program, _, edit = network(2120)
     config = Configuration(Request(HORIZON))
     machine = Run(Plan.of(program, config), [Breakpoint(LOOK)])
     stopped = machine.run()
     assert isinstance(stopped, Checkpoint) and stopped.stop.t == 2
-    crumb = machine.stock_balance('s1.water', 2)
+    crumb = machine.level('s1.water', 2)
     # The crumb is roundoff: positive, zero or negative in its last places by platform and
     # kernel, and a level within its comparison band of zero is at zero.
-    assert abs(crumb) <= machine.comparison_band('s1.water', float(crumb), 0)
+    assert abs(crumb) <= machine.comparison_band('s1.water', crumb, 0)
     edited = machine.edit(*edit)
     restored = Run.restored(Plan.of(program, config), loads(dumps(edited)))
-    assert restored.stock_balance('s1.water', 2) == crumb
-    assert_resume_parity(program, config, machine.resume(), restored.resume())
+    assert restored.level('s1.water', 2) == crumb
+    assert_resume_parity(machine.resume(), restored.resume())
 
 
 @pytest.mark.deep
 @pytest.mark.parametrize('seed', range(200, 2200))
 def test_more_moments_and_readers_agree_with_the_oracle(seed):
     compare(seed)
+
+
+@pytest.mark.deep
+@pytest.mark.parametrize('seed', range(200, 2200))
+def test_more_edits_at_a_stop_agree_in_place_and_resumed(seed):
     compare(seed, edit=True)
 
 
@@ -331,8 +194,8 @@ plant_water = named('plant').water
 
 
 def failure(record):
-    """(the time of the failure of a run, its message), or (None, '') for a run that finished."""
-    return (None, '') if record.failure is None else (record.failure.t, record.failure.detail('message'))
+    """(the time of the failure of a run, its kind), or (None, None) for a run that finished."""
+    return (None, None) if record.failure is None else (record.failure.t, record.failure.detail('kind'))
 
 
 def values(program, record, path, times):
@@ -404,9 +267,11 @@ def test_a_switch_that_holds_its_store_changes_its_rate_after_the_stages():
         assert values(program, record, 'plant.water', [2, 4]) == [pytest.approx(2), pytest.approx(2)]
 
 
-def test_a_switch_whose_far_side_carries_the_store_back_still_stops_with_chattering():
+def test_a_switch_whose_far_side_carries_the_store_back_rests_on_it():
     """3 L/h in below 2 L, nothing above, and 1 L/h out: the plant reaches 2 L at 1 h, where each
-    side takes it back across the switch; the run stops there, naming the switch."""
+    side takes it back across the switch (σ− = 2 L/h, σ+ = -1 L/h). It rests there
+    (docs/design/decisions.md, change 38) with α = σ+ / (σ+ - σ−) = 1/3: the fill gives 1 L/h, what
+    the use takes, and the plant holds 2 L."""
     b = Builder(UNITS)
     b.entity(
         'plant',
@@ -414,10 +279,16 @@ def test_a_switch_whose_far_side_carries_the_store_back_still_stops_with_chatter
         flow('fill', SOURCE, this.water, request=formula(ifelse(this.water < q(2, 'L'), rate(3), rate(0)))),
         flow('use', this.water, SINK, request=rate(1)),
     )
-    record = run(b.finish(), Configuration(Request(4)))
-    at, message = failure(record)
-    assert (
-        at == pytest.approx(1, abs=1e-6) and 'switch back and forth' in message and 'plant.water' in message
+    program = b.finish()
+    record = run(program, Configuration(Request(4)))
+    assert failure(record) == (None, None)
+    (entry,) = [entry for entry in record.trace if entry.kind in ('rest', 'repel')]
+    assert (entry.kind, entry.part) == ('rest', 'plant.water against 2 L')
+    assert entry.t == pytest.approx(1, abs=1e-12)
+    assert dict(entry.details)['alpha'] == pytest.approx(1 / 3, rel=1e-12)
+    assert values(program, record, 'plant.water', [0.5, 2, 4]) == pytest.approx([1, 2, 2], abs=1e-12)
+    assert values(program, record, 'plant.fill.actual_rate', [0.5, 2, 4]) == pytest.approx(
+        [3, 1, 1], abs=1e-12
     )
 
 
@@ -494,11 +365,11 @@ def test_an_assertion_reads_the_settled_state_of_its_round(limit, fails):
     program = b.finish()
     record = run(program, Configuration(Request(3)))
     oracle, failed = run_of(program, Configuration(Request(3)))
-    at, message = failure(record)
+    at, kind = failure(record)
     if not fails:
         assert at is None and failed is None
         return
-    assert at == 1 and 'the assertion does not hold' in message
+    assert at == 1 and kind == 'assertion'
     assert failed is not None and 'assert' in str(failed) and oracle.view.t == 1
 
 
