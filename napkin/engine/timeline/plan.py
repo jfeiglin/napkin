@@ -673,6 +673,9 @@ class Plan:
         # (`bind`): at the end of the plan for the setup and the triggers, at its declaration for an
         # occurrence (`occurrence`).
         self._nodes, self._points = {}, {}
+        # (the id of a where over members that change in a run, a member) -> the test of the where bound
+        # to that member, and the where (`member_test`).
+        self._member_tests = {}
         self._refuse_parts()
         self._occurrence_settings = _occurrence_settings(program)
         self.events = {}  # (member id, event name) -> (template, row, member, Event)
@@ -2465,7 +2468,7 @@ class Plan:
         reverse = self._reverse(entries, test, scope)
         if reverse is not None:
             return reverse
-        points, tests, keys, ends = [], [], [], None
+        points, tests, keys, ends, answered = [], [], [], None, {}
         for point, before, key in zip(entries.points, entries.tests, entries.keys):
             if point[0] == 'value':
                 raise Outside(
@@ -2475,7 +2478,9 @@ class Plan:
             if point[0] == 'flow':
                 if ends is None:
                     ends = self._ends(test, scope, origin)
-                node = ends.node(point)
+                if point not in answered:
+                    answered[point] = ends.bind(self, point)
+                node = answered[point]
             elif point[0] == 'member':
                 node = self.node(test, scope, origin, item=point)
             else:
@@ -2535,7 +2540,7 @@ class Plan:
         if source[1][0] == 'flows':
             test = self._ends(start.test, scope, origin)
         else:
-            test = MemberFilter(lambda point: self.node(start.test, scope, origin, item=point))
+            test = MemberFilter(lambda plan, point: plan.node(start.test, scope, origin, item=point))
         return (*source[:3], replace(test, before=source[3]), source[4])
 
     def _ends(self, test, scope, origin):
@@ -2602,10 +2607,10 @@ class Plan:
         bound = self._bound(rest, scope, origin, answered=answered)[0]
         outer = {name: nodes.ref(name) for name in nodes.names(bound) if name not in answered}
 
-        def bind(point):
+        def bind(plan, point):
             if not atoms:
                 return bound
-            connection = self.connections[point[1]]
+            connection = plan.connections[point[1]]
             ends = {
                 'source': connection.source if connection.source is not None else ('SOURCE',),
                 'sink': connection.sink if connection.sink is not None else ('SINK',),
@@ -2617,6 +2622,16 @@ class Plan:
             return _renamed(bound, names)
 
         return MemberFilter(bind)
+
+    def member_test(self, keep, point):
+        """The test of a where over members that change in a run (`collections.MemberFilter`), bound
+        to one member that this plan holds: bound once, and kept with the where, so that its id names
+        it while the plan lasts."""
+        key = (id(keep), point)
+        found = self._member_tests.get(key)
+        if found is None:
+            found = self._member_tests[key] = (keep.bind(self, point), keep)
+        return found[0]
 
     def _derived_name(self, read, scope, item):
         """The engine name of a reduction or a keyed read: its spelling, after the member that it

@@ -871,7 +871,7 @@ class Former(Sharing):
             if collection.selects:
                 point = collection.member_at(members, self.plan, read, self.t, units)
                 return (yield self._value(nodes.ref(self.plan.project(point, collection.steps)), ()))
-            members = collection.selected(members, read, units, self.t)
+            members = collection.selected(members, read, units, self.t, self.plan)
             names = [self.plan.project(point, collection.steps) for point in members]
             return (yield self._reduced(collection.op, names, collection.spelled))
         if not collection.selects:

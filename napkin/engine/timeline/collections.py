@@ -184,36 +184,35 @@ class Entries:
         return None
 
 
-@dataclass(eq=False)
+@dataclass(frozen=True, eq=False)
 class MemberFilter:
-    """A filter bound to each realized member. Cache its expression, whose operands remain live."""
+    """A where over members that change in a run: its test bound to each member (`bind(plan,
+    point)`), in the plan of the run that reads it, which holds that member and keeps the test bound
+    once (`Plan.member_test`). Its operands stay live."""
 
     bind: Callable
     before: MemberFilter | None = None
-    _nodes: dict = field(default_factory=dict)
 
-    def node(self, point):
-        if point not in self._nodes:
-            self._nodes[point] = self.bind(point)
-        return self._nodes[point]
-
-    def keeps(self, point, value, units, t):
-        if self.before is not None and not self.before.keeps(point, value, units, t):
+    def keeps(self, plan, point, value, units, t):
+        if self.before is not None and not self.before.keeps(plan, point, value, units, t):
             return False
-        return bool(lazily(self.node(point), value, units, t))
+        return bool(lazily(plan.member_test(self, point), value, units, t))
 
-    def kept(self, members, value, units, t):
+    def kept(self, plan, members, value, units, t):
         """The members that the filter keeps (`where`), in their order: the test of each is the filter
         bound to it."""
         return list(
-            where(((member, self) for member in members), lambda m, test: test.keeps(m, value, units, t))
+            where(
+                ((member, self) for member in members),
+                lambda m, test: test.keeps(plan, m, value, units, t),
+            )
         )
 
-    def reads(self, members):
+    def reads(self, plan, members):
         """Operands read by any of the filters on the supplied members."""
-        found = self.before.reads(members) if self.before is not None else set()
+        found = self.before.reads(plan, members) if self.before is not None else set()
         for point in members:
-            found.update(nodes.names(self.node(point)))
+            found.update(nodes.names(plan.member_test(self, point)))
         return found
 
 
@@ -348,7 +347,7 @@ class Collection:
 
     def controls(self, members, plan):
         """The names consulted to filter or select these members, before reading their values."""
-        found = self.keep.reads(members) if self.keep else set()
+        found = self.keep.reads(plan, members) if self.keep else set()
         if self.key is not None:
             found.update(nodes.names(self.key))
         if self.op == 'at':
@@ -378,10 +377,10 @@ class Collection:
         the value of an engine name."""
         return kept(self.tests, value, units)
 
-    def selected(self, members, value, units, t=None):
-        """The members that change in a run, of `members`, that its where keeps at this read
-        (`MemberFilter.kept`): all of them when it has none."""
-        return members if self.keep is None else self.keep.kept(members, value, units, t)
+    def selected(self, members, value, units, t, plan):
+        """The members that change in a run, of `members` in the run's `plan`, that its where keeps at
+        this read (`MemberFilter.kept`): all of them when it has none."""
+        return members if self.keep is None else self.keep.kept(plan, members, value, units, t)
 
     def member_at(self, members, plan, read, t, units):
         """The member, of `members` that change in a run, that its key selects (`member_at`)."""
@@ -508,7 +507,7 @@ def member_at(members, source, key, read, units, t, spelled, plan, keep=None, by
         members = [*members, entering]
         entering = None
     if keep is not None:
-        members = keep.kept(members, read, units, t)
+        members = keep.kept(plan, members, read, units, t)
     if source[0] == 'occurrences' and by is None:
         if key is None and entering is not None:
             return entering
@@ -540,7 +539,7 @@ def _dynamic_value(dynamic, members, plan, value, t, units):
     if op == 'at':
         point = dynamic.member_at(members, plan, value, t, units)
         return known(value(plan.project(point, dynamic.steps)))
-    members = dynamic.selected(members, value, units, t)
+    members = dynamic.selected(members, value, units, t, plan)
     if op == 'latest':
         if not members:
             raise ExpressionError(f'{dynamic.spelled}: the event has not started')
