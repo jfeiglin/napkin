@@ -380,6 +380,17 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   reads the float. The band of a step now covers the roundoff of the sums that the step compares and
   what its legs move within the precision of the times of its two reads (`numerics.residue_band`,
   `numerics.time_precision`). The band only gets wider, and no record changes (B1).
+- Fixed: a trigger on a long chain of formulas, each of which sums the one below it, needed about
+  twice the memory and the time it needed before the repair. The plan kept the expansion of every
+  node that it was asked about, each holding the formulas of all the nodes below it, and the linear
+  form of a trigger asked again, for each of its parts, which values the part reads. Now the plan
+  keeps the expansion of a node from its second read on and copies none of the expansion of a name,
+  and it finds once for each name whether a part reads a value that moves
+  (`Plan.reads_none_of`). The test of a chain of 1,500 links takes 540 MB and 6.4 s, from 1,092 MB
+  and about 16 s (before the repair: 606 MB and 8.3 s). The chain of 5,000 links of the deep tests,
+  which ran out of memory on a machine of 16 GB, completes in 4.5 GB and 96 s (before the repair:
+  5.3 GB and 126 s). A sum over 1,600 tanks that every request reads plans in 0.91 s, from 1.03 s.
+  No record changes (M2).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
