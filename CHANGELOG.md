@@ -181,6 +181,24 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   a value (`moment.Arrival`), one function for each job. [engine/README.md](docs/engine/README.md) says
   how the run finds the next moment and what a moment touches; `occurrences.py` cites change 27, which
   replaced change 26. No case of `tools/verify.py` changes, bit for bit (audit 5.7, 7.5) (M1).
+- Changed: a run that meets a switch of a rate takes its side from the rates of change of the switch on
+  its two sides (`engine/surfaces.py`, change 38). It crosses, rests at the average rate of Filippov
+  (α calculated again at each evaluation, a trace entry `rest` with α), or leaves by the side rule (a
+  trace entry `repel`). A switch of `min`, `max`, `clip` or `abs` takes the side to which the state
+  moves. Cases that change: relay completes; tangent, heat_wave_blackout@2h and the timing case
+  heat_wave read at other times, within the converged tolerance (C2).
+- Changed: switches at rest at once take the α of their equivalent control, else the run stops with
+  `sliding_undetermined`. MovingDeclared stops with `method_cannot_hold` where its state would rest.
+  `chattering` names only a store at a bound and a stalled solver; `departure_unresolved` is gone (C2).
+- Fixed: relay (audit 4.5) holds 10 L from 5 h with make = 2 L/h (α = 2/3) on each method that runs
+  it; network-1311 holds its store on its bound (C2).
+- Removed: `far_sides`, `consistent_departure`, `affine_departure`, `departing_branches`,
+  `band_edges`, `CurvedMotion`, the edge retry of `loop.accept_step`, `loop.extend`, and the
+  chattering table of `Sparse._failed` (C2).
+- The release of a stock from its bound is the classification of the bound's one side in
+  `engine/surfaces.py`; `engine/departure.py` is gone. Sparse keeps the branches of each formula for
+  the signs of its own switches, and the schedules that probes of switches share. No answer changes
+  (C2).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
