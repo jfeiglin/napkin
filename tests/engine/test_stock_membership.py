@@ -1,4 +1,4 @@
-"""Stock ledgers follow their declaration roles through setup, occurrence entry and checkpoint replay."""
+"""Stock ledgers follow their declaration roles through setup, occurrence entry and a checkpoint's restore."""
 
 import pytest
 
@@ -153,8 +153,8 @@ yard.visit.start()
     live = Run(Plan.of(model.program, model.configuration), (Breakpoint('yard.visit.step[0]'),))
     assert isinstance(live.run(), Checkpoint)
     edited = live.edit('yard.visit#0.remembered', 5)
-    replay = Run.restored(Plan.of(model.program, model.configuration), loads(dumps(edited)))
-    for machine in (live, replay):
+    restored = Run.restored(Plan.of(model.program, model.configuration), loads(dumps(edited)))
+    for machine in (live, restored):
         record = machine.resume()
         assert record.failure is None and len(record.entries('finish')) == 1
         assert read(record, model.program, ['yard.visit#0.remembered'], [2])[0].values == (6,)
