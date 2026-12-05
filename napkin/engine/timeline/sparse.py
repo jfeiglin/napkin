@@ -198,17 +198,21 @@ class Vector:
         self.following, self.defined = following or {}, defined
         self.constants = {}  # name -> (value, None), or (nan, the reason why it has no value)
         self.branches = {}
-        # The installations of the branches of the segment, which a rest installs in turn (`choose`).
+        # The installations of the branches, which a rest installs in turn (`choose`): their nodes, for the
+        # life of the vector, and their schedules, for the segment.
         self._installed = {}
         self.nodes = {}  # a formula -> its node with the installed branches, where they change it
         self.formulas = {}  # the definitions this installed set shares, until rebuilt
         self._kinds = {}  # name -> how an evaluation gets it (`_kind`)
         self._schedules = {}  # a tuple of names -> its schedule for the installed branches
-        self._step_reads = {}  # a tuple of names -> what each step of its schedule reads (`steady`)
+        self._step_depends = {}  # a tuple of names -> what each step of its schedule depends on (`steady`)
+        # The bit of what a value that can change at each time depends on (`_dependencies`).
+        self._always = 1 << len(self.place)
         # What the installations of every segment share (`_branch`, `_depends`, `_step`): a formula's node
         # with the sides of its own switches, and what a step of a node reads and computes.
         self._branch_keys, self._branched, self._node_reads, self._formula_steps = {}, {}, {}, {}
-        self._made = {}  # (names, installed nodes, held entries) -> their schedule, for the segment
+        self._node_names = {}  # a node -> its names (`_names`), with the time
+        self._made = {}  # (names, installed nodes, held entries) -> their schedule
         self._entries = {}  # a reduction -> its kept entries
         self._met = set()  # the names whose kinds a compile has found, with what they read
         units = self.plan.units
@@ -304,33 +308,38 @@ class Vector:
     def steady(self, names, moving):
         """What the evaluations of `names` keep through the reads of one step of the solver, where the
         stores of the mask `moving` move and the others keep their values (`_Steady`). A value of their
-        schedule holds through the step where each value that it reads holds and comes before it in
-        the schedule (`_scheduled_reads`). None when every value moves."""
-        still = {}
-        for name, kind, what, reads in self._scheduled_reads(names):
-            holds = (not moving[what]) if kind == _STORE else (reads is not None and reads <= still.keys())
-            if holds:
-                still[name] = None
-        return _Steady(tuple(still)) if still else None
+        schedule holds through the step where it depends on no store that moves and on no value that can
+        change at each time (`_dependencies`). None when every value moves."""
+        moved = int.from_bytes(np.packbits(moving, bitorder='little').tobytes(), 'little') | self._always
+        still = tuple(name for name, depends in self._dependencies(names) if not depends & moved)
+        return _Steady(still) if still else None
 
-    def _scheduled_reads(self, names):
-        """The steps of the schedule of `names` (`schedule`), each with what it reads: a formula, its
-        names (`_names`); a reduction, its entries; a store or a constant, nothing. None for a value that
-        can change at each time: the time, a rate of an earlier level, a value of another way (a
-        trajectory), a keyed or a dynamic read. Found once for the installed branches."""
+    def _dependencies(self, names):
+        """The steps of the schedule of `names` (`schedule`), each with the stores that its value depends on
+        through what it reads (a formula, its names: `_names`; a reduction, its entries), as the bits of
+        their places, with the bit `_always` where it depends on a value that can change at each time: the
+        time, a rate of an earlier level, a value of another way (a trajectory), a keyed or a dynamic
+        read, or a value that the schedule does not compute before it. Found once for the installed
+        branches."""
         key = tuple(names)
-        found = self._step_reads.get(key)
+        found = self._step_depends.get(key)
         if found is None:
-            steps = []
+            always = self._always
+            depends, steps = {'t': always}, []
             for name, kind, what in self.schedule(key):
-                if kind == _FORMULA:
-                    reads = frozenset(self._names(what[0]))
-                elif kind == _REDUCTION:
-                    reads = frozenset(self._depends(name))
+                if kind == _STORE:
+                    bits = 1 << what
+                elif kind == _CONSTANT:
+                    bits = 0
+                elif kind in (_FORMULA, _REDUCTION):
+                    bits = 0
+                    for read in self._names_of(what[0]) if kind == _FORMULA else self._depends(name):
+                        bits |= depends.get(read, always)
                 else:
-                    reads = frozenset() if kind in (_STORE, _CONSTANT) else None
-                steps.append((name, kind, what, reads))
-            found = self._step_reads[key] = tuple(steps)
+                    bits = always
+                depends[name] = bits
+                steps.append((name, bits))
+            found = self._step_depends[key] = tuple(steps)
         return found
 
     def _reads(self, name):
@@ -363,9 +372,9 @@ class Vector:
 
     def choose(self, signs):
         """Install branch choices on the expressions that read their switching operands, with the
-        schedules that the evaluations make for them (`schedule`). An installation of the segment is kept
-        until the next segment (`forget`): the corners of a rest take turns at each evaluation
-        (`Sparse._rested`)."""
+        schedules that the evaluations make for them (`schedule`). An installation keeps its nodes, and its
+        schedules until the next segment (`forget`): the corners of a rest take turns at each evaluation
+        (`Sparse._rested`), and the probes of the decisions of segments install the same sides again."""
         if signs == self.branches:
             return
         self.branches = signs
@@ -379,7 +388,7 @@ class Vector:
                     if node is not definition.node:
                         installed[name] = node
             found = self._installed[key] = (len(self.formulas), installed, {}, {})
-        _, self.nodes, self._schedules, self._step_reads = found
+        _, self.nodes, self._schedules, self._step_depends = found
 
     def _branch(self, node, signs):
         """A formula's node with the branches of `signs` (not empty: `integrate.branch_expression`), found
@@ -395,9 +404,13 @@ class Vector:
         return found
 
     def forget(self):
-        """A new segment: no branch is installed, and the installations of the last go."""
-        self._installed, self.branches = {}, {}
-        self.nodes, self._schedules, self._step_reads, self._made = {}, {}, {}, {}
+        """A new segment: no branch is installed, and the schedules of the installations of the last go, as
+        the entries that the instance holds can change. Their nodes stay, and so do the schedules that
+        installations share (`_made`), by their nodes and entries."""
+        self.branches, self.nodes, self._schedules, self._step_depends = {}, {}, {}, {}
+        for _, _, schedules, reads in self._installed.values():
+            schedules.clear()
+            reads.clear()
 
     def node(self, name):
         """A formula's node with the installed branches."""
@@ -408,8 +421,8 @@ class Vector:
         may read, after what it reads (a walk, with no recursion), as a step of its kind. A test that
         reads only constants takes its arm here, so the other arm's values are not scheduled. A value
         on its own path (which the plan refuses for a formula) is a step that fails where it runs. The
-        installations of the segment with the same nodes and the same entries of the keyed reads that
-        the instance holds share their steps (`_made`): the sides of other switches can give them, as a
+        installations with the same nodes and the same entries of the keyed reads that the instance holds
+        share their steps (`_made`), in each segment: the sides of other switches can give them, as a
         comparison `<=` gives the same branch on its threshold and below it."""
         key = tuple(names)
         found = self._schedules.get(key)
@@ -454,7 +467,7 @@ class Vector:
             node = self.node(name)
             found = self._node_reads.get(node)
             if found is None:
-                found = self._node_reads[node] = tuple(sorted(self._names(node) - {'t'}))
+                found = self._node_reads[node] = tuple(sorted(self._names_of(node) - {'t'}))
             return found
         if kind == 'lookup' and name in self.held:
             entry, keyed = self.held[name], self.plan.collections[name]
@@ -462,6 +475,13 @@ class Vector:
         if kind in ('reduction', 'dynamic', 'stepped'):
             return self._reads(name)
         return []
+
+    def _names_of(self, node):
+        """The names of a node (`_names`), found once for the life of the vector, as its constants hold."""
+        found = self._node_names.get(node)
+        if found is None:
+            found = self._node_names[node] = frozenset(self._names(node))
+        return found
 
     def _names(self, node):
         """The names of a node, without the arm of an if whose test reads only constants and holds."""
@@ -676,6 +696,33 @@ class _Steady:
             at = [k for k, name in enumerate(names) if name not in kept]
             self.at, self.moved = np.array(at, dtype=np.intp), tuple(names[k] for k in at)
             self.template = found.copy()
+
+
+class _Near:
+    """The evaluations of `names` of a vector, with its installed branches, at times and states near those
+    of the first (`steady`): each keeps the values of the first that read no store that moved from its
+    state, nor the time (`Vector.steady`), as the reads of a step of the solver keep them, bit for bit.
+    A probe of a decision moves few stores of the state where it starts (`Sparse._contacts`)."""
+
+    __slots__ = ('first', 'names', 'state', 'vector')
+
+    def __init__(self, vector, names):
+        self.vector, self.names, self.first, self.state = vector, names, None, None
+
+    def steady(self, y):
+        """The `_Steady` of an evaluation at the state y, or None. The first keeps each value that it gives,
+        and a later one where it gave all of them (`_Steady.keep`): a store moved where its float differs."""
+        vector, first = self.vector, self.first
+        if first is None:
+            self.state = y.copy()
+            self.first = vector.steady(self.names, np.zeros(len(y), dtype=bool)) or False
+            return self.first or None
+        if not (first and first.kept):
+            return None
+        found = vector.steady(self.names, y.view(np.int64) != self.state.view(np.int64))
+        if found is not None:
+            found.kept = {name: first.kept[name] for name in found.still}
+        return found
 
 
 def identifiable_network(net, connections, plan):
@@ -1659,17 +1706,25 @@ class Sparse(MovingTransfers, Way):
             return changes
 
         def along(pairs):
-            # The switches of one field read the sides at each time and state of it once (`_side`).
+            # The switches of one field read the sides at each time and state of it once (`_side`), and
+            # the evaluations of the field and of the sides keep what does not move from the first (`_Near`).
             reads = {}
+            sides = _Near(self.vector, self.sided) if self._sides_of is not None else None
+            plain = not self.levels and self.rest is None and self.outputs is None
+            settings = _Near(self.vector, self.setting_names) if plain else None
 
             def side_at(at, y):
                 key = (at, y.tobytes())
                 if key not in reads:
-                    reads[key] = self._side(at, y)
+                    reads[key] = self._side(at, y, None if sides is None else sides.steady(y))
                 return reads[key]
 
+            def rates(at, y):
+                steady = None if settings is None else settings.steady(self.faces.trial(y))
+                return self.field(at, y, allocation=True, steady=steady)
+
             slopes = [slope(pair, side_at) for pair in pairs]
-            ways = leaving(slopes, self._branch_rates, t, trial, self._branch_rates(t, trial))
+            ways = leaving(slopes, rates, t, trial, rates(t, trial))
             return dict(zip(pairs, ways, strict=True))
 
         steady = [pair for pair in contacts if pair not in self.jumps]
