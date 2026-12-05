@@ -1,5 +1,6 @@
 # Section 3.1 of the audit. A stock approaches its goal of 2 L. The exact level is below 2 L at
-# each time. Component stops with a failure entry at 0 h. Sparse (--limit 0) stops at 170.5 h.
+# each time. At the audit Component stopped with a failure entry at 0 h, and Sparse (--limit 0) at
+# 170.5 h. Now both complete the horizon of 2000 h.
 scenario "A stock that approaches its goal"
     horizon 2000 h
 

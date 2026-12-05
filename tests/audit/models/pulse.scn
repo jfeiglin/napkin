@@ -1,5 +1,6 @@
 # Section 3.2 of the audit. x = 1 + 2 t - 0.1 t^2 is above 10.9 L from 9 h to 11 h, so `seen` must
-# read 2 L at 19 h. Component gives 2.0. With --limit 0, Sparse gives 0.0 and reports no failure.
+# read 2 L at 19 h. At the audit Component gave 2.0, and Sparse (--limit 0) gave 0.0 and reported no
+# failure. Now both give 2.0.
 scenario "A condition that changes and changes back inside one step"
     horizon 19 h
 

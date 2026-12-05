@@ -1,5 +1,6 @@
 # Section 4.4 of the audit. order_one_tank.scn with a second full tank behind the first, and the
-# same 1 L/h through both. The engine gives f1 = 1 L/h and f2 = 0 L/h, with no failure.
+# same 1 L/h through both. At the audit the engine gave f1 = 1 L/h and f2 = 0 L/h, with no failure.
+# Now it gives the answer of order_one_tank.scn: f1 = 5/6 L/h and f2 = 1/6 L/h (rule E).
 scenario "Two flows share an outflow capacity; two full tanks"
     horizon 1 h
 

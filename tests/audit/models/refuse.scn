@@ -1,6 +1,7 @@
 # Section 3.3 of the audit. An empty stock between two flows with requests that move.
-# The plan gives the set to Component, which stops at 0 h. With --limit 0 the set goes to Sparse,
-# and the run completes: fill = drain = 3 L/h at 0 h.
+# At the audit the plan gave the set to Component, which stopped at 0 h; with --limit 0 the set went
+# to Sparse, and the run completed: fill = drain = 3 L/h at 0 h. Now Component gives that answer too:
+# local sharing raises fill to what drain asks (D15).
 scenario "A stock on its bound between two flows with moving requests"
     horizon 4 h
 
