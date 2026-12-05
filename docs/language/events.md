@@ -408,8 +408,17 @@ a rate that a solver publishes.
 
 - A strict comparison (`<`, `>`) on a value that changes between moments has no first instant. The
   run stops with a diagnostic: use an inclusive threshold (`<=`, `>=`).
-- A condition whose first contact the engine cannot certify stops the run by name. The engine never
-  polls at fixed times.
+- A condition whose first contact the engine cannot certify stops the run by name
+  (`contact_uncertified`). The engine never polls at fixed times. This is so for a condition that
+  reads the actual rate (or the served fraction) of a flow of a set whose rates move between
+  moments, or a result of a solver whose problem moves: the engine bounds how far a level, a time,
+  or a sum of them with fixed weights moves in a step, but not a rate that sharing gives anew at each
+  state. A tank at 10 L whose outflow asks `this.water / (2 h)` stops at 0 h with
+  `when this.out.actual_rate <= 2 L/h`. Compare what gives the rate instead: `this.water <= 4 L`, or
+  `this.out.request <= 2 L/h`, which reads the tank through its formula, fires at 1.83 h. Or read the
+  rate at the times of a clock (`when t >= 0.25 h`, `reset after 0.25 h`, and a test of the rate in
+  the stage), which sees it at the next tick: 2 h here
+  ([known issues](../known-issues.md#answers-and-stops-of-the-engine)).
 - When a flow joins or leaves a stock, the engine calculates the time of a contact again. A tank at
   10 L fills at 1 L/h. An occurrence drains 2 L/h more from 2 h to 4 h. The tank reaches 16 L at
   10 h, not at 6 h.
