@@ -4,10 +4,13 @@
 A method holds the level of each of its stocks as its own float: the state of Radau, the line of a held
 rate, the closed form of Component. A move adds and subtracts one float, and the books check a step
 against the amounts of its legs in floats. Exact arithmetic (`Fraction`, `Decimal`, `rational`) stays
-where an exact number is the answer: a literal of the model and its unit, the clock of the moments, the
-opening of a stock (rounded once into its level), an edit of a checkpoint, the sign of a gap at a
-crossing, the test of a release before cancellation, the exact search of rule E, and the amounts of
-the legs, which the record keeps.
+where an exact number is the answer (`EXACT` gives the reason of each function): a literal of the
+model and its unit, and an override (rounded once); the clock of the moments; the opening of a stock
+and its bounds (rounded once into its level); an edit of a checkpoint; the sign of a gap or of a turn
+of a cubic at a crossing; the affine form of a captured value, for the time at which a request meets a
+hard limit; the test of a release before cancellation; the exact search of rule E; the gap and the band
+of a near tie, as the record writes them; and the amounts of the legs and of the transfers, and the
+allowance of a finished store, which the record keeps.
 
 The test here fails when a function of the engine that `EXACT` does not list reads exact arithmetic,
 and when a function of the list no longer does.
