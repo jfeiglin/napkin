@@ -102,7 +102,8 @@ continuous engine and the record read these names; nothing reads the spelling of
 - **Statements.** Each expression and path of the statements and steps is bound once (`bound`,
   `resolved`): those of the setup and of the triggers when the plan is made, those of the steps of an
   occurrence when the plan declares it. So what a statement names (a draw, a reduction, the time of a
-  change) is named before the statement runs, and no read of a run names a value.
+  change) is named before the statement runs, and no read of a run names a value. A part that the
+  plan refuses as it binds it stops the run where the run first reads it (`_early`, `_late`).
 - **Dynamic reads.** A read of a collection whose members change in a run (`Collection.dynamic`): the
   occurrences of an event (`count(this.refill.occurrences)`, `.occurrences.at(t)`, the time of the
   newest start, which `since(e)` reads: `since(e)` is the node `t - ` that time, so it moves as the
