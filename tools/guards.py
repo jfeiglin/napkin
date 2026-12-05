@@ -504,6 +504,7 @@ GUARDS = {
         'tests/engine/test_checkpoints.py',
         'tests/engine/test_timeline_long_steps.py',
         'tests/engine/test_moving_reads.py',
+        'tests/engine/test_step_books.py',
     ],
     'napkin/engine/continuous/kernels.py': [
         'tests/engine/test_timeline_long_steps.py',
@@ -524,6 +525,7 @@ GUARDS = {
         'tests/engine/test_accepted_transfers.py',
         'tests/engine/test_contact_transfers.py',
         'tests/engine/test_sparse_prefix.py',
+        'tests/engine/test_step_books.py',
     ],
     'napkin/engine/continuous/walk.py': [
         'tests/engine/test_deep_graphs.py',
@@ -799,6 +801,8 @@ GUARDS = {
         'tests/engine/test_held_branch_velocity.py',
         'tests/engine/test_switching_surfaces.py',
         'tests/engine/test_keyed_records.py',
+        'tests/engine/test_surfaces.py',
+        'tests/engine/test_moving_key_contact.py',
         *SWITCH_SIDES,
     ],
     'napkin/engine/timeline/run.py': [
@@ -856,6 +860,7 @@ GUARDS = {
         'tests/engine/test_chattering.py',
         'tests/engine/test_sparse_schedule.py',
         'tests/engine/test_sparse_rate_snapshots.py',
+        'tests/engine/test_step_books.py',
         'tests/architecture/test_ways.py',
         *SWITCH_SIDES,
     ],

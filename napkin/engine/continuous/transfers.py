@@ -22,7 +22,7 @@ from ...core import expr as nodes
 from ...core.literals import Literals, node_parts
 from ...core.units import rational
 from ..failures import SimulationError
-from .scipy_adapter import C, watch_rates
+from .scipy_adapter import C, newton_norm, newton_tolerance, watch_rates
 from .walk import walked
 
 
@@ -249,18 +249,61 @@ class CollocationRates:
     `samples`, its sample at its start and at its three nodes (`record.collocated`), and
     `start_rates`. A step's start is the end node of the step before, the same state (SciPy evaluates
     its rates at the accepted state, `f_new`), never the sample that a rejected step's error
-    estimate left at that time."""
+    estimate left at that time.
 
-    def __init__(self, solver, read_rates, start=None, legs=None):
+    With `again` and `missed`, a step books the rates of the state that it accepts (`settle`): its
+    samples at the interior nodes are those of the stage values that it accepted wherever the samples
+    of Newton's last iteration would make its books miss its change by more than the tolerance of that
+    iteration, and `loop.accept_step` takes the step again where those still miss it. `settle` takes
+    the solver of the step: the capture keeps none, as it outlives its solver (the rest of a kept step,
+    a trial that a way restores) and a checkpoint copies it (`saved.at_stop`)."""
+
+    def __init__(self, solver, read_rates, start=None, legs=None, again=None, missed=None):
         self.samples = {}
         self.previous = None
         self.last = start
         self.legs = (lambda sample: sample) if legs is None else legs
+        self.again, self.missed = again, missed
 
         def taken(t):
             self.samples[t] = read_rates()
 
         watch_rates(solver, taken)
+
+    def settle(self, solver, step):
+        """Whether the books of the `step` that `solver` accepted hold its change of the stores to the
+        tolerance of Newton's iteration (`newton_tolerance`, in its norm `newton_norm` from the state at
+        the start of the step), with the samples at its interior nodes that they read: those of Newton's
+        last iteration where they hold it, else those of the step's own stage values (its solution at
+        those nodes; `again(t, y)` gives a sample). `missed(change, amounts)` gives what the books of
+        each store miss: its change less what the amounts of its legs give it, beyond the roundoff of
+        that sum.
+
+        The samples of the last iteration are of the stage values before its last correction, which
+        the state takes. The iteration stops where that correction times the rate of convergence over
+        one less that rate is below the tolerance, so after a cold start (the first step of a solver),
+        a change of the step size or a kink the correction itself can be large, and the books miss the
+        change by about h J times it. With the samples of the accepted stage values the books miss the
+        change by the defect of the collocation equations there: the next correction times the matrix
+        of the iteration (I - h A J). The iteration's test holds that correction below the tolerance,
+        not the defect, which can stay above it: such a step is taken again (`loop.accept_step`).
+        Raises what an evaluation raises (`loop.FAILED`): a stage value is a state that the solver
+        tried."""
+        if self.again is None:
+            return True
+        tolerance = newton_tolerance(solver)
+        nodes = (*(step.t_old + step.h * C[:2]), step.t)
+        if self._missed(solver, step, nodes) <= tolerance:
+            return True
+        for at in nodes[:2]:
+            self.samples[at] = self.again(at, step(at))
+        return self._missed(solver, step, nodes) <= tolerance
+
+    def _missed(self, solver, step, nodes):
+        """What the books of `step` with the samples at `nodes` miss of its change, in Newton's norm."""
+        a, b, c = (self.legs(self.samples[at]) for at in nodes)
+        amounts = step.h * (_FULL[0] * a + _FULL[1] * b + _FULL[2] * c)
+        return newton_norm(solver, step.y_old, self.missed(step.Q.sum(axis=1), amounts))
 
     def finish(self, step):
         first, second = step.t_old + step.h * C[:2]

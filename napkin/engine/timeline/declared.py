@@ -807,7 +807,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             choose(signs)
         if region.lookups:
             rows, ranks = region.rank_members(
-                self.run, region.signs, t, self.y, self._side, self._branch_rates, moving
+                self.run, region.signs, t, self.y, self._side, self._branch_rates, moving, contacted
             )
             region.set(region.signs | ranks, rows)
 

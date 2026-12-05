@@ -47,10 +47,12 @@ class Region:
             run, signs, operand, lambda _, pair: comparison_side(pair, operand, run.plan.units.comparisons)
         )
 
-    def rank_members(self, run, signs, t, y, side_at, rates, moving):
+    def rank_members(self, run, signs, t, y, side_at, rates, moving, contacted=()):
         """Certify the selected row until its eligibility or its rank changes on this trajectory: a key
-        comparison of two values that move takes the side that it leaves on along the field `rates`
-        (`surfaces.departing`)."""
+        comparison of two values that move takes the side that it leaves on along the field `rates` on
+        its switch (`surfaces.departing`), or where the step before located it (`contacted`, or a contact
+        that the run consumed at the moment of t); elsewhere in its band the two keys are equal, and the
+        member created later ranks first, to the first exit from the band. No segment rests on a rank."""
         operand = side_at(t, y)
         ranks = {}
         self.rank_owners = {}
@@ -59,7 +61,8 @@ class Region:
             a, b = pair
             if a == b or not (moving(a) or moving(b)):
                 return comparison_side(pair, operand, run.plan.units.comparisons)
-            direction = departing(pair, t, y, side_at, rates, run.plan.units.comparisons)
+            located = pair in contacted or bool(run.consumed_in((pair,), t))
+            direction = departing(pair, t, y, side_at, rates, run.plan.units.comparisons, located)
             if direction is not None:
                 ranks[pair] = direction
                 self.rank_owners.setdefault(pair, []).append(name)

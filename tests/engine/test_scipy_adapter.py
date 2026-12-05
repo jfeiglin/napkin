@@ -19,7 +19,10 @@ from scipy.integrate import OdeSolution, Radau
 from napkin.engine.continuous.scipy_adapter import (
     C,
     end_at,
+    newton_norm,
+    newton_tolerance,
     next_step,
+    restart_newton,
     retry_shorter,
     shortest_step,
     snapshot,
@@ -163,6 +166,64 @@ def test_a_step_taken_again_is_no_longer_than_its_limit():
     solver.step()
     assert solver.t_old == held.t and solver.t - solver.t_old <= limit
     np.testing.assert_array_equal(solver.dense_output()(held.t), held.y)
+
+
+@JACOBIANS
+def test_a_step_taken_again_from_its_own_stage_values_starts_newton_there(sparsity):
+    """After `retry_shorter` at the length of the step that the solver has just taken and `restart_newton`
+    with that step's solution, the solver takes the step again at that length, and Newton's iteration
+    starts at the stage values that the step accepted: its first evaluations are at the nodes, at the
+    solution there. That holds on the first step of a solver, where SciPy starts from zero change, and
+    on later steps, where it starts from the solution of the step before."""
+    calls = []
+
+    def field(t, y):
+        calls.append((t, np.array(y, dtype=float)))
+        return stiff(t, y)
+
+    solver = Radau(field, 0.0, [0.0, 1.0, 0.5], 10.0, rtol=1e-8, atol=1e-10, jac_sparsity=sparsity)
+    for _ in range(6):
+        held = snapshot(solver)
+        solver.step()
+        solution = solver.dense_output()
+        end = solver.t
+        retry_shorter(solver, held, solution.h)
+        restart_newton(solver, solution)
+        start = len(calls)
+        solver.step()
+        assert solver.t_old == held.t and solver.t == pytest.approx(end, rel=4e-16)
+        nodes = held.t + solution.h * C
+        for (t, y), node in zip(calls[start : start + 3], nodes, strict=True):
+            assert t == pytest.approx(node, rel=4e-16)
+            np.testing.assert_allclose(y, solution(node), rtol=1e-12, atol=1e-14)
+
+
+@pytest.mark.parametrize('rtol', [1e-9, 1e-6, 1e-3])
+def test_newton_stops_at_its_tolerance_in_the_norm_of_its_scale(rtol, monkeypatch):
+    """Newton's iteration in each step of a solver stops at `newton_tolerance`, which SciPy sets from
+    rtol (max(10 eps / rtol, min(0.03, √rtol))), and measures a change over the scale atol + rtol |y| of
+    the state y at the start of the step, in the root mean square (`newton_norm`): the arguments of the
+    solve of each step, and SciPy's norm."""
+    from scipy.integrate._ivp import common, radau  # the private names whose contract this pins
+
+    solve, seen = radau.solve_collocation_system, []
+
+    def watched(fun, t, y, h, start, scale, tolerance, *rest):
+        seen.append((y.copy(), scale.copy(), tolerance))
+        return solve(fun, t, y, h, start, scale, tolerance, *rest)
+
+    monkeypatch.setattr(radau, 'solve_collocation_system', watched)
+    solver = Radau(stiff, 0.0, [0.0, 1.0, 0.5], 2.0, rtol=rtol, atol=np.array([1e-9, 1e-10, 1e-11]))
+    assert newton_tolerance(solver) == max(10 * np.finfo(float).eps / rtol, min(0.03, rtol**0.5))
+    for _ in range(5):
+        solver.step()
+    assert len(seen) >= 5
+    change = np.array([[3e-9, -2e-10, 5e-11], [1e-12, 0.0, -4e-9], [2e-9, 7e-10, 0.0]])
+    for y, scale, tolerance in seen:
+        assert tolerance == newton_tolerance(solver)
+        np.testing.assert_array_equal(scale, solver.atol + np.abs(y) * solver.rtol)
+        assert newton_norm(solver, y, change) == common.norm(change / scale)
+        assert newton_norm(solver, y, change[0]) == common.norm(change[0] / scale)
 
 
 # ---- the length of a step ------------------------------------------------------------------------------

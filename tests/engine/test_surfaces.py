@@ -18,9 +18,11 @@ from napkin.core import expr as nodes
 from napkin.engine import read, run
 from napkin.engine.failures import SimulationError
 from napkin.engine.surfaces import (
+    PART_SIZE,
     REPEL,
     REST,
     UNKNOWN,
+    Parts,
     Rest,
     case,
     classify,
@@ -31,6 +33,7 @@ from napkin.engine.surfaces import (
     leaving,
     sign,
 )
+from napkin.engine.timeline.reads import lazily
 from napkin.expressions import evaluate
 from napkin.model.compile import compile_text
 
@@ -172,6 +175,34 @@ def test_the_derivative_of_a_switch_goes_through_the_formulas_that_it_reads():
     assert values == {0: 1, 't': -6.0}
     assert set(gradient((level, nodes.ref('height')), {'level': 0}, meanings.get)) == {0}
     assert gradient((level, nodes.ref('other')), {'level': 0}, lambda name: UNKNOWN) is None
+
+
+def test_a_large_part_of_a_derivative_is_read_by_its_name_and_keeps_its_value():
+    """The chain rule writes a part of a derivative many times (`Parts`): a part of PART_SIZE nodes or
+    more is read by a name, once, and the derivative keeps its value to the last bit. A switch keeps
+    its operands as they are (a region keys its branch by them); a small part, and a part that is
+    literal, stay where they are."""
+    a, b, c = nodes.ref('a'), nodes.ref('b'), nodes.ref('c')
+    part = fixed = a
+    for k in range(PART_SIZE):
+        part = nodes.binary('add', nodes.binary('mul', part, b), nodes.const(k / 7))
+        fixed = nodes.binary('add', nodes.binary('mul', fixed, c), nodes.const(k / 7))
+    switch = nodes.call('max', [part, b])
+    small = nodes.binary('mul', a, b)
+    root = nodes.binary(
+        'mul', nodes.binary('add', part, switch), nodes.binary('sub', part, nodes.binary('add', small, fixed))
+    )
+    parts = Parts(lambda node: 1.0 if 'b' not in nodes.names(node) else None)
+    named = parts.named(root)
+    values = {'a': 0.5, 'b': 1.25, 'c': 0.75}
+
+    def read(name):
+        return values[name] if name in values else lazily(parts.nodes[name], read, {})
+
+    assert lazily(named, read, {}) == evaluate(root, values, {})
+    assert not set(nodes.names(named)) & set(values)  # it reads its large parts by their names
+    assert switch in parts.nodes.values()  # with its operands as they are
+    assert nodes.binary('add', small, fixed) in parts.nodes.values()
 
 
 def test_the_equivalent_control_of_one_switch_is_the_average_that_keeps_it_at_zero():
@@ -317,3 +348,54 @@ def test_a_comparison_holds_its_band_off_its_switch_and_takes_its_side_on_it(met
     assert record.failure is None
     (delivery,) = read(record, model.program, ['plant.delivery'], [0.2, 0.5, 1.0])
     assert delivery.values == pytest.approx([max(t - opens, 0.0) for t in (0.2, 0.5, 1.0)], abs=1e-9)
+
+
+KEYS = """scenario "Two keys of a keyed read that move apart inside their band"
+    horizon 1 h
+Tank:
+    input price: L/h = 1 L/h
+    level: L = 10 L in [0,] scale 100000 L
+first: Tank
+    price = 3 L/h
+second: Tank
+    price = 5 L/h
+    level = {second} L
+yard:
+    total: L = 0 L
+    flow meter: SOURCE -> this.total
+        request = formula(Tank.instances.by(level).at(100 L).price)
+    flow shift: second.level -> first.level
+        request = 0.00015 L/h
+"""
+KEYS_SOLVER = """owner:
+    share = solver:
+        inputs:
+            meter = yard.meter
+            shift = yard.shift
+        solve_for:
+            meter.actual_rate
+            shift.actual_rate
+"""
+
+
+@pytest.mark.parametrize('solver', [False, True], ids=['sparse', 'moving_declared'])
+@pytest.mark.parametrize(
+    ('second', 'totals'),
+    [('10.00005', (1.25, 3.25, 4.0)), ('10', (0.75, 2.25, 3.0)), ('10.0000000000001', (0.75, 2.25, 3.0))],
+    ids=['in-their-band', 'on-their-switch', 'on-their-switch-to-roundoff'],
+)
+def test_two_moving_keys_are_equal_in_their_band_off_the_switch_and_take_their_side_on_it(
+    solver, second, totals
+):
+    """The meter asks the price of the greatest level; of equal levels, of the later tank (second). The
+    band of the two levels is 1e-4 L (the scale 1e5 L), and g = first - second rises at 3e-4 L/h: σ− =
+    σ+ = 3e-4 L/h, as the meter moves neither level. From g = -5e-5 L, half the band below the switch,
+    the levels are equal until g leaves the band at 1e-4 L at 0.5 h: 5 L/h, then 3 L/h, so the total is
+    1.25, 3.25 and 4 L at 0.25, 0.75 and 1 h (the side of σ gives 3 L/h from 0 h). On the switch, or a
+    roundoff from it, the levels cross at once (change 38): 3 L/h from 0 h."""
+    text = KEYS.format(second=second) + (KEYS_SOLVER if solver else '')
+    model = compile_text(text, UNITS)
+    record = run(model.program, model.configuration)
+    assert record.failure is None
+    (total,) = read(record, model.program, ['yard.total'], [0.25, 0.75, 1.0])
+    assert total.values == pytest.approx(totals, abs=1e-9)

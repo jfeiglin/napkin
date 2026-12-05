@@ -16,7 +16,10 @@ events of a step) and its booking. The loop owns what is the same for every meth
   never stops the run: where the rates fail at a state that the solver tries inside a step, the loop
   takes the step again, shorter (to an event of the method that explains the failure, or half as
   long), and only a failure in a step shorter than the time between two moments stops the run, at the
-  last state that the solver accepted (`FAILED`). A failure of the solver stops the run;
+  last state that the solver accepted (`FAILED`). A failure of the solver stops the run. The books of
+  each step hold its change of the stores to the tolerance of Newton's iteration
+  (`CollocationRates.settle`), or the loop takes the step again: from its own stage values, and then
+  half as long;
 - the step cap (`Cap`): the field at each half of the cap inside a long step, and the conditions
   at each cap (`reads`);
 - the stall rule (`stalled`): after `STALLED_STEPS` accepted steps in a row, each shorter than the
@@ -40,7 +43,7 @@ from ..failures import SimulationError
 from ..numerics import STALLED_STEPS, STEP_AIM, STEP_LONGEST_WAIT, STEP_WORTH
 from ..solvers import radau_rate
 from . import rate_guard
-from .scipy_adapter import next_step, retry_shorter, snapshot
+from .scipy_adapter import next_step, restart_newton, retry_shorter, snapshot
 
 # What an evaluation of the rates raises where it fails: a value that cannot be evaluated, a setting that
 # the run refuses (a capacity below zero), a problem with no answer.
@@ -251,6 +254,18 @@ def reads(start, end, cap):
     return times
 
 
+def _shorter(problem, tried, crossing, at):
+    """The longest step after `problem` in a step of length `tried` from the time `at`, a failed
+    evaluation at a trial state or books that miss the change of the step: half as long. A problem in a
+    step that is not longer than `crossing`, or of the budget of evaluations, stops the run at `at`: a
+    `SimulationError` as it is, another failure with the kind `evaluation`."""
+    if tried > crossing and getattr(problem, 'kind', None) != 'evaluation_budget':
+        return tried / 2
+    if isinstance(problem, SimulationError):
+        raise problem
+    raise SimulationError(f'Rate evaluation failed at {at:g} h: {problem}', kind='evaluation') from None
+
+
 def accept_step(
     solver,
     watches,
@@ -274,8 +289,9 @@ def accept_step(
       the step, the last state that the solver accepted: a `SimulationError` as it is, another failure
       with the kind `evaluation`. The budget of evaluations stops the run at once, and a failure of the solver with
       `integration_failed`.
-    - `cap` (a `Cap`, or None) checks the field inside a step longer than the step cap. A step that it
-      does not use is made again from its start, shorter.
+    - `cap` (a `Cap`, or None) checks the field inside a step longer than the step cap, once the books
+      of the step hold (`capture`), so that its limit counts each step once. A step that it does not
+      use is made again from its start, shorter.
     - The stall rule counts the step on `counter` (`stalled`), which a checkpoint keeps: the count
       goes on across the segments and through a resume. A stalled solver stops the run with the
       kind `chattering`, and `failed(t, why)` says what the method did.
@@ -283,7 +299,15 @@ def accept_step(
       next step goes to `counter.last_step`: the first step of the next solver of the way (`solver`),
       which a checkpoint keeps. A step that its bound cuts (the end of a window, a moment) does not
       change it, as the size chosen after it follows the cut.
-    - `capture` (a `CollocationRates`, or None) takes the rates of the step from its dense solution.
+    - `capture` (a `CollocationRates`, or None) takes the rates of the step from its dense solution,
+      and its books hold the change of the stores of the step to the tolerance of Newton's iteration
+      (`CollocationRates.settle`). Where the rates that Newton's last iteration sampled would make them
+      miss it by more, it reads them again at the stage values that the step accepted: states that
+      the solver tried, where a failed evaluation makes the step again, as above. Where those still
+      make them miss it, the step is taken again at its length from those stage values, where Newton's
+      iteration goes on (`restart_newton`), and where that step still misses, half as long. Books
+      that miss in a step that is not longer than `crossing` stop the run at its start with the kind
+      `integration_failed`.
     - Each watch, `watch(solution, start, end, y)`, gives the events of the step on its dense solution:
       (time, owner, kind). The first ends the step there, and its segment.
     - With no event, `accepted(end, y)` tests the state that the solver accepted at the end of the step,
@@ -293,34 +317,52 @@ def accept_step(
     - The progress rule: a segment that ends at or before `first`, its start, stops the run with the
       kind `no_progress`, and `failed(t, why, events)` names the events there."""
     ceiling = solver.max_step
-    shorter = math.inf  # the longest step after a failed evaluation at a trial state
+    shorter = math.inf  # the longest step after a failed evaluation at a trial state, or books that miss
+    restart = None  # the solution of a step whose books miss, taken again from its stage values
     while True:
         solver.max_step = min(ceiling if cap is None else cap.limit.allowed, shorter)
         # What the solver holds before the step: a step replaces it and changes nothing in place.
         held = snapshot(solver)
+        if restart is not None:
+            restart_newton(solver, restart)
         try:
             message = rate_guard.step(solver, guard)
         except FAILED as problem:
-            tried = min(next_step(solver), solver.max_step)
-            budget = getattr(problem, 'kind', None) == 'evaluation_budget'
-            if tried > crossing and not budget:
-                shorter = tried / 2
-                retry_shorter(solver, held, shorter)
-                continue
-            if isinstance(problem, SimulationError):
-                raise
-            raise SimulationError(
-                f'Rate evaluation failed at {solver.t:g} h: {problem}', kind='evaluation'
-            ) from None
+            shorter = _shorter(problem, min(next_step(solver), solver.max_step), crossing, solver.t)
+            retry_shorter(solver, held, shorter)
+            restart = None
+            continue
         if solver.status == 'failed':
             raise SimulationError(
                 stopped(solver.t, f'the solver failed ({message})'), kind='integration_failed'
             )
         start, end = solver.t_old, solver.t
         solution = solver.dense_output()
-        if cap is None or cap.used(solution, start, end):
-            break
-        retry_shorter(solver, held, cap.limit.allowed)
+        try:
+            settled = capture is None or capture.settle(solver, solution)
+        except FAILED as problem:
+            shorter = _shorter(problem, end - start, crossing, start)
+        else:
+            if settled:
+                if cap is None or cap.used(solution, start, end):
+                    break
+                retry_shorter(solver, held, cap.limit.allowed)
+                restart = None
+                continue
+            if restart is None:  # the books miss: the step again, from the stage values that it accepted
+                restart, shorter = solution, end - start
+                retry_shorter(solver, held, shorter)
+                continue
+            missed = SimulationError(
+                stopped(
+                    start,
+                    "the books of a step miss its change by more than the tolerance of Newton's iteration",
+                ),
+                kind='integration_failed',
+            )
+            shorter = _shorter(missed, end - start, crossing, start)
+        retry_shorter(solver, held, shorter)
+        restart = None
     if cap is None:
         solver.max_step = ceiling  # a failed evaluation shortens its own step only
     if stalled(counter, start, end, crossing):

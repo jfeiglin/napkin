@@ -344,7 +344,12 @@ One step never mixes two branches:
   it: its two sides are equal to the roundoff of their size (`surfaces.on_switch`), the step before
   located it, or the segment before rests on it. Elsewhere in its band, it holds its band, as its
   comparison does there, and the segment ends at its first exit from the band (the band rule in
-  [numerics.md](../language/numerics.md)).
+  [numerics.md](../language/numerics.md)). The order of two keys of a keyed read that move has the
+  same rule (`Region.rank_members`, `surfaces.departing`). On their switch, or where the step before
+  located it or the run consumed its contact at the moment, they take the order to which they move
+  apart along the field. Elsewhere in their band, the two keys are equal, and the member that the
+  model creates later ranks first ([values-and-types.md](../language/values-and-types.md)) to the
+  first exit from the band. No segment rests on a rank.
 - A switch whose rates do not step (of `min`, `max`, `clip` or `abs`) has one rate on its two sides at
   a contact, anywhere in its band: the segment takes the side to which that rate moves the state
   (`surfaces.leaving`), and where it moves to neither side, it starts on the threshold and the root at
@@ -526,6 +531,17 @@ write of the round, the level that a contact placed, the trajectory of the metho
   Family, Lines and Declared), the collocation quadrature of each leg's rate on the accepted steps of
   the integrator (`transfers.radau_amount`), or the integrals of a closed form
   (`kernels.MatrixExponential.amounts`). An amount never makes a level.
+- **A step of Sparse books the rates of the state that it accepts.** Newton's iteration samples the
+  rates at the stage values before its last correction, and the state takes that correction. The
+  books of each accepted step hold its change of each store to the tolerance of Newton's iteration,
+  in its own norm (the root mean square over atol + rtol |y| at the start of the step), beyond the
+  roundoff of their sums (`CollocationRates.settle`, `Sparse._missed`). Where Newton's samples miss,
+  the step reads the rates of its interior nodes again at the stage values that it accepted; where
+  those still miss, the loop takes the step again at its length from those stage values, where
+  Newton's iteration goes on (`scipy_adapter.restart_newton`), and then half as long
+  (`loop.accept_step`). The record draws each flow through the same rates (`record.collocated`).
+  MovingDeclared integrates the amount of each leg as a part of its state, so its books hold by
+  construction.
 - **The residue of a step.** At each moment, before its stages, the books read each stock of a set
   (`Books.step`; also where a set leaves its instance, `Books.retire`): the change of its level since
   they last read it, apart from what a contact or a write put there, against the amount of its

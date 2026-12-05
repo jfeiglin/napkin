@@ -56,7 +56,9 @@ zero where it stays). Every method takes the flags of its stores just after an i
 
 from __future__ import annotations
 
+import itertools
 import math
+import weakref
 
 import numpy as np
 
@@ -211,16 +213,18 @@ def _through(node):
 class Slope:
     """The rate of change of g = left - right of a switch along a field (`along`), from the derivative of
     g by the stores and the time (`gradient`); `nodes` is None where it has none, and the rate of change
-    is a difference along the field (`difference`)."""
+    is a difference along the field (`difference`). With `parts`, the nodes that it reads read their
+    large parts by their names (`Parts`)."""
 
-    def __init__(self, pair, place, meaning):
+    def __init__(self, pair, place, meaning, parts=None):
         self.pair = pair
         found = gradient(pair, place, meaning)
         self.nodes = found
         if found is not None:
+            named = (lambda node: node) if parts is None else parts.named
             self.rows = np.array([key for key in found if key != 't'], dtype=np.int64)
-            self.by_rows = [found[key] for key in found if key != 't']
-            self.by_time = found.get('t')
+            self.by_rows = [named(found[key]) for key in found if key != 't']
+            self.by_time = None if 't' not in found else named(found['t'])
 
     def along(self, read, rates, traffic, factor):
         """(σ, its band) at a time and a state: `read(node)` gives the value of a node there, `rates` the
@@ -240,6 +244,107 @@ def _value(read, node):
     return float(read(node))
 
 
+# The size of a part of a derivative of a switch, written out (each node of it each time that it
+# appears), from which the part is read by a name of its own (`Parts`).
+PART_SIZE = 32
+# The calls whose operands are the sides of switches (`integrate.branch_expression`).
+_SIDED = frozenset({'abs', 'min', 'max', 'clip', 'within'})
+# The name of each part that a reader reads by its name (`Parts`), while its node lives: the names of a
+# model have no spaces and no angle brackets.
+_NAMES = weakref.WeakKeyDictionary()
+_COUNT = itertools.count()
+
+
+class Parts:
+    """The large parts of the derivatives of the switches of a set (`Slope`), each read by a name of its
+    own.
+
+    The derivative of a switch goes through the formulas that it reads (`gradient`), and the chain rule
+    writes a part that it needs in several places (a factor and its derivative) in each of them: the node
+    of a derivative is small, but its code (`core.evaluation`), which writes each part where it appears,
+    can have hundreds of thousands of characters for a deep chain of formulas, which take a tenth of a
+    second to compile. `named(node)` gives a node with each part that has at least PART_SIZE nodes
+    written out read by a name of its own, and `nodes` the node of each such name, which reads its own
+    large parts by their names. A reader reads a name once at a time and state (`Sparse._side`), where
+    the code first gets to it: a part is compiled once and computed once there, with the arithmetic that
+    it has in place, so the derivative has the same value, and a failure is where it was (a choice reads
+    only the side that it takes).
+
+    Three kinds of parts stay in place. The operands of a switch (of a comparison, `abs`, `min`, `max`,
+    `clip` and `within`) keep their nodes, so that the branches of a segment find their switch
+    (`integrate.branch_expression`). A test (a comparison, `and`, `or`, `not`) stays where the branches
+    decide it. A part whose value is a literal (`literal(node)` is not None: `Comparisons.literal_value`)
+    stays, as a sum of literals rounds to its exact value (`Comparisons.literal_sum`) and a name is no
+    literal."""
+
+    def __init__(self, literal):
+        self.literal = literal
+        self.nodes = {}  # a name -> the node of its part
+        self._sizes = {}  # a node -> its size written out
+        self._made = {}  # a node -> the node that reads its large parts by their names
+
+    def named(self, root):
+        """`root` with each of its large parts read by its name (see the class)."""
+        self._size(root)
+        made, stack = self._made, [(root, False)]
+        while stack:
+            node, ready = stack.pop()
+            if node in made:
+                continue
+            if isinstance(node, (nodes.Ref, nodes.Const, nodes.Compare)) or (
+                isinstance(node, nodes.Call) and node.function in _SIDED
+            ):
+                made[node] = node
+            elif not ready:
+                stack.append((node, True))
+                stack.extend((child, False) for child in node.children if child not in made)
+            else:
+                made[node] = _rebuilt(node, [self._read(child) for child in node.children])
+        return made[root]
+
+    def _read(self, part):
+        """A part of a node where it appears: its name, for a large part (see the class), else its node."""
+        node = self._made[part]
+        if (
+            self._sizes[part] < PART_SIZE
+            or isinstance(part, (nodes.Compare, nodes.BoolOp))
+            or (isinstance(part, nodes.Unary) and part.op == 'not')
+            or not nodes.names(part)
+            or self.literal(part) is not None
+        ):
+            return node
+        name = _NAMES.get(node)
+        if name is None:
+            name = _NAMES[node] = f'<part {next(_COUNT)} of a derivative>'
+        self.nodes[name] = node
+        return nodes.ref(name)
+
+    def _size(self, root):
+        sizes, stack = self._sizes, [(root, False)]
+        while stack:
+            node, ready = stack.pop()
+            if node in sizes:
+                continue
+            if not ready:
+                stack.append((node, True))
+                stack.extend((child, False) for child in node.children if child not in sizes)
+            else:
+                sizes[node] = 1 + sum(sizes[child] for child in node.children)
+
+
+def _rebuilt(node, children):
+    """The node of the kind and the operation of `node`, with `children` (in the order of its own)."""
+    if isinstance(node, nodes.Binary):
+        return nodes.binary(node.op, *children)
+    if isinstance(node, nodes.Unary):
+        return nodes.unary(node.op, *children)
+    if isinstance(node, nodes.IfElse):
+        return nodes.if_else(*children)
+    if isinstance(node, nodes.BoolOp):
+        return nodes.boolean(node.op, children)
+    return nodes.call(node.function, children)
+
+
 def difference(pair, side_at, t, y, rates, factor):
     """(σ, its band) by a one-sided difference of g along the field `rates` from the state y at time t
     (`side_at(t, y)`: a reader of the values of nodes), of the second order: g at t, t + h and t + 2h on
@@ -256,11 +361,12 @@ def difference(pair, side_at, t, y, rates, factor):
     return (left - right) / (2 * h), (factor * (abs(left) + abs(right)) + roundoff) / (2 * h)
 
 
-def departing(pair, t, y, side_at, rates, comparisons):
+def departing(pair, t, y, side_at, rates, comparisons, located=False):
     """The side of a comparison of two values that move at time t and the state y: off its band, the side
-    where it is; in its band, the sign of its change over a short time along the field `rates(t, y)`
-    (`leaving`, by differences: `difference`); 0 where that is in its band too, and None where the state
-    cannot read it."""
+    where it is; on the switch (`on_switch`, or `located`: the step before located it), the sign of its
+    change over a short time along the field `rates(t, y)` (`leaving`, by differences: `difference`), 0
+    where that is in its band too; elsewhere in its band 0: the two values are equal there, to the first
+    exit from the band (the band rule). None where the state cannot read it."""
     side = side_at(t, y)
     factor = comparisons.factor
 
@@ -270,7 +376,7 @@ def departing(pair, t, y, side_at, rates, comparisons):
     try:
         values = side(pair[0]), side(pair[1])
         found = comparison_side(pair, side, comparisons, values)
-        if found:
+        if found or not (located or on_switch(pair, values, comparisons)):
             return found
         ((way, _),) = leaving((slope,), rates, t, y, rates(t, y))
         return way
