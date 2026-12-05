@@ -182,7 +182,7 @@ from ..core.expr import DEEPEST
 from ..core.fold import walked
 from ..core.literals import Literals
 from ..core.units import authored_decimal, dimension_power, rational, scale_of, support_fits
-from ..program.check import DISTRIBUTION_PARAMETERS, chosen_kind, distribution_rule, solver_part
+from ..program.check import DISTRIBUTION_PARAMETERS, chosen_kind, distribution_rule, fixed_end, solver_part
 from ..program.config import Numerics
 from ..program.refs import MemberOrder, numeric_support
 from .language import nodes as n
@@ -568,28 +568,6 @@ def reads_of(expression):
         yield from reads_of(expression.body)
     elif isinstance(expression, Drawn) and isinstance(expression.source, Read):
         yield expression.source
-
-
-def _local_reads(expression):
-    """The reads of an occurrence's own bare names in a typed expression, at any depth: its reads,
-    and those of the tests, the keys and the items of the collections that it reads."""
-    for read in reads_of(expression):
-        yield from _local_starts(read)
-
-
-def _local_starts(read):
-    kind = read.start[0]
-    if kind == 'local':
-        yield read
-    elif kind in ('where', 'lookup'):
-        yield from _local_starts(read.start[1])
-        for each in reads_of(read.start[2]):
-            yield from _local_starts(each)
-    elif kind == 'by':
-        yield from _local_starts(read.start[1])
-    elif kind == 'literal':
-        for each in read.start[1]:
-            yield from _local_starts(each)
 
 
 def draws_of(expression):
@@ -1303,9 +1281,6 @@ ARITY = {
 PURE = ('exp', 'expm1', 'ln', 'log1p', 'erf')
 HISTORY = ('since', 'elapsed')
 OCCURRENCE = {'started': 'h', 'done': BOOL, 'active': BOOL}  # the built-in fields of an occurrence
-# What the run computes, which no statement assigns: the rates of a flow and of an endpoint, the
-# served fraction of a flow with legs, the built-in fields of an occurrence.
-RESULTS = ('actual_rate', 'served_fraction', *OCCURRENCE)
 ID = re.compile(r'[A-Za-z_][A-Za-z0-9_]*\Z')
 
 
@@ -3438,152 +3413,58 @@ class Resolver:
         return self.switch(path, scope, node)
 
     def through_end(self, node, scope):
-        """Refuse a target through `f.source` or `f.sink`: the front end reads either as the store at
-        that end, so an assignment would reach the store (`fixed_write`)."""
+        """Refuse a target through `f.source` or `f.sink` (`check.fixed_end`): the front end reads
+        either as the store at that end, so the program would assign the store."""
         while isinstance(node, n.Member):
             if node.name in ENDS:
                 base = self.path(node.base, scope)
                 kind = base.type.of if isinstance(base.type, Many) else base.type
                 if isinstance(kind, FlowOf):
-                    self.fail(
-                        'fixed_write',
-                        f'{node.name} of a flow is the store at that end, and the ends of a flow are fixed '
-                        'for the run: assign to the store by its own path',
-                        node,
-                    )
+                    self.fail(*fixed_end(written_as(node)), node)
             node = node.base
 
     def assignment(self, path, scope, node):
-        """`target = value`, `+=` or `-=`: a writable value (stored, a local or a parameter's copy, a
-        formula or a distribution that a stage replaces), or a setting of a flow or of an endpoint.
-        An input and a link are fixed (`fixed_write`), a readonly value is assigned by no statement
-        (`readonly_write`), and what the run computes neither (`result_write`)."""
+        """`target = value`, `+=` or `-=`, with the value read as its target takes it: a setting of a
+        flow or of an endpoint as a rate or a formula (`rate_setting`), an allocation as
+        `priority(...)` or `proportional()`, `formula(...)` as a formula, a call of a family of
+        distributions as a distribution where the target holds one, and any other value as an
+        expression of the target's type (a bare member of an enum takes its enum, a bare zero its
+        unit). What a statement may assign, with which operation and which form of value, is the
+        program's rule (`check.py`: `fixed_write`, `readonly_write`, `result_write`, `assign_value`,
+        `collection`), and so are the unit and the type of the value, a draw in a formula
+        (`formula_draws`) and the lifetime of what the formula reads (`lifetime`): `Builder.finish`
+        refuses them at the statement. A target through `f.source` or `f.sink` reads the store at
+        that end, so the text refuses it (`through_end`)."""
         self.through_end(node.target, scope)
         base = self.path(node.target.base, scope) if isinstance(node.target, n.Member) else None
         if base is not None and isinstance(base.type, EndOf) and node.target.name == 'allocation':
-            if node.op != '=':
-                self.fail('assign_value', 'an allocation takes =', node)
             target = Read(base.start, (*base.steps, 'allocation'), base.type)
-            return DeclaredAssign(path, target, '=', self.allocation(node.value, scope), node.line)
+            return DeclaredAssign(path, target, node.op, self.allocation(node.value, scope), node.line)
         target = self.path(node.target, scope)
-        spelled = '.'.join(target.steps) or getattr(node.target, 'name', '')
-        if isinstance(target.type, Many):
-            self.fail('collection', f'{spelled} is a projection: a statement assigns one value', node)
         inner = None if base is None else base.type
-        name = getattr(node.target, 'name', '')
         if isinstance(inner, (FlowOf, RouteOf, LegsOf, EndOf, Occ)) and not target.part:
-            if name in RESULTS or (isinstance(inner, FlowOf) and inner.view):
-                self.fail('result_write', f'the run computes {spelled}: no statement assigns it', node)
-            if node.op != '=' and isinstance(node.value, n.Formula):
-                self.fail('assign_value', f'{spelled} takes a formula with =', node)
-            item = n.Property((name,), node.value, line=node.line, column=node.column)
+            spelled = '.'.join(target.steps) or node.target.name
+            item = n.Property((node.target.name,), node.value, line=node.line, column=node.column)
             found = self.rate_setting(item, scope, target.type, spelled)
-            self.lifetime(target, found, scope, written_as(node.target), node)
             return DeclaredAssign(path, target, node.op, found, node.line)
-        if not target.part:
-            self.fail('fixed_write', f'{spelled} is no value that a statement assigns', node)
-        value = self.done.get(target.part) or self.value(target.part)
-        if value.kind == UNKNOWN:
-            self.fail(
-                'result_write',
-                f'{spelled} is a result of the solver {target.part.rpartition(".")[0]}, read-only to its '
-                'callers: change its inputs',
-                node,
-            )
-        if value.kind in (INPUT, LINK) or isinstance(value.type, Ent):
-            self.fail('fixed_write', f'{spelled} is fixed for the run: no statement assigns it', node)
-        if isinstance(value.type, Occ):
-            self.fail(
-                'fixed_write',
-                f'{spelled} names an occurrence, set when its own occurrence enters: no statement assigns it',
-                node,
-            )
-        if value.readonly:
-            self.fail(
-                'readonly_write',
-                f'{spelled} is readonly, which no statement assigns: a flow or a move can still change a stock',
-                node,
-            )
-        if value.kind == FORMULA:
-            if node.op != '=' or not isinstance(node.value, n.Formula):
-                self.fail(
-                    'assign_value',
-                    f'{spelled} keeps a calculation: a stage gives it formula(...) with =',
-                    node,
-                )
-            body = self.expression(
-                node.value.body, scope, value.type if isinstance(value.type, EnumOf) else None
-            )
-            self.no_draws(body, node, 'a formula')
-            if not compatible(body.type, value.type):
-                self.fail('unit', f'{spelled} is {value.type}, and this formula {body.type}', node)
-            self.lifetime(target, Retain(body, body.type), scope, written_as(node.target), node)
-            return DeclaredAssign(path, target, '=', Retain(body, body.type), node.line)
-        if value.kind == DISTRIBUTION:
-            call = node.value
-            if node.op != '=' or not (
-                isinstance(call, n.Call) and (call.function in ARITY or call.function == 'categorical')
-            ):
-                self.fail(
-                    'assign_value', f'{spelled} holds a distribution: a stage gives it another with =', node
-                )
-            found = self.distribution(call, value.type.of)
-            if not compatible(found.type.of, value.type.of):
-                self.fail('unit', f'{spelled} is {value.type}, and this {found.type}', node)
-            return DeclaredAssign(path, target, '=', found, node.line)
+        value = (self.done.get(target.part) or self.value(target.part)) if target.part else None
+        kind = None if value is None else value.type
+        enum = kind if isinstance(kind, EnumOf) else None
         if isinstance(node.value, n.Formula):
-            self.fail('assign_value', f'{spelled} keeps no calculation: a stage gives it a value', node)
-        found = self.expression(node.value, scope, value.type if isinstance(value.type, EnumOf) else None)
-        if node.op != '=' and not isinstance(value.type, Num):
-            self.fail('assign_value', f'{spelled} is {value.type}, which takes =, not {node.op}', node)
-        if not compatible(found.type, value.type):
-            if not (_zero(found) and isinstance(value.type, Num)):
-                code = 'unit' if isinstance(found.type, Num) and isinstance(value.type, Num) else 'type'
-                self.fail(code, f'{spelled} is {value.type}, and this value is {found.type}', node)
-            found = Const(found.value, value.type)
+            body = self.expression(node.value.body, scope, enum)
+            return DeclaredAssign(path, target, node.op, Retain(body, body.type), node.line)
+        call = node.value
+        if (
+            value is not None
+            and value.kind == DISTRIBUTION
+            and isinstance(call, n.Call)
+            and (call.function in ARITY or call.function == 'categorical')
+        ):
+            return DeclaredAssign(path, target, node.op, self.distribution(call, kind.of), node.line)
+        found = self.expression(call, scope, enum)
+        if _zero(found) and isinstance(kind, Num) and not compatible(found.type, kind):
+            found = Const(found.value, kind)
         return DeclaredAssign(path, target, node.op, found, node.line)
-
-    def lifetime(self, target, found, scope, spelled, node):
-        """Refuse a formula that a stage installs where it outlives the stage's occurrence and that
-        reads that occurrence's own names: a parameter, a local, a flow of it (spec, "State owned by an
-        invocation": a live formula installed in a longer-lived entity that would read a retired local
-        is refused, and the calculated scalar is safe). A formula may read only what lives at least as
-        long as it: a place lives as long as the owner of the target that the statement resolves to
-        (`own_place`), whatever its spelling, so a value or a setting of an entity or of the top level
-        lives for the run, reached through `this`, a link, a parameter that names an entity or a member
-        of a collection, and a local of another occurrence (reached through a reference to it, or
-        `.at(t)`) as long as that one; this occurrence's own locals and the settings of its own flows
-        and stores live as long as it does."""
-        if scope.event is None or not isinstance(found, Retain) or self.own_place(target, scope):
-            return
-        for read in _local_reads(found.body):
-            name = read.start[1]
-            syntax = self.syntax[f'{scope.event}.{name}'][1]
-            what = (
-                'parameter'
-                if isinstance(syntax, n.Param)
-                else 'flow'
-                if isinstance(syntax, n.Flow)
-                else 'local'
-            )
-            self.fail(
-                'lifetime',
-                f'{spelled} outlives this occurrence of {scope.event}, and its formula reads {name}, a {what} '
-                f'of the occurrence, which ends with it: give {spelled} the value now ({spelled} = ... without '
-                'formula), or read only what lives as long as it',
-                node,
-            )
-
-    def own_place(self, target, scope):
-        """Whether an assignment's target is a place of the stage's own occurrence, by the owner of the
-        target that it resolves to: one of the occurrence's bare names (a local, a parameter's copy, a
-        flow or a store of its own) and the settings of its own flows and stores. A step from a bare
-        name that refers to something else reaches a place of that thing: an entity that a parameter
-        names, another occurrence that a saved reference names, a member of a collection."""
-        if target.start[0] != 'local':
-            return False
-        head = self.name(n.Name(target.start[1]), scope)
-        return not isinstance(head.type, (Ent, Occ, Many))
 
     def transfer(self, path, scope, node):
         """`move amount from source to destination`: an amount of the dimension of two stores, each a

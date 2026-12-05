@@ -1066,6 +1066,24 @@ def chosen_kind(enum=None):
     return 'a yes/no' if enum is None else f'a member of {enum}'
 
 
+# ---- the rules that the analysis of a model text also applies ---------------------------------------
+# Each gives the code and the words of a refusal. The checker refuses a program by them, and
+# `model/semantic.py` a model text where it must refuse before the program exists, at the line and
+# the column of the text that breaks the rule (docs/compiler.md, "One set of rules").
+
+
+def _at(part, refusal):
+    """The arguments of a diagnostic (code, part, message) of a refusal (code, message) at a part."""
+    code, message = refusal
+    return code, part, message
+
+
+def fixed_end(target):
+    """An assignment to an end of a flow (`f.source`, `f.sink`), which is fixed for the run. The text
+    reads an end as the store at that end, so its analysis refuses the target as it is written."""
+    return 'fixed_write', f'the ends of a flow are fixed for the run: `{target}`'
+
+
 class _Checker(Resolver):
     """The checks of `check`, over every part of one program, with the writers of each value."""
 
@@ -2042,8 +2060,13 @@ class _Checker(Resolver):
         return None
 
     def assign(self, statement, scope):
+        """An assignment: first what a statement may assign, by which operation and with which form of
+        value (`writable`); then its value: its names, a draw in a formula, the lifetime of what a
+        formula reads, and its unit and type, which its target takes."""
         where, target = statement.origin, statement.target
         found = self.resolve(target, scope, where)
+        if found is not None and not self.writable(statement, found):
+            return
         value = statement.value
         if isinstance(value, Formula):
             self.check_expr(value.expr, scope, where, 'a formula')
@@ -2059,7 +2082,7 @@ class _Checker(Resolver):
                 self.resolve(item, scope, where)
         elif isinstance(value, Expr):
             self.check_expr(value, scope, where)
-        if found is not None and isinstance(value, (Expr, Formula)) and not found.many:
+        if found is not None and isinstance(value, (Expr, Formula)):
             wanted = None
             if found.kind == 'value':
                 wanted = self.expected(found.part.type)
@@ -2069,18 +2092,26 @@ class _Checker(Resolver):
                 except (KeyError, units.ExpressionError):
                     wanted = None
             self.typed(value, scope, where, wanted, f'the value assigned to `{spelled(target)}`')
-        if found is None:
-            return
+        if found is not None and found.kind == 'value':
+            self.assigned.setdefault((owner_key(found.owner), found.part.name), []).append(where)
+
+    def writable(self, statement, found):
+        """Whether a statement may assign what its target names (`found`), by its operation and with
+        the form of its value; else False after its refusal. A projection is no one value
+        (`collection`); the ends of a flow, an input, a link, an entity, an event and a reference to
+        an occurrence are fixed (`fixed_write`); what the run computes and a solver's unknown are
+        results (`result_write`); a readonly value takes no statement (`readonly_write`); and a
+        formula takes `formula(...)`, a distribution another, an allocation `priority(...)` or
+        `proportional()`, and only a number `+=` or `-=` (`assign_value`)."""
+        where, target, value = statement.origin, statement.target, statement.value
         if statement.op not in ('=', '+=', '-='):
             self.fail('kind', where, f'no assignment {statement.op!r}')
         if found.many:
             self.fail('collection', where, f'`{spelled(target)}` is a projection, which no statement assigns')
-            return
+            return False
         if found.kind == 'property':
             if found.name in FIXED_PROPERTIES:
-                self.fail(
-                    'fixed_write', where, f'the ends of a flow are fixed for the run: `{spelled(target)}`'
-                )
+                self.fail(*_at(where, fixed_end(spelled(target))))
             elif found.name not in SETTABLE_PROPERTIES or found.of.kind == 'leg':
                 self.fail(
                     'result_write', where, f'the run computes `{spelled(target)}`; no statement assigns it'
@@ -2092,31 +2123,33 @@ class _Checker(Resolver):
                 isinstance(value, Formula) and statement.op != '='
             ):
                 self.fail('assign_value', where, f'`{spelled(target)}` takes a rate or a formula')
-            return
+            else:
+                return True
+            return False
         if found.kind == 'unknown':
             self.fail(
                 'result_write', where, f"`{spelled(target)}` is a solver's result, read-only to callers"
             )
-            return
+            return False
         if found.kind != 'value':
             self.fail('fixed_write', where, f'`{spelled(target)}` is no value that a statement can assign')
-            return
+            return False
         part = found.part
         if part.kind in (p.INPUT, p.LINK) or isinstance(part.type, p.EntityType):
             self.fail('fixed_write', where, f'`{spelled(target)}` is fixed for the run')
-            return
+            return False
         if isinstance(part.type, p.OccurrenceType):
             self.fail(
                 'fixed_write', where, f'`{spelled(target)}` refers to an occurrence, set when its own enters'
             )
-            return
+            return False
         if part.readonly:
             self.fail(
                 'readonly_write',
                 where,
                 f'`{spelled(target)}` is readonly; a flow or a move can still change a stock',
             )
-            return
+            return False
         form = {p.FORMULA: Formula, p.DISTRIBUTION: Distribution, p.COLLECTION: Path}.get(part.kind, Expr)
         if not isinstance(value, form) or (
             statement.op != '=' and not (form is Expr and isinstance(part.type, p.Number))
@@ -2126,8 +2159,8 @@ class _Checker(Resolver):
                 where,
                 f'`{spelled(target)}` ({part.kind}) cannot take {statement.op} {type(value).__name__}',
             )
-            return
-        self.assigned.setdefault((owner_key(found.owner), part.name), []).append(where)
+            return False
+        return True
 
     def lifetime(self, target, formula, scope, where):
         """A formula that a stage installs on a place that outlives the stage's occurrence may not read
@@ -2145,7 +2178,8 @@ class _Checker(Resolver):
                 'lifetime',
                 where,
                 f'`{spelled(target)}` outlives the occurrence of {scope.event.origin}, and its formula '
-                f'reads `{name}`, which ends with the occurrence',
+                f'reads `{name}`, which ends with the occurrence: give it the value now (= ... without '
+                'formula), or read only what lives as long as it',
             )
 
     def refers(self, name, scope):

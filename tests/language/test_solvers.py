@@ -720,49 +720,52 @@ def test_a_route_and_a_flow_with_legs_are_determined_by_their_rate_and_their_fra
 
 
 @pytest.mark.parametrize(
-    ('replace', 'by', 'code', 'words'),
+    ('replace', 'by', 'code', 'at'),
     [
-        ('e = east.draw', 'e = east.draw.request * 2', 'solver_input', 'by its path'),
-        ('e = east.draw', 'e = t', 'solver_input', 'the time'),
-        ('w = west.draw', 'w = west.draw\n                e = tank.fill', 'duplicate_name', 'twice'),
+        ('e = east.draw', 'e = east.draw.request * 2', 'solver_input', 'e = east.draw.request * 2'),
+        ('e = east.draw', 'e = t', 'solver_input', 'e = t'),
+        ('w = west.draw', 'w = west.draw\n                e = tank.fill', 'duplicate_name', 'e = tank.fill'),
         (
             '    limit: L/h = 5 L/h',
             '    limit: L/h = 5 L/h\n        copy = formula(provider.plan.e.request)',
             'unknown_name',
-            'e is an input',
+            '.e.request)',
         ),
         (
             '    limit: L/h = 5 L/h',
             '    limit: L/h = 5 L/h\n        copy = formula(provider.plan)',
             'type',
-            'a solver is no value',
+            '.plan)',
         ),
         (
             '    limit: L/h = 5 L/h',
             '    limit: L/h = 5 L/h\n        copy = formula(provider.plan.q)',
             'unknown_name',
-            'publishes the unknowns',
+            '.q)',
         ),
         (
             '    limit: L/h = 5 L/h',
             '    limit: L/h = 5 L/h\n        since_x = formula(elapsed(provider.plan.x))',
             'history',
-            "solver's result",
+            'elapsed(provider.plan.x))',
         ),
         (
             '    limit: L/h = 5 L/h',
             '    limit: L/h = 5 L/h\n        cut = event():\n            after 1 h:\n'
             '                this.plan.x = 2 L/h',
             'result_write',
-            'read-only to its callers',
+            'this.plan.x = 2 L/h',
         ),
     ],
 )
-def test_an_input_and_a_caller_of_a_solver_are_refused_by_their_codes(replace, by, code, words):
+def test_an_input_and_a_caller_of_a_solver_are_refused_by_their_codes(replace, by, code, at):
+    """Each refusal by its code, at the line and the column of the text that breaks the rule (`at`, the
+    text of the line from the column of the problem on)."""
     text = MODEL.format(section='constraints', line='x + e.actual_rate <= 8 L/h').replace(replace, by)
     error = refused(text)
     assert error.codes == [code], error
-    assert words in error.problems[0].message, error.problems[0].message
+    problem = error.problems[0]
+    assert textwrap.dedent(text).split('\n')[problem.line - 1][problem.column - 1 :] == at, problem
 
 
 PARTS = """

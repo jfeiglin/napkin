@@ -76,21 +76,21 @@ def test_a_yes_no_declaration_takes_true_or_false(declaration, code, words):
 
 
 @pytest.mark.parametrize(
-    ('declaration', 'statement', 'code', 'words'),
+    ('declaration', 'statement', 'code'),
     [
-        ('reported = false', 'this.reported = 1', 'type', 'reported is bool'),
-        ('reported = false', 'this.reported += true', 'assign_value', 'takes ='),
-        ('reported: number = 0 in [0, 1]', 'this.reported = true', 'type', 'reported is a plain number'),
+        ('reported = false', 'this.reported = 1', 'type'),
+        ('reported = false', 'this.reported += true', 'assign_value'),
+        ('reported: number = 0 in [0, 1]', 'this.reported = true', 'type'),
     ],
 )
-def test_a_stage_sets_a_yes_no_state_to_true_or_false(declaration, statement, code, words):
-    """A number state from 0 to 1 is a number, not a yes/no: a stage cannot set it to true."""
+def test_a_stage_sets_a_yes_no_state_to_true_or_false(declaration, statement, code):
+    """A number state from 0 to 1 is a number, not a yes/no: a stage cannot set it to true. Each
+    refusal stands at the statement."""
     text = f'service:\n    {declaration}\n    stop = event():\n        after 1 h:\n            {statement}\n'
     with pytest.raises(LanguageError) as caught:
         compiled(text)
     assert caught.value.codes == [code], caught.value
-    assert words in caught.value.problems[0].message, caught.value.problems[0].message
-    assert caught.value.problems[0].line == 5
+    assert (caught.value.problems[0].line, caught.value.problems[0].column) == (5, 13)
 
 
 def test_a_yes_no_state_is_no_stock():
