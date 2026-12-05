@@ -233,10 +233,12 @@ def test_an_infeasible_solve_stops_the_run_before_a_trigger_reads_it():
     b.setup(start(made.cut))
     program = b.finish()
     record = run(program, Configuration(Request(2)))
-    message = record.failure.detail('message')
-    assert record.failure.t == 1 and record.failure.detail('kind') == 'solve_failed'
-    # The message names the solver, and the failure of the solve library (`SolveFailure.name`).
-    assert 'office.staffing' in message and INFEASIBLE in message
+    failure = record.failure
+    assert (failure.t, failure.detail('kind')) == (1, 'solve_failed')
+    # The details give the failure of the solve library and its step (`SolveFailure.name`, `.step`);
+    # the message names the solver.
+    assert (failure.detail('solve'), failure.detail('step')) == (INFEASIBLE, 'the hard constraints')
+    assert 'office.staffing' in failure.detail('message')
     assert record.entries('fire') == ()
     assert values(record, program, 'office.staffing.care', (0,)) == pytest.approx((80,))
 
