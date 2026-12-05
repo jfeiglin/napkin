@@ -332,6 +332,21 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   (Z2c).
 - Changed: a run that stops with `solve_failed` gives the name of the solve's failure and its step in
   its failure entry (`detail('solve')`, `detail('step')`). The tests read them, not the words (Z2c).
+- Changed: a moment leaves a set of Sparse or Component as it stands where the step of the set goes
+  past the moment and the band of the moment holds no contact of the set: the moment does not cut,
+  book, record or decide the set again there (`Sparse.stands`). A step of a set with stores ends only
+  at its own events and at the band of the horizon, not at the next known moment of the run. The
+  first moment inside a step books and records it and keeps its rest, which a checkpoint saves
+  (`Sparse.kept`). Where the rest ends with no contact, the next step goes on with its decision and
+  the limit of its step cap, as a solver that no moment cut does, in a run with no stop as in a
+  resumed run (change 39). Fewer pieces end at moments, and the times read move with the steps: 19
+  of 28 quick cases and 6 of 7 timing cases change. At the times read before, the readings agree
+  within 2.8e-8, except `idle_hours` of `prototype_5y`, max(0, available - spent), which reads 0
+  where it read 1 or 2 units in the last place of 7.2e6 h. A run of 80 independent members takes
+  23.5 s, from 45.5 s, and its time grows 5 times for 4 times the members, not 9 times. The timing
+  set takes 6% less time (M1b).
+- Changed: Component and Sparse trace a note of rule E once for a step that moments do not touch, as
+  Lines does, not again at each moment inside it (M1b).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
