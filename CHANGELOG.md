@@ -282,6 +282,14 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   it, meets the bound at its end: the watches read the accepted state. A step taken again to its
   event could start the next step past the bound and stop the run with `contact_residue`
   (`test_port_transform`, seeds 24 and 200) (Z2c).
+- Changed: the record places a change of a recorded yes/no or text with the locator
+  (`locate.first_change`), within the crossing tolerance of the run, as every other change;
+  `tests/architecture/test_locate.py` keeps no exemption (Z2c).
+- Changed: the message of a stalled run gives the time where the run stands, the time of its failure,
+  not the end of the last step (Z2c).
+- Removed: the failure kind `no_member`. A read that finds no member (`max` of an empty collection, a
+  keyed read below its first key) stops the run with `evaluation`, also where a declared solver reads its
+  unknowns through it (Z2c).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
