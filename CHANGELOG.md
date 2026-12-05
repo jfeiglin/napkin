@@ -216,6 +216,24 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   which they move apart, as a comparison does (C3).
 - Sparse no longer compiles the large parts of the derivatives of its switches at each start: the
   prototype over half a year takes about a quarter less CPU (C3).
+- Changed: a run resumes from its saved state only (change 39). The saved state of a checkpoint holds
+  what the run added to its plan, as data: each occurrence that it made with its arguments, start and
+  references, the definitions that its commits gave, the allocations and the connections present at
+  its endpoints (`Plan.run_state`). A restore declares the occurrences again in their order and reads
+  the rest; the log of the plan (`plan.log`) and its replay are deleted. A stage's expressions and
+  paths bind once, when the plan declares its occurrence; a part that the plan refuses still stops the
+  run where the run first reads it. A reader declares the occurrences of its record's starts in the
+  same way (`Plan.declare_occurrence`); `Plan.replay` is deleted. No record or reading changes (Z1).
+- Removed: `napkin.session.Log`, `napkin.session.play`, `Session(log=)`, `Session.log` and
+  `Session.stops`, and the store's runs of a log of edits (store format 7): a session goes on from its
+  checkpoints, which hold its edits. `Checkpoint.stops` is deleted; a checkpoint file (format 4) holds
+  its stop only. `loads` refuses a saved state of another shape by the name of the part or the field
+  that differs (`CheckpointError`). No record or reading changes (Z1).
+- The attributes of a `Plan` are written in its constructor only; an architecture test
+  (`tests/architecture/test_state.py`) guards it, lists the functions outside `run.py` that still move
+  `run.now`, and finds no module of napkin that names a replay. A stop while a switch rests on its
+  surface resumes bit for bit, on Component and on Sparse, also where the checkpoint keeps the step of
+  the set with its switch at rest (`tests/audit/models/resume_relay.scn`) (Z1).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
