@@ -25,10 +25,11 @@ events of a step) and its booking. The loop owns what is the same for every meth
 - the stall rule (`stalled`): after `STALLED_STEPS` accepted steps in a row, each shorter than the
   time between two moments that the run tells apart (`Numerics.crossing`), the run stops with the kind
   `chattering`;
-- the events: each watch reads the dense solution of the step, and the first event ends the step. The
-  loop takes a step that an event ends before the end of the solver's step, and whose nodes past the
-  event read a field of another kind, again from its start to the event, and reads the events of the
-  step taken again (`_again`): its dense solution and its books read no node past that event;
+- the events: each watch reads the dense solution of the step and the state that the solver accepted at
+  its end, where the next step starts, and the first event ends the step. The loop takes a step that
+  an event ends before the end of the solver's step, and whose nodes past the event read a field of
+  another kind, again from its start to the event, and reads the events of the step taken again
+  (`_again`): its dense solution and its books read no node past that event;
 - the progress rule: a segment whose first event is at its start stops the run with the kind
   `no_progress`;
 - the shape of a pending step (`Step`).
@@ -313,7 +314,10 @@ def accept_step(
       that miss in a step that is not longer than `crossing` stop the run at its start with the kind
       `integration_failed`.
     - Each watch, `watch(solution, start, end, y)`, gives the events of the step on its dense solution:
-      (time, owner, kind). The first ends the step there, and its segment.
+      (time, owner, kind). `y` is the state that the solver accepted at the end of the step, where its
+      next step starts, which can differ from the dense solution there by their roundoff: a face that
+      only that state passes is met at the end (`locate.bound_crossings`), so no step starts past a
+      face that the step before it did not meet. The first event ends the step there, and its segment.
     - The run keeps a step that an event ends more than `crossing` before the end of the solver's step
       only to that event. Where a node of the step past the event read a field of another kind than
       the step before it (`CollocationRates.stops`: a leg that moves at the start of the step stops
@@ -321,8 +325,10 @@ def accept_step(
       its start to the event (`_again`), once: its dense solution, its samples and its books are those
       of a step that ends there. The watches read the step taken again, and its events are those of the
       step. Its solution differs from the first by the tolerance of the solver, so it finds the event at
-      its end or just before it, or none (it ends at the event or short of it), and a later step goes
-      on from its end. Where the condition of an event only touches zero (a level at its goal, to its
+      its end or just before it, or none (it ends short of the event), and a later step goes on from
+      its end. Where it ends at the crossing of a face, its dense solution and the state that the
+      solver accepted there can lie on the two sides of the face: the face is met at its end, as
+      above. Where the condition of an event only touches zero (a level at its goal, to its
       roundoff), the step taken again can find it well before its end, and its nodes past it are kept.
       The stall rule and `counter.last_step` count the first step.
       Where no leg stops (a switch, a key and a held comparison keep their side through a segment, so
@@ -344,12 +350,12 @@ def accept_step(
     if end < solver.t_bound:
         counter.last_step = float(next_step(solver))
     y = solution(end)
-    events = [event for watch in watches for event in watch(solution, start, end, y)]
+    events = [event for watch in watches for event in watch(solution, start, end, solver.y)]
     cut = min((at for at, _, _ in events), default=end)
     if start < cut < end - crossing and capture is not None and capture.stops(solution, cut):
         start, end, solution = _again(solver, held, cut, solution, guard, crossing, capture)
         y = solution(end)
-        events = [event for watch in watches for event in watch(solution, start, end, y)]
+        events = [event for watch in watches for event in watch(solution, start, end, solver.y)]
     if capture is not None:
         capture.finish(solution)
     if not events and accepted is not None:
