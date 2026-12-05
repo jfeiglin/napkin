@@ -363,6 +363,17 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   point or group of rule E and does not count at its endpoints (`network.Instant`: `carries`,
   `counts`, `ends_of`), and the reference of rule E has the same rule. The three networks are
   everyday tests. No case of the verification sets changes (E3).
+- Fixed: the record of the rate of a flow missed a kink where the sharing changes which limit binds,
+  for example where a capacity that reads a moving rate meets the request of its flow, or where two
+  flows together reach the capacity of their endpoint. Within about one step of such a kink, a rate
+  was off its closed form by up to 2.6e-5 of its value, and 12 seeds of the deep tests of port
+  invariance failed (they failed before the repair too). Now a step ends where local sharing changes
+  which limit binds (`sharing.Limits`). The step finds the change at the times where it already
+  evaluated the network, and the one locator puts it at its root under the band rule. A request on
+  the clock that meets a hard limit on the clock is the exact case of the same rule
+  (`capacity_turns`). No piece of the record of a flow spans a kink. Three cases of the timing set
+  (`prototype` at 0.5, 1 and 5 years) read at moved times, because a kink near 598.38 h adds check
+  times. The other cases of the verification sets do not change (K1).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
