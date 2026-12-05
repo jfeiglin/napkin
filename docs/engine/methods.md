@@ -228,9 +228,8 @@ another set integrate together, level by level.
 - SciPy's Radau integrates it, with the sparse pattern of its Jacobian.
 - The flags of the bounds hold through a segment. A segment ends where a stock reaches a bound, where
   a stock leaves a bound, or where a keyed read selects another member.
-- A failure of the solver, or 1,000 accepted steps in a row each shorter than the crossing tolerance,
-  stops the run. Where a setting reads a stock through a condition, the message says that the rates
-  chatter, and names the stocks and the flows.
+- A failure of the solver stops the run, and so do 1,000 accepted steps in a row each shorter than
+  the crossing tolerance (`chattering`).
 
 ## Declared
 
@@ -261,10 +260,11 @@ state of a step, by the solver of the set. The engine does not trace these trial
   shorter; the step cap reads the field inside a long step; the stall rule and the progress rule stop
   the run.
 - Past its switch, a branch that the segment holds can have no answer: a limit `<= fmax(0 L/h, x)`
-  held on `x`, where `x` falls below zero. Where an evaluation fails, the engine finds the first
-  switch on the straight line from the start of the step along the field there
-  (`MovingDeclared._edge`). The loop makes the step again to that switch, and the step ends there
-  with it (`loop.accept_step`).
+  held on `x`, where `x` falls below zero. At such a trial state, the program's own branches answer
+  (`MovingDeclared._trial`), as the request that the program writes does past its switch. The step
+  goes on, and the segment ends at the switch, which the engine finds on the step.
+- The answers of the solver are not averaged: where the state would rest on a switch, the run stops
+  (`method_cannot_hold`).
 
 Each evaluation of the rates is a whole solve. The set has no limit of size: each evaluation counts
 against `Numerics.max_evaluations`, as on Component and Sparse, and a run that passes it stops with the
@@ -327,14 +327,28 @@ One step never mixes two branches:
 
 - At the start of a segment, the engine classifies each surface by its comparison band
   (`integrate.comparison_side`). A gap inside the band is zero, else its sign.
-- A segment that starts at a switch starts on its far side (`integrate.far_sides`). The method
-  supplies the velocity: the rates of its allocated field, so a stock held on a bound uses its
-  physical net rate.
-- At a contact, a short trial on the outgoing field gives the direction of two equal operands
-  (`integrate.CurvedMotion`). If the accurate trial needs too much work, estimates with 1, 2, 4 … 32
-  equal steps decide each comparison from its own two operands. If they cannot settle a comparison
-  beyond roundoff, it starts equal, and the root at its band exit stays armed. A store that the
-  comparison does not read cannot stop the run there.
+- A segment that starts at a switch takes the side of [change 38](../design/decisions.md#change-38)
+  (`surfaces.case`; the rule is in [numerics.md](../language/numerics.md)). σ− and σ+ are the changes
+  of the difference of the operands over a short time, with the rates of each side
+  (`surfaces.leaving`). From them the state crosses the switch, rests on it, or leaves a switch whose
+  sides both move it away on the side that the comparison takes at equality (an entry `repel`). The
+  method supplies the rates of each side: the rates of its allocated field, so a stock held on a bound
+  uses its physical net rate. The derivative of the difference goes through the formulas that it
+  reads (`surfaces.gradient`, with `core/derivatives.py`). Where the engine has no derivative of a
+  value, a difference of second order along the field gives it (`surfaces.difference`).
+- A switch whose rates do not step (of `min`, `max`, `clip` or `abs`) has one rate on its two sides at
+  a contact: the segment takes the side to which that rate moves the state (`surfaces.leaving`), and
+  where it moves to neither side, it starts on the threshold and the root at its band exit stays armed.
+- A segment can rest on switches (`surfaces.Rest`). Each rate is the average of its rates on the two
+  sides of each switch, with the α of the equivalent control, which the engine calculates again at
+  each evaluation of the rates (`surfaces.control`). An entry `rest` gives each switch with its α. The
+  segment ends where an α reaches 0 or 1 (`Sparse._rest_ends`, with `locate.first_change`). Switches
+  whose equivalent control has no unique answer stop the run (`sliding_undetermined`).
+- The sides and the flags of the bounds of a segment agree (`Sparse._decide`): the engine settles the
+  flags with the program's own branches, classifies the switches, and settles the flags again with
+  the sides that it chose. A rest decided with flags that this changes is decided again with the new
+  flags, so a store that its bound holds at the level of a switch moves at its held rate there. The
+  trace records the rests and the repelling switches of the final decision.
 - Between switches, each formula keeps the branch that its segment departed on
   (`integrate.branch_expression`). A held zero makes the strict comparisons false and the inclusive
   comparisons true through the whole segment, also at the trial states of the solver.
@@ -356,7 +370,7 @@ its two ends:
   An exact touch from inside counts. A stationary stock on its bound, or an inward departure, does not.
 - **From a bound: the band.** One test tells whether a stock is on its bound: its level is in the
   comparison band of the stock at the bound, or past the bound (`numerics.on_bound`, with
-  `numerics.bound_band`). The flags that `departure.settle` starts from use it
+  `numerics.bound_band`). The flags that `surfaces.held_flags` starts from use it
   (`StockFaces.flags`). A step that starts in the band of a bound, at the bound or past it, makes no
   event at its start. Its event is the first exit from the band past the bound, or, after an exit from
   the band on the inside, the first arrival at the bound (the band rule of `locate.first_change`). So
@@ -374,18 +388,19 @@ its two ends:
 ## Release from a bound
 
 A stock on a bound leaves it only when its net rate away from the bound is strictly more than a
-limit. The limit is 10⁻¹² of its gross traffic (`napkin/engine/departure.py`). The gross traffic is
-the sum of its incoming and outgoing rates. Equality keeps the bound.
+limit. The limit is 10⁻¹² of its gross traffic (`surfaces.released`: the bound of a stock is a surface
+with one side, `napkin/engine/surfaces.py`). The gross traffic is the sum of its incoming and outgoing
+rates. Equality keeps the bound.
 
 - Near that boundary, the engine compares the individual rates in exact arithmetic before they cancel
-  (`departure.refined`).
+  (`surfaces.released_exactly`).
 - When numerical uncertainty still covers the boundary, the stock keeps its bound and the trace gets
-  a `settle` entry with a near-tie (`departure.record_tie`).
+  a `settle` entry with a near-tie (`surfaces.record_tie`).
 - Local sharing decides which stocks stay on their bounds by one solve with each stock held
   (`network.Instant.settle`, rule E): a stock whose net rate moves it off its bound is free just
   after the moment, and the rates stay the same. Sparse and Component (`Sparse._flags`), Declared
   (`DeclaredWay._settled`) and MovingDeclared (`MovingDeclared._settle`) use one loop
-  (`departure.settle`): a store whose rates with it held move it off its bound is released, and the
+  (`surfaces.held_flags`): a store whose rates with it held move it off its bound is released, and the
   rates are found again. Where its rates with it free move it back past the bound that it left, no
   rates hold just after the moment, and the run stops by name
   ([change 10](../design/decisions.md#change-10)). A store on both of its bounds leaves only the one

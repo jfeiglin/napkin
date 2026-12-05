@@ -83,13 +83,13 @@ def _rates(instance, t, y):
     stops the run (`bad_setting`), and the field has no value there. The evaluations count for no
     budget of the run, as the evaluations of the record do.
 
-    This function reads the internals of the instance (`choose`, `sides`, `clock`, the flags of the
+    This function reads the internals of the instance (`choose`, `rest`, the flags of the
     stores on their bounds, `select`, `field`, `below`, `_test_requests`, `evaluations`). It waits for a
     public operation of `Way`, `rates(t, y)`, with this meaning, that leaves the state of the instance
     as it was."""
     evaluations = instance.evaluations
     instance.choose({})
-    instance.sides, instance.clock = (), None
+    instance.rest = None
     instance.lower_flags = np.zeros(len(instance.stores), dtype=bool)
     instance.upper_flags = np.zeros(len(instance.stores), dtype=bool)
     instance.below = False

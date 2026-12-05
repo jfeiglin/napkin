@@ -96,6 +96,8 @@ KINDS = (
     'settle',
     'contact',
     'rate_unresolved',  # A committed step whose explicit-time input could not be bounded.
+    'rest',  # A segment that rests on a switch, with its alpha (docs/design/decisions.md, change 38).
+    'repel',  # A segment that leaves a switch whose two sides move the state away, by the side rule.
 )
 
 

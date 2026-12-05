@@ -33,7 +33,6 @@ ELSEWHERE = {
     'napkin.engine.timeline.record._NeedsHistory': 'a signal',
     'napkin.engine.timeline.record._Pending': 'a signal',
     'napkin.engine.timeline.sparse._RateSample': 'a signal',
-    'napkin.engine.continuous.integrate._Exceeded': 'a signal',
     # The solve library imports of the engine only its numbers (`numerics`), not its failures: it has
     # its own failure, with its own names (solve/failures.py), which a declared solver gives the kind
     # solve_failed, and its own signals.
@@ -194,6 +193,10 @@ _SOLVE = (
     'solve library (`SolveFailure`) in its words only'
 )
 _AT_WORK = 'the file of a package at work: the final sweep moves it onto the kinds'
+_SWITCHES = (
+    'the message names the switches as the trace does (`surfaces.text`), and the case of '
+    '`sliding_undetermined` that stops the run, only in its words'
+)
 WORDS = {
     'tests/core/test_notation.py::test_each_message_that_quotes_an_expression_writes_it_as_the_model_does': (
         _TEXT
@@ -218,9 +221,6 @@ WORDS = {
     ),
     'tests/engine/solver_flow_scale_cases.py::_observation': _SOLVE,
     'tests/engine/solver_scale_cases.py::_probe': _SOLVE,
-    'tests/engine/test_chattering.py::test_a_tank_that_starts_empty_on_its_condition_stops_with_chattering': (
-        _AT_WORK
-    ),
     'tests/engine/test_chattering.py::test_a_run_of_steps_too_short_to_tell_apart_stops_the_run_as_stalled': (
         _AT_WORK
     ),
@@ -228,6 +228,12 @@ WORDS = {
         _AT_WORK
     ),
     'tests/engine/test_switch_segments.py::test_an_authored_negative_request_on_the_new_side_still_fails': _AT_WORK,
+    'tests/engine/test_surfaces.py::test_switches_that_rest_at_once_with_no_unique_average_stop_the_run_by_name': (
+        _SWITCHES
+    ),
+    'tests/engine/test_surfaces.py::test_two_switches_on_one_surface_have_no_unique_average_and_stop_the_run_by_name': (
+        _SWITCHES
+    ),
     'tests/engine/test_sharing_plan.py::test_a_part_that_fails_fails_again_at_the_next_instant_of_its_structure': (
         _AT_WORK
     ),
@@ -246,7 +252,7 @@ def _simulation_error(node):
 def _text(node, texts):
     """Whether an expression gives words: a string, an f-string or a name bound to one, apart from a
     name of the program (`_path`). The arguments of a call are not looked into: a test may compare a
-    message with what the engine's own text gives (`departure.no_rates`)."""
+    message with what the engine's own text gives (`surfaces.no_rates`)."""
     if isinstance(node, ast.Constant):
         return isinstance(node.value, str) and not _path(node.value)
     if isinstance(node, ast.JoinedStr):
@@ -414,7 +420,7 @@ def test_the_scan_finds_a_test_that_matches_the_words_of_a_failure(snippet):
         "assert record.failure.detail('kind') == 'evaluation'",
         "assert 'tank.water' in record.failure.detail('message')",
         "with pytest.raises(SimulationError) as stopped:\n    run()\nassert stopped.value.kind == 'frozen'",
-        "assert str(stopped.value) == departure.no_rates('s', True)",
+        "assert str(stopped.value) == surfaces.no_rates('s', True)",
         "assert any(name in record.failure.detail('message') for name in names)",
         "with pytest.raises(ValueError, match='a division by zero'):\n    run()",
     ],

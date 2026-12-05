@@ -41,11 +41,12 @@ import math
 import numpy as np
 
 from ...core import expr as nodes
-from .. import departure, sharing
+from .. import sharing
 from ..allocation import StockFaces
 from ..continuous.transfers import HeldAmounts
 from ..failures import SimulationError
 from ..requests import requests, within_band
+from ..surfaces import held_net
 from .contacts import continued_lines, put_lines
 from .family import Columns, due_through
 from .network import BACKWARD, FORWARD, IN, OUT, SIDES, Asked, Instant, network_of
@@ -327,7 +328,7 @@ class Lines(Way):
             if low or high:
                 # A store at its bound, held or released (`Instant.settle`): a rate within the
                 # roundoff of its flows holds it there, at a rate of zero (`books.py`).
-                slope = departure.rate(slope, inflow + outflow, lambda: (incoming, outgoing))
+                slope = held_net(slope, inflow + outflow, lambda: (incoming, outgoing))
                 if (low and slope < 0) or (high and slope > 0):
                     raise SimulationError(
                         f'{self.stores[s]}: local sharing moves it past its bound at {t:g} h',

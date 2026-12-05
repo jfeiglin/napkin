@@ -217,6 +217,42 @@ def test_a_declared_limit_falls_to_zero_on_its_incoming_segment(source):
     assert rate.values == pytest.approx((1 / 2, 0, 0))
 
 
+def test_a_declared_limit_that_falls_to_zero_on_a_curve_ends_its_segment_at_the_switch():
+    """The meter fills at 2t L/h, so the limit `fmax(0 L/h, 1 L/h - meter/h)` is 1 - t² L/h and
+    reaches zero at 1 h on a curve. The segment holds the branch 1 L/h - meter/h, which has no answer
+    past the switch (the drain cannot run below zero), and the straight line of a step reaches the
+    switch later than the curve. At a trial state past the switch the program's own branches answer
+    (`MovingDeclared._trial`), so the step goes on and the segment ends at the switch: the tank
+    delivers 1/2 - 1/24 = 11/24 L by 1/2 h and 2/3 L in total."""
+    b = Builder({'h': {'time': 1}, 'L': {'volume': 1}})
+    tank = named('tank')
+    b.entity(
+        'tank',
+        value('water', 'L', 10, lower=0),
+        value('meter', 'L', 0),
+        flow('tick', SOURCE, this.meter, request=formula(2 * t * q(1, 'L/h/h'))),
+        flow('drain', this.water, SINK, request=q(4, 'L/h')),
+    )
+    b.entity(
+        'owner',
+        solver(
+            'share',
+            given('out', tank.drain),
+            solve_for(local.out.actual_rate),
+            constraint(local.out.actual_rate <= fmax(q(0, 'L/h'), q(1, 'L/h') - tank.meter / q(1, 'h'))),
+            maximize(local.out.actual_rate),
+        ),
+    )
+    model = b.finish()
+    work = Run(Plan.of(model, Configuration(Request(2))))
+    record = work.run()
+    assert record.failure is None
+    assert work.ways.instance_of('tank.water').method == 'moving_declared'
+    water, rate = read(record, model, ['tank.water', 'tank.drain.actual_rate'], [0.5, 1, 2])
+    assert water.values == pytest.approx((10 - 11 / 24, 10 - 2 / 3, 10 - 2 / 3), abs=1e-8)
+    assert rate.values == pytest.approx((3 / 4, 0, 0), abs=1e-8)
+
+
 @pytest.mark.smoke
 def test_a_source_to_sink_pipe_follows_the_moving_rate_of_a_declared_solver():
     """The solver supplies 4 − t L/h and the independent pipe asks for that answer."""

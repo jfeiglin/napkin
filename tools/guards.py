@@ -310,13 +310,6 @@ GUARDS = {
         'tests/engine/test_simultaneous_stock_bounds.py',
         'tests/engine/test_timeline_bounds.py',
     ],
-    'napkin/engine/departure.py': [
-        'tests/engine/test_stock_departure_rule.py',
-        'tests/engine/test_audit_switch_departure.py',
-        'tests/engine/test_contact_departures.py',
-        'tests/engine/test_bound_release.py',
-        'tests/engine/test_departure_once.py',
-    ],
     'napkin/engine/digest.py': [
         'tests/test_store.py',
         'tests/test_api.py',
@@ -434,6 +427,26 @@ GUARDS = {
         'scenarios/cyber_learning_loop/tests/test_loops.py',
         'scenarios/cyber_learning_loop/tests/test_rest_points.py',
     ],
+    'napkin/engine/surfaces.py': [
+        'tests/engine/test_surfaces.py',
+        'tests/engine/test_chattering.py',
+        'tests/engine/test_affine_switch_contact.py',
+        'tests/engine/test_audit_switch_departure.py',
+        'tests/engine/test_clock_moments.py',
+        'tests/engine/test_declared_switches.py',
+        'tests/engine/test_switch_segments.py',
+        'tests/engine/test_switching_surfaces.py',
+        'tests/engine/test_switch_at_segment_start.py',
+        'tests/engine/test_held_branch_velocity.py',
+        'tests/engine/test_moving_key_contact.py',
+        'tests/reference/test_switch_band.py',
+        'tests/audit/test_repro_feedback.py',
+        # The bound of a stock: its release.
+        'tests/engine/test_stock_departure_rule.py',
+        'tests/engine/test_contact_departures.py',
+        'tests/engine/test_bound_release.py',
+        'tests/engine/test_departure_once.py',
+    ],
     'napkin/engine/uncertainty.py': [
         'tests/test_spread.py',
         'tests/architecture/test_hooks.py',
@@ -472,7 +485,10 @@ GUARDS = {
         'tests/engine/test_turning_values.py',
         'tests/engine/test_moving_placement_capacity.py',
     ],
-    'napkin/engine/continuous/integrate.py': ['tests/engine/test_resolution.py'],
+    'napkin/engine/continuous/integrate.py': [
+        'tests/engine/test_resolution.py',
+        'tests/engine/test_switching_surfaces.py',
+    ],
     # The one integration loop: who makes and steps a solver, the step cap, the resumed steps.
     'napkin/engine/continuous/loop.py': [
         'tests/engine/test_checkpoints.py',
