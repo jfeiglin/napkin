@@ -1118,6 +1118,34 @@ def claimed_twice():
     return 'priority_item', 'priority(...) names each flow once'
 
 
+def no_value(name):
+    """A value with no starting value: no initializer, and no member, row or argument gives it one
+    (D4). The analysis refuses it at a member, at its line with no column, and for an entity's value,
+    whose only member is the entity, at the value's line."""
+    return 'no_value', f'{name!r} has no starting value'
+
+
+def link_unset(name):
+    """A link that names no member, since there is no none value. The analysis refuses it at the
+    member, at its line with no column."""
+    return 'link_unset', f'the link {name!r} names no member: there is no none value'
+
+
+def reversed_interval(what, ends=()):
+    """An interval whose two ends, fixed when the model compiles, are reversed (`what`: the range of a
+    value, the domain of an unknown, the interval of a test; `ends`: the two ends as the text writes
+    them). The analysis refuses it at the interval, inside its line."""
+    shown = f': [{ends[0]}, {ends[1]}]' if ends else ''
+    return 'range', f'{what} is reversed{shown}'
+
+
+def outside_range(value, side, name):
+    """A value fixed when the model compiles (`value`, as it is written) above or below (`side`) the
+    range of the value `name`. The analysis refuses one that it places inside a line: a member's own
+    value, a cell, the constant of an option, the starting value of an unknown."""
+    return 'range', f'{value} is {side} the range of {name}'
+
+
 def unitless_rate(flow):
     """A flow whose rates have no unit: no end is a store and no setting is written with its unit.
     The analysis gives a flow the type of its rates, so it refuses one with none."""
@@ -1219,13 +1247,9 @@ class _Checker(Resolver):
                 )
         for value in template.values:
             if value.kind == p.LINK and member.link(value.name) is None:
-                self.fail(
-                    'link_unset',
-                    member.id,
-                    f'the link {value.name!r} names no member: there is no none value',
-                )
+                self.fail(*_at(member.id, link_unset(value.name)))
             elif value.kind != p.LINK and value.init is None and member.value(value.name) is None:
-                self.fail('no_value', member.id, f'{value.name!r} has no starting value')
+                self.fail(*_at(member.id, no_value(value.name)))
 
     # ---- values -------------------------------------------------------------------------------------
 
@@ -1274,7 +1298,7 @@ class _Checker(Resolver):
             if value.init is not None:
                 self.fail('kind', where, f'{value.name!r} takes its value from its argument or its row')
         elif value.init is None and members is None:
-            self.fail('no_value', where, f'{value.name!r} has no starting value')
+            self.fail(*_at(where, no_value(value.name)))
         elif value.init is not None:
             self.init(value, value.init, scope, where)
         for bound in (value.lower, value.upper, value.scale):
@@ -1301,7 +1325,7 @@ class _Checker(Resolver):
             else self.literals.value(value.scale.node)
         )
         if isinstance(floor, Fraction) and self.literals.ordered('gt', lo, hi, floor=abs(floor)):
-            self.fail('range', value.origin, f'the range of {value.name} is reversed')
+            self.fail(*_at(value.origin, reversed_interval(f'the range of {value.name}')))
 
     def init(self, value, init, scope, where):
         """An initializer of a value: its form must fit the value's kind."""
@@ -1377,7 +1401,7 @@ class _Checker(Resolver):
             floor = declared_unit.scale if value.scale is None else exact(value.scale)
             side = outside_authored_range(Numerics().comparison_factor, at, low, high, floor)
             if side:
-                self.fail('range', where, f'the initial value is {side} the range of {value.name}')
+                self.fail(*_at(where, outside_range('the initial value', side, value.name)))
 
     def type(self, value_type, where):
         if isinstance(value_type, p.Number):

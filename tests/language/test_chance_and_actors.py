@@ -61,8 +61,9 @@ def test_distribution_keeps_the_exact_converted_parameter_in_its_artifact_and_su
     assert endpoint == Fraction(token) * 24
     with pytest.raises(LanguageError) as caught:
         compiled(text.rstrip() + ' in [0 h, 24 h]\n')
+    # 1.00000000000000001 day is a little more than 24 h, which a range up to 24 h does not hold.
     (problem,) = caught.value.problems
-    assert problem.code == 'range' and '24.00000000000000024' in problem.message
+    assert (problem.code, problem.line, problem.column) == ('range', 2, 5)
 
 
 def test_distribution_parameter_rules_compare_the_written_numbers():

@@ -145,8 +145,15 @@ def test_a_distribution_converts_its_arguments_to_one_unit():
 
 
 def test_an_input_range_must_hold_the_support_of_its_distribution():
-    refused('input x = uniform(1 h, 3 h).draw() in [2 h, 12 h]\n', 'range', 1)
-    refused('input x = normal(2 h, 1 h).draw() in [0 h, 12 h]\n', 'range', 1)
+    """The analysis keeps a written range; that it holds the support is the program's rule, which the
+    compiler refuses at the input."""
+    for text in (
+        'input x = uniform(1 h, 3 h).draw() in [2 h, 12 h]\n',
+        'input x = normal(2 h, 1 h).draw() in [0 h, 12 h]\n',
+    ):
+        with pytest.raises(LanguageError) as caught:
+            compile_text(text, UNITS)
+        assert [(p.code, p.line, p.column) for p in caught.value.problems] == [('range', 1, 1)]
     value = root('input x = uniform(1 h, 3 h).draw() in [1 h, 12 h]\n', 'x')
     assert value.upper == s.Const(12, value.type)
 

@@ -182,7 +182,7 @@ from ..core.comparisons import outside_authored_range
 from ..core.expr import DEEPEST
 from ..core.fold import walked
 from ..core.literals import Literals
-from ..core.units import authored_decimal, dimension_power, rational, scale_of, support_fits
+from ..core.units import authored_decimal, dimension_power, rational, scale_of
 from ..program.check import (
     DISTRIBUTION_PARAMETERS,
     chosen_kind,
@@ -190,10 +190,14 @@ from ..program.check import (
     declared_twice,
     distribution_rule,
     fixed_end,
+    link_unset,
     no_claim,
     no_endpoint,
     no_store,
+    no_value,
+    outside_range,
     parameter_end,
+    reversed_interval,
     solver_part,
     unitless_rate,
 )
@@ -2615,12 +2619,6 @@ class Resolver:
     def declaration(self, path, scope, node):
         declared, retained = (None, False) if node.type is None else self.declared_type(node.type)
         template = scope.owner in self.templates
-        if scope.event is not None and node.value is None:
-            self.fail(
-                'no_value',
-                f'{node.name} is a local of an event, which has its starting value: {node.name}: type = value',
-                node,
-            )
         if node.value is None:
             if isinstance(declared, Ent):
                 if not template:
@@ -2631,14 +2629,16 @@ class Resolver:
                         node,
                     )
                 return self.finish(path, scope, node, LINK, declared, None)
-            if template and declared is not None and not retained:
+            if (template or scope.event is not None) and declared is not None and not retained:
+                # A member gives a template's value its starting value; that a local of an event
+                # has one is the program's rule (`no_value`), which its checker refuses at the local.
                 kind = (
                     COLLECTION if isinstance(declared, Many) else INPUT if node.modifier == 'input' else STATE
                 )
                 return self.finish(path, scope, node, kind, declared, None)
-            self.fail(
-                'no_value', f'{node.name} has no starting value: an annotation gives no value (D4)', node
-            )
+            # The entity is the only member of its value, and the checker would refuse it at the
+            # entity's line: refused here, at the value's, by the program's rule.
+            self.fail(*no_value(node.name), node)
         unit = declared if isinstance(declared, (Num, EnumOf, Dist)) else None
         kind, init = self.initializer(node, scope, declared, retained, unit)
         value_type = init.type if declared is None else declared
@@ -2735,7 +2735,7 @@ class Resolver:
             and isinstance(init.type, Num)
             and isinstance(init.source, Distribution)
         ):
-            lower, upper = self.support(init.source, lower, upper, node)
+            lower, upper = self.support(init.source, lower, upper)
         found = DeclaredValue(
             path,
             node.name,
@@ -2821,11 +2821,7 @@ class Resolver:
             _written(end) if isinstance(end, Const) else written_as(text)
             for end, text in zip((lower, upper), written)
         ]
-        self.fail(
-            'range',
-            f'{what} is reversed: [{shown[0]}, {shown[1]}]: an interval runs from its lower end to its upper end',
-            node,
-        )
+        self.fail(*reversed_interval(what, shown), node)
 
     def within(self, found, value, node):
         """A value fixed when the model compiles (a starting value, a member's own value, a cell, the
@@ -2846,7 +2842,7 @@ class Resolver:
                 if isinstance(found, Const)
                 else (f'{_fraction_text(at / self.scale(value.type))} {value.type.unit}'.strip())
             )
-            self.fail('range', f'{shown} is {side} the range of {value.name}', node)
+            self.fail(*outside_range(shown, side, value.name), node)
 
     def categorical(self, node, expected):
         """`categorical(FIXED: 0.7, FAILED: 0.3)`: a weight, a plain number written in place, for each
@@ -2942,26 +2938,16 @@ class Resolver:
             self.fail('distribution', f'{written_as(node)}: {node.function}({names}) needs {broken}', node)
         return Distribution(node.function, tuple(params), Dist(target))
 
-    def support(self, source, lower, upper, node):
-        """The range of an input whose default draws: the written range, which must hold the support
-        of the distribution, or the support of a bounded distribution."""
-        unit = source.type.of
+    def support(self, source, lower, upper):
+        """The range of an input whose default draws: the written range, or the support of a bounded
+        distribution. That a written range holds the support is the program's rule (`range`), which its
+        checker refuses at the input."""
+        if lower is not None or upper is not None:
+            return lower, upper
         ends = numeric_support(source.family, source.params)
-        if lower is None and upper is None:
-            if math.inf in ends:
-                return None, None
-            return Const(ends[0], unit), Const(ends[1], unit)
-        lo = self.exact(lower) if lower is not None else None
-        hi = self.exact(upper) if upper is not None else None
-        if not support_fits(ends, self.scale(unit), lo, hi):
-            shown = [_fraction_text(part) if isinstance(part, Fraction) else str(part) for part in ends]
-            self.fail(
-                'range',
-                f'the range of {node.name} must hold the support of its distribution, '
-                f'[{shown[0]}, {shown[1]}] {unit.unit}'.rstrip(),
-                node,
-            )
-        return lower, upper
+        if math.inf in ends:
+            return None, None
+        return Const(ends[0], source.type.of), Const(ends[1], source.type.of)
 
     def drawn(self, node, scope, expected):
         """`d.draw()`: of a distribution written in place (its value arguments take the unit of the
@@ -3837,16 +3823,10 @@ class Resolver:
                 continue
             if value.init is not None:
                 continue
-            if value.kind == LINK:
-                message = (
-                    f'{member.path} sets no {value.name}: a link names a member, and there is no none value'
-                )
-                self.report('link_unset', message, member.line, 0, member.file)
-            else:
-                message = (
-                    f'{member.path} gives no {value.name}, which {member.template} leaves without a value'
-                )
-                self.report('no_value', message, member.line, 0, member.file)
+            # The program's rules (`check.link_unset`, `check.no_value`), at the member's line with no
+            # column, as a member is refused for what it does not write.
+            refusal = link_unset(value.name) if value.kind == LINK else no_value(value.name)
+            self.report(*refusal, member.line, 0, member.file)
 
     # ---- tables ------------------------------------------------------------------------------------
 

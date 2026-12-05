@@ -310,7 +310,7 @@ def refused(text, code, line=None):
         ('x = formula(sum(Pumps.instances.rate))', 'unknown_name', 'did you mean Pump'),
         ('main = pump_a', 'link', 'a link belongs to an entity or a template'),
         ('holder:\n    first: Pump', 'link', 'names no member'),
-        ('other: Station\n    primary = pump_a', 'link_unset', 'sets no backup'),
+        ('other: Station\n    primary = pump_a', 'link_unset', None),
         ('other: Station\n    primary = station\n    backup = pump_b', 'type', 'a member of Pump'),
         (
             'other: Station\n    primary = pump_a.flow_max\n    backup = pump_b',
@@ -325,8 +325,13 @@ def refused(text, code, line=None):
     ],
 )
 def test_a_collection_a_link_or_a_member_is_refused_with_its_code(line, code, words):
+    """`words` is None for a refusal in the program's words, which the test does not read: a member
+    is refused at its first line, with no column."""
     found = refused(PUMPS.rstrip(' ') + textwrap.indent(line, '    ') + '\n', code)
-    assert words in found.message, found
+    if words is None:
+        assert (found.line, found.column) == (PUMPS.count('\n') + 1, 0), found
+    else:
+        assert words in found.message, found
 
 
 def test_a_starting_value_outside_its_range_is_refused():

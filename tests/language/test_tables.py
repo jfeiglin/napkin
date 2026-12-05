@@ -257,7 +257,7 @@ WRONG = [
         'no_value',
         'tanks.csv',
         2,
-        'gives no depth',
+        None,
     ),
     (
         '\n'.join(row.rpartition(',')[0] for row in TABLE.splitlines()) + '\n',
@@ -265,7 +265,7 @@ WRONG = [
         'link_unset',
         'tanks.csv',
         2,
-        'sets no pool',
+        None,
     ),
     (TABLE, MODEL + 'total = sum(tanks.held)\n', 'unknown_name', '', 22, 'Tank.instances.held'),
     (TABLE, MODEL + 'first = formula(tanks.nort.held)\n', 'unknown_name', '', 22, 'did you mean north?'),
@@ -277,7 +277,9 @@ def test_a_wrong_table_is_refused_at_its_file_and_its_line(table, text, code, fi
     problems = refused(text, table)
     found = [problem for problem in problems if problem.code == code]
     assert found, problems
-    assert (found[0].file, found[0].line) == (file, line) and words in found[0].message, found[0]
+    # `words` is None for a refusal in the program's words, which the test does not read.
+    assert (found[0].file, found[0].line) == (file, line), found[0]
+    assert words is None or words in found[0].message, found[0]
 
 
 @pytest.mark.parametrize(('column', 'unit'), [('amount: L', ''), ('amount', ' L')])
