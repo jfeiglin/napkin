@@ -115,12 +115,13 @@ the tests that a new function needs. Do these steps in order:
 5. Check the analyses that the engine keeps of its own. The engine reads the rest from the
    contract: the linear form of a rate of compartments (`engine/continuous/kernels.py`), of a side
    of a watched comparison (`engine/timeline/triggers.py`) and of a value of a declared solver
-   (`engine/timeline/former.py`) is `core/linear.py`, and the corners that a run finds are the
+   (`engine/timeline/former.py`) is `core/linear.py`, the sign of a rate that is zero for a segment
+   (`engine/continuous/kernels.py`) is `core/signs.py`, and the corners that a run finds are the
    `switches` of the contract (`engine/continuous/integrate.py`, `engine/timeline/record.py`,
    `engine/surfaces.py`). These three name the functions that they read; any other function stays
-   right there, but can be slower (`REMAINING` in `tests/architecture/test_fold.py` holds the first
-   two):
-   - `Classifier._proven_zero` in `engine/continuous/kernels.py`: a rate that is zero for a
+   right there, but can be slower (`REMAINING` in `tests/architecture/test_fold.py` holds the
+   second):
+   - `Classifier._safe` in `engine/continuous/kernels.py`: a rate of sign zero has a value through a
      segment, so that the segment can take a closed form of compartments;
    - `_clock_polynomial` in `engine/continuous/transfers.py`: a rate that is a polynomial in the
      clock;

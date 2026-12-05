@@ -53,7 +53,7 @@ from .scipy_adapter import end_at, next_step, restart_newton, retry_shorter, sna
 
 # What an evaluation of the rates raises where it fails: a value that cannot be evaluated, a setting that
 # the run refuses (a capacity below zero), a problem with no answer.
-FAILED = (SimulationError, ExpressionError, ArithmeticError, ValueError)
+FAILED = (SimulationError, ExpressionError, ArithmeticError)
 # The kind of the event of a watch where the sharing of a step changes which limit binds: the values of
 # the flows have a kink there (`Sparse._kinks`). It ends the step, and the segment goes on.
 KINK = 'kink'

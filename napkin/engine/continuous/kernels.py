@@ -17,7 +17,7 @@ import numpy as np
 
 from ...core import expr as nodes
 from ...core import linear as forms
-from ...core import ops
+from ...core import ops, signs
 from ...core.errors import ExpressionError
 from ...core.fold import PARTS, walked
 from ...expressions import evaluate, names_in
@@ -158,19 +158,35 @@ class MatrixExponential:
         return state
 
 
+# The operations that have a value wherever their arguments have one (`Classifier._safe`). An exponential
+# is not one: it makes a number too large to hold of a small argument (`exp(710)`).
+_SAFE = frozenset({'neg', 'pos', 'not', 'add', 'sub', 'mul', 'min', 'max', 'abs', 'sum'})
+# The comparisons with zero after which a branch knows that the compared part is not zero.
+_NONZERO_AFTER = frozenset({'gt', 'lt', 'ne'})
+
+
 class Classifier:
     """What moves in one segment. A flow that carries nothing in the current discrete mode leaves its
     quantities stationary; an expression that reads only stationary names does not move. The
     classification is syntactic: no probe guesses it. Its proofs follow the formulas that an
-    expression reads on the driver of every walk of the graph (`fold.walked`), as the compartment's
-    affine forms do, so a chain of formulas is no limit."""
+    expression reads on the drivers of the core (`fold.fold`, `fold.walked`), as the compartment's
+    affine forms do, so a chain of formulas is no limit.
+
+    A rate is zero for the segment (`proven_zero`) where its sign is zero (`core/signs.py`), and each part
+    that the run evaluates has a value through the segment (`_safe`). The second rule is no sign: a sign
+    is of the values that a part has, and says nothing where the part has none. The run evaluates each
+    part of a rate on the branch that it takes, and a closed form evaluates none, so it must not hide the
+    failure of one (a divisor that reaches zero): `_safe` is the one place of that rule."""
 
     def __init__(self, system, run, environment):
         s = self.system = system
         self.dynamic_dependencies = s.evolving | {'t'}
         self.env = environment(run.time, run.y)  # time and state are fixed for this classification
-        self._zero = {}  # valid while dynamic_dependencies is unchanged
-        self._proving = set()  # the formulas that a proof that a rate is zero is on the way through
+        # The sign of each node (`signs.of`) and whether each formula has a value with the facts of a
+        # branch (`_safe`): both valid while dynamic_dependencies is unchanged.
+        self._signs, self._domains = {}, {}
+        # The formulas on the way to this one, of a sign and of a domain: guards, as a plan has no cycle.
+        self._inlined, self._proving = set(), set()
         # Propagate states proven stationary in the current discrete mode.
         # A state may occur in another expression yet remain constant until the
         # next event; treating every declared derivative as permanently dynamic
@@ -182,7 +198,7 @@ class Classifier:
         # carriers.
         held = s.evolving - self.dynamic_dependencies
         if held and any({s.flows[key].source, s.flows[key].target} & held for key in self.carriers(bounds)):
-            self.dynamic_dependencies, self._zero = s.evolving | {'t'}, {}
+            self.dynamic_dependencies, self._signs, self._domains = s.evolving | {'t'}, {}, {}
             self._stationary(bounds, lambda blocked: self.carriers(bounds).__contains__)
 
     def _asks(self, blocked):
@@ -221,10 +237,12 @@ class Classifier:
             # A proof reads the moving names only through the names that its expression reads (its
             # parts and the formulas that it calls read no others), so only a proof whose expression
             # reads a name that has just stopped moving can change.
-            self._zero = {
-                key: proved
-                for key, proved in self._zero.items()
-                if s.expanded_frozen(key[0]).isdisjoint(stationary)
+            still = s.expanded_frozen
+            self._signs = {
+                node: sign for node, sign in self._signs.items() if still(node).isdisjoint(stationary)
+            }
+            self._domains = {
+                key: shown for key, shown in self._domains.items() if still(key[0]).isdisjoint(stationary)
             }
 
     def carriers(self, active_bounds):
@@ -279,142 +297,130 @@ class Classifier:
         return found
 
     def proven_zero(self, expr):
-        """Whether an expression (a node) is proved zero in this segment. The formulas that it reads
-        are followed with no recursion (`fold.walked`), so a chain of them is no limit."""
-        return walked(self._zero_of(expr, frozenset()))
+        """Whether an expression (a node) is zero through this segment (see the class). The formulas
+        that it reads are followed with no recursion (`fold.fold`, `fold.walked`), so a chain of them is
+        no limit."""
+        if signs.of(expr, self._known, self._test, self._signs) != 0:
+            return False
+        return walked(self._safe(expr, frozenset()))
 
-    def _zero_of(self, node, assumptions):
-        """The computation of `proven_zero`, kept for each node and assumptions (the nodes that a
-        branch knows not to be zero): an acyclic graph of formulas (a plan refuses a cycle) gives one
-        answer for a node, whatever path reaches it."""
-        key = (node, assumptions)
-        if key not in self._zero:
-            try:
-                self._zero[key] = yield self._proven_zero(node, assumptions)
-            except ExpressionError:
-                # A fixed part that reads a value with none now (on a side that the rate does not
-                # take): nothing is proved.
-                self._zero[key] = False
-        return self._zero[key]
+    def _static(self, node):
+        """Whether the segment moves no name that a part reads, so the part keeps its value of now."""
+        return self.system.expanded_frozen(node).isdisjoint(self.dynamic_dependencies)
 
-    def _proven_zero(self, node, assumptions):
-        """Prove inactive rates zero while preserving arithmetic domains, as a computation of
-        `fold.walked`: each part, and each formula that a part reads, is one that it yields."""
+    def _now(self, node):
+        """The value of a part now, or None where it has none."""
+        try:
+            return evaluate(node, self.env, self.system.units)
+        except ExpressionError:
+            return None
+
+    def _known(self, node):
+        """What the sign of an expression reads of the segment (`signs.of`): a part that the segment does
+        not move has the sign of its value now; a store, the sign that its bounds give; a formula, the
+        sign of its expression, in its place."""
         s = self.system
-        units, index, lower, computed = s.units, s.index, s.lower, s.computed
-        env = self.env
-        dynamic_dependencies = self.dynamic_dependencies
-        proving = self._proving  # the formulas on the way to this one: a guard, as a plan has no cycle
+        if self._static(node):
+            value = self._now(node)
+            real = isinstance(value, (int, float)) and value == value  # not a text, nor NaN
+            return signs.of_number(value) if real else None
+        if isinstance(node, nodes.Ref):
+            name = node.name
+            if name in s.index:
+                i = s.index[name]
+                return 1 if s.lower[i] >= 0 else -1 if s.upper[i] <= 0 else None
+            if name in s.computed and name not in self._inlined:
+                return self._formula(name)
+            return None
+        return PARTS
 
-        def static(n):
-            return s.expanded_frozen(n).isdisjoint(dynamic_dependencies)
+    def _formula(self, name):
+        """The sign of a formula's expression, folded in the place of a reference to it."""
+        self._inlined.add(name)
+        try:
+            return (yield self.system.computed[name])
+        finally:
+            self._inlined.discard(name)
 
-        def safe(n):
-            if isinstance(n, (nodes.Const, nodes.Ref)):
-                return True
-            if isinstance(n, nodes.Unary):
-                return safe(n.operand)
-            if isinstance(n, nodes.Binary) and n.op in ('add', 'sub', 'mul'):
-                return safe(n.left) and safe(n.right)
-            if isinstance(n, nodes.Binary) and n.op == 'div':
-                return safe(n.left) and safe(n.right) and fixed_nonzero(n.right)
-            if isinstance(n, nodes.Call) and n.function in ('min', 'max', 'abs'):
-                return all(safe(a) for a in n.args)
-            return static(n)
+    def _test(self, node):
+        """The yes/no of a test that the segment does not move, or None."""
+        if not self._static(node):
+            return None
+        value = self._now(node)
+        return None if value is None else bool(value)
 
-        def nonnegative(n, visiting=frozenset()):
-            if static(n):
-                return evaluate(n, env, units) >= 0
-            if isinstance(n, nodes.Ref):
-                name = n.name
-                if name in index:
-                    return lower[index[name]] >= 0
-                if name in computed and name not in visiting:
-                    return (yield nonnegative(computed[name], visiting | {name}))
-            if isinstance(n, nodes.Binary):
-                if n.op in ('add', 'mul'):
-                    return (yield nonnegative(n.left, visiting)) and (yield nonnegative(n.right, visiting))
-                if n.op == 'div':
-                    return (
-                        (yield nonnegative(n.left, visiting))
-                        and static(n.right)
-                        and evaluate(n.right, env, units) > 0
-                    )
-            if isinstance(n, nodes.Call) and n.function in ('max', 'min'):
-                wanted = n.function == 'max'  # an argument that decides: any for max, all for min
-                for a in n.args:
-                    if bool((yield nonnegative(a, visiting))) == wanted:
-                        return wanted
-                return not wanted
-            if isinstance(n, nodes.IfElse):
-                if static(n.test):
-                    return (yield nonnegative(n.body if evaluate(n.test, env, units) else n.orelse, visiting))
-                return (yield nonnegative(n.body, visiting)) and (yield nonnegative(n.orelse, visiting))
+    def _fixed_nonzero(self, node):
+        """Whether a part keeps a value of now that is not zero."""
+        if not self._static(node):
             return False
+        value = self._now(node)
+        return value is not None and value != 0
 
-        def fixed_nonzero(n):
-            """A denominator fixed in the segment and not zero."""
-            return static(n) and evaluate(n, env, units) != 0
-
-        def formula(name, facts):
-            proving.add(name)
-            try:
-                return (yield self._zero_of(computed[name], facts))
-            finally:
-                proving.discard(name)
-
-        def zero(n, facts):
-            if static(n):
-                return evaluate(n, env, units) == 0
-            if isinstance(n, nodes.Ref):
-                name = n.name
-                if name in computed and name not in proving:
-                    return (yield formula(name, facts))
+    def _safe(self, node, facts):
+        """Whether a part has a value at each time of the segment where the run evaluates it, as a
+        computation of `fold.walked` (see the class). `facts` holds the parts that its branch knows not
+        to be zero: in `y / x if x > 0 else 0`, the divisor of the body. A part that the segment does not
+        move has its value of now, and a formula the value of its expression. Each other part needs
+        arguments with a value, and an operation that has a value wherever its arguments have one
+        (`_SAFE`), a quotient whose divisor is not zero (fixed, or by a fact), a power that its contract
+        admits (`_power_held`), or a choice whose branches have one; any other operation is not shown to
+        have a value. Each formula is shown once for each set of facts (`_domains`)."""
+        if self._static(node):
+            return True
+        if isinstance(node, nodes.Ref):
+            name = node.name
+            computed = self.system.computed
+            if name not in computed:
+                return True
+            if name in self._proving:
+                return False  # a guard: a plan has no cycle
+            key = (computed[name], facts)
+            if key not in self._domains:
+                self._proving.add(name)
+                try:
+                    self._domains[key] = yield self._safe(computed[name], facts)
+                finally:
+                    self._proving.discard(name)
+            return self._domains[key]
+        operation = ops.operation_of(node)
+        if operation == 'if':
+            taken = self._test(node.test)
+            if taken is not None:
+                return (yield self._safe(node.body if taken else node.orelse, facts))
+            if self._static(node.test):
+                return False  # a fixed test with no value now
+            known = facts | self._nonzero_after(node.test)
+            return (yield self._safe(node.body, known)) and (yield self._safe(node.orelse, facts))
+        if operation == 'div':
+            if not (node.right in facts or self._fixed_nonzero(node.right)):
                 return False
-            if isinstance(n, nodes.Unary):
-                return (yield zero(n.operand, facts))
-            if isinstance(n, nodes.Binary):
-                if n.op == 'mul':
-                    return ((yield zero(n.left, facts)) and safe(n.right)) or (
-                        (yield zero(n.right, facts)) and safe(n.left)
-                    )
-                if n.op in ('add', 'sub'):
-                    return (yield zero(n.left, facts)) and (yield zero(n.right, facts))
-                if n.op == 'div':
-                    nonzero = n.right in facts or fixed_nonzero(n.right)
-                    return nonzero and (yield zero(n.left, facts))
-            if isinstance(n, nodes.IfElse):
-                if static(n.test):
-                    return (yield zero(n.body if evaluate(n.test, env, units) else n.orelse, facts))
-                body_facts = set(facts)
-                test = n.test
-                if (
-                    isinstance(test, nodes.Compare)
-                    and len(test.ops) == 1
-                    and test.ops[0] in ('gt', 'lt', 'ne')
-                    and static(test.operands[1])
-                    and evaluate(test.operands[1], env, units) == 0
-                ):
-                    body_facts.add(test.operands[0])
-                return (yield zero(n.body, frozenset(body_facts))) and (yield zero(n.orelse, facts))
-            if isinstance(n, nodes.Call) and n.function == 'min':
-                for a in n.args:
-                    if (yield zero(a, facts)):
-                        break
-                else:
-                    return False
-                for a in n.args:
-                    if not (yield nonnegative(a)):
-                        return False
-                return True
-            if isinstance(n, nodes.Call) and n.function == 'max':
-                for a in n.args:
-                    if not (yield zero(a, facts)):
-                        return False
-                return True
+        elif operation == 'pow':
+            if not self._power_held(node.left, node.right):
+                return False
+        elif operation not in _SAFE:
             return False
+        for part in node.children:
+            if not (yield self._safe(part, facts)):
+                return False
+        return True
 
-        return (yield zero(node, assumptions))
+    def _power_held(self, base, exponent):
+        """Whether a power has a value by its contract (`ops.OPERATIONS['pow']`) and is not too large to
+        hold: a fixed exponent from 0 to 1, so that the size of the power is at most 1 or the size of its
+        base (a larger exponent makes a number too large to hold of a small base: `2 ** 1024`), and a
+        base that is never below zero (`signs.of`) unless the exponent is 0 or 1."""
+        power = self._now(exponent) if self._static(exponent) else None
+        if not (isinstance(power, (int, float)) and 0 <= power <= 1):
+            return False
+        return power in (0, 1) or signs.of(base, self._known, self._test, self._signs) in (0, 1)
+
+    def _nonzero_after(self, test):
+        """The part that a test `x > 0`, `x < 0` or `x != 0` (with a fixed zero) knows not to be zero on
+        its branch, as a set."""
+        if not (isinstance(test, nodes.Compare) and len(test.ops) == 1 and test.ops[0] in _NONZERO_AFTER):
+            return frozenset()
+        left, right = test.operands
+        return frozenset((left,)) if self._static(right) and self._now(right) == 0 else frozenset()
 
     def dynamic(self, expr):
         """Whether ``expr`` can change between moments in this segment. The formulas that it reads

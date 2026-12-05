@@ -62,13 +62,6 @@ HOMES = {CORE / 'linear.py', CORE / 'signs.py'}
 # The analyses of the engine that read the operation of a node themselves, and why each stays
 # (docs/extending.md, "A new expression function").
 REMAINING = {
-    'napkin/engine/continuous/kernels.py:_proven_zero': 'that a rate of compartments is zero for a '
-    'segment: it reads the facts of a branch and the domain of a quotient (`safe`), and its sign '
-    '(`nonnegative`) proves another set than core/signs.py (a choice, a min with a zero argument; not '
-    'abs, a difference or a product of two negatives): on the core, other segments would take a '
-    'closed form',
-    'napkin/engine/continuous/kernels.py:zero': 'of `_proven_zero`',
-    'napkin/engine/continuous/kernels.py:nonnegative': 'of `_proven_zero`',
     'napkin/engine/continuous/transfers.py:_clock_polynomial': 'a polynomial in the clock of degree 47 '
     'or less, with exact rational coefficients (the primitive of a pipe): not a linear form',
 }
@@ -310,13 +303,15 @@ def test_one_linear_form_and_one_sign_in_the_core_the_program_and_the_engine():
     assert remaining == set(REMAINING), (
         'a function that reads the operation of a node: ask core/linear.py or core/signs.py'
     )
-    # The proofs, the solver, the compartments of the engine, its triggers and its solvers ask the core.
+    # The proofs, the solver, the compartments of the engine (the form of a rate, and a rate that is zero
+    # for a segment), its triggers and its solvers ask the core.
     assert {
         'napkin/program/proofs.py:linear',
         'napkin/program/proofs.py:sign',
         'napkin/program/proofs.py:_coefficients',
         'napkin/program/solvers.py:_sign',
         'napkin/engine/continuous/kernels.py:linear',
+        'napkin/engine/continuous/kernels.py:proven_zero',
         'napkin/engine/timeline/triggers.py:_affine',
         'napkin/engine/timeline/former.py:_affine_of',
     } <= named

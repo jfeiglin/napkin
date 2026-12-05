@@ -155,7 +155,7 @@ from .plan import (
 from .reads import Reads, lazily
 
 # What evaluating a formula can raise: it then holds `Unavailable` with the reason.
-FAILURES = (ExpressionError, ArithmeticError, ValueError, LookupError, SimulationError)
+FAILURES = (ExpressionError, ArithmeticError, LookupError, SimulationError)
 
 _piece_time = attrgetter('t')
 
