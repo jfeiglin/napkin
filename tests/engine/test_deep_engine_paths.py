@@ -1,7 +1,7 @@
 """The run, its reads and its triggers on chains of thousands of links (re-audit 15, `briefs/audit3.md` E).
 
 The front end compiles a chain of 5,000 links with Python's recursion limit lowered to 400 (agent
-F's rule test). The engine walks the dependency graph on one driver (`walk.walked`); these are the
+F's rule test). The engine walks the dependency graph on one driver (`fold.walked`); these are the
 paths that it may not cover, each on such a chain, with the limit at 400 while the plan is made, the
 run goes and its record is read (the programs are made by the program's builder). Each runs at
 1,500 links (keyed reads at 1,000), several frames a link far beyond the limit, and at 5,000

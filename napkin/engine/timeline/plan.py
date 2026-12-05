@@ -142,6 +142,7 @@ from itertools import pairwise
 from ...core import expr as nodes
 from ...core.comparisons import Binding
 from ...core.errors import ExpressionError
+from ...core.fold import walked
 from ...core.units import rational
 from ...expressions import UnitSystem, evaluate
 from ...program import parts as p
@@ -171,7 +172,6 @@ from ...program.refs import (
     Where,
     spelled,
 )
-from ..continuous.walk import walked
 from ..failures import Outside, SimulationError
 from .collections import Collection, Entries, Keys, MemberFilter, OccurrenceHistory, member_at
 from .floors import Floors

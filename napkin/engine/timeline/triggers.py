@@ -126,11 +126,11 @@ from itertools import pairwise
 from ...core import expr as nodes
 from ...core.comparisons import against, signed_gap
 from ...core.errors import ExpressionError
+from ...core.fold import walked
 from ...program.record import Unavailable
 from ..continuous import dense
 from ..continuous.dense import Motion
 from ..continuous.integrate import switch_time
-from ..continuous.walk import walked
 from ..failures import SimulationError
 from ..locate import ARRIVAL, CROSSING, EXIT, Edge, Line, first_change, inverse_level, next_to_root
 from ..numerics import JUST_AFTER
@@ -190,7 +190,7 @@ class Triggers:
         """The truth of a condition at time t; a comparison read on the way whose sides differ by no
         more than the widest tolerance of the run is added to `close`, when it is given, so that a
         condition with none has no near-tie to look for. It is read through boolean formulas with no
-        recursion (`walk.walked`)."""
+        recursion (`fold.walked`)."""
         return walked(self._truth_of(node, t, band, close))
 
     def _truth_of(self, node, t, band, close):
@@ -529,7 +529,7 @@ class Triggers:
 
     def _atoms(self, node):
         """The comparisons of a condition, through its boolean formulas, each with its polarity
-        (whether `not` turns it over), found with no recursion (`walk.walked`)."""
+        (whether `not` turns it over), found with no recursion (`fold.walked`)."""
         return walked(self._atoms_of(node, True))
 
     def _atoms_of(self, node, positive):
@@ -1066,7 +1066,7 @@ class Triggers:
     def _weights(self, node, moving, t):
         """The weight of each moving name in an affine node (`_affine`), through formulas and the sums
         of their kept entries: {name: weight}, with what holds between moments read at time t, found
-        with no recursion (`walk.walked`)."""
+        with no recursion (`fold.walked`)."""
         found = {}
         walked(self._weights_of(node, moving, t, 1.0, found))
         return found
@@ -1205,7 +1205,7 @@ def _edge(edge, before, width):
 
 def _affine(node, moving, plan):
     """Whether a node is affine in the moving names that it reads, through formulas, found with no
-    recursion (`walk.walked`)."""
+    recursion (`fold.walked`)."""
     return walked(_affine_of(node, moving, plan))
 
 

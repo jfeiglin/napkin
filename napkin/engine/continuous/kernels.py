@@ -17,10 +17,10 @@ import numpy as np
 
 from ...core import expr as nodes
 from ...core.errors import ExpressionError
+from ...core.fold import walked
 from ...expressions import evaluate, names_in
 from ..numerics import EXPONENTIAL_MOST_STORES
 from . import affine as affine_forms
-from .walk import walked
 
 # The coefficients of the [13/13] Pade approximant of the exponential, and the largest 1-norm for
 # which it holds to double precision (Higham 2005, table 2.3).
@@ -161,7 +161,7 @@ class Classifier:
     """What moves in one segment. A flow that carries nothing in the current discrete mode leaves its
     quantities stationary; an expression that reads only stationary names does not move. The
     classification is syntactic: no probe guesses it. Its proofs follow the formulas that an
-    expression reads on the driver of every walk of the graph (`walk.walked`), as the compartment's
+    expression reads on the driver of every walk of the graph (`fold.walked`), as the compartment's
     affine forms do, so a chain of formulas is no limit."""
 
     def __init__(self, system, run, environment):
@@ -279,7 +279,7 @@ class Classifier:
 
     def proven_zero(self, expr):
         """Whether an expression (a node) is proved zero in this segment. The formulas that it reads
-        are followed with no recursion (`walk.walked`), so a chain of them is no limit."""
+        are followed with no recursion (`fold.walked`), so a chain of them is no limit."""
         return walked(self._zero_of(expr, frozenset()))
 
     def _zero_of(self, node, assumptions):
@@ -298,7 +298,7 @@ class Classifier:
 
     def _proven_zero(self, node, assumptions):
         """Prove inactive rates zero while preserving arithmetic domains, as a computation of
-        `walk.walked`: each part, and each formula that a part reads, is one that it yields."""
+        `fold.walked`: each part, and each formula that a part reads, is one that it yields."""
         s = self.system
         units, index, lower, computed = s.units, s.index, s.lower, s.computed
         env = self.env
@@ -417,7 +417,7 @@ class Classifier:
 
     def dynamic(self, expr):
         """Whether ``expr`` can change between moments in this segment. The formulas that it reads
-        are followed with no recursion (`walk.walked`)."""
+        are followed with no recursion (`fold.walked`)."""
         return walked(self._moves(expr, set()))
 
     def _moves(self, expr, seen):
@@ -579,7 +579,7 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
 
     def linear(expr):
         """Extract affine coefficients algebraically, preserving each live branch; the formulas that
-        an expression reads are followed with no recursion (`walk.walked`)."""
+        an expression reads are followed with no recursion (`fold.walked`)."""
         return walked(affine(expr, frozenset()))
 
     def affine(expr, visiting):

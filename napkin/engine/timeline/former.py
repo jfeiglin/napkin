@@ -50,7 +50,7 @@ unknowns, a division by one, and a selection or a count of members by one are re
 of every program before it runs (`program/solvers.py`): the run asserts that it meets none of them.
 Another function of one, and a request or a capacity of the set that reads one, fail the run with a
 diagnostic that names the solver and the form. An expression is read
-with no recursion (`walk.walked`): a chain of formulas that read an unknown is followed to its end,
+with no recursion (`fold.walked`): a chain of formulas that read an unknown is followed to its end,
 each formula once at an instant.
 """
 
@@ -66,8 +66,8 @@ from ...core import expr as nodes
 from ...core import ops
 from ...core.comparisons import collapsed_interval
 from ...core.errors import ExpressionError
+from ...core.fold import walked
 from ...program.proofs import always
-from ..continuous.walk import walked
 from ..failures import SimulationError
 from ..requests import within_band
 from ..solve import FLOW, OTHER, Problem
@@ -718,14 +718,14 @@ class Former(Sharing):
     def value(self, node, label=()):
         """The value of a node at the instant: a number, a yes/no or a text where it reads no
         unknown; else an `Affine`, or the relations of a test (a list of (Affine, op, label)). It is
-        found with no recursion (`walk.walked`): each part of the node, and each formula that it reads
+        found with no recursion (`fold.walked`): each part of the node, and each formula that it reads
         and that reads an unknown, is a computation on the driver's stack, so a chain of formulas of
         any length reads the unknown at its end; what each such name gives is found once at the
         instant."""
         return walked(self._value(node, label))
 
     def _value(self, node, label):
-        """The computation of `value` (`walk.walked`): it yields the computation of each part."""
+        """The computation of `value` (`fold.walked`): it yields the computation of each part."""
         if not self._symbolic(node):
             return self._known_value(node, self._reader())
         if isinstance(node, nodes.Ref):
@@ -840,7 +840,7 @@ class Former(Sharing):
 
     def _name(self, name):
         """A name that reads an unknown: the unknown, or what a formula, a reduction or a dynamic
-        read gives of it (a computation of `walk.walked`), found once at the instant."""
+        read gives of it (a computation of `fold.walked`), found once at the instant."""
         if self.conditional:
             self.consulted.add(name)
         found = self._names.get(name)
@@ -896,7 +896,7 @@ class Former(Sharing):
 
     def _reduced(self, op, names, spelled):
         """What a sum, an `all` or a `max` of the values of `names` gives (a computation of
-        `walk.walked`)."""
+        `fold.walked`)."""
         if op == 'sum':
             total = Affine()
             for name in names:

@@ -19,11 +19,11 @@ from numpy.polynomial.polynomial import polyval
 from scipy.integrate import quad
 
 from ...core import expr as nodes
+from ...core.fold import walked
 from ...core.literals import Literals, node_parts
 from ...core.units import rational
 from ..failures import SimulationError
 from .scipy_adapter import C, newton_norm, newton_tolerance, watch_rates
-from .walk import walked
 
 
 def _clock_polynomial(node, values, literals):

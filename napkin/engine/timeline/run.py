@@ -67,12 +67,12 @@ from dataclasses import replace
 from ...core import expr as nodes
 from ...core.comparisons import Comparisons, band_width, collapsed_interval
 from ...core.errors import ExpressionError
+from ...core.fold import walked
 from ...expressions import evaluate
 from ...program.checkpoint import CheckpointError
 from ...program.config import ConfigurationError
 from ...program.record import Entry, Manifest, Record, Unavailable
 from ..continuous.system import step_cap
-from ..continuous.walk import walked
 from ..failures import Outside, SimulationError, kind_of
 from .books import Books
 from .chance import Chance

@@ -214,7 +214,7 @@ GUARDS = {
         *ENGINE,
     ],
     'napkin/core/comparisons.py': ['tests/test_brief_comparisons.py'],
-    # The one walk driver: the engine reaches it through continuous/walk.py.
+    # The one walk driver of the core and the engine.
     'napkin/core/fold.py': [
         'tests/engine/test_deep_graphs.py',
         'tests/engine/test_deep_engine_paths.py',
@@ -526,10 +526,6 @@ GUARDS = {
         'tests/engine/test_contact_transfers.py',
         'tests/engine/test_sparse_prefix.py',
         'tests/engine/test_step_books.py',
-    ],
-    'napkin/engine/continuous/walk.py': [
-        'tests/engine/test_deep_graphs.py',
-        'tests/engine/test_deep_engine_paths.py',
     ],
     # The declared solvers.
     'napkin/engine/solve/*.py': [

@@ -23,11 +23,11 @@ import numpy as np
 
 from ...core import expr as nodes
 from ...core.errors import ExpressionError
+from ...core.fold import walked
 from ...expressions import names_in
 from ..continuous import dense, loop
 from ..continuous.kernels import Affine, Classifier, MatrixExponential, affine_segment, compartment_solution
 from ..continuous.system import Context
-from ..continuous.walk import walked
 from ..failures import SimulationError
 from .plan import COMPONENT
 from .sparse import Sparse
@@ -93,7 +93,7 @@ class Network:
     def expanded_names(self, expr):
         """The names other than formulas that an expression reads, through formulas: its stores,
         its inputs and the time, which is what its readers ask of it (whether it reads what moves).
-        Followed with no recursion (`walk.walked`), so a chain of formulas is no limit, and each
+        Followed with no recursion (`fold.walked`), so a chain of formulas is no limit, and each
         formula keeps its own once, shared with the formula above it where that adds none, so a
         chain costs no more than its links (re-audit 15)."""
         return set(self.expanded_frozen(expr))
@@ -101,7 +101,7 @@ class Network:
     def _expand(self, expr, path):
         """The names other than formulas that `expr` reads through formulas, and whether a formula on
         the path reached itself (a plan refuses such a formula, so this is a guard), as a computation
-        of `walk.walked`: each formula that it reads and that is not known yet (`_reads`) is one that
+        of `fold.walked`: each formula that it reads and that is not known yet (`_reads`) is one that
         it yields. `path` holds the formulas on the way to it, which the driver walks depth first."""
         leaves, found, cyclic = set(), [], False
         for name in names_in(expr):
