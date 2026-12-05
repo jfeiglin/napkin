@@ -267,9 +267,11 @@ def test_a_switch_that_holds_its_store_changes_its_rate_after_the_stages():
         assert values(program, record, 'plant.water', [2, 4]) == [pytest.approx(2), pytest.approx(2)]
 
 
-def test_a_switch_whose_far_side_carries_the_store_back_still_stops_with_chattering():
+def test_a_switch_whose_far_side_carries_the_store_back_rests_on_it():
     """3 L/h in below 2 L, nothing above, and 1 L/h out: the plant reaches 2 L at 1 h, where each
-    side takes it back across the switch; the run stops there, naming the switch."""
+    side takes it back across the switch (σ− = 2 L/h, σ+ = -1 L/h). It rests there
+    (docs/design/decisions.md, change 38) with α = σ+ / (σ+ - σ−) = 1/3: the fill gives 1 L/h, what
+    the use takes, and the plant holds 2 L."""
     b = Builder(UNITS)
     b.entity(
         'plant',
@@ -277,10 +279,17 @@ def test_a_switch_whose_far_side_carries_the_store_back_still_stops_with_chatter
         flow('fill', SOURCE, this.water, request=formula(ifelse(this.water < q(2, 'L'), rate(3), rate(0)))),
         flow('use', this.water, SINK, request=rate(1)),
     )
-    record = run(b.finish(), Configuration(Request(4)))
-    at, kind = failure(record)
-    assert at == pytest.approx(1, abs=1e-6) and kind == 'chattering'
-    assert 'plant.water' in record.failure.detail('message')
+    program = b.finish()
+    record = run(program, Configuration(Request(4)))
+    assert failure(record) == (None, None)
+    (entry,) = [entry for entry in record.trace if entry.kind in ('rest', 'repel')]
+    assert (entry.kind, entry.part) == ('rest', 'plant.water against 2 L')
+    assert entry.t == pytest.approx(1, abs=1e-12)
+    assert dict(entry.details)['alpha'] == pytest.approx(1 / 3, rel=1e-12)
+    assert values(program, record, 'plant.water', [0.5, 2, 4]) == pytest.approx([1, 2, 2], abs=1e-12)
+    assert values(program, record, 'plant.fill.actual_rate', [0.5, 2, 4]) == pytest.approx(
+        [3, 1, 1], abs=1e-12
+    )
 
 
 def deliveries(*parts, capacity=2):

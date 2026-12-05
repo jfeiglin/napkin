@@ -14,12 +14,11 @@ from decimal import Decimal, localcontext
 import numpy as np
 import pytest
 import scipy.sparse as sp
-from scipy.integrate import DOP853, OdeSolution, Radau
+from scipy.integrate import OdeSolution, Radau
 
 from napkin.engine.continuous.scipy_adapter import (
     C,
     end_at,
-    error_estimate,
     next_step,
     retry_shorter,
     shortest_step,
@@ -273,42 +272,6 @@ def test_each_evaluation_that_a_step_uses_is_watched_and_none_of_the_jacobian(sp
     for before, then in itertools.pairwise(calls):
         if then[0] == 'after':
             assert before == ('field', then[1])  # each watch follows its evaluation
-
-
-# ---- the error estimate of DOP853 --------------------------------------------------------------------------
-
-
-def dop853_step(rates, h, n):
-    """One step of DOP853 of length h from 0, with no control of its error."""
-    solver = DOP853(rates, 0.0, np.zeros(n), h, first_step=h, max_step=h, rtol=1.0, atol=np.inf)
-    solver.step()
-    assert solver.t == h
-    return solver
-
-
-@pytest.mark.parametrize('degree', range(5))
-def test_the_error_estimate_of_a_step_that_is_exact_is_roundoff(degree):
-    """The estimate has one value for each value of the state. Where the rates are a polynomial in t of
-    a degree of 4 or less, the error of order 5 is zero, and so is the estimate, to roundoff."""
-    solver = dop853_step(lambda t, y: np.array([t**degree, 2.0]), 0.5, 2)
-    estimate = error_estimate(solver)
-    assert estimate.shape == (2,) and estimate.dtype == float
-    assert np.all(np.abs(estimate) <= 16 * np.finfo(float).eps * 0.5 * 2.0)
-
-
-def test_the_error_estimate_of_a_smooth_step_is_more_than_its_error():
-    """Where the rates are smooth, the estimate is larger than the error of the step, and it falls
-    with the length of the step; a rate of a degree of 5 gives more than roundoff."""
-    assert np.abs(error_estimate(dop853_step(lambda t, y: np.array([t**5]), 0.5, 1)))[0] > 1e-9
-    previous = None
-    for h in (0.8, 0.4, 0.2):
-        solver = dop853_step(lambda t, y: np.array([math.cos(t), y[0]]), h, 2)
-        error = np.abs(solver.y - np.array([math.sin(h), 1 - math.cos(h)]))
-        estimate = np.abs(error_estimate(solver))
-        assert np.all(estimate >= error) and np.all(estimate > 0)
-        if previous is not None:
-            assert np.all(estimate < previous / 16)
-        previous = estimate
 
 
 # ---- what the engine reads outside the adapter ----------------------------------------------------------

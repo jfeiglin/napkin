@@ -92,11 +92,12 @@ KINDS = {
     ),
     # Between moments.
     'chattering': (
-        'The rates switch back and forth at a condition or a bound and neither side holds, or the '
-        'steps of the solver stay shorter than the crossing tolerance.'
+        'The rates switch back and forth at a bound: held there, they move the store off, and free, '
+        'back past it; or the steps of the solver stay shorter than the crossing tolerance.'
     ),
-    'departure_unresolved': (
-        'The engine cannot find the side of the conditions that the rates take just after an instant.'
+    'sliding_undetermined': (
+        'Several switches rest at the same time, and their average rates have no unique answer: the '
+        'equivalent control is not well conditioned, or one of its alphas is outside 0 to 1.'
     ),
     'integration_failed': 'The integrator cannot make its next step.',
     'no_progress': 'The first event of a segment of the integrator is at its start: the run cannot go on.',
