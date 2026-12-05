@@ -470,6 +470,16 @@ class _Unnamed(Exception):
         self.key, self.init, self.scope, self.origin = key, init, scope, origin
 
 
+class _Refused:
+    """What binding a part of a statement or a step raised (`Plan._early`): the run raises it where it
+    first reads the part (`Plan._late`)."""
+
+    __slots__ = ('problem',)
+
+    def __init__(self, problem):
+        self.problem = problem
+
+
 def _renamed(node, names):
     """A node with each of its names replaced by the node that `names` gives it."""
     if isinstance(node, nodes.Ref):
@@ -639,7 +649,8 @@ class Plan:
         # (the id of a named collection's init, the owner of its scope) -> what it names (`_named`).
         self._collection_points = {}
         # What the plan is finding now, which a nested search of the same kind waits for: `naming`, a
-        # named collection (`_named`); `expanding`, an expansion (`_expansion_of`).
+        # named collection (`_named`); `expanding`, an expansion (`_expansion_of`); and `binding`, a part
+        # of a statement or a step, whose errors wait for the run's first read of it (`_early`).
         self._busy = set()
         self._chosen_of = {}  # a shared key sequence and its predicates -> natural key index
         self._fixed_filters = {}  # test tuple identity -> (tuple, whether all operands are immutable)
@@ -784,8 +795,9 @@ class Plan:
     def fail(self, problem):
         """An error of the setup that the plan finds (a `SimulationError`): the run fails with it at its
         start, or now when the run has started (a part of an occurrence is planned when the occurrence
-        starts)."""
-        if not self._making:
+        starts). One in a part of a statement or a step that the plan binds stops the run where it
+        first reads that part (`_early`)."""
+        if not self._making or 'binding' in self._busy:
             raise problem
         self.failures.append(problem)
 
@@ -2034,9 +2046,12 @@ class Plan:
         return self._late(self._points, path, scope, origin, self.resolve)
 
     def _late(self, found, part, scope, origin, make):
-        """What `_once` gives, for a read of a run: one that names a value is an error of the engine."""
+        """What `_once` gives, for a read of a run: one that names a value is an error of the engine. A
+        part whose binding raised (`_early`) raises the same now."""
         size = self.size()
         made = self._once(found, part, scope, origin, make)
+        if isinstance(made, _Refused):
+            raise made.problem
         if self.size() != size:
             what = spelled(part) if isinstance(part, Path) else 'an expression'
             raise SimulationError(
@@ -2056,10 +2071,29 @@ class Plan:
         return made[0]
 
     def _node_once(self, expression, scope, origin):
-        return self._once(self._nodes, expression, scope, origin, self.node)
+        return self._early(self._nodes, expression, scope, origin, self.node)
 
     def _point_once(self, path, scope, origin):
-        return self._once(self._points, path, scope, origin, self.resolve)
+        return self._early(self._points, path, scope, origin, self.resolve)
+
+    def _early(self, found, part, scope, origin, make):
+        """`_once` as the plan binds a statement or a step (`_bind`): what the part gives, or else what
+        finding it raised (an error of the setup too, `fail`), kept for the run to raise where it
+        first reads the part (`_late`). So the plan refuses a part of a statement when the run first
+        reads it, as it did when it bound each part there: a part that the run never reads stops no
+        run (`failures.KINDS`, 'outside')."""
+        key = (id(part), Plan.owner_of(scope))
+        made = found.get(key)
+        if made is None:
+            self._busy.add('binding')
+            try:
+                value = make(part, scope, origin)
+            except Exception as problem:  # the run raises it at its first read of the part (`_late`)
+                value = _Refused(problem)
+            finally:
+                self._busy.discard('binding')
+            made = found[key] = (value, part)
+        return made[0]
 
     def _bind(self, statements, scope):
         """Bind each expression and path of statements in a scope, in the order in which a stage reads
@@ -2105,6 +2139,8 @@ class Plan:
         member the run steps; else the path."""
         if isinstance(path.start, Lookup):
             source = self._point_once(path.start.source, scope, origin)
+            if isinstance(source, _Refused):
+                return  # the run stops at its source (`moment.Moment.statement_point`)
             if source[0] == 'dynamic' and not source[2]:
                 self._node_once(path.start.key, scope, origin)
                 return

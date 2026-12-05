@@ -20,16 +20,19 @@ from napkin.engine import read, run
 from napkin.engine.failures import Outside, kind_of
 from napkin.engine.solve.failures import NUMERICAL, SolveFailure
 from napkin.engine.solve.kept import Kept
+from napkin.engine.timeline import Plan, Run, dumps, loads, resume
 from napkin.program.build import (
     SINK,
     Builder,
     after,
     assign,
+    elapsed,
     event,
     flow,
     formula,
     fsum,
     group_of,
+    if_,
     input_,
     literal,
     named,
@@ -38,6 +41,7 @@ from napkin.program.build import (
     this,
     value,
 )
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
@@ -108,6 +112,47 @@ def test_a_guard_that_reads_a_capacity_left_out_stops_the_run_at_the_stage():
     assert (failure.t, failure.detail('kind')) == (1, 'outside')
     assert 'a.pipe.capacity' in failure.detail('message')
     assert record.histories
+
+
+def looking(body):
+    """The tank, and an event `ops.look` with the step `body`, which the setup starts."""
+    b = Builder(UNITS)
+    tank(b)
+    b.entity('m', value('level', 'L', formula(named('s0').water)))
+    b.entity('ops', value('kept', 'L/h', 0), value('since', 'h', 0), event('look', body))
+    b.setup(start(named('ops').look))
+    return b.finish()
+
+
+@pytest.mark.parametrize(
+    'body',
+    [
+        after(q(1, 'h'), if_(named('s0').water > q(20, 'L'), [assign(this.kept, named('a').pipe.capacity)])),
+        after(q(9, 'h'), assign(this.kept, named('a').pipe.capacity)),
+    ],
+    ids=['a branch not taken', 'a stage after the horizon'],
+)
+def test_a_part_of_a_stage_that_the_run_never_reads_stops_no_run(body):
+    """The plan binds the statements of an occurrence when it declares it (change 39), and refuses a
+    part of one where the run first reads it: a part that the run never reads stops no run."""
+    assert run(looking(body), Configuration(Request(4))).failure is None
+
+
+def test_a_stage_that_reads_the_elapsed_time_of_no_stored_value_stops_the_run_at_the_stage():
+    program = looking(after(q(1, 'h'), assign(this.since, elapsed(named('m').level))))
+    _, failure = failure_of(program)
+    assert (failure.t, failure.detail('kind')) == (1, 'not_stored')
+
+
+def test_a_restored_run_stops_at_the_stage_that_reads_a_capacity_left_out():
+    """A restore declares the occurrence again, and the run refuses the part at the stage, as the run
+    that did not stop."""
+    program = looking(after(q(1, 'h'), assign(this.kept, named('a').pipe.capacity)))
+    configuration = Configuration(Request(4))
+    stop = Run(Plan.of(program, configuration), (Breakpoint('ops.look.step[0]'),)).run()
+    assert isinstance(stop, Checkpoint) and stop.stop.t == 1
+    failure = resume(program, loads(dumps(stop))).failure
+    assert (failure.t, failure.detail('kind')) == (1, 'outside')
 
 
 def test_a_formula_that_reads_a_capacity_left_out_among_flows_that_change_names_the_member():
