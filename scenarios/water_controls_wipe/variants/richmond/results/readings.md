@@ -30,12 +30,12 @@ Model revision `0457170e8ffe78b5b6a857b9d9b8cbae2c6fbe806139533d2e545d04f30a27de
 | support.waiting | 0 | 0 | work_h | support_exercise |
 | support.completed | 0 | 0 | work_h | support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, richmond_homes_population, counts_people_once, service_share, demand_basis, richmond_demand, stored_water_bridges, min_of_capacities, relief_by_response, start_basis, priority_basis, support_exercise |
-| person_days_lost | 2160 | 9735.63 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
+| person_days_lost | 2160 | 9735.62 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
 | unserved_volume | 2160 | 2.17357 | Mgal | clearance, bulk_dependence, counts_stocks_flows, stored_water_bridges, demand_basis, richmond_demand, depth, room_identity, storage_hours, losses, richmond_nameplate, richmond_sold, manual, richmond_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | casualties | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
-| economic_loss | 2160 | 0.00055138 | USD2025_bn | activity_transfer, economy, demand_basis, richmond_demand, counts_stocks_flows, stored_water_bridges, richmond_va_rate |
+| economic_loss | 2160 | 0.000551381 | USD2025_bn | activity_transfer, economy, demand_basis, richmond_demand, counts_stocks_flows, stored_water_bridges, richmond_va_rate |
 | people_interrupted_now | 2160 | 0 | people | population_basis, richmond_homes_population, counts_people_once, service_share, clearance, bulk_dependence, stored_water_bridges, demand_basis, richmond_demand, depth, room_identity, storage_hours, losses, richmond_nameplate, richmond_sold, manual, richmond_storage, counts_stocks_flows |
 | people_under_advisory | 2160 | 0 | people | advisory, counts_people_once |
 | restored_share | 2160 | 1 | fraction | population_basis, richmond_homes_population, service_share, counts_people_once, clearance, bulk_dependence, stored_water_bridges, demand_basis, richmond_demand, depth, room_identity, storage_hours, losses, richmond_nameplate, richmond_sold, manual, richmond_storage, counts_stocks_flows |
@@ -75,7 +75,7 @@ Model revision `0457170e8ffe78b5b6a857b9d9b8cbae2c6fbe806139533d2e545d04f30a27de
 | support.waiting | 0 | 0 | work_h | support_exercise |
 | support.completed | 0 | 0 | work_h | support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, richmond_homes_population, counts_people_once, service_share, demand_basis, richmond_demand, stored_water_bridges, min_of_capacities, start_basis, priority_basis, support_exercise |
-| person_days_lost | 2160 | 9735.63 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
+| person_days_lost | 2160 | 9735.62 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
 | unserved_volume | 2160 | 2.17357 | Mgal | clearance, bulk_dependence, counts_stocks_flows, stored_water_bridges, demand_basis, richmond_demand, depth, room_identity, storage_hours, losses, richmond_nameplate, richmond_sold, manual, richmond_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
@@ -120,7 +120,7 @@ Model revision `0457170e8ffe78b5b6a857b9d9b8cbae2c6fbe806139533d2e545d04f30a27de
 | support.waiting | 0 | 0 | work_h | support_exercise |
 | support.completed | 0 | 0 | work_h | support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, richmond_homes_population, counts_people_once, service_share, demand_basis, richmond_demand, stored_water_bridges, min_of_capacities, relief_by_response, start_basis, priority_basis, support_exercise |
-| person_days_lost | 2160 | 9735.63 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
+| person_days_lost | 2160 | 9735.62 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
 | unserved_volume | 2160 | 2.17357 | Mgal | clearance, bulk_dependence, counts_stocks_flows, stored_water_bridges, demand_basis, richmond_demand, depth, room_identity, storage_hours, losses, richmond_nameplate, richmond_sold, manual, richmond_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
@@ -165,7 +165,7 @@ Model revision `0457170e8ffe78b5b6a857b9d9b8cbae2c6fbe806139533d2e545d04f30a27de
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, richmond_homes_population, counts_people_once, service_share, demand_basis, richmond_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| person_days_lost | 2160 | 9735.63 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
+| person_days_lost | 2160 | 9735.62 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
 | unserved_volume | 2160 | 2.17357 | Mgal | clearance, bulk_dependence, counts_stocks_flows, stored_water_bridges, demand_basis, richmond_demand, depth, room_identity, storage_hours, losses, richmond_nameplate, richmond_sold, manual, richmond_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
@@ -210,12 +210,12 @@ Model revision `0457170e8ffe78b5b6a857b9d9b8cbae2c6fbe806139533d2e545d04f30a27de
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, richmond_homes_population, counts_people_once, service_share, demand_basis, richmond_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| person_days_lost | 2160 | 9735.63 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
+| person_days_lost | 2160 | 9735.62 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
 | unserved_volume | 2160 | 2.17357 | Mgal | clearance, bulk_dependence, counts_stocks_flows, stored_water_bridges, demand_basis, richmond_demand, depth, room_identity, storage_hours, losses, richmond_nameplate, richmond_sold, manual, richmond_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | casualties | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
-| economic_loss | 2160 | 0.00055138 | USD2025_bn | activity_transfer, economy, demand_basis, richmond_demand, counts_stocks_flows, stored_water_bridges, richmond_va_rate |
+| economic_loss | 2160 | 0.000551381 | USD2025_bn | activity_transfer, economy, demand_basis, richmond_demand, counts_stocks_flows, stored_water_bridges, richmond_va_rate |
 | people_interrupted_now | 2160 | 0 | people | population_basis, richmond_homes_population, counts_people_once, service_share, clearance, bulk_dependence, stored_water_bridges, demand_basis, richmond_demand, depth, room_identity, storage_hours, losses, richmond_nameplate, richmond_sold, manual, richmond_storage, counts_stocks_flows |
 | people_under_advisory | 2160 | 0 | people | advisory, counts_people_once |
 | restored_share | 2160 | 1 | fraction | population_basis, richmond_homes_population, service_share, counts_people_once, clearance, bulk_dependence, stored_water_bridges, demand_basis, richmond_demand, depth, room_identity, storage_hours, losses, richmond_nameplate, richmond_sold, manual, richmond_storage, counts_stocks_flows |
@@ -255,7 +255,7 @@ Model revision `0457170e8ffe78b5b6a857b9d9b8cbae2c6fbe806139533d2e545d04f30a27de
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, richmond_homes_population, counts_people_once, service_share, demand_basis, richmond_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| person_days_lost | 2160 | 9735.63 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
+| person_days_lost | 2160 | 9735.62 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
 | unserved_volume | 2160 | 2.17357 | Mgal | clearance, bulk_dependence, counts_stocks_flows, stored_water_bridges, demand_basis, richmond_demand, depth, room_identity, storage_hours, losses, richmond_nameplate, richmond_sold, manual, richmond_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
@@ -300,7 +300,7 @@ Model revision `0457170e8ffe78b5b6a857b9d9b8cbae2c6fbe806139533d2e545d04f30a27de
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, richmond_homes_population, counts_people_once, service_share, demand_basis, richmond_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| person_days_lost | 2160 | 9735.63 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
+| person_days_lost | 2160 | 9735.62 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
 | unserved_volume | 2160 | 2.17357 | Mgal | clearance, bulk_dependence, counts_stocks_flows, stored_water_bridges, demand_basis, richmond_demand, depth, room_identity, storage_hours, losses, richmond_nameplate, richmond_sold, manual, richmond_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
@@ -345,7 +345,7 @@ Model revision `0457170e8ffe78b5b6a857b9d9b8cbae2c6fbe806139533d2e545d04f30a27de
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, richmond_homes_population, counts_people_once, service_share, demand_basis, richmond_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| person_days_lost | 2160 | 9735.63 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
+| person_days_lost | 2160 | 9735.62 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
 | unserved_volume | 2160 | 2.17357 | Mgal | clearance, bulk_dependence, counts_stocks_flows, stored_water_bridges, demand_basis, richmond_demand, depth, room_identity, storage_hours, losses, richmond_nameplate, richmond_sold, manual, richmond_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
@@ -390,12 +390,12 @@ Model revision `0457170e8ffe78b5b6a857b9d9b8cbae2c6fbe806139533d2e545d04f30a27de
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, richmond_homes_population, counts_people_once, service_share, demand_basis, richmond_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| person_days_lost | 2160 | 9735.63 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
+| person_days_lost | 2160 | 9735.62 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
 | unserved_volume | 2160 | 2.17357 | Mgal | clearance, bulk_dependence, counts_stocks_flows, stored_water_bridges, demand_basis, richmond_demand, depth, room_identity, storage_hours, losses, richmond_nameplate, richmond_sold, manual, richmond_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | casualties | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
-| economic_loss | 2160 | 0.00055138 | USD2025_bn | activity_transfer, economy, demand_basis, richmond_demand, counts_stocks_flows, stored_water_bridges, richmond_va_rate |
+| economic_loss | 2160 | 0.000551381 | USD2025_bn | activity_transfer, economy, demand_basis, richmond_demand, counts_stocks_flows, stored_water_bridges, richmond_va_rate |
 | people_interrupted_now | 2160 | 0 | people | population_basis, richmond_homes_population, counts_people_once, service_share, clearance, bulk_dependence, stored_water_bridges, demand_basis, richmond_demand, depth, room_identity, storage_hours, losses, richmond_nameplate, richmond_sold, manual, richmond_storage, counts_stocks_flows |
 | people_under_advisory | 2160 | 0 | people | advisory, counts_people_once |
 | restored_share | 2160 | 1 | fraction | population_basis, richmond_homes_population, service_share, counts_people_once, clearance, bulk_dependence, stored_water_bridges, demand_basis, richmond_demand, depth, room_identity, storage_hours, losses, richmond_nameplate, richmond_sold, manual, richmond_storage, counts_stocks_flows |
@@ -435,7 +435,7 @@ Model revision `0457170e8ffe78b5b6a857b9d9b8cbae2c6fbe806139533d2e545d04f30a27de
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, richmond_homes_population, counts_people_once, service_share, demand_basis, richmond_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| person_days_lost | 2160 | 9735.63 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
+| person_days_lost | 2160 | 9735.62 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
 | unserved_volume | 2160 | 2.17357 | Mgal | clearance, bulk_dependence, counts_stocks_flows, stored_water_bridges, demand_basis, richmond_demand, depth, room_identity, storage_hours, losses, richmond_nameplate, richmond_sold, manual, richmond_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
@@ -480,12 +480,12 @@ Model revision `0457170e8ffe78b5b6a857b9d9b8cbae2c6fbe806139533d2e545d04f30a27de
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, richmond_homes_population, counts_people_once, service_share, demand_basis, richmond_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| person_days_lost | 2160 | 9735.63 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
+| person_days_lost | 2160 | 9735.62 | person*days | service_share, population_basis, richmond_homes_population, counts_people_once, demand_basis, richmond_demand, stored_water_bridges |
 | unserved_volume | 2160 | 2.17357 | Mgal | clearance, bulk_dependence, counts_stocks_flows, stored_water_bridges, demand_basis, richmond_demand, depth, room_identity, storage_hours, losses, richmond_nameplate, richmond_sold, manual, richmond_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
 | deaths | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service of a given depth and length converts into deaths. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | casualties | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
-| economic_loss | 2160 | 0.00055138 | USD2025_bn | activity_transfer, economy, demand_basis, richmond_demand, counts_stocks_flows, stored_water_bridges, richmond_va_rate |
+| economic_loss | 2160 | 0.000551381 | USD2025_bn | activity_transfer, economy, demand_basis, richmond_demand, counts_stocks_flows, stored_water_bridges, richmond_va_rate |
 | people_interrupted_now | 2160 | 0 | people | population_basis, richmond_homes_population, counts_people_once, service_share, clearance, bulk_dependence, stored_water_bridges, demand_basis, richmond_demand, depth, room_identity, storage_hours, losses, richmond_nameplate, richmond_sold, manual, richmond_storage, counts_stocks_flows |
 | people_under_advisory | 2160 | 0 | people | advisory, counts_people_once |
 | restored_share | 2160 | 1 | fraction | population_basis, richmond_homes_population, service_share, counts_people_once, clearance, bulk_dependence, stored_water_bridges, demand_basis, richmond_demand, depth, room_identity, storage_hours, losses, richmond_nameplate, richmond_sold, manual, richmond_storage, counts_stocks_flows |
