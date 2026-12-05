@@ -36,8 +36,12 @@ def known(node):
         ('p / x', None),
         ('max(n, x, p)', 1),
         ('max(n, n)', -1),
+        ('max(n, zero, -p)', 0),
+        ('max(x, zero)', 1),
         ('min(p, x, zero)', -1),
         ('min(p, 3)', 1),
+        ('min(p, zero, 2)', 0),
+        ('min(zero, zero)', 0),
         ('sum(p, 2, p)', 1),
         ('sum(p, zero)', 1),
         ('sum(zero, n, 0)', -1),
@@ -46,13 +50,34 @@ def known(node):
         ('abs(x)', 1),
         ("q(n, 'h')", -1),
         ('exp(x)', None),
-        ('p if x > 0 else p', None),
+        ('p if x > 0 else p', 1),
+        ('zero if x > 0 else p', 1),
+        ('n if x > 0 else zero', -1),
+        ('zero if x > 0 else 0', 0),
+        ('p if x > 0 else n', None),
+        ('x if x > 0 else p', None),
         ('x', None),
         ('True', None),
     ],
 )
 def test_the_sign_of_an_expression(source, sign):
     assert signs.of(texts.read(source), known) == sign
+
+
+@pytest.mark.parametrize(
+    ('source', 'sign'),
+    [
+        ('n if fixed else p', -1),
+        ('n if not fixed else p', 1),
+        ('n if x > 0 else p', None),
+        ('(n if fixed else x) + n', -1),
+    ],
+)
+def test_a_choice_whose_test_the_caller_knows_has_the_sign_of_the_branch_that_it_takes(source, sign):
+    def test(node):
+        return {'fixed': True, 'not fixed': False}.get(expr.text(node))
+
+    assert signs.of(texts.read(source), known, test) == sign
 
 
 def test_the_sign_of_a_number():

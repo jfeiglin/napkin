@@ -187,10 +187,11 @@ than the limit of that recursion (`napkin/core/fold.py`):
 
 The engine reads the linear form of the core for a rate of compartments (`continuous/kernels.py`), a
 side of a watched comparison (`timeline/triggers.py`) and a value of a declared solver
-(`timeline/former.py`), and the corners of the contracts (`switches`, `kinks`) where a run finds a
-switch (`continuous/integrate.py`, `timeline/record.py`, `surfaces.py`). It keeps two analyses of its
-own, each for its reason (`REMAINING` in `tests/architecture/test_fold.py`): the zero of a rate for a
-segment (`continuous/kernels.py`) and a polynomial in the clock (`continuous/transfers.py`).
+(`timeline/former.py`), the sign of the core for a rate that is zero for a segment
+(`continuous/kernels.py`), and the corners of the contracts (`switches`, `kinks`) where a run finds a
+switch (`continuous/integrate.py`, `timeline/record.py`, `surfaces.py`). It keeps one analysis of its
+own, for its reason (`REMAINING` in `tests/architecture/test_fold.py`): a polynomial in the clock
+(`continuous/transfers.py`).
 
 ## Archive
 

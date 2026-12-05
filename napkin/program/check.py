@@ -132,7 +132,7 @@ from .refs import (
     Where,
     drawn_distribution,
     numeric_support,
-    spelled,
+    quoted,
 )
 
 ROOT_OWNER = ''  # the owner key of the root's values
@@ -306,7 +306,7 @@ def _written_end(end):
     """An end of a flow as the text writes it: SOURCE, SINK or the path of a store."""
     if isinstance(end, p.Outside):
         return end.name
-    return spelled(end) if isinstance(end, Path) else 'nothing'
+    return quoted(end) if isinstance(end, Path) else 'nothing'
 
 
 FLOW_PROPERTIES = ('actual_rate', 'request', 'capacity', 'source', 'sink')
@@ -377,7 +377,7 @@ class Resolver:
             if found is not None:
                 following = self.step(found, step)
                 if following is None:
-                    self.fail('unknown_name', where, f'`{spelled(path)}`: {step!r} names nothing')
+                    self.fail('unknown_name', where, f'`{quoted(path)}`: {step!r} names nothing')
                 elif self.checks:
                     self.stepped(found, following, path, where)
                 found = following
@@ -388,22 +388,22 @@ class Resolver:
         """The rules of one step that names something: a projection of collections is no collection,
         a store (a stored number) has the endpoints, and SOURCE and SINK hold no value."""
         if found.many and following.kind == 'value' and isinstance(following.part.type, p.CollectionType):
-            self.fail(*_at(where, nested_collection(spelled(path), following.part.name)))
+            self.fail(*_at(where, nested_collection(quoted(path), following.part.name)))
         elif following.kind == 'endpoint' and found.part.kind != p.STATE:
-            self.fail(*_at(where, no_endpoint(spelled(path), found.part.name)))
+            self.fail(*_at(where, no_endpoint(quoted(path), found.part.name)))
         elif following.kind == 'property' and following.name in ('mean', 'std') and _categorical(found):
             self.fail(
                 'type',
                 where,
-                f'`{spelled(path)}`: a categorical has no {following.name}: its outcomes are no numbers',
+                f'`{quoted(path)}`: a categorical has no {following.name}: its outcomes are no numbers',
             )
         elif following.kind == 'property' and _outside_end(following):
-            self.fail('type', where, f'`{spelled(path)}` is SOURCE or SINK, which holds no value')
+            self.fail('type', where, f'`{quoted(path)}` is SOURCE or SINK, which holds no value')
         elif following.kind == 'endpoint' and not self.met(found.part, following.name):
             self.fail(
                 'flow_end',
                 where,
-                f'`{spelled(path)}`: no flow meets the {following.name} of {found.part.name}, and it has no '
+                f'`{quoted(path)}`: no flow meets the {following.name} of {found.part.name}, and it has no '
                 'settings: a stored number that a flow meets has an outflow and an inflow',
             )
 
@@ -487,7 +487,7 @@ class Resolver:
         found = self.resolve(path, scope, where, retained)
         collection = self.as_collection(found)
         if found is not None and collection is None:
-            self.fail(*_at(where, no_collection(spelled(path), _what(found), operation)))
+            self.fail(*_at(where, no_collection(quoted(path), _what(found), operation)))
         return collection
 
     def as_collection(self, found):
@@ -507,7 +507,7 @@ class Resolver:
                 found = Found('member', self.templates.get(found.part.type.template))
             if found is None or found.kind != 'member' or found.many:
                 if found is not None:
-                    self.fail(*_at(where, literal_item(spelled(item))))
+                    self.fail(*_at(where, literal_item(quoted(item))))
                 continue
             templates.add(found.part.name)
         if len(set(literal.items)) < len(literal.items):
@@ -674,11 +674,9 @@ class Resolver:
                         and found.part.kind == p.STATE
                         and isinstance(found.part.type, p.Number)
                     ):
-                        self.fail(
-                            'type', where, f'`{spelled(read)}` beside an end of a flow: {ENDS_COMPARED}'
-                        )
+                        self.fail('type', where, f'`{quoted(read)}` beside an end of a flow: {ENDS_COMPARED}')
             elif end(node):
-                self.fail('type', where, f'`{spelled(test.read(node.name))}` alone: {ENDS_COMPARED}')
+                self.fail('type', where, f'`{quoted(test.read(node.name))}` alone: {ENDS_COMPARED}')
             else:
                 for child in node.children:
                     compared(child)
@@ -722,17 +720,17 @@ class Resolver:
                 self.fail(
                     'formula_draws',
                     where,
-                    f'{retained} is read again, and a read never draws: store `{spelled(read)}` in a local',
+                    f'{retained} is read again, and a read never draws: store `{quoted(read)}` in a local',
                 )
             self.drawn(read.source, scope, where)
         elif isinstance(read, Since):
             found = self.resolve(read.event, scope, where, retained)
             if found is not None and (found.kind != 'event' or found.many):
-                self.fail('kind', where, f'`{spelled(read.event)}` is no event')
+                self.fail('kind', where, f'`{quoted(read.event)}` is no event')
         elif isinstance(read, Elapsed):
             found = self.resolve(read.value, scope, where, retained)
             if found is not None and found.kind != 'value':
-                self.fail('kind', where, f'`{spelled(read.value)}` is no value')
+                self.fail('kind', where, f'`{quoted(read.value)}` is no value')
         else:
             self.fail('kind', where, f'no read: {type(read).__name__}')
 
@@ -745,7 +743,7 @@ class Resolver:
         if found is not None and not (
             found.kind == 'value' and isinstance(found.part.type, p.DistributionType) and not found.many
         ):
-            self.fail('distribution', where, f'`{spelled(source)}` holds no distribution')
+            self.fail('distribution', where, f'`{quoted(source)}` holds no distribution')
 
     def distribution(self, item, where, expected=None):
         counts = FAMILIES.get(item.family)
@@ -766,7 +764,7 @@ class Resolver:
         elif item.family in DISTRIBUTION_PARAMETERS and not all(_number(each) for each in item.params):
             self.fail(*_at(where, numbers_in_place(item.family)))
         elif item.family in DISTRIBUTION_PARAMETERS:
-            refusal = parameter_rule(item.family, item.params, spelled(item))
+            refusal = parameter_rule(item.family, item.params, quoted(item))
             if refusal is not None:
                 self.fail(*_at(where, refusal))
         if item.family != 'categorical':
@@ -1181,11 +1179,12 @@ def move_end(side, end, named, parameter=False):
     `to` the other): `named` says what the path `end` names, in the words of the front end that
     refuses it (its unit, a yes/no, a member, a projection, a flow, an event). The amount of a move
     takes its unit from the stores, so the analysis refuses such an end before the program exists,
-    a parameter of the event too (`parameter`), which the checker refuses with `parameter_end`."""
+    a parameter of the event too (`parameter`), with the code of the checker's rule (`parameter_end`)."""
     verb = 'takes from' if side == 'from' else 'gives to'
+    code = 'parameter_end' if parameter else 'move_end'
     if parameter:
         named = f'a parameter, {_VALUE_COPY}'
-    return 'move_end', f'a move {verb} a stored number, and `{end}` is {named}'
+    return code, f'a move {verb} a stored number, and `{end}` is {named}'
 
 
 def move_units(source, destination):
@@ -1603,7 +1602,7 @@ class _Checker(Resolver):
                     'kind',
                     where,
                     f'{value.name!r} refers to an occurrence of {value.type.template}.{value.type.event}: it starts '
-                    f'from the path of one, not `{spelled(init)}`',
+                    f'from the path of one, not `{quoted(init)}`',
                 )
             return
         if isinstance(init, Formula):
@@ -1720,15 +1719,15 @@ class _Checker(Resolver):
         else:
             kind = found.part.kind if found.kind == 'flow' and found.part is not None else None
             if kind == p.REVERSIBLE:
-                refusal = route_claim(spelled(item))
+                refusal = route_claim(quoted(item))
             elif kind == p.LEGS:
-                refusal = legs_claim(spelled(item))
+                refusal = legs_claim(quoted(item))
             else:
                 refusal = no_claim(_what(found))
             self.fail(*_at(where, refusal))
             return
         if self.store_key(end, self.scope_of(flow_owner)) != store:
-            self.fail('priority_item', where, f'`{spelled(item)}` is not at this endpoint')
+            self.fail('priority_item', where, f'`{quoted(item)}` is not at this endpoint')
 
     def scope_of(self, owner):
         """The scope of a template's or an event's own parts."""
@@ -1812,13 +1811,13 @@ class _Checker(Resolver):
             and value in scope.event.params
             and found.owner is scope.event
         ):
-            self.fail(*_at(where, parameter_end(what, spelled(end))))
+            self.fail(*_at(where, parameter_end(what, quoted(end))))
             return None
         if value is None or found.many or value.kind != p.STATE or not isinstance(value.type, p.Number):
             if side is None:
-                refusal = no_store(what, spelled(end), projection=found.many)
+                refusal = no_store(what, quoted(end), projection=found.many)
             else:
-                refusal = move_end(side, spelled(end), _many_what(found))
+                refusal = move_end(side, quoted(end), _many_what(found))
             self.fail(*_at(where, refusal))
             return None
         return found
@@ -1955,9 +1954,9 @@ class _Checker(Resolver):
         elif isinstance(statement, p.Start):
             found = self.resolve(statement.event, scope, where)
             if found is not None and found.kind != 'event':
-                self.fail('unknown_name', where, f'`{spelled(statement.event)}` names no event')
+                self.fail('unknown_name', where, f'`{quoted(statement.event)}` names no event')
             elif found is not None and len(statement.args) != len(found.part.params):
-                event = found.part.origin or spelled(statement.event)
+                event = found.part.origin or quoted(statement.event)
                 params = [param.name for param in found.part.params]
                 self.fail(*_at(where, start_arguments(event, params, len(statement.args))))
             for index, arg in enumerate(statement.args):
@@ -2113,7 +2112,7 @@ class _Checker(Resolver):
             try:
                 kind = self.read_domain(read, scope)
             except units.ExpressionError as error:
-                raise _NoValue(f'`{spelled(read)}`: {error}') from None
+                raise _NoValue(f'`{quoted(read)}`: {error}') from None
             except (KeyError, ArithmeticError):
                 return None
             if kind is None or kind.kind.startswith(('projection', 'collection', 'untyped')):
@@ -2433,7 +2432,7 @@ class _Checker(Resolver):
                     wanted = self.result_domain(found)
                 except (KeyError, units.ExpressionError):
                     wanted = None
-            self.typed(value, scope, where, wanted, f'the value assigned to `{spelled(target)}`')
+            self.typed(value, scope, where, wanted, f'the value assigned to `{quoted(target)}`')
         if found is not None and found.kind == 'value':
             self.assigned.setdefault((owner_key(found.owner), found.part.name), []).append(where)
 
@@ -2449,14 +2448,14 @@ class _Checker(Resolver):
         if statement.op not in ('=', '+=', '-='):
             self.fail('kind', where, f'no assignment {statement.op!r}')
         if found.many:
-            self.fail('collection', where, f'`{spelled(target)}` is a projection, which no statement assigns')
+            self.fail('collection', where, f'`{quoted(target)}` is a projection, which no statement assigns')
             return False
         if found.kind == 'property':
             if found.name in FIXED_PROPERTIES:
-                self.fail(*_at(where, fixed_end(spelled(target))))
+                self.fail(*_at(where, fixed_end(quoted(target))))
             elif found.name not in SETTABLE_PROPERTIES or found.of.kind == 'leg':
                 self.fail(
-                    'result_write', where, f'the run computes `{spelled(target)}`; no statement assigns it'
+                    'result_write', where, f'the run computes `{quoted(target)}`; no statement assigns it'
                 )
             elif found.name == 'allocation':
                 if statement.op != '=':
@@ -2471,9 +2470,9 @@ class _Checker(Resolver):
                 self.fail(
                     'assign_value',
                     where,
-                    f'`{spelled(target)}` takes a formula with =, not {statement.op}'
+                    f'`{quoted(target)}` takes a formula with =, not {statement.op}'
                     if isinstance(value, Formula)
-                    else f'`{spelled(target)}` takes a rate or a formula',
+                    else f'`{quoted(target)}` takes a rate or a formula',
                 )
             else:
                 return True
@@ -2482,34 +2481,34 @@ class _Checker(Resolver):
             self.fail(
                 'result_write',
                 where,
-                f'`{spelled(target)}` is a result of the solver {found.owner.origin or found.owner.name}, '
+                f'`{quoted(target)}` is a result of the solver {found.owner.origin or found.owner.name}, '
                 'read-only to its callers: change its inputs',
             )
             return False
         if found.kind != 'value':
-            self.fail('fixed_write', where, f'`{spelled(target)}` is no value that a statement can assign')
+            self.fail('fixed_write', where, f'`{quoted(target)}` is no value that a statement can assign')
             return False
         part = found.part
         if part.kind in (p.INPUT, p.LINK) or isinstance(part.type, p.EntityType):
-            self.fail('fixed_write', where, f'`{spelled(target)}` is fixed for the run')
+            self.fail('fixed_write', where, f'`{quoted(target)}` is fixed for the run')
             return False
         if isinstance(part.type, p.OccurrenceType):
             self.fail(
-                'fixed_write', where, f'`{spelled(target)}` refers to an occurrence, set when its own enters'
+                'fixed_write', where, f'`{quoted(target)}` refers to an occurrence, set when its own enters'
             )
             return False
         if part.readonly:
             self.fail(
                 'readonly_write',
                 where,
-                f'`{spelled(target)}` is readonly; a flow or a move can still change a stock',
+                f'`{quoted(target)}` is readonly; a flow or a move can still change a stock',
             )
             return False
         form = {p.FORMULA: Formula, p.DISTRIBUTION: Distribution, p.COLLECTION: Path}.get(part.kind, Expr)
         if not isinstance(value, form) or (
             statement.op != '=' and not (form is Expr and isinstance(part.type, p.Number))
         ):
-            self.fail('assign_value', where, self.value_form(spelled(target), part, statement.op, value))
+            self.fail('assign_value', where, self.value_form(quoted(target), part, statement.op, value))
             return False
         return True
 
@@ -2539,7 +2538,7 @@ class _Checker(Resolver):
             return
         if isinstance(target.start, Local) and not self.refers(target.start.name, scope):
             return
-        shown = spelled(target)
+        shown = quoted(target)
         for name in sorted(self.own_names(formula.expr, scope)):
             self.fail(
                 'lifetime',
@@ -2667,8 +2666,8 @@ class _Checker(Resolver):
         (`SOLVER_PARTS`), by the rules of a model text in their order (`semantic.Resolver.determined`).
         The refusal of a leg names its route or its flow by the path to the leg, or by its name where
         an input names the leg."""
-        written = spelled(entry)
-        parent = spelled(Path(entry.start, entry.steps[:-2])) if len(entry.steps) > 1 else None
+        written = quoted(entry)
+        parent = quoted(Path(entry.start, entry.steps[:-2])) if len(entry.steps) > 1 else None
         of = found.of if found.kind == 'property' and found.name in RATES else None
         rate = of is not None and found.name == 'actual_rate'
         if rate and of.kind == 'leg':
@@ -2893,14 +2892,14 @@ class _Reports:
                         'equal_keys',
                         ids[-1],
                         f'{", ".join(ids)} have the key {_quantity(key, unit, self.program)} in '
-                        f'`{spelled(view)}`, which `.at(...)` reads: of equal keys it reads the member '
+                        f'`{quoted(view)}`, which `.at(...)` reads: of equal keys it reads the member '
                         f'created later, {ids[-1]}',
                     )
         lowest = self.lower(lookup.key, scope)
         if lowest is None or ('below', origin, lookup) in self.done or None in keys.values():
             return
         self.done.add(('below', origin, lookup))
-        reader = f'`{spelled(Path(lookup))}`'
+        reader = f'`{quoted(Path(lookup))}`'
         if not known:
             yield Diagnostic(
                 'below_first_key',

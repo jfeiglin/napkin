@@ -869,6 +869,22 @@ def test_a_message_names_the_part():
     assert str(ProgramError(found)).startswith('unknown_name at tank.drain')
 
 
+def test_a_message_writes_the_key_of_a_lookup_as_a_model_writes_it():
+    """A refusal quotes a read as the author of a model writes it (`refs.quoted`): the key of a lookup
+    is `2 L`, where the name of the read in a node writes `q(2, 'L')` (`refs.spelled`)."""
+
+    def make(b):
+        place = b.template('Place', input_('size', 'L', 1))
+        b.member(place, 'north', size=q(2, 'L'))
+        tank(b, value('found', 'L', formula(place.instances.by('size').at(q(2, 'L')).depth)))
+
+    (found,) = refusals(make)
+    assert (found.code, found.message) == (
+        'unknown_name',
+        "`Place.instances.by(size).at(2 L).depth`: 'depth' names nothing",
+    )
+
+
 def test_a_categorical_outcome_is_a_member_of_its_enum():
     b = Builder(UNITS)
     outcome = b.enum('Outcome', 'FIXED', 'FAILED')

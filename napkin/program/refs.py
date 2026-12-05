@@ -320,10 +320,28 @@ def renamed(node, names):
 def spelled(item):
     """A readable spelling of a read, a start or a distribution, as the language writes it. It names
     the read in a node; two reads with one spelling in one expression get a suffix (`#1`)."""
+    return _spelling(item, text)
+
+
+def quoted(item):
+    """A read, a start or a distribution as the author of a model writes it, for a message: the
+    spelling of `spelled`, with the key of a lookup and the test of a where as a model writes an
+    expression (`expr.notation`: `.at(2 L)`, where `spelled` writes `.at(q(2, 'L'))`). It names no
+    read."""
+    return _spelling(item, _notation)
+
+
+def _notation(expression):
+    """An expression as a model writes it (`expr.notation`)."""
+    return nodes.notation(expression.node)
+
+
+def _spelling(item, written):
+    """The spelling of `spelled` and `quoted`: `written` writes each expression of the read."""
     if isinstance(item, Time):
         return 't'
     if isinstance(item, Path):
-        head = spelled(item.start)
+        head = _spelling(item.start, written)
         if not item.steps:
             return head or ('item' if isinstance(item.start, Item) else 'root')
         return '.'.join(part for part in (head, *item.steps) if part)
@@ -336,17 +354,17 @@ def spelled(item):
     if isinstance(item, Instances):
         return f'{item.template}.instances'
     if isinstance(item, Literal):
-        return '<' + ', '.join(spelled(path) for path in item.items) + '>'
+        return '<' + ', '.join(_spelling(path, written) for path in item.items) + '>'
     if isinstance(item, Where):
-        return f'{spelled(item.source)}.where({text(item.test)})'
+        return f'{_spelling(item.source, written)}.where({written(item.test)})'
     if isinstance(item, By):
-        return f'{spelled(item.source)}.by({item.key})'
+        return f'{_spelling(item.source, written)}.by({item.key})'
     if isinstance(item, Lookup):
-        return f'{spelled(item.source)}.at({text(item.key)})'
+        return f'{_spelling(item.source, written)}.at({written(item.key)})'
     if isinstance(item, EnumValue):
         return item.member
     if isinstance(item, Reduce):
-        return f'{item.op}({spelled(item.source)})'
+        return f'{item.op}({_spelling(item.source, written)})'
     if isinstance(item, Distribution):
         if item.family == 'categorical':
             args = (f'{name}: {_number(weight)}' for name, weight in zip(item.outcomes, item.params))
@@ -354,9 +372,9 @@ def spelled(item):
             args = (f'{_number(value)} {item.unit}'.strip() for value in item.params)
         return f'{item.family}({", ".join(args)})'
     if isinstance(item, Draw):
-        return f'{spelled(item.source)}.draw()'
+        return f'{_spelling(item.source, written)}.draw()'
     if isinstance(item, Since):
-        return f'since({spelled(item.event)})'
+        return f'since({_spelling(item.event, written)})'
     if isinstance(item, Elapsed):
-        return f'elapsed({spelled(item.value)})'
+        return f'elapsed({_spelling(item.value, written)})'
     raise TypeError(f'no read: {type(item).__name__}')
