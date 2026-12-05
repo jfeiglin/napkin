@@ -33,12 +33,6 @@ the issue. The rulings that the repair applies are changes 36 to 43 of
 | --- | --- |
 | Some handlers catch each exception around reads that run method code (`moment.py`, `occurrences.py`, `integrate.py`). They can turn a fault of the engine into an answer of the model. No masked fault is known. | No package of the repair |
 
-### The notebook
-
-| Issue | Effect | What to do now | Fixed by |
-| --- | --- | --- | --- |
-| **The notebook stops at its paired spreads.** `scenarios/heat_wave_blackout/results/paired-spreads.json` names an older revision of the model: the repair changed the bytes of each program, so the hash of the model. The deep test of the notebooks (`tests/test_notebooks.py`) runs the notebook, and it expects this stop (a strict `xfail`). | The notebook stops at the cell of the paired spreads: "The paired results belong to a different model revision." The cells after it do not run. | Write the paired spreads again: `python -B -m tools.publish --write --scenario heat_wave_blackout --sample-spreads`. | The refresh of the committed summaries after the last change of the programs of the repair. |
-
 ## Possible future features
 
 A feature that needs more than a row has a page of its scope and its plan in the folder

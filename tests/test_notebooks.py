@@ -33,13 +33,7 @@ STORE = {'use', 'default_directory'}
 # The attributes of `napkin` that are no export: plain values.
 PLAIN = {'__version__', 'SCHEMA_VERSION'}
 # The notebooks that stop today, with the reason. A strict xfail: remove the entry when the cause goes.
-STOPS = {
-    'scenarios/heat_wave_blackout/explore.ipynb': (
-        'results/paired-spreads.json names an older revision of the model: the repair changed the bytes '
-        'of every program, so its model hash. Write it again: python -B -m tools.publish --write '
-        '--scenario heat_wave_blackout --sample-spreads'
-    ),
-}
+STOPS = {}
 # Run the cells of a notebook (argv[1]) in order, in one namespace, from its folder.
 RUNNER = """
 import json, os, sys

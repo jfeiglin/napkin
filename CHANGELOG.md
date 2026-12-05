@@ -347,6 +347,10 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   set takes 6% less time (M1b).
 - Changed: Component and Sparse trace a note of rule E once for a step that moments do not touch, as
   Lines does, not again at each moment inside it (M1b).
+- Fixed: the notebook of `heat_wave_blackout` runs to its end. Its paired spreads
+  (`results/paired-spreads.json`) are written again for the programs of the repair, and the brief of
+  the scenario gives the last digits of the current engine; the sampled spreads are the same. The
+  known issue of the notebook goes, and `tests/test_notebooks.py` expects no notebook to stop.
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal

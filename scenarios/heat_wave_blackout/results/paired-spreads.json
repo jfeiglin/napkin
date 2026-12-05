@@ -1,13 +1,13 @@
 {
   "scenario": "heat_wave_blackout",
-  "model_hash": "1fd5a16266a5b5b549c8fba8d80ccf36ce98cd493f4aa1b46bf0f83e9d5d21b0",
+  "model_hash": "cee3575356ec75a1c9216f91ceddfbbfc64ec55abb2b24900577850263c382f8",
   "spreads": [
     {
       "id": "inspection_spacing",
       "method": "random",
       "seed": 41,
       "samples_per_run": 4,
-      "edit_sha256": "b9c452f5f8b889641b557006b511bbf1ba9ede64183fdb222a7afe069ba9ecc2",
+      "edit_sha256": "b481f875d1c10321800ab79cf56ec40906dbaf83f72a06f4cf01c7d8cec9290a",
       "comparisons": [
         {
           "run": "rapid_fixed_inspections",

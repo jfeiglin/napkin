@@ -12,7 +12,7 @@ Readings at 1800 h. [Run readings and evidence](readings.md).
 |---|---|---:|---:|---:|---:|
 | deaths | people | 34.0465 | 34.0122 | -0.0342708 | -0.100659 |
 | casualties | people | 63.1767 | 63.1352 | -0.0414953 | -0.0656813 |
-| late_deaths | people | 0.815646 | 0.815444 | -0.000202286 | -0.0248007 |
+| late_deaths | people | 0.815646 | 0.815444 | -0.000202285 | -0.0248006 |
 | economic_loss | USD2025_bn | 0.0517981 | 0.0517975 | 0 | 0 |
 | supply.resident_hours | person*hours | 1.95e+06 | 1.95e+06 | 0 | 0 |
 | thermal_exposure | person*hours | 1.67973e+06 | 1.67825e+06 | -1476.02 | -0.0878725 |
@@ -47,7 +47,7 @@ Readings at 1800 h. [Run readings and evidence](readings.md).
 | deaths | people | 34.0465 | 34.0916 | 0.0450844 | 0.13242 |
 | casualties | people | 63.1767 | 63.2683 | 0.091611 | 0.145007 |
 | late_deaths | people | 0.815646 | 0.816949 | 0.00130274 | 0.159719 |
-| economic_loss | USD2025_bn | 0.0517981 | 0.0517995 | 1.37419e-06 | 0.00265297 |
+| economic_loss | USD2025_bn | 0.0517981 | 0.0517995 | 1.37416e-06 | 0.00265292 |
 | supply.resident_hours | person*hours | 1.95e+06 | 1.95e+06 | 0 | 0 |
 | thermal_exposure | person*hours | 1.67973e+06 | 1.6811e+06 | 1369.88 | 0.0815539 |
 | device_admissions | people | 23.5491 | 30.5753 | 7.02613 | 29.836 |
@@ -61,8 +61,8 @@ Readings at 1800 h. [Run readings and evidence](readings.md).
 
 | Reading | Unit | delayed_cooling | delayed_cooling_with_power | Change (run − baseline) | Change (%) |
 |---|---|---:|---:|---:|---:|
-| deaths | people | 34.0916 | 34.0888 | -0.00274855 | -0.00806225 |
-| casualties | people | 63.2683 | 63.2588 | -0.00956625 | -0.0151201 |
+| deaths | people | 34.0916 | 34.0888 | -0.00274851 | -0.00806213 |
+| casualties | people | 63.2683 | 63.2588 | -0.00956621 | -0.0151201 |
 | late_deaths | people | 0.816949 | 0.816758 | -0.000190896 | -0.0233669 |
 | economic_loss | USD2025_bn | 0.0517995 | 0.0518006 | 1.10651e-06 | 0.00213613 |
 | supply.resident_hours | person*hours | 1.95e+06 | 1.95e+06 | 0 | 0 |
