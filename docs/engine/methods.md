@@ -387,6 +387,10 @@ its two ends:
 - **On a Radau step** (`napkin/engine/locate.py`, `bound_crossings`). The dense output is a cubic in time.
   The engine cuts each candidate cubic at its turns and finds the first outward arrival at each bound.
   An exact touch from inside counts. A stationary stock on its bound, or an inward departure, does not.
+  The state that the solver accepted at the end of the step, where the next step starts, can lie past
+  a bound that the cubic reaches only to its roundoff there: the stock arrives at the end of the step
+  (`loop.accept_step`), so no step starts past a bound that the step before it did not meet. A step
+  taken again to its event ends at the crossing, where this happens.
 - **From a bound: the band.** One test tells whether a stock is on its bound: its level is in the
   comparison band of the stock at the bound, or past the bound (`numerics.on_bound`, with
   `numerics.bound_band`). The flags that `surfaces.held_flags` starts from use it

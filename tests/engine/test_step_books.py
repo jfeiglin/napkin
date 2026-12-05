@@ -24,7 +24,7 @@ import numpy as np
 import pytest
 from scipy.integrate import Radau
 
-from napkin.engine import run
+from napkin.engine import read, run
 from napkin.engine.continuous import loop
 from napkin.engine.continuous.scipy_adapter import C, newton_norm, newton_tolerance
 from napkin.engine.continuous.transfers import CollocationRates, radau_amount
@@ -256,6 +256,43 @@ def test_a_step_whose_nodes_past_its_event_read_another_field_is_taken_again_to_
     assert (step.solution.t_old, step.solution.t) == (0.0, end)
     assert (solver.t, solver.t_bound, solver.status) == (end, 10.0, 'running')
     np.testing.assert_array_equal(step.solution.leg_rates, [[0.5, 0.5]] * 3)
+
+
+TANKS = """scenario "Two bounded tanks"
+    horizon 4 h
+yard:
+    a: L = 0.75634765625 L in [0 L,]
+    b: L = 6.49365234375 L in [0 L,]
+    flow pipe: this.a <-> this.b
+        request = formula(-6.5 L/h + (3.25 L/h/h) * t)
+"""
+
+
+def test_a_bound_that_only_the_state_accepted_at_the_end_of_a_step_passes_is_met_there():
+    """The pipe moves `6.5 - 3.25 t` an hour from b to a, so b, at its zero at 1.9375 h, stays there
+    until the request turns at 2 h, and then fills by `1.625 (t - 2)²`. The zero is inside a long step
+    past which the pipe stops, so the run takes the step again to the zero (`loop.accept_step`). The
+    step taken again ends there with its dense solution just inside the bound and the state that the
+    solver accepted just past it, by their roundoff: the watch reads that state, and meets the bound
+    at the end of the step. Where it read only the dense solution, the next step started past the
+    bound, met b only past its band, and the contact there missed the bound (`contact_residue`;
+    tests/engine/test_port_invariance.py, seeds 24 and 200)."""
+    model = compile_text(TANKS, {'L': {'volume': 1}, 'h': {'time': 1}})
+    record = run(model.program, model.configuration)
+    assert record.failure is None and record.end == 4
+    times = [1.0, 1.9, 1.95, 1.99, 2.5, 4.0]
+    a, b = read(record, model.program, ['yard.a', 'yard.b'], times)
+    moved = [_moved(t) for t in times]
+    assert a.values == pytest.approx([0.75634765625 + each for each in moved], rel=0, abs=1e-7)
+    assert b.values == pytest.approx([6.49365234375 - each for each in moved], rel=0, abs=1e-7)
+
+
+def _moved(t):
+    """What the pipe of `TANKS` has moved from b to a at t: `6.5 t - 1.625 t²` up to the zero of b at
+    1.9375 h, all of b to 2 h, and less `1.625 (t - 2)²` after."""
+    if t < 1.9375:
+        return 6.5 * t - 1.625 * t * t
+    return 6.49365234375 - 1.625 * max(t - 2, 0) ** 2
 
 
 CHAIN = """scenario "A stiff chain"
