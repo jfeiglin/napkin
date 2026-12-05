@@ -544,6 +544,13 @@ write of the round, the level that a contact placed, the trajectory of the metho
   those still miss, the loop takes the step again at its length from those stage values, where
   Newton's iteration goes on (`scipy_adapter.restart_newton`), and then half as long
   (`loop.accept_step`). The record draws each flow through the same rates (`record.collocated`).
+  A step that an event ends more than the crossing before the end of the solver's step, and at a
+  node of which past the event a leg that moves at the step's start stops (a request below zero
+  counts as zero at a trial state), is taken again from its start to the event; the events are those
+  of the step taken again (`loop.accept_step`, `CollocationRates.stops`). Its books and its record
+  then read no rate of that other kind, to the tolerance of the solver. A switch, a key and a held
+  comparison keep their side through a segment, so the nodes past their change read the field
+  before it, and the step is kept as it is.
   MovingDeclared integrates the amount of each leg as a part of its state, so its books hold by
   construction.
 - **The residue of a step.** At each moment, before its stages, the books read each stock of a set

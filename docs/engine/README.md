@@ -314,7 +314,10 @@ A run gives one record (`napkin/program/record.py`). It holds:
   curve into a line. A flow's piece is the cubic through what local sharing gave at the step's
   start and at its three collocation nodes, by the same rule: the rates of the state that the step
   accepted, to the tolerance of Newton's iteration ([methods.md](methods.md)). Over the
-  whole step, it moves what the step's books hold. A flow that jumped at the start, as one does that
+  whole step, it moves what the step's books hold. A step that its own event ends inside the
+  solver's step, and past the event of which a flow stops (a request below zero counts as zero at a
+  trial state), is taken again to the event, so that its nodes read no such rate, to the tolerance of
+  the solver. A flow that jumped at the start, as one does that
   begins to ask there, has the quadratic through the nodes, which the step integrated: it opens at
   what holds just after. A flow's history therefore has the precision of the integration, not of a
   separate fit. A rate that fails only between the nodes is not seen, as the books do not see it. Any other method fits a value over the accepted part of its step by reading

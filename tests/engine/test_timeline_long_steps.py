@@ -9,6 +9,8 @@ The oracles are closed forms, from the numbers that each test writes into its ta
 - `y' = -k (1 + y²)` from `y0` is `tan(atan(y0) - k t)`: it is at zero at `atan(y0) / k`;
 - `y' = -p y (0.4 - r t)` from `y0` is `y0 exp(-p (0.4 t - r t² / 2))`, and its rate is below zero
   from `0.4 / r` on;
+- `y' = -out - k y` from 1 is `(1 + r) e^(-k t) - r`, with `r = out / k`: it is at zero at
+  `ln((1 + r) / r) / k`;
 - a chain of two decays, `feed -> level -> out` at the rates `a` and `b`, gives the level
   `a / (b - a) (e^(-a t) - e^(-b t))`, with its peak at `ln(b / a) / (b - a)`.
 
@@ -18,6 +20,7 @@ steps than the run has caps, or one of its steps holds the times that the test i
 
 import math
 from dataclasses import replace
+from itertools import pairwise
 
 import pytest
 from scipy.optimize import brentq
@@ -232,6 +235,45 @@ def test_a_capacity_that_goes_below_zero_inside_a_long_step_stops_the_run_where_
     assert 'cells[0]' in record.failure.detail('message')
     assert record.failure.t == pytest.approx(400, abs=Numerics().crossing)
     assert at(record, program, 'cells[0].level', record.failure.t) == pytest.approx([200], rel=1e-9)
+
+
+@pytest.mark.parametrize('method', [None, 'sparse'], ids=['component', 'sparse'])
+def test_a_flow_is_drawn_from_the_states_before_a_bound_that_the_level_reaches_inside_a_long_step(method):
+    """Each cell moves `out` an hour out of its level and leaks `k` times the level: the level is
+    `(1 + r) e^(-k t) - r`, with `r = out / k`, until zero, its lower bound, at `ln((1 + r) / r) / k`.
+    Its scale is large, so the solver takes steps of up to hours, and the step that holds the zero
+    tries states past it, where the leak asks a rate below zero, which counts as zero there
+    (`engine.requests`). The run keeps that step only to the zero and takes it again to there
+    (`loop.accept_step`), so the record draws the leak from states before the zero: `k` times the
+    level, to ten times `k` times the absolute tolerance of the level (1e-10 of its scale), as the step
+    taken again can find its own zero just before its end, by what the two solutions differ, and count
+    the leak as zero at its last node. Drawn through the nodes of the whole step, it missed that by
+    6e-4 to 9e-4 times `k`."""
+    paces = [(0.1, 1.0), (0.2, 0.5), (0.05, 0.3), (0.3, 2.0)]
+    scale = 1e4
+    parts = (
+        input_('pace', '1/h', 0.1),
+        input_('out', '1/h', 1),
+        value('level', '', 1, lower=0, scale=scale),
+        value('moved', '', 0, scale=scale),
+        value('lost', '', 0, scale=scale),
+        flow('move', this.level, this.moved, request=this.out),
+        flow('leak', this.level, this.lost, request=formula(this.pace * this.level)),
+    )
+    program = cells(parts, [{'pace': pace, 'out': out} for pace, out in paces])
+    record = run(program, replace(configured(6), method=method))
+    assert record.failure is None
+    for row, (pace, out) in enumerate(paces):
+        ratio = out / pace
+        zero = math.log((1 + ratio) / ratio) / pace
+        before = [part * zero for part in (0.5, 0.9, 0.99, 0.999)]
+        levels = at(record, program, f'cells[{row}].level', *before)
+        assert at(record, program, f'cells[{row}].leak.actual_rate', *before) == pytest.approx(
+            [pace * level for level in levels], abs=10 * pace * Numerics().atol_factor * scale
+        )
+        assert at(record, program, f'cells[{row}].level', zero + 1) == pytest.approx([0], abs=1e-12)
+    starts = [piece.t for piece in moving_pieces(record, 'level', [2])]
+    assert max(later - earlier for earlier, later in pairwise(starts)) > 1
 
 
 # ---- a value over a mark for a time that is shorter than a step ------------------------------------------

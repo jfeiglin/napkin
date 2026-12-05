@@ -13,7 +13,8 @@ part of SciPy. This module holds each of them, behind a function whose text is i
 - `end_at`: the end of the interval of a solver;
 - `watch_rates`: each evaluation of the rates that the steps of a solver use;
 - `newton_tolerance` and `newton_norm`: where Newton's iteration in a step stops, and its norm;
-- `restart_newton`: a step taken again from the stage values that it accepted;
+- `restart_newton`: a step taken again from the stage values that it accepted, or from the solution of
+  the longer step that it takes again to an event;
 - `step_solution`: the solution of a step of Radau, made again from its parts with no solver.
 
 The project allows `scipy>=1.18,<2`, and a minor release of SciPy can change each of these parts.
@@ -58,11 +59,11 @@ def snapshot(solver):
 def retry_shorter(solver, held, max_step):
     """Put a SciPy Radau `solver` back at the start of the step that it has just taken, with no step from
     there longer than `max_step`: the one rule for retrying a Radau step (the rate guard; a step that a
-    trial state fails, or that a read of the step cap does not use, `loop.accept_step`). `held` is the
-    `snapshot` of the solver from before that step, so the solver is the solver at the start of the step
-    again, with two differences. Its counts (`nfev`, `njev`, `nlu`) keep the work of the forgotten step.
-    Each Newton factor holds 1/h, so the factors go: the next step keeps the Jacobian and factorizes at
-    its own length."""
+    trial state fails, that a read of the step cap does not use, or that its event ends inside, which
+    `end_at` ends at the event: `loop.accept_step`). `held` is the `snapshot` of the solver from before
+    that step, so the solver is the solver at the start of the step again, with two differences. Its
+    counts (`nfev`, `njev`, `nlu`) keep the work of the forgotten step. Each Newton factor holds 1/h, so
+    the factors go: the next step keeps the Jacobian and factorizes at its own length."""
     counts = {name: getattr(solver, name) for name in _COUNTS}
     state = vars(solver)
     state.clear()
@@ -134,7 +135,9 @@ def restart_newton(solver, solution):
     that step. SciPy's Radau starts the iteration of a step at the solution of the step before it, there
     (`sol`), or at zero change on the first step of a solver. After `retry_shorter` at the length of the
     step that it has just taken, with that step's own `solution`, the step taken again starts at the
-    stage values that the step accepted, and Newton's iteration corrects them again (at least once)."""
+    stage values that the step accepted, and Newton's iteration corrects them again (at least once).
+    The step taken again from its start to an event inside it starts at the solution of the longer step
+    at its own nodes."""
     solver.sol = solution
 
 
