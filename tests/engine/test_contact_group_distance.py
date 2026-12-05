@@ -6,7 +6,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read
-from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine.timeline import Plan, Run, dumps, loads, methods_for
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.record import Key
@@ -172,16 +172,17 @@ def test_an_endpoint_or_declared_rate_ceiling_preserves_the_later_contact(method
     assert seen.values == pytest.approx([1], abs=KINK_ERROR, rel=0)
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
-def test_half_a_litre_on_a_small_remaining_stock_cannot_be_moved_to_a_nearby_stage(method):
-    source = """scenario "Half a litre near a clock crossing"
+def half_litre(method, ceiling='2'):
+    """A pipe that empties 100000001 L at 1e8 L/h under a capacity of (`ceiling` - t / 1 h) times
+    1e8 L/h, which meets the request at `ceiling` - 1 h; a clock at 1 h and a watch at 0.5 L."""
+    source = f"""scenario "Half a litre near a clock crossing"
     horizon 1.000000008 h
 yard:
     stock: L = 100000001 L scale 0.000001 L
     seen: L = -1 L
     flow fill: this.stock -> SINK
         request = 100000000 L/h
-        capacity = formula((2 - t / (1 h)) * (100000000 L/h))
+        capacity = formula(({ceiling} - t / (1 h)) * (100000000 L/h))
     watch = event():
         when this.stock <= 0.5 L:
             this.watch.start()
@@ -202,7 +203,12 @@ yard.cut.start()
         solve_for:
             pipe.actual_rate
 """
-    case = configured(compile_text(source, UNITS), method)
+    return configured(compile_text(source, UNITS), method)
+
+
+@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+def test_half_a_litre_on_a_small_remaining_stock_cannot_be_moved_to_a_nearby_stage(method):
+    case = half_litre(method)
     for restore in (False, True):
         record = results(case, restore)
         (seen,) = read(record, case.program, ['yard.seen'], [record.end])
@@ -213,6 +219,25 @@ yard.cut.start()
         # method misses 0.5 L by 2e-8 L, the rate (1e8 L/h) times the last place of the time of the
         # crossing: inside the band of the residue of the contact, which takes the precision of that
         # time (docs/design/decisions.md, change 37).
+        assert times(record, 'watch') == pytest.approx([1.000000005], abs=1e-12, rel=0)
+
+
+@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+def test_half_a_litre_after_large_legs_keeps_the_books_of_its_step_off_the_clock_turn(method):
+    """The capacity meets the request at 1.0000001 h, after the horizon, not at the clock: no kink ends a
+    step at 1 h, and one instance carries the stock from its start to the watch at 0.5 L. The amount of
+    its leg from that start is a float of about 1e8 L, in steps of 2^-26 L (about 1.5e-8 L), at the
+    clock and at the watch. Their difference misses the change of the level over that step, 0.5 L, by up
+    to that roundoff: more than the comparison band of the stock over the step (1e-9 times its sizes,
+    about 1 L), and inside the band of a step, which takes the roundoff of the sums that the step
+    compares (`Books._close`, docs/design/decisions.md, change 37). The run goes on to its end on each
+    method that holds the set, also from a checkpoint at the clock."""
+    case = half_litre(method, '2.0000001')
+    assert method in methods_for(case.program, case.configuration)['yard.fill']
+    for restore in (False, True):
+        record = results(case, restore)
+        (seen,) = read(record, case.program, ['yard.seen'], [record.end])
+        assert seen.values == pytest.approx([1], abs=1e-5, rel=0)
         assert times(record, 'watch') == pytest.approx([1.000000005], abs=1e-12, rel=0)
 
 

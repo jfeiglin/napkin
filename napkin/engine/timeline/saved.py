@@ -499,6 +499,9 @@ def _restore_books(books, found):
     """The books as `_books` gave them."""
     books.residues = dict(found['residues'])
     books.marks = {name: list(mark) for name, mark in found['marks']}
+    # The time of each mark (`Books.times`): the stop. The books read each stock of a set at each moment
+    # that the ways arrive at, before its stages; where they read it earlier, the stop widens its band.
+    books.times = dict.fromkeys(books.marks, books.run.now)
     books.starts = dict(found['starts'])
     decided = found['decided']
     books.decided = None if decided is None else (decided[0], dict(decided[1]))

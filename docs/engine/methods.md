@@ -580,10 +580,24 @@ write of the round, the level that a contact placed, the trajectory of the metho
 - **The residue of a step.** At each moment, before its stages, the books read each stock of a set
   (`Books.step`; also where a set leaves its instance, `Books.retire`): the change of its level since
   they last read it, apart from what a contact or a write put there, against the amount of its
-  inflows less that of its outflows. The difference is the residue of the step. Its band is the
-  comparison factor times the largest of the stock's own scale, its two levels and the amount that
-  went through it; a residue outside it is a defect of a method (`internal`). The record holds the
-  total residue of each stock that has one (`Manifest.residues`), and a checkpoint the books.
+  inflows less that of its outflows. The difference is the residue of the step. A residue outside
+  its band is a defect of a method (`internal`). The record holds the total residue of each stock
+  that has one (`Manifest.residues`), and a checkpoint the books.
+- **The band of a step.** The band of the residue of a step is the largest of three values
+  (`numerics.residue_band`). The first is the comparison factor times the largest of the stock's own
+  scale, its two levels and the amount that went through it. The second is the roundoff of the sums
+  that the step compares. It is 32 units of the float epsilon times the total size of the two levels
+  and of the leg amounts at both reads. An amount is a sum from the start of the instance, so after
+  1e8 L it comes in steps of 1.5e-8 L. The third is what the legs move within the precision of the
+  times of the two reads.
+- **The times of a step.** The amount of a request on the clock reads the decimal of a time
+  (`transfers.ClockLeg`), and the level reads the float. The decimal is within half a unit in the last
+  place of the float (`numerics.time_precision`): at 1e8 L/h near 1 h, 1.1e-8 L. A rate that holds or
+  moves on a line over the step is at most twice its mean at either end. So the third value is twice
+  the mean rate of the legs over the step, times the sum of the precisions of its two times. The
+  books keep the time where they last read each stock (`Books.times`); a checkpoint does not save it.
+  A restored run takes the time of its stop, which is that time or later, so its band can only be
+  wider.
 - **An accepted prefix only.** A reader sees only the transfers up to the accepted time of the
   method (`MovingTransfers._transferred`). A segment that went past a moment gives no credit for its
   tail.

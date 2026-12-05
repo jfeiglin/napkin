@@ -3,8 +3,10 @@
 A stock has one level, the float of its method. A contact puts it exactly on its bound; the books keep
 the residue there, the bound less the method's level, and test it with the band of the stock at its
 bound (`contact_residue`). At each moment, the change of each level is the amount of its legs, to the
-residue of the step, which the books test with the band of the stock over the step (`internal`). The
-record holds the residue of each stock that has one (`Manifest.residues`).
+residue of the step, which the books test with the band of a residue of the step: the band of the stock
+over the step, the roundoff of the sums that the step compares, or what its legs move within the
+precision of the times of its two reads (`internal`). The record holds the residue of each stock that
+has one (`Manifest.residues`).
 """
 
 import pytest
@@ -55,6 +57,21 @@ tank:
         after 4 h:
             this.done = 0 L
 tank.stop.start()
+"""
+
+
+# A pipe that empties a large stock at 1e8 L/h. The watch at 0.5 L, at 1.000000005 h, is a moment: the
+# last step of the books goes from there to 1.000000008 h.
+LATE = """scenario "A fast pipe late on the clock"
+    horizon 1.000000008 h
+tank:
+    water: L = 100000001 L
+    flow drain: this.water -> SINK
+        request = 100000000 L/h
+    watch = event():
+        when this.water <= 0.5 L:
+            this.watch.start()
+        after 0 h
 """
 
 
@@ -121,6 +138,24 @@ def test_a_leg_that_misses_the_change_of_its_level_stops_the_run(monkeypatch):
     failure = record.failure
     assert failure is not None and failure.detail('kind') == 'internal'
     assert 'tank.water' in failure.detail('message')
+
+
+@pytest.mark.parametrize('method', ['component', 'sparse'])
+def test_a_fast_pipe_late_on_the_clock_keeps_its_last_step_in_its_band(method):
+    """The amount of the pipe reads the decimal of each time (`transfers.ClockLeg`), and the level of
+    the tank reads the float. At 1e8 L/h and 1 h, the two differ by up to 1.1e-8 L at each end of the
+    last step: more than the band of the stock over the step, 1e-9 L. The band of the step covers it,
+    and the run completes, also from a checkpoint at the watch."""
+    program = compile_text(LATE, UNITS).program
+    configuration = Configuration(Request(1.000000008), method=method)
+    straight = Run(Plan.of(program, configuration)).run()
+    assert straight.failure is None
+    (seen,) = read(straight, program, ['tank.water'], [straight.end])
+    assert seen.values == pytest.approx([0.2], abs=1e-6, rel=0)
+    stopped = Run(Plan.of(program, configuration), (Breakpoint('tank.watch.step[0]'),)).run()
+    assert isinstance(stopped, Checkpoint)
+    assert stopped.stop.t == pytest.approx(1.000000005, abs=1e-12, rel=0)
+    assert resume(program, loads(dumps(stopped))) == straight
 
 
 @pytest.mark.parametrize('method', ['lines', 'sparse'])
