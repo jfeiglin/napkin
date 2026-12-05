@@ -7,6 +7,7 @@ switch, and the rest on it, is in `surfaces.py`."""
 from __future__ import annotations
 
 import math
+import weakref
 
 from ...core import expr as nodes
 from ...core import ops
@@ -17,6 +18,8 @@ from ..locate import EXIT, OUTSIDE, Edge, first_change
 
 # The other side of the surface of `abs(x)`: the number zero.
 ZERO = nodes.const(0)
+# The switches of each expression (`_switches_in`), while its node lives.
+_SWITCHES = weakref.WeakKeyDictionary()
 
 
 def comparison_side(pair, read, comparisons, values=None):
@@ -86,11 +89,21 @@ def surfaces_of(sources, formulas, moving):
         pending += [formulas[n] for n in names_in(expr) if n in formulas]
     surfaces = {}
     for expr in found:
-        for node in nodes.breadth_first(expr):
-            for a, b in switch_pairs(node):
-                if moving(a) or moving(b):
-                    surfaces[(a, b)] = None
+        for a, b in _switches_in(expr):
+            if moving(a) or moving(b):
+                surfaces[(a, b)] = None
     return tuple(surfaces)
+
+
+def _switches_in(expr):
+    """The switches of each node of an expression (`switch_pairs`), level by level
+    (`nodes.breadth_first`): found once for a node while it lives."""
+    found = _SWITCHES.get(expr)
+    if found is None:
+        found = _SWITCHES[expr] = tuple(
+            pair for node in nodes.breadth_first(expr) for pair in switch_pairs(node)
+        )
+    return found
 
 
 def switch_pairs(node):
