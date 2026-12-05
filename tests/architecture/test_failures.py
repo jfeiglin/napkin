@@ -5,6 +5,12 @@ types there. The tests here fail when a module of the engine defines another exc
 failure has no kind or a kind that `KINDS` does not have, when the table of the kinds in
 docs/engine/README.md does not give each kind with its words, and when the message of a failure rounds
 a number (`{t:g}`) instead of writing its digits (`napkin.core.errors.digits`).
+
+A check of the engine on its own work that fails is a failure of the kind `internal`. The tests here
+also fail when a module of the engine asserts (`assert`, `AssertionError`), when it makes a
+`ValueError` where no public function refuses an argument (`ARGUMENTS`), and when a check of the plan
+that fails, or of the start of the sets, is not a failure of the kind `internal` for the caller of
+`run` and of `methods_for`.
 """
 
 import ast
@@ -15,7 +21,12 @@ from pathlib import Path
 
 import pytest
 
+from napkin.engine import methods_for, run
 from napkin.engine.failures import KINDS, SimulationError
+from napkin.engine.timeline import Plan
+from napkin.engine.timeline.ways import Ways
+from napkin.program import build
+from napkin.program.config import Configuration, Request
 
 ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / 'napkin' / 'engine'
@@ -175,6 +186,146 @@ def test_a_failure_goes_through_pickle_whole():
         error.details,
         error.diagnostics,
     )
+
+
+# The functions of the engine that make a `ValueError`, each with its reason: a public function that
+# refuses an argument of its caller. Every other check of the engine on its own work is a failure of
+# the kind `internal`, and no module of the engine asserts (no `assert`, no `AssertionError`).
+_LIBRARY = (
+    'the solve library refuses an argument of its API: it imports no failure of the engine, and a '
+    'declared solver gives what it refuses the kind solve_refused (`declared.py`)'
+)
+ARGUMENTS = {
+    'napkin/engine/continuous/system.py::step_cap': (
+        'a configuration whose longest step is not finite: `Numerics` (napkin/program) lets it through'
+    ),
+    'napkin/engine/estimators.py::mean_interval': 'fewer than two samples',
+    'napkin/engine/estimators.py::quantile_interval': 'a quantile outside 0 to 1',
+    'napkin/engine/failures.py::SimulationError.__init__': 'a kind that KINDS does not have',
+    'napkin/engine/field.py::Field.__init__': 'a program whose rates the field does not read (`vector_field`)',
+    'napkin/engine/report.py::Lag.__post_init__': 'a lag that is no interval of delays',
+    'napkin/engine/report.py::report': 'a time outside the run, or a lag of a path that the report does not read',
+    'napkin/engine/sampling.py::SamplingSettings.__post_init__': 'a number of samples or a seed outside its range',
+    'napkin/engine/solve/failures.py::SolveFailure.__init__': (
+        'a name that the failures of the solve library do not have: it imports no failure of the engine'
+    ),
+    'napkin/engine/solve/problem.py::Problem.unknowns': _LIBRARY,
+    'napkin/engine/solve/problem.py::Problem.rows': _LIBRARY,
+    'napkin/engine/solve/problem.py::Problem._new_rows': _LIBRARY,
+    'napkin/engine/solve/problem.py::Problem.positive_parts': _LIBRARY,
+    'napkin/engine/solve/problem.py::Problem.minimize': _LIBRARY,
+    'napkin/engine/solve/problem.py::Problem._claim': _LIBRARY,
+    'napkin/engine/solve/problem.py::_register': _LIBRARY,
+    'napkin/engine/solve/problem.py::_terms': _LIBRARY,
+    'napkin/engine/solve/problem.py::_numbers': _LIBRARY,
+    'napkin/engine/study.py::configurations': 'runs that are a text, or that name a run two times',
+    'napkin/engine/study.py::run_all': 'a number of jobs that is no whole number from 1',
+    'napkin/engine/uncertainty.py::monte_carlo': 'a study of no path or at no time, or a time outside the run',
+}
+
+
+def _checks(tree):
+    """The checks of a module that are no failure of a run: (line, the functions and the classes around
+    it, what) for each `assert`, each name of `AssertionError`, and each `ValueError` that the module
+    makes (`raise ValueError`, `ValueError(...)`). A `ValueError` that it catches is none."""
+    found = []
+
+    def visit(node, names):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            names = (*names, node.name)
+        where = '.'.join(names)
+        made = node.func if isinstance(node, ast.Call) else node.exc if isinstance(node, ast.Raise) else None
+        if isinstance(node, ast.Assert):
+            found.append((node.lineno, where, 'assert'))
+        elif isinstance(node, ast.Name) and node.id == 'AssertionError':
+            found.append((node.lineno, where, 'AssertionError'))
+        elif getattr(made, 'id', None) == 'ValueError':
+            found.append((node.lineno, where, 'ValueError'))
+        for child in ast.iter_child_nodes(node):
+            visit(child, names)
+
+    visit(tree, ())
+    return found
+
+
+def test_the_engine_asserts_nothing_and_makes_a_value_error_only_for_an_argument():
+    found, made = [], set()
+    for path, tree in _sources('napkin/engine'):
+        rel = path.relative_to(ROOT).as_posix()
+        for line, where, what in _checks(tree):
+            if what == 'ValueError' and f'{rel}::{where}' in ARGUMENTS:
+                made.add(f'{rel}::{where}')
+            else:
+                found.append(f'{rel}:{line} ({where}): {what}')
+    assert found == []
+    assert sorted(set(ARGUMENTS) - made) == []  # a function that makes none leaves the list
+
+
+@pytest.mark.parametrize(
+    ('body', 'found'),
+    [
+        ('assert x > 0', [('f', 'assert')]),
+        ("raise AssertionError('a defect')", [('f', 'AssertionError')]),
+        ("return AssertionError('a defect')", [('f', 'AssertionError')]),
+        ("raise ValueError('an argument')", [('f', 'ValueError')]),
+        ('raise ValueError', [('f', 'ValueError')]),
+        ("problem = ValueError('an argument')", [('f', 'ValueError')]),
+        ("def g():\n    raise ValueError('an argument')", [('f.g', 'ValueError')]),
+        ("raise SimulationError('a defect', kind='internal')", []),
+        ('try:\n    g()\nexcept ValueError:\n    pass', []),
+    ],
+)
+def test_the_scan_finds_an_assertion_and_a_value_error(body, found):
+    tree = ast.parse('def f():\n' + ''.join(f'    {line}\n' for line in body.split('\n')))
+    assert [(where, what) for _, where, what in _checks(tree)] == found
+
+
+def _tank():
+    """A builder of a tank of 10 L, and of a pipe out of it at 3 L/h."""
+    builder = build.Builder({'L': {'volume': 1}, 'h': {'time': 1}})
+    builder.entity('s0', build.value('water', 'L', 10, lower=0, upper=10))
+    builder.entity('a', build.flow('pipe', build.named('s0').water, build.SINK, request=build.q(3, 'L/h')))
+    return builder
+
+
+def test_a_check_of_the_plan_that_fails_stops_the_run_at_its_start_with_the_kind_internal():
+    """A formula reads a path that names nothing: the check of a program refuses it, and a test gives
+    the plan the program unchecked (`Builder.program`). The plan finds it in its check of what the
+    check of the program holds: a failure of the kind `internal`, which `run` gives at 0 h, as a
+    refusal of the plan (`run.refused`)."""
+    builder = _tank()
+    builder.entity('m', build.value('seen', 'L', build.formula(build.named('nobody').water)))
+    program, configuration = builder.program(), Configuration(Request(4))
+    with pytest.raises(SimulationError) as stopped:
+        Plan.of(program, configuration)
+    assert stopped.value.kind == 'internal'
+    record = run(program, configuration)
+    failure = record.failure
+    assert (failure.t, failure.kind, failure.detail('kind')) == (0, 'failure', 'internal')
+    assert 'm.seen' in failure.detail('message')
+    assert record.histories == () and record.trace == (failure,)
+
+
+def test_a_check_of_the_engine_that_fails_is_no_method_that_cannot_hold_a_set(monkeypatch):
+    """`methods_for` leaves out a method on which a run stops at its start, but a failure of the kind
+    `internal` is a defect of the engine, not a limit of the method: it leaves `methods_for`."""
+    program, configuration = _tank().finish(), Configuration(Request(4))
+    assert methods_for(program, configuration)['a.pipe']
+
+    def failing(error):
+        def integration(self, sets):
+            raise error
+
+        return integration
+
+    monkeypatch.setattr(
+        Ways, 'integration', failing(SimulationError('a set cannot start', kind='method_cannot_hold'))
+    )
+    assert methods_for(program, configuration) == {'a.pipe': ()}
+    monkeypatch.setattr(Ways, 'integration', failing(SimulationError('a set cannot start', kind='internal')))
+    with pytest.raises(SimulationError) as stopped:
+        methods_for(program, configuration)
+    assert stopped.value.kind == 'internal'
 
 
 def test_the_engine_docs_give_each_kind_with_its_words():

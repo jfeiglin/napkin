@@ -626,7 +626,9 @@ class Ways:
                     continue
                 if owner is None:
                     # The settling built the set that gives it again with this one (`moving_sources`).
-                    raise AssertionError(f'{name}: a moving rate of a set that stays, read by new stores')
+                    raise SimulationError(
+                        f'{name}: a moving rate of a set that stays, read by new stores', kind='internal'
+                    )
                 moving[index] = True
                 if made[owner].way == DECLARED:
                     raise SimulationError(

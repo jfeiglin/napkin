@@ -15,7 +15,16 @@ import math
 import numpy as np
 import pytest
 
-from napkin.dynamics import STABLE, UNSTABLE, continue_equilibrium, fold_curve
+from napkin.dynamics import (
+    STABLE,
+    UNSTABLE,
+    Family,
+    Inadmissible,
+    continuation,
+    continue_equilibrium,
+    fold_curve,
+)
+from napkin.engine.failures import SimulationError
 from tests.dynamics.models import CENTRE, cusp, fold, fold_in_time, fold_with_empty_stock, hopf, queue, ridge
 
 
@@ -147,3 +156,27 @@ def test_a_branch_stops_where_the_program_refuses_the_parameter():
     assert branch.points[-1].parameter == pytest.approx(10.0, abs=1e-5)
     for point in branch.points:
         assert point.state[0] == pytest.approx(CENTRE + np.cbrt(point.parameter), abs=1e-8)
+
+
+def test_a_check_of_the_engine_that_fails_is_no_value_that_the_program_refuses(monkeypatch):
+    """A value of the parameter whose run fails at its start is `Inadmissible`. A failure of the kind
+    `internal` is a defect of the engine, not a refusal of the program: the family gives it as it is."""
+
+    def failing(error):
+        def build(program, configuration, values):
+            raise error
+
+        return build
+
+    family = Family(*cusp(1.0, 0.0), 'tank.mu')
+    monkeypatch.setattr(
+        continuation, 'vector_field', failing(SimulationError('the start fails', kind='outside_range'))
+    )
+    with pytest.raises(Inadmissible):
+        family.field(2.0)
+    monkeypatch.setattr(
+        continuation, 'vector_field', failing(SimulationError('the start fails', kind='internal'))
+    )
+    with pytest.raises(SimulationError) as stopped:
+        family.field(3.0)
+    assert stopped.value.kind == 'internal'

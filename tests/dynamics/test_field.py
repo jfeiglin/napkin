@@ -20,6 +20,7 @@ from napkin.dynamics import (
     started,
     vector_field,
 )
+from napkin.engine.failures import SimulationError
 from napkin.program.config import ConfigurationError
 from tests.dynamics.models import CENTRE, fold_in_time, linear, logistic, mixed, pond, scheduled
 
@@ -98,6 +99,27 @@ def test_a_set_on_the_sparse_integrator_gives_its_field():
     assert rest.value('pond.x') == pytest.approx((rain + k * top) / (k + d), abs=1e-9)
     assert rest.eigenvalues[0].real == pytest.approx(-(k + d), rel=1e-6)
     assert rest.stability == STABLE
+
+
+def test_a_check_of_the_engine_that_fails_is_no_state_outside_the_domain(monkeypatch):
+    """A failure of the program at a state leaves the field with no value there (`OutsideDomain`). A
+    failure of the kind `internal` is a defect of the engine: the field gives it as it is."""
+    field = vector_field(*linear(A))
+    x = np.array([CENTRE, CENTRE])
+
+    def failing(error):
+        def rates(t, y):
+            raise error
+
+        return rates
+
+    monkeypatch.setattr(field.engine, 'rates', failing(SimulationError('the rates fail', kind='bad_setting')))
+    with pytest.raises(OutsideDomain):
+        field(x)
+    monkeypatch.setattr(field.engine, 'rates', failing(SimulationError('the rates fail', kind='internal')))
+    with pytest.raises(SimulationError) as stopped:
+        field(x)
+    assert stopped.value.kind == 'internal'
 
 
 def test_the_field_has_no_value_where_a_request_is_below_zero():

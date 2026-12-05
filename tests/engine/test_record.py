@@ -314,8 +314,9 @@ def test_a_negative_request_stops_the_run():
 
 
 def test_the_recorder_writes_only_the_kinds_of_an_entry_of_a_record():
-    """A trace holds the kinds of `record.KINDS` only: the recorder refuses any other, and its trace
-    stays as it was."""
+    """A trace holds the kinds of `record.KINDS` only: any other is a defect of the engine (a failure
+    of the kind `internal`), and the trace stays as it was."""
+    from napkin.engine.failures import SimulationError
     from napkin.engine.timeline import Plan
     from napkin.engine.timeline.record import Recorder
     from napkin.program.record import KINDS
@@ -324,8 +325,9 @@ def test_the_recorder_writes_only_the_kinds_of_an_entry_of_a_record():
     recorder = Recorder(Plan.of(program, configured(1)), {}, {})
     for kind in KINDS:
         recorder.entry(0.0, kind, 'tank.water')
-    with pytest.raises(ValueError, match="'commits' is no kind of an entry of a record"):
+    with pytest.raises(SimulationError) as stopped:
         recorder.entry(0.0, 'commits', 'tank.water')
+    assert stopped.value.kind == 'internal'
     assert [entry.kind for entry in recorder.trace] == list(KINDS)
 
 

@@ -392,7 +392,7 @@ def _bend_times(layers, operand, start, end, tolerance, crossing):
                     raise LookupError('an operand has no recorded value here')
                 difference = float(values[0]) - float(values[1])
                 if not math.isfinite(difference):
-                    raise ValueError('a difference of branch operands is not finite')
+                    raise ArithmeticError('a difference of branch operands is not finite')
                 return difference
 
             for a, b in pairwise(bounds):
@@ -579,10 +579,12 @@ class Recorder:
 
     def entry(self, t, kind, part, owner='', **details):
         """One entry of the trace, in the round where the run is (`round`: 0 is the setup), of one of the
-        kinds of a record (`record.KINDS`): any other kind is a ValueError, and the trace stays as it
-        was."""
+        kinds of a record (`record.KINDS`): any other kind is a defect of the engine (a failure of the
+        kind `internal`), and the trace stays as it was."""
         if kind not in KINDS:
-            raise ValueError(f'{kind!r} is no kind of an entry of a record (record.KINDS)')
+            raise SimulationError(
+                f'{kind!r} is no kind of an entry of a record (record.KINDS)', kind='internal'
+            )
         self.trace.append(Entry(t, self.round, kind, part, owner, tuple(details.items())))
         if kind == 'start':
             # A predeclared occurrence can become visible without growing plan.values.
@@ -656,7 +658,7 @@ class Recorder:
             ways.project(self, end)
             prefix = self.record(end, pause=Entry(end, self.round, 'pause', '', ''), ongoing=True)
             if prefix.failure is None:
-                raise AssertionError('a committed overrun must exceed the piece budget')
+                raise SimulationError('a committed overrun must exceed the piece budget', kind='internal')
             raise HistoryFull(prefix)
 
     def check_budget(self, end):

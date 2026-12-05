@@ -896,9 +896,10 @@ class Former(Sharing):
 
     def _unchecked(self, what):
         """The fault of a form that the checks of every program refuse before it runs
-        (`program/solvers.py`): a defect of the engine or of those checks, not of the program."""
-        return AssertionError(
-            f'{what} in the solver {self.declared.id}, which the checks of a program refuse'
+        (`program/solvers.py`): a defect of the engine or of those checks, not of the program (a
+        failure of the kind `internal`)."""
+        return SimulationError(
+            f'{what} in the solver {self.declared.id}, which the checks of a program refuse', kind='internal'
         )
 
     def _name(self, name):
@@ -1057,7 +1058,9 @@ def _relations(found, origin):
     if isinstance(found, list):
         return found
     if isinstance(found, Affine):
-        raise AssertionError(f'{origin}: a constraint that is a number, which the checks of a program refuse')
+        raise SimulationError(
+            f'{origin}: a constraint that is a number, which the checks of a program refuse', kind='internal'
+        )
     return [] if found else [(Affine({}, 1.0), '<=', ())]
 
 

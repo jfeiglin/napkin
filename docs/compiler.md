@@ -433,11 +433,11 @@ applies them to every program:
   the reads exactly (below).
 
 The run of a declared solver (`engine/timeline/former.py`) reads only programs that these rules
-accept. When it finds a form that they refuse, it raises an `AssertionError`: a defect of the engine
-or of the rules, not of the program. The run still refuses what only the run knows: a known number
-whose sign at the instant makes a positive part not convex, a request at an endpoint that a route
-meets, two solvers that one calculation joins in the run, an empty collection, a division by zero,
-and a lookup that finds no member at its key.
+accept. When it finds a form that they refuse, it stops the run with a failure of the kind
+`internal`: a defect of the engine or of the rules, not of the program. The run still refuses what
+only the run knows: a known number whose sign at the instant makes a positive part not convex, a
+request at an endpoint that a route meets, two solvers that one calculation joins in the run, an
+empty collection, a division by zero, and a lookup that finds no member at its key.
 
 The rules join two sets of flows and stores where a flow of an entity or of an event connects them,
 and where a solver, or a formula of a request or a capacity of a flow of an entity (or of an

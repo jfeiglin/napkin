@@ -538,7 +538,7 @@ class MovingTransfers(Way):
         if self.pending is None or not self.amounts.through < t <= min(
             self.run.clock.apart(self._pending_end()), self.run.now
         ):
-            raise ValueError('transfer requested outside the accepted interval')
+            raise SimulationError('transfer requested outside the accepted interval', kind='internal')
         leg = self.amounts.clocks.get(row)
         mode = leg.selection(*self._clock_bounds()) if leg is not None else None
         return self.amounts.prefix(row, t, mode, lambda: self._pending_amount(row, t))

@@ -5,7 +5,9 @@ an input of the program, which gives each value a field of its own (a run that s
 configuration that sets it), or the time `t` at which the field is read, with every value that holds
 between moments at its start. The time costs no new start, so it is the cheap way to follow
 equilibria along drivers that the program writes as formulas of `t`. A value that the run refuses at
-its start (an input outside its range, an assertion over inputs that fails) is `Inadmissible`.
+its start (an input outside its range, an assertion over inputs that fails) is `Inadmissible`. A check
+of the engine on its own work that fails (a failure of the kind `internal`) is no refusal: it stops the
+continuation.
 
 The branch is followed by pseudo-arclength continuation, in units of each store's size and of the
 span, so that it passes through a fold, where it turns back in the parameter. A fold is where the
@@ -99,6 +101,8 @@ class Family:
         try:
             return vector_field(self.program, self.configuration, values)
         except REJECTED as exc:
+            if getattr(exc, 'kind', None) == 'internal':
+                raise  # a defect of the engine, not a value that the program refuses
             raise Inadmissible(str(exc)) from exc
 
     def field(self, p):

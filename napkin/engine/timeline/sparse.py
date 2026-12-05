@@ -2191,7 +2191,12 @@ class Sparse(MovingTransfers, Way):
             except _RateSample as failure:
                 # All samples lie strictly before the right endpoint. A failed
                 # sample limits this fit without invalidating an earlier observation.
-                assert start <= failure.at < end
+                if not start <= failure.at < end:
+                    raise SimulationError(
+                        f'a rate sample at {digits(failure.at)} h, outside the fit from {digits(start)} h '
+                        f'to {digits(end)} h',
+                        kind='internal',
+                    ) from failure
                 end, problem = failure.at, failure.problem.with_traceback(None)
         return start, (), problem
 

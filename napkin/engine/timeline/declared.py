@@ -491,7 +491,7 @@ class DeclaredWay(Way):
 
     def _transferred(self, name, t):
         if t > self.run.now:
-            raise ValueError('transfer requested outside the accepted interval')
+            raise SimulationError('transfer requested outside the accepted interval', kind='internal')
         row = self.leg_rows[name]
         return self.amounts.amount(row, t, self.carried[row])
 
@@ -1183,7 +1183,12 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         if segment is None or end <= max(segment.start, self.amounts.through):
             return
         # The legs are integrated from the segment's start, so a segment is booked once, from there.
-        assert self.amounts.through == segment.start, (self.amounts.through, segment.start)
+        if self.amounts.through != segment.start:
+            raise SimulationError(
+                f'the legs are booked through {digits(self.amounts.through)} h, not through the start '
+                f'of the segment, {digits(segment.start)} h',
+                kind='internal',
+            )
         self.amounts.select_clocks(self.low.__getitem__, self.high.__getitem__)
         self.accept_amounts(segment.start, end, segment.solution(end)[len(self.stores) :])
         self.mark_rates(segment.solution, segment.start, end)

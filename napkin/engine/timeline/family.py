@@ -349,7 +349,7 @@ class Family(Way):
 
     def _transferred(self, name, t):
         if t > self.run.now:
-            raise ValueError('transfer requested outside the accepted interval')
+            raise SimulationError('transfer requested outside the accepted interval', kind='internal')
         row = self.row[name]
         return self.amounts.amount(row, t, 0 if self.dead[row] else self.rate[row])
 

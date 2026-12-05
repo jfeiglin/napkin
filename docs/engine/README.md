@@ -629,6 +629,15 @@ only the failure (`run.refused`). Where the run first reads the part as it goes 
 stops there, with the record so far. A configuration that the program cannot take is not a failure
 of a run: `run()` refuses it (`ConfigurationError`).
 
+A check of the engine on its own work that fails is a failure too, of the kind `internal`: a
+defect of the engine, not of the program. Where the plan finds it (a part that the check of the
+program passed, but that the plan cannot read), the run stops at 0 h, as for a part that the plan
+refuses (`run.refused`). The engine asserts nothing (no `assert` and no `AssertionError`), and it
+raises a `ValueError` only where a public function refuses an argument
+(tests/architecture/test_failures.py). A reader of a run gives a failure of the kind `internal` as
+it is, never as a failure of the program: `methods_for` raises it, and so does the field of
+`napkin.dynamics` (not `OutsideDomain`).
+
 The kinds (`failures.KINDS`):
 
 | Kind | Cause |
