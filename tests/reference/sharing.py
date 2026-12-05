@@ -135,6 +135,7 @@ Where a pull goes round a ring of junctions, rule E can make a circulation that 
 because j1 splits its pull equally between feed and b (rule T gives b = 0).
 """
 
+import functools
 import math
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -145,6 +146,10 @@ INF = math.inf
 OUTFLOW, INFLOW = 'outflow', 'inflow'
 LIMITING = ('capacity', 'empty', 'full')
 RAISING = ('request', 'pull', 'push')
+# The most regimes that one search of a part tries (`solve`); a test can set a smaller one.
+BUDGET = 200_000
+# The most problems whose solutions `solve` keeps (`_solved`).
+SOLVED = 1024
 
 
 # ---- the problem -------------------------------------------------------------------------------
@@ -1395,13 +1400,23 @@ def split(problem):
     return found
 
 
-def solve(problem, budget=200_000):
+def solve(problem, budget=None):
     """Every fixed point of a problem (`Solution`). A part whose search tries more than `budget`
-    regimes raises `TooLarge`.
+    regimes (BUDGET where None) raises `TooLarge`.
 
     Each part is searched with each direction of each of its routes. A fixed point where a route has
     rate zero is kept only where the same values are a fixed point with each direction of each such
-    route (2); it carries those as its `alternatives`."""
+    route (2); it carries those as its `alternatives`.
+
+    A run of the oracle asks for the same problem at each moment where its sharing does not change, so
+    `solve` keeps the solutions of the last SOLVED problems with their budgets (`_solved`) and gives
+    the same `Solution` again. No caller changes a `Solution`."""
+    return _solved(problem, BUDGET if budget is None else budget)
+
+
+@functools.lru_cache(maxsize=SOLVED)
+def _solved(problem, budget):
+    """The solution of a problem with a budget (`solve`)."""
     parts, continua, endless = [], [], []
     for part in split(problem):
         names = [flow.name for flow in part.flows if flow.route]
@@ -1438,7 +1453,7 @@ def solve(problem, budget=200_000):
     return Solution(parts, continua, endless)
 
 
-def fixed_points(problem, budget=200_000):
+def fixed_points(problem, budget=None):
     """The values of each fixed point of a problem (for a continuum, some of them)."""
     return [each.values for each in solve(problem, budget).fixed()]
 

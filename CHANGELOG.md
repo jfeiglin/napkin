@@ -374,6 +374,12 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   `test_local_sharing.py` and `test_stale_rates.py` that disagreed with the oracle (14 stops where the
   oracle answers, 5 stops past a bound, 2 other values, and 4 answers where the oracle has none). For
   the other 2, the search of the oracle is too large, and the test skips them (E2).
+- Changed: the oracle of rule E (`tests/reference/sharing.py`) keeps the solution of each problem
+  that it solves, because a run of the oracle asks for the same problem at each moment where its
+  sharing does not change. In the everyday tier, the solver test of `test_local_sharing_rule.py` gives
+  the oracle at most 2,000 regimes for each search. Where that is not sufficient (14 of its 60 seeds),
+  the test compares the other network of the seed and then skips. The deep tier gives the oracle the
+  whole search, which took 470 s for seed 17 (E2).
 - Changed: a declared solver holds each flow that it does not name at the rate that rule E gives it when
   no solver names a flow of the set (the ruling R4). The `priority(...)` of the endpoints ranks the
   flows that it names, and its own junctions pass these ranks downstream. So a ring of empty stores
