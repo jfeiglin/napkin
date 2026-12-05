@@ -225,6 +225,10 @@ another set integrate together, level by level.
 
 - The state is the vector of its stocks. Its rates at a time and a state are the local sharing of the
   network there (`network.Instant`).
+- Where rule E gives a part a state with a note, the trace shows the note at the start of the segment,
+  with the rates that the segment starts from: an entry `settle` of a flow of the part. A note that
+  the trace shows at a time does not show again at that time (`Sparse._noted_sharing`). The steps
+  inside the segment do not show notes. Component does the same.
 - SciPy's Radau integrates it, with the sparse pattern of its Jacobian.
 - The flags of the bounds hold through a segment. A segment ends where a stock reaches a bound, where
   a stock leaves a bound, or where a keyed read selects another member.

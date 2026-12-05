@@ -23,6 +23,8 @@ large, the test has nothing to compare with.
 Before the search of a whole part, the engine searches its groups (`sharing._groups_of`): the flows that
 are left where each flow of capacity zero and each capacity that its members cannot fill leave the
 part. Where the groups decide the fixed points, the search of the whole part finds the same ones.
+
+Each method shows the note of rule E in the trace with its answer: Lines, Component and Sparse.
 """
 
 from __future__ import annotations
@@ -372,3 +374,40 @@ def test_the_moments_of_lines_solve_downstream_only_and_give_what_whole_parts_gi
     oracle, _ = run_of(program, Configuration(Request(3)))
     for key, found in zip(keys, (a, s, three)):
         assert list(found) == pytest.approx([float(value_at(oracle, program, key, t)) for t in times])
+
+
+def ring():
+    """Two empty tanks that pass water to each other through pipes that ask 1 L/h within 1/2 L/h."""
+    b = Builder(UNITS)
+    first = b.entity('first', value('water', 'L', 0, lower=0, upper=10)).water
+    second = b.entity('second', value('water', 'L', 0, lower=0, upper=10)).water
+    b.entity(
+        'pipes',
+        flow('there', first, second, request=q(1, 'L/h'), capacity=q(0.5, 'L/h')),
+        flow('back', second, first, request=q(1, 'L/h'), capacity=q(0.5, 'L/h')),
+    )
+    return b.finish()
+
+
+@pytest.mark.parametrize('method', ['lines', 'component', 'sparse'])
+def test_each_method_traces_the_note_of_rule_e_with_its_answer(method):
+    """The pipes of the ring (`ring`) can carry any common rate up to 1/2 L/h round it: rule E has more
+    than one answer, and the greatest, 1/2 L/h, is theirs (the ruling R2), with its note, as in the
+    reference. Each method traces the note with its answer: the lines at each moment (`Lines._noted`),
+    and the component and the sparse integrator, which make an instant of the network at each
+    evaluation, with the decision of a segment (`Sparse._noted_sharing`). The trace has one entry
+    `settle`, at 0 h of the first flow of the part, whose note names the stores and the flows of the
+    part."""
+    program = ring()
+    record = run(program, Configuration(Request(1), method=method))
+    assert record.failure is None
+    keys = [Key('pipes', (name, 'actual_rate')) for name in ('there', 'back')]
+    assert [list(row.values) for row in read(record, program, keys, [0, 0.5])] == [[0.5, 0.5]] * 2
+    oracle, failed = run_of(program, Configuration(Request(1)))
+    assert failed is None
+    assert [value_at(oracle, program, key, 0) for key in keys] == [0.5, 0.5]
+    (entry,) = [entry for entry in record.entries('settle') if entry.detail('sharing')]
+    assert (entry.t, entry.part) == (0, 'pipes.there')
+    note = entry.detail('sharing')
+    assert note.startswith(sharing.GREATEST_NOTE)
+    assert all(name in note for name in ('first.water', 'second.water', 'pipes.there', 'pipes.back'))
