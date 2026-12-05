@@ -53,7 +53,7 @@ state that its sweeps reach, where each point agrees with it within the band (`_
 the answer is one state of rule E, not proven to be the only one or the greatest; where the sweeps reach
 none, the run stops by name.
 
-Before the search of the whole part, the search tries the **groups** of the part (`_groups`): a flow
+Before the search of the whole part, the search tries the **groups** of the part (`_groups_of`): a flow
 whose capacity is zero carries nothing at each fixed point, and a capacity that its members cannot fill
 limits nothing, so they leave the part, and the flows that are left make groups that no point joins. The
 fixed points of the part are those of its groups together, with zero for each flow that left. So where
@@ -668,12 +668,12 @@ def _flips(directions, still):
 
 
 def _by_groups(model):
-    """The fixed points of a model in exact numbers (`_Model`) where its groups (`_groups`) decide them:
+    """The fixed points of a model in exact numbers (`_Model`) where its groups (`_groups_of`) decide them:
     where each group has one fixed point, the model has one, with zero for each flow that left the
     groups (its capacity); where a group has none, the model has none. The searches of the groups share
     one limit (SHARING_SEARCH). None where the groups do not decide: the model is one group as it is, a
     group has more than one fixed point, or its search is past the limit."""
-    groups = _groups(model)
+    groups = _groups_of(model)
     if groups is None:
         return None
     tol = _tolerance(model)
@@ -693,7 +693,7 @@ def _by_groups(model):
     return {tuple(values)}
 
 
-def _groups(model):
+def _groups_of(model):
     """The groups of a model in exact numbers (`_by_groups`): each a `_Group`, with the numbers of its
     flows in the model. None where the model is one group as it is.
 
@@ -1201,7 +1201,7 @@ class _Model:
 
 
 class _Group:
-    """A group of the flows of a model in exact numbers (`_groups`), by their numbers in the model, with
+    """A group of the flows of a model in exact numbers (`_groups_of`), by their numbers in the model, with
     the points that stay among them (`kept`: each point of the model with its members and its other
     flows that stay): what the search reads of a model (`_Search`)."""
 

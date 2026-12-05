@@ -20,7 +20,7 @@ takes the state of rule E that its sweeps reach and notes it in the trace (`LARG
 has no answer for that part, the note is what the test asks. Where the search of the oracle is too
 large, the test has nothing to compare with.
 
-Before the search of a whole part, the engine searches its groups (`sharing._groups`): the flows that
+Before the search of a whole part, the engine searches its groups (`sharing._groups_of`): the flows that
 are left where each flow of capacity zero and each capacity that its members cannot fill leave the
 part. Where the groups decide the fixed points, the search of the whole part finds the same ones.
 """
@@ -309,7 +309,7 @@ def test_a_closed_flow_leaves_the_part_and_the_one_fixed_point_of_its_group_is_t
     limit."""
     monkeypatch.setattr(sharing, 'SHARING_SEARCH', 100)
     if not groups:
-        monkeypatch.setattr(sharing, '_groups', lambda model: None)
+        monkeypatch.setattr(sharing, '_groups_of', lambda model: None)
     program = buffer()
     configuration = Configuration(Request(2))
     record = run(program, configuration)
