@@ -1511,12 +1511,13 @@ class Sparse(MovingTransfers, Way):
         keeps its accepted coordinate, including any remainder inside the bound's band."""
         return t, self.faces.trial(y)
 
-    def _side(self, t, y):
+    def _side(self, t, y, steady=None):
         """A function: the value of a side of a switch (a node of `surfaces`), or of its derivative, at
         time t and state y. A large part of a derivative is read by its name (`surfaces.Parts`): its
-        value at t and y, the first time that one is asked for."""
+        value at t and y, the first time that one is asked for. `steady` (`_Steady`, `_steady_sides`)
+        holds the values of the sides that do not move in a step."""
         trial = self._probe(t, y)
-        found = dict(zip(self.sided, self._sides_of(t, y, trial.rates))) if self._sides_of else {}
+        found = dict(zip(self.sided, self._sides_of(t, y, trial.rates, steady))) if self._sides_of else {}
         units, parts = self.plan.units, self.parts.nodes
 
         def read(name):
@@ -1730,6 +1731,24 @@ class Sparse(MovingTransfers, Way):
             found.extend(self._changes(watched, solution, start, end))
         return found
 
+    def _steady_sides(self, solution):
+        """What the reads of the switches keep through the step of the dense `solution` (`Vector.steady`):
+        a store whose row of the step's polynomial is zero keeps its value through the step, so each side
+        of a switch (`sided`) that reads only such stores and values that hold keeps the value of the
+        first read, as the reads of the step cap do (`_read_field`). None where nothing holds, or where
+        the solution is no polynomial of the solver."""
+        q = getattr(solution, 'Q', None)
+        if q is None or self._sides_of is None:
+            return None
+        return self.vector.steady(self.sided, np.any(q, axis=1))
+
+    def _unmoved(self, pair, still):
+        """Whether a step keeps both sides of the switch `pair`: each name that their installed
+        expressions read is of the values `still` that hold through it (`_steady_sides`), and neither
+        reads the time. Its gap and its band are then those of the start of the step at each read."""
+        names = nodes.names(self.region.expression(pair[0])) | nodes.names(self.region.expression(pair[1]))
+        return 't' not in names and names <= still
+
     def _changes(self, watched, solution, start, end):
         """The changes of the switches `watched` ({pair: the side that the segment holds}) on one
         accepted step, which reads each of them at each time of `loop.reads` (docs/audit/README.md, 3.2:
@@ -1753,15 +1772,31 @@ class Sparse(MovingTransfers, Way):
         between the two reads (`located`). A switch that the start cannot read is one that the step does
         not read (`_classify`). One that a later read cannot read ends at a band exit at the
         first time at which it cannot be read. A change that cannot be located stops the run by name.
-        The reads stop at the first read after a change: a later change does not come first."""
+        The reads stop at the first read after a change: a later change does not come first.
+
+        A read computes only the sides that move in the step (`_steady_sides`), and each side once. A
+        switch whose sides the step does not move (`_unmoved`) has the gap and the band of its start at
+        each read, so no read finds it past an edge of the band rule: the reads skip it. Where nothing
+        that the switches read moves and no read can fail (one level, whose reads evaluate nothing
+        else), the step reads such a switch at its start only."""
         units = self.plan.units
         comparisons = units.comparisons
         readers = {}
+        steady = self._steady_sides(solution)
+        still = frozenset(() if steady is None else steady.still)
 
         def reader(t):
             found = readers.get(t)
             if found is None:
-                found = readers[t] = self._side(t, solution(t))
+                side, values = self._side(t, solution(t), steady), {}
+
+                def found(node):
+                    value = values.get(node)
+                    if value is None:
+                        value = values[node] = side(node)
+                    return value
+
+                readers[t] = found
             return found
 
         def gap(pair, t):
@@ -1791,6 +1826,8 @@ class Sparse(MovingTransfers, Way):
         starts = {}  # the gap at the start of each switch that the step holds from its start
         reader(start)
         ends = []  # the stores' rates at the step's two ends, once, when a switch needs them
+        # The switches that the reads skip, and whether the step reads them at its start only.
+        unmoved, quiet = set(), steady is not None and not self.levels and still.issuperset(self.sided)
         for pair, sign in watched.items():
             try:
                 first = gap(pair, start)
@@ -1806,6 +1843,10 @@ class Sparse(MovingTransfers, Way):
             except _UNREAD:
                 continue
             value = first * sign if sign else first
+            if self._unmoved(pair, still):
+                if quiet:
+                    continue
+                unmoved.add(pair)
             held[pair] = rule(1 if sign else 0, value, width, start_band), first
             if value > 0 if sign else abs(value) <= start_band:
                 starts[pair] = first
@@ -1827,6 +1868,8 @@ class Sparse(MovingTransfers, Way):
                 break
             reader(t)
             for pair, (edges, last) in list(held.items()):
+                if pair in unmoved:
+                    continue
                 sign = watched[pair]
                 try:
                     now = gap(pair, t)
