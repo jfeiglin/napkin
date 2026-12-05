@@ -1203,22 +1203,21 @@ def _affine(node, moving, plan, still=None):
 def _form(node, moving, plan, members, followed=None, number=None, still=None):
     """The linear form of a side of a comparison in the names that move between moments and the time
     (`core/linear.py`): {name: (weight, weight)}, or `forms.Nonlinear`. What the engine settles on
-    top: a part that reads nothing that moves (`_reads`) counts nothing; a moving name or the time
-    counts itself; a formula or a rate counts what its definition counts, folded in its place (where
-    `followed(name)`); a sum of members counts what the members that `members(reduction)` names count
-    (None for none that it can name), and a count, a least or a greatest value of what moves is none.
-    `number(part)` reads a factor or a divisor that holds; without it each is a number that is not
-    zero, which is what `_affine` asks. A test is never fixed here: a branch on what moves is none.
-    `still` keeps which parts hold, for this call or for the calls of one moment with these moving
-    names (what a part reads changes only at a moment)."""
+    top: a part that reads nothing that moves, through formulas, the fields of rates and what the
+    members of its dynamic reads project now (`Plan.reads_none_of`, as `Triggers.moving_reads` reads
+    them), counts nothing; a moving name or the time counts itself; a formula or a rate counts what
+    its definition counts, folded in its place (where `followed(name)`); a sum of members counts what
+    the members that `members(reduction)` names count (None for none that it can name), and a count, a
+    least or a greatest value of what moves is none. `number(part)` reads a factor or a divisor that
+    holds; without it each is a number that is not zero, which is what `_affine` asks. A test is never
+    fixed here: a branch on what moves is none. `still` keeps which parts and names hold, for this
+    call or for the calls of one moment with these moving names (what a part reads changes only at a
+    moment)."""
     watched = moving | {'t'}
     still = {} if still is None else still
 
     def held(part):
-        found = still.get(part)
-        if found is None:
-            found = still[part] = not (_reads(part, plan) & watched)
-        return found
+        return plan.reads_none_of(part, watched, still)
 
     def known(part):
         if isinstance(part, nodes.Const) or held(part):
@@ -1264,13 +1263,6 @@ def _summed(names):
 
 def _untested(node):
     return None
-
-
-def _reads(node, plan):
-    """The names that a node reads now, through formulas and what the members of its dynamic reads
-    project now (`Plan.reads_now`, as `Triggers.moving_reads` reads them), with the time."""
-    expanded = plan.reads_now(plan.field_inputs(plan.expansion(node)))
-    return set(expanded.leaves) | ({'t'} if expanded.time else set())
 
 
 def _known(value):

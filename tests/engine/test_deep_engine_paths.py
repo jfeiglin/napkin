@@ -10,8 +10,9 @@ run goes and its record is read (the programs are made by the program's builder)
 - a named collection on every link (`kids = <the next node>`, `total = own + sum(this.kids.total)`)
   and named collections of the root and of an event over all the nodes, read by a formula, a stage,
   a trigger and the reader; a store at its end, whose first contact a trigger predicts through every
-  link; and a chain of named collections, each a `where` of the one before, at the root and through
-  the nodes;
+  link, reading each link a fixed number of times and keeping no copy of what the links below each
+  link read; and a chain of named collections, each a `where` of the one before, at the root and
+  through the nodes;
 - keyed reads on every link (`v = Node.instances.at(k - 1).v + 1`, a constant key over the natural
   keys), with a keyed read by a key that moves, read by stages, and a trigger on the last link;
 - a declared solver's input read through a chain of formulas of known values, and a solver's
@@ -147,11 +148,10 @@ def test_a_named_collection_on_every_link_is_read_by_formulas_a_stage_a_trigger_
     assert found == [depth + 1, depth + 1, depth, 2]
 
 
-@pytest.mark.parametrize('depth', DEPTHS)
-def test_a_store_read_through_a_named_collection_on_every_link_has_its_contact_predicted(depth):
-    """As above, but the last node's own litres are a tank that drains from 10 L at 1 L/h: n0's
-    total is depth - 1 + 10 - t L, so a trigger on it at depth + 5 L fires at 4 h, found through
-    every link's reduction between moments."""
+def drained(depth):
+    """The chain above, but the last node's own litres are a tank that drains from 10 L at 1 L/h: n0's
+    total is depth - 1 + 10 - t L, and a trigger on it at depth + 5 L starts `alarm.sound`, which
+    writes the time at which it starts to `alarm.at`."""
     b = Builder(UNITS)
     node = b.template(
         'Node',
@@ -173,9 +173,48 @@ def test_a_store_read_through_a_named_collection_on_every_link_has_its_contact_p
             after(q(0, 'h'), assign(this.at, t)),
         ),
     )
-    program = b.finish()
+    return b.finish()
+
+
+@pytest.mark.parametrize('depth', DEPTHS)
+def test_a_store_read_through_a_named_collection_on_every_link_has_its_contact_predicted(depth):
+    """The chain with a tank at its end (`drained`): the trigger fires at 4 h, found through every
+    link's reduction between moments."""
+    program = drained(depth)
     record, _ = ran(program, 6)
     assert values(record, program, ['alarm.at'], 6) == [pytest.approx(4, abs=1e-7)]
+
+
+def test_a_contact_through_every_link_reads_each_link_a_fixed_number_of_times_and_keeps_no_copy_of_it(
+    monkeypatch,
+):
+    """The chain with a tank at its end (`drained`) at 300 and at 600 links. The leaves that
+    `Plan.reads_now` reads in the run, in all, grow as the chain does, not as its square: each part of
+    the trigger's linear form finds whether it reads what moves from the names that it reads, each
+    found once (`Plan.reads_none_of`), not from all the links below it. The expansions that the plan
+    keeps for nodes hold fewer names than the chain has links: a node that is read once, as the
+    definition of each formula is, keeps no copy of what its names read (`Plan.expansion`). Before,
+    both grew as the square of the chain: at 600 links, 2.7 million leaves read and 2.2 million names
+    kept."""
+    leaves = []
+    reads_now = Plan.reads_now
+
+    def counted(plan, found):
+        leaves.append(len(found.leaves))
+        return reads_now(plan, found)
+
+    monkeypatch.setattr(Plan, 'reads_now', counted)
+    read, kept = {}, {}
+    for depth in (300, 600):
+        leaves.clear()
+        _, made = ran(drained(depth), 6)
+        read[depth] = sum(leaves)
+        kept[depth] = sum(
+            len(found.leaves) + len(found.formulas) + len(found.stepped)
+            for found in made.plan._expansions.values()
+        )
+    assert read[600] < 2.5 * read[300]
+    assert kept[300] < 300 and kept[600] < 600
 
 
 @pytest.mark.parametrize('depth', DEPTHS)

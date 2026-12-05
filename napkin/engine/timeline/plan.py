@@ -669,7 +669,9 @@ class Plan:
         self._fixed_filters = {}  # test tuple identity -> (tuple, whether all operands are immutable)
         self._fixed_lookups = {}  # the keyed reads that the inputs were found to fix (`_fixed`)
         self._expanded = {}
-        self._expansions = {}  # a node -> what it reads (`expansion`), until a definition changes
+        # A node that reads several names -> what it reads (`expansion`), kept from its second read on,
+        # until a definition changes; and the nodes read once so far.
+        self._expansions, self._read_once = {}, set()
         self._places = {}  # the place of each value in `values`, for `ordered`
         self._given = {(item.member, item.name): item for item in configuration.inputs}
         self._copies = []  # (distribution-valued value, the value whose distribution it copies, origin)
@@ -2724,15 +2726,29 @@ class Plan:
         return found
 
     def expansion(self, node):
-        """What a node reads through formulas and reductions (`Expanded`). It is found once for a node
-        whose names all have their values, until a commit defines a value again (`define`)."""
+        """What a node reads through formulas and reductions (`Expanded`). Of a node that reads one name
+        (with the time or not), it is what that name reads (`expanded`): no set is copied. Of a node
+        that reads several, it is kept from its second read on, when its names all have their values,
+        until a commit defines a value again (`define`). So the definition of a formula, which only its
+        expansion reads, keeps no copy of what its names read, and a node that many values read is
+        found twice."""
         found = self._expansions.get(node)
-        if found is None:
-            names = nodes.names(node)
-            parts = [self.expanded(name) for name in sorted(set(names) - {'t'})]
-            found = Expanded.union([Expanded(time='t' in names), *parts])
-            if all(name == 't' or name in self.values for name in names):
+        if found is not None:
+            return found
+        names = nodes.names(node)
+        read = sorted(names - {'t'})
+        if len(read) == 1:
+            found = self.expanded(read[0])
+            if 't' in names and not found.time:
+                found = Expanded(found.leaves, found.formulas, found.stepped, True)
+            return found
+        found = Expanded.union([Expanded(time='t' in names), *(self.expanded(name) for name in read)])
+        if all(name == 't' or name in self.values for name in names):
+            if node in self._read_once:
+                self._read_once.discard(node)
                 self._expansions[node] = found
+            else:
+                self._read_once.add(node)
         return found
 
     def expansion_of(self, names):
@@ -2863,8 +2879,10 @@ class Plan:
 
     def reads_now(self, found):
         """An expansion with what the members of its dynamic reads project now, and what those read,
-        beside the names of the dynamic reads themselves."""
+        beside the names of the dynamic reads themselves: the expansion itself, where it has none."""
         seen, pending = set(), [leaf for leaf in found.leaves if self._changing(leaf)]
+        if not pending:
+            return found
         parts = [found]
         while pending:
             name = pending.pop()
@@ -2876,6 +2894,60 @@ class Plan:
                 parts.append(inner)
                 pending += [leaf for leaf in inner.leaves if self._changing(leaf)]
         return Expanded.union(parts)
+
+    def reads_none_of(self, node, names, found):
+        """Whether what a node reads now holds none of `names` (`t` for the time): the leaves of
+        `reads_now(field_inputs(expansion(node)))`, and the time if that reads it. The linear form of a
+        trigger asks this of each of its parts (`triggers._form`). A node reads now what its names read
+        now, together. A formula reads what its definition reads; a reduction, what its entries, their
+        keys and their tests read (`reads`, as `_expansion_of` follows them); any other value, what
+        each leaf of its expansion reads now. So each node and each name is found once (`found` keeps
+        them, for calls with these `names` while the members of the dynamic reads do not change), and
+        a part of a chain of formulas costs the names that it reads, not the length of the chain."""
+        known = found.get(node)
+        if known is None:
+            known = walked(self._none_in_node(node, names, found))
+        return known
+
+    def _none_in_node(self, node, names, found):
+        """The computation of `reads_none_of` for a node (`walked`): the time, then its names."""
+        read = nodes.names(node)
+        known = not ('t' in read and 't' in names)
+        if known:
+            known = yield from self._none_in_names(sorted(read - {'t'}), names, found)
+        found[node] = known
+        return known
+
+    def _none_in_names(self, read, names, found):
+        """The computation of `reads_none_of` for the names `read` (`walked`), each kept in `found`: of a
+        formula, its definition; of a reduction, each of its reads (both found after them); of any
+        other value (a leaf of its own, a keyed read), each leaf of its expansion, through what that
+        leaf reads now (`reads_now`, `field_inputs`), found at once."""
+        for name in read:
+            known = found.get(name)
+            if known is None:
+                expanded = self.expanded(name)
+                if name not in expanded.formulas:  # no formula and no reduction (`_expansion_of`)
+                    known = not (expanded.time and 't' in names) and all(
+                        self._none_in_leaf(leaf, names) for leaf in sorted(expanded.leaves)
+                    )
+                elif name not in self.collections:  # a formula
+                    definition = self.values[name].node
+                    known = found.get(definition)
+                    if known is None:
+                        known = yield self._none_in_node(definition, names, found)
+                else:  # a reduction
+                    known = yield self._none_in_names(sorted(self.reads(name)), names, found)
+                found[name] = known
+            if not known:
+                return False
+        return True
+
+    def _none_in_leaf(self, leaf, names):
+        """Whether what a leaf of an expansion reads now (`reads_now`, `field_inputs`) holds none of
+        `names` (`reads_none_of`)."""
+        now = self.reads_now(self.field_inputs(Expanded(leaves=frozenset({leaf}))))
+        return not (now.time and 't' in names) and now.leaves.isdisjoint(names)
 
     def _changing(self, name):
         """Whether `name` is a read of a collection whose members change in a run."""
@@ -3218,6 +3290,7 @@ class RunPlan(Plan):
         self._nodes, self._points = plan._nodes.copy(), plan._points.copy()
         self._member_tests = plan._member_tests.copy()
         self._expanded, self._expansions = plan._expanded.copy(), plan._expansions.copy()
+        self._read_once = set(plan._read_once)
         self._fixed_lookups, self._fixed_filters = plan._fixed_lookups.copy(), plan._fixed_filters.copy()
         self._members, self._shared = plan._members.copy(), plan._shared.copy()
         self._chosen_of = plan._chosen_of.copy()
@@ -3293,6 +3366,7 @@ class RunPlan(Plan):
         found.append((t, made))
         self._expanded.clear()
         self._expansions.clear()
+        self._read_once.clear()
         self.units.comparisons.literals.clear()  # a literal operand can name it; no floor changes
         self._fixed_lookups.clear()
         self._members.clear()  # what the members of a keyed read read is found again too
@@ -3348,6 +3422,7 @@ class RunPlan(Plan):
             self._definitions.extend(name for _ in definitions)
         self._expanded.clear()
         self._expansions.clear()
+        self._read_once.clear()
         self.units.comparisons.literals.clear()
         self._fixed_lookups.clear()
         self._members.clear()
