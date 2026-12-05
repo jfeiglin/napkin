@@ -477,9 +477,10 @@ This run stops at 40 h, before the stage of `operator.decide`.
 resume without an edit, the record is the record of the uninterrupted run, bit for bit
 ([Reproducibility](../language/numerics.md#reproducibility)): every solver starts again at the
 same points, from the state of its step, which a checkpoint saves with the rest of a step that a
-moment kept (`continuous/loop.py`, `Sparse.cut`). A stage that
-stopped runs again from its start. Its draws use the same keys, so they are the same. A checkpoint of another program or another engine version is
-refused with `CheckpointError`.
+moment kept and the decision of its segment, the switches at rest included (`continuous/loop.py`,
+`Sparse.cut`, `Sparse.kept`). A stage that stopped runs again from its start. Its draws use the same
+keys, so they are the same. A checkpoint of another program or another engine version is refused
+with `CheckpointError`.
 
 If the counted pieces exceed the budget at a breakpoint, the engine returns a budget failure.
 Otherwise, it returns the checkpoint. The

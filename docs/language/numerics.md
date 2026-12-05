@@ -399,11 +399,12 @@ The engine chooses its own steps. A run that needs finer steps on Component or M
 - If you resume from a checkpoint without an edit, the record is the record of the uninterrupted run,
   bit for bit ([change 39](../design/decisions.md#change-39)). At each moment, each set whose rates
   move books its step through the moment, and its solver stops. If the step continues past the band
-  of the moment, the set keeps the rest of the step, and the next step starts a new solver at the end
-  of that step. Else the step ends at the moment, and the next step starts a new solver there. The new
-  solver starts from the state of the step: the time, the levels of the stores and the size of the
-  first step. A checkpoint saves that state and the step that the set keeps, so a restored run starts
-  its solvers at the same points and makes the same steps as the uninterrupted run.
+  of the moment, the set keeps the rest of the step, with the side of each switch and the switches on
+  which the state rests, and the next step starts a new solver at the end of that step. Else the step
+  ends at the moment, and the next step starts a new solver there. The new solver starts from the
+  state of the step: the time, the levels of the stores and the size of the first step. A checkpoint
+  saves that state and the step that the set keeps, so a restored run starts its solvers at the same
+  points and makes the same steps as the uninterrupted run.
   [Breakpoints, checkpoints and edits](events.md#breakpoints-checkpoints-and-edits).
 - The file of a checkpoint holds the program's file, the run (its configuration with these settings,
   its breakpoints, its stop and its edits) and that state, in canonical bytes
