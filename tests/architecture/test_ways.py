@@ -1,7 +1,9 @@
 """The methods of the timeline are classes of one declared interface: `napkin/engine/timeline/way.py`.
 
 `Way` declares the eleven operations that each method does, as abstract methods, and the one
-constructor of every method. The registry of the methods (`ways.WAYS`) maps the name of each method to
+constructor of every method. It also declares the rates at a state for a reader of the run (`rates`),
+which only the methods whose rates are a function of the time and of the state of their stores do.
+The registry of the methods (`ways.WAYS`) maps the name of each method to
 its class: a run builds each instance through it, and a checkpoint saves an instance under that name.
 A caller asks an instance what its method can do (`moves`, `records_on_arrival`, ...), never which
 class it is. Each class declares its state (`Way.state`): the paths that a checkpoint saves, and the
@@ -15,7 +17,7 @@ method (`getattr(way, 'incoming_rates', None)`) instead of doing one that `Way` 
 of a class (or of a class that it inherits) assigns an attribute of its instance that the class does
 not declare, and when an instance, after a run of its method, after a stop and after a restore, holds
 an attribute that its class does not declare (the run, the stocks and a restore also give an instance
-attributes). They also fail when a test patches the choice of a method (`plan.LIMIT`, `Plan.connect`):
+attributes), and when the rates at a state change the state of an instance or of its run. They also fail when a test patches the choice of a method (`plan.LIMIT`, `Plan.connect`):
 a test chooses the method of a set through its configuration (`Configuration.method`), which
 `plan.choose` takes.
 """
@@ -28,10 +30,12 @@ import textwrap
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from napkin.engine import methods_for
 from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine.timeline.saved import save
 from napkin.engine.timeline.way import Way
 from napkin.engine.timeline.ways import WAYS
 from napkin.model.compile import compile_text
@@ -121,6 +125,40 @@ def test_way_declares_the_eleven_operations_and_each_method_does_them():
     for way in WAYS.values():
         for name in OPERATIONS:
             assert getattr(way, name) is not getattr(Way, name), (way.method, name)
+
+
+def test_the_methods_whose_rates_move_with_their_state_give_them_at_a_state():
+    """`Way` declares the rates at a state for a reader (`rates`) beside the eleven operations: the
+    rates of the family, of the lines and of a declared solver hold between moments or come from a
+    solve, and a reader does not ask for them (`engine/field.py`)."""
+    assert 'rates' in vars(Way) and 'rates' not in Way.__abstractmethods__
+    doing = sorted(way.method for way in WAYS.values() if way.rates is not Way.rates)
+    assert doing == ['component', 'sparse']
+
+
+@pytest.mark.parametrize('method', ['component', 'sparse'])
+def test_the_rates_at_a_state_leave_an_instance_and_its_run_as_they_were(method):
+    """A reader asks for the rates at a stop of a run (`Way.rates`): inside the bounds, the tank takes
+    1 L/h and drains 2 L/h + water / 5 h. The state of the run that a checkpoint saves is the same after
+    it, the same time and state give the same rates, and the run goes on to the record of a run that no
+    reader read."""
+    model = compile_text(dict(RUNS)[method], UNITS)
+    configuration = replace(model.configuration, method=method)
+
+    def stopped():
+        machine = Run(Plan.of(model.program, configuration), (Breakpoint('tank.pause.step[0]'),))
+        machine.run()
+        return machine, save(machine, machine.recorder, None)
+
+    (read, before), (unread, _) = stopped(), stopped()
+    (instance,) = (way for way in read.ways.instances if way.moves)
+    states = [(1.0, [5.0]), (3.0, [0.0]), (0.5, [20.0]), (2.0, [12.5])]
+    found = [instance.rates(t, np.array(y)).tolist() for t, y in states]
+    assert found == [[1 - (2 + y / 5)] for _, (y,) in states]
+    assert [instance.rates(t, np.array(y)).tolist() for t, y in states] == found
+    assert save(read, read.recorder, None) == before
+    save(unread, unread.recorder, None)  # the same reads of its state as the run that a reader read had
+    assert read.resume() == unread.resume()
 
 
 def test_each_method_has_the_one_constructor():

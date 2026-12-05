@@ -25,7 +25,7 @@ writes is the level of the stock, so it leaves no residue.
 
 **A step** (`step`, at each moment, before its stages; `retire`, where a set leaves its instance): the
 change of the level of each stock since the books last read it is the amount of its inflows less that
-of its outflows (`Way._transferred`), apart from what a contact or a write put there; the difference is
+of its outflows (`Way.transferred`), apart from what a contact or a write put there; the difference is
 the residue of the step. The books add it to the residue of the stock and test it with the band of a
 residue (`numerics.residue_band`). That band is the largest of the band of the stock over the step (the
 comparison factor times the largest of its scale, its two levels and the amount that went through it),
@@ -45,7 +45,7 @@ read its stock or after it, so the band of its next step can only be wider.
 import math
 
 from ...core.errors import digits
-from ..failures import SimulationError
+from ..failures import InternalFault, SimulationError
 from ..numerics import residue_band
 
 
@@ -206,7 +206,7 @@ class Books:
     def _amounts(self, way, legs, t):
         """The amounts that the legs `legs` (in, out) of a stock carried from the start of its instance
         to t."""
-        return tuple(sum(float(way._transferred(name, t)) for name in side) for side in legs)
+        return tuple(sum(float(way.transferred(name, t)) for name in side) for side in legs)
 
     def _mark(self, name):
         """Where the books last read the level of a stock of a set; for a new instance, the level at
@@ -271,11 +271,10 @@ class Books:
                 )
             )
             if abs(residue) > band:
-                raise SimulationError(
+                raise InternalFault(
                     f'{name}: its level moves {digits(level - before)} from {digits(before)} by '
                     f'{digits(t)} h, while its legs move {digits((into - inflow) - (out - outflow))}: '
-                    f'the residue {digits(residue)} is outside its band {digits(band)}',
-                    kind='internal',
+                    f'the residue {digits(residue)} is outside its band {digits(band)}'
                 )
             self.book(name, residue)
         mark[:3] = level, into, out

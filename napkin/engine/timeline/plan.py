@@ -189,7 +189,7 @@ from ...program.refs import (
     Where,
     spelled,
 )
-from ..failures import Outside, SimulationError
+from ..failures import InternalFault, Outside, SimulationError
 from .collections import Collection, Entries, Keys, MemberFilter, OccurrenceHistory, member_at
 from .floors import Floors
 from .pools import pools_of
@@ -1023,7 +1023,7 @@ class Plan:
             self._declare_distribution(value, scope, name, init)
             return
         if not isinstance(value.type, (p.Number, p.Bool, p.EnumType, p.Text)):
-            raise AssertionError(
+            raise InternalFault(
                 f'{value.origin}: a value of type {type(value.type).__name__}, which the check passed'
             )
         unit = value.type.unit if isinstance(value.type, p.Number) else ''
@@ -1087,7 +1087,7 @@ class Plan:
             self._copies.append((name, point[1], value.origin))
             return
         if not isinstance(init, Distribution):
-            raise AssertionError(f'{value.origin}: a distribution-valued value that is no distribution')
+            raise InternalFault(f'{value.origin}: a distribution-valued value that is no distribution')
         self.distributions[name] = init
 
     def _copied(self):
@@ -1100,7 +1100,7 @@ class Plan:
                 if target in self.distributions:
                     self.distributions[name] = self.distributions[target]
             if len(left) == len(pending):
-                raise AssertionError(
+                raise InternalFault(
                     f'{left[0][2]}: {left[0][1]} holds no distribution, and the check passed it'
                 )
             pending = left
@@ -1182,7 +1182,7 @@ class Plan:
         rate = Key(owner, (flow.name, 'actual_rate'))
         if flow.kind == p.REVERSIBLE:
             if None in ends:
-                raise AssertionError(f'{flow.origin}: a reversible route that ends at SOURCE or SINK')
+                raise InternalFault(f'{flow.origin}: a reversible route that ends at SOURCE or SINK')
             made = Flow(name, *ends, request, capacity, flow.unit, ROUTE)
             self._add(Value(name_of(rate), rate, RATE, None, flow.unit))
             for leg in made.connections:
@@ -1465,7 +1465,7 @@ class Plan:
             raise Outside(f'{origin}: {store}.{side}: no flow meets it, and it has no settings')
         found = self.values.get(store)
         if found is None or found.kind != STATE or found.boolean:
-            raise AssertionError(f'{value.origin}: {side} of a value that is no stored number')
+            raise InternalFault(f'{value.origin}: {side} of a value that is no stored number')
         first = len(self._declared)
         self._declare_end(store, value, scope, side, setting or p.Endpoint(), flows, late=self._planned)
         if self._planned:
@@ -1544,7 +1544,7 @@ class Plan:
                 entries = point[1]
                 items.append(('keyed', tuple(zip(entries.keys, (each[1] for each in entries.points)))))
             else:
-                raise AssertionError(
+                raise InternalFault(
                     f'{origin}: priority({spelled(path)}) names no flow, and the check passed it'
                 )
         mine = set(self.ends[(store, side)].flows)
@@ -1699,7 +1699,7 @@ class Plan:
                         self.results[each[1]] = sid
                         values.append(each[1])
                     else:
-                        raise AssertionError(
+                        raise InternalFault(
                             f'{solver.origin}: a solver cannot determine {spelled(entry)}, and the check passed it'
                         )
             constraints = tuple(
@@ -1795,10 +1795,9 @@ class Plan:
             raise made.problem
         if self.size() != size:
             what = spelled(part) if isinstance(part, Path) else 'an expression'
-            raise SimulationError(
+            raise InternalFault(
                 f'{origin}: {what} names a value that the plan did not bind when it was made or when its '
-                'occurrence was declared',
-                kind='internal',
+                'occurrence was declared'
             )
         return made
 
@@ -1830,6 +1829,8 @@ class Plan:
             try:
                 value = make(part, scope, origin)
             except Exception as problem:  # the run raises it at its first read of the part (`_late`)
+                if isinstance(problem, InternalFault):  # a fault of the engine leaves now
+                    raise
                 value = _Refused(problem)
             finally:
                 self._busy.discard('binding')
@@ -1904,7 +1905,7 @@ class Plan:
         (None when it reads an entity, whose name becomes a text). The names `answered` have no read
         and stay as they are (`_ends`)."""
         if not isinstance(expression, Expr):
-            raise AssertionError(f'{origin}: an initializer of kind {type(expression).__name__} for a value')
+            raise InternalFault(f'{origin}: an initializer of kind {type(expression).__name__} for a value')
         names, binding = {name: nodes.ref(name) for name in answered}, {}
         for name, read in expression.reads:
             if isinstance(read, Time):
@@ -1920,7 +1921,7 @@ class Plan:
                 elif point[0] in ('member', 'occurrence'):
                     names[name], binding = nodes.const(point[1]), None
                 else:
-                    raise AssertionError(f'{origin}: {spelled(read)} gives no value, and the check passed it')
+                    raise InternalFault(f'{origin}: {spelled(read)} gives no value, and the check passed it')
             elif isinstance(read, Reduce):
                 found = self._reduction(read, scope, origin, item)
                 names[name] = nodes.ref(found)
@@ -1940,14 +1941,14 @@ class Plan:
             elif isinstance(read, Since):
                 point = self.resolve(read.event, scope, origin, item)
                 if point[0] != 'event':
-                    raise AssertionError(
+                    raise InternalFault(
                         f'{origin}: {spelled(read)} of what is no event, and the check passed it'
                     )
                 # The time since the newest start moves as the time does: the time less that start.
                 found = self._dynamic(read, 'latest', ('occurrences', point[1], point[2]), (), scope, item)
                 names[name], binding = nodes.binary('sub', nodes.ref('t'), nodes.ref(found)), None
             else:
-                raise AssertionError(f'{origin}: the read {spelled(read)}, which the check passed')
+                raise InternalFault(f'{origin}: the read {spelled(read)}, which the check passed')
         node = _renamed(expression.node, names)
         return node, (None if binding is None else tuple(sorted(binding.items())))
 
@@ -1962,7 +1963,7 @@ class Plan:
             return ('value', self._keyed(path, scope, origin, item))
         chain = self.paths.of(path, self._checked(scope, item)).chain
         if chain[-1] is None:
-            raise AssertionError(f'{origin}: {spelled(path)} names nothing, and the check passed it')
+            raise InternalFault(f'{origin}: {spelled(path)} names nothing, and the check passed it')
         point = self._start(path.start, chain[0], scope, origin, item)
         for step, found in zip(path.steps, chain[1:], strict=True):
             point = self._step(point, step, found, origin)
@@ -1975,7 +1976,7 @@ class Plan:
         for step in steps:
             found = self.paths.step(found, step)
             if found is None:
-                raise AssertionError(f'{origin}: the step {step} of {point} names nothing')
+                raise InternalFault(f'{origin}: the step {step} of {point} names nothing')
             point = self._step(point, step, found, origin)
         return point
 
@@ -2000,7 +2001,7 @@ class Plan:
             return Found('occurrence', checked.event, checked.template)
         if point[0] == 'flow':
             return Found('flow')
-        raise AssertionError(f'{point}: no member of a collection')
+        raise InternalFault(f'{point}: no member of a collection')
 
     def _start(self, start, found, scope, origin, item):
         """The point of the start of a path, which names `found` (`check.Found`)."""
@@ -2051,7 +2052,7 @@ class Plan:
             return ('many', Entries(entries.template, tuple(points), tuple(tests), tuple(keys)))
         if isinstance(start, Local):
             return self._bare(scope[3].names[start.name], scope, origin)
-        raise AssertionError(f'{origin}: the start of a path {type(start).__name__}, which the check passed')
+        raise InternalFault(f'{origin}: the start of a path {type(start).__name__}, which the check passed')
 
     def _bare(self, point, scope, origin):
         """The point that a bare name of a scope stands for: what it names, or, for a named
@@ -2145,9 +2146,7 @@ class Plan:
             if value is None:
                 raise Outside(f'{origin}: {point[1]}.{point[2]}.capacity, a capacity left out, has no value')
             return ('value', value)
-        raise AssertionError(
-            f'{origin}: the step {name} of a {kind} names a {named}, and the check passed it'
-        )
+        raise InternalFault(f'{origin}: the step {name} of a {kind} names a {named}, and the check passed it')
 
     def _flow_step(self, name, step, found, origin):
         """The point that a step from a flow or a connection names (`found`, the check's): a leg of a
@@ -2222,7 +2221,7 @@ class Plan:
             elif point[0] == 'member':
                 node = self.node(test, scope, origin, item=point)
             else:
-                raise AssertionError(
+                raise InternalFault(
                     f'{origin}: a where over a collection of {point[0]}s, which the check passed'
                 )
             if not nodes.names(node):
@@ -2296,14 +2295,14 @@ class Plan:
             read = test.read(part.name)
             if end(part):
                 if read.steps not in (('source',), ('sink',)):
-                    raise AssertionError(
+                    raise InternalFault(
                         f'{origin}: {spelled(read)} in a where over flows, which the check passed'
                     )
                 return ('end', read.steps[0])
             point = self.resolve(read, scope, origin) if isinstance(read, Path) else None
             found = self.values.get(point[1]) if point is not None and point[0] == 'value' else None
             if found is None or found.kind != STATE or found.boolean:
-                raise AssertionError(
+                raise InternalFault(
                     f'{origin}: {spelled(read)} beside an end of a flow, which the check passed'
                 )
             return ('store', point[1])
@@ -2313,14 +2312,14 @@ class Plan:
                 if list(node.ops) not in (['eq'], ['ne']) or not all(
                     isinstance(part, nodes.Ref) for part in node.operands
                 ):
-                    raise AssertionError(
+                    raise InternalFault(
                         f'{origin}: {nodes.notation(node)} of an end of a flow, which the check passed'
                     )
                 atoms.append((node.ops[0], *(side(part) for part in node.operands)))
                 return nodes.ref(f'?{len(atoms) - 1}')
             if isinstance(node, nodes.Ref):
                 if end(node):
-                    raise AssertionError(
+                    raise InternalFault(
                         f'{origin}: an end of a flow alone in a where, which the check passed'
                     )
                 return node
@@ -2400,7 +2399,7 @@ class Plan:
         if names is None and (
             read.op != 'count' or any(point[0] not in ('member', 'flow') for point in entries.points)
         ):
-            raise AssertionError(f'{origin}: {spelled(read)} of members or flows, which the check passed')
+            raise InternalFault(f'{origin}: {spelled(read)} of members or flows, which the check passed')
         if names is not None and not entries.points and read.op == 'count':
             names = None
         self._derived[key] = name
@@ -2459,7 +2458,7 @@ class Plan:
             for step, stepped in zip(path.steps, chain[1:], strict=True):
                 points = tuple(self._step(point, step, stepped, origin) for point in points)
             if any(point[0] != 'value' for point in points):
-                raise AssertionError(
+                raise InternalFault(
                     f'{origin}: {spelled(path)} reads a member or a flow whole, and the check passed it'
                 )
             found = (entries.tests, entries.keys, tuple(point[1] for point in points), lookup.source)
@@ -2535,7 +2534,7 @@ class Plan:
         the run makes as it goes."""
         point = self.steps(point, steps, 'a member of a collection that changes in the run')
         if point[0] != 'value':
-            raise AssertionError(f'{point}: a member of a collection read whole, and the check passed it')
+            raise InternalFault(f'{point}: a member of a collection read whole, and the check passed it')
         return point[1]
 
     def _unit_of(self, name):
@@ -2549,7 +2548,7 @@ class Plan:
             return source
         point = self.resolve(source, scope, origin)
         if point[0] != 'value' or point[1] not in self.distributions:
-            raise AssertionError(f'{origin}: a draw of {spelled(source)}, which holds no distribution')
+            raise InternalFault(f'{origin}: a draw of {spelled(source)}, which holds no distribution')
         return point[1]
 
     def _draw(self, read, scope, origin):
@@ -2596,7 +2595,7 @@ class Plan:
         if name not in self.values:
             found = self.distributions[distribution]
             if found.family == 'categorical':
-                raise AssertionError(f'{distribution}: the {which} of a categorical, which the check passed')
+                raise InternalFault(f'{distribution}: the {which} of a categorical, which the check passed')
             owner, _, field = distribution.rpartition('.') if '.' in distribution else ('', '', distribution)
             self._add(Value(name, Key(owner, (field, which)), DESCRIBED, None, found.unit))
             self.described[name] = (distribution, which)
@@ -3522,7 +3521,7 @@ class RunPlan(Plan):
                 part.outflow is not None or part.inflow is not None or any(met.values())
             ):
                 if found is None or found.kind != STATE or found.boolean:
-                    raise AssertionError(f'{part.origin}: an endpoint of a value that is no stored number')
+                    raise InternalFault(f'{part.origin}: an endpoint of a value that is no stored number')
                 for side in SIDES:
                     if getattr(part, side) is not None or met[side]:
                         self._declare_end(
@@ -3632,7 +3631,7 @@ class RunPlan(Plan):
             return point
         found = self.resolve(path, scope, origin)
         if found[0] != 'occurrence':
-            raise AssertionError(f'{origin}: {value.name} refers to no occurrence, and the check passed it')
+            raise InternalFault(f'{origin}: {value.name} refers to no occurrence, and the check passed it')
         return found
 
     def declare_occurrence(self, occ, args, started, references=()):

@@ -117,7 +117,7 @@ from itertools import combinations, product
 
 import numpy as np
 
-from .failures import SearchTooLarge, SimulationError
+from .failures import InternalFault, SearchTooLarge, SimulationError
 from .numerics import SHARING_AGREE, SHARING_SEARCH, SHARING_SETTLED, SHARING_SWEEPS, SUM_ROUNDOFF
 from .timeline import network
 
@@ -2419,9 +2419,8 @@ def _checked(part, found):
         instant.selected = selected
         del instant.notes[notes:]
     if not _agree(list(found), list(expected), SHARING_AGREE):
-        raise SimulationError(
-            f'local sharing: a fast path gives {list(found)}, the general path {list(expected)}',
-            kind='internal',
+        raise InternalFault(
+            f'local sharing: a fast path gives {list(found)}, the general path {list(expected)}'
         )
 
 

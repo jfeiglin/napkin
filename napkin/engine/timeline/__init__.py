@@ -13,7 +13,9 @@ It reads a program (`napkin/program`) under a run configuration and gives the re
 - `Plan.of(program, configuration)`: what the run reads of the program (`plan.py`). It refuses a part
   that the engine does not run, with its reason (`napkin.engine.failures.Outside`), and a formula that
   reads itself (a `SimulationError` of the kind `reads_itself`); `run` gives that refusal as the failure
-  of the run, of its kind (`run.refused`).
+  of the run, of its kind (`run.refused`). A check of the plan on what the check of the program holds
+  that fails is a fault of the engine (`napkin.engine.failures.InternalFault`), not a refusal: it
+  leaves `Plan.of` and `run` as it is.
 - `read(record, program, paths, times)`: the values of named paths at chosen times, each in its
   declared unit (`record.py`).
 - `methods_for(program, configuration)`: the methods that can hold each connected set of a run at its
@@ -37,8 +39,8 @@ displays, whose record is the case that applies (`plan.py`). A firing or a test 
 within tolerance of its boundary is marked in its trace entry as a near-tie (`triggers.py`). The
 members of each template are rows of a pool (`pools.py`); collections and
 reductions are in `collections.py`. The flows and the stores are one network (`network.py`), whose
-local sharing at an instant is a closed form or the selection order (`solve/`). A connected
-set of one directed flow whose rate reads nothing that moves runs with every other such set on
+local sharing at an instant is a closed form or the general path of rule E (`engine/sharing.py`). A
+connected set of one directed flow whose rate reads nothing that moves runs with every other such set on
 arrays (`family.py`); any other set whose rates read nothing that moves runs on lines (`lines.py`);
 a set whose rates move is a component of the continuous engine (`component.py`) when it is small and
 simple, else it runs on the sparse integrator (`sparse.py`), with the sets whose rates read its

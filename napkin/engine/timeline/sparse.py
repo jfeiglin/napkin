@@ -81,7 +81,7 @@ from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop
 from ..continuous.scipy_adapter import C, end_at, step_solution
 from ..continuous.transfers import CollocationRates, MovingAmounts, radau_amount
-from ..failures import SimulationError
+from ..failures import InternalFault, SimulationError
 from ..locate import ARRIVAL, CROSSING, OUTSIDE, Line, first_change, rule
 from ..numerics import SUM_ROUNDOFF, bound_band
 from ..requests import within_band
@@ -631,6 +631,8 @@ class _Evaluation:
                 else:
                     found = vector.other(name, what, self)
             except Exception as problem:  # raised where a read of it takes it, as a call raises
+                if isinstance(problem, InternalFault):  # a fault of the engine leaves now
+                    raise
                 found = _Held(problem)
             environment[name] = found
 
@@ -1397,6 +1399,52 @@ class Sparse(MovingTransfers, Way):
         self.last_carried, self.last_rates = carried, (carried, primary, self.given)
         return self._net(carried, allocation=allocation, watched=watched)
 
+    def rates(self, t, y):
+        """The rates at the time t and the state `y` for a reader of the run (`Way.rates`): the field
+        (`field`) with no branch installed, no rest, no store on a bound, and the entries that the
+        keyed reads select at t and `y` (`select`), then the test of the requests at a state that the
+        set accepts (`_test_requests`). The branches, the entries, the flags, the rest and the last
+        rates of the instance are as they were after it, and its evaluations count for no budget
+        (`_reading_rates`)."""
+        vector, region = self.vector, self.region
+        branches, signs, rows, selection = vector.branches, region.signs, region.rows, dict(self.selection)
+        kept = (
+            self.rest,
+            self.lower_flags,
+            self.upper_flags,
+            self.below,
+            self.given,
+            self.sharing_notes,
+            self.last_carried,
+            self.last_rates,
+        )
+        try:
+            self.choose({})
+            self.rest = self.sharing_notes = None
+            self.lower_flags = np.zeros(len(self.stores), dtype=bool)
+            self.upper_flags = np.zeros(len(self.stores), dtype=bool)
+            self.below = False
+            self.select(t, y)
+            with self._reading_rates():
+                rates = self.field(t, y)
+                self._test_requests(t, y)
+            return rates
+        finally:
+            vector.choose(branches)
+            region.set(signs, rows)
+            self.selection.clear()
+            self.selection.update(selection)
+            (
+                self.rest,
+                self.lower_flags,
+                self.upper_flags,
+                self.below,
+                self.given,
+                self.sharing_notes,
+                self.last_carried,
+                self.last_rates,
+            ) = kept
+
     def _sample(self, t, y):
         """What an evaluation of the field at time t and state y samples (`field`, `CollocationRates`):
         the rates that the connections carry, what the network gives, and its instant (`given`, which
@@ -2145,7 +2193,11 @@ class Sparse(MovingTransfers, Way):
             except _RateSample as failure:
                 # All samples lie strictly before the right endpoint. A failed
                 # sample limits this fit without invalidating an earlier observation.
-                assert start <= failure.at < end
+                if not start <= failure.at < end:
+                    raise InternalFault(
+                        f'a rate sample at {digits(failure.at)} h, outside the fit from {digits(start)} h '
+                        f'to {digits(end)} h'
+                    ) from failure
                 end, problem = failure.at, failure.problem.with_traceback(None)
         return start, (), problem
 

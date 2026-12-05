@@ -45,7 +45,7 @@ from ...core.errors import digits
 from .. import sharing
 from ..allocation import StockFaces
 from ..continuous.transfers import HeldAmounts
-from ..failures import SimulationError
+from ..failures import InternalFault, SimulationError
 from ..requests import requests, within_band
 from ..surfaces import held_net
 from .contacts import continued_lines, put_lines
@@ -197,7 +197,7 @@ class Lines(Way):
             )
             and not any(plan.settled(end) for (store, _), end in plan.ends.items() if store in place)
         )
-        self.selected = False  # whether the selection order has solved a part of the sets
+        self.selected = False  # whether the general path of rule E has answered a part (`Instant.selected`)
         self.place = place
         self.row = {name: k for k, name in enumerate(self.flows)}
         self.leg_rows = (
@@ -429,7 +429,7 @@ class Lines(Way):
 
     def _transferred(self, name, t):
         if t > self.run.now:
-            raise ValueError('transfer requested outside the accepted interval')
+            raise InternalFault('transfer requested outside the accepted interval')
         row = self.leg_rows[name]
         return self.amounts.amount(row, t, 0 if self.dead_flows[self.net.of[row]] else self.rate[row])
 

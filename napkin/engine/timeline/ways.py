@@ -57,7 +57,7 @@ from dataclasses import replace
 
 from ...core import expr as nodes
 from ...core.fold import walked
-from ..failures import SimulationError
+from ..failures import InternalFault, SimulationError
 from .component import ComponentWay
 from .declared import DeclaredWay, MovingDeclared
 from .family import Family
@@ -626,7 +626,7 @@ class Ways:
                     continue
                 if owner is None:
                     # The settling built the set that gives it again with this one (`moving_sources`).
-                    raise AssertionError(f'{name}: a moving rate of a set that stays, read by new stores')
+                    raise InternalFault(f'{name}: a moving rate of a set that stays, read by new stores')
                 moving[index] = True
                 if made[owner].way == DECLARED:
                     raise SimulationError(

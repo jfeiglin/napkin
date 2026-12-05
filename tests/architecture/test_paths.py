@@ -11,7 +11,8 @@ So neither module:
   root (`Program.root_value`);
 - walks a step without what the check names for it: each `_step` takes the check's `Found` (`found`);
 - refuses what the check refuses: a program that the check passed has no type error, and the plan
-  asserts what the check holds (an `AssertionError` that names the internal fault).
+  checks what the check holds with a fault of the engine (an `InternalFault` that names the fault),
+  never with a refusal of a kind of the program.
 """
 
 import ast
@@ -84,3 +85,57 @@ def test_the_scan_finds_a_second_resolver_of_paths():
 def test_the_plan_refuses_no_type_error_that_the_check_refuses():
     text = READERS[0].read_text()
     assert '(a type error)' not in text
+
+
+# The words of a failure of the plan that finds a part that the check of the program passed, and that
+# the plan cannot read.
+PASSED = 'the check passed'
+
+
+def _held(tree):
+    """The failures of a module that say that the check of the program passed what they find: (line,
+    the kind of the failure, or the type of the error where it gives no kind)."""
+    found = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call)):
+            continue
+        call = node.exc
+        words = ''.join(
+            each.value
+            for each in ast.walk(call)
+            if isinstance(each, ast.Constant) and isinstance(each.value, str)
+        )
+        if PASSED not in words:
+            continue
+        kind = next((keyword.value for keyword in call.keywords if keyword.arg == 'kind'), None)
+        name = getattr(call.func, 'id', getattr(call.func, 'attr', None))
+        found.append((node.lineno, kind.value if isinstance(kind, ast.Constant) else name))
+    return found
+
+
+def test_the_plan_checks_what_the_check_holds_with_a_fault_of_the_engine():
+    held = _held(tree(READERS[0]))
+    assert len(held) > 10  # the scan finds the checks of the plan
+    assert [each for each in held if each[1] != 'InternalFault'] == []
+
+
+def test_the_scan_finds_a_refusal_of_what_the_check_holds():
+    """A check of what the check of the program holds that refuses the program: with a kind of the
+    program, as a part that the engine does not run, as an `AssertionError`, or as a failure of the
+    kind `internal`, which the handlers of the failures of a run take."""
+    snippets = [
+        "raise SimulationError(f'{origin}: {path} names nothing, and the check passed it', kind='outside_range')",
+        "raise Outside(f'{origin}: a where over flows, which the check passed')",
+        "raise AssertionError(f'{origin}: {path} names nothing, and the check passed it')",
+        "raise SimulationError(f'{origin}: {path} names nothing, and the check passed it', kind='internal')",
+        "raise InternalFault(f'{origin}: {path} names nothing, and the check passed it')",
+        "raise SimulationError(f'{name}: a formula that reads itself', kind='reads_itself')",
+    ]
+    assert [_held(ast.parse(each)) for each in snippets] == [
+        [(1, 'outside_range')],
+        [(1, 'Outside')],
+        [(1, 'AssertionError')],
+        [(1, 'internal')],
+        [(1, 'InternalFault')],
+        [],
+    ]

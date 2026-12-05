@@ -10,6 +10,12 @@ with the digits that tell it from every other time (`napkin.core.errors.digits`)
 `Outside` refuses a part of a program that the engine does not run. A run that meets one stops with a
 failure of its kind (`kind_of`), as it stops with a `SimulationError`: no exception of the engine
 leaves a run.
+
+`InternalFault` is a check of the engine on its own work that fails: a defect of the engine, not of
+the program. It is no `SimulationError` and no error that a handler of the engine catches (a
+`ValueError`, an `ArithmeticError`, a `LookupError`, a `RuntimeError`), so that no handler takes it as
+a failure of the program, as a value or as a step to try again. A run that meets it stops with a
+failure of the kind `internal` (`Run._go`); anywhere else it leaves as it is.
 """
 
 from __future__ import annotations
@@ -147,6 +153,24 @@ class SimulationError(RuntimeError):
         return partial(SimulationError, kind=self.kind), (str(self),), self.__dict__
 
 
+class InternalFault(Exception):
+    """A check of the engine on its own work that fails (module docstring): its message (`str`), and
+    what a failure gives to the record and to a report, its kind (`internal`), its `details` (none)
+    and its `diagnostics`."""
+
+    kind = 'internal'
+
+    def __init__(self, message):
+        super().__init__(message)
+        self.details = {}
+        self.diagnostics = [{'severity': 'error', 'message': message}]
+
+    def __reduce__(self):
+        """A fault goes through pickle with the rest of its state (a run in a process of a pool,
+        `study._pool`)."""
+        return InternalFault, (str(self),), self.__dict__
+
+
 class SearchTooLarge(Exception):
     """A signal of local sharing, which it catches itself: the exact search of a part of rule E takes
     more steps than SHARING_SEARCH (`sharing._Search`)."""
@@ -158,10 +182,11 @@ class Outside(Exception):
 
 
 def kind_of(problem):
-    """The kind of an error that stops a run: the kind of a `SimulationError`, `outside` for a part
-    that the engine does not run (`Outside`), and `evaluation` for an expression that cannot be
-    evaluated (`ExpressionError`, `ArithmeticError`)."""
-    if isinstance(problem, SimulationError):
+    """The kind of an error that stops a run: the kind of a `SimulationError`, `internal` for a fault
+    of the engine (`InternalFault`), `outside` for a part that the engine does not run (`Outside`),
+    and `evaluation` for an expression that cannot be evaluated (`ExpressionError`,
+    `ArithmeticError`)."""
+    if isinstance(problem, (SimulationError, InternalFault)):
         return problem.kind
     if isinstance(problem, Outside):
         return 'outside'

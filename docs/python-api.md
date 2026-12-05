@@ -120,10 +120,13 @@ which it stopped, with its failure. A run that one of `breakpoints` stops gives 
 (`napkin/program/checkpoint.py`); [`Session`](#session) is the simple way to use breakpoints.
 
 A part that the engine does not run stops the run with a failure of the kind `outside`. If the plan
-refuses the part, the record holds no history and only the failure, at 0 h. The engine refuses a
-configuration that the program cannot take with `napkin.program.config.ConfigurationError`. The
-failure of a record gives its kind (`record.failure.detail('kind')`, one of
-`napkin.engine.failures.KINDS`) and its words (`detail('message')`): see "When a run stops" in
+refuses the part, the record holds no history and only the failure, at 0 h. A check of the engine
+on its own work that fails raises a `napkin.engine.failures.InternalFault`, a defect of the engine:
+a run that meets it stops with a failure of the kind `internal`, and `run` while it makes the plan,
+`methods_for` and `napkin.dynamics` let it leave as it is. The engine refuses a configuration that
+the program cannot take with `napkin.program.config.ConfigurationError`. The failure of a record
+gives its kind (`record.failure.detail('kind')`, one of `napkin.engine.failures.KINDS`) and its
+words (`detail('message')`): see "When a run stops" in
 [engine/README.md](engine/README.md#when-a-run-stops).
 
 A `Record` has its `manifest`, its `histories`, its `trace` and its `failure`. `record.entries(kind)`
@@ -665,8 +668,10 @@ What the module promises:
   rates read what a declared solver gives has no field too. `vector_field` names the set
   (`ValueError`).
 - **The interface.** The module reads the engine through one module, `napkin.engine.field`: the field
-  of a run at its start, and the ranges of the values of a program. Of the rest of the engine, it uses
-  public names only. A test makes sure of this (`tests/architecture/test_dynamics.py`).
+  of a run at its start, and the ranges of the values of a program. That module reads the method of
+  each set only through the interface of the methods: the rates at a state (`Way.rates`). Of the rest
+  of the engine, the module uses public names only. Tests make sure of this
+  (`tests/architecture/test_dynamics.py`).
 
 | Function | What it gives |
 | --- | --- |

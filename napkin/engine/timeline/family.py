@@ -40,7 +40,7 @@ from ...core.fold import walked
 from .. import sharing
 from ..allocation import StockFaces
 from ..continuous.transfers import HeldAmounts
-from ..failures import SimulationError
+from ..failures import InternalFault, SimulationError
 from ..requests import requests, within_band
 from .contacts import put_bounds
 from .plan import FAMILY, FORMULA, Pending
@@ -145,6 +145,8 @@ class Columns:
                 else:
                     known[each] = yield self._one(each, t, known, waiting)
             except Exception as problem:  # raised where the evaluation reads it, as a call raises
+                if isinstance(problem, InternalFault):  # a fault of the engine leaves now
+                    raise
                 known[each] = _Failed(problem)
 
     def _at(self, names, t, known, waiting):
@@ -349,7 +351,7 @@ class Family(Way):
 
     def _transferred(self, name, t):
         if t > self.run.now:
-            raise ValueError('transfer requested outside the accepted interval')
+            raise InternalFault('transfer requested outside the accepted interval')
         row = self.row[name]
         return self.amounts.amount(row, t, 0 if self.dead[row] else self.rate[row])
 
