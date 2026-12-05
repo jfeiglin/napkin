@@ -25,7 +25,7 @@ writes is the level of the stock, so it leaves no residue.
 
 **A step** (`step`, at each moment, before its stages; `retire`, where a set leaves its instance): the
 change of the level of each stock since the books last read it is the amount of its inflows less that
-of its outflows (`Way._transferred`), apart from what a contact or a write put there; the difference is
+of its outflows (`Way.transferred`), apart from what a contact or a write put there; the difference is
 the residue of the step. The books add it to the residue of the stock and test it with the band of a
 residue (`numerics.residue_band`). That band is the largest of the band of the stock over the step (the
 comparison factor times the largest of its scale, its two levels and the amount that went through it),
