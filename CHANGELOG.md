@@ -290,6 +290,16 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - Removed: the failure kind `no_member`. A read that finds no member (`max` of an empty collection, a
   keyed read below its first key) stops the run with `evaluation`, also where a declared solver reads its
   unknowns through it (Z2c).
+- Changed: only `Run` moves the time of a run (`run.now`); `tests/architecture/test_state.py` finds no
+  function outside `run.py` that moves it. A step that Sparse or a moving declared solver tries reads
+  at the time of its trial (`Run.trial`), which gives the run its time back. A restore and the stop of
+  a frozen occurrence put the run at a time that it accepted (`Run.stand_at`). No record or reading
+  changes (Z1b).
+- Fixed: when a run stopped, a set inside a step of its integrator (Component, Sparse), or a declared
+  solver inside its segment, was recorded only to the start of that step: its record held the value
+  there, or a reader followed its last piece past its end (a moving solver's tank read 0.0 where it
+  held 9.98). Each way now books its step to the stop, as at a moment, so each history reaches the
+  stop. The time of a failure does not change: it is the last time that the run accepted (Z1b).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
