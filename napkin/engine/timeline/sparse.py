@@ -2335,7 +2335,7 @@ class Sparse(MovingTransfers, Way):
                 for at in times:
                     try:
                         rows.append(self.values(at, solution(at))[0][self.kept_flows])
-                    except (SimulationError, ExpressionError, ArithmeticError, ValueError) as problem:
+                    except (SimulationError, ExpressionError, ArithmeticError) as problem:
                         raise _RateSample(float(at), problem) from problem
                 return np.array(rows)
 

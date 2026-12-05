@@ -410,10 +410,6 @@ PLAIN = {
         'LookupError: the record raises it itself where it holds no value of an operand of a formula '
         '(`gap`, `point`, the pieces of an input), and its handlers hold the value as unavailable'
     ),
-    'napkin/engine/timeline/sparse.py::Sparse._record.delivered': (
-        'ValueError: a sample of the rates that the record of Sparse fits (`_RateSample`), which takes '
-        'what `loop.FAILED` took'
-    ),
     'napkin/engine/continuous/rate_guard.py::_UNPROVED': (
         'ValueError, LookupError: a proof of a bound that cannot read a value gives up, and the step '
         'goes on without it'
