@@ -79,7 +79,7 @@ def assert_unattended(capsys, model, table):
     assert table[:-1] == lines[:-1]
     assert lines[-1] == 'See near_ties in napkin run --json for every entry.'
     assert table[-1] == (
-        'For every entry, replay the same stops and edits in Python and read session.record.near_ties().'
+        'For every entry, play the same stops and edits in Python and read session.record.near_ties().'
     )
 
 
@@ -247,7 +247,7 @@ def test_play_refuses_a_location_where_it_cannot_stop_and_a_checkpoint_that_is_n
     assert 'give no --break' in played(capsys, monkeypatch, model, '--from', path, '--break', SWITCH).err
     found = played(capsys, monkeypatch, model, '--from', path)
     assert found.code == 1
-    assert found.err.rstrip().endswith('this napkin reads format 3 [checkpoint]')
+    assert found.err.rstrip().endswith('this napkin reads format 4 [checkpoint]')
     found = played(capsys, monkeypatch, model, '--break', SWITCH, '--value', 'depot.wait')
     assert (
         found.code == 2 and '--value depot.wait: no value of the model; did you mean depot.waits' in found.err
@@ -297,10 +297,10 @@ def test_play_shows_and_edits_a_value_in_its_declared_unit(tmp_path, capsys, mon
     ]
 
 
-def test_play_checks_the_unrounded_edit_and_keeps_it_in_the_saved_log(tmp_path, capsys, monkeypatch):
+def test_play_checks_the_unrounded_edit_and_keeps_it_in_the_saved_checkpoint(tmp_path, capsys, monkeypatch):
     from napkin.engine.timeline import read
     from napkin.model import load_scenario
-    from napkin.session import Session, play
+    from napkin.session import Session
 
     source = """scenario "Exact edit"
     horizon 1 h
@@ -322,13 +322,10 @@ box.wait.start()
     assert f'box.level = {edge}1 kL is outside its range' in found.out
     compiled = load_scenario(model / 'model.scn')
     session = Session.load(saved, compiled.program)
-    (edit,) = session.log.edits
+    (edit,) = session.checkpoint.edits
     assert edit.value == Fraction(edge)
-    log = session.log
     session.advance()
-    replayed = play(compiled.program, compiled.configuration, log)
     # Runtime stores litres as floats and the public reading converts them back to kL.
     reported = float(Fraction(edge) * 1000) / 1000
-    for record in (session.record, replayed):
-        assert record.failure is None
-        assert read(record, compiled.program, ['box.level'], [1])[0].values == (reported,)
+    assert session.record.failure is None
+    assert read(session.record, compiled.program, ['box.level'], [1])[0].values == (reported,)

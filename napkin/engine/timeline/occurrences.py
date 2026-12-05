@@ -107,29 +107,12 @@ class Occurrences:
         self.schedule = []  # (due, number, id, version) of the steps that wait for their time
         self.of_event = {}  # (member, event) -> its occurrences, in order
         self.gates = {}  # id -> an occurrence that waits at a gate
-        self._nodes = {}  # (id of an expression, owner) -> its node over engine names
-        self.sources = {}  # the id of such a node -> (its expression, owner, origin), for `saved.py`
         self.awaiting = []  # delays that wait for the round's settling (`delays`)
         self._delays = {}  # a delay's node -> the rates and results that it reads
         # The stores of finished occurrences that a present connection may meet (`carried`), found
         # when first asked from the occurrences that the run holds (`watched`).
         self._watched = None
         self.transferred = {}  # (retired store, direction) -> amounts booked since retirement
-
-    def node(self, expression, scope, origin):
-        """The node of an expression of a scope over engine names, made once."""
-        plan = self.plan
-        owner = plan.owner_of(scope)
-        key = (id(expression), owner)
-        found = self._nodes.get(key)
-        if found is None:
-            size = plan.size()
-            # The expression is kept with its node, so that its id names it while the run lasts.
-            found = self._nodes[key] = (plan.node(expression, scope, origin), expression)
-            self.sources[id(found[0])] = (expression, owner, origin)
-            if plan.size() != size:
-                plan.log.append(('node', expression, owner, origin))  # it named values (`saved.py`)
-        return found[0]
 
     # ---- starts -----------------------------------------------------------------------------------
 
@@ -166,7 +149,6 @@ class Occurrences:
             return number
 
         made = plan.occurrence(member, event, len(found), args, t, read_entry=read_entry)
-        plan.log.append(('occurrence', member, event, len(found), tuple(args), t, made.references))
         self.made += 1
         live = Live(made, self.made, t)
         self.live[made.id] = live
@@ -311,7 +293,7 @@ class Occurrences:
             live.waiting = True
             self.gates[live.id] = live  # its condition is watched from the end of the moment
             return
-        node = self.node(step.delay, live.plan.scope, step.origin)
+        node = self.plan.bound(step.delay, live.plan.scope, step.origin)
         computed = self._computed(node)
         if computed and run.moment.phase in ('stages', 'conditions'):
             # The rates and results that it reads settle after the stages of the round (D5), and

@@ -212,64 +212,6 @@ plant.tick.start()
 """
 
 
-def edited_log(program, configuration):
-    """The log of a session that stops before the tick at 2 h, where the water holds 7 L, and sets it
-    to 4 L: an edit of -3 L from outside, which the store's ledger keeps."""
-    from napkin.program.checkpoint import Breakpoint
-    from napkin.session import Session
-
-    session = Session(program, configuration, (Breakpoint('plant.tick.step[0]'),))
-    stop = session.advance()
-    assert stop is not None and stop.stop.t == 2
-    session.edit('plant.water', 4)
-    assert session.advance() is None
-    return session.log
-
-
-def outcome(record, program):
-    """How a record ends (finished, or its stop's kind and time) and the water that it holds."""
-    stop = record.stop
-    ended = ('finished',) if stop is None else (stop.kind, float(stop.t))
-    (water,) = read(record, program, ['plant.water'], [0, 1])
-    return ended, water.values
-
-
-@pytest.mark.parametrize('pieces', [1, 2, 10])
-def test_a_request_has_one_outcome_cold_warm_and_with_a_later_edit(tmp_path, pieces):
-    """A request for the water to 1 h, within a budget of pieces, replays the log of an edit at 2 h:
-    the edit is after its horizon, so it takes no part, and the water is 5 L at 0 h and 6 L at 1 h. Its
-    history has two pieces at 0 h, its start and the rate of the first round, so a budget of one piece
-    ends the run at 0 h, by name, and one of two or more finishes. Asked of a fresh store (cold) and of
-    one that holds both horizons of the same log (warm), the request ends the same way, holds the same
-    values and offers the same paths. The readiness audit of 8b3a01a found a budget of 2 met cold and
-    broken warm, by the ledger of the later edit."""
-    from dataclasses import replace
-
-    from napkin import store
-    from napkin.commands.run import held
-    from napkin.program.config import Request
-    from napkin.program.record import Key
-
-    compiled = compile_text(EDITED, UNITS)
-    program, configuration = compiled.program, compiled.configuration
-    log = edited_log(program, configuration)
-    water = Key('plant', ('water',))
-    short = replace(configuration, request=Request(1, everything=False, keys=(water,), pieces=pieces))
-    with store.use(tmp_path / 'cold'):
-        cold = store.run(program, short, log)
-    with store.use(tmp_path / 'warm'):
-        store.run(program, configuration, log)
-        first_short = store.run(program, short, log)
-        warm = store.run(program, short, log)
-        assert first_short == warm
-    assert outcome(cold, program) == outcome(warm, program)
-    assert held(cold) == held(warm)
-    if pieces == 1:
-        assert outcome(cold, program)[0] == ('failure', 0.0) and cold.failure.detail('budget') == 1
-    else:
-        assert outcome(cold, program) == (('finished',), (5.0, 6.0)) and held(cold) == ['plant.water']
-
-
 def test_a_run_over_its_budget_gives_no_checkpoint_after_it():
     """A run whose record holds more pieces at 0 h than its budget of one ends there, by name: it never
     reaches its stop at 2 h, so a caller cannot receive and edit a checkpoint of a record that is

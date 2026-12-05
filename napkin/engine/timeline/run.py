@@ -394,8 +394,7 @@ class Run:
             return self.scales[name]
 
         # A floor that reads a declared scale that reads a value evaluates it, once (`floors.Floors`).
-        plan.comparison_scale = scale_of
-        try:
+        with plan.floors.evaluating(scale_of):
             for name, value in plan.values.items():
                 if value.kind == DESCRIBED:
                     self.value_of(name)  # recorded from its value at the start
@@ -420,8 +419,6 @@ class Run:
                         f'{name} = {quantity(plan, name, initial)} is outside its admitted range '
                         f'{span(plan, name, low, high)}'
                     )
-        finally:
-            plan.comparison_scale = None
         for name in sorted(plan.stocks):
             self.stock_state.open(name, self.env[name], node=plan.values[name].node)
         return {name: found for name, found in self.env.items() if name != 't'}
@@ -866,9 +863,6 @@ class Run:
         it are built again and read it so; a record of some keys keeps what the new one reads."""
         plan = self.plan
         plan.define(name, node, self.now, plan.start_of(name))
-        # The source of the node, an expression of a statement that a stage read, for `saved.py`.
-        source = None if node is None else self.occurrences.sources[id(node)]
-        plan.log.append(('define', name, source, self.now, plan.start_of(name)))
         self.changed.add(name)
         self.recorder.binding_changed(name, self.now)
         self.recorder.refresh_needed()
@@ -897,7 +891,6 @@ class Run:
 
     def _present(self, flow, joins):
         plan = self.plan
-        plan.log.append(('present', flow, joins))
         for connection in plan.flows[flow].connections:
             for side, store in zip(('outflow', 'inflow'), (connection.source, connection.sink)):
                 if store is None:
@@ -986,7 +979,7 @@ class Run:
             self.recorder.tolerance[name] = self.amount_tolerance(name)
         for flow in plan.flows.values():
             self.tolerate(flow)
-        self.started = plan.started = True
+        self.started = True
         self.waiting = list(plan.sets)
         return values
 

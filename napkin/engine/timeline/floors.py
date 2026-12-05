@@ -21,6 +21,8 @@ can name on each member of the parameter's template.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 from ...core import expr as nodes
 from ...core.comparisons import Comparisons
 from ...expressions import evaluate
@@ -47,6 +49,18 @@ class Floors:
         self._definitions = None
         self._event_flows = None
         self._probe = None
+        # How the start of a run evaluates a declared scale that reads a value (`evaluating`).
+        self._scales = []
+
+    @contextmanager
+    def evaluating(self, scale_of):
+        """While the start of a run evaluates its values (`Run.start`), a floor that reads a declared
+        scale that reads a value asks the run for it: `scale_of(name, node)`, once."""
+        self._scales.append(scale_of)
+        try:
+            yield
+        finally:
+            self._scales.pop()
 
     def of(self, name):
         """(unit size, floor source) of an engine name: a number, the node of a formula whose floor it
@@ -89,9 +103,9 @@ class Floors:
         if found is None and not nodes.names(scale):
             found = float(evaluate(scale, {}, plan.units))
         if found is None:
-            if plan.comparison_scale is None:
+            if not self._scales:
                 raise AssertionError(f'{name}: a declared scale that reads a value, before the run starts')
-            found = plan.comparison_scale(name, scale)
+            found = self._scales[-1](name, scale)
         return abs(found)
 
     # ---- what an occurrence holds -----------------------------------------------------------------

@@ -1,7 +1,7 @@
 """The session (`napkin/session.py`): one run played through the engine's checkpoints. It stops at
 breakpoints, shows the stop (where, which occurrence, what runs next, the values asked for in their
 declared units with their labels), takes edits of live stored values, saves the stop and goes on
-from it in a fresh process, and keeps the log of its stops and edits, which plays the same run again.
+from it in a fresh process.
 
 The acceptance example of change 15 (`examples.pump_dispatch`): a depot asks for a pump at 0 h, the
 dispatcher's forecast (SEND 0, WAIT 1) is drawn into the occurrence's `order`, and a switch sends a
@@ -10,13 +10,12 @@ fresh process and resumed untouched it is the same run; with `order` changed to 
 runs once, the drawn WAIT stays in the trace and the edit says why the run differs. A battery of
 4 h, which drains at 1 kW and takes 3 kWh at 1 h, gives the units and the labels: it holds
 2 - t kWh before the recharge and 5 - t kWh after it, and edited to 5 kWh at 1 h, 9 - t kWh after it.
-A clock whose stages come due at 1, 2 and 3 h gives stops at three times. Each expected value is
-worked by hand from these rules. No test reads the catalogue.
+Each expected value is worked by hand from these rules. No test reads the catalogue.
 
 The rules of the removed resolver's tests (`tests/engine/test_decision_resolver.py`) that still hold
 are here: a stop shows nothing of its stage, its view is read-only and reads formulas; an edit that
-does not hold is refused with no fallback; a log plays the same draws again in a sampled run; a log
-played again goes on to the stops after it; a save that fails changes nothing.
+does not hold is refused with no fallback; a sampled run draws once, with the value that its stops
+showed; a save that fails changes nothing.
 """
 
 from __future__ import annotations
@@ -32,15 +31,13 @@ from pathlib import Path
 import pytest
 
 from napkin import session as session_module
-from napkin import store
 from napkin.engine.timeline import dumps, read, run
 from napkin.model.compile import compile_text
 from napkin.program.artifact import Artifact, value_of
-from napkin.program.build import Builder, add, after, event, named, q, start, this, value
-from napkin.program.checkpoint import Breakpoint, CheckpointError, Edit
+from napkin.program.checkpoint import Breakpoint, CheckpointError
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key, Unavailable
-from napkin.session import Log, Session, play
+from napkin.session import Session
 from napkin.store import fingerprint
 from tests.engine.resume_parity import assert_resume_parity
 from tests.engine.test_checkpoints import SCENARIOS
@@ -78,20 +75,6 @@ def battery():
     return compile_text(BATTERY, UNITS)
 
 
-def clock(horizon=4):
-    """A clock whose stages come due at 1, 2 and 3 h, each adding one to `ticks`, and a breakpoint at
-    each stage."""
-    b = Builder(UNITS)
-    b.entity(
-        'clock',
-        value('ticks', '', 0),
-        event('tick', *(after(q(1, 'h'), add(this.ticks, 1)) for _ in range(3))),
-    )
-    b.setup(start(named('clock').tick))
-    breakpoints = [Breakpoint(f'clock.tick.step[{k}]') for k in range(3)]
-    return b.finish(), Configuration(Request(horizon)), breakpoints
-
-
 def values_at(record, program, path, times):
     return read(record, program, [path], times)[0].values
 
@@ -109,14 +92,13 @@ def finished(session):
 def test_the_dispatch_unattended_waits_once_and_sends_nothing():
     program = pump_dispatch()
     session = Session(program, ONE_HOUR)
-    assert session.advance() is None and session.checkpoint is None and session.stops == []
+    assert session.advance() is None and session.checkpoint is None
     record = session.record
     assert record == run(program, ONE_HOUR)
     assert values_at(record, program, 'depot.waits', [0, 1]) == (1, 1)
     assert values_at(record, program, 'sent', [1]) == (0,)
     (drawn,) = record.entries('draw')
     assert (drawn.t, drawn.part, drawn.detail('value')) == (0, DISPATCH_DRAW, 'WAIT')
-    assert session.log == Log()
 
 
 def test_the_dispatch_stops_before_its_switch_and_shows_the_stop():
@@ -238,7 +220,7 @@ def test_the_dispatch_saved_at_its_stop_goes_on_in_a_fresh_process_as_the_run_st
 
 
 @pytest.mark.smoke
-def test_a_session_goes_on_from_a_saved_stop_in_this_process_and_its_log_starts_there(tmp_path):
+def test_a_session_goes_on_from_a_saved_stop_in_this_process(tmp_path):
     program = pump_dispatch()
     session = Session(program, ONE_HOUR, [BEFORE_SWITCH])
     session.advance()
@@ -246,14 +228,13 @@ def test_a_session_goes_on_from_a_saved_stop_in_this_process_and_its_log_starts_
     session.save(tmp_path / 'stop.checkpoint')
     again = Session.load(tmp_path / 'stop.checkpoint', program, configuration=ONE_HOUR)
     assert again.checkpoint == session.checkpoint and again.view().edits == session.view().edits
-    assert again.log == session.log
     assert_resume_parity(program, ONE_HOUR, finished(session), finished(again))
 
 
-# ---- the log --------------------------------------------------------------------------------------
+# ---- stops in one stage, and draws -------------------------------------------------------------------
 
 
-def test_the_log_of_two_stops_in_one_stage_plays_the_same_run_again():
+def test_two_stops_in_one_stage_keep_both_edits_once():
     """`examples.PAUSES['two_stops']`: 5 waits given before the draw and SEND before the switch. The
     stage runs again from its start at each stop and keeps both edits once: 5 waits (the send
     branch adds none) and one pump sent."""
@@ -263,26 +244,18 @@ def test_the_log_of_two_stops_in_one_stage_plays_the_same_run_again():
     session.edit('depot.waits', 5)
     assert session.advance().stop.at == DISPATCH_SWITCH
     session.edit(ORDER, 'SEND')
+    assert [edit.hit for edit in session.checkpoint.edits] == [1, 2]
     record = finished(session)
     assert values_at(record, program, 'depot.waits', [1]) == (5,)
     assert values_at(record, program, 'sent', [1]) == (1,)
-    log = session.log
-    assert [stop.hit for stop in log.stops] == [1, 2] and [edit.hit for edit in log.edits] == [1, 2]
-    assert fingerprint(play(program, ONE_HOUR, log)) == fingerprint(record)
-    # Played again, the session waits at the log's last stop with its edits made, as it did.
-    replay = Session(program, ONE_HOUR, log=log)
-    checkpoint = replay.advance()
-    assert checkpoint.stop == log.stops[-1]
-    assert checkpoint.edits == log.edits and replay.stops == list(log.stops)
-    assert finished(replay) == record
 
 
 @pytest.mark.parametrize('seed', [2, 17])
-def test_the_log_of_a_sampled_run_plays_its_draws_again(seed):
+def test_a_sampled_run_draws_once_with_the_value_that_its_stops_showed(seed):
     """The engine's `ordering` case: at 1 h a stage draws a demand from uniform(1 L, 3 L), then stops
     before it queues a child and before it notes the demand. Given 10 orders at the first stop and a
     demand of 2 L at the second, the stage counts 11 orders and notes 2, and the child adds one at
-    2 h. The draw is made once, with the value that the stops showed, and the log plays the same run."""
+    2 h. The draw is made once, with the value that the stops showed."""
     case = SCENARIOS['ordering']()
     configuration = replace(case.configuration, seed=seed)
     session = Session(case.program, configuration, case.breakpoints)
@@ -298,97 +271,6 @@ def test_the_log_of_a_sampled_run_plays_its_draws_again(seed):
     assert record.entries('edit')[1].detail('old') == drawn.detail('value')
     assert values_at(record, case.program, 'depot.orders', [3]) == (11,)
     assert values_at(record, case.program, 'depot.noted', [1, 2]) == (2, 3)
-    assert fingerprint(play(case.program, configuration, session.log)) == fingerprint(record)
-
-
-def test_a_replayed_log_goes_on_to_the_stops_after_it():
-    """A log of the first of three stops passes it with its edit (ticks 10 at 1 h, 11 after the
-    stage) and waits there; the session then stops at 2 h and 3 h, and ends with 13 ticks."""
-    program, configuration, breakpoints = clock()
-    session = Session(program, configuration, breakpoints)
-    session.advance()
-    session.edit('clock.ticks', 10)
-    replay = Session(program, configuration, log=session.log)
-    assert replay.advance().stop.t == 1
-    assert [replay.advance().stop.t, replay.advance().stop.t] == [2, 3]
-    assert replay.advance() is None
-    assert values_at(replay.record, program, 'clock.ticks', [1, 2, 3, 4]) == (11, 12, 13, 13)
-
-
-def test_a_log_of_another_run_is_refused_by_name_and_plays_no_further():
-    program, configuration, breakpoints = clock()
-    session = Session(program, configuration, breakpoints)
-    session.advance()
-    session.edit('clock.ticks', 10)
-    session.advance()
-    log = session.log
-    moved = replace(log, stops=(log.stops[0], replace(log.stops[1], t=2.5)))
-    replay = Session(program, configuration, log=moved)
-    with pytest.raises(CheckpointError, match='the log does not play again: its stop 2 is before'):
-        replay.advance()
-    with pytest.raises(CheckpointError, match='the log does not play again'):
-        replay.advance()
-    # Within the tolerance in time of a crossing, a stop is the same stop.
-    near = replace(log, stops=(log.stops[0], replace(log.stops[1], t=2 + 1e-9)))
-    assert play(program, configuration, near) == play(program, configuration, log)
-    other = replace(log, breakpoints=(breakpoints[1], breakpoints[2]))
-    with pytest.raises(CheckpointError, match=re.escape('its stop 1 is before clock.tick.step[0] in')):
-        play(program, configuration, other)
-    late = replace(log, stops=log.stops[:1], edits=(Edit(2, 'clock.ticks', 3.0),))
-    with pytest.raises(CheckpointError, match='after its last stop'):
-        Session(program, configuration, log=late)
-
-
-def test_a_stop_of_the_log_after_the_horizon_need_not_come_and_one_before_it_must():
-    """The log stops at 1 h and at 2 h, with 10 ticks given at 1 h. A run to 1.5 h reaches only the
-    first stop: 11 ticks at 1.5 h. A log that holds a third stop at 2 h, which the run does not make,
-    is refused."""
-    program, configuration, breakpoints = clock()
-    session = Session(program, configuration, breakpoints)
-    session.advance()
-    session.edit('clock.ticks', 10)
-    session.advance()
-    shorter = Configuration(Request(1.5))
-    record = play(program, shorter, session.log)
-    assert values_at(record, program, 'clock.ticks', [1.5]) == (11,)
-    stops = session.log.stops
-    one_more = replace(session.log, stops=(*stops, replace(stops[1], hit=3)))
-    with pytest.raises(CheckpointError, match='the run ends before its stop 3'):
-        play(program, Configuration(Request(2.5)), replace(one_more, breakpoints=breakpoints[:2]))
-
-
-def test_a_stop_of_the_log_at_or_after_the_end_that_the_budget_gives_need_not_come(tmp_path):
-    """The log stops at 1 h, 2 h and 3 h, with 10 ticks given at 1 h. A record of the ticks within
-    two pieces holds their start, 0 at 0 h, and the edit and the stage's commit give two more at 1 h
-    (10, then 11): by hand its budget ends it at 1 h, and the run stops there by its budget, at its
-    stop at 2 h, before any checkpoint (`program/record.py`, "The budget"). So the log's stops at
-    2 h and 3 h cannot come, as a stop after the horizon cannot: the log plays as that record, fresh
-    and through the store, cold and warm under its own budget, and a
-    record within three pieces, which ends at 2 h, reaches the stop at 2 h and not the one at 3 h. A
-    stop before the end must come: a log whose third stop is at 1.5 h is refused."""
-    program, configuration, breakpoints = clock()
-    session = Session(program, configuration, breakpoints)
-    session.advance()
-    session.edit('clock.ticks', 10)
-    log = finished(session) and session.log
-    ticks = Key('clock', ('ticks',))
-    for pieces, end in ((2, 1), (3, 2)):
-        small = Configuration(Request(4, everything=False, keys=(ticks,), pieces=pieces))
-        wide = Configuration(Request(4, everything=False, keys=(ticks,)))
-        fresh = play(program, small, log)
-        with store.use(tmp_path / str(pieces)):
-            cold = store.run(program, small, log)
-            store.run(program, wide, log)
-            warm = store.run(program, small, log)
-        assert cold == fresh == warm  # one record, its histories included
-        for record in (fresh, cold, warm):
-            assert record.failure.detail('budget') == pieces and record.end == end, record.failure
-            found = values_at(record, program, 'clock.ticks', [0.5, end])
-            assert found[0] == 0 and isinstance(found[1], Unavailable), found
-    stops = log.stops
-    early = replace(log, stops=(*stops[:2], replace(stops[2], t=1.5)))
-    with pytest.raises(CheckpointError, match='the run ends before its stop 3'):
-        play(program, Configuration(Request(4, everything=False, keys=(ticks,), pieces=3)), early)
 
 
 # ---- edits and views ----------------------------------------------------------------------------
@@ -551,5 +433,3 @@ def test_a_save_writes_the_whole_file_or_none_and_the_session_still_waits(tmp_pa
 def test_a_location_where_a_run_cannot_stop_is_refused_when_the_session_is_made():
     with pytest.raises(CheckpointError, match='no event, stage or statement'):
         Session(pump_dispatch(), ONE_HOUR, [Breakpoint('depot.request_pump.step[7]')])
-    with pytest.raises(ValueError, match='breakpoints of the log'):
-        Session(pump_dispatch(), ONE_HOUR, [BEFORE_SWITCH], log=Log())
