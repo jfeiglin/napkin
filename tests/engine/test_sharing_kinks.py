@@ -8,9 +8,11 @@ from dataclasses import replace
 from fractions import Fraction as F
 from math import isclose
 
+import numpy as np
 import pytest
 
 from napkin.engine.timeline import Plan, Run, dumps, loads, read
+from napkin.engine.timeline.sparse import Sparse
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.record import Key
@@ -195,6 +197,74 @@ def test_a_limit_that_the_rates_meet_for_hours_ends_no_step(source, exact, metho
     assert all(len(record.history(key).pieces) <= 12 for key in exact(F(0)))
 
 
+# One flow out of a tank asks 1 + 10 t^2 L/h, which meets the outflow capacity of the tank, 6 L/h, at
+# t = 1/sqrt(2) h: no line on the clock, so the kink is located. A closed pipe (a capacity of zero) from
+# the tank into the same store makes each endpoint one of two connections, of which one can carry.
+ALONE = """scenario "A flow that meets the outflow capacity of its tank"
+    horizon 1 h
+yard:
+    tank: L = 100 L
+        outflow.capacity = 6 L/h
+    a: L = 0 L
+    flow fa: this.tank -> this.a
+        request = formula(1 L/h + (10 L/h) * (t / (1 h)) * (t / (1 h)))
+"""
+CLOSED = """    flow shut: this.tank -> this.a
+        request = 2 L/h
+        capacity = 0 L/h
+"""
+TANK, A = Key('yard', ('tank',)), Key('yard', ('a',))
+
+
+def alone(t):
+    return {FA: min(F(6), 1 + 10 * t * t)}
+
+
+@pytest.mark.parametrize('method', ['sparse', 'component'])
+def test_a_closed_pipe_at_an_endpoint_changes_neither_the_kink_nor_the_record(method, monkeypatch):
+    """A connection that cannot carry does not count at its endpoints (`network.Instant.counts`): the
+    outflow of the tank with a closed pipe is the alone endpoint of the flow that can carry, whose
+    capacity holds the limit, and is no limit of its own (`sharing.Limits`). The kink where the flow
+    meets the capacity is located once, at the time and by the name that it has without the closed
+    pipe, and the record of the tank, its flow and its store is the record without the closed pipe."""
+    found = []
+    kinks_of = Sparse._kinks
+
+    def kinks(self, solution, start, end, y):
+        for event in kinks_of(self, solution, start, end, y):
+            found.append(event)
+            yield event
+
+    monkeypatch.setattr(Sparse, '_kinks', kinks)
+    runs = {}
+    for name, source in (('alone', ALONE), ('closed', ALONE + CLOSED)):
+        found.clear()
+        model = on_method(source, method)
+        run = Run(Plan.of(model.program, model.configuration))
+        record = run.run()
+        assert record.failure is None and record.end == 1.0
+        assert len(found) == 1 and found[0][1] == 'the capacity of yard.fa', found
+        runs[name] = record, model.program, found[0]
+    # With the closed pipe, the limits of the outflow of the tank at the last evaluation of the run are
+    # none: the capacity of the flow that can carry holds them.
+    way = run.ways.instance_of('yard.fa')
+    carried, _, instant = way.last_rates
+    slack, roundoff, _ = way.limits.margins([instant], [carried], 1e-9)
+    assert way.limits.ends and np.isinf(slack[0, 3 * len(carried) :]).all()
+    assert not roundoff[0, 3 * len(carried) :].any()
+    (alone_record, alone_program, kink), (closed_record, closed_program, closed_kink) = runs.values()
+    assert closed_kink == kink and isclose(kink[0], 0.5**0.5, abs_tol=1e-12)
+    times = sorted({*(k / 64 for k in range(65)), *(kink[0] + d for d in AROUND)})
+    keys = (FA, TANK, A)
+    rows = zip(
+        read(alone_record, alone_program, keys, times), read(closed_record, closed_program, keys, times)
+    )
+    for row, closed_row in rows:
+        assert row.values == closed_row.values, row.key
+    assert_closed_form(closed_record, closed_program, alone, times)
+    assert_no_piece_spans(closed_record, (FA,), kink[0])
+
+
 BELL = """bell:
     ring = event():
         after {at} h
@@ -207,10 +277,10 @@ bell.ring.start()
 )
 @pytest.mark.parametrize('offset', [-1e-6, 0.0, 1e-6])
 def test_a_run_that_resumes_at_a_moment_near_a_kink_is_the_run_that_did_not_stop(probe, method, offset):
-    """A moment of another entity near the kink leaves the set as it stands, or cuts its step: the run
-    that stops there and resumes, in place or from its checkpoint, gives the record of the run that did
-    not stop, bit for bit (docs/design/decisions.md, change 39), and the rates around the kink are their
-    closed forms."""
+    """A moment of another entity near the kink leaves the set as it stands, cuts its step, or, where the
+    step ends at the kink, builds the set again (`Sparse.observe`): the run that stops there and resumes,
+    in place or from its checkpoint, gives the record of the run that did not stop, bit for bit
+    (docs/design/decisions.md, change 39), and the rates around the kink are their closed forms."""
     source, kink, exact = PROBES[probe]
     model = on_method(source + BELL.format(at=repr(float(kink) + offset)), method)
     straight = Run(Plan.of(model.program, model.configuration)).run()

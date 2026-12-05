@@ -224,8 +224,12 @@ class Limits:
     rate of a connection is its capacity, its request or its floor, or the rates of the connections of
     an endpoint add up to its capacity or to its request. Which limits bind is the decision of the
     sharing at an instant, which the shares do not read: where it changes, the values of the flows have
-    a kink (`Sparse._kinks`). `scale` gives the scale of the rate of each connection, for the comparison
-    band of each limit (`margins`); that of an endpoint is the largest of its connections."""
+    a kink (`Sparse._kinks`). The limits follow the connections that can carry at each instant
+    (`network.Instant.carries`, `counts`): an endpoint of `ends` with fewer than two of them there is
+    the alone endpoint of the one that can carry, whose capacity and floor hold its limits
+    (`lone_ends`), and is no limit of its own there, so no limit is read twice. `scale` gives the scale
+    of the rate of each connection, for the comparison band of each limit (`margins`); that of an
+    endpoint is the largest of its connections."""
 
     def __init__(self, net, ends, scale):
         self.net, self.ends = net, tuple(ends)
@@ -247,8 +251,9 @@ class Limits:
         limit; the roundoff of that difference, SUM_ROUNDOFF of the sum of what it compares; and the
         comparison band of the rates there, `factor` times the larger of the scale and of what it
         compares. A limit binds where its slack is within its roundoff. A limit that an instant does not
-        set (a capacity of inf, an endpoint request of zero) is inf from the rates there, with no
-        roundoff and a band of inf: it neither binds nor leaves its band."""
+        set (a capacity of inf, an endpoint request of zero, a limit of an endpoint with fewer than two
+        connections that can carry there) is inf from the rates there, with no roundoff and a band of
+        inf: it neither binds nor leaves its band."""
         carried = np.array(carried, dtype=float)
         limits = [
             np.array([instant.capacity for instant in instants], dtype=float),
@@ -258,9 +263,13 @@ class Limits:
         values = [carried, carried, carried]
         if self.ends:
             total = np.add.reduceat(carried[:, self.columns], self.starts, axis=1)
+            shared = np.array([instant.counts[self.at] for instant in instants]) >= 2
             capacity = np.array([instant.asked.end_capacity[self.at] for instant in instants], dtype=float)
             request = np.array([instant.asked.end_request[self.at] for instant in instants], dtype=float)
-            limits += [capacity, np.where(request > 0, request, math.inf)]
+            limits += [
+                np.where(shared, capacity, math.inf),
+                np.where(shared & (request > 0), request, math.inf),
+            ]
             values += [total, total]
         limit, value = np.concatenate(limits, axis=1), np.concatenate(values, axis=1)
         finite = np.isfinite(limit)
