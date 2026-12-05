@@ -24,7 +24,7 @@ from napkin.dynamics import (
     continue_equilibrium,
     fold_curve,
 )
-from napkin.engine.failures import SimulationError
+from napkin.engine.failures import InternalFault, SimulationError
 from tests.dynamics.models import CENTRE, cusp, fold, fold_in_time, fold_with_empty_stock, hopf, queue, ridge
 
 
@@ -159,8 +159,8 @@ def test_a_branch_stops_where_the_program_refuses_the_parameter():
 
 
 def test_a_check_of_the_engine_that_fails_is_no_value_that_the_program_refuses(monkeypatch):
-    """A value of the parameter whose run fails at its start is `Inadmissible`. A failure of the kind
-    `internal` is a defect of the engine, not a refusal of the program: the family gives it as it is."""
+    """A value of the parameter whose run fails at its start is `Inadmissible`. A fault of the engine
+    (`InternalFault`) is no refusal of the program: it leaves the family as it is."""
 
     def failing(error):
         def build(program, configuration, values):
@@ -174,9 +174,6 @@ def test_a_check_of_the_engine_that_fails_is_no_value_that_the_program_refuses(m
     )
     with pytest.raises(Inadmissible):
         family.field(2.0)
-    monkeypatch.setattr(
-        continuation, 'vector_field', failing(SimulationError('the start fails', kind='internal'))
-    )
-    with pytest.raises(SimulationError) as stopped:
+    monkeypatch.setattr(continuation, 'vector_field', failing(InternalFault('the start fails')))
+    with pytest.raises(InternalFault):
         family.field(3.0)
-    assert stopped.value.kind == 'internal'

@@ -30,7 +30,7 @@ from ...program import parts as p
 from ...program.check import Scope
 from ...program.record import occurrence_owner
 from ...program.refs import Elapsed, Expr, Formula, Local, Named, Path, Reduce, Root, This, spelled
-from ..failures import Outside, SimulationError
+from ..failures import InternalFault, Outside, SimulationError
 from . import plan as plans
 
 # What resolving a path or a read on a member that no occurrence holds yet can raise: such a read
@@ -114,9 +114,7 @@ class Floors:
             found = float(evaluate(scale, {}, plan.units))
         if found is None:
             if not self._scales:
-                raise SimulationError(
-                    f'{name}: a declared scale that reads a value, before the run starts', kind='internal'
-                )
+                raise InternalFault(f'{name}: a declared scale that reads a value, before the run starts')
             found = self._scales[-1](name, scale)
         return abs(found)
 
@@ -195,9 +193,7 @@ class Floors:
                             self._define(statement, scope, found)
             self._definitions = found
         if self._definitions is False:
-            raise SimulationError(
-                'a definition of a stage reads a floor while the plan finds them', kind='internal'
-            )
+            raise InternalFault('a definition of a stage reads a floor while the plan finds them')
         return self._definitions
 
     def _scopes(self, checked):

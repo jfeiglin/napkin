@@ -49,7 +49,8 @@ A flow that leaves keeps its last shared rate until then. Setup precedes the fir
 A run that fails stops there: its record holds the failure, as the last entry of its trace, and the
 histories to the time at which it stopped, without the stage that failed. Each error that stops a
 run is such a failure, with its kind (`FAILURES`, `failures.kind_of`): also a part that the engine
-does not run (`Outside`), which the run meets when it first reads the part. A plan that refuses a
+does not run (`Outside`), which the run meets when it first reads the part, and a fault of the
+engine (`InternalFault`, the kind `internal`), which only `_go` catches. A plan that refuses a
 part gives a record with no history and only the failure, at 0 h (`refused`). A run whose record
 cannot make the histories to its failure gives a record with the failure alone (`alone`). A run
 that a breakpoint stops gives its checkpoint, whose record so far ends with a `pause` entry, and
@@ -73,7 +74,7 @@ from ...program.checkpoint import CheckpointError
 from ...program.config import ConfigurationError
 from ...program.record import Entry, Manifest, Record, Unavailable
 from ..continuous.system import step_cap
-from ..failures import Outside, SimulationError, kind_of
+from ..failures import InternalFault, Outside, SimulationError, kind_of
 from .books import Books
 from .chance import Chance
 from .checkpoints import Breaks, Stopped
@@ -746,6 +747,8 @@ class Run:
                     try:
                         known[each] = yield self._derived(each, t, tx, known, waiting, region, observations)
                     except Exception as problem:  # raised where the evaluation reads it, as a call raises
+                        if isinstance(problem, InternalFault):  # a fault of the engine leaves now
+                            raise
                         known[each] = _Failed(problem)
                 continue
             waiting.discard(name)
@@ -1031,7 +1034,9 @@ class Run:
             self.chance.kept = {(site, owner) for site, owner, _ in self.chance.made}
             self.checkpoint = self.breaks.checkpoint(stopped.stop)
             return self.checkpoint
-        except FAILURES as problem:
+        except (*FAILURES, InternalFault) as problem:
+            # A fault of the engine stops the run here, as a failure of the kind `internal`, and
+            # nowhere else: no other handler of the engine takes it (`failures.InternalFault`).
             if self.arriving and self.moment.phase == 'stages':
                 self.finish_arrival()
             found = getattr(problem, 'details', {})

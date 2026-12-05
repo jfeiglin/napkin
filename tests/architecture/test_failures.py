@@ -6,11 +6,12 @@ failure has no kind or a kind that `KINDS` does not have, when the table of the 
 docs/engine/README.md does not give each kind with its words, and when the message of a failure rounds
 a number (`{t:g}`) instead of writing its digits (`napkin.core.errors.digits`).
 
-A check of the engine on its own work that fails is a failure of the kind `internal`. The tests here
-also fail when a module of the engine asserts (`assert`, `AssertionError`), when it makes a
-`ValueError` where no public function refuses an argument (`ARGUMENTS`), and when a check of the plan
-that fails, or of the start of the sets, is not a failure of the kind `internal` for the caller of
-`run` and of `methods_for`.
+A check of the engine on its own work that fails is a fault of the engine (`InternalFault`), not a
+failure of the program. The tests here also fail when a module of the engine asserts (`assert`,
+`AssertionError`), when it makes a `ValueError` where no public function refuses an argument
+(`ARGUMENTS`) or a `SimulationError` of the kind `internal`, when a handler other than the boundary
+of a run catches a fault (`HANDLERS`), and when a fault does not stop a run with the kind `internal`,
+or does not leave `Plan.of`, `run` and `methods_for` as it is.
 """
 
 import ast
@@ -22,8 +23,9 @@ from pathlib import Path
 import pytest
 
 from napkin.engine import methods_for, run
-from napkin.engine.failures import KINDS, SimulationError
+from napkin.engine.failures import KINDS, InternalFault, SimulationError, kind_of
 from napkin.engine.timeline import Plan
+from napkin.engine.timeline.books import Books
 from napkin.engine.timeline.ways import Ways
 from napkin.program import build
 from napkin.program.config import Configuration, Request
@@ -118,7 +120,7 @@ def test_each_failure_has_a_kind_of_kinds():
             if problem is not None:
                 problems.append(f'{path.relative_to(ROOT)}:{node.lineno}: {problem}')
     assert problems == []
-    assert calls > 100  # the walk finds the failures of the engine
+    assert calls > 80  # the walk finds the failures of the engine
 
 
 def test_each_failure_entry_that_the_code_writes_has_a_kind_of_kinds():
@@ -271,13 +273,128 @@ def test_the_engine_asserts_nothing_and_makes_a_value_error_only_for_an_argument
         ('raise ValueError', [('f', 'ValueError')]),
         ("problem = ValueError('an argument')", [('f', 'ValueError')]),
         ("def g():\n    raise ValueError('an argument')", [('f.g', 'ValueError')]),
-        ("raise SimulationError('a defect', kind='internal')", []),
+        ("raise InternalFault('a defect')", []),
         ('try:\n    g()\nexcept ValueError:\n    pass', []),
     ],
 )
 def test_the_scan_finds_an_assertion_and_a_value_error(body, found):
     tree = ast.parse('def f():\n' + ''.join(f'    {line}\n' for line in body.split('\n')))
     assert [(where, what) for _, where, what in _checks(tree)] == found
+
+
+# The handlers of the engine that catch a fault of the engine (`InternalFault`), each with its reason.
+# Any other handler lets it leave: one that catches every exception tests it first and raises it
+# again (`if isinstance(problem, InternalFault): raise`).
+HANDLERS = {
+    'napkin/engine/timeline/run.py::Run._go': 'the boundary of a run: a failure of the kind internal',
+}
+
+
+def _faults(tree, home=False):
+    """What a module does with a fault of the engine, other than to make one or let it leave: (line,
+    the functions and the classes around it, what) for each `SimulationError` of the kind `internal`
+    that it makes, each handler that names `InternalFault`, and each other use of the name. The home
+    of the fault (`home`, failures.py) uses the name as it likes."""
+    found, allowed = [], set()
+
+    def visit(node, names):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            names = (*names, node.name)
+        where = '.'.join(names)
+        if isinstance(node, ast.Call):
+            if getattr(node.func, 'id', None) == 'InternalFault':
+                allowed.add(node.func)
+            given = next((keyword.value for keyword in node.keywords if keyword.arg == 'kind'), None)
+            if (
+                getattr(node.func, 'id', None) == 'SimulationError'
+                and getattr(given, 'value', None) == 'internal'
+            ):
+                found.append((node.lineno, where, 'a SimulationError of the kind internal'))
+        elif isinstance(node, ast.ExceptHandler) and node.type is not None:
+            named = [each for each in ast.walk(node.type) if getattr(each, 'id', None) == 'InternalFault']
+            allowed.update(named)
+            if named:
+                found.append((node.lineno, where, 'a handler of InternalFault'))
+        elif (
+            isinstance(node, ast.If)
+            and isinstance(node.test, ast.Call)
+            and getattr(node.test.func, 'id', None) == 'isinstance'
+            and len(node.body) == 1
+            and isinstance(node.body[0], ast.Raise)
+            and node.body[0].exc is None
+        ):
+            allowed.update(ast.walk(node.test))  # a test that raises the fault again
+        elif isinstance(node, ast.Name) and node.id == 'InternalFault' and node not in allowed and not home:
+            found.append((node.lineno, where, 'a use of InternalFault'))
+        for child in ast.iter_child_nodes(node):
+            visit(child, names)
+
+    visit(tree, ())
+    return found
+
+
+def test_no_handler_of_the_engine_takes_a_fault_and_no_failure_is_of_the_kind_internal():
+    """A fault of the engine is no failure of a run that a handler of the engine takes as an answer,
+    as a value or as a step to try again: only the boundary of a run catches it (`HANDLERS`)."""
+    found, caught = [], set()
+    for path, tree in _sources('napkin/engine'):
+        rel = path.relative_to(ROOT).as_posix()
+        for line, where, what in _faults(tree, home=path == ENGINE / 'failures.py'):
+            if what == 'a handler of InternalFault' and f'{rel}::{where}' in HANDLERS:
+                caught.add(f'{rel}::{where}')
+            else:
+                found.append(f'{rel}:{line} ({where}): {what}')
+    assert found == []
+    assert sorted(set(HANDLERS) - caught) == []  # a handler that is gone leaves the list
+
+
+@pytest.mark.parametrize(
+    ('body', 'found'),
+    [
+        ("raise InternalFault('a defect')", []),
+        ("return InternalFault('a defect')", []),
+        (
+            "raise SimulationError('a defect', kind='internal')",
+            [('f', 'a SimulationError of the kind internal')],
+        ),
+        ("raise SimulationError('a defect', kind='frozen')", []),
+        ('try:\n    g()\nexcept InternalFault:\n    pass', [('f', 'a handler of InternalFault')]),
+        (
+            'try:\n    g()\nexcept (*FAILURES, InternalFault):\n    pass',
+            [('f', 'a handler of InternalFault')],
+        ),
+        (
+            'try:\n    g()\nexcept Exception as problem:\n    if isinstance(problem, InternalFault):\n        raise',
+            [],
+        ),
+        (
+            'try:\n    g()\nexcept Exception as problem:\n    if isinstance(problem, InternalFault):\n        return',
+            [('f', 'a use of InternalFault')],
+        ),
+        ('FAILURES = (SimulationError, InternalFault)', [('f', 'a use of InternalFault')]),
+    ],
+)
+def test_the_scan_finds_a_handler_of_a_fault_and_a_failure_of_the_kind_internal(body, found):
+    tree = ast.parse('def f():\n' + ''.join(f'    {line}\n' for line in body.split('\n')))
+    assert [(where, what) for _, where, what in _faults(tree)] == found
+
+
+def test_a_fault_of_the_engine_is_no_error_that_a_handler_of_the_engine_catches():
+    """A fault is no failure of a run and no error that the engine catches to choose what it does next;
+    it has the kind `internal`, and what a failure gives to the record and to a report; it goes
+    through pickle whole (`study._pool`)."""
+    fault = InternalFault('a defect')
+    assert not isinstance(fault, SimulationError | ValueError | ArithmeticError | LookupError | RuntimeError)
+    assert (kind_of(fault), fault.kind, fault.details) == ('internal', 'internal', {})
+    assert fault.diagnostics == [{'severity': 'error', 'message': 'a defect'}]
+    copy = pickle.loads(pickle.dumps(fault))
+    assert type(copy) is InternalFault
+    assert (str(copy), copy.kind, copy.details, copy.diagnostics) == (
+        str(fault),
+        fault.kind,
+        fault.details,
+        fault.diagnostics,
+    )
 
 
 def _tank():
@@ -288,27 +405,43 @@ def _tank():
     return builder
 
 
-def test_a_check_of_the_plan_that_fails_stops_the_run_at_its_start_with_the_kind_internal():
+def test_a_fault_that_a_run_meets_stops_it_there_with_the_kind_internal(monkeypatch):
+    """The boundary of a run (`Run._go`) gives a fault of the engine that the run meets as it goes as
+    the failure of the run, of the kind `internal`, with the record so far."""
+    program, configuration = _tank().finish(), Configuration(Request(4))
+    whole = run(program, configuration)
+    assert whole.failure is None
+    step = Books.step
+
+    def failing(self, t):
+        if t > 0:
+            raise InternalFault('the books fail')
+        step(self, t)
+
+    monkeypatch.setattr(Books, 'step', failing)
+    record = run(program, configuration)
+    failure = record.failure
+    assert failure.t > 0 and (failure.kind, failure.detail('kind')) == ('failure', 'internal')
+    assert record.histories and record.trace[-1] == failure
+
+
+def test_a_check_of_the_plan_that_fails_leaves_plan_of_and_run_as_a_fault_of_the_engine():
     """A formula reads a path that names nothing: the check of a program refuses it, and a test gives
     the plan the program unchecked (`Builder.program`). The plan finds it in its check of what the
-    check of the program holds: a failure of the kind `internal`, which `run` gives at 0 h, as a
-    refusal of the plan (`run.refused`)."""
+    check of the program holds: a fault of the engine, not a refusal of the plan, which leaves `Plan.of`
+    and `run` as it is."""
     builder = _tank()
     builder.entity('m', build.value('seen', 'L', build.formula(build.named('nobody').water)))
     program, configuration = builder.program(), Configuration(Request(4))
-    with pytest.raises(SimulationError) as stopped:
-        Plan.of(program, configuration)
-    assert stopped.value.kind == 'internal'
-    record = run(program, configuration)
-    failure = record.failure
-    assert (failure.t, failure.kind, failure.detail('kind')) == (0, 'failure', 'internal')
-    assert 'm.seen' in failure.detail('message')
-    assert record.histories == () and record.trace == (failure,)
+    for make in (Plan.of, run):
+        with pytest.raises(InternalFault) as stopped:
+            make(program, configuration)
+        assert 'm.seen' in str(stopped.value)
 
 
 def test_a_check_of_the_engine_that_fails_is_no_method_that_cannot_hold_a_set(monkeypatch):
-    """`methods_for` leaves out a method on which a run stops at its start, but a failure of the kind
-    `internal` is a defect of the engine, not a limit of the method: it leaves `methods_for`."""
+    """`methods_for` leaves out a method on which a run stops at its start, but a fault of the engine
+    is no limit of the method: it leaves `methods_for` as it is."""
     program, configuration = _tank().finish(), Configuration(Request(4))
     assert methods_for(program, configuration)['a.pipe']
 
@@ -322,10 +455,9 @@ def test_a_check_of_the_engine_that_fails_is_no_method_that_cannot_hold_a_set(mo
         Ways, 'integration', failing(SimulationError('a set cannot start', kind='method_cannot_hold'))
     )
     assert methods_for(program, configuration) == {'a.pipe': ()}
-    monkeypatch.setattr(Ways, 'integration', failing(SimulationError('a set cannot start', kind='internal')))
-    with pytest.raises(SimulationError) as stopped:
+    monkeypatch.setattr(Ways, 'integration', failing(InternalFault('a set cannot start')))
+    with pytest.raises(InternalFault):
         methods_for(program, configuration)
-    assert stopped.value.kind == 'internal'
 
 
 def test_the_engine_docs_give_each_kind_with_its_words():
@@ -335,10 +467,10 @@ def test_the_engine_docs_give_each_kind_with_its_words():
     assert rows == list(KINDS.items())
 
 
-# The errors whose words are the message of a failure of a run, or a part of it: an expression that
-# cannot be evaluated, a part that the engine does not run, and a failure of the solve library, whose
-# words are in the message of `solve_failed`.
-MESSAGES = {'SimulationError', 'ExpressionError', 'Outside', 'SolveFailure'}
+# The errors whose words are the message of a failure of a run, or a part of it: a fault of the
+# engine, an expression that cannot be evaluated, a part that the engine does not run, and a failure
+# of the solve library, whose words are in the message of `solve_failed`.
+MESSAGES = {'SimulationError', 'InternalFault', 'ExpressionError', 'Outside', 'SolveFailure'}
 # A format spec that rounds a number: a precision (`.3`), or the type of a float (`g`, `e`, `f`, `%`).
 ROUNDS = re.compile(r'\.\d|[eEfFgGn%]$')
 

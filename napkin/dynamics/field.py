@@ -20,8 +20,7 @@ engine runs: one implementation.
   request follows the rule of its sign there (`napkin.engine.requests`): a request below zero by more
   than its band stops a run, and the field has no value at that state (`OutsideDomain`), as where a
   formula fails or a rate is not finite. A derivative at the edge of that domain takes the difference
-  on the side that has a value. A check of the engine on its own work that fails (a failure of the
-  kind `internal`) is a defect of the engine, not an edge of the domain: the field gives it as it is.
+  on the side that has a value.
 - **Active and passive.** The analysis follows the active stores: those that the requests and the
   capacities of the flows read, through formulas. A store that only fills or drains and that nothing
   reads, such as a tally that counts, is passive: it has no equilibrium and changes nothing of the
@@ -168,8 +167,6 @@ class VectorField:
         try:
             derivative = self.engine.rates(t, y)
         except FAILURES as exc:
-            if getattr(exc, 'kind', None) == 'internal':
-                raise  # a defect of the engine, not a state outside the domain
             raise OutsideDomain(str(exc)) from exc
         if not np.all(np.isfinite(derivative)):
             raise OutsideDomain('A rate is not finite')

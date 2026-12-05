@@ -23,7 +23,7 @@ from ...core.errors import digits
 from ...core.fold import walked
 from ...core.literals import Literals, node_parts
 from ...core.units import rational
-from ..failures import SimulationError
+from ..failures import InternalFault, SimulationError
 from .scipy_adapter import C, newton_norm, newton_tolerance, watch_rates
 
 
@@ -216,7 +216,7 @@ class HeldAmounts:
             left, start, old_rate, subtotal = held
             subtotal += old_rate * (start - left)
         if t < start:
-            raise SimulationError('transfer requested before its current held interval', kind='internal')
+            raise InternalFault('transfer requested before its current held interval')
         return subtotal + rate * (t - start)
 
     def change(self, row, t, previous_rate):
@@ -327,10 +327,9 @@ class CollocationRates:
         if self.last is not None:
             at, start = self.last
             if at != step.t_old:
-                raise SimulationError(
+                raise InternalFault(
                     f'the rates of a step from {digits(step.t_old)} h, after a step that ended at '
-                    f'{digits(at)} h',
-                    kind='internal',
+                    f'{digits(at)} h'
                 )
             step.start_rates, step.samples = self.legs(start), (start, *nodes)
             self.last = step.t, nodes[2]
@@ -451,9 +450,8 @@ class MovingAmounts:
 
     def accept(self, start, end, amount):
         if start != self.through or end < start:
-            raise SimulationError(
-                f'cannot accept transferred amounts over [{start}, {end}] after {self.through}',
-                kind='internal',
+            raise InternalFault(
+                f'cannot accept transferred amounts over [{start}, {end}] after {self.through}'
             )
         corrected = amount - self.remainder
         total = self.total + corrected

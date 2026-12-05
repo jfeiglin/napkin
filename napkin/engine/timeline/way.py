@@ -11,7 +11,7 @@ from ...core import expr as nodes
 from ...core.units import rational
 from ..continuous import rate_guard
 from ..continuous.transfers import ClockLeg, HeldAmounts, certified_amount, clock_primitive, held_elapsed
-from ..failures import SimulationError
+from ..failures import InternalFault
 from .rate_scope import clock_rates, rate_node
 
 
@@ -120,7 +120,7 @@ class Way(ABC):
         Only a method whose rates are a function of the time and of the state of its stores gives
         them (the component's and the sparse integrator's). The rates of the other methods hold
         between moments, or a declared solver gives them, and a reader does not ask for them here."""
-        raise SimulationError(f'the method {self.method} gives no rates at a state', kind='internal')
+        raise InternalFault(f'the method {self.method} gives no rates at a state')
 
     # What a method can do. Callers ask these, never the class of an instance.
     # The name of the method (`plan.METHODS`), which the registry of the methods maps to its class and
@@ -538,7 +538,7 @@ class MovingTransfers(Way):
         if self.pending is None or not self.amounts.through < t <= min(
             self.run.clock.apart(self._pending_end()), self.run.now
         ):
-            raise SimulationError('transfer requested outside the accepted interval', kind='internal')
+            raise InternalFault('transfer requested outside the accepted interval')
         leg = self.amounts.clocks.get(row)
         mode = leg.selection(*self._clock_bounds()) if leg is not None else None
         return self.amounts.prefix(row, t, mode, lambda: self._pending_amount(row, t))

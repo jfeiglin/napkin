@@ -81,7 +81,7 @@ from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop
 from ..continuous.scipy_adapter import C, end_at, step_solution
 from ..continuous.transfers import CollocationRates, MovingAmounts, radau_amount
-from ..failures import SimulationError
+from ..failures import InternalFault, SimulationError
 from ..locate import ARRIVAL, CROSSING, OUTSIDE, Line, first_change, rule
 from ..numerics import SUM_ROUNDOFF, bound_band
 from ..requests import within_band
@@ -631,6 +631,8 @@ class _Evaluation:
                 else:
                     found = vector.other(name, what, self)
             except Exception as problem:  # raised where a read of it takes it, as a call raises
+                if isinstance(problem, InternalFault):  # a fault of the engine leaves now
+                    raise
                 found = _Held(problem)
             environment[name] = found
 
@@ -2192,10 +2194,9 @@ class Sparse(MovingTransfers, Way):
                 # All samples lie strictly before the right endpoint. A failed
                 # sample limits this fit without invalidating an earlier observation.
                 if not start <= failure.at < end:
-                    raise SimulationError(
+                    raise InternalFault(
                         f'a rate sample at {digits(failure.at)} h, outside the fit from {digits(start)} h '
-                        f'to {digits(end)} h',
-                        kind='internal',
+                        f'to {digits(end)} h'
                     ) from failure
                 end, problem = failure.at, failure.problem.with_traceback(None)
         return start, (), problem

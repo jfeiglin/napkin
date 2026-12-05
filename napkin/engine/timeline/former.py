@@ -73,7 +73,7 @@ from ...core.comparisons import collapsed_interval
 from ...core.errors import ExpressionError, digits
 from ...core.fold import PARTS
 from ...program.proofs import always
-from ..failures import SimulationError
+from ..failures import InternalFault, SimulationError
 from ..requests import within_band
 from ..solve import FLOW, OTHER, Problem
 from .collections import selected
@@ -896,11 +896,9 @@ class Former(Sharing):
 
     def _unchecked(self, what):
         """The fault of a form that the checks of every program refuse before it runs
-        (`program/solvers.py`): a defect of the engine or of those checks, not of the program (a
-        failure of the kind `internal`)."""
-        return SimulationError(
-            f'{what} in the solver {self.declared.id}, which the checks of a program refuse', kind='internal'
-        )
+        (`program/solvers.py`): a defect of the engine or of those checks, not of the program
+        (`InternalFault`)."""
+        return InternalFault(f'{what} in the solver {self.declared.id}, which the checks of a program refuse')
 
     def _name(self, name):
         """What a name that reads an unknown gives (the unknown, or what a formula, a reduction or a
@@ -1058,9 +1056,7 @@ def _relations(found, origin):
     if isinstance(found, list):
         return found
     if isinstance(found, Affine):
-        raise SimulationError(
-            f'{origin}: a constraint that is a number, which the checks of a program refuse', kind='internal'
-        )
+        raise InternalFault(f'{origin}: a constraint that is a number, which the checks of a program refuse')
     return [] if found else [(Affine({}, 1.0), '<=', ())]
 
 

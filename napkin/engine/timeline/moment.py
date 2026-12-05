@@ -110,7 +110,7 @@ from ...core.units import finite_number, rational
 from ...expressions import UnitSystem
 from ...program import parts as p
 from ...program.refs import Distribution, Formula, Lookup, spelled
-from ..failures import Outside, SimulationError, kind_of
+from ..failures import InternalFault, Outside, SimulationError, kind_of
 from ..numerics import on_bound
 from .collections import kept, member_at
 from .plan import BACKWARD, FORMULA, FORWARD
@@ -588,7 +588,7 @@ class Moment:
             elif isinstance(statement, p.Switch):
                 self.execute(self.select(statement, tx, scope), tx, scope)
             else:
-                raise SimulationError(f'{statement!r} is no statement', kind='internal')
+                raise InternalFault(f'{statement!r} is no statement')
         tx.mark = len(self.run.recorder.trace)
 
     def resolved(self, path, scope, origin):

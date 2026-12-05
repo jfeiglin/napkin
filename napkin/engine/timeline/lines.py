@@ -45,7 +45,7 @@ from ...core.errors import digits
 from .. import sharing
 from ..allocation import StockFaces
 from ..continuous.transfers import HeldAmounts
-from ..failures import SimulationError
+from ..failures import InternalFault, SimulationError
 from ..requests import requests, within_band
 from ..surfaces import held_net
 from .contacts import continued_lines, put_lines
@@ -429,7 +429,7 @@ class Lines(Way):
 
     def _transferred(self, name, t):
         if t > self.run.now:
-            raise SimulationError('transfer requested outside the accepted interval', kind='internal')
+            raise InternalFault('transfer requested outside the accepted interval')
         row = self.leg_rows[name]
         return self.amounts.amount(row, t, 0 if self.dead_flows[self.net.of[row]] else self.rate[row])
 

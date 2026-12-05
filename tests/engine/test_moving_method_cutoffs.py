@@ -7,7 +7,7 @@ import pytest
 
 from napkin.core import expr
 from napkin.engine import read
-from napkin.engine.failures import SimulationError
+from napkin.engine.failures import InternalFault
 from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from tests.engine.resume_parity import assert_resume_parity
@@ -55,9 +55,8 @@ yard.pause.start()
         assert installed.transferred(pipe, 0.5) == integral(0.5)
         # The adjacent float is inside the clock tolerance but is still in the proposed tail.
         for outside in (math.nextafter(accepted, -math.inf), math.nextafter(0.5, math.inf), 1):
-            with pytest.raises(SimulationError) as stopped:
+            with pytest.raises(InternalFault):
                 installed.transferred(pipe, outside)
-            assert stopped.value.kind == 'internal'
         assert installed.transferred(pipe, 0.5) == way.transferred(pipe, 0.5)
 
     whole = live.resume()

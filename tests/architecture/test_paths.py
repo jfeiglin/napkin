@@ -11,8 +11,8 @@ So neither module:
   root (`Program.root_value`);
 - walks a step without what the check names for it: each `_step` takes the check's `Found` (`found`);
 - refuses what the check refuses: a program that the check passed has no type error, and the plan
-  checks what the check holds with a failure of the kind `internal` (a defect of the engine, which
-  names the fault), never with a refusal of a kind of the program.
+  checks what the check holds with a fault of the engine (an `InternalFault` that names the fault),
+  never with a refusal of a kind of the program.
 """
 
 import ast
@@ -113,20 +113,22 @@ def _held(tree):
     return found
 
 
-def test_the_plan_checks_what_the_check_holds_with_a_failure_of_the_kind_internal():
+def test_the_plan_checks_what_the_check_holds_with_a_fault_of_the_engine():
     held = _held(tree(READERS[0]))
     assert len(held) > 10  # the scan finds the checks of the plan
-    assert [each for each in held if each[1] != 'internal'] == []
+    assert [each for each in held if each[1] != 'InternalFault'] == []
 
 
 def test_the_scan_finds_a_refusal_of_what_the_check_holds():
     """A check of what the check of the program holds that refuses the program: with a kind of the
-    program, as a part that the engine does not run, or as an `AssertionError`."""
+    program, as a part that the engine does not run, as an `AssertionError`, or as a failure of the
+    kind `internal`, which the handlers of the failures of a run take."""
     snippets = [
         "raise SimulationError(f'{origin}: {path} names nothing, and the check passed it', kind='outside_range')",
         "raise Outside(f'{origin}: a where over flows, which the check passed')",
         "raise AssertionError(f'{origin}: {path} names nothing, and the check passed it')",
         "raise SimulationError(f'{origin}: {path} names nothing, and the check passed it', kind='internal')",
+        "raise InternalFault(f'{origin}: {path} names nothing, and the check passed it')",
         "raise SimulationError(f'{name}: a formula that reads itself', kind='reads_itself')",
     ]
     assert [_held(ast.parse(each)) for each in snippets] == [
@@ -134,5 +136,6 @@ def test_the_scan_finds_a_refusal_of_what_the_check_holds():
         [(1, 'Outside')],
         [(1, 'AssertionError')],
         [(1, 'internal')],
+        [(1, 'InternalFault')],
         [],
     ]

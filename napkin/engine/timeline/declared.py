@@ -64,7 +64,7 @@ from ...core.errors import ExpressionError, digits
 from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop
 from ..continuous.transfers import HeldAmounts, MovingAmounts
-from ..failures import SimulationError
+from ..failures import InternalFault, SimulationError
 from ..numerics import HIGHS_FEASIBILITY
 from ..solve import INFEASIBLE, SolveFailure, Solver
 from ..surfaces import (
@@ -491,7 +491,7 @@ class DeclaredWay(Way):
 
     def _transferred(self, name, t):
         if t > self.run.now:
-            raise SimulationError('transfer requested outside the accepted interval', kind='internal')
+            raise InternalFault('transfer requested outside the accepted interval')
         row = self.leg_rows[name]
         return self.amounts.amount(row, t, self.carried[row])
 
@@ -1184,10 +1184,9 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             return
         # The legs are integrated from the segment's start, so a segment is booked once, from there.
         if self.amounts.through != segment.start:
-            raise SimulationError(
+            raise InternalFault(
                 f'the legs are booked through {digits(self.amounts.through)} h, not through the start '
-                f'of the segment, {digits(segment.start)} h',
-                kind='internal',
+                f'of the segment, {digits(segment.start)} h'
             )
         self.amounts.select_clocks(self.low.__getitem__, self.high.__getitem__)
         self.accept_amounts(segment.start, end, segment.solution(end)[len(self.stores) :])

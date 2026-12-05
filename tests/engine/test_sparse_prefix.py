@@ -11,7 +11,7 @@ from numpy.polynomial import chebyshev
 
 from napkin.engine.continuous.scipy_adapter import C
 from napkin.engine.continuous.transfers import radau_amount
-from napkin.engine.failures import SimulationError
+from napkin.engine.failures import InternalFault
 from napkin.engine.field import at_start
 from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.engine.timeline.plan import COMPONENT, SPARSE
@@ -283,7 +283,7 @@ def test_a_step_is_recorded_from_what_it_computed_without_reading_a_rate_again(m
     opening = way.values(0.0, solution(0.0))[0]
 
     def read_rate(t, y):
-        raise SimulationError('the record read a rate', kind='internal')
+        raise InternalFault('the record read a rate')
 
     way.commit_through(end * 0.75)
     monkeypatch.setattr(way, 'values', read_rate)

@@ -45,7 +45,7 @@ read its stock or after it, so the band of its next step can only be wider.
 import math
 
 from ...core.errors import digits
-from ..failures import SimulationError
+from ..failures import InternalFault, SimulationError
 from ..numerics import residue_band
 
 
@@ -271,11 +271,10 @@ class Books:
                 )
             )
             if abs(residue) > band:
-                raise SimulationError(
+                raise InternalFault(
                     f'{name}: its level moves {digits(level - before)} from {digits(before)} by '
                     f'{digits(t)} h, while its legs move {digits((into - inflow) - (out - outflow))}: '
-                    f'the residue {digits(residue)} is outside its band {digits(band)}',
-                    kind='internal',
+                    f'the residue {digits(residue)} is outside its band {digits(band)}'
                 )
             self.book(name, residue)
         mark[:3] = level, into, out
