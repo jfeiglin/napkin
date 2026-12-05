@@ -37,8 +37,12 @@ rate, a route's signed rate, a served fraction) that the record keeps: one piece
 Radau step, from what the step computed (`record.collocated`). A store's piece is the step's dense
 cubic. A flow's is the cubic through what the network gave at the step's start and at its three
 collocation nodes (`transfers.CollocationRates`): over the whole step it moves what the step's books
-hold. Where the flow jumped at the start (a flow that begins to ask), its piece is the quadratic
-through the nodes, which the step integrated. The record evaluates no rate again, so a rate that
+hold. Those are the rates of the state that the step accepted, to the tolerance of Newton's
+iteration: where the rates that Newton's last iteration sampled make the books miss the step's
+change of the stores by more, the step reads them again at its stage values (`_sample`, `_missed`),
+and where those still miss, the loop takes the step again (`loop.accept_step`). Where the flow
+jumped at the start (a flow that begins to ask), its piece is the quadratic through the nodes, which
+the step integrated. The record evaluates no rate again, so a rate that
 fails only between the nodes is not seen, as the books do not see it. A set with no stores has no solver: it fits what the network gives on each
 accepted interval by reading it there (`record.fitted`). Sets built at a horizon that is a moment of a run that goes
 on too take their values there, with the flags that a new segment would find (`finish`): a read at
@@ -71,7 +75,7 @@ from ..continuous.scipy_adapter import C, end_at, step_solution
 from ..continuous.transfers import CollocationRates, MovingAmounts, radau_amount
 from ..failures import SimulationError
 from ..locate import ARRIVAL, CROSSING, OUTSIDE, Line, first_change, rule
-from ..numerics import bound_band
+from ..numerics import SUM_ROUNDOFF, bound_band
 from ..requests import within_band
 from ..surfaces import (
     REPEL,
@@ -1351,6 +1355,24 @@ class Sparse(MovingTransfers, Way):
         self.last_carried, self.last_rates = carried, (carried, primary)
         return self._net(carried, allocation=allocation, watched=watched)
 
+    def _sample(self, t, y):
+        """What an evaluation of the field at time t and state y samples (`field`, `CollocationRates`):
+        the rates that the connections carry and what the network gives. It counts as an evaluation
+        (`values`) and changes nothing else: the last rates of the field stay."""
+        primary, carried = self.values(t, y)
+        return carried, primary
+
+    def _missed(self, change, amounts):
+        """What the books of a step miss of the change of each store (`CollocationRates.settle`): its
+        change less what the amounts of its legs give it, beyond the roundoff of that sum (SUM_ROUNDOFF
+        of its gross: the change and the amounts of the legs at the store). A held store misses nothing:
+        its net is zero where it stays (`_net`), and its legs balance to the roundoff of their shares."""
+        missed = change - self.incidence @ amounts
+        roundoff = SUM_ROUNDOFF * (np.abs(change) + self.traffic @ np.abs(amounts))
+        missed = np.sign(missed) * np.maximum(np.abs(missed) - roundoff, 0.0)
+        missed[self.lower_flags | self.upper_flags] = 0.0
+        return missed
+
     def _read_field(self, solution):
         """The field of the reads of the step cap inside the step of the dense `solution` (`loop.Cap`):
         with `allocation=True`, the rates of the field of the solver for the stores that the cap
@@ -2266,7 +2288,14 @@ class Sparse(MovingTransfers, Way):
         )
         if test:
             self._test_requests(t, y)  # the start of the segment, which Radau evaluated
-        self.capture = CollocationRates(self.solver, lambda: self.last_rates, opening[0], legs=itemgetter(0))
+        self.capture = CollocationRates(
+            self.solver,
+            lambda: self.last_rates,
+            opening[0],
+            legs=itemgetter(0),
+            again=self._sample,
+            missed=self._missed,
+        )
         # The cap compares the stores that no bound holds, and each held store that the field moves
         # off its bound (`_compared`), with the field of `_read_field`.
         self.step_cap = loop.Cap(

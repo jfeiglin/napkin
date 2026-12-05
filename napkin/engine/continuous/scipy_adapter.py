@@ -12,6 +12,8 @@ part of SciPy. This module holds each of them, behind a function whose text is i
   step that Radau can take;
 - `end_at`: the end of the interval of a solver;
 - `watch_rates`: each evaluation of the rates that the steps of a solver use;
+- `newton_tolerance` and `newton_norm`: where Newton's iteration in a step stops, and its norm;
+- `restart_newton`: a step taken again from the stage values that it accepted;
 - `step_solution`: the solution of a step of Radau, made again from its parts with no solver.
 
 The project allows `scipy>=1.18,<2`, and a minor release of SciPy can change each of these parts.
@@ -124,6 +126,30 @@ def watch_rates(solver, after):
         return rates
 
     solver.fun = watched
+
+
+def newton_tolerance(solver):
+    """The tolerance of Newton's iteration in a step of SciPy's Radau `solver`: the iteration stops where
+    its estimate of the rest of its correction of the stage values, in its norm (`newton_norm`), is below
+    it (`radau.solve_collocation_system`). SciPy sets it from rtol: max(10 eps / rtol, min(0.03, √rtol)),
+    3.16e-5 at the rtol 1e-9 of the engine."""
+    return solver.newton_tol
+
+
+def newton_norm(solver, y, x):
+    """The norm in which Newton's iteration in a step of `solver` from the state y measures a change x of
+    the state (`newton_tolerance`): the root mean square of x over atol + rtol |y|."""
+    scaled = x / (solver.atol + np.abs(y) * solver.rtol)
+    return float(np.linalg.norm(scaled) / scaled.size**0.5)
+
+
+def restart_newton(solver, solution):
+    """Start Newton's iteration of the next step of `solver` at the values of `solution` at the nodes of
+    that step. SciPy's Radau starts the iteration of a step at the solution of the step before it, there
+    (`sol`), or at zero change on the first step of a solver. After `retry_shorter` at the length of the
+    step that it has just taken, with that step's own `solution`, the step taken again starts at the
+    stage values that the step accepted, and Newton's iteration corrects them again (at least once)."""
+    solver.sol = solution
 
 
 def step_solution(t_old, t, y_old, q):
