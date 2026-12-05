@@ -182,9 +182,10 @@ def at_stop(run):
     if run.saved_arrival is not None:
         return run.recorder.projection(), run.saved_arrival
     # A later round can stop after the transfers were booked but before the
-    # corresponding histories were requested. Only the checkpoint needs those pieces.
+    # corresponding histories were requested. Only the checkpoint needs those pieces. A way that the
+    # moment leaves as it is (`Way.stands`) has booked no further, and has no cut.
     if not run.arriving and not any(
-        not way.records_on_arrival and way.pending is not None and way.t < run.now
+        not way.records_on_arrival and way.pending is not None and way.t < run.now and not way.stands(run.now)
         for way in run.ways.instances
     ):
         recorder = run.recorder.projection()
@@ -211,14 +212,14 @@ def at_stop(run):
     for way in run.ways.instances:
         if way.solver is not None:
             memo[id(way.solver)] = way.solver  # pending dense output is read; Radau takes no step
-        if not way.moves and not any(way.timing_events(run.clock.apart(run.now))):
-            memo[id(way)] = way  # a line with no due bound has no cut
+        if (not way.moves and not any(way.timing_events(run.clock.apart(run.now)))) or way.stands(run.now):
+            memo[id(way)] = way  # a line with no due bound, or a way that the moment leaves, has no cut
     ways.instances = [deepcopy(way, memo) for way in run.ways.instances]
     ways.sets = {key: (connected, memo[id(way)]) for key, (connected, way) in run.ways.sets.items()}
     projected.arrival_limits = {memo[id(way)]: end for way, end in run.arrival_limits.items()}
     projected.finish_arrival()
     for way in ways.instances:
-        if not way.records_on_arrival:
+        if not way.records_on_arrival and not way.stands(run.now):
             way.cut(run.now)  # the observation booked its step (`Ways.observe`)
     deltas = []
     levels = {}

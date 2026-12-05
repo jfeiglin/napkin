@@ -56,6 +56,12 @@ class Way(ABC):
         its own steps, and a way that moves holds its next step or segment once it has made it."""
         return not self.moves or self.pending is not None
 
+    def stands(self, t):
+        """Whether a moment at time t leaves the way as it is: the moment neither books, records nor
+        cuts it (`Ways.accept_incoming`, `Ways.observe`), and the way keeps its step and the decision
+        of its segment. None does here: every moment touches every way of these methods."""
+        return False
+
     @abstractmethod
     def step(self, levels=()):
         """Commit the next event (`peek`), with the stores of `levels` placed at their values there.
