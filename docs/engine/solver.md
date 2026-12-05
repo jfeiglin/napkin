@@ -119,14 +119,16 @@ the program:
 - **Objectives**, in written order. A `maximize` is a negated minimum.
 - **Claims.** Each positive request of a flow that the solver names, and of an endpoint where a
   flow that it names can carry flow, in tiers. The `priority(...)` of the endpoints ranks the flows
-  that the solver names among themselves, in layers (`Network.layers`): a flow is in a later layer
-  than each flow that an endpoint ranks ahead of it. The claims of one layer are one tier. The claim
-  of an endpoint is in the first tier.
-- **The solver's junctions** (`network.passed_layers`). A stock at its lower bound passes the layers
+  that the solver names among themselves, in layers (`network.solver_layers`): a flow is in a later
+  layer than each flow that an endpoint ranks ahead of it. The claims of one layer are one tier. An
+  endpoint claims its request in each layer of the flows that the solver names there, over its flows
+  of that layer or an earlier one (ruling R5 of change 36).
+- **The solver's junctions** (`network.solver_layers`). A stock at its lower bound passes the layers
   downstream if each of its connections that can carry flow is of a flow that the solver names. Each
-  flow that leaves it is then in a layer at least as late as each flow that arrives in it. So in the
-  package above, if the first junction ranks A ahead of the onward pipe, the second junction gives B
-  and C the layer of the onward pipe: they wait for A, and A gets 1 L/h.
+  flow that leaves it is then in a layer at least as late as each flow that arrives in it, and the
+  ranks among its outflows stay. So in the package above, if the first junction ranks A ahead of the
+  onward pipe, the second junction gives B and C the layer of the onward pipe: they wait for A, and A
+  gets 1 L/h.
 
 The solver reads its unknowns as symbols (`Affine`). The engine accepts these forms:
 

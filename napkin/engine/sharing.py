@@ -54,7 +54,8 @@ the answer is one state of rule E, not proven to be the only one or the greatest
 none, the run stops by name.
 
 Before the search of the whole part, the search tries the **groups** of the part (`_groups_of`): a flow
-whose capacity is zero carries nothing at each fixed point, and a capacity that its members cannot fill
+whose capacity is zero carries nothing at each fixed point, nor does a flow out of an empty stock that
+nothing fills or into a full stock that nothing drains, and a capacity that its members cannot fill
 limits nothing, so they leave the part, and the flows that are left make groups that no point joins. The
 fixed points of the part are those of its groups together, with zero for each flow that left. So where
 each group has one fixed point, or one group has none, that is the answer of the part (`_by_groups`).
@@ -670,14 +671,14 @@ def _flips(directions, still):
 def _by_groups(model):
     """The fixed points of a model in exact numbers (`_Model`) where its groups (`_groups_of`) decide them:
     where each group has one fixed point, the model has one, with zero for each flow that left the
-    groups (its capacity); where a group has none, the model has none. The searches of the groups share
-    one limit (SHARING_SEARCH). None where the groups do not decide: the model is one group as it is, a
-    group has more than one fixed point, or its search is past the limit."""
+    groups; where a group has none, the model has none. The searches of the groups share one limit
+    (SHARING_SEARCH). None where the groups do not decide: the model is one group as it is, a group has
+    more than one fixed point, or its search is past the limit."""
     groups = _groups_of(model)
     if groups is None:
         return None
     tol = _tolerance(model)
-    count, values = [0], list(model.cap)
+    count, values = [0], [_exact(0)] * len(model.flows)
     try:
         for group, numbers in groups:
             search = _Search(group, count, tol=tol)
@@ -700,7 +701,10 @@ def _groups_of(model):
     A flow whose capacity is zero carries nothing at each fixed point where no offer to it and no
     request of it is below zero: its L is zero, and its D is not below zero. Its zero adds nothing to a
     sum, a supply or a target, and it holds its terms (8) and the rules of the stocks (11) at each
-    state of its points. So the flow leaves the points. A capacity whose members cannot fill it, each
+    state of its points. So the flow leaves the points. So does each such member of a face whose other
+    side has no flow left (an empty stock that nothing fills, a full one that nothing drains): the face
+    shares nothing (S = 0, 9), so its members carry nothing at each fixed point, and the face at the
+    first level of its first class offers each of them zero. A capacity whose members cannot fill it, each
     at its own capacity, is free at each fixed point, or full with each member at its capacity, where
     its offers limit no member: it leaves too. So does each limiting point and each request that has no
     member left, and the pull and the push of a stock where neither has a member left. A pull or a push
@@ -709,13 +713,21 @@ def _groups_of(model):
     match one to one, with the same offers and asks to each other member. So the fixed points of the
     model are those of its groups together, and each fixed point of the groups so is one of the model."""
     points, size = model.points, len(model.flows)
-    idle = {
-        k
-        for k in range(size)
-        if model.cap[k] == 0
-        and (model.want[k] is None or model.want[k] >= 0)
+    quiet = [
+        (model.want[k] is None or model.want[k] >= 0)
         and all(points[p].weight[i] >= 0 for p, i in model.places[k] if points[p].limiting)
-    }
+        for k in range(size)
+    ]
+    idle = {k for k in range(size) if model.cap[k] == 0 and quiet[k]}
+    faces = [point for point in points if point.kind in (EMPTY, FULL)]
+    grown = True
+    while grown:  # a face whose other side has no flow left shares nothing
+        grown = False
+        for point in faces:
+            if all(k in idle for k, _ in point.other):
+                more = {k for k in point.flow if quiet[k]} - idle
+                grown = grown or bool(more)
+                idle |= more
     kept = {}  # point: (members, other) without the idle flows
     for p, point in enumerate(points):
         members = [
@@ -1317,9 +1329,10 @@ class _Search:
     points (9) and the rules of the stocks (10, 11) bound the levels. At a leaf each flow has its term:
     the leaf solves its levels exactly, and keeps the values where the states are a fixed point by the
     definition (`_check`). The search prunes in floats, within `tol` of the size of the part
-    (`_tolerance`; a group of a part keeps that of the part): by the bounds of the levels, and by the
+    (`_tolerance`; a group of a part keeps that of the part): by the bounds of the levels, by the
     condition of each point whose flows do not all have a term yet, with each other flow within its
-    bounds (`_partial`). The leaves are exact. `found` holds the values of each fixed point (a tuple of
+    bounds (`_partial`), and so by the balance of each set of junctions that flows join (`_balances`).
+    The leaves are exact. `found` holds the values of each fixed point (a tuple of
     fractions), `continuum` whether a leaf holds more than one, and `endless` whether the values of such
     a leaf have no end. Each step (a term that a flow tries, a solve of the levels of a leaf) counts in
     `count`: past SHARING_SEARCH, `SearchTooLarge`. With `near`, a value of each flow, the search keeps
@@ -1377,12 +1390,47 @@ class _Search:
             self.complete[last].append(p)
             for n in places - {last}:
                 self.touched[n].append(p)
+        self.balances = self._balances()
         self.found = set()
         self.continuum = False
         self.endless = False
 
     def _flows_of(self, p):
         return {k for k, *_ in self.members[p]} | {k for k, _ in self.model.points[p].other}
+
+    def _balances(self):
+        """The sum of the balances of each set of two junctions or more that flows join (stocks on both
+        bounds, with both faces): {flow: its net outflow from the set, in floats}. A junction passes what
+        it takes in at each fixed point (its empty face: what flows out is at most what flows in; its full
+        face: the mirror), so each sum is zero there. The flows between the junctions of a set cancel in
+        the sum: flows without a limit that go round two junctions leave each face's condition alone
+        without a bound, and the sum bounds what the set takes in and gives out (`_balanced`)."""
+        nets = []
+        for empty, full, _, _ in self.stocks:
+            if empty is not None and full is not None:
+                net = {}
+                for k, sigma, _, _ in self.members[empty]:
+                    net[k] = net.get(k, 0) + sigma
+                for k, sigma in self.model.points[empty].other:
+                    net[k] = net.get(k, 0) - sigma
+                nets.append(net)
+        sets = []  # (the flows, the nets of the junctions) of each set that flows join
+        for net in nets:
+            flows, joined = set(net), [net]
+            for other in [each for each in sets if each[0] & flows]:
+                sets.remove(other)
+                flows |= other[0]
+                joined += other[1]
+            sets.append((flows, joined))
+        found = []
+        for _, joined in sets:
+            if len(joined) > 1:
+                total = {}
+                for net in joined:
+                    for k, sigma in net.items():
+                        total[k] = total.get(k, 0) + sigma
+                found.append({k: float(sigma) for k, sigma in total.items() if sigma != 0})
+        return found
 
     def _order(self):
         """The flows in the order of the search: from the flow with the most points, through the flows
@@ -1648,6 +1696,8 @@ class _Search:
         for p in self.touched[n]:
             if not self._partial(state, p, n):
                 return
+        if not all(self._balanced(state, total, n) for total in self.balances):
+            return
         self._visit(n + 1, state)
 
     # -- the conditions of the points (9)
@@ -1733,6 +1783,23 @@ class _Search:
         return not (
             at_least and most < math.inf and not self._require(state, _plus({None: -most}, known, -1))
         )
+
+    def _balanced(self, state, total, n):
+        """Whether the sum of the balances of a set of junctions (`_balances`) can be zero after place n of
+        the order, with each flow that has no term yet within its bounds (`low`, `_high`)."""
+        known, least, most = {None: 0.0}, 0.0, 0.0
+        for k, c in total.items():
+            if self.position[k] <= n:
+                known = _plus(known, state.value[k], c)
+            elif c > 0:
+                least += c * self.low[k]
+                most += c * self._high(state, k)
+            else:
+                least += c * self._high(state, k)
+                most += c * self.low[k]
+        if least > -math.inf and not self._require(state, _plus(known, {None: least})):
+            return False
+        return most == math.inf or self._require(state, _plus({None: -most}, known, -1))
 
     def _high(self, state, k):
         """A bound of the value of flow k (no term yet) at the states of the points so far: its own bound,
