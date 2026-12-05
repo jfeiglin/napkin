@@ -8,14 +8,17 @@ occurrences add, the definitions of its commits, the allocations and the connect
 the stores that move; a checkpoint saves them as data and a restore loads them (`RunPlan.run_state`,
 `timeline/saved.py`). Only the constructors of `Plan` and `RunPlan` write an attribute of a plan, and no
 module but plan.py changes what a plan holds. Only `timeline/run.py` moves the time of a run
-(`run.now`), but for the functions in `ELSEWHERE`, each with its reason. And nothing replays a run: no
-module of napkin names a replay. The tests here fail when a module breaks one of these rules.
+(`run.now`): a trial of a way reads at its own time inside `Run.trial`, which gives the run its time
+back after it. And nothing replays a run: no module of napkin names a replay. The tests here fail when
+a module breaks one of these rules.
 """
 
 import ast
 import re
 from pathlib import Path
 from types import MappingProxyType
+
+import pytest
 
 from napkin.core.comparisons import Comparisons
 from napkin.core.units import UnitRegistry
@@ -31,35 +34,6 @@ ROOT = Path(__file__).resolve().parents[2]
 NAPKIN = ROOT / 'napkin'
 PLAN = NAPKIN / 'engine' / 'timeline' / 'plan.py'
 RUN = NAPKIN / 'engine' / 'timeline' / 'run.py'
-
-# The functions outside run.py that move the time of a run, and why each still does: a way that sets
-# `run.now` to the time of a trial, so that what it reads there (`Run.value`) reads that time, or to the
-# time that it reaches; the moment, the failure of a frozen occurrence and the restore. A function
-# whose reads are given their time leaves this list; a new one that moves the time goes in run.py.
-ELSEWHERE = {
-    'napkin/engine/timeline/declared.py': {
-        'DeclaredWay.step': 'the time where its next line meets its bound, which its solve there reads',
-        'MovingDeclared._next': 'the time of each trial step of its integration, which its rates read',
-        'MovingDeclared.step': 'the end of the segment that it commits',
-    },
-    'napkin/engine/timeline/lines.py': {
-        'Lines.step': 'the time where its next line meets its bound, which its solve there reads',
-    },
-    'napkin/engine/timeline/moment.py': {
-        'Moment.at': 'the time of the moment that the ways reached, which its rounds read',
-    },
-    'napkin/engine/timeline/occurrences.py': {
-        'Occurrences._violation': 'the cutoff of a frozen occurrence that a value broke: the run fails there',
-    },
-    'napkin/engine/timeline/saved.py': {
-        '_run': 'the time of the run that a restore makes again',
-    },
-    'napkin/engine/timeline/sparse.py': {
-        'Sparse._restore': 'the time of the state that a refused trial goes back to',
-        'Sparse._prepare_step': 'the time of each trial step of its integration, which its rates read',
-        'Sparse.step': 'the end of the step that it commits',
-    },
-}
 
 # The methods that change the container that they are called on, and the functions that change the
 # container that they are given first.
@@ -381,16 +355,31 @@ def reads(run, plan):
 
 
 def test_only_run_moves_the_time_of_a_run():
-    """`run.now` (of `run`, `self.run`, `<x>.run`) is assigned in run.py, and in the functions of
-    `ELSEWHERE` only; a function of that list that no longer moves it leaves the list."""
-    found = {}
+    """`run.now` (of `run`, `self.run`, `<x>.run`) is assigned in run.py only. A way that tries a step
+    ahead of the run reads at the time of its trial in `Run.trial`, and a module that puts the run at
+    a time that it accepted calls `Run.stand_at`."""
+    found = []
     for path, tree in _modules():
         if path == RUN:
             continue
         for function, target in _writes(tree):
             if target.attr == 'now' and _named(target.value, 'run'):
-                found.setdefault(str(path.relative_to(ROOT)), set()).add(function)
-    assert found == {module: set(functions) for module, functions in ELSEWHERE.items()}
+                found.append((str(path.relative_to(ROOT)), function, target.lineno))
+    assert found == []
+
+
+def test_a_trial_reads_at_its_time_and_gives_the_run_its_time_back():
+    """What a trial of a way reads reads at the time of the trial (`Run.trial`), and after the trial the
+    run stands where it stood, whether the trial ended or raised."""
+    model = compile_text(SOURCE, UNITS)
+    run = Run(Plan.of(model.program, model.configuration), (Breakpoint('yard.change.step[1]'),))
+    assert isinstance(run.run(), Checkpoint) and run.now == run.accepted == 1
+    with run.trial(1.5):
+        assert run.now == run.value('t') == 1.5
+    assert run.now == run.value('t') == 1
+    with pytest.raises(ArithmeticError), run.trial(2.5):
+        raise ArithmeticError
+    assert run.now == run.accepted == 1
 
 
 def test_no_module_names_a_replay():

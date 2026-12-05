@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from contextlib import contextmanager
 from copy import copy
 
 from ...core import expr as nodes
@@ -133,7 +134,7 @@ class Run:
         self.cap = step_cap(plan.numerics)
         self.recorder = Recorder(plan, {}, {})
         self.recorder.run = self
-        self.now = 0.0  # also carries the time of a numerical trial for diagnostics
+        self.now = 0.0  # the time of the run; a trial of a way reads at its own time (`trial`)
         self.accepted = 0.0  # the physical cutoff chosen by the timeline
         self.unchecked_time_rates = {}  # mixed time-dependent setting -> first settled installation
         self.env = {'t': 0.0}  # the values of the start, and later each value held between moments
@@ -1064,6 +1065,24 @@ class Run:
             self.moment.at(arrival)
         self.ways.finish(horizon, not self.bare)
 
+    def stand_at(self, t):
+        """The run stands at time t, which it accepted: where the next event of a way settles
+        (`_settle_event`), where a restore puts it (`saved.restore`), and where a flow that a
+        finished occurrence forbids stops it (`Occurrences._violation`)."""
+        self.now = self.accepted = t
+
+    @contextmanager
+    def trial(self, t):
+        """A trial of a way at time t, ahead of the run: a step that its integration tries
+        (`Sparse._prepare_step`, `MovingDeclared._next`). What the trial reads reads at t, as a read
+        of the run at its time does (`value`, `level`); after the trial, whatever it did, the run
+        stands where it stood. Only run.py moves the time of the run."""
+        now, self.now = self.now, t
+        try:
+            yield
+        finally:
+            self.now = now
+
     def discrete(self):
         """The next time after now at which a stage is due, a trigger rearms or a keyed read by the
         time changes, or the horizon."""
@@ -1157,7 +1176,7 @@ class Run:
         else None, and the predictions that read it are made again."""
         # A flow at a store of a finished occurrence carries no rate up to the event.
         self.occurrences.carried(self.now, at)
-        self.now = self.accepted = at
+        self.stand_at(at)
         through = self.clock.apart(at)
         apart = min(instance.separate_contacts(at, through), default=math.inf)
         if apart <= through:
@@ -1287,7 +1306,6 @@ class Run:
         through = self.arrival_through if self.contacts else t
         self.moved.update(self.ways.observe(t, self.arrival_limits, through))
         self.moved.update(self.ways.switched(t))
-        self.now = t
 
     def _besides(self, before, t, contact):
         """Whether a moment at time t is due for more than the horizon: a stage, a timer, a key time

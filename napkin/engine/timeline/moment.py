@@ -412,10 +412,10 @@ class Moment:
             self.rounds(self.run.now, held)
 
     def at(self, arrival):
-        """Run the moment that the ways reached (`Arrival`). Rebuild what changed in the ways, including
-        the flows whose rates switched and the keyed reads that step there."""
+        """Run the moment that the ways reached (`Arrival`), where the run stands (`Run.next_moment`).
+        Rebuild what changed in the ways, including the flows whose rates switched and the keyed reads
+        that step there."""
         run, t = self.run, arrival.at
-        run.now = t
         run.moved.update(arrival.changed)
         run.moved.update(arrival.switched)
         run.changed.update(run.keyed_changes(t))

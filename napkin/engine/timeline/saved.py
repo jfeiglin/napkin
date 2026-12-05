@@ -468,8 +468,8 @@ def restore(run, saved):
 
 
 def _run(run, found):
-    run.now, run.limit = found['now'], found['limit']
-    run.accepted = run.now
+    run.stand_at(found['now'])
+    run.limit = found['limit']
     run.env = {'t': run.now, **dict(found['env'])}
     run.bounds = {name: tuple(bounds) for name, bounds in found['bounds']}
     run.scales, run.sizes = dict(found['scales']), dict(found['sizes'])
