@@ -11,6 +11,7 @@ from ...core import expr as nodes
 from ...core.units import rational
 from ..continuous import rate_guard
 from ..continuous.transfers import ClockLeg, HeldAmounts, certified_amount, clock_primitive, held_elapsed
+from ..failures import SimulationError
 from .rate_scope import clock_rates, rate_node
 
 
@@ -18,7 +19,8 @@ class Way(ABC):
     """The interface of a method: an instance runs one or more connected sets of a run between its
     moments (`ways.py`), supplies its answers on its installed trajectory, and gives the contacts that
     it located. Every method makes an instance in the same way (`__init__`) and does the eleven
-    operations below that are abstract.
+    operations below that are abstract. A method whose rates are a function of the time and of the
+    state of its stores also gives them at any state, for a reader of the run (`rates`).
 
     A way that moves between moments has two positions, which only its own methods move: the end of
     the transfers that it booked (`commit_through`), and `recorded_through`, the end of the history
@@ -103,6 +105,22 @@ class Way(ABC):
     @abstractmethod
     def _transferred(self, name, t):
         """The amount that the connection `name` carried from the instance's start to t (`transferred`)."""
+
+    def rates(self, t, y):
+        """The rate of each store of the instance (`stores`, per hour, in canonical units) at the time t
+        and the state `y` of its stores, for a reader of the run outside a simulation (`engine/field.py`).
+        The rates are those inside the bounds: no bound holds a store, and no branch that a segment
+        chose holds, because a reader asks for the rates at independent states on each side of a
+        switch. Each keyed read that moves holds the entry that it selects at t and `y`. A reader
+        accepts the state, so the requests follow the rule of their sign at a state that a run accepts
+        (`engine.requests`): a request below zero by more than its band stops the run (`bad_setting`),
+        and the rates have no value there. The evaluations count for no budget of the run, and the
+        instance stays as it was: a reader can ask at any time of a run.
+
+        Only a method whose rates are a function of the time and of the state of its stores gives
+        them (the component's and the sparse integrator's). The rates of the other methods hold
+        between moments, or a declared solver gives them, and a reader does not ask for them here."""
+        raise SimulationError(f'the method {self.method} gives no rates at a state', kind='internal')
 
     # What a method can do. Callers ask these, never the class of an instance.
     # The name of the method (`plan.METHODS`), which the registry of the methods maps to its class and

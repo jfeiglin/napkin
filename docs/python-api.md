@@ -665,8 +665,10 @@ What the module promises:
   rates read what a declared solver gives has no field too. `vector_field` names the set
   (`ValueError`).
 - **The interface.** The module reads the engine through one module, `napkin.engine.field`: the field
-  of a run at its start, and the ranges of the values of a program. Of the rest of the engine, it uses
-  public names only. A test makes sure of this (`tests/architecture/test_dynamics.py`).
+  of a run at its start, and the ranges of the values of a program. That module reads the method of
+  each set only through the interface of the methods: the rates at a state (`Way.rates`). Of the rest
+  of the engine, the module uses public names only. Tests make sure of this
+  (`tests/architecture/test_dynamics.py`).
 
 | Function | What it gives |
 | --- | --- |

@@ -12,16 +12,15 @@ of the engine that read the instances of a run at its start.
   setup (`waiting`). These are the sets of a declared solver, and the sets that read their rates or
   their results, also through other such sets. No stage runs, and no rule fires.
 - **The field** (`Field`). The rates of the stores of the sets whose rates move between moments, at a
-  state of those stores and a time. The instance of the way of each set gives its rates. The method of
-  a set is the method that the plan chooses for it under `Configuration.method` (`plan.choose`), as in
-  a run, so the reader reads the equations that the run integrates.
+  state of those stores and a time. The instance of the way of each set gives its rates, through the
+  operation of its interface for a reader (`Way.rates`): the field reads an instance only through the
+  interface of `Way`. The method of a set is the method that the plan chooses for it under
+  `Configuration.method` (`plan.choose`), as in a run, so the reader reads the equations that the run
+  integrates.
 - **The ranges** (`ranges`). The bounds of each value, as the start of a run reads them.
 - **A store on its bound** (`Field.at_bound`). The engine's one test of a stock on its bound, as a run
   applies it to its stores and its books test the level that a contact puts there
   (`numerics.on_bound`, `allocation.StockFaces`, `timeline/books.py`).
-
-`_rates` is the one place where a reader reads the internals of a way. It waits for a public
-operation of `Way` that gives the same rates.
 """
 
 from __future__ import annotations
@@ -71,35 +70,6 @@ def _given(plan, connected):
     """What a set gives that the settings of other sets read: the rates of its flows and of their
     endpoints, and the results of its solver."""
     return {name for flow in connected.flows for name in plan.rates_of_flow(flow)} | set(connected.results)
-
-
-def _rates(instance, t, y):
-    """The rate of each store of an instance of a way whose rates move (`instance.stores`, per hour, in
-    canonical units) at the time t and the state `y` of its stores. The rates are those inside the
-    bounds: no bound holds a store, and no branch that a segment chose holds, because a reader asks for
-    the rates at independent states on each side of a switch. Each keyed read that moves holds the entry
-    that it selects at t and `y`. A reader accepts the state, so the requests follow the rule of their
-    sign at a state that a run accepts (`engine.requests`): a request below zero by more than its band
-    stops the run (`bad_setting`), and the field has no value there. The evaluations count for no
-    budget of the run, as the evaluations of the record do.
-
-    This function reads the internals of the instance (`choose`, `rest`, the flags of the
-    stores on their bounds, `select`, `field`, `below`, `_test_requests`, `evaluations`). It waits for a
-    public operation of `Way`, `rates(t, y)`, with this meaning, that leaves the state of the instance
-    as it was."""
-    evaluations = instance.evaluations
-    instance.choose({})
-    instance.rest = None
-    instance.lower_flags = np.zeros(len(instance.stores), dtype=bool)
-    instance.upper_flags = np.zeros(len(instance.stores), dtype=bool)
-    instance.below = False
-    instance.select(t, y)
-    try:
-        rates = instance.field(t, y)
-        instance._test_requests(t, y)
-        return rates
-    finally:
-        instance.evaluations = evaluations
 
 
 class Field:
@@ -177,7 +147,7 @@ class Field:
         y = np.asarray(y, dtype=float)
         derivative = np.zeros(len(y))
         for instance, rows in self._parts:
-            derivative[rows] = _rates(instance, float(t), y[rows])
+            derivative[rows] = instance.rates(float(t), y[rows])
         return derivative
 
     def at_bound(self, y):

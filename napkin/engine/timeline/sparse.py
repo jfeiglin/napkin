@@ -1397,6 +1397,52 @@ class Sparse(MovingTransfers, Way):
         self.last_carried, self.last_rates = carried, (carried, primary, self.given)
         return self._net(carried, allocation=allocation, watched=watched)
 
+    def rates(self, t, y):
+        """The rates at the time t and the state `y` for a reader of the run (`Way.rates`): the field
+        (`field`) with no branch installed, no rest, no store on a bound, and the entries that the
+        keyed reads select at t and `y` (`select`), then the test of the requests at a state that the
+        set accepts (`_test_requests`). The branches, the entries, the flags, the rest and the last
+        rates of the instance are as they were after it, and its evaluations count for no budget
+        (`_reading_rates`)."""
+        vector, region = self.vector, self.region
+        branches, signs, rows, selection = vector.branches, region.signs, region.rows, dict(self.selection)
+        kept = (
+            self.rest,
+            self.lower_flags,
+            self.upper_flags,
+            self.below,
+            self.given,
+            self.sharing_notes,
+            self.last_carried,
+            self.last_rates,
+        )
+        try:
+            self.choose({})
+            self.rest = self.sharing_notes = None
+            self.lower_flags = np.zeros(len(self.stores), dtype=bool)
+            self.upper_flags = np.zeros(len(self.stores), dtype=bool)
+            self.below = False
+            self.select(t, y)
+            with self._reading_rates():
+                rates = self.field(t, y)
+                self._test_requests(t, y)
+            return rates
+        finally:
+            vector.choose(branches)
+            region.set(signs, rows)
+            self.selection.clear()
+            self.selection.update(selection)
+            (
+                self.rest,
+                self.lower_flags,
+                self.upper_flags,
+                self.below,
+                self.given,
+                self.sharing_notes,
+                self.last_carried,
+                self.last_rates,
+            ) = kept
+
     def _sample(self, t, y):
         """What an evaluation of the field at time t and state y samples (`field`, `CollocationRates`):
         the rates that the connections carry, what the network gives, and its instant (`given`, which

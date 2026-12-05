@@ -206,7 +206,7 @@ class Books:
     def _amounts(self, way, legs, t):
         """The amounts that the legs `legs` (in, out) of a stock carried from the start of its instance
         to t."""
-        return tuple(sum(float(way._transferred(name, t)) for name in side) for side in legs)
+        return tuple(sum(float(way.transferred(name, t)) for name in side) for side in legs)
 
     def _mark(self, name):
         """Where the books last read the level of a stock of a set; for a new instance, the level at

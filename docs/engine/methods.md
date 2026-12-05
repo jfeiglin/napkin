@@ -13,6 +13,13 @@ one constructor, `(run, sets, values, t, keys, saved)`, for every method:
 - `cut(t)`, which commits a segment that went past a moment up to that moment;
 - `retire(key)`, when a set leaves the instance.
 
+`Way` also declares `rates(t, y)`: the rate of each stock of the instance at the time `t` and the
+state `y` of its stocks, inside the bounds, for a reader of a run outside a simulation
+(`napkin/engine/field.py`). Only a method whose rates are a function of the time and of the state of
+its stocks gives them: Sparse, and Component, which is a Sparse (`Sparse.rates`). The call leaves the
+instance as it was, and its evaluations count for no budget of the run. The rates of the other
+methods hold between moments, or a solve gives them.
+
 `Ways` (`napkin/engine/timeline/ways.py`) holds the instances of a run. It builds each instance
 through the registry of the methods (`ways.WAYS`), which maps the name of a method to its class. A
 caller asks an instance what its method can do (for example `moves`, `records_on_arrival` or
