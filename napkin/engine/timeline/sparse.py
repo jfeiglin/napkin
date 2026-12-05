@@ -2238,8 +2238,8 @@ class Sparse(MovingTransfers, Way):
 
     def _snapshot(self):
         """What a trial step changes, for `_restore`: the step with its contacts and history, the
-        rate samples of the step, the run's clock, the evaluations and the state of the step.
-        Committed transfers, history and positions are not part of a trial."""
+        rate samples of the step, the evaluations and the state of the step. Committed transfers,
+        history and positions are not part of a trial, nor the time of the run (`Run.trial`)."""
         return (
             self.capture,
             (
@@ -2252,7 +2252,6 @@ class Sparse(MovingTransfers, Way):
                 self.pending,
                 self._history_end,
                 self._history_rows,
-                self.run.now,
                 self.evaluations,
                 self.decided,
                 self.decision_cost,
@@ -2273,7 +2272,6 @@ class Sparse(MovingTransfers, Way):
             self.pending,
             self._history_end,
             self._history_rows,
-            self.run.now,
             self.evaluations,
             self.decided,
             self.decision_cost,
@@ -2353,8 +2351,8 @@ class Sparse(MovingTransfers, Way):
             until = min((until, *(way.peek() for way in set(self.following.values()))))
             if until <= self.t:
                 return math.inf  # the producer commits its due step before the next window
-            self.run.now = self.t
-            self.contacts, self.band_contacts = list(self._turns(lambda at: self.y, self.t, until)), []
+            with self.run.trial(self.t):
+                self.contacts, self.band_contacts = list(self._turns(lambda at: self.y, self.t, until)), []
             end = min((at for at, _, _ in self.contacts), default=until)
             self.pending = loop.Step(self.t, end, lambda at: self.y, self.y, bool(self.contacts))
             self._history_span()
@@ -2376,23 +2374,24 @@ class Sparse(MovingTransfers, Way):
         # exactly at its bound: where only the window of the run ended there, the accepted state, the
         # Jacobian and the control of the step size stay valid.
         end_at(solver, until)
-        self.run.now = solver.t
         self.below = False
         # A step that an event cuts ends at another state than the one that the solver accepted: the
-        # next segment starts there and tests it (`_test_requests`).
-        self.pending, self.contacts = loop.accept_step(
-            solver,
-            (self._faces, self._keys, self._releases, self._switches, self._rest_ends),
-            guard=self.guard_for(self.region.signs),
-            counter=self,
-            crossing=self.plan.numerics.crossing,
-            failed=self._failed,
-            first=self.first,
-            cap=self.step_cap,
-            capture=self.capture,
-            turns=self.cap_turns,
-            accepted=self._test_requests,
-        )
+        # next segment starts there and tests it (`_test_requests`). The step is a trial at the time
+        # of the solver, ahead of the run in a look ahead (`lookahead`).
+        with self.run.trial(solver.t):
+            self.pending, self.contacts = loop.accept_step(
+                solver,
+                (self._faces, self._keys, self._releases, self._switches, self._rest_ends),
+                guard=self.guard_for(self.region.signs),
+                counter=self,
+                crossing=self.plan.numerics.crossing,
+                failed=self._failed,
+                first=self.first,
+                cap=self.step_cap,
+                capture=self.capture,
+                turns=self.cap_turns,
+                accepted=self._test_requests,
+            )
         self.band_contacts = []
         self._history_span()
         return self.pending.end
@@ -2494,7 +2493,6 @@ class Sparse(MovingTransfers, Way):
         self.contacted = tuple(pair for at, pair, kind in self._located() if at == end and kind == 'switch')
         self.band_contacts = []
         self.contact_clocks = {pair: at for pair, at in self.contact_clocks.items() if at >= end}
-        self.run.now = end
         if ended:
             self.solver = None
             self.selected = False

@@ -471,12 +471,12 @@ class Lines(Way):
         return self.lines.peek()
 
     def step(self, levels=()):
-        """The next line that reaches its bound: the store is put on its bound, and the parts of its
-        flows are solved again. Gives the stores whose lines and the rates whose values change."""
+        """The next line that reaches its bound, where the run stands (`Run._settle_event`): the store
+        is put on its bound, and the parts of its flows are solved again. Gives the stores whose lines
+        and the rates whose values change."""
         reach = self.peek()
         (store,) = put_lines(self, invalidate=False)
         s = self.place[store]
-        self.run.now = reach
         before = self.value.copy()
         versions = self.lines.version.copy()
         self._moment(reach, (), forced=(s, *continued_lines(self, levels, reach)) if levels else (s,))

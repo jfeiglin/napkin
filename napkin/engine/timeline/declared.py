@@ -536,10 +536,10 @@ class DeclaredWay(Way):
         return self._published(self.value, self.results, self.former.requests)
 
     def step(self, levels=()):
-        """The next lines that reach their bounds: the stores are put on them, and the problem is
-        solved again. Gives the stores whose lines and the rates and results whose values change."""
+        """The next lines that reach their bounds, where the run stands (`Run._settle_event`): the
+        stores are put on them, and the problem is solved again. Gives the stores whose lines and the
+        rates and results whose values change."""
         reach = self.peek()
-        self.run.now = reach
         met = [self.place[name] for name in put_lines(self, reach, reach)]
         if levels:
             met.extend(continued_lines(self, levels, reach))
@@ -1006,59 +1006,60 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         (`loop.accept_step`), to the end of the window or to the first event of a step, which ends the
         segment there. Where the loop stops the run in a step after steps that it accepted, the segment
         ends at the last of them (a plain one, which the run commits), and the next segment starts
-        there."""
+        there. The segment is a trial from the time of the way, and each of its steps a trial from
+        the time of the solver (`Run.trial`)."""
         numerics = self.plan.numerics
-        start = self.run.now = self.t
-        self.former.below = False
-        solver = loop.solver(
-            self._integrated_rates,
-            start,
-            np.concatenate((self.y, np.zeros(len(self.leg_rows)))),
-            until,
-            step=self.last_step,
-            rtol=self.rtol,
-            atol=self.step_atol,
-            sparsity=self._pattern(),
-        )
-        self._test_requests(start, self.y)  # the start of the segment, which the solver evaluated
-        cap = loop.Cap(
-            self.run.cap,
-            lambda solution: self._integrated_rates,
-            self.rtol,
-            self.step_atol,
-            numerics.crossing,
-            rows=self._compared,
-        )
-        self.armed = self.faces.armed(self.low, self.high, releases=self.y)
-        guard = self.guard_for(self.region.signs)
-        times, outputs, plain = [start], [], False
-        while True:
-            self.run.now = float(solver.t)
-            try:
-                step, events = loop.accept_step(
-                    solver,
-                    (self._bounds, self._releases, self._switches),
-                    guard=guard,
-                    counter=self,
-                    crossing=numerics.crossing,
-                    failed=self._failed,
-                    first=start,
-                    cap=cap,
-                    turns=self.cap_turns,
-                    accepted=self._test_requests,
-                )
-            except SimulationError:
-                if not outputs:
-                    raise
-                plain = True
-                break
-            times.append(float(step.solution.t))
-            outputs.append(step.solution)
-            if step.ended or solver.status == 'finished':
-                break
-        self.run.now = self.t
-        # The level of each store at the start: a held problem records its line from there.
-        openings = dict(zip(self.stores, self._held(self.y).tolist())) if self.held_problem else None
+        start = self.t
+        with self.run.trial(start):
+            self.former.below = False
+            solver = loop.solver(
+                self._integrated_rates,
+                start,
+                np.concatenate((self.y, np.zeros(len(self.leg_rows)))),
+                until,
+                step=self.last_step,
+                rtol=self.rtol,
+                atol=self.step_atol,
+                sparsity=self._pattern(),
+            )
+            self._test_requests(start, self.y)  # the start of the segment, which the solver evaluated
+            cap = loop.Cap(
+                self.run.cap,
+                lambda solution: self._integrated_rates,
+                self.rtol,
+                self.step_atol,
+                numerics.crossing,
+                rows=self._compared,
+            )
+            self.armed = self.faces.armed(self.low, self.high, releases=self.y)
+            guard = self.guard_for(self.region.signs)
+            times, outputs, plain = [start], [], False
+            while True:
+                try:
+                    with self.run.trial(float(solver.t)):
+                        step, events = loop.accept_step(
+                            solver,
+                            (self._bounds, self._releases, self._switches),
+                            guard=guard,
+                            counter=self,
+                            crossing=numerics.crossing,
+                            failed=self._failed,
+                            first=start,
+                            cap=cap,
+                            turns=self.cap_turns,
+                            accepted=self._test_requests,
+                        )
+                except SimulationError:
+                    if not outputs:
+                        raise
+                    plain = True
+                    break
+                times.append(float(step.solution.t))
+                outputs.append(step.solution)
+                if step.ended or solver.status == 'finished':
+                    break
+            # The level of each store at the start: a held problem records its line from there.
+            openings = dict(zip(self.stores, self._held(self.y).tolist())) if self.held_problem else None
         if plain:
             return Segment(start, times[-1], OdeSolution(times, outputs), None, True, openings)
         return Segment(start, step.end, OdeSolution(times, outputs), events, False, openings)
@@ -1224,7 +1225,6 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         passing = segment.followed and not segment.event and not segment.plain
         answer = self._at(segment.end, self._state(segment.end)) if passing else None
         self._commit(segment.end)
-        self.run.now = segment.end
         due = segment.due(self.run.clock.apart(segment.end))
         if due:
             self._put_contacts(due)
