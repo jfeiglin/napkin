@@ -261,6 +261,17 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - An architecture test (`tests/architecture/test_state.py`) guards that only the constructors of `Plan`
   and `RunPlan` write the attributes of a plan, that no module but `plan.py` changes what a plan holds,
   and that runs, a restore and a reader leave the plan that they start from as it was made (Z1b).
+- The engine uses the linear form of core (`core/linear.py`) for the rates of the compartment kernel,
+  the sides of a watched comparison and the arithmetic of a declared solver, and reads the switches and
+  corners of an operation from its contract. `engine/continuous/affine.py` and `walk.py` are gone.
+  `tests/architecture/test_fold.py` covers the engine and names the analyses that stay there. A run of
+  the timing set takes about 3% less time (F8).
+- Fixed: a declared solver solves `sum(...)` and `all(...)` of its unknowns: a text constraint over 150
+  terms stopped the run with `solver_language`, and a where whose test moves now selects as the linear
+  program does. The compartment kernel and a watched comparison read `sum(...)` of what moves (F8).
+- Fixed: a trigger on `any(...)` or `all(...)` of the occurrences of an event fires where a member first
+  meets its condition, not at the next moment: a tank of 10 L that drains at 1 L/h with `low = water
+  <= 3 L` fires at 7 h, not at 10 h (F8).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
