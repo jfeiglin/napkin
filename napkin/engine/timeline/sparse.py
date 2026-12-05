@@ -2749,16 +2749,18 @@ class Sparse(MovingTransfers, Way):
 
     def observe(self, t, through=None):
         """The run stands at a moment at time t. At an ordinary arrival, a contact due in its band
-        settles (`snap`), and the step ends there. Then the way stands at t (`cut`): it keeps the rest
-        of a step that goes on past the band of t, or ends the step at t. A way that a checkpoint at t
-        makes again holds the same step, so a run that resumes at a moment gives the record of the run
-        that did not stop, bit for bit."""
+        settles (`snap`), and the step ends there. A step that ends at the moment where its segment
+        ends, or where its sharing changes which limit binds (`kink_at`), changes the rates of its
+        flows there: the moment builds its set again from there. Then the way stands at t (`cut`): it
+        keeps the rest of a step that goes on past the band of t, or ends the step at t. A way that a
+        checkpoint at t makes again holds the same step, so a run that resumes at a moment gives the
+        record of the run that did not stop, bit for bit."""
         changed = ()
         if through is not None and self.pending is not None:
             end = self.pending[1]
             contact = any(self.contacts_at(t, through))
             if end <= t or contact:
-                intrinsic = contact or self.pending[4]
+                intrinsic = contact or self.pending[4] or self.kink_at(end)
                 found, met = self.snap(t, through)
                 changed = (*found, *met) if intrinsic else ()
         self.cut(t)
