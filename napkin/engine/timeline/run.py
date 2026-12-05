@@ -5,7 +5,7 @@
    them reads is evaluated there and then, at time 0). The order is found as the values are asked,
    with no recursion, so a chain through the rows of a large table is no limit: an evaluation that
    asks for a read that is not known yet waits while that read is computed (`Pending`, on the stack
-   of `walk.walked`), so a side that its evaluation does not take is never read (`reads.py`). A draw is executed there,
+   of `fold.walked`), so a side that its evaluation does not take is never read (`reads.py`). A draw is executed there,
    keyed by its site and its member (`chance.py`); each is an entry of the trace. An input that the configuration sets must lie in its admitted range. A selection over immutable fields
    is evaluated once (`kept_of`), as is the sorted index of the keys of
    each keyed read (`stepped_of`). Then each assertion over inputs is checked once; one that does not
@@ -38,7 +38,7 @@
 
 A stage reads its own direct writes first (`value`). A store follows its set between commits.
 Formulas, reductions, keyed reads and dynamic reads use the values and members they read
-(`_derived`, on the stack of `walk.walked`). A finished occurrence keeps its frozen formulas.
+(`_derived`, on the stack of `fold.walked`). A finished occurrence keeps its frozen formulas.
 `changed_at` gives the time of a stored value's last change. Other stored values come from `env`.
 A draw executes when an expression of a stage, an entry, a delay or a firing reads it (`truth`).
 
@@ -268,7 +268,7 @@ class Run:
         return walked(self._starting(name, set()))
 
     def _starting(self, name, waiting):
-        """The computation of a starting value (`walk.walked`): after what it reads, each computed
+        """The computation of a starting value (`fold.walked`): after what it reads, each computed
         first on the driver's stack, and evaluated again once they are known (`Pending`). A read
         that waits already is one of the values that wait for this one: a cycle."""
         env = self.env
@@ -697,7 +697,7 @@ class Run:
         return self.value(name, t)
 
     def _derived(self, name, t, tx, known, waiting, region=None, observations=None):
-        """The value of a derived value (`_is_derived`) at time t, as a computation of `walk.walked`
+        """The value of a derived value (`_is_derived`) at time t, as a computation of `fold.walked`
         (re-audit 15): what it reads is read as its evaluation asks for it (`reads.py`), and each
         derived value among those that this read has not computed yet (`known`) is computed first,
         on the driver's stack, after which it is evaluated again with the reads that it made kept.

@@ -167,7 +167,7 @@ with each argument, and how it is linear in its arguments (`linear`).
 
 Each consumer of an expression has one table from the name of each operation to its handler.
 `ops.handlers` checks each table: a consumer that has no handler for an operation must say so, so no
-operation is half supported without a word. In the core and in the program, a table that
+operation is half supported without a word. In the core, the program and the engine, a table that
 `ops.handlers` did not check fails a test (`tests/architecture/test_fold.py`).
 
 The core walks an expression with no recursion of Python, because a chain of formulas can be longer
@@ -176,7 +176,7 @@ than the limit of that recursion (`napkin/core/fold.py`):
 - `fold` gives the value of a node from the values of its parts, and it folds each part once. These
   consumers are folds: the derivative (`derivatives.py`), the unit (`units.py`), the linear form
   (`linear.py`) and the sign (`signs.py`). The linear form and the sign read the contract of each
-  operation. The proofs of the program and the forms of a solver use these two, and no other.
+  operation. The proofs of the program, the forms of a solver and the engine use these two.
 - `walked` runs a computation over the dependency graph: a computation yields each computation that
   it needs. The compiler, the proofs and the engine walk the graph with it.
 - Four consumers keep a walk of their own. The value (`evaluation.py`) writes the code of an
@@ -185,11 +185,12 @@ than the limit of that recursion (`napkin/core/fold.py`):
   the value of a part is not one value of its node. The exact value of literals (`literals.py`) also
   reads the trees of the compiler, which can hold a cycle of reads.
 
-The engine still has its own extractors of a linear form and of a sign (in `napkin/engine`:
-`continuous/affine.py`, `continuous/kernels.py`, and `timeline/triggers.py`, `way.py`, `sparse.py` and
-`declared.py`). It also has two lists of the functions with corners (`continuous/integrate.py` and
-`timeline/record.py`). Until the engine reads the contracts, a test (`tests/core/test_corners.py`)
-holds the two lists to them.
+The engine reads the linear form of the core for a rate of compartments (`continuous/kernels.py`), a
+side of a watched comparison (`timeline/triggers.py`) and a value of a declared solver
+(`timeline/former.py`), and the corners of the contracts (`switches`, `kinks`) where a run finds a
+switch (`continuous/integrate.py`, `timeline/record.py`, `surfaces.py`). It keeps two analyses of its
+own, each for its reason (`REMAINING` in `tests/architecture/test_fold.py`): the zero of a rate for a
+segment (`continuous/kernels.py`) and a polynomial in the clock (`continuous/transfers.py`).
 
 ## Archive
 

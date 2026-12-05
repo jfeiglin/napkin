@@ -1115,7 +1115,7 @@ def near_ties(
 
     def decided(part):
         """(the answer of a part, the near-ties of the comparisons that decide it), as a computation
-        of `walk.walked`: each part through a boolean formula is one that it yields, so a chain of
+        of `fold.walked`: each part through a boolean formula is one that it yields, so a chain of
         them is no limit of Python's."""
         if isinstance(part, nodes.Ref):
             value = definition(part.name)

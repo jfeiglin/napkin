@@ -111,18 +111,30 @@ the tests that a new function needs. Do these steps in order:
 4. Add the function to the tables that name each function:
    - `core/comparisons.py`: the floor of the comparison band;
    - `FUNCTIONS` in `model/language/parse.py`;
-   - the types of calls in `model/semantic.py` (`PURE`, for a function of one plain number);
-   - for a function with corners, the two lists of the engine that do not read `switches` yet:
-     `switch_pairs` in `engine/continuous/integrate.py` and `_layers` in
-     `engine/timeline/record.py`. `tests/core/test_corners.py` fails until they have it.
-5. Write it in the picture: `_FUNCTIONS` in `draw/notation.py` gives its LaTeX. `draw/triggers.py`
+   - the types of calls in `model/semantic.py` (`PURE`, for a function of one plain number).
+5. Check the analyses that the engine keeps of its own. The engine reads the rest from the
+   contract: the linear form of a rate of compartments (`engine/continuous/kernels.py`), of a side
+   of a watched comparison (`engine/timeline/triggers.py`) and of a value of a declared solver
+   (`engine/timeline/former.py`) is `core/linear.py`, and the corners that a run finds are the
+   `switches` of the contract (`engine/continuous/integrate.py`, `engine/timeline/record.py`,
+   `engine/surfaces.py`). Each of these three names the functions that it reads, and leaves any other
+   function as it is, which stays right but can be slower. `REMAINING` in
+   `tests/architecture/test_fold.py` holds the first two.
+   - `Classifier._proven_zero` in `engine/continuous/kernels.py`: a rate that is zero for a
+     segment, so that the segment can take a closed form of compartments;
+   - `_clock_polynomial` in `engine/continuous/transfers.py`: a rate that is a polynomial in the
+     clock;
+   - `branch_expression` in `engine/continuous/integrate.py`: the piece of `abs`, `min`, `max`,
+     `clip` and a membership on a side of its switches.
+6. Write it in the picture: `_FUNCTIONS` in `draw/notation.py` gives its LaTeX. `draw/triggers.py`
    writes any other function by its name.
-6. Check what a solver can say with it: `call` in `program/solvers.py` refuses a function of an
+7. Check what a solver can say with it: `call` in `program/solvers.py` refuses a function of an
    unknown as `nonlinear`, except the functions that it names. Change it only for a function that is
-   affine or convex.
-7. Add the function to `tests/reference/evaluate.py` (`_fn`), or let the interpreter refuse it by
+   affine or convex. The run of a declared solver (`engine/timeline/former.py`) reads a function of an
+   unknown by its linear rule (`Operation.linear`), and the others that the checks accept by name.
+8. Add the function to `tests/reference/evaluate.py` (`_fn`), or let the interpreter refuse it by
    name.
-8. Raise `LANGUAGE_VERSION`. Describe the function in
+9. Raise `LANGUAGE_VERSION`. Describe the function in
    [docs/language/values-and-types.md](language/values-and-types.md).
 
 ## A new unit or dimension
