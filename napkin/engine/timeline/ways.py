@@ -270,10 +270,11 @@ class Ways:
         return None
 
     def accept_incoming(self, t):
-        """Before the stages of a moment at t: every way books its incoming transfers, then each that
-        records on arrival records its incoming step while the inputs that it reads are those of the step
-        (`Way.records_on_arrival`)."""
-        ways = self.cut_order()
+        """Before the stages of a moment at t: every way that the moment touches books its incoming
+        transfers, then each that records on arrival records its incoming step while the inputs that it
+        reads are those of the step (`Way.records_on_arrival`). A way that stands at t (`Way.stands`)
+        keeps its step as it is."""
+        ways = [way for way in self.cut_order() if not way.stands(t)]
         for way in ways:
             way.commit_through(t)
         for way in ways:
@@ -314,9 +315,12 @@ class Ways:
     def observe(self, t, limits=None, through=None):
         """Every instance stands at time t. Only ordinary arrivals snap the contacts due here: a way that
         records on arrival snaps them and cuts (`Way.arrive`), and any other observation cuts it; a way
-        that does not snaps them and ends its step at t (`Sparse.observe`)."""
+        that does not snaps them and ends its step at t (`Sparse.observe`). A way that the moment leaves
+        as it is (`Way.stands`) is not observed."""
         changed = set()
         for way in self.cut_order():
+            if way.stands(t):
+                continue
             bound = limits.get(way, through) if limits is not None else None
             if not way.records_on_arrival:
                 changed.update(way.observe(t, bound))

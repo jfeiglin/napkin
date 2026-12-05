@@ -494,10 +494,11 @@ def test_a_stop_after_its_moment_booked_a_resting_component_reads_its_bound():
 
 
 def test_a_restored_group_starts_its_solver_again_with_the_size_of_its_last_step():
-    """The tank's solver ends its step at the stop at 0.75 h and starts its next one there with the step
-    that it chose after its last whole step (`last_step`, more than 1 h). A restore starts it again at
-    the stop with the same step, so the restored history has a piece from the stop and one from the
-    moment at 1 h, and no run of small first steps (`continuous/loop.py`)."""
+    """The tank's step goes past the stop at 0.75 h and the moment at 1 h, which keep its rest
+    (`Sparse.cut`, `Sparse.stands`). At its end the tank's next solver starts with the step that it
+    chose after its last whole step (`last_step`, more than 1 h). A restore keeps the same step and
+    starts its solver at the same end with the same step, so the restored history has one piece from
+    there, and no run of small first steps (`continuous/loop.py`)."""
     b = Builder(UNITS)
     b.entity(
         'tank',
@@ -508,15 +509,17 @@ def test_a_restored_group_starts_its_solver_again_with_the_size_of_its_last_step
         event('look', after(q(0.75, 'h')), after(q(0.25, 'h'))),
     )
     b.setup(start(named('tank').look))
-    program, configuration = b.finish(), Configuration(Request(2))
+    program, configuration = b.finish(), Configuration(Request(8))
     live = Run(Plan.of(program, configuration), (Breakpoint('tank.look.step[0]'),))
     stop = live.run()
     (way,) = live.ways.instances
+    end = way.pending.end
+    assert way.pending.start < 0.75 < 1 < end < 8
     again = Run.restored(Plan.of(program, configuration), loads(dumps(stop)))
     (restored,) = again.ways.instances
     assert restored.last_step == way.last_step > 1
     (water,) = [history for history in again.resume().histories if str(history.key) == 'tank.water']
-    assert [float(piece.t) for piece in water.pieces if piece.t >= 0.75] == pytest.approx([0.75, 1])
+    assert [float(piece.t) for piece in water.pieces if piece.t >= 0.75] == [end]
 
 
 def starts(record, part):

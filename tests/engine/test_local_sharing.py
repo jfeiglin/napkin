@@ -41,7 +41,10 @@ from napkin.program.build import (
     SINK,
     SOURCE,
     Builder,
+    after,
+    assign,
     endpoint,
+    event,
     flow,
     legs,
     named,
@@ -49,6 +52,8 @@ from napkin.program.build import (
     proportional,
     q,
     route,
+    start,
+    this,
     value,
 )
 from napkin.program.config import Configuration, Request
@@ -377,8 +382,9 @@ def test_the_moments_of_lines_solve_downstream_only_and_give_what_whole_parts_gi
         assert list(found) == pytest.approx([float(value_at(oracle, program, key, t)) for t in times])
 
 
-def ring():
-    """Two empty tanks that pass water to each other through pipes that ask 1 L/h within 1/2 L/h."""
+def ring(ticks=0):
+    """Two empty tanks that pass water to each other through pipes that ask 1 L/h within 1/2 L/h; with
+    `ticks`, a ticker that counts that many quarters of an hour, at moments that do not touch the ring."""
     b = Builder(UNITS)
     first = b.entity('first', value('water', 'L', 0, lower=0, upper=10)).water
     second = b.entity('second', value('water', 'L', 0, lower=0, upper=10)).water
@@ -387,19 +393,25 @@ def ring():
         flow('there', first, second, request=q(1, 'L/h'), capacity=q(0.5, 'L/h')),
         flow('back', second, first, request=q(1, 'L/h'), capacity=q(0.5, 'L/h')),
     )
+    if ticks:
+        count = after(q(0.25, 'h'), assign(this.count, this.count + q(1, 'L')))
+        b.entity('ticker', value('count', 'L', 0), event('tick', *[count] * ticks))
+        b.setup(start(named('ticker').tick))
     return b.finish()
 
 
+@pytest.mark.parametrize('ticks', [0, 3], ids=['alone', 'beside a ticker'])
 @pytest.mark.parametrize('method', ['lines', 'component', 'sparse'])
-def test_each_method_traces_the_note_of_rule_e_with_its_answer(method):
+def test_each_method_traces_the_note_of_rule_e_with_its_answer(method, ticks):
     """The pipes of the ring (`ring`) can carry any common rate up to 1/2 L/h round it: rule E has more
     than one answer, and the greatest, 1/2 L/h, is theirs (the ruling R2), with its note, as in the
-    reference. Each method traces the note with its answer: the lines at each moment (`Lines._noted`),
-    and the component and the sparse integrator, which make an instant of the network at each
-    evaluation, with the decision of a segment (`Sparse._noted_sharing`). The trace has one entry
-    `settle`, at 0 h of the first flow of the part, whose note names the stores and the flows of the
-    part."""
-    program = ring()
+    reference. Each method traces the note with its answer: the lines at each moment that touches their
+    set (`Lines._noted`), and the component and the sparse integrator, which make an instant of the
+    network at each evaluation, with the decision of a segment (`Sparse._noted_sharing`). The trace has
+    one entry `settle`, at 0 h of the first flow of the part, whose note names the stores and the flows
+    of the part. The moments of a ticker leave the ring's set and its decision as they are
+    (`Way.stands`): no method traces the note again there."""
+    program = ring(ticks)
     record = run(program, Configuration(Request(1), method=method))
     assert record.failure is None
     keys = [Key('pipes', (name, 'actual_rate')) for name in ('there', 'back')]

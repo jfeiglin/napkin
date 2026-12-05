@@ -205,8 +205,9 @@ clock.tick.start()
         assert whole.failure is None
     starts = charged_starts(whole)
     assert 0.75 in times and 1 in times
-    # The step of the tank ends at the moment at 0.75 h, and its next piece starts there.
-    assert sum(at < 0.75 for at in starts) == 5 and sum(at < 1 for at in starts) == 6 and 0.75 in starts
+    # The step of the tank goes past the moments at 0.75 h and 1 h, which write no part of it: the
+    # first keeps the rest of the step (`Sparse.cut`), and no piece starts there.
+    assert sum(at < 0.75 for at in starts) == 5 and sum(at < 1 for at in starts) == 5 and 0.75 not in starts
     cutoff = max(t for t in times if sum(at < t for at in starts) <= 4)
     assert 0 < cutoff < 0.75 and sum(at < cutoff for at in starts) == 4
     limited = run(replace(request, pieces=4))
