@@ -22,8 +22,10 @@ from types import SimpleNamespace
 import pytest
 
 from napkin.engine import locate, read, run
+from napkin.engine.continuous import loop
 from napkin.engine.continuous.loop import stalled
 from napkin.engine.numerics import STALLED_STEPS
+from napkin.engine.timeline import sparse
 from napkin.program.build import (
     SOURCE,
     Builder,
@@ -145,33 +147,45 @@ def test_the_tank_without_the_condition_gives_its_outflows_what_comes_in_when_it
     ends(5e4, False, 0.0)
 
 
-def stalled_run(method):
-    """The failure of a run whose steps are each too short to tell apart: a stock grows as exp(t), and
-    with a relative tolerance of 1e-12 each step of the solver is a few hundredths of an hour, shorter
-    than a crossing tolerance of a whole hour; there are more than `STALLED_STEPS` of them in 40 h."""
+def stalled_run(method, monkeypatch):
+    """The failure of a run whose steps are each too short to tell apart, and each stall that the stall
+    rule finds (`loop.stalled`): the start of the first short step and the end of the last. A stock
+    grows as exp(t), and with a relative tolerance of 1e-12 each step of the solver is a few hundredths
+    of an hour, shorter than a crossing tolerance of a whole hour; there are more than `STALLED_STEPS`
+    of them in 40 h."""
+    stalls = []
+
+    def counted(counter, start, end, crossing):
+        found = stalled(counter, start, end, crossing)
+        if found:
+            stalls.append((counter.brief_from, float(end)))
+        return found
+
+    monkeypatch.setattr(loop, 'stalled', counted)
     growth = q(DEMAND, 'people/h') * call('exp', t * q(1, '1/h'))
     b = Builder(UNITS)
     b.entity('s', value('stock', 'people', 0), flow('grow', SOURCE, this.stock, request=formula(growth)))
-    return stopped(b.finish(), Numerics(rtol=1e-12, crossing=1.0), method=method)
+    return stopped(b.finish(), Numerics(rtol=1e-12, crossing=1.0), method=method), stalls
 
 
 @pytest.mark.parametrize('method', [None, 'sparse'], ids=METHODS)
-def test_a_run_of_steps_too_short_to_tell_apart_stops_the_run_as_stalled(method):
+def test_a_run_of_steps_too_short_to_tell_apart_stops_the_run_as_stalled(method, monkeypatch):
     """After `STALLED_STEPS` steps in a row that are each shorter than the time between two moments
-    that the run tells apart, the run stops with `chattering`, from the start of the first of them."""
-    failure = stalled_run(method)
+    that the run tells apart, the run stops with `chattering`, from the start of the first of them; its
+    message is the stall rule's (`loop.stall_reason`) at the end of the last of them."""
+    failure, [(first, end)] = stalled_run(method, monkeypatch)
     assert failure.detail('kind') == 'chattering'
-    assert f'shorter than 1 h for {STALLED_STEPS} steps in a row, from t = 0 h' in failure.detail('message')
+    assert first == 0
+    assert failure.detail('message') == loop.stopped(end, loop.stall_reason(1.0, first))
 
 
 @pytest.mark.parametrize('method', [None, 'sparse'], ids=METHODS)
-def test_a_stalled_run_stops_where_it_stalls(method):
-    """The failure of a stalled run is where its message says that the run stops, at its last accepted
-    steps, and not at the start of its segment."""
-    failure = stalled_run(method)
-    stop = float(failure.detail('message').removeprefix('The run stops at t = ').split(' h: ')[0])
-    assert 0 < stop < HORIZON
-    assert failure.t == pytest.approx(stop, abs=0.01)
+def test_a_stalled_run_stops_where_it_stalls(method, monkeypatch):
+    """The failure of a stalled run is where the stall rule stops it, at its last accepted steps, and
+    not at the start of its segment."""
+    failure, [(_, end)] = stalled_run(method, monkeypatch)
+    assert 0 < end < HORIZON
+    assert failure.t == pytest.approx(end, abs=0.01)
 
 
 def test_a_segment_is_stalled_after_so_many_accepted_steps_in_a_row_that_are_too_short():
@@ -198,13 +212,19 @@ def test_a_segment_is_stalled_after_so_many_accepted_steps_in_a_row_that_are_too
 
 
 def test_a_segment_whose_first_event_is_at_its_start_stops_with_no_progress_and_names_the_event(monkeypatch):
-    """A segment whose first event is at its start stops the run with `no_progress`. The message says
-    what the solver did: the event, its stock, and the level of the stock against its bound and its
-    band. It does not list the conditions of the set. Here a stock starts empty, on its bound, and fills
-    as exp(t); its first step starts on its bound and has an event at its start, by the rule before the
-    band: a row of a Radau step that starts in the band of its face, at it or past it, changes at the
-    start of the step (`locate._on_cubic`)."""
+    """A segment whose first event is at its start stops the run with `no_progress`. The message of the
+    method (`Sparse._failed`) is given what the solver did, each event there, and names its stock. Here
+    a stock starts empty, on its bound, and fills as exp(t); its first step starts on its bound and has
+    an event at its start, by the rule before the band: a row of a Radau step that starts in the band
+    of its face, at it or past it, changes at the start of the step (`locate._on_cubic`)."""
     on_cubic = locate._on_cubic
+    failed, said = sparse.Sparse._failed, []
+
+    def named(self, at, why, events=None):
+        said.extend(
+            (float(each), self.stores[name], kind, float(self.y[name])) for each, name, kind in events or ()
+        )
+        return failed(self, at, why, events)
 
     def before_the_band(cubic, band):
         direction = cubic.direction
@@ -220,6 +240,7 @@ def test_a_segment_whose_first_event_is_at_its_start_stops_with_no_progress_and_
         return cubic.start if 0 <= outward < band else on_cubic(cubic, band)
 
     monkeypatch.setattr(locate, '_on_cubic', before_the_band)
+    monkeypatch.setattr(sparse.Sparse, '_failed', named)
     growth = q(DEMAND, 'people/h') * call('exp', t * q(1, '1/h'))
     b = Builder(UNITS)
     b.entity(
@@ -228,7 +249,5 @@ def test_a_segment_whose_first_event_is_at_its_start_stops_with_no_progress_and_
     failure = stopped(b.finish(), method='sparse')
     assert failure.detail('kind') == 'no_progress'
     assert failure.t == 0
-    message = failure.detail('message')
-    assert 'Integration made no progress: the segment ends at its start' in message
-    assert 'a lower bound event of s.stock, whose level 0.0 is 0.0 from its lower bound 0.0' in message
-    assert 'chattering' not in message
+    assert said == [(0.0, 's.stock', 'lower bound', 0.0)]
+    assert 's.stock' in failure.detail('message')

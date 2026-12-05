@@ -38,9 +38,6 @@ from napkin.program.config import METHODS
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME = ROOT / 'napkin' / 'engine' / 'timeline' / 'way.py'
-# The tests of a package at work that still name the class of a method: the final sweep moves them onto
-# the name of the method (`way.method`).
-AT_WORK = {'tests/engine/test_switch_segments.py'}
 # What a test does not patch: the choice of the method of a set, which its configuration makes.
 CHOICE = {'LIMIT', 'connect'}
 OPERATIONS = (
@@ -240,7 +237,7 @@ def _named(tree, names):
 def test_no_module_but_way_py_and_no_test_asks_whether_an_object_is_of_the_class_of_a_method():
     names = {cls.__name__ for cls in _ways()}
     paths = [*sorted((ROOT / 'napkin').rglob('*.py')), *sorted((ROOT / 'tests').rglob('*.py'))]
-    problems, at_work = [], set()
+    problems = []
     for path in paths:
         if path in (HOME, Path(__file__).resolve()):
             continue
@@ -251,14 +248,10 @@ def test_no_module_but_way_py_and_no_test_asks_whether_an_object_is_of_the_class
         name = path.relative_to(ROOT).as_posix()
         test = name.startswith('tests/')
         found = _questions(path, tree, names, held=test) + (_named(tree, names) if test else [])
-        if found and name in AT_WORK:
-            at_work.add(name)
-        else:
-            problems += [f'{name}:{line}: {named}' for line, named in found]
+        problems += [f'{name}:{line}: {named}' for line, named in found]
     assert not problems, 'ask the name of the method (`way.method`) or what it can do, not its class:\n' + (
         '\n'.join(problems)
     )
-    assert at_work == AT_WORK  # a test that names no class leaves the list
 
 
 @pytest.mark.parametrize(

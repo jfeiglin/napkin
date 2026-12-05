@@ -95,15 +95,14 @@ STORES = {  # start, lower, upper
     'small': (2, 0, 8),
 }
 LOOK = 'ops.look.step[0]'  # the reading stage, where the runs with an edit stop
-# Where local sharing has no answer, the oracle has none (`NotCovered`) and the engine stops, naming
-# the stores or the endpoint: more than one fixed point of rule E, a request where a route meets, and a
-# store that no rates hold just after a moment (held, they move it off its bound; free, back past it).
-NO_ANSWER = (
-    'local sharing: rule E has',
-    'a request at an endpoint that the route',
-    'switch back and forth at its bound',
-)
-BEFORE_SETUP = 'is read before'
+# Where local sharing has no answer, the oracle has none (`NotCovered`, which says why in its words,
+# `UNCOVERED`) and the engine stops by the kind of its rule: more than one fixed point of rule E
+# (`sharing_undetermined`), a request where a route meets (`sharing_undefined`; the oracle's request with
+# a reversible flow at that endpoint), and a store that no rates hold just after a moment (held, they
+# move it off its bound; free, back past it: `chattering`).
+NO_ANSWER = {'sharing_undetermined', 'sharing_undefined', 'chattering'}
+UNCOVERED = ('local sharing: rule E has', 'reversible flow at that', 'switch back and forth at its bound')
+BEFORE_SETUP = 'is read before'  # the oracle's words: a result has no value until the setup commits
 # The most regimes of one search of rule E of the oracle (`rule_e.BUDGET`) for the solvers of the
 # everyday tier. The oracle tries about 1,600 regimes a second, and the solvers of some networks need
 # far more: seed 17 with routes, 20 searches of 37,000 to 48,000 regimes each, about 470 s in all.
@@ -323,28 +322,30 @@ def compare(seed, edit=False, method=None):
         return
     exact = None
     for record in engine_records(program, configuration, change if edit else None):
-        message = None if record.failure is None else record.failure.detail('message')
+        kind = None if record.failure is None else record.failure.detail('kind')
         if uncovered is not None:
-            # No answer: the engine stops at the same time, naming the stores or the endpoint, or notes
-            # a part too large for its exact search there, which takes the state that its sweeps reach;
-            # what the oracle cannot settle for want of a method (anything else) is not compared.
-            if not any(reason in str(failed) for reason in (*NO_ANSWER[::2], 'reversible flow at that')):
+            # No answer: the engine stops at the same time by the kind of its rule, or notes a part too
+            # large for its exact search there, which takes the state that its sweeps reach; what the
+            # oracle cannot settle for want of a method (anything else) is not compared.
+            if not any(reason in str(failed) for reason in UNCOVERED):
                 return
-            if message is None:
+            if kind is None:
                 assert large(record, uncovered), (seed, str(failed))
             else:
-                assert any(reason in message for reason in NO_ANSWER), (seed, message)
+                message = record.failure.detail('message')
+                assert kind in NO_ANSWER, (seed, message)
                 assert record.failure.t == pytest.approx(float(uncovered)), (seed, str(failed), message)
             horizon = uncovered
         elif failed is not None:
-            assert message is not None, (seed, str(failed))
+            assert kind is not None, (seed, str(failed))
+            message = record.failure.detail('message')
             assert record.failure.t == pytest.approx(float(oracle.view.t)), (seed, str(failed), message)
-            assert (BEFORE_SETUP in message) == (BEFORE_SETUP in str(failed)), (seed, str(failed), message)
-            if BEFORE_SETUP in message:
+            assert (kind == 'read_too_early') == (BEFORE_SETUP in str(failed)), (seed, str(failed), message)
+            if kind == 'read_too_early':
                 assert oracle.view.t == 0, (seed, message)
             horizon = oracle.view.t
         else:
-            assert message is None, (seed, message)
+            assert kind is None, (seed, record.failure.detail('message'))
             horizon = Fraction(HORIZON + 1)
         times = [time for time in TIMES if time < horizon]
         if exact is None:
@@ -651,16 +652,14 @@ def test_a_solver_whose_answer_holds_at_no_state_just_after_a_moment_stops_by_na
             uncompared.append(str(failed))
             continue
         record = run(program, configuration)
-        message = None if record.failure is None else record.failure.detail('message')
+        kind = None if record.failure is None else record.failure.detail('kind')
         if uncovered is not None and 'just after the moment' in str(failed):
-            assert message is not None and 'has no answer that holds just after the moment' in message, (
-                seed,
-                message,
-            )
-            assert 'switch back and forth at its bound' in message
+            assert kind == 'chattering', (seed, str(failed))
+            message = record.failure.detail('message')
+            assert 'provider.plan' in message, (seed, message)
             assert record.failure.t == pytest.approx(float(uncovered)), (seed, message)
         else:
-            assert message is None or 'just after the moment' not in message, (seed, message)
+            assert kind != 'chattering', (seed, record.failure.detail('message'))
     if uncompared:
         pytest.skip(f'nothing to compare with: {"; ".join(uncompared)}')
 

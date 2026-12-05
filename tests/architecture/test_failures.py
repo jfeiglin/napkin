@@ -192,7 +192,6 @@ _SOLVE = (
     'a failure of a declared solver (`solve_failed`) gives the name and the step of the failure of the '
     'solve library (`SolveFailure`) in its words only'
 )
-_AT_WORK = 'the file of a package at work: the final sweep moves it onto the kinds'
 _SWITCHES = (
     'the message names the switches as the trace does (`surfaces.text`), and the case of '
     '`sliding_undetermined` that stops the run, only in its words'
@@ -221,28 +220,29 @@ WORDS = {
     ),
     'tests/engine/solver_flow_scale_cases.py::_observation': _SOLVE,
     'tests/engine/solver_scale_cases.py::_probe': _SOLVE,
-    'tests/engine/test_chattering.py::test_a_run_of_steps_too_short_to_tell_apart_stops_the_run_as_stalled': (
-        _AT_WORK
-    ),
-    'tests/engine/test_chattering.py::test_a_segment_whose_first_event_is_at_its_start_stops_with_no_progress_and_names_the_event': (
-        _AT_WORK
-    ),
-    'tests/engine/test_switch_segments.py::test_an_authored_negative_request_on_the_new_side_still_fails': _AT_WORK,
     'tests/engine/test_surfaces.py::test_switches_that_rest_at_once_with_no_unique_average_stop_the_run_by_name': (
         _SWITCHES
     ),
     'tests/engine/test_surfaces.py::test_two_switches_on_one_surface_have_no_unique_average_and_stop_the_run_by_name': (
         _SWITCHES
     ),
-    'tests/engine/test_sharing_plan.py::test_a_part_that_fails_fails_again_at_the_next_instant_of_its_structure': (
-        _AT_WORK
-    ),
-    'tests/engine/test_stale_rates.py::compare': _AT_WORK,
-    'tests/engine/test_local_sharing_rule.py::compare': _AT_WORK,
-    'tests/engine/test_local_sharing_rule.py::test_a_solver_whose_answer_holds_at_no_state_just_after_a_moment_stops_by_name': (
-        _AT_WORK
-    ),
 }
+# The methods of a text that look for words in it, or cut it at them (`message.split(' h: ')`).
+SEARCHES = (
+    'startswith',
+    'endswith',
+    'find',
+    'rfind',
+    'index',
+    'rindex',
+    'count',
+    'removeprefix',
+    'removesuffix',
+    'split',
+    'rsplit',
+    'partition',
+    'rpartition',
+)
 
 
 def _simulation_error(node):
@@ -365,7 +365,7 @@ def _words(tree):
                     found.append((node.lineno, function, 'pytest.raises(SimulationError, match=...)'))
             elif name == 'match' and isinstance(owner, ast.Name) and owner.id in bound[0]:
                 found.append((node.lineno, function, f'{owner.id}.match(...)'))
-            elif name in ('startswith', 'endswith', 'find', 'index', 'count'):
+            elif name in SEARCHES:
                 if _message(owner, bound) and any(_text(each, texts) for each in node.args):
                     found.append((node.lineno, function, f'.{name}(...) of a message'))
             elif name in ('search', 'match', 'fullmatch', 'findall') and any(
@@ -408,6 +408,8 @@ def test_no_test_matches_the_words_of_a_failure():
         "message = record.failure.detail('message')\nassert message == f'{name}: a formula'",
         "WORDS = 'does not hold'\nassert WORDS in record.failure.detail('message')",
         "try:\n    run()\nexcept SimulationError as error:\n    assert re.search('zero', str(error))",
+        "stop = record.failure.detail('message').removeprefix('The run stops at t = ')",
+        "message = record.failure.detail('message')\nhead, _, why = message.partition(' h: ')",
     ],
 )
 def test_the_scan_finds_a_test_that_matches_the_words_of_a_failure(snippet):
@@ -423,6 +425,8 @@ def test_the_scan_finds_a_test_that_matches_the_words_of_a_failure(snippet):
         "assert str(stopped.value) == surfaces.no_rates('s', True)",
         "assert any(name in record.failure.detail('message') for name in names)",
         "with pytest.raises(ValueError, match='a division by zero'):\n    run()",
+        "assert record.failure.detail('message') == loop.stopped(end, loop.stall_reason(1.0, 0.0))",
+        "names = record.failure.detail('message').split()",
     ],
 )
 def test_the_scan_lets_a_test_read_a_kind_or_a_name(snippet):
