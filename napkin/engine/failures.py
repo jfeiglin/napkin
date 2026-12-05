@@ -15,7 +15,8 @@ leaves a run.
 the program. It is no `SimulationError` and no error that a handler of the engine catches (a
 `ValueError`, an `ArithmeticError`, a `LookupError`, a `RuntimeError`), so that no handler takes it as
 a failure of the program, as a value or as a step to try again. A run that meets it stops with a
-failure of the kind `internal` (`Run._go`); anywhere else it leaves as it is.
+failure of the kind `internal` (`Run._go`), at 0 h where the plan meets it (`timeline.run`), so
+that a study of many runs goes on; anywhere else it leaves as it is.
 """
 
 from __future__ import annotations

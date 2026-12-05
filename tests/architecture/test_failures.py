@@ -10,8 +10,8 @@ A check of the engine on its own work that fails is a fault of the engine (`Inte
 failure of the program. The tests here also fail when a module of the engine asserts (`assert`,
 `AssertionError`), when it makes a `ValueError` where no public function refuses an argument
 (`ARGUMENTS`) or a `SimulationError` of the kind `internal`, when a handler other than the boundary
-of a run catches a fault (`HANDLERS`), and when a fault does not stop a run with the kind `internal`,
-or does not leave `Plan.of`, `run` and `methods_for` as it is.
+of a run catches a fault (`HANDLERS`), and when a fault does not stop a run with the kind `internal`
+(at 0 h where the plan meets it), or does not leave `Plan.of` and `methods_for` as it is.
 """
 
 import ast
@@ -198,9 +198,6 @@ _LIBRARY = (
     'declared solver gives what it refuses the kind solve_refused (`declared.py`)'
 )
 ARGUMENTS = {
-    'napkin/engine/continuous/system.py::step_cap': (
-        'a configuration whose longest step is not finite: `Numerics` (napkin/program) lets it through'
-    ),
     'napkin/engine/estimators.py::mean_interval': 'fewer than two samples',
     'napkin/engine/estimators.py::quantile_interval': 'a quantile outside 0 to 1',
     'napkin/engine/failures.py::SimulationError.__init__': 'a kind that KINDS does not have',
@@ -286,6 +283,9 @@ def test_the_scan_finds_an_assertion_and_a_value_error(body, found):
 # Any other handler lets it leave: one that catches every exception tests it first and raises it
 # again (`if isinstance(problem, InternalFault): raise`).
 HANDLERS = {
+    'napkin/engine/timeline/__init__.py::run': (
+        'the boundary of a run at its plan: a failure of the kind internal at 0 h (`run.refused`)'
+    ),
     'napkin/engine/timeline/run.py::Run._go': 'the boundary of a run: a failure of the kind internal',
 }
 
@@ -425,18 +425,23 @@ def test_a_fault_that_a_run_meets_stops_it_there_with_the_kind_internal(monkeypa
     assert record.histories and record.trace[-1] == failure
 
 
-def test_a_check_of_the_plan_that_fails_leaves_plan_of_and_run_as_a_fault_of_the_engine():
+def test_a_check_of_the_plan_that_fails_stops_the_run_at_0_h_with_the_kind_internal():
     """A formula reads a path that names nothing: the check of a program refuses it, and a test gives
     the plan the program unchecked (`Builder.program`). The plan finds it in its check of what the
-    check of the program holds: a fault of the engine, not a refusal of the plan, which leaves `Plan.of`
-    and `run` as it is."""
+    check of the program holds: a fault of the engine, not a refusal of the plan, which leaves
+    `Plan.of` as it is. A run gives it as its failure, of the kind `internal`, at 0 h with no history
+    (`run.refused`), as it gives any other failure of its plan."""
     builder = _tank()
     builder.entity('m', build.value('seen', 'L', build.formula(build.named('nobody').water)))
     program, configuration = builder.program(), Configuration(Request(4))
-    for make in (Plan.of, run):
-        with pytest.raises(InternalFault) as stopped:
-            make(program, configuration)
-        assert 'm.seen' in str(stopped.value)
+    with pytest.raises(InternalFault) as stopped:
+        Plan.of(program, configuration)
+    assert 'm.seen' in str(stopped.value)
+    record = run(program, configuration)
+    failure = record.failure
+    assert (failure.t, failure.kind, failure.detail('kind')) == (0, 'failure', 'internal')
+    assert 'm.seen' in failure.detail('message')
+    assert record.histories == () and record.trace == (failure,)
 
 
 def test_a_check_of_the_engine_that_fails_is_no_method_that_cannot_hold_a_set(monkeypatch):
