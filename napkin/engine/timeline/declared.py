@@ -46,7 +46,8 @@ a budget exceeded, a numerical failure) stops the run there, naming the solver, 
 time, before a trigger or a report can read a partial answer: nothing of the failed solve is
 published. Where the hard constraints have no answer and the solver does not name every flow of its
 set, the message also names those flows, at the values of local sharing that the problem fixes, and
-the rows that they meet (`Former.kept_words`).
+the rows that they meet (`Former.kept_words`). The failure (`solve_failed`) gives the name of the
+failure of the solve and its step in its details (`solve`, `step`).
 """
 
 from __future__ import annotations
@@ -208,6 +209,7 @@ class DeclaredWay(Way):
                 f'the solver {declared.id} cannot answer at t = {digits(t)} h: {failure}'
                 + (f'; {words}' if words else ''),
                 kind='solve_failed',
+                details={'solve': failure.name, 'step': failure.step},
             ) from None
         return found.x
 

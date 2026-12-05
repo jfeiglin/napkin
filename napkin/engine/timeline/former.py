@@ -571,7 +571,7 @@ class Former(Sharing):
         met = np.flatnonzero(abs(arrays.A[:, columns]).sum(axis=1) > 0)
         rows = ', '.join(_row_name(arrays.row_keys[i]) for i in met.tolist()) or 'none'
         values = ', '.join(
-            f'{self.net.flows[f]} = {arrays.lower[j]:g}' for f, j in zip(self.kept_flows, columns)
+            f'{self.net.flows[f]} = {digits(arrays.lower[j])}' for f, j in zip(self.kept_flows, columns)
         )
         return (
             f'the flows that it does not name keep local sharing ({values}), and meet its rows ({rows}): '

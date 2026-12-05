@@ -608,12 +608,12 @@ of one that it cannot calculate.
 
 The failure entry gives the words of the failure (`detail('message')`) and its kind
 (`detail('kind')`): the name of the rule that stopped the run. A contact that misses its targets
-(`contact_residue`) also gives what it found (`placements`), and a frozen occurrence the flows that
-move its stocks (`violations`). In the engine,
-the failure is a `SimulationError` (`napkin/engine/failures.py`) with the same kind (`kind`) and
-with what it found (`details`). A test reads the kind, not the words. The message of a failure of
-the kind `solve_failed` gives the name of the failure of the solve
-([solver.md](solver.md#failure-names)).
+(`contact_residue`) also gives what it found (`placements`), a frozen occurrence the flows that
+move its stocks (`violations`), and a declared solver that cannot answer (`solve_failed`) the name
+of the failure of the solve and the step that stopped (`solve`, `step`;
+[solver.md](solver.md#failure-names)). In the engine, the failure is a `SimulationError`
+(`napkin/engine/failures.py`) with the same kind (`kind`) and with what it found (`details`). A test
+reads the kind and the details, not the words.
 
 A part that the engine does not run is a failure too, of the kind `outside`, with the part and the
 reason. Where the plan refuses the part, the run stops at 0 h, and its record holds no history and

@@ -6,6 +6,7 @@ from math import isclose
 from random import Random
 
 from napkin.engine import read, run
+from napkin.engine.solve.failures import INFEASIBLE, UNBOUNDED
 from napkin.model.compile import compile_text
 from napkin.program.record import Key
 from tests.reference.errors import Infeasible
@@ -126,12 +127,13 @@ def _observation(compiled, shape, names, reference):
     else:
         record = run(program, config)
         if record.failure is not None:
-            detail = record.failure.detail('message')
-            if record.failure.t == 0 and 'planner.dispatch' in detail:
+            failure, detail = record.failure, record.failure.detail('message')
+            if failure.t == 0 and 'planner.dispatch' in detail:
                 rank = 2 if shape == 'unbounded-spare' else 1
-                if f'unbounded in objective {rank}' in detail:
+                stop = (failure.detail('kind'), failure.detail('solve'), failure.detail('step'))
+                if stop == ('solve_failed', UNBOUNDED, f'objective {rank}'):
                     return 'unbounded', detail
-                if 'infeasible in the hard constraints' in detail:
+                if stop == ('solve_failed', INFEASIBLE, 'the hard constraints'):
                     return 'infeasible', detail
             return 'stopped', detail
         readings = [item.values[0] for item in read(record, program, [KEYS[name] for name in names], [0])]

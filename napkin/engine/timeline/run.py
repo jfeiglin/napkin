@@ -1035,7 +1035,8 @@ class Run:
             if self.arriving and self.moment.phase == 'stages':
                 self.finish_arrival()
             found = getattr(problem, 'details', {})
-            details = {field: found[field] for field in ('violations', 'placements') if field in found}
+            fields = ('violations', 'placements', 'solve', 'step')
+            details = {field: found[field] for field in fields if field in found}
             if 'placements' in details:
                 # A contact that misses its targets (`contact_residue`) rejects the entire batch. Publish
                 # the accepted incoming levels and keep any outgoing stage unrun.
