@@ -19,7 +19,6 @@ occurrence. The engine stops before the stage or the statement and gives a `Chec
 - `record`: the record so far, whose trace ends with the `pause` entry of the stop.
 - `program`, `configuration` and `breakpoints`: what the run ran; `engine`: the version of the
   engine (the SHA-256 of its code, `napkin/engine/digest.py`).
-- `stops` (`Stop`): each stop reached through the current one, to verify edits on replay.
 - `edits` (`Edit`): every edit of the run so far, each at the stop where it was made, in order.
 - `saved`: the state of the engine at the stop, in canonical bytes (`canonical.py`,
   `napkin/engine/timeline/saved.py`).
@@ -52,7 +51,7 @@ checkpoint's `state`, and a checkpoint of another program or engine version is r
 (`CheckpointError`).
 
 **The file** of a checkpoint (`napkin/engine/timeline/checkpoints.py`, `dumps` and `loads`) holds the
-program's file (`artifact.py`), the configuration, the breakpoints, the stops and the edits, and the
+program's file (`artifact.py`), the configuration, the breakpoints, the stop and the edits, and the
 saved state, each in canonical bytes, and no copy of anything else: a process that loads it makes
 the logical state and the record so far again from the saved state.
 """
@@ -172,7 +171,6 @@ class Checkpoint:
     record: record.Record
     edits: tuple[Edit, ...]
     saved: bytes
-    stops: tuple[Stop, ...]
 
     def edit(self, target, value):
         """This checkpoint with one more edit at its stop: `target` a record key, and `value` in its

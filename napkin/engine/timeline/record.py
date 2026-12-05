@@ -88,8 +88,9 @@ formula of a finished occurrence reads its frozen piece; an elapsed clock reads 
 last committed change), depth first with no recursion, and keeps what each
 evaluation read, which a report's evidence trail follows. It never reads a fitted curve of such a
 value: a fit is checked at a few points of each piece only, so it could lose a kink between two of
-them, or a yes/no that changes and changes back. Its plan replays this record's starts and captures under
-the numerical and comparison settings of its manifest (`Plan.replay`), so a value that it fits
+them, or a yes/no that changes and changes back. Its plan declares the occurrences that this record's
+trace starts, from their starts, as a restore declares those of a checkpoint (`Plan.declare_occurrence`),
+under the numerical and comparison settings of its manifest, so a value that it fits
 (`Reader.history`) has the tolerances of the run, as the recorder's fit of a formula has. A record has
 one reader, made at its first read, which every later read of it shares (`Reader.of`), and so one
 plan.
@@ -1808,12 +1809,24 @@ def in_unit(value, scale):
 
 
 def _plan_of(program, record):
-    """Rebuild the declarations and occurrence bindings owned by this record's trace, under the
-    numerical settings of its run (`Manifest.numerics`)."""
+    """The plan of a record's run under the numerical settings of its run (`Manifest.numerics`), with
+    the occurrences that its trace starts, declared from their starts as the run made them
+    (`Plan.declare_occurrence`), and the connections of their flows in the history of the endpoints
+    that they meet (`Plan.members_ever`)."""
     configuration = Configuration(Request(record.manifest.horizon), numerics=record.manifest.numerics)
     plan = Plan.of(program, configuration)
     plan.comparison_scales.update(record.manifest.comparison_scales)
-    plan.replay(record.trace)
+    for entry in record.trace:
+        if entry.kind != 'start':
+            continue
+        made = plan.declare_occurrence(
+            entry.owner, entry.detail('args'), entry.t, entry.detail('references') or ()
+        )
+        for flow in made.flows:
+            for connection in plan.flows[flow].connections:
+                for side, store in zip(SIDES, (connection.source, connection.sink)):
+                    if store is not None:
+                        plan.end_history.setdefault((store, side), []).append(connection.name)
     return plan
 
 

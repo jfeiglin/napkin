@@ -1,16 +1,15 @@
 """What a record holds and whether a run within its budget succeeds follow one rule as the run goes
-(the readiness audit of `8b3a01a`, rows 11 and 18; `program/record.py`, `Recorder`, `Breaks`,
-`store.run`).
+(the readiness audit of `8b3a01a`, rows 11 and 18; `program/record.py`, `Recorder`, `Breaks`).
 
 A limited run returns the latest check boundary whose exclusive prefix fits its piece budget.
 The record of a stock ends with the piece of its method, which gives its level at its cutoff
 (docs/design/decisions.md, change 37). A store's ledger begins with the edit that changed it. The same request has one outcome and set
-of values on a fresh run, on a store hit and on a run resumed from its checkpoint.
+of values on a fresh run and on a run resumed from its checkpoint.
 
 The rule test: random plants on lines (two tanks, a fill, a pipe whose request a stage changes, a drain,
 a count and a sum), stopped at random stages and statements of their tick, edited at random stops (a
 tank lowered or raised, the pipe's request or the count set), recorded within random budgets, to random
-horizons, of every value or of some: the three ways agree, in outcome to the time and the reason, and
+horizons, of every value or of some: the two ways agree, in outcome to the time and the reason, and
 in each value that the request holds at many times. Then the audit's two cases, worked by hand.
 """
 
@@ -21,7 +20,6 @@ from dataclasses import replace
 
 import pytest
 
-from napkin import store
 from napkin.engine.field import at_start
 from napkin.engine.timeline import Plan, Run, dumps, loads, read
 from napkin.engine.timeline.record import requested
@@ -42,7 +40,7 @@ from napkin.program.build import (
     this,
     value,
 )
-from napkin.program.checkpoint import Breakpoint, Checkpoint, Edit
+from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
 from napkin.program.record import (
     Entry,
@@ -53,7 +51,6 @@ from napkin.program.record import (
     Record,
     Unavailable,
 )
-from napkin.session import Log
 from tests.engine.resume_parity import assert_resume_parity
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
@@ -66,7 +63,6 @@ def meter(expression):
     return flow('meter', SOURCE, SINK, request=formula(expression * q(1, 'L/h')), capacity=q(1e12, 'L/h'))
 
 
-LONGEST = 4  # the horizon of the stored longer run
 PATHS = ['plant.w0', 'plant.w1', 'plant.ticks', 'plant.want', 'plant.total', 'plant.pipe.actual_rate']
 LEDGERS = ['plant.w0.external', 'plant.w1.external']
 
@@ -405,18 +401,10 @@ def charged_starts(record):
 
 @pytest.mark.parametrize('curved', [False, True], ids=['lines', 'curves'])
 @pytest.mark.parametrize('seed', range(40))
-def test_fresh_stored_and_resumed_runs_of_a_request_have_one_outcome_and_one_set_of_values(
-    seed, curved, tmp_path
-):
+def test_fresh_and_resumed_runs_of_a_request_have_one_outcome_and_one_set_of_values(seed, curved):
     rng = random.Random(seed)
     program = plant(rng, curved)
     breakpoints, edits = log(rng)
-    _, stops = fresh(program, Configuration(Request(LONGEST)), breakpoints, edits)
-    recorded_log = Log(
-        breakpoints,
-        tuple(cp.stop for cp in stops),
-        tuple(Edit(cp.stop.hit, target, new) for cp in stops for target, new in edits.get(cp.stop.hit, ())),
-    )
     for _ in range(4):
         horizon = rng.choice([0.5, 1, 1.5, 2, 2.5, 3, 4])
         keys = ()
@@ -433,21 +421,16 @@ def test_fresh_stored_and_resumed_runs_of_a_request_have_one_outcome_and_one_set
         for checkpoint in stops:
             assert checkpoint.record.failure is None, (seed, request, checkpoint.stop)
             assert checkpoint.stop.t <= alone.end, (seed, request, checkpoint.stop)
-        with store.use(tmp_path):
-            cold = store.run(program, configuration, recorded_log)
-            warm = store.run(program, configuration, recorded_log)
         later = resumed(program, configuration, breakpoints, edits)
-        assert cold == warm == alone, (seed, request, differences(alone, warm))
         times = sorted({0, horizon, *(round(rng.uniform(0, horizon), 3) for _ in range(5))})
         assert_resume_parity(program, configuration, alone, later)
         expected = held(alone, program, times)
-        for record in (warm, later):
-            found = held(record, program, times)
-            assert found.keys() == expected.keys(), (seed, request)
-            for path, values in expected.items():
-                for at, a, b in zip(times, found[path], values, strict=True):
-                    if record is warm or isinstance(a, Unavailable) or isinstance(b, Unavailable):
-                        assert same(a, b), (seed, request, path, at, a, b)
+        found = held(later, program, times)
+        assert found.keys() == expected.keys(), (seed, request)
+        for path, values in expected.items():
+            for at, a, b in zip(times, found[path], values, strict=True):
+                if isinstance(a, Unavailable) or isinstance(b, Unavailable):
+                    assert same(a, b), (seed, request, path, at, a, b)
 
 
 # ---- the audit's cases, by hand ----------------------------------------------------------------------------

@@ -68,7 +68,8 @@ def test_an_older_occurrence_selected_at_a_tied_start_keeps_its_own_reads_after_
     assert_resume_parity(source_model.program, config, machine.resume(), physical)
     assert physical.failure is None
 
-    # Freshly decoded program objects force historical plan replay even in the source-backed case.
+    # Freshly decoded program objects make the reader build its plan from the record, with the
+    # occurrences that its trace starts (`record._plan_of`), even in the source-backed case.
     # Return to the same instant after querying the future and reverse the requested path order.
     for artifact_only in (False, True):
         artifact = loads(source_model.artifact().data())

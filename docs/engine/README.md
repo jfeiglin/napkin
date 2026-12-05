@@ -439,10 +439,21 @@ A checkpoint holds these parts:
 - the logical state of the run, and the record so far;
 - the edits so far, and the saved state of the engine.
 
-Its file starts with the line `napkin checkpoint 3`. It holds the program's file, the configuration,
-the breakpoints, the stops, the edits and the saved state, in canonical bytes, and no copy of the
+Its file starts with the line `napkin checkpoint 4`. It holds the program's file, the configuration,
+the breakpoints, the stop, the edits and the saved state, in canonical bytes, and no copy of the
 record or of the logical state: `loads` makes the run again from the saved state, which gives them
-(`timeline/checkpoints.py`). To edit a run and resume it:
+(`timeline/checkpoints.py`).
+
+The saved state is the state of the run, as data (`timeline/saved.py`), with what the run added to its
+plan (`Plan.run_state`): each occurrence that it made, with its arguments, its start and its
+references, the definitions that its commits gave, the allocations and the connections present at
+its endpoints. A restore declares the occurrences again in the order in which the run made them
+(`Plan.declare_occurrence`) and reads the rest as data: nothing runs again
+([change 39](../design/decisions.md#change-39)). A state of another shape is refused by the name of the
+part or the field that differs. A reader declares the occurrences that the trace of its record starts
+in the same way.
+
+To edit a run and resume it:
 
 1. Run the program with the breakpoints. The result is a `Checkpoint`.
 2. Call `checkpoint.edit(target, value)` for each change. An edit gives a live stored value a new value.
@@ -467,9 +478,10 @@ This run stops at 40 h, before the stage of `operator.decide`.
 resume without an edit, the record is the record of the uninterrupted run, bit for bit
 ([Reproducibility](../language/numerics.md#reproducibility)): every solver starts again at the
 same points, from the state of its step, which a checkpoint saves with the rest of a step that a
-moment kept (`continuous/loop.py`, `Sparse.cut`). A stage that
-stopped runs again from its start. Its draws use the same keys, so they are the same. A checkpoint of another program or another engine version is
-refused with `CheckpointError`.
+moment kept and the decision of its segment, the switches at rest included (`continuous/loop.py`,
+`Sparse.cut`, `Sparse.kept`). A stage that stopped runs again from its start. Its draws use the same
+keys, so they are the same. A checkpoint of another program or another engine version is refused
+with `CheckpointError`.
 
 If the counted pieces exceed the budget at a breakpoint, the engine returns a budget failure.
 Otherwise, it returns the checkpoint. The
@@ -487,11 +499,11 @@ the same run twice. It reuses only an identical request ([change 28](../design/d
   - the engine code
   - the versions of Python, NumPy and SciPy
   - the machine, the processor and the NumPy CPU features.
-- A run with edits also keys its edit log. A log with no edit keys as the run without it.
 - The order of the selected keys can differ. The store gives the manifest in the caller's order.
 - A different horizon, selection or budget runs again, also a shorter horizon or a smaller selection.
 - An identical request that reached its budget of pieces gives the same stored failure.
 - A run that raises an exception stores nothing.
+- A run with edits is not stored: a session that edits a run goes on from its checkpoints.
 
 The store is off until a caller turns it on. `napkin run` and `napkin sample` turn it on, and so do the
 catalogue tests and the maintainer tools. The engine, language and acceptance unit tests never use

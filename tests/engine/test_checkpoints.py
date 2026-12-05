@@ -31,6 +31,7 @@ import pytest
 
 from napkin.engine.timeline import Plan, Run, dumps, loads, paused, read, resume, run
 from napkin.engine.timeline.plan import COMPONENT, DECLARED, FAMILY, LINES, SPARSE
+from napkin.engine.timeline.saved import OBJECTS, decoded
 from napkin.program.artifact import Artifact, value_of
 from napkin.program.build import (
     SINK,
@@ -694,7 +695,7 @@ def test_a_breakpoint_where_a_run_cannot_stop_is_refused_by_name():
 
 
 def test_the_file_of_a_checkpoint_holds_what_the_run_ran_and_its_saved_state():
-    """The file holds the program's file, the configuration, the breakpoints, the stops and the edits,
+    """The file holds the program's file, the configuration, the breakpoints, the stop and the edits,
     and the saved state, and no copy of the record or of the logical state: the process that loads it
     makes those again from the saved state, and they are the checkpoint's (`timeline/checkpoints.py`,
     "The file of a checkpoint")."""
@@ -702,7 +703,7 @@ def test_the_file_of_a_checkpoint_holds_what_the_run_ran_and_its_saved_state():
     checkpoint = Run(Plan.of(case.program, case.configuration), case.breakpoints).run()
     data = dumps(checkpoint)
     header, engine, program, _ = data.split(b'\n', 3)
-    assert header == b'napkin checkpoint 3'
+    assert header == b'napkin checkpoint 4'
     assert engine == b'engine ' + checkpoint.engine.encode()
     assert program == b'program %d' % len(Artifact(case.program).data())
     assert data.endswith(b'state %d\n' % len(checkpoint.saved) + checkpoint.saved)
@@ -712,7 +713,7 @@ def test_the_file_of_a_checkpoint_holds_what_the_run_ran_and_its_saved_state():
 
 
 def test_another_format_or_a_damaged_checkpoint_is_refused_by_name():
-    with pytest.raises(CheckpointError, match='format 2; this napkin reads format 3'):
+    with pytest.raises(CheckpointError, match='format 2; this napkin reads format 4'):
         loads(b'napkin checkpoint 2\n{"$": "Checkpoint"}')
     with pytest.raises(CheckpointError, match='not a napkin checkpoint'):
         loads(b'{"$": "Breakpoint"}')
@@ -730,6 +731,27 @@ def test_another_format_or_a_damaged_checkpoint_is_refused_by_name():
     cut = data[: -len(saved)].replace(b'state %d\n' % len(saved), b'state %d\n' % (len(saved) - 1))
     with pytest.raises(CheckpointError, match='a damaged checkpoint: its state'):
         loads(cut + saved[:-1])
+
+
+def test_a_state_of_another_shape_is_refused_by_the_name_of_what_differs():
+    """Canonical bytes of a state that lacks a part or a field of the state that `save` gives are
+    refused by its name, not by an error of the restore (`saved._parts`)."""
+    case = family()
+    checkpoint = Run(Plan.of(case.program, case.configuration), case.breakpoints).run()
+    parts = decoded(checkpoint.saved)
+
+    def loaded(state):
+        return loads(dumps(replace(checkpoint, saved=value_bytes(state, OBJECTS))))
+
+    assert loaded(parts) == checkpoint
+    with pytest.raises(CheckpointError, match=r'its state: a state has the parts plan, run, .* not run, '):
+        loaded(parts[1:])
+    (name, fields), *rest = parts
+    assert fields[-1][0] == 'moving'
+    with pytest.raises(CheckpointError, match='its state: the part plan of a state has no field moving'):
+        loaded(((name, fields[:-1]), *rest))
+    with pytest.raises(CheckpointError, match='its state: the part plan of a state is a tuple of'):
+        loaded(((name, 'moving'), *rest))
 
 
 def test_a_checkpoint_resumes_only_its_own_run():

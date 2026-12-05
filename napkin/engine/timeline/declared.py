@@ -282,27 +282,36 @@ class DeclaredWay(Way):
 
         The solver keeps the problem that it settled on and its answer (`Ways.last`), which serve
         again, unsolved, where the problem is that one, as formed or with the bounds released that
-        the kept answer moves off. A solve that runs is traced once, as one of the run's, with the
-        branch inputs and the notes of the problem of its answer (`_formed`), not of a problem formed
-        after it; the test of a tie of an answer reads its problem too (`_face_rates`). Gives the answer
-        (flows, results), the lower and upper faces retained by that answer, and the arrays of its
-        problem."""
+        the kept answer moves off. The kept answer is tested at the flags of the problem as formed.
+        Where the problem with those bounds released is the kept one, the kept answer is tested again
+        at it, its own problem, and serves only where the same stores leave; else the solver answers
+        the problem as formed, as where no released problem is the kept one. The trace shows only what
+        the run did: the ties of a test where the solver uses its answer (`_tied`), and a solve that
+        runs once, as one of the run's, with the branch inputs and the notes of the problem of its
+        answer (`_formed`), not of a problem formed after it; the test of a tie of an answer reads its
+        problem too (`_face_rates`). Gives the answer (flows, results), the lower and upper faces
+        retained by that answer, and the arrays of its problem."""
         ways, sid = self.run.ways, self.declared.id
         problem, arrays, signature, traced = self._formed(t, low, high)
         last = ways.last.get(sid)
         # A kept answer of other unknowns (a flow joined or left since) answers no problem here.
         if last is not None and len(last[1]) == len(arrays.keys):
             answer = self._values(arrays, last[1])
-            # The kept answer is tested at the flags of the problem as formed.
-            leaving = self._moved(answer[0], low ^ high, low, arrays, inward=True)
+            ties = []
+            leaving = self._moved(answer[0], low ^ high, low, arrays, ties, inward=True)
             if last[0] == signature:
+                self._tied(ties)
                 self._trace_answer(t, traced, solved=False)
                 return answer, low & ~leaving, high & ~leaving, arrays
             if leaving.any():
                 released = self._formed(t, low & ~leaving, high & ~leaving)
                 if released[2] == last[0]:
-                    self._trace_answer(t, released[3], solved=False)
-                    return answer, low & ~leaving, high & ~leaving, released[1]
+                    ties = []
+                    again = self._moved(answer[0], low ^ high, low, released[1], ties, inward=True)
+                    if np.array_equal(again, leaving):
+                        self._tied(ties)
+                        self._trace_answer(t, released[3], solved=False)
+                        return answer, low & ~leaving, high & ~leaving, released[1]
         x = self._solved(t, problem, arrays)
         # The release rule of every method (`surfaces.held_flags`), with the problem formed and solved
         # again whenever the flags change. A store on both of its bounds stays there.
@@ -323,7 +332,7 @@ class DeclaredWay(Way):
                 solved['flags'] = (full_low.copy(), full_high.copy())
                 solved['answer'] = (again[2], found, self._values(again[1], found))
                 solved['arrays'], solved['traced'] = again[1], again[3]
-            return self._face_rates(solved['answer'][2][0], watched, solved['arrays'], publish=True)
+            return self._used_rates(solved['answer'][2][0], watched, solved['arrays'])
 
         one_low, one_high = held_flags(
             low & ~pinned, high & ~pinned, nets, lambda i: self.stores[i], *self._who()
@@ -338,24 +347,40 @@ class DeclaredWay(Way):
         """The words of this solver in the failure of `surfaces.held_flags`."""
         return f'the solver {self.declared.id} has no answer that holds', 'its answer'
 
-    def _moved(self, flows, stores, low, arrays, inward):
+    def _moved(self, flows, stores, low, arrays, ties, inward):
         """The flags of the stores of `stores` (each on its lower bound where `low` holds, else on its
         upper) that the values of the flows, an answer of the problem whose arrays are `arrays`, move
         off their bound (`inward`) or past it, by more than the common departure margin on total
-        traffic."""
+        traffic. The ties of the test go to `ties` (`_face_rates`)."""
         if not stores.any():
             return stores
-        net = self._face_rates(flows, stores, arrays, publish=True)
+        net = self._face_rates(flows, stores, arrays, ties=ties)
         off = np.where(low, net, -net)
         return stores & (off > 0 if inward else off < 0)
 
-    def _face_rates(self, flows, held, arrays, requests=None, *, publish=False):
+    def _tied(self, ties):
+        """Publish the ties of a test of an answer that the solver uses (`_face_rates`): the trace shows
+        only what the run did, not the test of a kept answer that does not serve (`_settled`)."""
+        for tie in ties:
+            record_tie(self.recorder, self.former.t, *tie)
+
+    def _used_rates(self, flows, held, arrays):
+        """`_face_rates` of an answer that the solver uses, with its ties in the trace (`_tied`)."""
+        ties = []
+        rates = self._face_rates(flows, held, arrays, ties=ties)
+        self._tied(ties)
+        return rates
+
+    def _face_rates(self, flows, held, arrays, requests=None, *, ties=None):
         """The signed rate allowed to take each stock away from a held face, from the values of the
         flows: an answer of the problem whose arrays are `arrays` (`Problem.arrays`). Its test of a tie
         reads the values that this problem fixes or bounds, so it reads the problem of the answer, not
         the last problem that the former formed (a problem formed after the answer: `_settled`). The
         requests are the former's (`Former.requests`), unless given: those of every problem formed at
-        the time of the answer, which do not depend on the flags (`Former.asked`)."""
+        the time of the answer, which do not depend on the flags (`Former.asked`). A test that the
+        roundoff of the rates leaves unresolved is a tie: where `ties` is a list, it goes there, as
+        what `record_tie` publishes after the time, and the caller publishes the ties of an answer that
+        the solver uses (`_tied`)."""
         requests = self.former.requests if requests is None else requests
         carried = self.physical_rates(flows, requests)
         inward, outward = self._totals(carried)
@@ -390,8 +415,8 @@ class DeclaredWay(Way):
             # is known to its own roundoff.
             error = sum(math.ulp(float(carried[c])) for c in legs)
             result[i], unresolved = released_exactly(incoming, outgoing, error)
-            if unresolved and publish:
-                record_tie(self.recorder, self.former.t, self.stores[i], delta[i], traffic[i], error)
+            if unresolved and ties is not None:
+                ties.append((self.stores[i], delta[i], traffic[i], error))
         return result
 
     def physical_rates(self, flows, requests=None):
@@ -433,7 +458,7 @@ class DeclaredWay(Way):
                 if (low and slope < 0) or (high and slope > 0):
                     selected = np.zeros(len(self.stores), dtype=bool)
                     selected[s] = True
-                    if self._face_rates(self.value, selected, arrays, publish=True)[s]:
+                    if self._used_rates(self.value, selected, arrays)[s]:
                         raise SimulationError(
                             f'{store}: the solver {self.declared.id} moves it past its bound at {t:g} h',
                             kind='past_bound',
@@ -962,7 +987,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             try:
                 answered['answer'] = self.answer(t, low, high)
                 flows, _, arrays, _ = answered['answer']
-                return self._face_rates(flows, watched, arrays, publish=True)
+                return self._used_rates(flows, watched, arrays)
             finally:
                 self.trial = None
 

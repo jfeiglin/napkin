@@ -39,7 +39,12 @@ A solver decides only what it names ([change 19](../design/decisions.md#change-1
   of that answer. The solver can form a problem with a store released and then not answer it
   (`DeclaredWay._settled`): the trace does not show the notes of that problem (`DeclaredWay._formed`).
   The test of a tie of an answer at the bound of a store reads the problem of that answer too: a rate
-  that this problem holds fixed is exact (`DeclaredWay._face_rates`).
+  that this problem holds fixed is exact (`DeclaredWay._face_rates`). The trace shows the ties of a
+  test only where the solver uses the answer that it tests (`DeclaredWay._tied`). Before its kept
+  answer serves again, the solver tests it at the problem as formed. Where the answer serves that
+  problem with the stores released that it moves off, the solver tests it again at that problem, its
+  own. The answer serves only if the same stores leave; if not, the solver answers the problem as
+  formed (`DeclaredWay._settled`).
 - If these fixed rates leave the hard rows of the solver no answer, the run stops with the kind
   `solve_failed`. The message names the solver, each flow that it does not name with its rate, and
   the rows that those flows meet (`Former.kept_words`). If local sharing has no rate for such a

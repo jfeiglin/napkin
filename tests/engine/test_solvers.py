@@ -17,8 +17,10 @@ endpoint, or that of the sweeps past the limit of the search), the trace shows t
 answer of the solver, as it does for local sharing: the note of the problem of that answer, not of a
 problem with a store released that the solver formed and did not answer. The test of a tie of an
 answer reads the problem of that answer too: a store at the edge of the release test stays on its bound
-or leaves it as the values of that problem decide, with no tie. A store that the answer moves off its
-bound is released at once and the problem solved again. The polish of an answer is
+or leaves it as the values of that problem decide, with no tie. The trace shows a tie only of an answer
+that the solver uses: a kept answer that does not serve leaves no tie, and a kept answer that serves a
+problem with a store released is tested again at that problem, its own. A store that the answer moves
+off its bound is released at once and the problem solved again. The polish of an answer is
 relative to each unknown's own size: a small requested delivery survives it, and an idle pipe with a
 small capacity stays idle.
 
@@ -38,6 +40,7 @@ import pytest
 from napkin.engine import read, run, sharing
 from napkin.engine.solve.failures import INFEASIBLE
 from napkin.engine.timeline import Plan
+from napkin.engine.timeline.declared import DeclaredWay
 from napkin.engine.timeline.run import Run
 from napkin.program.build import (
     SINK,
@@ -822,57 +825,163 @@ def test_the_trace_shows_the_notes_of_the_problem_of_the_answer_not_of_a_release
         assert all(name in note for name in ('first.water', 'second.water', 'pipes.there', 'pipes.back'))
 
 
+def held_level(record, program, oracle, stock, at):
+    """(the level of a stock less its residue in the record, its level in the reference interpreter) at
+    the end of the run, `at`. The engine keeps a held stock on its bound and books the net of its legs
+    as its residue; the reference posts that net to the stock (docs/design/decisions.md, change 37)."""
+    owner, name = stock.split('.')
+    level = values(record, program, stock, (at,))[0] - dict(record.manifest.residues).get(stock, 0.0)
+    return level, float(value_at(oracle, program, Key(owner, (name,)), Fraction(at)))
+
+
+@pytest.mark.parametrize('idle', [True, False], ids=['a flow joins', 'no flow joins'])
 @pytest.mark.parametrize(
     'feed, leaves',
     [(1 + 2e-12, False), (math.nextafter(1 + 2e-12, 2), True)],
     ids=['below the edge', 'above the edge'],
 )
-def test_the_test_of_a_tie_reads_the_problem_of_the_answer_not_of_a_released_problem(feed, leaves):
+def test_the_test_of_a_tie_reads_the_problem_of_the_answer_not_of_a_released_problem(feed, leaves, idle):
     """A feed of a little more than 1 L/h fills the empty tank `first`, which passes it on to the empty
     basin by `onward` (asks 2 L/h). The solver names a fill of `first`, which asks and carries at most
     `asked`, and the outflow `out` of the basin (asks 1 L/h); the feed and `onward` keep local sharing.
     The basin's net, the feed less 1 L/h, is at the edge of the release test: 1e-12 of its traffic of
     2 L/h. Just below the edge the basin stays on its bound, and just above it the basin leaves it. At
     0 h each rate at the basin is a value that the problem fixes or asks, so the test decides exactly,
-    with no tie. At 1 h an event sets `asked` to 3 L/h, and an idle flow joins the tank: the problem of
-    that round has other unknowns than the kept answer, and the solver answers it (both stores leave
-    their bounds). In the next round of the same time, a second event sets `asked` to 0 again. No time
-    passes, so both stores are on their bounds again, and the kept answer moves them off: the solver
-    forms the problem with them released, which is not the problem of the kept answer, and then solves
-    the problem with them held (`DeclaredWay._settled`). Its answer is that of 0 h, and its test of a
-    tie reads its own problem, not the released one (where `onward` is fixed at 2 L/h): the basin stays
-    on its bound or leaves it as at 0 h, and the trace has no tie."""
+    with no tie. At 1 h an event sets `asked` to 3 L/h.
+
+    Where an idle flow joins the tank then, the problem of that round has other unknowns than the kept
+    answer, and the solver answers it (both stores leave their bounds). In the next round of the same
+    time, a second event sets `asked` to 0 again. No time passes, so both stores are on their bounds
+    again, and the kept answer moves them off: the solver forms the problem with them released, which
+    is not the problem of the kept answer, and then solves the problem with them held
+    (`DeclaredWay._settled`). Its answer is that of 0 h, and its test of a tie reads its own problem,
+    not the released one (where `onward` is fixed at 2 L/h).
+
+    Where no flow joins, the solver tests the kept answer of 0 h at the problem of 1 h. There `onward`
+    is fixed at 2 L/h, so the rate of `onward` in that answer is not exact, and the test of the basin
+    is a tie. That answer moves no store off, so it does not serve, and the solver answers the problem
+    of 1 h: the trace does not show the tie of a test of an answer that does not serve.
+
+    In each case the basin stays on its bound or leaves it as at 0 h, the trace has no tie, and the
+    rates and the level are those of the reference interpreter."""
     b = Builder(UNITS)
     first = b.entity('first', value('water', 'L', 0, lower=0, upper=10)).water
     basin = b.entity('basin', value('water', 'L', 0, lower=0, upper=10)).water
     asked = formula(this.asked)
-    spare = flow('spare', SOURCE, first, request=q(0, 'L/h'), capacity=q(0, 'L/h'))
-    pipes = b.entity(
-        'pipes',
+    parts = [
         value('asked', 'L/h', 0),
         flow('fill', SOURCE, first, request=asked, capacity=asked),
         flow('feed', SOURCE, first, request=q(feed, 'L/h'), capacity=q(feed, 'L/h')),
         flow('onward', first, basin, request=q(2, 'L/h')),
         flow('out', basin, SINK, request=q(1, 'L/h')),
-        event('open', after(q(1, 'h'), assign(this.asked, q(3, 'L/h')), start(this.shut), start(this.idle))),
         event('shut', after(q(0, 'h'), assign(this.asked, q(0, 'L/h')))),
-        event('idle', spare, after(q(2, 'h'))),
-    )
+    ]
+    opened = [assign(this.asked, q(3, 'L/h')), start(this.shut)]
+    if idle:
+        spare = flow('spare', SOURCE, first, request=q(0, 'L/h'), capacity=q(0, 'L/h'))
+        parts.append(event('idle', spare, after(q(2, 'h'))))
+        opened.append(start(this.idle))
+    pipes = b.entity('pipes', *parts, event('open', after(q(1, 'h'), *opened)))
     parts = [given('fill', named('pipes').fill), given('out', named('pipes').out)]
     parts += [solve_for(local.fill.actual_rate), solve_for(local.out.actual_rate)]
     b.entity('provider', solver('plan', *parts))
     b.setup(start(pipes.open))
-    program = b.finish()
-    record = run(program, Configuration(Request(2)))
+    program, configuration = b.finish(), Configuration(Request(2))
+    record = run(program, configuration)
     assert record.failure is None
     answered = [(entry.t, entry.round) for entry in record.entries('solve', 'provider.plan')]
     assert answered == [(0, 0), (1, 1), (1, 2)]
+    assert [entry for entry in record.entries('settle') if entry.detail('departure') is not None] == []
+    oracle, failed = run_of(program, configuration)
+    assert failed is None
     for name, rate in (('fill', 0), ('feed', feed), ('onward', feed), ('out', 1)):
-        assert values(record, program, f'pipes.{name}.actual_rate', (0, 1, 1.5)) == (rate, rate, rate)
+        key = Key('pipes', (name, 'actual_rate'))
+        assert values(record, program, key, (0, 1, 1.5)) == (rate, rate, rate)
+        assert [float(value_at(oracle, program, key, at)) for at in (0, 1, Fraction(3, 2))] == [rate] * 3
     net = feed - 1 if leaves else 0.0
     expected = (net, 1.5 * net, 2 * net)
     assert values(record, program, 'basin.water', (1, 1.5, 2)) == pytest.approx(expected, rel=1e-12, abs=0)
+    # The reference reads the feed as the decimal that writes it: its net is that of the float to an
+    # ulp of 1 L/h.
+    level, reference = held_level(record, program, oracle, 'basin.water', 2)
+    assert level == pytest.approx(reference, rel=0, abs=1e-15)
+
+
+@pytest.mark.parametrize(
+    'out, leaves',
+    [(math.nextafter(0.999999999998, 2), False), (0.999999999998, True)],
+    ids=['below the edge', 'above the edge'],
+)
+def test_a_kept_answer_serves_a_released_problem_only_where_its_own_problem_releases_the_same_stores(
+    out, leaves, monkeypatch
+):
+    """The empty basin has a fill (the solver names it and maximizes it; at most 3/2 L/h), a spill (the
+    solver names it and holds it at 0; it asks 2 L/h) and a drain into the empty tank (not named; it
+    asks 3/2 L/h within 1 L/h). The outflow `out` of the tank (named) asks a little less than 1 L/h, so
+    the tank's net is at the edge of the release test. With the basin on its bound, local sharing
+    splits the fill between the spill and the drain, so the problem fixes the drain below 1 L/h. With
+    the basin free, the problem fixes the drain at its capacity, 1 L/h.
+
+    At 0 h the answer moves the basin off its bound, and the solver solves again with the basin free.
+    Below the edge, that answer holds the tank, and the solver keeps it. Above the edge, it moves the
+    tank off too, and the solver solves again with both stores free. In round 1, an event writes the
+    capacity of the fill with its own value. No time passes, so both stores are on their bounds again,
+    and the solver tests the kept answer at the problem as formed (`DeclaredWay._settled`). There the
+    drain is fixed below 1 L/h, so the rate of the drain in the answer is not exact, and the test of
+    the tank is a tie.
+
+    Below the edge, the problem with the basin released is the problem of the kept answer. The solver
+    tests the answer again at that problem, where each rate at the tank is exact: the same stores
+    leave (the basin only), so the kept answer serves, with no solve. Above the edge, that problem is
+    not the problem of the kept answer, and the solver answers the problem as formed. In each case the
+    trace has no tie, and the rates and the levels are those of the reference interpreter."""
+    settled = []
+    original = DeclaredWay._settled
+
+    def settle(way, t, low, high):
+        settled.append((t, bool(low.all())))
+        return original(way, t, low, high)
+
+    monkeypatch.setattr(DeclaredWay, '_settled', settle)
+    b = Builder(UNITS)
+    basin = b.entity('basin', value('water', 'L', 0, lower=0, upper=10)).water
+    tank = b.entity('tank', value('water', 'L', 0, lower=0, upper=10)).water
+    pipes = b.entity(
+        'pipes',
+        value('cap', 'L/h', 1.5),
+        flow('fill', SOURCE, basin, request=q(0.5, 'L/h'), capacity=formula(this.cap)),
+        flow('spill', basin, SINK, request=q(2, 'L/h'), capacity=q(2, 'L/h')),
+        flow('drain', basin, tank, request=q(1.5, 'L/h'), capacity=q(1, 'L/h')),
+        flow('out', tank, SINK, request=q(out, 'L/h')),
+        event('poke', after(q(0, 'h'), assign(this.cap, q(1.5, 'L/h')))),
+    )
+    pipe, rates = named('pipes'), (local.fill.actual_rate, local.spill.actual_rate, local.out.actual_rate)
+    parts = [given('fill', pipe.fill), given('spill', pipe.spill), given('out', pipe.out)]
+    parts += [solve_for(rate) for rate in rates]
+    parts += [constraint(local.spill.actual_rate <= q(0, 'L/h')), maximize(local.fill.actual_rate)]
+    b.entity('provider', solver('plan', *parts))
+    b.setup(start(pipes.poke))
+    program, configuration = b.finish(), Configuration(Request(1))
+    record = run(program, configuration)
+    assert record.failure is None
+    # Both rounds of 0 h settle the set from both stores on their bounds.
+    assert settled == [(0, True), (0, True)]
+    answered = [(entry.t, entry.round) for entry in record.entries('solve', 'provider.plan')]
+    assert answered == ([(0, 0), (0, 1)] if leaves else [(0, 0)])
     assert [entry for entry in record.entries('settle') if entry.detail('departure') is not None] == []
+    oracle, failed = run_of(program, configuration)
+    assert failed is None
+    for name, rate in (('fill', 1.5), ('spill', 0), ('drain', 1), ('out', out)):
+        key = Key('pipes', (name, 'actual_rate'))
+        assert values(record, program, key, (0, 0.5)) == (rate, rate)
+        assert [float(value_at(oracle, program, key, at)) for at in (0, Fraction(1, 2))] == [rate, rate]
+    assert values(record, program, 'basin.water', (0.5, 1)) == (0.25, 0.5)
+    net = 1 - out if leaves else 0.0
+    assert values(record, program, 'tank.water', (0.5, 1)) == pytest.approx((net / 2, net), rel=1e-12, abs=0)
+    # The reference reads `out` as the decimal that writes it: its net is that of the float to an ulp
+    # of 1 L/h.
+    level, reference = held_level(record, program, oracle, 'tank.water', 1)
+    assert level == pytest.approx(reference, rel=0, abs=1e-15)
 
 
 def test_flows_that_a_solver_does_not_name_can_leave_its_rows_no_answer_and_the_run_stops_by_name():

@@ -135,12 +135,12 @@ def cli(root, seed, differences):
         number = Decimal(token)
         writable = number.is_finite() and 0 <= number <= base
         label = f'play.{token}'
-        before = session.log
+        before = session.checkpoint.edits
         try:
             play.edited(session, 'box.n', token)
         except ValueError:
             expect(differences, label, 'refused', 'accepted' if writable else 'refused')
-            expect(differences, label + '.edits', session.log.edits, before.edits)
+            expect(differences, label + '.edits', session.checkpoint.edits, before)
         else:
             expect(differences, label, 'accepted', 'accepted' if writable else 'refused')
             if writable and token == inside:

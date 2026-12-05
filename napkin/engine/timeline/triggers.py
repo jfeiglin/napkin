@@ -357,7 +357,7 @@ class Triggers:
         releases = []
         for live in run.occurrences.waiting():
             step = live.plan.event.steps[live.step]
-            node = run.occurrences.node(step.test, live.plan.scope, step.origin)
+            node = run.plan.bound(step.test, live.plan.scope, step.origin)
             if self.holds(node):
                 releases.append((live, step.origin, self.near(node, step.origin, t)))
         self.check()
@@ -461,7 +461,7 @@ class Triggers:
                 found.append((('reset', index), state.plan.reset[1]))
         for live in run.occurrences.waiting():
             step = live.plan.event.steps[live.step]
-            found.append((('gate', live.id), run.occurrences.node(step.test, live.plan.scope, step.origin)))
+            found.append((('gate', live.id), run.plan.bound(step.test, live.plan.scope, step.origin)))
         for index, (_, _, node) in enumerate(self.plan.checks):
             found.append((('assert', index), node))
         return found

@@ -22,10 +22,11 @@ a closed form, the reference interpreter, the reference of high precision
 | `test_repro_models.py` | `slide`, `order_one_tank`, `order_two_tanks`, `tier`, `big_legs`, `big_legs_scaled`, `refuse`, `remedy_formula`, `remedy_copy`, `soft_request`, `tangent` |
 | `test_repro_feedback.py` | `goal_plain`, `goal_max`, `logistic`, `relay` and the four `pulse` models, against the reference of high precision |
 | `test_repro_scripts.py` | `window.py`, `boundary_150.py`, `component_refusals.py`, `uncaught_refusals.py`, `front_ends.py`, `oracle_rises.py`, and a declared solver over 21 stocks that move (section 3.8) |
-| `test_repro_resume.py` | `resume.py` on washington_dc (a `deep` test), and `models/resume_rest.scn`, a small model with a Sparse set |
+| `test_repro_resume.py` | `resume.py` on washington_dc (a `deep` test), `models/resume_rest.scn`, a small model with a Sparse set, and `models/resume_relay.scn`, `relay` with stops while its stock rests on the switch |
 
-`models/` holds a copy of each model of `docs/audit/repro/`, and `resume_rest.scn`. `repro.py`
-compiles a model and runs it with the method that the plan chooses. No test patches the engine.
+`models/` holds a copy of each model of `docs/audit/repro/`, `resume_rest.scn` and
+`resume_relay.scn`. `repro.py` compiles a model and runs it with the method that the plan
+chooses. No test patches the engine.
 
 Section 6.7 of the audit lists code that models can reach and that only synthetic tests ran.
 `test_reachable_code.py` runs the code of each row with a model, as text in the file. The answers come

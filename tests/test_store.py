@@ -1,15 +1,13 @@
 """The run store (`napkin/store.py`): a stored record is the fresh record, bit for bit; the key covers
-what a run computes from and its request; a different request has its own entry; a failure is stored; a run with
-edits is stored under its log, which its key digests with the code that plays it; a process waits
-for a run that another holds; writes are atomic; the size limit removes the least recently used
+what a run computes from and its request; a different request has its own entry; a failure is stored; a
+process waits for a run that another holds; writes are atomic; the size limit removes the least recently used
 files, and then each lock file that has no entry and that no process holds; the key names the
 version of each library that a run imports; and a run calls only code of the files that its key
 digests, the one digest of the engine (`napkin/engine/digest.py`) that a checkpoint names too. The
 tests see what the store did on disk: a run that it holds reads its entry, and a run that it does not
 hold writes one (`tests.store_entries.on_disk`). The values are worked by hand:
 the tank fills at its median rate, 2 L/h, so it holds 2 L for each hour; the dispatch of change 15
-(`examples.pump_dispatch`) waits once unattended, and sends its one spare when its order is edited
-to SEND."""
+(`examples.pump_dispatch`) stops before its switch."""
 
 from __future__ import annotations
 
@@ -32,10 +30,10 @@ from napkin.engine import digest, read
 from napkin.engine.digest import engine_digest
 from napkin.engine.timeline import run as fresh
 from napkin.model.compile import compile_text
-from napkin.program.checkpoint import Breakpoint, CheckpointError
-from napkin.program.config import SAMPLED, Configuration, Request
+from napkin.program.checkpoint import Breakpoint
+from napkin.program.config import SAMPLED, Configuration, ConfigurationError, InputValue, Quantity, Request
 from napkin.program.record import Entry, Key, Manifest, Record, Unavailable
-from napkin.session import Session, play
+from napkin.session import Session
 from tests.program.examples import DISPATCH, DISPATCH_SWITCH, EXAMPLES, UNITS, pump_dispatch
 from tests.store_entries import LONG_AGO, on_disk
 
@@ -71,19 +69,6 @@ ONE_HOUR = Configuration(Request(1))
 # What one run does to the entries of the store (`tests.store_entries.on_disk`): a run that the store
 # holds reads its entry, and a run that it does not hold writes one.
 READ, WROTE = {'read': 1, 'written': 0}, {'read': 0, 'written': 1}
-
-
-def dispatch_log(order='SEND'):
-    """The dispatch and the log of a session stopped before its switch, its order edited to `order`."""
-    program = pump_dispatch()
-    session = Session(program, ONE_HOUR, [Breakpoint(DISPATCH_SWITCH, DISPATCH)])
-    session.advance()
-    session.edit(f'{DISPATCH}.order', order)
-    return program, session.log
-
-
-def sent(record, program):
-    return read(record, program, ['sent'], [1])[0].values[0]
 
 
 def test_a_stored_record_is_the_fresh_record_bit_for_bit(tmp_path):
@@ -224,66 +209,6 @@ def test_a_failure_is_stored(tmp_path):
     assert first == WROTE and second == READ and again == failed
 
 
-def test_a_run_with_edits_is_stored_under_its_log_and_a_log_without_edits_is_the_plain_run(tmp_path):
-    """Edited to SEND, the dispatch sends one pump; unattended it sends none. The run of the log is
-    the session's run, bit for bit, and its entry keeps the log."""
-    program, log = dispatch_log()
-    with store.use(tmp_path):
-        edited, first = on_disk(tmp_path, lambda: store.run(program, ONE_HOUR, log))
-        again, second = on_disk(tmp_path, lambda: store.run(program, ONE_HOUR, log))
-        plain, third = on_disk(tmp_path, lambda: store.run(program, ONE_HOUR))
-        untouched, fourth = on_disk(tmp_path, lambda: store.run(program, ONE_HOUR, replace(log, edits=())))
-    assert first == third == WROTE and second == fourth == READ
-    assert (
-        store.fingerprint(again)
-        == store.fingerprint(edited)
-        == store.fingerprint(play(program, ONE_HOUR, log))
-    )
-    assert (sent(edited, program), sent(plain, program)) == (1, 0) and untouched == plain
-    entry = store._stored(tmp_path, store.key(program, ONE_HOUR, log))
-    assert entry['log'] == log and entry['engine'] == engine_digest()
-    assert store._stored(tmp_path, store.key(program, ONE_HOUR))['log'] is None
-
-
-def test_the_key_of_a_log_covers_its_breakpoints_its_edits_and_the_code_that_plays_it(monkeypatch):
-    """The digest of the engine covers the session's code, which plays a log. Replay validates every
-    expected stop, so the key includes these as well as breakpoints and edits."""
-    program, log = dispatch_log()
-    base = store.key(program, ONE_HOUR, log)
-    assert store.key(program, ONE_HOUR, replace(log, stops=())) != base
-    changed = [
-        store.key(program, ONE_HOUR, dispatch_log('WAIT')[1]),
-        store.key(program, ONE_HOUR, replace(log, breakpoints=(Breakpoint(DISPATCH_SWITCH),))),
-        store.key(program, Configuration(Request(1), mode=SAMPLED, seed=3), log),
-        store.key(program, ONE_HOUR),
-    ]
-    monkeypatch.setattr(store, 'engine_digest', lambda: '0' * 64)
-    changed.append(store.key(program, ONE_HOUR, log))
-    assert len({base, *changed}) == 1 + len(changed)
-    assert digest.PACKAGE / 'session.py' in digest.files()
-
-
-def test_a_log_that_does_not_play_again_stores_nothing(tmp_path):
-    program, log = dispatch_log()
-    moved = replace(log, stops=(replace(log.stops[0], t=0.5),))
-    with store.use(tmp_path), pytest.raises(CheckpointError, match='does not play again'):
-        store.run(program, ONE_HOUR, moved)
-    assert not list(tmp_path.glob('??/*.run'))
-
-
-def test_verify_plays_a_stored_log_again(tmp_path, capsys):
-    program, log = dispatch_log()
-    with store.use(tmp_path):
-        store.run(program, ONE_HOUR, log)
-    assert store.verify(tmp_path, 1) == []
-    (path,) = tmp_path.glob('??/*.run')
-    entry = store._read(path)
-    entry['log'] = dispatch_log('WAIT')[1]
-    store._write(path, entry)
-    assert store.verify(tmp_path, 1) == [path]
-    assert '1 stored runs run again, 1 differ' in capsys.readouterr().out
-
-
 def test_what_a_run_computes_from_is_in_its_key_and_no_label_is(monkeypatch):
     model = tank()
     base = store.key(model.program, model.configuration)
@@ -374,16 +299,15 @@ def held(path):
 
 def test_the_size_limit_removes_the_lock_file_of_each_entry_that_goes_and_of_no_entry(tmp_path, monkeypatch):
     """The sweep of the size limit removes the least recently used entry with its lock file, and the
-    lock file of a run that stored nothing (a log that does not play again takes its lock, then
-    raises). A lock file that a process holds stays: the run that it guards is not done."""
+    lock file of a run that stored nothing (a run of a configuration that its program cannot take takes
+    its lock, then raises). A lock file that a process holds stays: the run that it guards is not done."""
     model = tank()
-    program, log = dispatch_log()
-    moved = replace(log, stops=(replace(log.stops[0], t=0.5),))
+    refused = replace(model.configuration, inputs=(InputValue('tank', 'nothing', Quantity(1, 'L/h')),))
     with store.use(tmp_path):
         for seed in (0, 1):
             store.run(model.program, sampled(model, seed))
-        with pytest.raises(CheckpointError):
-            store.run(program, ONE_HOUR, moved)
+        with pytest.raises(ConfigurationError):
+            store.run(model.program, refused)
     first, second = sorted(tmp_path.glob('??/*.run'), key=lambda path: path.stat().st_mtime_ns)
     (kept,) = tmp_path.glob('programs/*.program')
     for age, path in enumerate((first, second, kept)):
@@ -391,7 +315,7 @@ def test_the_size_limit_removes_the_lock_file_of_each_entry_that_goes_and_of_no_
     sizes = [path.stat().st_size for path in (first, second, kept)]
     monkeypatch.setenv('NAPKIN_STORE_LIMIT', str(1.02 * sum(sizes) / 0.9 / 1e9))
     locks = tmp_path / 'locks'
-    failed = store.key(program, ONE_HOUR, moved)
+    failed = store.key(model.program, refused)
     assert {path.stem for path in locks.glob('*.lock')} == {first.stem, second.stem, failed}
     with store.use(tmp_path), store._locked(tmp_path, 'f' * 64):
         store.run(model.program, sampled(model, 2))
@@ -488,27 +412,6 @@ def test_a_run_calls_only_code_of_the_files_that_its_key_digests():
     assert package and package <= covered, sorted(package - covered)
 
 
-def test_the_run_of_a_log_calls_only_code_of_the_files_that_its_key_digests():
-    """A log played through the session and the engine's checkpoints runs code of the files that the
-    digest of the engine covers only."""
-    program, log = dispatch_log()
-    called = set()
-
-    def profile(frame, event, argument):
-        if event == 'call':
-            called.add(frame.f_code.co_filename)
-
-    sys.setprofile(profile)
-    try:
-        play(program, ONE_HOUR, log)
-    finally:
-        sys.setprofile(None)
-    files = {Path(name).resolve() for name in called}
-    package = {path for path in files if path.is_relative_to(store.PACKAGE)}
-    covered = set(digest.files())
-    assert package and package <= covered, sorted(package - covered)
-
-
 def test_the_digest_of_the_engine_covers_its_three_folders_and_four_files():
     """One digest (`napkin/engine/digest.py`): each `*.py` file of `engine/`, `program/` and `core/`,
     and `__init__.py`, `distributions.py`, `expressions.py` and `session.py`; no file of the compiler,
@@ -541,12 +444,12 @@ def test_a_byte_or_a_name_of_a_file_changes_the_digest(tmp_path):
 
 def test_a_checkpoint_and_a_stored_run_name_the_one_digest_of_the_engine(tmp_path):
     """The checkpoint of a stop names the digest that the store keys its runs by."""
-    program, log = dispatch_log()
+    program = pump_dispatch()
     session = Session(program, ONE_HOUR, [Breakpoint(DISPATCH_SWITCH, DISPATCH)])
     checkpoint = session.advance()
     with store.use(tmp_path):
-        store.run(program, ONE_HOUR, log)
-    entry = store._stored(tmp_path, store.key(program, ONE_HOUR, log))
+        store.run(program, ONE_HOUR)
+    entry = store._stored(tmp_path, store.key(program, ONE_HOUR))
     assert (
         checkpoint.engine
         == entry['engine']
@@ -591,36 +494,3 @@ def test_a_new_budget_runs_once_and_keeps_its_stop(tmp_path):
     assert first == WROTE and second == READ
     assert stopped == again == fresh(model.program, small)
     assert stopped.failure.detail('budget') == 2
-
-
-def test_cached_replay_validates_breakpoint_time(tmp_path):
-    from napkin.program.config import InputValue, Quantity
-
-    model = compile_text(
-        """scenario "Replay"
-    horizon 4 h
-plant:
-    input delay: h = 2 h
-    count: h = 0 h
-    tick = event():
-        after this.delay:
-            this.count = 1 h
-
-plant.tick.start()
-""",
-        UNITS,
-    )
-    logs = []
-    for delay in (2, 3):
-        config = replace(model.configuration, inputs=(InputValue('plant', 'delay', Quantity(delay, 'h')),))
-        session = Session(model.program, config, [Breakpoint('plant.tick.step[0]')])
-        assert session.advance().stop.t == delay
-        session.edit('plant.count', 2)
-        logs.append(session.log)
-    config = replace(model.configuration, inputs=(InputValue('plant', 'delay', Quantity(2, 'h')),))
-    with store.use(tmp_path):
-        with pytest.raises(CheckpointError, match=r'at 3 h.*at 2 h'):
-            store.run(model.program, config, logs[1])
-        assert store.run(model.program, config, logs[0]).failure is None
-        with pytest.raises(CheckpointError, match=r'at 3 h.*at 2 h'):
-            store.run(model.program, config, logs[1])
