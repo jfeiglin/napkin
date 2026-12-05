@@ -245,6 +245,22 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   what `Numerics.crossing` does ([python-api.md](docs/python-api.md)), and that a condition on a moving
   actual rate stops with `contact_uncertified` ([known-issues.md](docs/known-issues.md)). The headers of
   the audit's models say what each gives now (Z2c).
+- Changed: a `Plan` is immutable once it is made: each table is a read-only mapping, a tuple or a
+  frozenset. A run changes a plan of its own (`napkin.engine.timeline.plan.RunPlan`), which copies each
+  table that a run changes, in its order: the run's occurrences and what they declare, the definitions
+  of its commits, the allocations and connections of its endpoints, the stores that move and the
+  scales that it evaluates. A restore and a reader make one too, and a checkpoint saves its state
+  (`RunPlan.run_state`, formerly `Plan.run_state`). Many runs can start from one plan. No record or
+  reading changes (Z1b).
+- Fixed: a literal that names one member twice (`<a, b>` where `a` and `b` are the same member) stops
+  the run with `member_twice` where the run first reads it. Before, a literal in a stage of an
+  occurrence was ignored and its error stayed in the plan, so a later run of the same plan failed at
+  0 h; a literal in a statement of a trigger stopped the run at 0 h, not when the trigger fired. A
+  literal that the plan reads as it is made (an initializer, the condition or the capture of a
+  trigger) still stops the run at its start (Z1b).
+- An architecture test (`tests/architecture/test_state.py`) guards that only the constructors of `Plan`
+  and `RunPlan` write the attributes of a plan, that no module but `plan.py` changes what a plan holds,
+  and that runs, a restore and a reader leave the plan that they start from as it was made (Z1b).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
