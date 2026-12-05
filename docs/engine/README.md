@@ -444,11 +444,12 @@ the breakpoints, the stop, the edits and the saved state, in canonical bytes, an
 record or of the logical state: `loads` makes the run again from the saved state, which gives them
 (`timeline/checkpoints.py`).
 
-The saved state is the state of the run, as data (`timeline/saved.py`), with what the run added to its
-plan (`Plan.run_state`): each occurrence that it made, with its arguments, its start and its
-references, the definitions that its commits gave, the allocations and the connections present at
-its endpoints. A restore declares the occurrences again in the order in which the run made them
-(`Plan.declare_occurrence`) and reads the rest as data: nothing runs again
+The saved state is the state of the run, as data (`timeline/saved.py`), with what the run changed of
+its own plan (`RunPlan.run_state`; the plan of the program changes nothing): each occurrence that it
+made, with its arguments, its start and its references, the definitions that its commits gave, the
+allocations and the connections present at its endpoints. A restore declares the occurrences again
+in the order in which the run made them (`RunPlan.declare_occurrence`) and reads the rest as data:
+nothing runs again
 ([change 39](../design/decisions.md#change-39)). A state of another shape is refused by the name of the
 part or the field that differs. A reader declares the occurrences that the trace of its record starts
 in the same way.

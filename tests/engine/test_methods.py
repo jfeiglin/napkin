@@ -391,7 +391,7 @@ def test_a_flow_is_rigid_where_its_capacity_gives_at_most_its_request_at_every_s
     machine = Run(plan)
     record = machine.run()
     assert record.failure is None, record.failure
-    assert plan.rigid(plan.flows['tank.pipe'], machine.held) is rigid
+    assert machine.plan.rigid(plan.flows['tank.pipe'], machine.held) is rigid
     lines = machine.ways.instance_of('tank.pipe')
     assert lines.method == 'lines' and lines.closed is rigid
     water, out = read(record, model.program, ['tank.water', 'tank.out.actual_rate'], [1, 2])

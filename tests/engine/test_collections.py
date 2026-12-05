@@ -18,6 +18,7 @@ import pytest
 from napkin.engine import read, run
 from napkin.engine.timeline import Plan
 from napkin.engine.timeline.collections import Collection
+from napkin.engine.timeline.plan import RunPlan
 from napkin.program.build import (
     BOOL,
     SINK,
@@ -69,7 +70,7 @@ def test_planning_a_sum_visits_its_members_once(monkeypatch):
     b.table('sites', sites, [{'id': f's{i}'} for i in range(80)])
     b.root(value('total', 'L', formula(fsum(sites.instances.double))))
     program = b.finish()
-    plan = Plan.of(program, Configuration(Request(1)))
+    plan = RunPlan(Plan.of(program, Configuration(Request(1))))
     visits = []
     original = Collection.reads
 

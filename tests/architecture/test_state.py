@@ -1,9 +1,13 @@
-"""A run resumes from its saved state only (docs/design/decisions.md, change 39).
+"""A run resumes from its saved state only (docs/design/decisions.md, change 39), and the state of a run
+is the run's (docs/audit/README.md, merge 8).
 
-The state of a run is the run's. A `Plan` is what its constructor makes of the program and the
-configuration: no module writes an attribute of it after (what a run adds to its tables, the
-occurrences, the definitions of commits and the allocations, a checkpoint saves as data and a restore
-loads: `Plan.run_state`, `timeline/saved.py`). Only `timeline/run.py` moves the time of a run
+A `Plan` is what its constructor makes of the program and the configuration, and it changes nothing
+after: from the end of its constructor each of its tables is immutable (`plan._frozen`). A run changes
+a plan of its own (`RunPlan`), which copies each table that a run changes, in its order: what its
+occurrences add, the definitions of its commits, the allocations and the connections of its endpoints,
+the stores that move; a checkpoint saves them as data and a restore loads them (`RunPlan.run_state`,
+`timeline/saved.py`). Only the constructors of `Plan` and `RunPlan` write an attribute of a plan, and no
+module but plan.py changes what a plan holds. Only `timeline/run.py` moves the time of a run
 (`run.now`), but for the functions in `ELSEWHERE`, each with its reason. And nothing replays a run: no
 module of napkin names a replay. The tests here fail when a module breaks one of these rules.
 """
@@ -11,6 +15,17 @@ module of napkin names a replay. The tests here fail when a module breaks one of
 import ast
 import re
 from pathlib import Path
+from types import MappingProxyType
+
+from napkin.core.comparisons import Comparisons
+from napkin.core.units import UnitRegistry
+from napkin.engine.timeline import Plan, Run, dumps, loads, read
+from napkin.engine.timeline.collections import OccurrenceHistory
+from napkin.engine.timeline.floors import Floors
+from napkin.engine.timeline.plan import RunPlan
+from napkin.model.compile import compile_text
+from napkin.program.checkpoint import Breakpoint, Checkpoint
+from tests.engine.resume_parity import first_difference
 
 ROOT = Path(__file__).resolve().parents[2]
 NAPKIN = ROOT / 'napkin'
@@ -45,6 +60,41 @@ ELSEWHERE = {
         'Sparse.step': 'the end of the step that it commits',
     },
 }
+
+# The methods that change the container that they are called on, and the functions that change the
+# container that they are given first.
+CHANGES = frozenset(
+    {
+        'add',
+        'append',
+        'appendleft',
+        'clear',
+        'difference_update',
+        'discard',
+        'extend',
+        'extendleft',
+        'insert',
+        'intersection_update',
+        'pop',
+        'popitem',
+        'popleft',
+        'remove',
+        'reverse',
+        'rotate',
+        'setdefault',
+        'sort',
+        'symmetric_difference_update',
+        'update',
+    }
+)
+CHANGING = frozenset(
+    {'heapify', 'heappop', 'heappush', 'heappushpop', 'heapreplace', 'insort', 'insort_left', 'insort_right'}
+)
+# The methods that give an entry of a container, and those whose iteration gives its entries or keys,
+# and the functions whose iteration gives the entries of what they are given.
+ENTRY = frozenset({'get', 'setdefault'})
+ENTRIES = frozenset({'items', 'keys', 'values'})
+ITERATING = frozenset({'enumerate', 'iter', 'list', 'reversed', 'sorted', 'tuple', 'zip'})
 
 
 def _modules():
@@ -103,19 +153,231 @@ def _writes(tree):
             stack.append((child, inner))
 
 
+def _functions(tree):
+    """(qualified name, node) of each function of a module, and of each method of its classes: a
+    function that one of them defines is part of it."""
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield node.name, node
+        elif isinstance(node, ast.ClassDef):
+            for child in node.body:
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    yield f'{node.name}.{child.name}', child
+
+
+def _plan(node, plans):
+    """Whether `node` is a plan: the name `plan` or a local bound to a plan (`plans`), an attribute `plan`
+    of anything (`self.plan`, `run.plan`), a plan made there (`Plan(...)`, `Plan.of(...)`,
+    `RunPlan(...)`) or a copy of one."""
+    if isinstance(node, ast.Name):
+        return node.id == 'plan' or node.id in plans
+    if isinstance(node, ast.Attribute):
+        return node.attr == 'plan'
+    if isinstance(node, ast.Call):
+        made = node.func
+        if isinstance(made, ast.Attribute) and made.attr == 'of':
+            made = made.value
+        if isinstance(made, ast.Name) and made.id in ('Plan', 'RunPlan'):
+            return True
+        return (
+            isinstance(made, ast.Name)
+            and made.id == 'copy'
+            and bool(node.args)
+            and _plan(node.args[0], plans)
+        )
+    return False
+
+
+def _held(node, plans, held):
+    """Whether `node` is held by a plan: an attribute of a plan, an item or an attribute of what a plan
+    holds, an entry of it that `.get` or `.setdefault` gives, or a local bound to one of these (`held`)."""
+    if isinstance(node, ast.Name):
+        return node.id in held
+    if isinstance(node, ast.Attribute):
+        return _plan(node.value, plans) or _held(node.value, plans, held)
+    if isinstance(node, (ast.Subscript, ast.NamedExpr)):
+        return _held(node.value, plans, held)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ENTRY:
+        return _held(node.func.value, plans, held)
+    return False
+
+
+def _entries_held(node, plans, held):
+    """Whether iterating `node` gives what a plan holds: what a plan holds, its `.items()`, `.keys()` or
+    `.values()`, or one of these through `sorted`, `enumerate`, `zip` and the like."""
+    if _held(node, plans, held):
+        return True
+    if not isinstance(node, ast.Call):
+        return False
+    if isinstance(node.func, ast.Attribute) and node.func.attr in ENTRIES:
+        return _held(node.func.value, plans, held)
+    return (
+        isinstance(node.func, ast.Name)
+        and node.func.id in ITERATING
+        and any(_entries_held(arg, plans, held) for arg in node.args)
+    )
+
+
+def _names(target):
+    """The locals that a target binds: a name, or each name of a tuple or a list of targets."""
+    if isinstance(target, ast.Name):
+        return [target.id]
+    if isinstance(target, ast.Starred):
+        return _names(target.value)
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return [name for each in target.elts for name in _names(each)]
+    return []
+
+
+def _bound(function):
+    """The locals of a function bound to a plan (`plans`) and those bound to what a plan holds (`held`):
+    by an assignment, an assignment expression or the iteration of a loop or a comprehension."""
+    plans, held = set(), set()
+    while True:
+        size = len(plans), len(held)
+        for node in ast.walk(function):
+            if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
+                for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                    names = _names(target)
+                    if isinstance(target, ast.Name) and _plan(node.value, plans):
+                        plans.add(target.id)
+                    elif _held(node.value, plans, held):
+                        held.update(names)
+            elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)) and _entries_held(
+                node.iter, plans, held
+            ):
+                held.update(_names(node.target))
+        if (len(plans), len(held)) == size:
+            return plans, held
+
+
+def _changes(function):
+    """(line, what changes), in the order of the code, of each change in a function of what a plan
+    holds: an item or an attribute of it that is assigned or deleted, a method that changes it
+    (`CHANGES`), a function that changes it (`CHANGING`), an augmented assignment of a local bound to
+    it; and of each attribute of a plan that it assigns or deletes."""
+    plans, held = _bound(function)
+    found = []
+    for node in ast.walk(function):
+        for target in _targets(node):
+            if isinstance(target, (ast.Subscript, ast.Attribute)) and (
+                _held(target.value, plans, held) or _plan(target.value, plans)
+            ):
+                found.append((target, ast.unparse(target)))
+            elif isinstance(node, ast.AugAssign) and isinstance(target, ast.Name) and target.id in held:
+                found.append((target, target.id))
+        if isinstance(node, ast.Call):
+            called = node.func
+            if (
+                isinstance(called, ast.Attribute)
+                and called.attr in CHANGES
+                and _held(called.value, plans, held)
+            ):
+                found.append((node, ast.unparse(called)))
+            name = called.attr if isinstance(called, ast.Attribute) else getattr(called, 'id', None)
+            if node.args and (
+                (name in CHANGING and _held(node.args[0], plans, held))
+                or (name in ('setattr', 'delattr') and _plan(node.args[0], plans))
+            ):
+                found.append((node, f'{name}({ast.unparse(node.args[0])}, ...)'))
+    found.sort(key=lambda each: (each[0].lineno, each[0].col_offset))
+    return [(node.lineno, text) for node, text in found]
+
+
 def test_no_module_writes_an_attribute_of_a_plan_after_its_construction():
-    """Plan writes its own attributes in `__init__` only (a function that `__init__` defines writes
-    none), and no other code writes an attribute of `plan` or of `<x>.plan`."""
+    """`Plan` and `RunPlan` write their own attributes in their constructors only (a function that a
+    constructor defines writes none), and no other code writes an attribute of `plan` or of
+    `<x>.plan`."""
     found = []
     for path, tree in _modules():
         where = path.relative_to(ROOT)
         for function, target in _writes(tree):
-            if path == PLAN and function.startswith('Plan.') and _named(target.value, 'self'):
-                if function != 'Plan.__init__':
+            owner = function.split('.', 1)[0]
+            if path == PLAN and owner in ('Plan', 'RunPlan') and _named(target.value, 'self'):
+                if function != f'{owner}.__init__':
                     found.append(f'{where}:{target.lineno} {function}: self.{target.attr}')
             elif _named(target.value, 'plan'):
                 found.append(f'{where}:{target.lineno} {function}: {ast.unparse(target)}')
     assert found == []
+
+
+def test_no_module_but_the_plan_changes_what_a_plan_holds():
+    """Outside plan.py nothing changes a table of a plan, or what a table holds, or an object that a plan
+    holds (its units, its floors): directly (`plan.ends[k] = ...`, `run.plan.moving.add(...)`,
+    `del plan.rankings[k]`) or through a local bound to it (`found = plan.end_flows.get(k)`,
+    `for found in plan.defined.values()`); and nothing writes an attribute of a plan. A run changes its
+    own plan through the methods of `RunPlan` (`allocate`, `present`, `moves`, `define` ...)."""
+    found = []
+    for path, tree in _modules():
+        if path == PLAN:
+            continue
+        for function, node in _functions(tree):
+            for line, change in _changes(node):
+                found.append(f'{path.relative_to(ROOT)}:{line} {function}: {change}')
+    assert found == []
+
+
+def test_the_scan_of_changes_finds_each_kind_of_change():
+    """The scan of `test_no_module_but_the_plan_changes_what_a_plan_holds` finds each change of what a
+    plan holds that the rule names, and no read."""
+    source = """
+def changes(run, plan, made):
+    run.plan.ends[k] = v
+    del plan.rankings[k]
+    plan.moving.add(store)
+    plan.end_flows.setdefault(k, []).append(name)
+    found = run.plan.end_flows.get(k)
+    found.remove(name)
+    for entries in plan.defined.values():
+        entries.append(entry)
+    for _, entries in sorted(plan.defined.items()):
+        entries.clear()
+    copied = copy(run.plan)
+    copied.values[name] = value
+    own = Plan.of(program, configuration)
+    own.flows.pop(name)
+    plan.units.comparisons = comparisons
+    plan.units.comparisons.literals.clear()
+    taken = plan._definitions
+    taken += [name]
+    heappush(plan.queue, item)
+    plan.horizon = 3
+    setattr(plan, 'horizon', 3)
+    (kept := plan.occurrences[k]).append(owner, t)
+
+
+def reads(run, plan):
+    found = run.plan.end_flows.get(k)
+    total = list(plan.values)
+    total.append(1)
+    for name in sorted(plan.values):
+        names.append(name)
+    plan.allocate(store, side, ranking)
+    plan.present(flow, joins)
+    return found[0], plan.ends.get(k), dict(plan.rankings)
+"""
+    functions = dict(_functions(ast.parse(source)))
+    changed = [change for _, change in _changes(functions['changes'])]
+    assert changed == [
+        'run.plan.ends[k]',
+        'plan.rankings[k]',
+        'plan.moving.add',
+        'plan.end_flows.setdefault(k, []).append',
+        'plan.end_flows.setdefault',
+        'found.remove',
+        'entries.append',
+        'entries.clear',
+        'copied.values[name]',
+        'own.flows.pop',
+        'plan.units.comparisons',
+        'plan.units.comparisons.literals.clear',
+        'taken',
+        'heappush(plan.queue, ...)',
+        'plan.horizon',
+        'setattr(plan, ...)',
+        '(kept := plan.occurrences[k]).append',
+    ]
+    assert list(_changes(functions['reads'])) == []
 
 
 def test_only_run_moves_the_time_of_a_run():
@@ -141,3 +403,165 @@ def test_no_module_names_a_replay():
         if re.search('replay', line, re.IGNORECASE)
     ]
     assert found == []
+
+
+# ---- a plan at run time ----------------------------------------------------------------------------
+
+UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
+
+# A run of this program changes each table of the state of a run: its occurrences declare values,
+# flows, endpoints and declared scales, and their flows join the endpoints of the yard; a stage
+# redefines a formula and gives an endpoint a new allocation twice; connected sets that occurrences
+# make move; a where reads the occurrences of an event.
+SOURCE = """scenario "What a run changes"
+    horizon 3 h
+Site:
+    input rank: number = 0
+    input weight: L/h = 1 L/h
+north: Site
+    rank = 1
+    weight = 2 L/h
+south: Site
+    rank = 2
+    weight = 3 L/h
+yard:
+    water: L = 20 L in [0 L,]
+        outflow.capacity = 3 L/h
+        outflow.allocation = priority(this.second)
+    store: L = 0 L
+    measure: L = 1 L scale 4 L
+    threshold: number = 0
+    reading = formula(2 * this.threshold)
+    flow first: this.water -> SINK
+        request = 2 L/h
+    flow second: this.water -> SINK
+        request = 4 L/h
+    flow fill: SOURCE -> this.store
+        request = formula(sum(Site.instances.where(rank >= this.threshold).weight))
+    job = event(amount: number, keep: bool):
+        tank: L = 1 L in [0 L,]
+            outflow.capacity = 1 L/h
+        held: L = this.measure scale 7 L
+        flow pour: tank -> yard.store
+            request = 1 L/h
+        after 2 h
+    kept = formula(count(this.job.occurrences.where(keep)))
+    change = event():
+        after 0.5 h:
+            this.threshold = 2
+            this.reading = formula(3 * this.threshold)
+            this.job.start(1, true)
+        after 0.5 h:
+            this.water.outflow.allocation = priority(this.first)
+            this.job.start(2, false)
+        after 1 h:
+            this.water.outflow.allocation = proportional()
+yard.change.start()
+yard.job.start(0, true)
+"""
+
+
+def _mutable(value, path):
+    """The paths of the containers that can change in a table of a plan, and in what it holds: a dict,
+    a list, a set, or a history of occurrences that an occurrence can join."""
+    if isinstance(value, (dict, list, set, bytearray)) or (
+        isinstance(value, OccurrenceHistory) and not isinstance(value.points, tuple)
+    ):
+        yield ''.join(path)
+    if isinstance(value, (dict, MappingProxyType)):
+        for key, entry in value.items():
+            yield from _mutable(entry, (*path, f'[{key!r}]'))
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        for index, entry in enumerate(value):
+            yield from _mutable(entry, (*path, f'[{index}]'))
+
+
+class _Same:
+    """An object that a plan holds, equal to that object only; it keeps the object, so that no other
+    takes its id."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def __eq__(self, other):
+        return isinstance(other, _Same) and other.value is self.value
+
+    def __hash__(self):
+        return id(self.value)
+
+    def __repr__(self):
+        return f'<the {type(self.value).__name__} at {id(self.value):#x}>'
+
+
+def _held_now(value, seen):
+    """What a table of a plan holds, entry by entry in its order, and each object as itself (`_Same`);
+    the units, the comparisons and the floors of the plan, which hold tables of their own, attribute
+    by attribute."""
+    if isinstance(value, (dict, MappingProxyType)):
+        return ('map', tuple((key, _held_now(entry, seen)) for key, entry in value.items()))
+    if isinstance(value, (list, tuple)):
+        return (type(value).__name__, tuple(_held_now(entry, seen) for entry in value))
+    if isinstance(value, (set, frozenset)):
+        return (type(value).__name__, frozenset(value))
+    if isinstance(value, OccurrenceHistory):
+        return ('history', _held_now(value.points, seen), _held_now(value.starts, seen), value.stop)
+    if isinstance(value, (UnitRegistry, Comparisons, Floors)) and id(value) not in seen:
+        seen.add(id(value))
+        return (
+            type(value).__name__,
+            tuple((name, _held_now(entry, seen)) for name, entry in vars(value).items()),
+        )
+    return _Same(value)
+
+
+def _state(plan):
+    """What a plan holds now: each of its attributes, as `_held_now` sees it."""
+    seen = set()
+    return {name: _held_now(value, seen) for name, value in vars(plan).items()}
+
+
+def test_each_table_of_a_plan_is_immutable_once_the_plan_is_made():
+    """The tables of a plan, and the tables that they hold, are immutable from the end of its
+    constructor: a mapping that reads a dict, a tuple, a frozenset, a history that no occurrence joins."""
+    model = compile_text(SOURCE, UNITS)
+    plan = Plan.of(model.program, model.configuration)
+    assert [path for name, table in vars(plan).items() for path in _mutable(table, (name,))] == []
+
+
+def test_runs_a_restore_and_a_reader_leave_the_plan_as_it_was_made(monkeypatch):
+    """Two runs of one plan, a run that stops at a breakpoint and the run that a restore makes of its
+    checkpoint, and a reader of a record each change a plan of their own (`RunPlan`): the plan that they
+    are made from holds what it held, to its units, its comparisons and its floors, and the runs of one
+    plan give one record."""
+    model = compile_text(SOURCE, UNITS)
+    plan = Plan.of(model.program, model.configuration)
+    made = _state(plan)
+    first = Run(plan)
+    record = first.run()
+    assert record.failure is None
+    own = first.plan
+    assert isinstance(own, RunPlan) and own is not plan
+    # The run changed each table of its state, in a plan of its own.
+    assert [len(own.occurrences[key]) for key in plan.occurrences] == [3, 1]
+    assert not any(plan.occurrences.values())
+    for name in ('values', 'flows', 'connections', 'ends', 'end_flows', 'end_history'):
+        assert len(getattr(own, name)) > len(getattr(plan, name)), name
+    assert own.defined and own._definitions and not plan.defined
+    assert own.rankings != plan.rankings and own.moving > plan.moving
+    assert own.comparison_scales and not plan.comparison_scales
+    assert own._member_tests and not plan._member_tests
+    assert _state(plan) == made
+    assert first_difference(record, Run(plan).run()) is None
+    live = Run(plan, (Breakpoint('yard.change.step[1]'),))
+    stop = live.run()
+    assert isinstance(stop, Checkpoint) and stop.stop.t == 1
+    assert first_difference(record, Run.restored(plan, loads(dumps(stop))).resume()) is None
+    assert first_difference(record, live.resume()) is None
+    assert _state(plan) == made
+    # A reader declares the occurrences of the record in a plan of its own, made from this one.
+    monkeypatch.setattr(Plan, 'of', classmethod(lambda cls, program, configuration: plan))
+    readings = read(
+        record, model.program, ['yard.kept', 'yard.reading', 'yard.fill.actual_rate'], [0.25, 1.5]
+    )
+    assert [reading.values for reading in readings] == [(1, 2), (0, 6), (5, 3)]
+    assert _state(plan) == made

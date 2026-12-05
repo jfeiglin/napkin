@@ -43,7 +43,7 @@ import pytest
 from napkin import store
 from napkin.engine.report import Lag, report
 from napkin.engine.timeline import read, run
-from napkin.engine.timeline.plan import Plan
+from napkin.engine.timeline.plan import Plan, RunPlan
 from napkin.engine.timeline.record import declaration, key_of
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
@@ -418,6 +418,7 @@ def ways(plan, bare=False):
     ]
     sets = plan.sets
     if bare:
+        plan = RunPlan(plan)  # the program's plan changes nothing
         for pair in unset:
             del plan.ends[pair]
         sets = plan.connect(list(plan.flows), plan.moving)

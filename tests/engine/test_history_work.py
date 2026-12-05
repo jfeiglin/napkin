@@ -77,7 +77,7 @@ yard:
         after 1 h
 """
     model = compile_text(source, UNITS)
-    plan = Plan.of(model.program, model.configuration)
+    plan = RunPlan(Plan.of(model.program, model.configuration))
     outlet = ('flows', 'yard.stock', 'outflow')
     first = plan.members(outlet)
     assert list(first) == [('flow', 'yard.tap')]

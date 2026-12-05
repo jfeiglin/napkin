@@ -4,6 +4,15 @@ A plan reads a program (`napkin/program`) and gives each value that a run holds 
 and an expression over those names: a node of `napkin/core/expr`, whose names are engine names. The
 continuous engine and the record read these names; nothing reads the spelling of a path.
 
+A plan is made once and changes nothing after: from the end of its constructor each of its tables is
+immutable (`_frozen`), so that many runs can start from one plan. A run changes a plan of its own
+(`RunPlan`), which copies each table that a run changes, in its order: what its occurrences declare
+(`RunPlan.occurrence`), the definitions that its commits give (`RunPlan.define`), the allocations
+and the connections of its endpoints (`allocate`, `present`), the stores that move (`moves`), the
+declared scales that it evaluates (`evaluated`), and what its reads find once. A checkpoint saves the
+state of the run as data and a restore loads it (`RunPlan.run_state`, `load_run_state`); a reader of
+a record declares the occurrences of the record in a plan of its own.
+
 - **Names.** A value is named by its key in the record (`record.Key`): `tank.water`,
   `sites.clinic.level`; the actual rate, the request and the capacity of a flow
   `clinic.delivery.actual_rate`, `clinic.delivery.request`, `clinic.delivery.capacity`; a value of
@@ -94,11 +103,11 @@ continuous engine and the record read these names; nothing reads the spelling of
   at the start and at each moment that changes them.
 - **Events.** Each member's events (`events`) and the triggers of each of them on it (`Trigger`,
   with its condition, captures and reset as nodes) are known from the start. An occurrence is
-  made in a run (`occurrence`): its parameters, its built-in fields `started`, `done` and `active`,
+  made in a run (`RunPlan.occurrence`): its parameters, its built-in fields `started`, `done` and `active`,
   its locals and the requests and capacities of its flows are values named under its id
   (`tank.receive#0.remaining`), its flows and their legs take the next creation numbers, and its
   bare names are its `Frame`. A restore and a reader declare the occurrences that a run made from
-  their ids, arguments, starts and references (`declare_occurrence`).
+  their ids, arguments, starts and references (`RunPlan.declare_occurrence`).
 - **Statements.** Each expression and path of the statements and steps is bound once (`bound`,
   `resolved`): those of the setup and of the triggers when the plan is made, those of the steps of an
   occurrence when the plan declares it. So what a statement names (a draw, a reduction, the time of a
@@ -127,7 +136,7 @@ continuous engine and the record read these names; nothing reads the spelling of
 
 - **Definitions.** A commit that gives a formula, a request or a capacity `= formula(...)` gives it
   a new definition from then on, and a number written to a request or a capacity that was a formula
-  captures it (`define`): what reads it reads the new one, and the trace keeps each definition
+  captures it (`RunPlan.define`): what reads it reads the new one, and the trace keeps each definition
   (the detail `defines` of a commit), from which a reader reads the value of each time
   (`definitions_of`).
 
@@ -145,6 +154,7 @@ from bisect import bisect_right
 from copy import copy
 from dataclasses import dataclass, replace
 from itertools import pairwise
+from types import MappingProxyType
 
 from ...core import expr as nodes
 from ...core.comparisons import Binding
@@ -607,7 +617,8 @@ class Occurrence:
 
 class Plan:
     """See the module. `values` are in the order of the program: the root's, then each template's
-    members in their order; `draws`, `flows` and `sets` likewise."""
+    members in their order; `draws`, `flows` and `sets` likewise. Once made, a plan changes nothing:
+    each of its tables is immutable (`_frozen`), and a run changes a copy of its own (`RunPlan`)."""
 
     def __init__(self, program, configuration):
         self.program, self.configuration = program, configuration
@@ -759,6 +770,8 @@ class Plan:
         for trigger in self.triggers:
             self._bind(trigger.body, trigger.scope)
         self._making = False
+        for name, value in list(vars(self).items()):
+            setattr(self, name, _frozen(value))
 
     def comparison_quantity(self, name, lookup=None):
         """The value's unit, its floor and the formula that supplies its value now (`lookup(name)` gives
@@ -3182,35 +3195,37 @@ class RunPlan(Plan):
         self.units.comparisons = plan.units.comparisons.copied(self.units, self.comparison_quantity)
         self.floors = plan.floors.copied(self)
         # What its occurrences add, and the state of the run besides (`run_state`).
-        self.comparison_scales = dict(plan.comparison_scales)
-        self.values, self.draws, self.flows = dict(plan.values), dict(plan.draws), dict(plan.flows)
-        self.distributions, self.collections = dict(plan.distributions), dict(plan.collections)
-        self.changed, self.changed_of = dict(plan.changed), dict(plan.changed_of)
-        self.described, self.described_of = dict(plan.described), _lists(plan.described_of)
-        self.ends, self.rankings = dict(plan.ends), dict(plan.rankings)
-        self.connections, self._parts = dict(plan.connections), dict(plan._parts)
-        self._numbers = dict(plan._numbers)
-        self.frames, self._stores, self._derived = dict(plan.frames), dict(plan._stores), dict(plan._derived)
+        self.comparison_scales = plan.comparison_scales.copy()
+        self.values, self.draws, self.flows = plan.values.copy(), plan.draws.copy(), plan.flows.copy()
+        self.distributions, self.collections = plan.distributions.copy(), plan.collections.copy()
+        self.changed, self.changed_of = plan.changed.copy(), plan.changed_of.copy()
+        self.described, self.described_of = plan.described.copy(), _lists(plan.described_of)
+        self.ends, self.rankings = plan.ends.copy(), plan.rankings.copy()
+        self.connections, self._parts = plan.connections.copy(), plan._parts.copy()
+        self._numbers, self.frames = plan._numbers.copy(), plan.frames.copy()
+        self._stores, self._derived = plan._stores.copy(), plan._derived.copy()
         self.shared, self.stocks, self._set_ends = set(plan.shared), set(plan.stocks), set(plan._set_ends)
         self.moving = set(plan.moving)
         self.occurrences = {key: found.copied() for key, found in plan.occurrences.items()}
         self.defined, self._definitions = _lists(plan.defined), list(plan._definitions)
         self.end_flows, self.end_history = _lists(plan.end_flows), _lists(plan.end_history)
+        # The errors of the setup, and each that a literal of an occurrence adds (`_literal`).
+        self.failures = list(plan.failures)
         # What an occurrence declares passes through these, as it did as the plan was made; the makers
         # of what it declares wait on `_declared` until its values are known (`end_of`).
-        self._given, self._copies = dict(plan._given), list(plan._copies)
+        self._given, self._copies = plan._given.copy(), list(plan._copies)
         self._busy, self._declared = set(plan._busy), []
         # What its reads find once.
-        self._nodes, self._points = dict(plan._nodes), dict(plan._points)
-        self._member_tests = dict(plan._member_tests)
-        self._expanded, self._expansions = dict(plan._expanded), dict(plan._expansions)
-        self._fixed_lookups, self._fixed_filters = dict(plan._fixed_lookups), dict(plan._fixed_filters)
-        self._members, self._shared = dict(plan._members), dict(plan._shared)
-        self._chosen_of = dict(plan._chosen_of)
-        self._collection_points, self._places = dict(plan._collection_points), dict(plan._places)
-        self._end_points = dict(plan._end_points)
+        self._nodes, self._points = plan._nodes.copy(), plan._points.copy()
+        self._member_tests = plan._member_tests.copy()
+        self._expanded, self._expansions = plan._expanded.copy(), plan._expansions.copy()
+        self._fixed_lookups, self._fixed_filters = plan._fixed_lookups.copy(), plan._fixed_filters.copy()
+        self._members, self._shared = plan._members.copy(), plan._shared.copy()
+        self._chosen_of = plan._chosen_of.copy()
+        self._collection_points, self._places = plan._collection_points.copy(), plan._places.copy()
+        self._end_points = plan._end_points.copy()
         known, found = plan._settings_index
-        self._settings_index = (dict(known), _lists(found))
+        self._settings_index = (known.copy(), _lists(found))
 
     # ---- what the run changes of its endpoints and its stores ---------------------------------------
 
@@ -3559,6 +3574,25 @@ class RunPlan(Plan):
 def _lists(table):
     """A copy of a table of lists, with a copy of each list: the same entries, in the same order."""
     return {key: list(entries) for key, entries in table.items()}
+
+
+def _frozen(value):
+    """A table of a plan made immutable, with the same entries in the same order: a dict a mapping that
+    reads it (`MappingProxyType`), a list a tuple, a set a frozenset, a history of occurrences one that
+    no occurrence joins, and each table that it holds so; anything else as it is, a tuple that holds
+    no table included."""
+    if isinstance(value, dict):
+        return MappingProxyType({key: _frozen(entry) for key, entry in value.items()})
+    if isinstance(value, list):
+        return tuple(_frozen(entry) for entry in value)
+    if isinstance(value, set):
+        return frozenset(value)
+    if isinstance(value, OccurrenceHistory):
+        return OccurrenceHistory(tuple(value.points), tuple(value.starts), value.stop)
+    if isinstance(value, tuple):
+        found = tuple(_frozen(entry) for entry in value)
+        return value if all(made is entry for made, entry in zip(found, value)) else found
+    return value
 
 
 _VISITING = Expanded(frozenset({'<visiting>'}))

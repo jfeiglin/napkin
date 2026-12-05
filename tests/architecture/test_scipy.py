@@ -33,6 +33,7 @@ ADAPTER = 'napkin/engine/continuous/scipy_adapter.py'
 # None of these is a SciPy object. A new reader goes in this list with what it reads.
 VARS = {
     'napkin/engine/failures.py': 'a `SimulationError`, which pickle takes with its kind',
+    'napkin/engine/timeline/plan.py': 'a `Plan`: the tables that it makes immutable, and a run copies',
     'napkin/engine/timeline/way.py': 'the classes of a way (`Way.state`)',
     'napkin/program/artifact.py': 'the modules of the program, for their records',
     'napkin/program/canonical.py': 'an object of a class that its caller lists (`saved.OBJECTS`)',
