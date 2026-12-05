@@ -215,7 +215,9 @@ unit, declare a `scale`.
 ## Contacts and placement
 
 A **contact** is the time at which a stock reaches a bound or a threshold between two scheduled
-times. The engine locates it to the crossing tolerance in time.
+times. The engine places it as [Where a change is placed](#where-a-change-is-placed) says: at its
+root, to within 4 units of the float epsilon times (1 h + the time), and a change of a trigger's
+condition to within the crossing tolerance (`crossing`, [Numerical settings](#numerical-settings)).
 
 - A contact joins a nearby **moment** only when two tests pass. Its located time is within the
   crossing tolerance of the moment. The stock at the time of the moment is within its own band of
@@ -383,7 +385,7 @@ The configuration of a run holds its numerical settings. A model sets only the s
 | `atol_factor` | 1e-10 | Sets the absolute tolerance for a stock as a fraction of its scale. It also affects the comparison factor. |
 | `max_step` | 1 h | The step cap. `resolution` sets it for the default run. Its meaning depends on the method ([methods.md](../engine/methods.md#integration-tolerances)): on Component, the interval at which the engine reads the roots and the rates inside a long step; on MovingDeclared, the longest step of the solver. Sparse does not read it. |
 | `max_evaluations` | 2,000,000 | The most evaluations of the rates in one run |
-| `crossing` | 1e-8 h | The tolerance in time of a crossing, and the least time between two moments that the engine tells apart |
+| `crossing` | 1e-8 h | The least time between two moments that the engine tells apart. A time at most this after a moment is due at the moment, and a contact this close to a moment joins it ([Contacts and placement](#contacts-and-placement)). The engine places a change of a trigger's condition or of a keyed read to within it, and a stock's arrival at a bound closer, at its root ([Where a change is placed](#where-a-change-is-placed)). A run whose solver takes 1,000 steps in a row, each shorter than it, stops (`chattering`). |
 
 The engine chooses its own steps. A run that needs finer steps on Component or MovingDeclared sets
 `max_step`.

@@ -238,6 +238,31 @@ print(record.failure)
 None
 ```
 
+### The time between two moments
+
+`Numerics.crossing`, 1e-8 h by default, is the least time between two moments that a run tells
+apart. Unlike the limits and the budgets above, it shapes the answers of a run:
+
+- A time at most `crossing` after a moment is due at that moment, so a stage or a horizon whose time
+  carries the roundoff of a value computed elsewhere joins it. A contact within `crossing` of a
+  moment joins the moment where its stock is within its band of the threshold
+  ([language/numerics.md](language/numerics.md#contacts-and-placement)).
+- The engine places a change of a trigger's condition, and of the entry that a keyed read selects,
+  to within `crossing`. It places the arrival of a stock at a bound at its root, to within 4 units of
+  the float epsilon times (1 h + the time), whatever `crossing` is
+  ([language/numerics.md](language/numerics.md#where-a-change-is-placed)). The record places each
+  change of a yes/no that it fits to within `crossing`.
+- A run whose solver takes 1,000 accepted steps in a row, each shorter than `crossing`, stops with
+  `chattering`. An evaluation of the rates that fails in a step no longer than `crossing` stops the
+  run.
+
+It is a setting as the tolerances of integration are: a time that a run computes in floats carries
+roundoff, so the engine tells two moments apart only from a least time, above that roundoff and below
+the shortest time that a model means between two moments. No statement of the language and no flag of
+a command sets it: a Python caller sets it with `dataclasses.replace` on `configuration.numerics`, as
+`max_evaluations` above. A run under another `crossing` can group other moments, and so give other
+answers. The run store keeps a run under its whole configuration, this setting included.
+
 ## read
 
 ```text

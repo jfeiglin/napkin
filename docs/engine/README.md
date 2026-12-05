@@ -551,7 +551,7 @@ factor is `Numerics.comparison_factor`, the larger of `rtol` and `atol_factor`.
 | Comparison band | `max(rtol, atol_factor) × max(scale, \|a\|, \|b\|)`: by default 1e-9 times the largest of the scale and the two operands | Every comparison of two numbers, in every evaluator ([change 29](../design/decisions.md#change-29)). |
 | Conservation allowance | `atol_factor × scale` | The amounts of a frozen stock. A start value and the retirement of an occurrence's stock take the band of a residue ([change 37](../design/decisions.md#change-37)). |
 | Integration accuracy | `rtol`, and `atol_factor` times the scale of each stock | The numerical methods ([methods.md](methods.md#integration-tolerances)). |
-| Crossing tolerance | `crossing`, 1e-8 h | The time of a contact or a crossing, and the time between two moments. |
+| Crossing tolerance | `crossing`, 1e-8 h | The time between two moments, and the time of a change of a trigger's condition or of a keyed read. An arrival at a bound is placed closer, at its root ([where a change is placed](../language/numerics.md#where-a-change-is-placed)). |
 | Step cap | `max_step`, 1 h, or the `resolution` of the scenario | The interval at which a numerical method reads its conditions, and its field, inside a long step ([methods.md](methods.md#integration-tolerances)). |
 
 No configuration sets the tolerances and the limits of the numerical methods themselves. They are
