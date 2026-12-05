@@ -2075,7 +2075,8 @@ class _Checker(Resolver):
         except (units.ExpressionError, ArithmeticError):
             broken = self.broken_rule(expression.node, names)
             if broken is not None:
-                self.fail(broken[0], where, f'{what}, `{nodes.notation(expression.node)}`: {broken[1]}')
+                code, rule = broken
+                self.fail(code, where, f'{what}, `{nodes.notation(expression.node)}`: {rule}')
             return None
         if expected is None or actual.compatible(expected):
             return actual

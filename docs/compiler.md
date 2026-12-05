@@ -429,7 +429,9 @@ Each rule is written once
 ([audit 3.9](audit/README.md#39-the-two-front-ends-accept-different-programs)): the analysis refuses
 by a rule of the program only through a function of `check`, or by a rule of its own of the table.
 `tests/architecture/test_front_ends.py` lists the rules of the analysis's own, with the reason of
-each, and fails when the analysis refuses with a code of the checker's in another way.
+each, and fails when the analysis refuses with a code of the checker's in another way. It reads
+every code with which the checker refuses, also one that a function of the checker takes as an
+argument, and fails on a refusal of the checker whose code it cannot read.
 
 **The rules of a declared solver.** `program/solvers.py` defines them once, and `Builder.finish`
 applies them to every program:
