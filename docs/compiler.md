@@ -641,7 +641,8 @@ The kinds at which a run can stop are `event`, `stage`, `gate`, `trigger`, `assi
 table and keeps the program's bytes.
 
 **The identity** of a program is its digest (`Artifact.digest`), the SHA-256 of its canonical bytes.
-A checkpoint names its program by this digest.
+The file of a checkpoint holds the program's file itself (`napkin/engine/timeline/checkpoints.py`), so
+a process that loads it needs nothing else to run the program again.
 
 ```python
 import napkin

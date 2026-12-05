@@ -360,7 +360,7 @@ at `[0, 0]` or full or empty stocks make several rates depend on one another
 (`napkin/engine/timeline/network.py`). [docs/language/flows-and-solvers.md](../language/flows-and-solvers.md)
 gives the rules of local allocation.
 
-Amended by [change 36](#change-36) and [change 44](#change-44).
+Amended by [change 36](#change-36) and [change 44](#change-44) (which rule E supersedes for local sharing).
 
 ### Change 3
 
@@ -902,7 +902,9 @@ an oversubscribed store) is not limited by the store: it is served in full where
 is less. The old programs did the same. The amount is below the roundoff of the store, so no reading
 shows it, and the guard allows it.
 
-Amended by [change 44](#change-44).
+Amended by [change 44](#change-44). Superseded by rule E ([change 36](#change-36)): since the second step
+of E2 (2271a35), local sharing forms no linear program, and each share reaches the oracle's at every
+scale (`tests/engine/test_program_units.py`).
 
 ### Change 36
 
@@ -1021,8 +1023,9 @@ applies it, and package D2c removes the exact ledger.
   legs. The record holds the total residue of each stock.
 - The amounts of the legs are for the record only. They never make a level.
 - The exact ledger goes. So do its reconciliation (`napkin/engine/timeline/stocks.py`), the decimal
-  amounts and the quadrature (`napkin/engine/continuous/transfers.py`), and its hooks in the rate
-  functions of four methods.
+  amounts and the quadrature of the legs (`napkin/engine/continuous/transfers.py`), and its hooks in
+  the rate functions of four methods. One quadrature stays, for the amount that a curved rate carries
+  through a finished occurrence after it retires (`certified_amount`, `Occurrences.carried`).
 
 **What it amends.**
 
@@ -1173,6 +1176,16 @@ event, and a flow of an event, has its declared scale, else the size of its decl
 for each occurrence: also a formula of an occurrence, while it runs and after it freezes. The rules
 are in [numerics.md](../language/numerics.md#how-a-floor-goes-through-an-expression).
 
+**Amendment, 2026-12-05: what the engine does.** The plan finds every floor once, when it is built,
+from the program alone (`napkin/engine/timeline/floors.py`, `Plan.comparison_quantity`). A declared
+scale that reads a value is evaluated once, when the run starts (`Plan.comparison_scales`). The program
+file holds no floor, and the checker calculates none: one mechanism serves the floors that the program
+fixes and those that read an input of the run. This replaces "The program holds the floor" above and
+"at compile time wherever the program fixes the operands" in the amendment of 2026-12-04. What stays is
+the aim of the decision: no floor depends on the state of the run, nothing carries a scale through the
+formulas during the run, and the reference interpreter applies the same rules
+(`tests/reference/evaluate.py`).
+
 ### Change 41
 
 **napkin calls HiGHS through `highspy`.** The owner, 2026-12-03. Package H1 applies it.
@@ -1304,6 +1317,12 @@ values (`_rational_lp` of `tests/reference/order.py`) and those of the library o
 them; the integration of the stocks carries that to a curve 8·10⁻¹⁰ apart and one check time more
 or less. Each of the 434 programs of the half-year run is within 1.2·10⁻¹⁴ of its exact answer.
 
+**Superseded for local sharing by rule E.** Since the second step of E2 (2271a35), local sharing finds
+the states of rule E exactly (`napkin/engine/sharing.py`, [change 36](#change-36)) and forms no
+program: `former.Sharing.program` and `network.Instant._general` are gone, and the solve library
+answers only the declared solvers. What this change says of the one builder and the one fair order
+holds for the declared solvers.
+
 Amended by [change 45](#change-45).
 
 ### Change 45
@@ -1363,8 +1382,9 @@ the remedies of review e6 (`docs/audit/reviews/e6-declared-solve.md`, F2 and F6)
   held at its level. A later program of its tier can raise it, and then a held claim of its part
   falls by that dual times the rise, in served fraction. The flow with legs of change 44, which
   takes 2·10⁻⁹ or 10⁻⁷ L/h beside a use that asks 100 L/h, has a dual of 2·10⁻¹¹ or 10⁻⁹: it is
-  served in full, and the use gets about 2·10⁻⁹ or 10⁻⁷ L/h less than its share
-  (`tests/engine/test_program_units.py`, still marked xfail). From 10⁻⁶ L/h both get the exact
+  served in full, and the use gets about 2·10⁻⁹ or 10⁻⁷ L/h less than its share (a strict xfail of
+  `tests/engine/test_program_units.py` when this was written; since rule E, local sharing solves no
+  program, and the test asserts the exact share). From 10⁻⁶ L/h both get the exact
   share. The duals of a basis are exact now, but HiGHS stops at a basis that is optimal to its
   tolerance, so a dual of 10⁻⁹ or less does not prove that the claim is at its level.
 - **Each failure of the solve path has a name.** A singular basis, a status that says nothing of the

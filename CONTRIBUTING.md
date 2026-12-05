@@ -289,8 +289,7 @@ about 10 seconds. Make a slower test smaller, or mark it `deep`.
   seed. A transformation changes how a model is written or run, but not what it means.
 - Some of the transformations are these: another spelling of the units (`small_unit`), a split of a
   stage (`split`), and the Python builder (`builder`). Others load the program file (`artifact`),
-  stop and resume the run (`checkpoint`), use another method (`sparse`), or move each read of the
-  ledger (`roundoff`).
+  stop and resume the run (`checkpoint`), or use another method (`sparse`).
 - Each transformation must keep the physical readings and the order of the events. The test
   compares each one with the reference interpreter.
 - The regular tier runs seed k with transformation k modulo the number of transformations, for 300

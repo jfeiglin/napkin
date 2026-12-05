@@ -150,9 +150,9 @@ libraries.
 | Library | What napkin uses it for | Where |
 | --- | --- | --- |
 | SciPy `Radau` | The integrator of the continuous engine. The integration loop makes each instance and drives it one step at a time, for Component, Sparse and MovingDeclared. `solvers.py` gives the helpers that the loop and the methods share. | `napkin/engine/continuous/loop.py`, `napkin/engine/solvers.py` |
-| HiGHS, through its Python interface `highspy` ([change 41](decisions.md#change-41)) | The linear programs of the sharing at a bound, and the instance of each solve of the solve library (each declared solver, and local sharing) | `napkin/engine/solve/highs.py`, `napkin/engine/solve/kept.py` |
+| HiGHS, through its Python interface `highspy` ([change 41](decisions.md#change-41)) | The instance of each solve of the solve library, which answers each declared solver. Local sharing solves no linear program: it finds the states of rule E exactly ([change 36](decisions.md#change-36)) | `napkin/engine/solve/highs.py`, `napkin/engine/solve/kept.py` |
 | `qdldl` | The LDL' factorization of the final distance step of a declared solver ([change 18](decisions.md#change-18)) | `napkin/engine/solve/distance.py` |
-| SciPy `quad` | The amount that a curved rate moves over an interval | `napkin/engine/continuous/transfers.py` |
+| SciPy `quad` | The amount that a curved rate carries through a finished occurrence after it retires (`certified_amount`, `Occurrences.carried`). The level of a stock is the float of its method, with no quadrature ([change 37](decisions.md#change-37)) | `napkin/engine/continuous/transfers.py` |
 | mpmath | A reference for closed forms, in the tests only | `tests/` |
 
 The dependencies of the package are `highspy`, `jsonschema`, `numpy`, `qdldl` and `scipy` (`pyproject.toml`).

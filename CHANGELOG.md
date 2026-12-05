@@ -708,11 +708,12 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   the same band to a move. A stock whose traffic is many orders above its own scale still holds its
   level only to the roundoff of that traffic ([known issues](docs/known-issues.md)) (D2f).
 - The exact ledger is deleted: its reconciliation (`stocks.py` from 1,025 to 116 lines), the decimal
-  amounts and the quadrature of `continuous/transfers.py`, the placement rows of declared solvers, its
-  shapes in the record (`BalancePoint`, `History.charged_pieces`, the `Fraction` pieces) and its fields
-  in the saved state of a checkpoint, and the test hooks `LEDGER_PROBE` and `probed()` (audit 6.4). The
-  budget of a history counts every piece. The tests that probed the ledger test the rules of every
-  record. No record changes (D2c).
+  amounts and the quadrature of the legs in `continuous/transfers.py` (one quadrature stays, for what a
+  finished occurrence carries), the placement rows of declared solvers, its shapes in the record
+  (`BalancePoint`, `History.charged_pieces`, the `Fraction` pieces) and its fields in the saved state of
+  a checkpoint, and the test hooks `LEDGER_PROBE` and `probed()` (audit 6.4). The budget of a history
+  counts every piece. The tests that probed the ledger test the rules of every record. No record
+  changes (D2c).
 - A stored number whose start value misses its range only by the band of the value at its bound
   starts on the bound, as a write does; past the band the run stops, as before. A local of an
   occurrence takes the same test, where any amount outside its range stopped it. An infinite start
