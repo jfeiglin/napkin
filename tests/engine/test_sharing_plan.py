@@ -56,7 +56,9 @@ def held_part(request):
 
 def test_a_part_that_asks_nothing_gets_its_targets_and_counts_as_solved():
     instant = held_part([-0.0, 0.0, 0.0, 0.0, 0.0])
-    assert instant.parts([0]) == [[0, 1, 2]]
+    # The legs ask nothing, so they cannot carry flow (`network.carrying`): the flow with legs is in no
+    # part, and the pipe and the route make the part.
+    assert instant.parts([0]) == [[0, 1]]
     found = instant.values()
     assert found.tolist() == [0.0, 0.0, 0.0]
     assert instant.selected == 1

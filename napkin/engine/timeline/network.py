@@ -21,6 +21,12 @@ flow takes the least offer of its points. The flows that share no point are inde
 instant cuts the flows into **coupled parts**: a store at its lower bound with outflows, or at its
 upper bound with inflows, couples the flows of its connections, and so does an endpoint of two
 connections or more that has a capacity or a request. A part is solved alone (`Instant.values`).
+The structure of local sharing is that of the connections that can carry flow at the instant
+(`carrying`). A connection that cannot carry (a capacity of zero, of its own or of an endpoint that it
+meets; a leg that asks nothing) carries nothing: it couples no flow, it is in no part, it is no
+member of a point and it does not count at its endpoints (an endpoint of one connection that can carry
+and some that cannot shares with no other). So a closed pipe changes no part and no value of the
+other flows.
 
 The capacity of an endpoint that a leg of a route meets holds the positive part of the route's rate.
 The request of such an endpoint has no answer (`no_request`): the run stops with a failure that names
@@ -95,15 +101,24 @@ def carrying(net, request, capacity, end_capacity):
     """Whether each connection can carry flow at the instant: its capacity and the capacity of each
     endpoint that it meets are above zero, and a leg asks something (it carries its request times
     its flow's fraction). The structure of sharing is that of these connections, found again at each
-    instant (re-audit row 05): the structure of an instant of local sharing (`Instant._structure`), and
-    the priority classes and layers of a declared solver (`Network.ranking`, `solver_layers`). A closed
-    valve passes no layer and takes no place in a priority."""
+    instant (re-audit row 05): the coupled parts of local sharing and the points of rule E (`Instant`),
+    and the priority classes and layers of a declared solver (`Network.ranking`, `solver_layers`). A
+    closed valve is in no part, passes no layer and takes no place in a priority."""
     found = np.asarray(capacity, dtype=float) > 0
     if end_capacity is not None:
         for side, (met, stores) in enumerate(net.met):
             found[met] &= end_capacity[side][stores] > 0
     found[net.legs] &= request[net.legs] > 0
     return found
+
+
+def _counts(net, carries):
+    """The connections that can carry flow (`carries`) at each endpoint, by side and store, as
+    `Network.counts` counts them all."""
+    count = len(net.stores)
+    return np.stack(
+        [np.bincount(ends[carries & (ends >= 0)], minlength=count) for ends in (net.source, net.sink)]
+    )
 
 
 def physical_capacities(net, capacity, rows, lower, upper):
@@ -369,30 +384,42 @@ class Instant:
         self.net, self.asked = network, asked
         self.lower, self.upper = lower, upper
         net = network
+        # The connections that can carry flow at the instant (`carrying`): the structure of local
+        # sharing is theirs. A connection that cannot carry is in no part and no point of rule E.
+        self.carries = carrying(net, asked.request, asked.capacity, asked.end_capacity)
+        self.every = bool(self.carries.all())
+        # The connections that can carry flow at each endpoint, by side and store.
+        self.counts = net.counts if self.every else _counts(net, self.carries)
         # A connection's capacity within those of the endpoints that it alone serves, and the
-        # largest request of those endpoints.
-        self.capacity, self.extra = sharing.lone_ends(net, asked)
+        # largest request of those endpoints; zero where it cannot carry.
+        self.capacity, self.extra = (
+            sharing.lone_ends(net, asked)
+            if self.every
+            else sharing.lone_ends(net, asked, self.carries, self.counts)
+        )
         self.selected = 0  # the parts that the general path of sharing solved, not a closed form
         # (a flow, the words) of each part whose answer is not the one state of rule E (`sharing.general`),
         # which the trace shows (`Lines._noted`, `Sparse._noted_sharing`, `DeclaredWay._trace_answer`)
         self.notes = []
-        self.carries = carrying(
-            net, asked.request, asked.capacity, asked.end_capacity
-        )  # the connections that can carry flow at the instant
         self._full = None  # the value of each flow, for the nets of a part's stores (`_nets`)
 
     # ---- the coupled parts ----------------------------------------------------------------------
 
+    def ends_of(self, side, s):
+        """The connections of the endpoint (side, s) that can carry flow at the instant (`carrying`)."""
+        found = self.net.ends[side].of(s)
+        return found if self.every else found[self.carries[found]]
+
     def couples(self, s):
         """Whether store s couples all of its connections: it rests on a bound that they meet."""
-        counts = self.net.counts
+        counts = self.counts
         return bool((self.lower[s] and counts[OUT][s]) or (self.upper[s] and counts[IN][s]))
 
     def end_couples(self, side, s):
         """Whether an endpoint couples its connections: two or more, with a capacity or a request."""
         asked = self.asked
         return bool(
-            self.net.counts[side][s] >= 2
+            self.counts[side][s] >= 2
             and (math.isfinite(asked.end_capacity[side][s]) or asked.end_request[side][s] > 0)
         )
 
@@ -401,9 +428,12 @@ class Instant:
         return [int(f)] if net.plain else net.conns.of(f).tolist()
 
     def coupled(self, f):
-        """Whether flow f shares a row or a claim with another flow, or meets a store at its bound."""
-        net = self.net
+        """Whether flow f shares a row or a claim with another flow, or meets a store at its bound,
+        through a connection that can carry flow."""
+        net, carries = self.net, self.carries
         for c in self._connections(f):
+            if not carries[c]:
+                continue
             for side, s in ((OUT, net.source[c]), (IN, net.sink[c])):
                 if s >= 0 and (self.couples(s) or self.end_couples(side, s)):
                     return True
@@ -411,21 +441,24 @@ class Instant:
 
     def part(self, seed):
         """The coupled part that holds flow `seed`, as sorted flow numbers. Each store that couples
-        its connections, and each endpoint that couples its own, is gone through once."""
-        net = self.net
+        its connections, and each endpoint that couples its own, is gone through once, by the
+        connections that can carry flow: a flow that cannot carry is a part of its own."""
+        net, carries = self.net, self.carries
         seen, stack, through = {int(seed)}, [int(seed)], set()
         while stack:
             f = stack.pop()
             for c in self._connections(f):
+                if not carries[c]:
+                    continue
                 for side, s in ((OUT, int(net.source[c])), (IN, int(net.sink[c]))):
                     if s < 0 or (2, s) in through or (side, s) in through:
                         continue
                     if self.couples(s):
                         through.add((2, s))
-                        near = np.concatenate([net.ends[OUT].of(s), net.ends[IN].of(s)])
+                        near = np.concatenate([self.ends_of(OUT, s), self.ends_of(IN, s)])
                     elif self.end_couples(side, s):
                         through.add((side, s))
-                        near = net.ends[side].of(s)
+                        near = self.ends_of(side, s)
                     else:
                         continue
                     for g in (near if net.plain else net.of[near]).tolist():
@@ -479,14 +512,14 @@ class Instant:
     def _seeds(self):
         """A flow of each store that couples its connections and of each endpoint that couples its own:
         the coupled parts hold these (`parts`)."""
-        net, asked = self.net, self.asked
-        stores = np.flatnonzero((self.lower & (net.counts[OUT] > 0)) | (self.upper & (net.counts[IN] > 0)))
-        ends = (net.counts >= 2) & (np.isfinite(asked.end_capacity) | (asked.end_request > 0))
+        net, asked, counts = self.net, self.asked, self.counts
+        stores = np.flatnonzero((self.lower & (counts[OUT] > 0)) | (self.upper & (counts[IN] > 0)))
+        ends = (counts >= 2) & (np.isfinite(asked.end_capacity) | (asked.end_request > 0))
         seeds = [
-            int(net.of[c]) for s in stores.tolist() for side in (OUT, IN) for c in net.ends[side].of(s)[:1]
+            int(net.of[c]) for s in stores.tolist() for side in (OUT, IN) for c in self.ends_of(side, s)[:1]
         ]
         for side, s in np.argwhere(ends).tolist():
-            seeds.append(int(net.of[net.ends[side].of(s)[0]]))
+            seeds.append(int(net.of[self.ends_of(side, s)[0]]))
         return seeds
 
     def _structure(self):
@@ -528,9 +561,10 @@ class Instant:
     def _nets(self, part, values, stores=None):
         """(store, net rate) of each store of a part that its bound couples, held at one bound only
         (or of `stores`): what flows in less what flows out at the part's `values`, 0 within the
-        roundoff of its flows. Every connection of such a store is in the part (`part`), so the
-        values of the other flows, which a buffer of the instant holds at zero, are not read."""
-        net = self.net
+        roundoff of its flows. Every connection of such a store that can carry flow is in the part
+        (`part`), and the others carry nothing, so the values of the other flows, which a buffer of
+        the instant holds at zero, are not read."""
+        net, carries = self.net, self.carries
         if self._full is None:
             self._full = np.zeros(len(net.flows))
         full = self._full
@@ -540,6 +574,7 @@ class Instant:
                 int(e)
                 for f in part
                 for c in self._connections(f)
+                if carries[c]
                 for e in (net.source[c], net.sink[c])
                 if e >= 0
             }

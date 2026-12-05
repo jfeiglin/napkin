@@ -156,6 +156,10 @@ stock is a straight line.
 
 - Local sharing at an instant (`network.Instant.settle`) gives the rates that hold just after the
   instant. A stock stays on a bound while its sharing keeps it there.
+- A stock on a bound, and an endpoint of two connections or more with a capacity or a request, join
+  their connections in a coupled part. Only the connections that can carry a rate at the instant
+  count (`network.carrying`): a connection with a capacity of zero, its own or that of an endpoint,
+  and a leg that requests zero, are in no part and carry nothing.
 - A moment solves again only the coupled parts that a change reaches:
   - the flows at the stock that met its bound
   - the flows whose requests or capacities changed

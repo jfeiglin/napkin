@@ -415,7 +415,11 @@ Each limit and each request is a point that some flows meet:
   is active: the side that asks less is raised to the other side.
 
 Each point shares by the allocation of its endpoint. An endpoint with one connection shares with no
-other: its capacity and its request apply to that connection only. A flow carries the most that its
+other: its capacity and its request apply to that connection only. A connection that cannot carry a
+rate at the instant has no part in these rules: a connection with a capacity of zero, its own or that
+of an endpoint that it meets, and a leg that requests zero. It carries nothing, it is in no set of
+rates and in no point, and it does not count at its endpoints. Thus a closed pipe does not change
+the other rates, or where and why a run stops. A flow carries the most that its
 requests, pulls and pushes ask, but not more than the least that its limits offer. The rates are the
 state where all points agree. The engine applies these rules to each set of rates that depend on one
 another, in this order:
