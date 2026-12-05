@@ -68,6 +68,7 @@ from ...core import expr as nodes
 from ...core.errors import ExpressionError
 from ...program.record import Unavailable
 from ...program.refs import REDUCTIONS
+from ..failures import digits
 from .reads import lazily
 from .trees import Pairwise
 
@@ -152,7 +153,7 @@ class Stepped:
         first key."""
         place = at_or_below(self.times, t)
         if place < 0:
-            raise ExpressionError(f'{self.spelled}: no member has a key at or below {t:g}')
+            raise ExpressionError(f'{self.spelled}: no member has a key at or below {digits(t)}')
         return place
 
     def name_at(self, t):
@@ -530,7 +531,7 @@ def member_at(members, source, key, read, units, t, spelled, plan, keep=None, by
     keys = [known(read(plan.project(m, (by,)))) if by is not None else plan.number(m[1]) for m in members]
     index = Keys(keys).find(limit)
     if index is None:
-        raise ExpressionError(f'{spelled}: no member has a key at or below {limit}')
+        raise ExpressionError(f'{spelled}: no member has a key at or below {digits(limit)}')
     return members[index]
 
 
@@ -598,7 +599,7 @@ def _looked_up(keyed, value, units, t, index=None):
     found = selected(keyed, value, units, t, index)
     if found is None:
         x = float(lazily(keyed.key, value, units, t))
-        raise ExpressionError(f'{keyed.spelled}: no member has a key at or below {x:g}')
+        raise ExpressionError(f'{keyed.spelled}: no member has a key at or below {digits(x)}')
     return value(keyed.names[found])
 
 

@@ -19,6 +19,7 @@ from scipy.integrate import Radau
 
 import napkin.engine.continuous.integrate as integrate
 from napkin.engine.continuous import loop
+from napkin.engine.failures import SimulationError, digits
 from napkin.engine.field import at_start
 from napkin.engine.numerics import STEP_AIM, STEP_LONGEST_WAIT
 from napkin.engine.solvers import radau_rate
@@ -216,6 +217,22 @@ def test_a_stop_writes_its_time_with_the_digits_that_tell_it_from_every_other_ti
     shown = [text.removeprefix('The run stops at t = ').removesuffix(' h: why') for text in texts]
     assert [float(each) for each in shown] == times
     assert shown[:2] == ['5', '5.000000000000001']
+
+
+def test_the_stall_rule_and_a_failed_evaluation_write_their_times_as_a_stop_does():
+    """Their times have the digits of a stop (`failures.digits`): two times one rounding apart, which
+    `:g` writes alike, are two texts, each with the digits of its time."""
+    times = [5.0, math.nextafter(5.0, 6.0)]
+    crossing = math.nextafter(1e-8, 1.0)
+    reasons = [loop.stall_reason(crossing, np.float64(t)) for t in times]
+    assert len(set(reasons)) == 2
+    assert all(
+        digits(t) in reason and digits(crossing) in reason for t, reason in zip(times, reasons, strict=True)
+    )
+    for t in times:
+        with pytest.raises(SimulationError) as stopped:
+            loop._shorter(ValueError('no value'), 1e-9, 1e-8, np.float64(t))
+        assert stopped.value.kind == 'evaluation' and digits(t) in str(stopped.value)
 
 
 # ---- the band exit of a held comparison ------------------------------------------------------------
