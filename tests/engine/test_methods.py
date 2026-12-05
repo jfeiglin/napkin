@@ -177,7 +177,7 @@ def test_a_checkpoint_keeps_the_method_and_a_resumed_run_uses_it():
     assert restored.ways.instance_of('tank.drain').method == 'sparse'
     record = resume(model.program, checkpoint)
     assert record.failure is None and record.manifest.method == 'sparse'
-    assert_resume_parity(model.program, config, run(model.program, config), record)
+    assert_resume_parity(run(model.program, config), record)
 
 
 # Sets on Component that local sharing raises or caps beyond the rates of their flows. A closed form

@@ -64,7 +64,7 @@ plant:
     for machine in (live, restored):
         for at, k in ((0.5, 0), (1, 1)):
             if at == 1:
-                assert_resume_parity(model.program, config, record, machine.resume())
+                assert_resume_parity(record, machine.resume())
             way = machine.ways.instance_of('plant.main')
             assert way.method == method
             for leg, amount in [('main', pay[k]), ('other', local[k])]:

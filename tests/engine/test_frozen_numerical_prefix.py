@@ -124,7 +124,7 @@ def test_an_interior_checkpoint_preserves_the_numerical_residual_decision(mean):
     assert isinstance(stop, Checkpoint) and stop.stop.t == 1.25
     restored = Run.restored(Plan.of(model.program, model.configuration), loads(dumps(stop)))
     continued = restored.resume()
-    assert_resume_parity(model.program, model.configuration, machine.resume(), continued)
+    assert_resume_parity(machine.resume(), continued)
     assert_amount(continued, mean, False)
 
 

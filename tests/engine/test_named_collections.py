@@ -394,7 +394,5 @@ def test_a_named_collection_of_an_occurrence_stopped_and_resumed_reads_the_same_
     made = Run(Plan.of(found.program, found.configuration), (Breakpoint('boss.look.step[0]'),))
     stopped = made.run()
     assert isinstance(stopped, Checkpoint) and stopped.stop.t == 1
-    assert_resume_parity(
-        found.program, found.configuration, straight, in_a_fresh_process(found.program, stopped, tmp_path)
-    )
-    assert_resume_parity(found.program, found.configuration, straight, made.resume())
+    assert_resume_parity(straight, in_a_fresh_process(found.program, stopped, tmp_path))
+    assert_resume_parity(straight, made.resume())

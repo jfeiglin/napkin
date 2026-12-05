@@ -154,7 +154,7 @@ tank.tick.start()
     cutoff = stopped.run()
     assert isinstance(cutoff, Checkpoint) and cutoff.stop.t == 1
     restored = Run.restored(Plan.of(program, config), loads(dumps(cutoff)))
-    assert_resume_parity(program, config, whole, restored.resume())
+    assert_resume_parity(whole, restored.resume())
 
 
 @pytest.mark.parametrize('stage_fails', [False, True], ids=['horizon', 'stage-failure'])
@@ -423,7 +423,7 @@ def test_fresh_and_resumed_runs_of_a_request_have_one_outcome_and_one_set_of_val
             assert checkpoint.stop.t <= alone.end, (seed, request, checkpoint.stop)
         later = resumed(program, configuration, breakpoints, edits)
         times = sorted({0, horizon, *(round(rng.uniform(0, horizon), 3) for _ in range(5))})
-        assert_resume_parity(program, configuration, alone, later)
+        assert_resume_parity(alone, later)
         expected = held(alone, program, times)
         found = held(later, program, times)
         assert found.keys() == expected.keys(), (seed, request)
@@ -474,7 +474,7 @@ def test_a_two_piece_budget_keeps_the_tank_line_at_the_checkpoint_and_horizon():
         assert record.within(1).failure.t == 0
 
     for final in (live.resume(), Run.restored(Plan.of(program, configuration), saved).resume()):
-        assert_resume_parity(program, configuration, straight, final)
+        assert_resume_parity(straight, final)
 
 
 def test_a_real_tick_exhausts_the_budget_while_the_tank_drains():
@@ -543,7 +543,7 @@ def test_checkpoint_after_a_child_starts_counts_projected_pieces_separately():
     assert [piece.value for piece in checkpoint.record.history(count).pieces] == [0, 1]
     assert checkpoint.record.within(2) == checkpoint.record
     record = engine.resume()
-    assert_resume_parity(program, configuration, Run(Plan.of(program, configuration)).run(), record)
+    assert_resume_parity(Run(Plan.of(program, configuration)).run(), record)
     assert record.failure.t == 1 and record.failure.detail('budget') == 2
 
 
@@ -725,7 +725,7 @@ def test_a_request_of_a_formula_alone_never_stops_at_its_budget(formula_kind):
         straight, _ = fresh(program, bounded, (), {})
         observed, _ = fresh(program, bounded, stops, {})
         assert straight.failure is None and straight.end == 10
-        assert_resume_parity(program, bounded, straight, observed)
+        assert_resume_parity(straight, observed)
 
 
 @pytest.mark.parametrize(
@@ -752,7 +752,7 @@ def test_budget_cutoffs_follow_the_last_check_boundary_that_fits(seed):
             config = Configuration(Request(horizon, everything=not keys, keys=keys, pieces=budget))
             record, held_stops = fresh(program, config, stops, edits)
             restored = resumed(program, config, stops, edits)
-            assert_resume_parity(program, config, record, restored)
+            assert_resume_parity(record, restored)
             expected = requested(whole.within(budget), program)
             assert record == expected, differences(record, expected)
             if budget < len(times):

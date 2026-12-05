@@ -152,10 +152,9 @@ def first_difference(a, b, path='run'):
     return f'{path}: {_shown(a)}, now {_shown(b)}'
 
 
-def assert_resume_parity(program, configuration, straight, resumed):
+def assert_resume_parity(straight, resumed):
     """The resumed run (a record, or a checkpoint at a later stop) is the run that did not stop, bit for
-    bit; else the message names the first difference. The comparison does not read the program and the
-    configuration of the run."""
+    bit; else the message names the first difference."""
     assert type(straight) is type(resumed)
     difference = first_difference(straight, resumed)
     assert difference is None, f'the resumed run is not the run that did not stop: {difference}'

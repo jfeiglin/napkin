@@ -60,7 +60,7 @@ def test_checkpoint_edit_books_its_difference_from_the_physical_balance(replacem
     checkpoint = live.edit('yard.tank', replacement)
     saved = dumps(checkpoint)
     record = live.resume()
-    assert_resume_parity(model.program, model.configuration, record, resume(model.program, loads(saved)))
+    assert_resume_parity(record, resume(model.program, loads(saved)))
     assert record.failure is None, record.failure
     expected = float(replacement - 10_000_000 - CASH)
     tank, external = read(record, model.program, ['yard.tank', 'yard.tank.external'], [0.5, 1])

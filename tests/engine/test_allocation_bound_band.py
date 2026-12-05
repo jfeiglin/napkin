@@ -52,7 +52,7 @@ yard.wake.start()
     assert run.level('yard.a', at) == 0
     restored = Run.restored(Plan.of(model.program, model.configuration), loads(dumps(stopped)))
     record = run.resume()
-    assert_resume_parity(model.program, model.configuration, record, restored.resume())
+    assert_resume_parity(record, restored.resume())
     assert record.failure is None and record.end == horizon
     assert run.level('yard.a', horizon) == 0 == restored.level('yard.a', horizon)
     crumb = 1.5e-10 if horizon == 1 else 0

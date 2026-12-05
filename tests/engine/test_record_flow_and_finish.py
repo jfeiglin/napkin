@@ -126,8 +126,8 @@ def test_budget_stop_at_and_after_handoff_matches_both_continuations(cutoff, tmp
     live = Run(Plan.of(program, bounded), (HANDOFF,))
     checkpoint = live.run()
     assert isinstance(checkpoint, Checkpoint) and checkpoint.stop.t == 2
-    assert_resume_parity(program, bounded, straight, live.resume())
-    assert_resume_parity(program, bounded, straight, in_a_fresh_process(program, checkpoint, tmp_path))
+    assert_resume_parity(straight, live.resume())
+    assert_resume_parity(straight, in_a_fresh_process(program, checkpoint, tmp_path))
     assert reference.updates and not reference.closed_spans
 
 

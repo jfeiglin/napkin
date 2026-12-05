@@ -69,4 +69,4 @@ yard.clock.start()
     if route:
         assert way.transferred('yard.link.backward', run.now) == 0
     again = Run.restored(Plan.of(model.program, model.configuration), loads(dumps(checkpoint)))
-    assert_resume_parity(model.program, model.configuration, run.resume(), again.resume())
+    assert_resume_parity(run.resume(), again.resume())

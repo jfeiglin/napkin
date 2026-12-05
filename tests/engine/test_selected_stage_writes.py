@@ -90,7 +90,7 @@ def test_first_cap_is_posted_to_the_selected_active_occurrence(form, target, sel
     stopped = live.run()
     assert isinstance(stopped, Checkpoint)
     restored = resume(program, loads(dumps(stopped)))
-    assert_resume_parity(program, CONFIG, direct, restored)
+    assert_resume_parity(direct, restored)
     keys = [Key(f'tank.drain#{i}', steps) for i in (0, 1) for steps in (('stock',), ('pipe', 'actual_rate'))]
     if selector == 'current':
         expected = [(8, 6), (2, 2), (9, 8.5), (0.5, 0.5)]
@@ -256,7 +256,7 @@ yard.dispatch.start()
     assert isinstance(stop, Checkpoint) and stop.stop.t == 2
     loaded = load_artifact(source.artifact().data()).program
     fresh = Run.restored(Plan.of(loaded, source.configuration), loads(dumps(stop))).resume()
-    assert_resume_parity(source.program, source.configuration, made.resume(), fresh)
+    assert_resume_parity(made.resume(), fresh)
     assert fresh.failure is None
     result, remembered = read(fresh, loaded, ['yard.result', 'yard.observe#0.remember'], [2, 3])
     assert result.values == remembered.values == (3, 3)
@@ -289,7 +289,7 @@ yard.dispatch.start()
     stop = live.run()
     assert isinstance(stop, Checkpoint) and stop.stop.t == 2
     resumed = Run.restored(Plan.of(source.program, source.configuration), loads(dumps(stop))).resume()
-    assert_resume_parity(source.program, source.configuration, live.resume(), resumed)
+    assert_resume_parity(live.resume(), resumed)
     assert resumed.failure is None
     keys = [f'yard.job#{index}.{name}.actual_rate' for index in (0, 1) for name in ('first', 'second')]
     assert [r.values for r in read(resumed, source.program, keys, [0.75, 1.5, 2.5])] == [

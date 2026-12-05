@@ -54,7 +54,7 @@ def test_the_clock_survives_checkpoint_resume_and_each_budget_cutoff(tmp_path):
         cached, done = on_disk(tmp_path, lambda: store.run(program, config))
     assert done == {'read': 1, 'written': 0}
     assert fresh == cached == value_of(value_bytes(fresh))
-    assert_resume_parity(program, config, fresh, resumed)
+    assert_resume_parity(fresh, resumed)
     assert cached.history(AMOUNT).changes == (0, 1, 1, 2, 3)
     # The record keeps no history of `age` (its reader works it out from `amount`), so the cutoffs
     # count the pieces of `amount`, which this record names too.

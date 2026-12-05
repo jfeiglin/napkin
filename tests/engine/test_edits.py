@@ -75,7 +75,7 @@ def test_an_edit_at_a_stop_before_a_stage_commits_at_once(tmp_path):
     assert water.values == pytest.approx([9, 7, 3, 0, 0], abs=1e-12)
     results = in_a_fresh_process(case.program, made, tmp_path)
     for expected, actual in zip([*stopped[1:], final], results, strict=True):
-        assert_resume_parity(case.program, case.configuration, expected, actual)
+        assert_resume_parity(expected, actual)
 
 
 def test_edits_in_a_stage_join_its_writes_and_commit_once_across_two_stops(tmp_path):
@@ -104,7 +104,7 @@ def test_edits_in_a_stage_join_its_writes_and_commit_once_across_two_stops(tmp_p
     assert (orders.values, noted.values, demand.values) == ((11, 11), (2, 3), (2, 2))
     results = in_a_fresh_process(case.program, made, tmp_path)
     for expected, actual in zip([*stopped[1:], final], results, strict=True):
-        assert_resume_parity(case.program, case.configuration, expected, actual)
+        assert_resume_parity(expected, actual)
 
 
 def held(record, program, item):
@@ -140,7 +140,7 @@ def test_the_acceptance_example_of_change_15(name, tmp_path):
     assert not isinstance(found, Checkpoint) and found.failure is None
     assert all(held(found, program, item) for item in expected)
     if not any(stop.edits for stop in stops):
-        assert_resume_parity(program, configuration, run(program, configuration), found)
+        assert_resume_parity(run(program, configuration), found)
     oracle, failed = run_of(
         program, configuration, [(stop.at, stop.occurrence, stop.edits) for stop in stops]
     )
@@ -156,7 +156,7 @@ def test_the_acceptance_example_of_change_15(name, tmp_path):
     ]
     results = in_a_fresh_process(program, edits_made, tmp_path)
     for expected, actual in zip([*stopped[1:], found], results, strict=True):
-        assert_resume_parity(program, configuration, expected, actual)
+        assert_resume_parity(expected, actual)
 
 
 def test_an_edit_that_breaks_a_rule_of_the_run_is_refused_by_name():
@@ -267,7 +267,7 @@ def test_an_edit_names_a_value_as_the_model_does_in_its_unit_or_by_its_engine_na
     assert (entry.detail('target'), entry.detail('old'), entry.detail('new')) == ('tank.water', 1000, 1500)
     assert checkpoint.edit(target, 1.5 if isinstance(target, Key) else 1500) == edited
     (fresh,) = in_a_fresh_process(program, [edited], tmp_path)
-    assert_resume_parity(program, configuration, final, fresh)
+    assert_resume_parity(final, fresh)
     with pytest.raises(CheckpointError, match='outside its range'):
         made_again = Run(Plan.of(program, configuration), (Breakpoint('tank.tick.step[0]'),))
         made_again.run()
