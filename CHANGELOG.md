@@ -234,6 +234,17 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   `run.now`, and finds no module of napkin that names a replay. A stop while a switch rests on its
   surface resumes bit for bit, on Component and on Sparse, also where the checkpoint keeps the step of
   the set with its switch at rest (`tests/audit/models/resume_relay.scn`) (Z1).
+- Changed: the messages of the stall rule (`chattering`), of a failed evaluation in a short step and
+  of a keyed read below its first key write times with the digits that tell them apart, as the stop
+  of the integration loop does (`failures.digits`) (Z2c).
+- Removed: `scipy_adapter.Held`; a snapshot of a solver is the dict of its attributes. `tools/verify.py`
+  reads captures of version 2 only and refuses others (Z2c).
+- The tests of C1 and E2 read the kind of a failure, not its words; `assert_resume_parity` takes the
+  straight and the resumed run; a new guard keeps the classification of surfaces in
+  `engine/surfaces.py`. The docs say how Lines shares by rule E ([methods.md](docs/engine/methods.md)),
+  what `Numerics.crossing` does ([python-api.md](docs/python-api.md)), and that a condition on a moving
+  actual rate stops with `contact_uncertified` ([known-issues.md](docs/known-issues.md)). The headers of
+  the audit's models say what each gives now (Z2c).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
