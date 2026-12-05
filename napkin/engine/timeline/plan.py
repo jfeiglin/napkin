@@ -2877,6 +2877,66 @@ class Plan:
                 pending += [leaf for leaf in inner.leaves if self._changing(leaf)]
         return Expanded.union(parts)
 
+    def reads_none_of(self, node, names, found):
+        """Whether what a node reads now holds none of `names` (`t` for the time): the leaves of
+        `reads_now(field_inputs(expansion(node)))`, and the time if that reads it. The linear form of a
+        trigger asks this of each of its parts (`triggers._form`). A node reads now what its names read
+        now, together. A formula reads what its definition reads; a reduction, what its entries, their
+        keys and their tests read (`reads`, as `_expansion_of` follows them); any other value, what
+        each leaf of its expansion reads now. So each node and each name is found once (`found` keeps
+        them, for calls with these `names` while the members of the dynamic reads do not change), and
+        a part of a chain of formulas costs the names that it reads, not the length of the chain."""
+        known = found.get(node)
+        if known is None:
+            known = walked(self._none_in_node(node, names, found))
+        return known
+
+    def _none_in_node(self, node, names, found):
+        """The computation of `reads_none_of` for a node (`walked`): the time, then each of its names."""
+        read = nodes.names(node)
+        known = not ('t' in read and 't' in names)
+        for name in sorted(read - {'t'}) if known else ():
+            part = found.get(name)
+            if part is None:
+                part = yield self._none_in_name(name, names, found)
+            if not part:
+                known = False
+                break
+        found[node] = known
+        return known
+
+    def _none_in_name(self, name, names, found):
+        """The computation of `reads_none_of` for a name (`walked`): of a formula, its definition; of a
+        reduction, each of its reads; of any other value (a leaf of its own, a keyed read), each leaf
+        of its expansion, through what that leaf reads now (`reads_now`, `field_inputs`)."""
+        expanded = self.expanded(name)
+        if name not in expanded.formulas:  # no formula and no reduction (`_expansion_of`)
+            known = not (expanded.time and 't' in names) and all(
+                self._none_in_leaf(leaf, names) for leaf in sorted(expanded.leaves)
+            )
+        elif name not in self.collections:  # a formula
+            definition = self.values[name].node
+            known = found.get(definition)
+            if known is None:
+                known = yield self._none_in_node(definition, names, found)
+        else:  # a reduction
+            known = True
+            for read in sorted(self.reads(name)):
+                part = found.get(read)
+                if part is None:
+                    part = yield self._none_in_name(read, names, found)
+                if not part:
+                    known = False
+                    break
+        found[name] = known
+        return known
+
+    def _none_in_leaf(self, leaf, names):
+        """Whether what a leaf of an expansion reads now (`reads_now`, `field_inputs`) holds none of
+        `names` (`reads_none_of`)."""
+        now = self.reads_now(self.field_inputs(Expanded(leaves=frozenset({leaf}))))
+        return not (now.time and 't' in names) and now.leaves.isdisjoint(names)
+
     def _changing(self, name):
         """Whether `name` is a read of a collection whose members change in a run."""
         collection = self.collections.get(name)
