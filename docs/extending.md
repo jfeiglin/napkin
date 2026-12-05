@@ -181,7 +181,8 @@ A collection operation is a call after a dot on a collection, such as `.where(..
    its form (today `('where', source, test)`, `('by', source, field)` and
    `('lookup', source, key)`), its member type and its key, and say if it is fixed for the run.
 3. Add a start dataclass to `program/refs.py` beside `Where`, `By` and `Lookup`, and its spelling to
-   `spelled`. Raise `FORMAT_VERSION`.
+   `_spelling`. `spelled` (the name of a read in a node) and `quoted` (a read in a message) both
+   use `_spelling`. Raise `FORMAT_VERSION`.
 4. Write it in `model/lowering.py`, and give the builder a handle for it in `program/build.py`.
 5. Resolve it in `program/check.py` (`Resolver`), with the code `collection` for a wrong use.
 6. Run it in the engine: `engine/timeline/plan.py` resolves the paths through a collection, and

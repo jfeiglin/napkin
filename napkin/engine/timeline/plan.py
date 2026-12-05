@@ -187,6 +187,7 @@ from ...program.refs import (
     This,
     Time,
     Where,
+    quoted,
     spelled,
 )
 from ..failures import InternalFault, Outside, SimulationError
@@ -1545,7 +1546,7 @@ class Plan:
                 items.append(('keyed', tuple(zip(entries.keys, (each[1] for each in entries.points)))))
             else:
                 raise InternalFault(
-                    f'{origin}: priority({spelled(path)}) names no flow, and the check passed it'
+                    f'{origin}: priority({quoted(path)}) names no flow, and the check passed it'
                 )
         mine = set(self.ends[(store, side)].flows)
         mine.update(self.end_flows.get((store, side), ()))
@@ -1700,7 +1701,7 @@ class Plan:
                         values.append(each[1])
                     else:
                         raise InternalFault(
-                            f'{solver.origin}: a solver cannot determine {spelled(entry)}, and the check passed it'
+                            f'{solver.origin}: a solver cannot determine {quoted(entry)}, and the check passed it'
                         )
             constraints = tuple(
                 (
@@ -1794,7 +1795,7 @@ class Plan:
         if isinstance(made, _Refused):
             raise made.problem
         if self.size() != size:
-            what = spelled(part) if isinstance(part, Path) else 'an expression'
+            what = quoted(part) if isinstance(part, Path) else 'an expression'
             raise InternalFault(
                 f'{origin}: {what} names a value that the plan did not bind when it was made or when its '
                 'occurrence was declared'
@@ -1921,7 +1922,7 @@ class Plan:
                 elif point[0] in ('member', 'occurrence'):
                     names[name], binding = nodes.const(point[1]), None
                 else:
-                    raise InternalFault(f'{origin}: {spelled(read)} gives no value, and the check passed it')
+                    raise InternalFault(f'{origin}: {quoted(read)} gives no value, and the check passed it')
             elif isinstance(read, Reduce):
                 found = self._reduction(read, scope, origin, item)
                 names[name] = nodes.ref(found)
@@ -1942,13 +1943,13 @@ class Plan:
                 point = self.resolve(read.event, scope, origin, item)
                 if point[0] != 'event':
                     raise InternalFault(
-                        f'{origin}: {spelled(read)} of what is no event, and the check passed it'
+                        f'{origin}: {quoted(read)} of what is no event, and the check passed it'
                     )
                 # The time since the newest start moves as the time does: the time less that start.
                 found = self._dynamic(read, 'latest', ('occurrences', point[1], point[2]), (), scope, item)
                 names[name], binding = nodes.binary('sub', nodes.ref('t'), nodes.ref(found)), None
             else:
-                raise InternalFault(f'{origin}: the read {spelled(read)}, which the check passed')
+                raise InternalFault(f'{origin}: the read {quoted(read)}, which the check passed')
         node = _renamed(expression.node, names)
         return node, (None if binding is None else tuple(sorted(binding.items())))
 
@@ -1963,7 +1964,7 @@ class Plan:
             return ('value', self._keyed(path, scope, origin, item))
         chain = self.paths.of(path, self._checked(scope, item)).chain
         if chain[-1] is None:
-            raise InternalFault(f'{origin}: {spelled(path)} names nothing, and the check passed it')
+            raise InternalFault(f'{origin}: {quoted(path)} names nothing, and the check passed it')
         point = self._start(path.start, chain[0], scope, origin, item)
         for step, found in zip(path.steps, chain[1:], strict=True):
             point = self._step(point, step, found, origin)
@@ -2027,14 +2028,14 @@ class Plan:
             if source[0] == 'dynamic':
                 return self._dynamic_where(source, start, scope, origin)
             if source[0] != 'many':
-                raise Outside(f'{origin}: {spelled(start.source)} is no collection')
+                raise Outside(f'{origin}: {quoted(start.source)} is no collection')
             return ('many', self._where(source[1], start.test, scope, origin))
         if isinstance(start, By):
             source = self.resolve(start.source, scope, origin, item)
             if source[0] == 'dynamic' and not source[2]:
                 return (*source[:4], start.key)
             if source[0] != 'many':
-                raise Outside(f'{origin}: {spelled(start.source)} is no collection')
+                raise Outside(f'{origin}: {quoted(start.source)} is no collection')
             entries, key = source[1], self.paths.step(replace(found, many=False), start.key)
             # A projection preserves the previous keys and their tie order. A new key
             # belongs to the member at this point, which may be reached through a link.
@@ -2173,7 +2174,7 @@ class Plan:
     def _many(self, path, scope, origin, item):
         point = self.resolve(path, scope, origin, item)
         if point[0] != 'many':
-            raise Outside(f'{origin}: {spelled(path)} is no collection')
+            raise Outside(f'{origin}: {quoted(path)} is no collection')
         return point[1]
 
     def _literal(self, literal, scope, origin, item):
@@ -2183,13 +2184,13 @@ class Plan:
         for path in literal.items:
             point = self.resolve(path, scope, origin, item)
             if point[0] != 'member':
-                raise Outside(f'{origin}: {spelled(path)} in a literal is no member')
+                raise Outside(f'{origin}: {quoted(path)} in a literal is no member')
             owner, row = self.program.member(point[1])
             template = owner.name
             if point[1] in found:
                 self.fail(
                     SimulationError(
-                        f'{origin}: the literal {spelled(Path(literal))} names {point[1]} twice',
+                        f'{origin}: the literal {quoted(Path(literal))} names {point[1]} twice',
                         kind='member_twice',
                     )
                 )
@@ -2296,14 +2297,14 @@ class Plan:
             if end(part):
                 if read.steps not in (('source',), ('sink',)):
                     raise InternalFault(
-                        f'{origin}: {spelled(read)} in a where over flows, which the check passed'
+                        f'{origin}: {quoted(read)} in a where over flows, which the check passed'
                     )
                 return ('end', read.steps[0])
             point = self.resolve(read, scope, origin) if isinstance(read, Path) else None
             found = self.values.get(point[1]) if point is not None and point[0] == 'value' else None
             if found is None or found.kind != STATE or found.boolean:
                 raise InternalFault(
-                    f'{origin}: {spelled(read)} beside an end of a flow, which the check passed'
+                    f'{origin}: {quoted(read)} beside an end of a flow, which the check passed'
                 )
             return ('store', point[1])
 
@@ -2399,7 +2400,7 @@ class Plan:
         if names is None and (
             read.op != 'count' or any(point[0] not in ('member', 'flow') for point in entries.points)
         ):
-            raise InternalFault(f'{origin}: {spelled(read)} of members or flows, which the check passed')
+            raise InternalFault(f'{origin}: {quoted(read)} of members or flows, which the check passed')
         if names is not None and not entries.points and read.op == 'count':
             names = None
         self._derived[key] = name
@@ -2446,7 +2447,7 @@ class Plan:
             source = self.resolve(lookup.source, scope, origin, item)
             if source[0] == 'dynamic':
                 if source[2]:
-                    raise Outside(f'{origin}: {spelled(path)} needs a collection of members')
+                    raise Outside(f'{origin}: {quoted(path)} needs a collection of members')
                 timed = by_time and source[1][0] == 'occurrences' and source[4] is None
                 selector = None if timed else self.node(lookup.key, scope, origin, item)
                 return self._dynamic(
@@ -2459,7 +2460,7 @@ class Plan:
                 points = tuple(self._step(point, step, stepped, origin) for point in points)
             if any(point[0] != 'value' for point in points):
                 raise InternalFault(
-                    f'{origin}: {spelled(path)} reads a member or a flow whole, and the check passed it'
+                    f'{origin}: {quoted(path)} reads a member or a flow whole, and the check passed it'
                 )
             found = (entries.tests, entries.keys, tuple(point[1] for point in points), lookup.source)
             if shared:
@@ -2548,7 +2549,7 @@ class Plan:
             return source
         point = self.resolve(source, scope, origin)
         if point[0] != 'value' or point[1] not in self.distributions:
-            raise InternalFault(f'{origin}: a draw of {spelled(source)}, which holds no distribution')
+            raise InternalFault(f'{origin}: a draw of {quoted(source)}, which holds no distribution')
         return point[1]
 
     def _draw(self, read, scope, origin):
@@ -2568,7 +2569,7 @@ class Plan:
         if found is None or found.kind not in STARTS:
             self.fail(
                 SimulationError(
-                    f'{origin}: {spelled(read)} reads a stored value, and {spelled(path)} is none',
+                    f'{origin}: {quoted(read)} reads a stored value, and {quoted(path)} is none',
                     kind='not_stored',
                 )
             )

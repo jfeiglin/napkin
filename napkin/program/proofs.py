@@ -112,8 +112,8 @@ from .refs import (
     This,
     Time,
     Where,
+    quoted,
     renamed,
-    spelled,
 )
 
 TIME_TERM = ('t',)  # the term of the time in a linear form
@@ -1113,10 +1113,10 @@ class Proofs:
             if read.op == 'count' and all(point[0] == 'member' and one for point, one in points):
                 return {}  # the members of a fixed collection are fixed for the run
             if read.op == 'count' and not all(point[0] == 'occurrences' for point, _ in points):
-                raise _Fall(f'{spelled(read.source)} has yes/no members, which can turn false')
+                raise _Fall(f'{quoted(read.source)} has yes/no members, which can turn false')
             return self.points_form(points)
         if isinstance(read, (Since, Elapsed)):
-            raise _Fall(f'{spelled(read)} falls to zero when what it follows starts or changes again')
+            raise _Fall(f'{quoted(read)} falls to zero when what it follows starts or changes again')
         raise linear.Nonlinear(type(read).__name__)
 
     def check(self, form):
