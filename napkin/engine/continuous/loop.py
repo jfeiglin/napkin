@@ -25,7 +25,10 @@ events of a step) and its booking. The loop owns what is the same for every meth
 - the stall rule (`stalled`): after `STALLED_STEPS` accepted steps in a row, each shorter than the
   time between two moments that the run tells apart (`Numerics.crossing`), the run stops with the kind
   `chattering`;
-- the events: each watch reads the dense solution of the step, and the first event ends the step;
+- the events: each watch reads the dense solution of the step, and the first event ends the step. The
+  loop takes a step that an event ends before the end of the solver's step, and whose nodes past the
+  event read a field of another kind, again from its start to the event, and reads the events of the
+  step taken again (`_again`): its dense solution and its books read no node past that event;
 - the progress rule: a segment whose first event is at its start stops the run with the kind
   `no_progress`;
 - the shape of a pending step (`Step`).
@@ -43,7 +46,7 @@ from ..failures import SimulationError, digits
 from ..numerics import STALLED_STEPS, STEP_AIM, STEP_LONGEST_WAIT, STEP_WORTH
 from ..solvers import radau_rate
 from . import rate_guard
-from .scipy_adapter import next_step, restart_newton, retry_shorter, snapshot
+from .scipy_adapter import end_at, next_step, restart_newton, retry_shorter, snapshot
 
 # What an evaluation of the rates raises where it fails: a value that cannot be evaluated, a setting that
 # the run refuses (a capacity below zero), a problem with no answer.
@@ -311,6 +314,21 @@ def accept_step(
       `integration_failed`.
     - Each watch, `watch(solution, start, end, y)`, gives the events of the step on its dense solution:
       (time, owner, kind). The first ends the step there, and its segment.
+    - The run keeps a step that an event ends more than `crossing` before the end of the solver's step
+      only to that event. Where a node of the step past the event read a field of another kind than
+      the step before it (`CollocationRates.stops`: a leg that moves at the start of the step stops
+      there, as a request below zero counts as zero at a trial state), the step is taken again from
+      its start to the event (`_again`), once: its dense solution, its samples and its books are those
+      of a step that ends there. The watches read the step taken again, and its events are those of the
+      step. Its solution differs from the first by the tolerance of the solver, so it finds the event at
+      its end or just before it, or none (it ends at the event or short of it), and a later step goes
+      on from its end. Where the condition of an event only touches zero (a level at its goal, to its
+      roundoff), the step taken again can find it well before its end, and its nodes past it are kept.
+      The stall rule and `counter.last_step` count the first step.
+      Where no leg stops (a switch, a key and a held comparison keep their side through a segment, so
+      the nodes past their change read the same field), or with no capture (MovingDeclared, whose
+      record reads the field along the part that it keeps and whose books are a part of its state),
+      the step is kept as it is.
     - With no event, `accepted(end, y)` tests the state that the solver accepted at the end of the step,
       where it evaluated the rates.
     - A segment also ends at the end of the solver's window when that is in `turns`, a time where a
@@ -318,14 +336,63 @@ def accept_step(
     - The progress rule: a segment that ends at or before `first`, its start, stops the run with the
       kind `no_progress`, and `failed(t, why, events)` names the events there."""
     ceiling = solver.max_step
+    start, end, solution, held = _take(solver, guard, crossing, ceiling, cap=cap, capture=capture)
+    if cap is None:
+        solver.max_step = ceiling  # a failed evaluation shortens its own step only
+    if stalled(counter, start, end, crossing):
+        raise SimulationError(failed(end, stall_reason(crossing, counter.brief_from)), kind='chattering')
+    if end < solver.t_bound:
+        counter.last_step = float(next_step(solver))
+    y = solution(end)
+    events = [event for watch in watches for event in watch(solution, start, end, y)]
+    cut = min((at for at, _, _ in events), default=end)
+    if start < cut < end - crossing and capture is not None and capture.stops(solution, cut):
+        start, end, solution = _again(solver, held, cut, solution, guard, crossing, capture)
+        y = solution(end)
+        events = [event for watch in watches for event in watch(solution, start, end, y)]
+    if capture is not None:
+        capture.finish(solution)
+    if not events and accepted is not None:
+        accepted(end, solver.y)
+    ended = bool(events) or (solver.status == 'finished' and end in turns)
+    if events:
+        end = min(at for at, _, _ in events)
+        y = solution(end)
+    if ended and end <= first:
+        at_start = [event for event in events if event[0] <= end]
+        raise SimulationError(failed(end, 'Integration made no progress', at_start), kind='no_progress')
+    return Step(start, end, solution, np.array(y, dtype=float), ended), events
+
+
+def _again(solver, held, cut, solution, guard, crossing, capture):
+    """Take the step of `solver` that its event at `cut` ends again, from its start to `cut`: (its
+    start, its end, its dense solution). `held` is what the solver held before the step (`snapshot`),
+    and `solution` the dense solution of the step, where Newton's iteration of the step taken again
+    starts (`restart_newton`). The solver keeps the bound of its interval. The step taken again obeys
+    the rules of a step (`_take`) but the cap: the step that the cap used holds it."""
+    bound, longest = solver.t_bound, solver.max_step
+    retry_shorter(solver, held, longest)
+    end_at(solver, cut)
+    start, end, solution, _ = _take(solver, guard, crossing, longest, capture=capture, guess=solution)
+    end_at(solver, bound)
+    solver.max_step = longest
+    return start, end, solution
+
+
+def _take(solver, guard, crossing, ceiling, *, cap=None, capture=None, guess=None):
+    """One step of `solver` by the rules of `accept_step`: the rate guard, the trial states, the books
+    and the cap. Gives (its start, its end, its dense solution, what the solver held before it). The
+    solver's steps are `ceiling` long at most, or as `cap` allows. Newton's iteration of each try starts
+    at the dense solution `guess` where one is given, but where the books take the step again from its
+    own stage values."""
     shorter = math.inf  # the longest step after a failed evaluation at a trial state, or books that miss
     restart = None  # the solution of a step whose books miss, taken again from its stage values
     while True:
         solver.max_step = min(ceiling if cap is None else cap.limit.allowed, shorter)
         # What the solver holds before the step: a step replaces it and changes nothing in place.
         held = snapshot(solver)
-        if restart is not None:
-            restart_newton(solver, restart)
+        if restart is not None or guess is not None:
+            restart_newton(solver, guess if restart is None else restart)
         try:
             message = rate_guard.step(solver, guard)
         except FAILED as problem:
@@ -346,7 +413,7 @@ def accept_step(
         else:
             if settled:
                 if cap is None or cap.used(solution, start, end):
-                    break
+                    return start, end, solution, held
                 retry_shorter(solver, held, cap.limit.allowed)
                 restart = None
                 continue
@@ -364,23 +431,3 @@ def accept_step(
             shorter = _shorter(missed, end - start, crossing, start)
         retry_shorter(solver, held, shorter)
         restart = None
-    if cap is None:
-        solver.max_step = ceiling  # a failed evaluation shortens its own step only
-    if stalled(counter, start, end, crossing):
-        raise SimulationError(failed(end, stall_reason(crossing, counter.brief_from)), kind='chattering')
-    if end < solver.t_bound:
-        counter.last_step = float(next_step(solver))
-    if capture is not None:
-        capture.finish(solution)
-    y = solution(end)
-    events = [event for watch in watches for event in watch(solution, start, end, y)]
-    if not events and accepted is not None:
-        accepted(end, solver.y)
-    ended = bool(events) or (solver.status == 'finished' and end in turns)
-    if events:
-        end = min(at for at, _, _ in events)
-        y = solution(end)
-    if ended and end <= first:
-        at_start = [event for event in events if event[0] <= end]
-        raise SimulationError(failed(end, 'Integration made no progress', at_start), kind='no_progress')
-    return Step(start, end, solution, np.array(y, dtype=float), ended), events

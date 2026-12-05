@@ -269,7 +269,7 @@ def test_a_solver_ends_exactly_at_the_end_of_its_interval_and_goes_on_past_it(sp
     assert solver.t_old == 0.7 and solver.nfev > counts
     np.testing.assert_array_equal(solver.dense_output()(0.7), state)
     assert solver.t - solver.t_old <= min(tried, 1.9 - 0.7) + 4 * np.spacing(1.9)
-    # As the loop does at an event inside a step that failed: the step again, to the event.
+    # As the loop does at an event inside a step: the step again, to the event (`loop.accept_step`).
     start, held = solver.t, snapshot(solver)
     solver.step()
     cut = start + (solver.t - start) / 3

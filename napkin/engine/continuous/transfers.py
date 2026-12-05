@@ -299,6 +299,16 @@ class CollocationRates:
             self.samples[at] = self.again(at, step(at))
         return self._missed(solver, step, nodes) <= tolerance
 
+    def stops(self, step, cut):
+        """Whether a leg whose rate is not zero at the start of `step` (its sample there: `start`, or
+        the end node of the step before) has a rate of zero at a node of it past the time `cut`: there
+        the step read a field of another kind than before `cut`, as a trial state counts a request
+        below zero as zero (`engine.requests`). A switch, a key and a held comparison keep their side
+        through a segment, so the nodes past an event read them as before it."""
+        moving = self.legs(self.last[1]) != 0
+        nodes = (*(step.t_old + step.h * C[:2]), step.t)
+        return any(np.any(moving & (self.legs(self.samples[at]) == 0)) for at in nodes if at > cut)
+
     def _missed(self, solver, step, nodes):
         """What the books of `step` with the samples at `nodes` miss of its change, in Newton's norm."""
         a, b, c = (self.legs(self.samples[at]) for at in nodes)

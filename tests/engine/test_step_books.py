@@ -7,7 +7,9 @@ stage values before its last correction, which the state takes, so after a long 
 of a step can miss its change of the stores by far more than the tolerance of the iteration. The
 books of each accepted step hold its change to that tolerance, in the iteration's own norm: the step
 reads the rates of the stage values that it accepted where Newton's samples miss, and where those
-still miss, the loop takes the step again from those stage values, and then half as long.
+still miss, the loop takes the step again from those stage values, and then half as long. A step that
+an event ends inside the solver's step, and past the event of which a leg stops, is taken again to the
+event, so that its books read no state past it.
 
 The oracles: the change of each store in the step's solution, the tolerance and the norm of Newton's
 iteration (`scipy_adapter`), and a stiff chain whose books miss by up to 4e6 times that tolerance with
@@ -212,6 +214,48 @@ def test_books_that_miss_in_a_step_no_longer_than_the_crossing_stop_the_run():
     assert len(lengths) % 2 == 0 and lengths[-1] <= 0.003 < lengths[-3]
     for k in range(0, len(lengths) - 2, 2):
         assert lengths[k] == lengths[k + 1] and lengths[k + 2] == pytest.approx(lengths[k] / 2, rel=1e-15)
+
+
+@pytest.mark.parametrize('stops', [True, False], ids=['a leg stops past the event', 'no leg stops'])
+def test_a_step_whose_nodes_past_its_event_read_another_field_is_taken_again_to_the_event(stops):
+    """The level falls by 1 an hour from 1 through two legs, and the solver's first step is 5 h long: a
+    watch puts an event at 1 h, inside it. The run keeps the step only to the event. Where the second
+    leg stops after the event (its rate is zero at the nodes past it, as a request below zero that
+    counts as zero there), the loop takes the step again from its start to the event: the pending
+    step, its dense solution and its samples end there, and the solver goes on from the event toward
+    the bound of its interval. Where no leg stops, the nodes past the event read the field before it,
+    and the loop keeps the step as it is."""
+    times, latest = [], []
+
+    def field(t, y):
+        times.append(t)
+        latest[:] = [np.array([0.5, 0.0 if stops and t > 1.0 else 0.5])]
+        return np.array([-1.0])
+
+    def clock(solution, start, end, y):
+        if start < 1.0 <= end:
+            yield 1.0, 'clock', 'time'
+
+    solver = Radau(field, 0.0, [1.0], 10.0, rtol=1e-9, atol=1e-12, first_step=5.0)
+    capture = CollocationRates(solver, lambda: latest[0], (0.0, np.array([0.5, 0.5])))
+    step, events = loop.accept_step(
+        solver,
+        [clock],
+        guard=None,
+        counter=counter(),
+        crossing=1e-8,
+        failed=None,
+        first=-math.inf,
+        capture=capture,
+    )
+    assert events == [(1.0, 'clock', 'time')]
+    assert (step.start, step.end, step.ended) == (0.0, 1.0, True)
+    np.testing.assert_allclose(step.y, [0.0], atol=1e-15)
+    assert max(times) == 5.0
+    end = 1.0 if stops else 5.0
+    assert (step.solution.t_old, step.solution.t) == (0.0, end)
+    assert (solver.t, solver.t_bound, solver.status) == (end, 10.0, 'running')
+    np.testing.assert_array_equal(step.solution.leg_rates, [[0.5, 0.5]] * 3)
 
 
 CHAIN = """scenario "A stiff chain"
