@@ -595,8 +595,11 @@ thousand.
    served fraction, then the next smallest, until no claim can rise without lowering an earlier
    one. The `priority(...)` of the endpoints orders the tiers of the flows that the solver names. A
    stock at its lower bound whose flows the solver all names passes this order on: a flow that leaves
-   it is in no earlier tier than a flow that arrives in it. A zero request makes no claim. A flow
-   with legs has one fraction.
+   it is in no earlier tier than a flow that arrives in it, and the ranks among its outflows stay. An
+   endpoint with a request claims it in each tier of the flows that the solver names there, over its
+   flows of that tier and of the earlier ones: a flow of a later tier does not hold back its claim
+   for the flows of the earlier ones. A zero request makes no claim. A flow with legs has one
+   fraction.
 4. **The final distance step.** Among the answers that keep all the earlier ranks, the solver
    selects the flow rates nearest their requests. A signed route uses its signed request, and a flow
    with no request has the target zero. With the rates fixed, it selects the other unknowns nearest

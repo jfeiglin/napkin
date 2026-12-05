@@ -25,9 +25,10 @@ results, the constraints and the objectives of the solver (the way of the set is
   solver, as the lines show theirs (`kept_notes`);
 - **claims**: each positive request of a flow that the solver names (a route's in the direction of
   its sign, a flow with legs' on its fraction, as a request of one), and of an endpoint that one of
-  them can serve, in tiers by their layers (`network.passed_layers`): an endpoint's `priority(...)`
-  orders its flows' claims (`network.layers`), its own claim is in the first layer, and a junction of
-  the solver's own passes the layers of its inflows to its outflows. The solver's own sharing acts in
+  them can serve, in tiers by their layers (`network.solver_layers`): an endpoint's `priority(...)`
+  orders its flows' claims, a junction of the solver's own passes the layers of its inflows to its
+  outflows, and an endpoint claims its request in each layer of its flows, over those of that layer
+  and earlier ones (ruling R5 of change 36). The solver's own sharing acts in
   each tier across endpoints: a solver of the four requested rates of the spec's junctions gives A,
   B and C 1/3 each, while B and C, which an onward pipe ranked after A serves, wait for A. The
   preferred classes of an endpoint that has a request carry it first (spec: "A preferred route has
@@ -88,8 +89,8 @@ from .network import (
     carrying,
     is_claim,
     no_request,
-    passed_layers,
     physical_capacities,
+    solver_layers,
 )
 from .plan import FORMULA
 from .reads import lazily
@@ -164,8 +165,7 @@ class Sharing:
         self.requests, self.capacity, self.carries, self.kept = requests, capacity, carries, kept
         self.mine = np.array([f not in kept for f in range(len(net.flows))], dtype=bool)
         # The endpoints rank the flows that the solver names among themselves: the others are fixed.
-        ranked = carries & self.mine[net.of]
-        self.layer = passed_layers(net, net.layers(ranked), self.mine, lower, carries)
+        self.layer = solver_layers(net, self.mine, lower, carries)
         self.classes = None  # the priority classes among them (`_ranked`)
 
     def _flows(self, flows):
@@ -222,9 +222,10 @@ class Sharing:
 
     def _endpoints(self, ends, claims):
         """The capacity row of each endpoint of `ends`, {(side, store): (request, capacity or None)},
-        and its claim, in the first layer, added to `claims` (`_flows`) where a flow that the solver
-        names can serve it: gives its preferred classes, each (its place in the order of the preferred
-        classes, terms, amount)."""
+        and its claims, added to `claims` (`_flows`): one in each layer of the flows that the solver
+        names there that can carry flow, over its flows of that layer or an earlier one and those
+        that the solver does not name, fixed at their values (ruling R5 of change 36). Gives its
+        preferred classes, each (its place in the order of the preferred classes, terms, amount)."""
         net, carries = self.net, self.carries
         preferred = []
         for (side, s), (wanted, cap) in ends.items():
@@ -234,8 +235,10 @@ class Sharing:
             if cap is not None and math.isfinite(cap):
                 self._relation(total.plus(cap, -1.0), '<=', ('end', store, SIDES[side]))
             if is_claim(wanted):
-                if any(carries[c] and self.mine[int(net.of[c])] for c in here):
-                    claims.append((total.terms, wanted, 1))
+                serving = {c: int(self.layer[net.of[c]]) for c in here if carries[c] and self.mine[net.of[c]]}
+                for layer in sorted(set(serving.values())):  # the last is the whole claim
+                    terms = self._total([c for c in here if serving.get(c, 0) <= layer]).terms
+                    claims.append((terms, wanted, layer))
                 # The preferred routes of the aggregate request carry it first, class after class
                 # (spec: "A preferred route has first access to useful requested work, up to the
                 # outstanding claim it serves"): as much of it as can be on the first class, then on

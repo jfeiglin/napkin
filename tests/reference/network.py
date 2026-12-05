@@ -18,12 +18,14 @@ calculation that the solver does not name keeps the local sharing of its endpoin
 of rule E, with every flow of the calculation as local sharing has it, at the bounds that the problem
 holds (`_kept`), and the problem fixes it there, so that the books still balance. The endpoints' rules
 rank the claims of the flows that it names among themselves, in layers (`_layers`), and a store at its
-lower bound whose connections are all the solver's (its own junction) passes the layers of its
-inflows to its outflows (`_passed`): the claims of one layer share a tier, and the claim of an
-endpoint is in the first. So a solver over the four requesting flows of the junctions gives A, B and C
-1/3 each; one that names only the feed leaves 1/2, 1/4 and 1/4; and where the first junction ranks A
-ahead of the onward pipe, B and C, which that pipe serves, wait for A. A relation or an objective of
-the solver that reads a flow that it does not name is refused: to decide who is served, it names them.
+lower bound whose connections are all the solver's (its own junction, `_junctions`) passes the layers
+of its inflows to its outflows, whose own ranks stay: the claims of one layer share a tier, and an
+endpoint claims its request in each layer of the flows that the solver names there, over those of
+that layer or an earlier one (ruling R5 of change 36). So a solver over the four requesting flows of
+the junctions gives A, B and C 1/3 each; one that names only the feed leaves 1/2, 1/4 and 1/4; and
+where the first junction ranks A ahead of the onward pipe, B and C, which that pipe serves, wait for
+A. A relation or an objective of the solver that reads a flow that it does not name is refused: to
+decide who is served, it names them.
 
 **Just after the instant** (the rule of every moment): the rates over the interval after a moment are
 those of the state just after it, whether or not a moment falls there. So a solve reads its settings
@@ -491,30 +493,37 @@ def _canon(x):
     )
 
 
-def _layers(flows, rankings):
+def _layers(flows, rankings, junctions=()):
     """The priority layer of each flow. `rankings` holds, for each endpoint that ranks its
-    connections, its classes (sets of flows) from first to last. A flow is decided after every flow
-    that some endpoint ranks ahead of it; flows whose ranks contradict each other (a before b here,
-    b before a there) share a layer."""
-    ahead = {f: set() for f in flows}
+    connections, its classes (sets of flows) from first to last, and `junctions` the solver's own
+    junctions, each (its inflows, its outflows). A flow is decided after every flow that some
+    endpoint ranks ahead of it, and no earlier than each flow that arrives at a junction that it
+    leaves; flows that come before each other (a before b here, b before a there, or through
+    junctions) share a layer."""
+    edges = {f: [] for f in flows}  # the edges into each flow: (a flow before it, the layers between)
     for classes in rankings:
         for i, cls in enumerate(classes):
             for f in cls:
-                for earlier in classes[:i]:
-                    ahead[f] |= set(earlier)
+                edges[f] += [(g, 1) for earlier in classes[:i] for g in earlier]
+    for inflows, outflows in junctions:
+        for f in outflows:
+            edges[f] += [(g, 0) for g in inflows]
+    before = {f: {g for g, _ in edges[f]} for f in flows}
     changed = True
-    while changed:  # everything that is ahead of something ahead of f is ahead of f
+    while changed:  # everything that comes before something before f comes before f
         changed = False
         for f in flows:
-            more = set().union(*(ahead[g] for g in ahead[f])) - ahead[f] if ahead[f] else set()
+            more = set().union(*(before[g] for g in before[f])) - before[f] if before[f] else set()
             if more:
-                ahead[f] |= more
+                before[f] |= more
                 changed = True
     layer = {}
 
     def of(f):
         if f not in layer:
-            layer[f] = 1 + max((of(g) for g in ahead[f] if f not in ahead[g]), default=0)
+            same = {f} | {g for g in before[f] if f in before[g]}  # with the flows of its cycles
+            top = max((of(g) + steps for h in same for g, steps in edges[h] if g not in same), default=1)
+            layer.update(dict.fromkeys(same, top))
         return layer[f]
 
     return {f: of(f) for f in flows}
@@ -682,7 +691,7 @@ def assemble(run, comp, ev, follow=None):
                     raise NotCovered(f'{label(end)}.request with a reversible flow at that endpoint')
                 # the solver's where it determines a connection of the endpoint that can carry flow
                 mine = any(var_of(f) in decided for c, f in here if c not in shut)
-                claims.append((end, total, req, [c for c, _ in here], mine))
+                claims.append((end, total, req, list(here), mine))
             alloc = owner_ev.setting(Cell(end, 'allocation'))
             if alloc is not None and alloc.classes:
                 present = dict(here)
@@ -785,10 +794,19 @@ def assemble(run, comp, ev, follow=None):
             for f in comp.flows:
                 if f.label in unnamed:
                     rows.append(relation(Lin.var(var_of(f)), '==', kept[f.label]))
-        layer = _passed(at_store, comp, _layers(comp.flows, rankings), decided, shut)
-        for node, amount, r, _, mine in claims:
-            if mine:
+        layer = _layers(comp.flows, rankings, _junctions(at_store, comp, decided, shut))
+        for node, amount, r, here, mine in claims:
+            if mine and not isinstance(node, End):
                 tiers.setdefault(layer.get(node, 1), []).append((amount, r))
+            elif mine:  # an endpoint's claim in each layer of its flows that the solver names (R5)
+                named = {layer.get(f, 1) for c, f in here if c not in shut and var_of(f) in decided}
+                for k in sorted(named):
+                    ahead = [
+                        (c, f)
+                        for c, f in here
+                        if c in shut or var_of(f) not in decided or layer.get(f, 1) <= k
+                    ]
+                    tiers.setdefault(k, []).append((sum((term(c, f) for c, f in ahead), Lin()), r))
         tiers = [tiers[k] for k in sorted(tiers)]
         signature = (
             tuple(sorted((leg.label, request) for leg, request in leg_request.items())),
@@ -812,27 +830,17 @@ def assemble(run, comp, ev, follow=None):
     }
 
 
-def _passed(at_store, comp, layer, decided, shut):
-    """The layer of each flow (`_layers`) passed downstream through the solver's own stores: a store at
-    its lower bound whose connections that can carry flow (not in `shut`) are all of flows that the
-    solver determines (`decided`) gives each of its outflows the largest layer of its inflows, where
-    that is larger. A layer only grows, to the largest at most, so the passing ends."""
-    passed = dict(layer)
+def _junctions(at_store, comp, decided, shut):
+    """The solver's own junctions, each (its inflows, its outflows), which pass the layers of its
+    claims downstream (`_layers`): a store at its lower bound whose connections that can carry flow
+    (not in `shut`) are all of flows that the solver determines (`decided`)."""
     own = []
     for cell, sides in at_store.items():
         live = [(c, f) for side in ('outflow', 'inflow') for c, f in sides[side] if c not in shut]
         inflows = [f for c, f in sides['inflow'] if c not in shut]
         if _held(cell, 'lo', comp) and inflows and all(var_of(f) in decided for _, f in live):
             own.append((inflows, [f for c, f in sides['outflow'] if c not in shut]))
-    changed = True
-    while changed:
-        changed = False
-        for inflows, outflows in own:
-            top = max(passed.get(f, 1) for f in inflows)
-            for f in outflows:
-                if passed.get(f, 1) < top:
-                    passed[f], changed = top, True
-    return passed
+    return own
 
 
 def _refuse_undecided(sol, value, decided, text):

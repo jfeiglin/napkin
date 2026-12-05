@@ -983,6 +983,26 @@ of `tools/verify.py`.
   the onward pipe, A gets 1 L/h and B and C get nothing, as before. If the fixed rates leave the hard
   rows of the solver no answer, the run stops with `solve_failed`, and the message names the solver,
   those flows with their rates, and the rows that they meet.
+- **R5, the claim of an endpoint, layer by layer** (2026-12-05). An endpoint with a request claims
+  it in each layer of the flows that the solver names there and that can carry flow: in layer L,
+  over its flows of layer L or an earlier one, with the flows that the solver does not name at their
+  fixed rates. The last of these claims is the whole claim. Before, its one claim was in the first
+  tier, so a flow ranked last took a share of it beside the flows ranked first. Example: seed 294 of
+  `tests/engine/test_claim_order.py`. The junction s1 ranks f0 ahead of f1 in its outflow of
+  1.5 L/h, and the inflow of s0, where f1 ends, asks 2 L/h: f0 gets 1.5 L/h and f1 nothing (the
+  claim in the first tier gave each 0.75 L/h). The whole claim does not wait for the last layer of
+  its flows either: a flow ranked last would then hold the claim back from the flows ranked first.
+  In seed 279, the outflow of s0 ranks f2, f1 and f0 within 3 L/h, and f2 and f0 end at the inflow
+  of s1, of 1.5 L/h, which asks 5 L/h and ranks f2 ahead of f0. f2 asks 1 L/h, f1 2 L/h, f0
+  nothing. f2 and f1 get 1.5 L/h each. With the whole claim in the layer of f0, f2 would get 1 L/h
+  and f1 2 L/h, and closing f0 would raise f2 to 1.5 L/h.
+- **R6, one graph for the layers** (2026-12-05), an error of the engine. The layers of a declared
+  solver come from one graph of the flows that it names: a rank puts a flow in a later layer than
+  each flow ranked ahead of it, a junction of the solver's own (R4) puts each of its outflows in no
+  earlier layer than each of its inflows, and the flows of a cycle that holds a rank share one layer
+  (R-A2-12). The engine gave each outflow of such a junction the largest layer of its inflows after
+  it counted the ranks, which broke the ranks among the outflows: in seeds 321 and 620 of
+  `tests/engine/test_claim_order.py`, two outflows that the junction ranks took one layer.
 
 ### Change 37
 

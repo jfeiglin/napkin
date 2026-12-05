@@ -32,17 +32,21 @@ same way): a store rests on a bound while its sharing keeps it there. Under rule
 store held on its bounds decides: a store whose net rate leaves its bound is free just after, with the
 same values, and every other store stays held.
 
-**The tiers of a declared solver** (`passed_layers`), which its builder reads (`former.py`): each
+**The tiers of a declared solver** (`solver_layers`), which its builder reads (`former.py`): each
 claim of a flow that the solver names is in the tier of its layer.
 
-- The **layer** orders the flows that some endpoint ranks (`priority(a, b)`, which names
-  connections: a leg ranks its flow): a flow comes after every flow ranked ahead of it, and flows
-  whose ranks contradict each other share a layer (R-A2-12) (`layers`). The claim of an endpoint is
-  in the first layer.
-- A store at its lower bound whose connections are all of flows that the solver names (a junction
-  of the solver's own) passes the layers downstream: each of its outflows takes the largest layer of
-  its inflows, where that is larger. So what a pipe that an endpoint ranks after another serves
-  through such stores waits with that pipe.
+- The **layer** orders the flows that the solver names, by two kinds of edge, in one graph. A rank:
+  an endpoint's `priority(a, b)` (which names connections: a leg ranks its flow) puts a flow in a
+  later layer than every flow ranked ahead of it. A pass: a store at its lower bound whose
+  connections are all of flows that the solver names (a junction of the solver's own) puts each of
+  its outflows in no earlier layer than each of its inflows. So what a pipe that an endpoint ranks
+  after another serves through such stores waits with that pipe, and the ranks among the junction's
+  outflows stay. The flows of a cycle of edges share a layer: a cycle that holds a rank is a
+  contradiction (R-A2-12). Every other flow is in the earliest layer that keeps its edges.
+- An endpoint claims its request in each layer of the flows that the solver names there: in layer
+  L, over its flows of layer L or earlier, with the flows that the solver does not name at their
+  fixed rates (ruling R5 of change 36). Its last claim is the whole claim. So a flow that it ranks
+  last does not hold back its claim for the flows that it ranks ahead.
 
 The layers read the connections that can carry flow at the instant (`carrying`): a closed pipe
 passes no layer and takes no place in a priority.
@@ -52,6 +56,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from itertools import pairwise
 
 import numpy as np
 
@@ -65,6 +70,7 @@ OUT, IN = 0, 1  # the two sides of a store: its outflow and its inflow
 SIDES = ('outflow', 'inflow')
 DIRECTED, ROUTE, LEGS = 0, 1, 2  # the kinds of a flow
 DIRECT, FORWARD, BACKWARD, LEG = 0, 1, 2, 3  # the roles of a connection
+PASSED, INTO, OUT_OF = 'passed', 'into', 'out of'  # the edges of the layers of a solver
 
 
 def is_claim(request):
@@ -85,51 +91,12 @@ class Asked:
     end_capacity: np.ndarray  # shape (2, stores)
 
 
-def layers(count, rankings):
-    """The priority layer of each of `count` flows (the oracle's `_layers`): `rankings` holds, for
-    each endpoint that ranks its flows, its classes of flows from first to last."""
-    ahead = {}
-    for classes in rankings:
-        for i, members in enumerate(classes):
-            for f in members:
-                for earlier in classes[:i]:
-                    ahead.setdefault(f, set()).update(earlier)
-    changed = True
-    while changed:  # what is ahead of something ahead of f is ahead of f
-        changed = False
-        for before in ahead.values():
-            more = set().union(*(ahead.get(g, set()) for g in before)) - before
-            if more:
-                before.update(more)
-                changed = True
-    layer = np.ones(count, dtype=np.int64)
-    done = {}
-    for f in sorted(ahead):
-        stack = [f]
-        while stack:  # each flow after those ahead of it that it is not also ahead of
-            top = stack[-1]
-            if top in done:
-                stack.pop()
-                continue
-            needed = [g for g in ahead.get(top, ()) if top not in ahead.get(g, ()) and g not in done]
-            if needed:
-                stack.extend(needed)
-                continue
-            done[top] = 1 + max(
-                (done[g] for g in ahead.get(top, ()) if top not in ahead.get(g, ())), default=0
-            )
-            stack.pop()
-    for f, found in done.items():
-        layer[f] = found
-    return layer
-
-
 def carrying(net, request, capacity, end_capacity):
     """Whether each connection can carry flow at the instant: its capacity and the capacity of each
     endpoint that it meets are above zero, and a leg asks something (it carries its request times
     its flow's fraction). The structure of sharing is that of these connections, found again at each
     instant (re-audit row 05): the structure of an instant of local sharing (`Instant._structure`), and
-    the priority classes and layers of a declared solver (`Network.ranking`, `passed_layers`). A closed
+    the priority classes and layers of a declared solver (`Network.ranking`, `solver_layers`). A closed
     valve passes no layer and takes no place in a priority."""
     found = np.asarray(capacity, dtype=float) > 0
     if end_capacity is not None:
@@ -166,29 +133,97 @@ def no_request(net, side, s, f, where):
     )
 
 
-def passed_layers(net, layer, named, lower, carries):
-    """The layer of each flow (`layers`) passed downstream through the declared solver's own stores (see
-    the module): a store at its lower bound whose connections that can carry flow (`carrying`) are all
-    of flows that the solver names (`named`, a flag of each flow) gives each of its outflows the largest
-    layer of its inflows, where that is larger. A layer only grows, to the largest at most, so the
-    passing ends."""
-    passed = np.array(layer, dtype=np.int64)
-    own = []
+def solver_layers(net, named, lower, carries):
+    """The layer of each flow in the problem of a declared solver (see the module), among the
+    connections that can carry flow (`carrying`) of the flows that the solver names (`named`, a flag of
+    each flow). Two orders hold, as edges between the flows: the classes of each endpoint's
+    `priority(...)` put a flow in a later layer than each flow that they rank ahead of it (an edge
+    of one layer), and a store at its lower bound whose connections that can carry flow are all of
+    flows that the solver names puts each flow that leaves it in no earlier layer than each flow that
+    arrives in it (an edge of no layer). The flows of a cycle of edges share a layer: a cycle that holds
+    a rank is a contradiction (R-A2-12). Each other flow takes the earliest layer that keeps every edge
+    into it. A class and a store pass their edges through a node of their own, so that the edges grow
+    with the connections, not with their pairs."""
+    count = len(net.flows)
+    ranked = net.ranking(carries & named[net.of])
+    if not any(len(classes) > 1 for classes in ranked.values()):
+        return np.ones(count, dtype=np.int64)  # no rank: each edge left is of no layer
+    # The flows are the nodes 0..count-1; the node of a pair of classes, and of a store, come after.
+    edges = []  # (from, to, kind): PASSED (no layer), INTO a pair of classes, OUT of it (one layer)
+    nodes = count
+    for classes in ranked.values():
+        for ahead, behind in pairwise(classes):
+            edges += [(int(net.of[c]), nodes, INTO) for c in ahead]
+            edges += [(nodes, int(net.of[c]), OUT_OF) for c in behind]
+            nodes += 1
     for s in np.flatnonzero(lower).tolist():
         live = [c for side in (OUT, IN) for c in net.ends[side].of(s).tolist() if carries[c]]
         inflows = [c for c in net.ends[IN].of(s).tolist() if carries[c]]
         if inflows and all(named[int(net.of[c])] for c in live):
-            own.append(([int(net.of[c]) for c in inflows], [c for c in live if int(net.source[c]) == s]))
-    changed = True
-    while changed:
-        changed = False
-        for inflows, outflows in own:
-            top = int(passed[inflows].max())
-            for c in outflows:
-                f = int(net.of[c])
-                if passed[f] < top:
-                    passed[f], changed = top, True
-    return passed
+            edges += [(int(net.of[c]), nodes, PASSED) for c in inflows]
+            edges += [(nodes, int(net.of[c]), PASSED) for c in live if int(net.source[c]) == s]
+            nodes += 1
+    after = [[] for _ in range(nodes)]
+    for start, end, kind in edges:
+        after[start].append((end, kind))
+    cycles = _cycles(nodes, after)
+    size = np.ones(nodes, dtype=np.int64)
+    for cycle in cycles:
+        size[cycle] = len(cycle)
+    layer = np.ones(nodes, dtype=np.int64)
+    # Each cycle comes after every cycle that has an edge into it. The node of a pair of classes is in
+    # the layer of the class ahead, and the class behind is one layer later; where that node is in a
+    # cycle, it takes the layer of the cycle, so each edge into it from outside is one layer.
+    for cycle in cycles:
+        mine = set(cycle)
+        top = max((layer[node] for node in cycle), default=1)
+        for node in cycle:
+            for end, kind in after[node]:
+                step = int(kind == OUT_OF or (kind == INTO and size[end] > 1))
+                if end not in mine and layer[end] < top + step:
+                    layer[end] = top + step
+        layer[cycle] = top
+    return layer[:count]
+
+
+def _cycles(count, after):
+    """The strongly connected components of a graph of `count` nodes (`after`: the edges out of each,
+    (node, weight)), each a list, every one after each component that has an edge into it (Tarjan's
+    algorithm, without recursion, which gives them in the reverse of that order)."""
+    index, low, on, stack, found = [-1] * count, [0] * count, [False] * count, [], []
+    counter = 0
+    for root in range(count):
+        if index[root] >= 0:
+            continue
+        work = [(root, 0)]
+        while work:
+            node, k = work.pop()
+            if k == 0:
+                index[node] = low[node] = counter
+                counter += 1
+                stack.append(node)
+                on[node] = True
+            if k < len(after[node]):
+                work.append((node, k + 1))
+                end = after[node][k][0]
+                if index[end] < 0:
+                    work.append((end, 0))
+                elif on[end]:
+                    low[node] = min(low[node], index[end])
+                continue
+            if low[node] == index[node]:
+                cycle = []
+                while True:
+                    top = stack.pop()
+                    on[top] = False
+                    cycle.append(top)
+                    if top == node:
+                        break
+                found.append(cycle)
+            if work:
+                parent = work[-1][0]
+                low[parent] = min(low[parent], low[node])
+    return found[::-1]
 
 
 class Network:
@@ -196,7 +231,7 @@ class Network:
     the flows. `source`, `sink` and `flow_sets` are of the connections, each in the connected set
     `flow_sets` gives; `store_sets` gives the set of each store; `classes` the priority classes of
     each ranking endpoint, {(side, store): classes of connection numbers, first to last, with its
-    unranked connections last}, which `ranking` and `layers` read among the connections that can
+    unranked connections last}, which `ranking` reads among the connections that can
     carry flow at an instant. Without `of`, each flow is directed and is its one connection;
     else `of`, `roles` and `connections` give the flow, the role and the name of each connection,
     and `kinds` the kind of each flow, whose connections are in the order of their numbers."""
@@ -248,7 +283,6 @@ class Network:
             self.lone.append((lone, ends[lone]))
         self.legs = np.flatnonzero(self.roles == LEG)
         self.classes = dict(classes)
-        self._layers = {}
         self.plans = {}  # the plans of local sharing, one for each structure (`Instant.values`)
         self.answers = {}  # the answers of its programs, by their numbers (`sharing.general`)
         self.flow_sets = np.asarray(flow_sets, dtype=np.int64)
@@ -268,25 +302,6 @@ class Network:
             ]
             if kept:
                 found[end] = tuple(tuple(members) for members in kept)
-        return found
-
-    def layers(self, carries=None):
-        """The priority layer of each flow from the classes of `ranking(carries)`, kept for each
-        set of connections that can carry flow."""
-        if carries is None:
-            rankings = self.classes.values()
-        else:
-            key = np.packbits(carries).tobytes()
-            if key in self._layers:
-                return self._layers[key]
-            rankings = self.ranking(carries).values()
-        found = layers(
-            len(self.flows), [[{int(self.of[c]) for c in members} for members in m] for m in rankings]
-        )
-        if carries is not None:
-            if len(self._layers) > 64:
-                self._layers.clear()
-            self._layers[key] = found
         return found
 
     def carried(self, values, asked, which=None):
