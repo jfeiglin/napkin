@@ -2176,7 +2176,8 @@ class Plan:
         return point[1]
 
     def _literal(self, literal, scope, origin, item):
-        """`<a, b>`: the members that the paths name, in their order of creation, each once."""
+        """`<a, b>`: the members that the paths name, in their order of creation, each once. One that
+        names a member twice is an error of the setup (`fail`, kind `member_twice`)."""
         found, template = {}, None
         for path in literal.items:
             point = self.resolve(path, scope, origin, item)
@@ -2185,7 +2186,7 @@ class Plan:
             owner, row = self.program.member(point[1])
             template = owner.name
             if point[1] in found:
-                self.failures.append(
+                self.fail(
                     SimulationError(
                         f'{origin}: the literal {spelled(Path(literal))} names {point[1]} twice',
                         kind='member_twice',
@@ -3209,8 +3210,6 @@ class RunPlan(Plan):
         self.occurrences = {key: found.copied() for key, found in plan.occurrences.items()}
         self.defined, self._definitions = _lists(plan.defined), list(plan._definitions)
         self.end_flows, self.end_history = _lists(plan.end_flows), _lists(plan.end_history)
-        # The errors of the setup, and each that a literal of an occurrence adds (`_literal`).
-        self.failures = list(plan.failures)
         # What an occurrence declares passes through these, as it did as the plan was made; the makers
         # of what it declares wait on `_declared` until its values are known (`end_of`).
         self._given, self._copies = plan._given.copy(), list(plan._copies)
