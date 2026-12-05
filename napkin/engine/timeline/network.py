@@ -359,7 +359,7 @@ class Instant:
         self.capacity, self.extra = sharing.lone_ends(net, asked)
         self.selected = 0  # the parts that the general path of sharing solved, not a closed form
         # (a flow, the words) of each part whose answer is not the one state of rule E (`sharing.general`),
-        # which the trace shows (`Lines._noted`, `DeclaredWay._trace_answer`)
+        # which the trace shows (`Lines._noted`, `Sparse._noted_sharing`, `DeclaredWay._trace_answer`)
         self.notes = []
         self.carries = carrying(
             net, asked.request, asked.capacity, asked.end_capacity

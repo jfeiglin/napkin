@@ -391,12 +391,29 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   more takes the state that its sweeps reach, where each point agrees with it, with a note in the
   trace; else the run stops with `sharing_undetermined` (the ruling R3 under
   [change 36](docs/design/decisions.md#change-36)) (E2).
+- Changed: where a set is past the limit of the exact search, the engine searches near the state of
+  its sweeps once for each direction of its routes. Before, it searched again for each direction of
+  a route at rate zero. Seed 2 of the edit test of `test_local_sharing_rule.py` takes 3.3 s in place
+  of 6 s (E2).
+- Fixed: the exact search of rule E is fast again where some flows of a set cannot carry. Before it
+  searches the whole set, the engine removes each flow whose capacity is zero and each capacity that
+  its flows cannot fill, and searches each group of the flows that are left. Where each group has one
+  state, that state is the answer. Five cases of iv_fluid_shortage (subpar_persistent,
+  fixed_quality_review, followup_quality_review, minimal_persistent and expedited_quality_review) took
+  5 to 10 s, with a note at other_care_reserve.use that the set was past the limit of the search. Now
+  they take 0.2 to 0.4 s, with the same values and no note (E2).
 - Fixed: the random networks of the tests where the sweeps of rule E did not prove the answer take the
   answer of the oracle: 13 everyday cases, which were strict xfails of `test_local_sharing.py`,
   `test_local_sharing_rule.py` and `test_stale_rates.py`, and 25 of the 27 deep cases of
   `test_local_sharing.py` and `test_stale_rates.py` that disagreed with the oracle (14 stops where the
   oracle answers, 5 stops past a bound, 2 other values, and 4 answers where the oracle has none). For
   the other 2, the search of the oracle is too large, and the test skips them (E2).
+- Changed: the oracle of rule E (`tests/reference/sharing.py`) keeps the solution of each problem
+  that it solves, because a run of the oracle asks for the same problem at each moment where its
+  sharing does not change. In the everyday tier, the solver test of `test_local_sharing_rule.py` gives
+  the oracle at most 2,000 regimes for each search. Where that is not sufficient (14 of its 60 seeds),
+  the test compares the other network of the seed and then skips. The deep tier gives the oracle the
+  whole search, which took 470 s for seed 17 (E2).
 - Changed: a declared solver holds each flow that it does not name at the rate that rule E gives it when
   no solver names a flow of the set (the ruling R4). The `priority(...)` of the endpoints ranks the
   flows that it names, and its own junctions pass these ranks downstream. So a ring of empty stores
@@ -407,6 +424,13 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   shows them for local sharing. Where rule E gives these flows its greatest state, the state of one
   class at each endpoint, or the state of its sweeps past the limit of the exact search, each answer of
   the solver has an entry `settle` with the note (E2).
+- Fixed: Component and Sparse show the notes of rule E in the trace, as Lines does. Each evaluation of
+  their rates makes its own instant of local sharing, and its notes did not go to the trace. Now the
+  trace shows each note of the sharing at the start of each segment, with the flags that hold there:
+  an entry `settle` of a flow of the part (E2).
+- Fixed: each answer of a declared solver shows in the trace the branch inputs and the notes of rule E
+  of its own problem. Before, it showed those of the last problem that the solver formed, which can be
+  a problem with a store released that the solver did not answer (E2).
 - Removed: rule T, the order of the claims across a coupled part (`network.claim_order`, `Claim`, and
   the supply and room depths of the stores), from the engine and from the reference interpreter. The
   row of docs/known-issues.md on the sweeps of rule E goes, and a row on the limit of the exact search

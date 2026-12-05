@@ -34,7 +34,9 @@ start an occurrence whose flow joins and later leaves, and write an unrelated va
 read only after a wait. The oracle (`tests/reference/`) runs the same program in exact fractions: both
 runs fail at the same time and for the same reason, or both pass with the same values; straight, and
 with a stop before the reading stage and an edit of a store, resumed in place and from the saved state.
-The named cases below state each rule with numbers worked by hand.
+The named cases below state each rule with numbers worked by hand. The solvers of the networks of
+`test_claim_order` give the oracle searches of rule E that can take minutes: in the everyday tier, its
+search has a smaller budget, and the deep tier gives it the whole search.
 """
 
 from __future__ import annotations
@@ -76,7 +78,8 @@ from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
 from tests.engine.test_claim_order import chosen
 from tests.engine.test_claim_order import network as claim_network
-from tests.engine.test_local_sharing import large
+from tests.engine.test_local_sharing import ORACLE_TOO_LARGE, large
+from tests.reference import sharing as rule_e
 from tests.reference.errors import NotCovered, RunFailed
 from tests.reference.from_program import config_of, model_of, scale_at, value_at, values_at
 from tests.reference.run import Run as Oracle
@@ -101,6 +104,10 @@ NO_ANSWER = (
     'switch back and forth at its bound',
 )
 BEFORE_SETUP = 'is read before'
+# The most regimes of one search of rule E of the oracle (`rule_e.BUDGET`) for the solvers of the
+# everyday tier. The oracle tries about 1,600 regimes a second, and the solvers of some networks need
+# far more: seed 17 with routes, 20 searches of 37,000 to 48,000 regimes each, about 470 s in all.
+EVERYDAY_REGIMES = 2_000
 
 
 def rate(number):
@@ -617,18 +624,32 @@ def test_the_way_of_a_set_follows_a_request_that_a_stage_sets_on_an_endpoint():
 
 
 @pytest.mark.parametrize('seed', range(60))
-def test_a_solver_whose_answer_holds_at_no_state_just_after_a_moment_stops_by_name(seed):
+@pytest.mark.parametrize(
+    'regimes', [EVERYDAY_REGIMES, pytest.param(None, marks=pytest.mark.deep)], ids=['everyday', 'whole']
+)
+def test_a_solver_whose_answer_holds_at_no_state_just_after_a_moment_stops_by_name(
+    regimes, seed, monkeypatch
+):
     """docs/design/decisions.md, change 10: a run that cannot answer stops with a named failure. Where a declared solver's
     answer moves a store held on a bound off it, and its answer with the store free moves it back
     past it, no answer holds just after the moment: the run stops there, naming the store and the
     solver, in the engine and the oracle alike, as local sharing does (seed 8 with routes: the
     solver of `test_claim_order`'s networks holds s0 full and empties it, and with s0 free fills it
-    again; before, both kept the held answer, which held only until the next moment)."""
+    again; before, both kept the held answer, which held only until the next moment). In the
+    everyday tier, the oracle has a smaller budget (`EVERYDAY_REGIMES`): where its search is too large,
+    there is nothing to compare with, and the test skips once it has compared the other network of
+    the seed. The deep tier compares each seed with the whole search of the oracle."""
+    if regimes is not None:
+        monkeypatch.setattr(rule_e, 'BUDGET', regimes)
+    uncompared = []
     for routes in (False, True):
         _, _, _, names = claim_network(seed, routes, solved=True)
         program = claim_network(seed, routes, chosen(seed, names), solved=True)[0]
         configuration = Configuration(Request(HORIZON))
         _, failed, uncovered = oracle_of(program, configuration, [])
+        if ORACLE_TOO_LARGE in str(failed):
+            uncompared.append(str(failed))
+            continue
         record = run(program, configuration)
         message = None if record.failure is None else record.failure.detail('message')
         if uncovered is not None and 'just after the moment' in str(failed):
@@ -640,20 +661,32 @@ def test_a_solver_whose_answer_holds_at_no_state_just_after_a_moment_stops_by_na
             assert record.failure.t == pytest.approx(float(uncovered)), (seed, message)
         else:
             assert message is None or 'just after the moment' not in message, (seed, message)
+    if uncompared:
+        pytest.skip(f'nothing to compare with: {"; ".join(uncompared)}')
+
+
+def solver_of_seed_8():
+    """The program and the configuration of the solver of seed 8 of `test_claim_order`, with routes."""
+    _, _, _, names = claim_network(8, True, solved=True)
+    return claim_network(8, True, chosen(8, names), solved=True)[0], Configuration(Request(HORIZON))
 
 
 def test_the_solver_of_seed_8_holds_no_answer_just_after_its_start_and_stops_by_name():
-    """The case that the property above finds (seed 8 of `test_claim_order`, with routes): the run
-    stops at 0 h, naming s0.water and the solver, in the engine and the oracle."""
-    _, _, _, names = claim_network(8, True, solved=True)
-    program = claim_network(8, True, chosen(8, names), solved=True)[0]
-    configuration = Configuration(Request(HORIZON))
-    _, failed, uncovered = oracle_of(program, configuration, [])
-    assert uncovered == 0 and 'provider.plan has no answer that holds just after the moment' in str(failed)
+    """The case that the property above finds (`solver_of_seed_8`): the run stops at 0 h, naming
+    s0.water and the solver (the oracle too: the deep test below)."""
+    program, configuration = solver_of_seed_8()
     record = run(program, configuration)
     assert (record.failure.t, record.failure.detail('kind')) == (0, 'chattering')
     message = record.failure.detail('message')
     assert all(name in message for name in ('s0.water', 'provider.plan')), message
+
+
+@pytest.mark.deep
+def test_the_oracle_holds_no_answer_for_the_solver_of_seed_8_just_after_its_start():
+    """The oracle stops at 0 h with the solver of seed 8 (`solver_of_seed_8`), as the engine does. Its
+    searches of rule E there take about a minute."""
+    _, failed, uncovered = oracle_of(*solver_of_seed_8(), [])
+    assert uncovered == 0 and 'provider.plan has no answer that holds just after the moment' in str(failed)
 
 
 @pytest.mark.parametrize('target', ['flow', 'endpoint'])

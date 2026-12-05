@@ -53,7 +53,7 @@ import math
 from bisect import bisect_left
 from contextlib import contextmanager, suppress
 from functools import partial
-from itertools import pairwise
+from itertools import pairwise, takewhile
 from operator import itemgetter
 
 import numpy as np
@@ -697,6 +697,9 @@ class Sparse(MovingTransfers, Way):
     records_on_arrival = False  # its step is recorded when it ends, or when a reader needs it
     looks_ahead = True  # a step of its solver can end inside the band of a moment (`lookahead`)
     last_carried = None  # the carried rates of the last evaluation of the field (`field`)
+    # The notes of rule E of the sharing of the evaluations that a decision collects (`_given`, `_flags`),
+    # else None.
+    sharing_notes = None
     # Its state (`Way.state`) beyond the state of its step (`MovingTransfers`): the levels of its stores,
     # the constants that it read (`vector.constants`, which the constructor reads again), the branches
     # and keyed entries that it selected, which `restored` installs again, and the rest of a step that a
@@ -710,7 +713,8 @@ class Sparse(MovingTransfers, Way):
         'incidence traffic reads timeless key_times through_stores held_levels '
         'lower_flags upper_flags kept_stores kept_flows node_moves region surfaces deciding switching labels '
         'rank_switches lookup_flows sided _sides_of switch_layers armed_faces first contact_clocks '
-        'contacted contacts band_contacts rest noted jumps slopes last_carried last_rates held_since held_slopes'
+        'contacted contacts band_contacts rest noted jumps slopes last_carried last_rates held_since held_slopes '
+        'sharing_notes'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -1284,9 +1288,16 @@ class Sparse(MovingTransfers, Way):
 
     def _given(self, t, trial, steady=None):
         """What the network gives of each flow at time t and the state `trial`, with the branches that
-        the vector installs, and the rate of each connection."""
+        the vector installs, and the rate of each connection. Each evaluation makes its own instant
+        (`network.Instant`): where a decision collects them (`sharing_notes`, `_flags`), the notes of
+        rule E of its sharing go there. The sharing of the upstream levels of a probe (`_prefix`) gives
+        only the rates that later settings read, with the settings of later levels not yet found: its
+        notes are not of the answer and do not go there."""
         asked = self.asked(t, trial, steady=steady)
-        values = Instant(self.net, asked, self.lower_flags, self.upper_flags).values()
+        instant = Instant(self.net, asked, self.lower_flags, self.upper_flags)
+        values = instant.values()
+        if self.sharing_notes is not None:
+            self.sharing_notes += instant.notes
         return values, self.net.carried(values, asked)
 
     def _rested(self, t, trial):
@@ -1561,6 +1572,17 @@ class Sparse(MovingTransfers, Way):
             if entry.kind == kind and entry.part == part:
                 return
         self.recorder.entry(self.t, kind, part, flows=tuple(self.deciding.get(pair, ())), **details)
+
+    def _noted_sharing(self, notes):
+        """The entries of the trace of the notes of rule E of a decision (`_flags`), as the lines trace
+        theirs (`Lines._noted`): each once at its time."""
+        for f, words in notes:
+            flow = self.flows[f]
+            if not any(
+                entry.kind == 'settle' and entry.part == flow and entry.detail('sharing') == words
+                for entry in takewhile(lambda entry: entry.t == self.t, reversed(self.recorder.trace))
+            ):
+                self.recorder.entry(self.t, 'settle', flow, sharing=words)
 
     def _turns(self, solution, start, end):
         """The changes of the switches on one accepted step: each (time, pair, kind) at which a switch
@@ -1855,12 +1877,12 @@ class Sparse(MovingTransfers, Way):
             consumed=self.contact_clocks,
         )
         self.choose(clocks)
-        self._flags()
+        notes = self._flags()
         self._classify(clocks, rested)
         self._rank()
         if self.signs and any(mask.any() for mask in self.faces.flags(self.y)):
             decided = self.lower_flags, self.upper_flags
-            self._flags()  # compute bound release with the actual outgoing branches installed
+            notes = self._flags()  # compute bound release with the actual outgoing branches installed
             if self.rest is not None and not (
                 np.array_equal(decided[0], self.lower_flags) and np.array_equal(decided[1], self.upper_flags)
             ):
@@ -1869,6 +1891,7 @@ class Sparse(MovingTransfers, Way):
                 self._rank()
         for pair, kind, details in self.noted:
             self._trace(pair, kind, **details)
+        self._noted_sharing(notes)
         if self.outputs is not None:
             self.held_rates = {name for name in self.recorded if self._holds(name)}
             self.selected = True
@@ -1940,22 +1963,32 @@ class Sparse(MovingTransfers, Way):
     def _flags(self):
         """The flags of a new segment: a store on a bound is held there while its sharing keeps it,
         by the rule of every method (`surfaces.held_flags`): where its sharing with it free moves it back
-        past the bound that it left, no rates hold just after the moment and the run stops by name."""
+        past the bound that it left, no rates hold just after the moment and the run stops by name.
+        Gives the notes of rule E of the sharing with the flags that hold (`_given`), which the trace
+        shows with the decision (`_decide`)."""
         y = self.y
         at_lower, at_upper = self.faces.flags(y)
         self.held_levels = y
 
         def nets(low, high, watched):
             self.lower_flags, self.upper_flags = low, high
+            self.sharing_notes = []
             return self.field(self.t, y, allocation=True, watched=watched)
 
-        self.lower_flags, self.upper_flags = held_flags(at_lower, at_upper, nets, lambda i: self.stores[i])
+        try:
+            self.lower_flags, self.upper_flags = held_flags(
+                at_lower, at_upper, nets, lambda i: self.stores[i]
+            )
+            notes = self.sharing_notes
+        finally:
+            self.sharing_notes = None
 
         self.armed_faces = self.faces.armed(self.lower_flags, self.upper_flags, releases=self.held_levels)
         if self.constant_requests:
             self.amounts.held_solution(self.last_carried, self.t)
             self.held_since = self.t
             self.held_slopes = self._net(self.last_carried)
+        return notes
 
     def _record(self, solution, start, end):
         """Build the incoming history on its original smooth interval using this installation. A

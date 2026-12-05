@@ -432,6 +432,9 @@ another, in this order:
    no state is the greatest.
 
 The engine finds all the states of a set of rates by an exact search of the states of its points.
+First it removes each flow that has a capacity of zero, because that flow carries nothing, and each
+capacity that its flows cannot fill. Then it searches each group of the flows that are left. If each
+group has one state, that state is the answer.
 This search has a limit: 5,000 steps for one set (`SHARING_SEARCH` in `napkin/engine/numerics.py`).
 A set that needs more steps takes the state that the repeated responses of its points reach, if each
 point agrees with that state within the comparison band. The trace then shows a note: the state is

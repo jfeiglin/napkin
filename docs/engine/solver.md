@@ -35,7 +35,9 @@ A solver decides only what it names ([change 19](../design/decisions.md#change-1
   fixed. Where rule E gives such a part a state with a note (the greatest state, the state of one
   class at each endpoint, or the state of its sweeps past the limit of the search), the trace shows
   the note with each answer of the solver, as it does for local sharing: an entry `settle` of a flow
-  of the part (`Former.kept_notes`, `DeclaredWay._trace_answer`).
+  of the part (`Former.kept_notes`, `DeclaredWay._trace_answer`). These are the notes of the problem
+  of that answer. The solver can form a problem with a store released and then not answer it
+  (`DeclaredWay._settled`): the trace does not show the notes of that problem (`DeclaredWay._formed`).
 - If these fixed rates leave the hard rows of the solver no answer, the run stops with the kind
   `solve_failed`. The message names the solver, each flow that it does not name with its rate, and
   the rows that those flows meet (`Former.kept_words`). If local sharing has no rate for such a

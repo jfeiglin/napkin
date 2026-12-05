@@ -53,6 +53,14 @@ state that its sweeps reach, where each point agrees with it within the band (`_
 the answer is one state of rule E, not proven to be the only one or the greatest; where the sweeps reach
 none, the run stops by name.
 
+Before the search of the whole part, the search tries the **groups** of the part (`_groups_of`): a flow
+whose capacity is zero carries nothing at each fixed point, and a capacity that its members cannot fill
+limits nothing, so they leave the part, and the flows that are left make groups that no point joins. The
+fixed points of the part are those of its groups together, with zero for each flow that left. So where
+each group has one fixed point, or one group has none, that is the answer of the part (`_by_groups`).
+Else the search of the whole part gives it: the groups have the same fixed points, but a continuum of
+them can show other corners there.
+
 Where the structure of a part proves a closed form, a **fast path** gives the values of the general
 path without its sweeps. With `NAPKIN_VERIFY_FAST_PATHS=1` in the environment, `share` finds each fast
 answer again by the general path, and the run stops where the two differ (`FAST_PATHS_CHECKED`):
@@ -619,23 +627,27 @@ def _fixed_points(instant, flows, routes, one, count):
     the search found a continuum of them, whether one continuum has values without end, and whether a
     point has more than one class. The search takes each direction of each route; a fixed point where a
     route has rate zero is one only where each direction of that route gives it (2 of the definition).
-    `count` holds the steps of the search of the part."""
+    `count` holds the steps of the search of the whole part, in the directions where its groups do not
+    decide (`_by_groups`)."""
     searched, broad, endless, ranked = {}, set(), False, False
     for directions in product((1, -1), repeat=len(routes)):
         model = _Model(instant, flows, dict(zip(routes, directions)), one, exact=True)
         ranked = ranked or any(point.classes > 1 for point in model.points)
-        search = _Search(model, count)
-        search.run()
+        found = _by_groups(model)
+        if found is None:
+            search = _Search(model, count)
+            search.run()
+            found = search.found
+            if search.continuum:
+                broad.add(directions)
+            endless = endless or search.endless
         signed = set()
-        for each in search.found:
+        for each in found:
             values = list(each)
             for k, d in zip(routes, directions):
                 values[k] *= d
             signed.add(tuple(values))
         searched[directions] = signed
-        if search.continuum:
-            broad.add(directions)
-        endless = endless or search.endless
     found, continuum = set(), False
     for directions, fixed in searched.items():
         for values in fixed:
@@ -653,6 +665,92 @@ def _flips(directions, still):
         for n, d in zip(still, flips):
             other[n] = d
         yield tuple(other)
+
+
+def _by_groups(model):
+    """The fixed points of a model in exact numbers (`_Model`) where its groups (`_groups_of`) decide them:
+    where each group has one fixed point, the model has one, with zero for each flow that left the
+    groups (its capacity); where a group has none, the model has none. The searches of the groups share
+    one limit (SHARING_SEARCH). None where the groups do not decide: the model is one group as it is, a
+    group has more than one fixed point, or its search is past the limit."""
+    groups = _groups_of(model)
+    if groups is None:
+        return None
+    tol = _tolerance(model)
+    count, values = [0], list(model.cap)
+    try:
+        for group, numbers in groups:
+            search = _Search(group, count, tol=tol)
+            search.run()
+            if search.continuum or len(search.found) > 1:
+                return None
+            if not search.found:
+                return set()
+            for k, value in zip(numbers, next(iter(search.found))):
+                values[k] = value
+    except SearchTooLarge:
+        return None
+    return {tuple(values)}
+
+
+def _groups_of(model):
+    """The groups of a model in exact numbers (`_by_groups`): each a `_Group`, with the numbers of its
+    flows in the model. None where the model is one group as it is.
+
+    A flow whose capacity is zero carries nothing at each fixed point where no offer to it and no
+    request of it is below zero: its L is zero, and its D is not below zero. Its zero adds nothing to a
+    sum, a supply or a target, and it holds its terms (8) and the rules of the stocks (11) at each
+    state of its points. So the flow leaves the points. A capacity whose members cannot fill it, each
+    at its own capacity, is free at each fixed point, or full with each member at its capacity, where
+    its offers limit no member: it leaves too. So does each limiting point and each request that has no
+    member left, and the pull and the push of a stock where neither has a member left. A pull or a push
+    without members stays where the other one has members: the stock balances by both (11). Where a
+    flow leaves the last member of a class, the states of the point with that class and without it
+    match one to one, with the same offers and asks to each other member. So the fixed points of the
+    model are those of its groups together, and each fixed point of the groups so is one of the model."""
+    points, size = model.points, len(model.flows)
+    idle = {
+        k
+        for k in range(size)
+        if model.cap[k] == 0
+        and (model.want[k] is None or model.want[k] >= 0)
+        and all(points[p].weight[i] >= 0 for p, i in model.places[k] if points[p].limiting)
+    }
+    kept = {}  # point: (members, other) without the idle flows
+    for p, point in enumerate(points):
+        members = [
+            each for each in zip(point.flow, point.scale, point.weight, point.cls) if each[0] not in idle
+        ]
+        other = [(k, s) for k, s in point.other if k not in idle]
+        if point.kind == CAPACITY and sum(s * model.cap[k] for k, s, _, _ in members) <= point.amount:
+            continue
+        if not members and point.kind in (CAPACITY, EMPTY, FULL, REQUEST):
+            continue
+        kept[p] = members, other
+    for unit in model.units:
+        raising = [p for p in unit[2:] if p in kept] if len(unit) == 4 else []
+        if not any(kept[p][0] for p in raising):
+            for p in raising:
+                del kept[p]
+    parent = list(range(size))
+
+    def root(k):
+        while parent[k] != k:
+            parent[k] = parent[parent[k]]
+            k = parent[k]
+        return k
+
+    for members, other in kept.values():
+        joined = [k for k, *_ in members] + [k for k, _ in other]
+        for k in joined[1:]:
+            parent[root(k)] = root(joined[0])
+    found = {}
+    for k in range(size):
+        if k not in idle:
+            found.setdefault(root(k), []).append(k)
+    if not idle and len(kept) == len(points) and len(found) == 1:
+        return None
+    return [(_Group(model, numbers, kept), numbers) for numbers in found.values()]
 
 
 def _greatest(found, endless):
@@ -681,23 +779,27 @@ def _swept(instant, flows, routes):
     responses reach in each direction of the routes, where each point agrees with them
     (`_Model.agrees`), each made exact where the exact search finds one fixed point near them (`_near`).
     Values that leave a route at rate zero hold only where the exact search near them finds them with
-    each direction of that route too (2 of the definition). None unless exactly one answer is left."""
-    kept, size = [], 0.0
+    each direction of that route too (2 of the definition). None unless exactly one answer is left.
+    The exact search near the same values in the same direction runs once (`near`): the sweeps of
+    each direction can reach the values of another."""
+    kept, size, searched = [], 0.0, {}
+
+    def near(directions, values):
+        key = (directions, tuple(values))
+        if key not in searched:
+            searched[key] = _near(instant, flows, dict(zip(routes, directions)), values)
+        return None if searched[key] is None else list(searched[key])
+
     for directions in product((1, -1), repeat=len(routes)):
-        chosen = dict(zip(routes, directions))
-        model = _Model(instant, flows, chosen)
+        model = _Model(instant, flows, dict(zip(routes, directions)))
         values = model.run()
         if values is None or not model.agrees():
             continue
         size = max(size, model.size)
-        exact = _near(instant, flows, chosen, values)
+        exact = near(directions, values)
         values = values if exact is None else exact
         still = [n for n, k in enumerate(routes) if values[k] == 0]
-        if any(
-            _near(instant, flows, dict(zip(routes, other)), values) != values
-            for other in _flips(directions, still)
-            if other != directions
-        ):
+        if any(near(other, values) != values for other in _flips(directions, still) if other != directions):
             continue
         for k, d in zip(routes, directions):
             values[k] *= d
@@ -1098,6 +1200,41 @@ class _Model:
         return _agree(before, self.state() + self.values(), SHARING_AGREE, self.size)
 
 
+class _Group:
+    """A group of the flows of a model in exact numbers (`_groups_of`), by their numbers in the model, with
+    the points that stay among them (`kept`: each point of the model with its members and its other
+    flows that stay): what the search reads of a model (`_Search`)."""
+
+    def __init__(self, model, numbers, kept):
+        index = {k: n for n, k in enumerate(numbers)}
+        self.flows = [model.flows[k] for k in numbers]
+        self.cap = [model.cap[k] for k in numbers]
+        self.want = [model.want[k] for k in numbers]
+        self.points, placed = [], {}
+        for p, (members, other) in kept.items():
+            if (members[0][0] if members else other[0][0]) not in index:
+                continue
+            placed[p] = len(self.points)
+            point = model.points[p]
+            self.points.append(
+                _Point(
+                    point.kind,
+                    [(index[k], s, w, c) for k, s, w, c in members],
+                    point.amount,
+                    [(index[k], s) for k, s in other],
+                )
+            )
+        self.units = []
+        for unit in model.units:
+            mapped = tuple(placed.get(p) for p in unit)
+            if any(p is not None for p in mapped):
+                self.units.append(mapped)
+        self.places = [[] for _ in numbers]
+        for p, point in enumerate(self.points):
+            for i, k in enumerate(point.flow):
+                self.places[k].append((p, i))
+
+
 def _level(terms, base, target, top):
     """The least x in [0, top] at which base + the sum of s * clip(a + b x, lo, hi) over `terms` (each
     (s, a, b, lo, hi), b > 0) reaches `target`: progressive filling in closed form. Each term rises
@@ -1162,6 +1299,15 @@ class _State:
         )
 
 
+def _tolerance(model):
+    """The tolerance of the search of a model in exact numbers in floats (`_Search`): a part in 1e9 of
+    the sum of its numbers."""
+    numbers = [x for x in (*model.cap, *model.want) if x is not None and x < math.inf]
+    for p in model.points:
+        numbers += [abs(w) for w in p.weight] + ([p.amount] if p.amount is not None else [])
+    return 1e-9 * float(1 + sum(numbers))
+
+
 class _Search:
     """The fixed points of rule E of a model in exact numbers (`_Model` with `exact`), by the search of
     the oracle (`tests/reference/sharing.py`, `_Search`), which this follows. Each flow in turn takes
@@ -1170,15 +1316,16 @@ class _Search:
     flow takes: a tier, whose level is a variable. The terms of the flows (8), the conditions of the
     points (9) and the rules of the stocks (10, 11) bound the levels. At a leaf each flow has its term:
     the leaf solves its levels exactly, and keeps the values where the states are a fixed point by the
-    definition (`_check`). The search prunes in floats, within `tol` of the size of the part: by the
-    bounds of the levels, and by the condition of each point whose flows do not all have a term yet,
-    with each other flow within its bounds (`_partial`). The leaves are exact. `found` holds the values
-    of each fixed point (a tuple of fractions), `continuum` whether a leaf holds more than one, and
-    `endless` whether the values of such a leaf have no end. Each step (a term that a flow tries, a
-    solve of the levels of a leaf) counts in `count`: past SHARING_SEARCH, `SearchTooLarge`. With `near`, a
-    value of each flow, the search keeps each term within `tol` of it (`_swept`)."""
+    definition (`_check`). The search prunes in floats, within `tol` of the size of the part
+    (`_tolerance`; a group of a part keeps that of the part): by the bounds of the levels, and by the
+    condition of each point whose flows do not all have a term yet, with each other flow within its
+    bounds (`_partial`). The leaves are exact. `found` holds the values of each fixed point (a tuple of
+    fractions), `continuum` whether a leaf holds more than one, and `endless` whether the values of such
+    a leaf have no end. Each step (a term that a flow tries, a solve of the levels of a leaf) counts in
+    `count`: past SHARING_SEARCH, `SearchTooLarge`. With `near`, a value of each flow, the search keeps
+    each term within `tol` of it (`_swept`)."""
 
-    def __init__(self, model, count, near=None):
+    def __init__(self, model, count, near=None, tol=None):
         self.model, self.count, self.near = model, count, near
         points, size = model.points, len(model.flows)
         self.legs = [model.want[k] is None for k in range(size)]
@@ -1195,10 +1342,7 @@ class _Search:
             for p in unit:
                 if p is not None:
                     self.stock[p] = n
-        numbers = [x for x in (*model.cap, *model.want) if x is not None and x < math.inf]
-        for p in points:
-            numbers += [abs(w) for w in p.weight] + ([p.amount] if p.amount is not None else [])
-        self.tol = 1e-9 * float(1 + sum(numbers))
+        self.tol = _tolerance(model) if tol is None else tol
         # A flow is limitable when it has a limit of its own or a limiting point; it is raised by its
         # raising points, and raisable where it can take more than its request: a raising point raises
         # it, or an endpoint that it alone serves asks more (`lone_ends`). A flow with legs is neither.
