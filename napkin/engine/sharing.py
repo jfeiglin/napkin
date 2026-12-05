@@ -196,13 +196,15 @@ def lone_ends(net, asked, carries=None, counts=None):
     connection shares with no other. A pipe that meets no endpoint has no competing claim, not even one
     of zero (-inf). With `carries`, the connections that can carry flow at the instant and their
     `counts` at each endpoint (`network.carrying`): a connection that cannot carry has a capacity of
-    zero, and an endpoint of one connection that can carry is that connection's alone."""
+    zero at most, and an endpoint of one connection that can carry is that connection's alone. A pipe
+    that meets no endpoint keeps a capacity below zero, the only one that a run accepts: its rate is
+    the least of its request and its capacity."""
     capacity = asked.capacity.astype(float)
     extra = np.zeros(len(net.source))
     extra[net.free_pipe] = -math.inf
     lone = net.lone
     if carries is not None:
-        capacity[~carries] = 0.0
+        capacity[~carries] = np.minimum(capacity[~carries], 0.0)
         lone = []
         for side, (met, ends) in enumerate(net.met):
             live = carries[met]
