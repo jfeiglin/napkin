@@ -391,7 +391,7 @@ class Instant:
         # The connections that can carry flow at each endpoint, by side and store.
         self.counts = net.counts if self.every else _counts(net, self.carries)
         # A connection's capacity within those of the endpoints that it alone serves, and the
-        # largest request of those endpoints; zero where it cannot carry.
+        # largest request of those endpoints; zero at most where it cannot carry.
         self.capacity, self.extra = (
             sharing.lone_ends(net, asked)
             if self.every
