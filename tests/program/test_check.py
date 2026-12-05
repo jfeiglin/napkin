@@ -374,7 +374,7 @@ CASES = [
     ('unit', lambda b: tank(b, value('mixed', 'L', formula(this.water + q(2, 'h')))), 'tank.mixed'),
     ('unit', lambda b: tank(b, value('pause', 'h', this.water)), 'tank.pause'),
     ('unit', lambda b: tank(b, event('go', after(q(3, 'L')))), 'tank.go.step[0]'),
-    ('unit', lambda b: tank(b, flow('drain', this.water, SINK, request=2)), 'tank.drain'),
+    ('unit', lambda b: tank(b, flow('drain', this.water, SINK, request=2)), 'tank.drain.request'),
     ('type', lambda b: tank(b, value('low', BOOL, formula(this.water < True))), 'tank.low'),
     ('type', lambda b: tank(b, event('go', after(q(1, 'h'), switch(this.water, case('A'))))), GO),
     ('cycle', lambda b: tank(b, value('a', 'L', formula(this.b)), value('b', 'L', this.a)), 'tank.a'),

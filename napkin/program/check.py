@@ -1362,7 +1362,8 @@ class _Checker(Resolver):
         if rate is not None:
             rate = rate.multiply(TIME, divide=True)
         for name, setting in (('capacity', endpoint.capacity), ('request', endpoint.request)):
-            self.setting(setting, scope, where, rate, f'the {name} of an endpoint of {value.name}')
+            place = f'{endpoint.origin}.{name}' if endpoint.origin else where
+            self.setting(setting, scope, place, rate, f'the {name} of an endpoint of {value.name}')
         if isinstance(endpoint.allocation, p.Priority):
             side = 'source' if endpoint is value.outflow else 'sink'
             store = (owner_key(scope.event or scope.template), value.name)
@@ -1459,7 +1460,7 @@ class _Checker(Resolver):
         self.rate_unit(flow, units, where)
         rate = self.expected(p.Number(flow.unit)) if flow.unit else None
         for name, setting in (('request', flow.request), ('capacity', flow.capacity)):
-            self.setting(setting, scope, where, rate, f'the {name} of {flow.name}')
+            self.setting(setting, scope, f'{where}.{name}', rate, f'the {name} of {flow.name}')
 
     def store(self, end, scope, where, what, code):
         """The stored number that a path names, or None after a diagnostic."""
@@ -1586,11 +1587,12 @@ class _Checker(Resolver):
                 )
             self.statement(statement, scope)
         if trigger.reset is not None:
+            where = f'{trigger.origin}.reset'
             if trigger.reset.kind not in ('when', 'after'):
-                self.fail('kind', trigger.origin, 'a reset is `when` or `after`')
+                self.fail('kind', where, 'a reset is `when` or `after`')
             when = trigger.reset.kind == 'when'
-            self.check_expr(trigger.reset.expr, scope, trigger.origin, 'a reset' if when else None)
-            self.typed(trigger.reset.expr, scope, trigger.origin, units.BOOLEAN if when else TIME, 'a reset')
+            self.check_expr(trigger.reset.expr, scope, where, 'a reset' if when else None)
+            self.typed(trigger.reset.expr, scope, where, units.BOOLEAN if when else TIME, 'a reset')
 
     # ---- statements ----------------------------------------------------------------------------------
 
@@ -2258,8 +2260,9 @@ class _Checker(Resolver):
         for entry in solver.solve_for:
             self.solve_for(entry, scope, solver)
         for constraint in solver.constraints:
-            self.check_expr(constraint.test, scope, constraint.origin, 'a solver')
-            self.typed(constraint.test, scope, constraint.origin, units.BOOLEAN, 'a constraint')
+            where = f'{constraint.origin}.test'
+            self.check_expr(constraint.test, scope, where, 'a solver')
+            self.typed(constraint.test, scope, where, units.BOOLEAN, 'a constraint')
         for objective in solver.objective:
             if objective.sense not in ('minimize', 'maximize'):
                 self.fail(

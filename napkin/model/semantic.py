@@ -121,7 +121,8 @@ gives the part as its `origin` (`tank.water`, `Place.level`, `close` at the top 
   A categorical takes the enum of its place, or the enum of its outcomes.
 - **Draws.** `d.draw()` of a distribution written in place or held by a value stands where a value
   is captured once (an initializer, a stage, a capture, an argument); a formula and a condition that
-  is read again (a gate, a trigger, a reset, an assertion) makes none (`formula_draws`). A
+  is read again (a gate, a trigger, a reset, an assertion) makes none (`formula_draws`, a rule of
+  the program's checker). A
   distribution's parameters are numbers written in place, which hold its family's rule in one unit
   (`check.distribution_rule`: `uniform(min, max)` needs min below max, and `uniform(5 h, 2 h)` is
   refused).
@@ -570,18 +571,6 @@ def reads_of(expression):
         yield expression.source
 
 
-def draws_of(expression):
-    """The draws of a typed expression, which a formula and a condition that is read again may not
-    make."""
-    if isinstance(expression, Drawn):
-        yield expression
-    elif isinstance(expression, Apply):
-        for arg in expression.args:
-            yield from draws_of(arg)
-    elif isinstance(expression, Retain):
-        yield from draws_of(expression.body)
-
-
 def fixed(expression):
     """Whether a typed expression reads only what is fixed for the run."""
     if isinstance(expression, Const):
@@ -735,6 +724,20 @@ class DeclaredRelation:
     test: object
     sense: str = ''
     line: int = 0
+
+
+@dataclass(frozen=True)
+class DeclaredPlace:
+    """The place in the text of a part that the program names under the path of its owner, and that
+    has no declared part of its own: a setting of a flow or of an endpoint (`tank.out.request`,
+    `tank.water.outflow.capacity`), the reset of a trigger (`tank.go.when[0].reset`) and the test of
+    a constraint (`tank.plan.constraint[0].test`), whose line starts with no line of the tree. The
+    program's checker refuses such a part by this path, so that its refusal comes at the line and the
+    column that write the part (`lowering._located`)."""
+
+    path: str
+    line: int
+    column: int = 0
 
 
 @dataclass(frozen=True)
@@ -1098,6 +1101,7 @@ class DeclaredModel:
     options: tuple[DeclaredOption, ...] = ()
     runs: tuple[DeclaredRun, ...] = ()
     files: tuple[tuple[str, int], ...] = ()
+    places: tuple[DeclaredPlace, ...] = ()
 
     def place(self, line):
         """(the file, the line in it) of a line of the model: the lines of a model read from several
@@ -1169,7 +1173,8 @@ class DeclaredModel:
     def part(self, path):
         """The declared part of a path (an entity, a template, a value, the settings of an
         endpoint, a flow, a leg, an event or a solver and each part of it, a status display and each
-        of its cases, an assertion, a member, a table or a start of the setup), or None."""
+        of its cases, an assertion, a member, a table or a start of the setup), the place of a part
+        that the program names under its owner (`DeclaredPlace`), or None."""
         return self._paths.get(path)
 
     @cached_property
@@ -1196,6 +1201,8 @@ class DeclaredModel:
             for side in (value.outflow, value.inflow):
                 if side is not None:
                     found.setdefault(side.path, side)
+        for place in self.places:
+            found.setdefault(place.path, place)
         return found
 
 
@@ -1321,6 +1328,7 @@ class Resolver:
         self.units, self.read_table = units, read_table
         self.files = Files(tuple(files))
         self.problems = []
+        self.places = []  # the places of the parts that the program names under their owner
         self.tree = tree = self.wired(tree)
         # The changes of the model: each line by the path of the value that it sets
         # (`pool.start_water`, `a1.ask`), with the name that its change names; the changes of labels
@@ -2748,7 +2756,6 @@ class Resolver:
                     node,
                 )
             body = self.expression(value.body, scope, unit if isinstance(unit, EnumOf) else None)
-            self.no_draws(body, node, 'a formula')
             return FORMULA, Retain(body, body.type)
         if retained:
             self.fail('formula', f'{node.name} is declared a formula: its initializer is formula(...)', node)
@@ -2962,15 +2969,6 @@ class Resolver:
             self.fail('draw', f'.draw() takes a distribution, and this is {source.type}', node)
         return Drawn(source, source.type.of)
 
-    def no_draws(self, expression, node, what):
-        """A formula, and a condition that is read again, makes no draw: it may read a stored draw."""
-        for _ in draws_of(expression):
-            self.fail(
-                'formula_draws',
-                f'{what} is read again, and a read never draws: store the drawn value in a local',
-                node,
-            )
-
     def scale(self, kind):
         """The size of one of a number's unit in the canonical unit of its dimension, exactly."""
         return self.units.of(kind.unit)[1] if kind.unit else Fraction(1)
@@ -3079,6 +3077,7 @@ class Resolver:
                 self.fail('property', f'{what} takes request and capacity, not {key}', item)
             if key in settings:
                 self.fail('property', f'{key} is given twice', item)
+            self.placed(f'{path}.{key}', item)
             settings[key] = self.rate_setting(item, self.scope_of(owner), rate, f'the {key} of {node.name}')
         return (DeclaredRoute if route else DeclaredFlow)(
             path,
@@ -3170,12 +3169,15 @@ class Resolver:
         leg = next(each for each in node.legs if each.name == name)
         return owner, (leg.source, leg.sink)
 
+    def placed(self, path, node):
+        """Keep the place of a part that the program names under its owner's path (`DeclaredPlace`)."""
+        self.places.append(DeclaredPlace(path, node.line, node.column))
+
     def rate_setting(self, item, scope, rate, what):
         """A request or a capacity (of a flow or of an endpoint): a rate of the dimension of `rate`,
         captured once, or a `Retain`; a bare zero takes the rate's unit."""
         if isinstance(item.value, n.Formula):
             body = self.expression(item.value.body, scope)
-            self.no_draws(body, item, what)
             found = Retain(body, body.type)
         else:
             found = self.expression(item.value, scope)
@@ -3221,6 +3223,7 @@ class Resolver:
                 if item.path[1] == 'allocation':
                     settings['allocation'] = self.allocation(item.value, scope)
                 else:
+                    self.placed(f'{value.path}.{key}', item)
                     rate = self.per_hour(value.type)
                     settings[item.path[1]] = self.rate_setting(item, scope, rate, f'{value.name}.{key}')
             except Refused as refused:
@@ -3290,10 +3293,10 @@ class Resolver:
 
     def assertion(self, path, scope, node):
         """An assertion: over what is fixed for the run (`fixed`), checked once; over state, checked
-        after every round, every moment and every contact between moments. It makes no draw."""
+        after every round, every moment and every contact between moments. It makes no draw (the
+        program's rule, `formula_draws`)."""
         test = self.expression(node.test, scope)
         self.want_bool(test, node, 'assert')
-        self.no_draws(test, node, 'an assertion')
         return DeclaredAssert(path, test, node.text, self.evidence(node), node.line, self.over_inputs(test))
 
     def over_inputs(self, expression):
@@ -3367,7 +3370,7 @@ class Resolver:
     def timing(self, path, scope, node):
         """A timing step: a stage (`after D:`, `after D when C:`), a wait (`after D`) or a gate."""
         if isinstance(node, n.Gate):
-            return DeclaredGate(path, self.condition(node.test, scope, node, 'until'), node.line)
+            return DeclaredGate(path, self.test(node.test, scope, node, 'until'), node.line)
         delay = self.duration(node.delay, scope, node, 'after')
         guard = None if node.guard is None else self.test(node.guard, scope, node, 'when')
         body = self.statements(path, 'do', scope, node.body)
@@ -3384,15 +3387,10 @@ class Resolver:
         return found
 
     def test(self, node, scope, line, what):
-        """A yes/no that is read once, when its statement runs or its stage comes due."""
+        """A yes/no: of a statement or a stage, read once, or a condition that the run reads again (a
+        gate, a trigger, a reset), which makes no draw (the program's rule, `formula_draws`)."""
         found = self.expression(node, scope)
         self.want_bool(found, line, what)
-        return found
-
-    def condition(self, node, scope, line, what):
-        """A yes/no that the run reads again (a gate, a trigger, a reset): it makes no draw."""
-        found = self.test(node, scope, line, what)
-        self.no_draws(found, line, f'the condition of {what}')
         return found
 
     def statements(self, path, label, scope, body):
@@ -3543,7 +3541,7 @@ class Resolver:
         """`when test:` of an event, once for each receiver: its condition reads the receiver; its
         captures, in written order, the receiver and the captures above them; its starts and its
         reset, the receiver and every capture. A trigger has no occurrence of its own."""
-        test = self.condition(node.test, Scope(owner, trigger=path), node, 'when')
+        test = self.test(node.test, Scope(owner, trigger=path), node, 'when')
         captures, taken = [], ()
         for capture in node.captures:
             own = f'{path}.{capture.name}'
@@ -3563,8 +3561,9 @@ class Resolver:
         starts = tuple(self.start(f'{path}.do[{k}]', scope, item) for k, item in enumerate(node.starts))
         reset = None
         if node.reset is not None:
+            self.placed(f'{path}.reset', node.reset)
             if node.reset.kind == 'when':
-                reset = ('when', self.condition(node.reset.value, scope, node.reset, 'reset when'))
+                reset = ('when', self.test(node.reset.value, scope, node.reset, 'reset when'))
             else:
                 reset = ('after', self.duration(node.reset.value, scope, node.reset, 'reset after'))
         return DeclaredTrigger(
@@ -3596,14 +3595,13 @@ class Resolver:
         )
         constraints, objective = [], []
         for k, item in enumerate(node.constraints):
+            self.placed(f'{path}.constraint[{k}].test', item)
             test = self.expression(item, scope)
             self.want_bool(test, item, 'a constraint')
-            self.no_draws(test, item, 'a constraint')
             constraints.append(DeclaredRelation(f'{path}.constraint[{k}]', test, line=item.line))
         for k, item in enumerate(node.objective):
             value = self.expression(item.value, scope)
             self.want_number(value, item, f'{item.sense}(...)')
-            self.no_draws(value, item, 'an objective')
             objective.append(DeclaredRelation(f'{path}.objective[{k}]', value, item.sense, item.line))
         return DeclaredSolver(
             path,
@@ -3680,9 +3678,6 @@ class Resolver:
                     (node.range.low, node.range.high),
                     floor=abs(floor),
                 )
-        for found in (init, lower, upper, scale):
-            if found is not None:
-                self.no_draws(found, node, f'the domain of {node.name}')
         value = DeclaredValue(path, node.name, UNKNOWN, declared, init, lower, upper, scale, line=node.line)
         self.within(init, value, node)
         return value
@@ -4134,7 +4129,6 @@ class Resolver:
                 if node.test is not None:
                     test = self.expression(node.test, Scope(owner))
                     self.want_bool(test, node, 'a status case')
-                    self.no_draws(test, node, 'a status case')
                 if (node.test is None) != (k == len(cases) - 1):
                     self.fail('status', STATUS_FALLBACK, node)
                 found.append(
@@ -4245,6 +4239,7 @@ class Resolver:
             options=options,
             runs=runs,
             files=self.files.files,
+            places=tuple(self.places),
         )
 
     # ---- the setup scope's initializers ------------------------------------------------------------
