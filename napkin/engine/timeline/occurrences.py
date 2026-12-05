@@ -59,7 +59,7 @@ from functools import cache
 from itertools import pairwise
 
 from ...core import expr as nodes
-from ...core.errors import ExpressionError
+from ...core.errors import ExpressionError, digits
 from ...core.units import rational
 from ...program import parts as p
 from ...program.record import Unavailable
@@ -240,7 +240,7 @@ class Occurrences:
         if kept is None:
             raise SimulationError(
                 f'{name} = {quantity(plan, name, number)} is outside its range '
-                f'{span(plan, name, low, high)} at t = {run.now:g} h',
+                f'{span(plan, name, low, high)} at t = {digits(run.now)} h',
                 kind='outside_range',
             )
         return kept
@@ -251,7 +251,7 @@ class Occurrences:
         name = f'{member}.{event}'
         if len(found) >= limits.max_occurrences:
             raise SimulationError(
-                f'{name} would start {len(found) + 1} times by t = {t:g} h: the limit max_occurrences '
+                f'{name} would start {len(found) + 1} times by t = {digits(t)} h: the limit max_occurrences '
                 f'is {limits.max_occurrences} starts of one event',
                 kind='occurrence_limit',
             )
@@ -260,8 +260,8 @@ class Occurrences:
             oldest = active[0]
             raise SimulationError(
                 f'{len(active)} occurrences of {name} are active at once (max_active = '
-                f'{limits.max_active}) and one more starts at t = {t:g} h. The oldest, {oldest.id}, '
-                f'started at {oldest.started:g} h and waits at {self._where(oldest)}.',
+                f'{limits.max_active}) and one more starts at t = {digits(t)} h. The oldest, {oldest.id}, '
+                f'started at {digits(oldest.started)} h and waits at {self._where(oldest)}.',
                 kind='occurrence_limit',
             )
 
@@ -270,7 +270,7 @@ class Occurrences:
         step = live.plan.event.steps[live.step]
         if isinstance(step, p.Until):
             return f'`until {nodes.notation(step.test.node)}` (step {live.step + 1})'
-        due = f', due at {live.due:g} h' if live.due is not None else ''
+        due = f', due at {digits(live.due)} h' if live.due is not None else ''
         return f'`after {nodes.notation(step.delay.node)}` (step {live.step + 1}{due})'
 
     # ---- steps ------------------------------------------------------------------------------------
@@ -314,7 +314,7 @@ class Occurrences:
             shown = in_unit(self.plan.units, float(delay) if isinstance(delay, Fraction) else delay, 'h')
             raise SimulationError(
                 f'the delay {nodes.notation(step.delay.node)} of {live.id} must be a duration that is not '
-                f'negative, and is {shown} at t = {run.now:g} h',
+                f'negative, and is {shown} at t = {digits(run.now)} h',
                 kind='bad_duration',
             )
         live.due = run.clock.later(run.now, delay)
@@ -515,7 +515,7 @@ class Occurrences:
             direction = 'out of' if side == 'outflow' else 'into'
             owner = self.frozen(store)
             messages.append(
-                f'the flow {connection} carries {amount} {direction} {store} at t = {cutoff:g} h: '
+                f'the flow {connection} carries {amount} {direction} {store} at t = {digits(cutoff)} h: '
                 f'{store} belongs to the finished occurrence {owner}, which is frozen'
             )
         if len(violations) > 5:
@@ -556,7 +556,7 @@ class Occurrences:
                 continue
             if abs(left) > books.band(store, 0.0, left, self._traffic(store, t)):
                 raise SimulationError(
-                    f'{made.id} cannot finish at t = {t:g} h: its store {store} still holds '
+                    f'{made.id} cannot finish at t = {digits(t)} h: its store {store} still holds '
                     f'{quantity(plan, store, left)}. Wait for it to drain, move the rest to a named stock, '
                     'or send it to SINK.',
                     kind='retirement',
@@ -572,7 +572,7 @@ class Occurrences:
                 frozen = run.value(name, observations=observations)
             except (ExpressionError, ArithmeticError, ValueError, LookupError, SimulationError) as problem:
                 frozen = Unavailable(
-                    f'{name} was not available when {made.id} finished at t = {t:g} h: {problem}'
+                    f'{name} was not available when {made.id} finished at t = {digits(t)} h: {problem}'
                 )
             run.frozen[name] = frozen
             run.recorder.add(name, t, frozen, 0.0)

@@ -10,5 +10,5 @@
 - `intervals`: the interval of a node over ranges, which proves its domains.
 - `derivatives`, `linear`, `signs`: the derivative of a node, its linear form and its sign.
 - `comparisons`: the band of a comparison of two numbers; `literals`: the exact value of literals.
-- `errors`: the error of an expression.
+- `errors`: the error of an expression, and how a message writes a number.
 """

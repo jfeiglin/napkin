@@ -16,6 +16,7 @@ from __future__ import annotations
 import numpy as np
 import scipy.sparse as sp
 
+from ...core.errors import digits
 from ..numerics import SUM_ROUNDOFF
 from . import highs
 from .failures import NUMERICAL, SolveFailure
@@ -107,7 +108,7 @@ def served_rows(F, request, scale=None):
         raise SolveFailure(
             NUMERICAL,
             'served fractions',
-            f'the request {float(request[claim]):g} of claim {claim} is too small for the scale of its '
+            f'the request {digits(request[claim])} of claim {claim} is too small for the scale of its '
             'unknowns: no float holds its served fraction',
         )
     return rows

@@ -64,7 +64,7 @@ import numpy as np
 import scipy.sparse as sp
 
 from ...core import expr as nodes
-from ...core.errors import ExpressionError
+from ...core.errors import ExpressionError, digits
 from ...core.evaluation import ARITHMETIC, failure
 from ...core.evaluation import function as evaluation_function
 from ...core.units import UnitRegistry, UnitSystem
@@ -529,7 +529,7 @@ class Vector:
             entry = self.held[name]
             if entry is None:
                 x = float(lazily(keyed.key, read, plan.units, t))
-                raise ExpressionError(f'{keyed.spelled}: no member has a key at or below {x:g}')
+                raise ExpressionError(f'{keyed.spelled}: no member has a key at or below {digits(x)}')
             return read(keyed.names[entry])
         # Of keys that the inputs fix, the index that the run holds (`Run.index_for`).
         found = self.run.index_for(name)
@@ -618,7 +618,7 @@ class _Evaluation:
                     found = float(combined(reduction.op, values, reduction.spelled))
                 elif kind == _CYCLE:
                     raise SimulationError(
-                        f'{name}: a value that reads itself at t = {t:g} h', kind='reads_itself'
+                        f'{name}: a value that reads itself at t = {digits(t)} h', kind='reads_itself'
                     )
                 else:
                     found = vector.other(name, what, self)
@@ -1081,7 +1081,7 @@ class Sparse(MovingTransfers, Way):
             or not (np.isfinite(end_request) & (end_request >= 0)).all()
         ):
             raise SimulationError(
-                f'{self.stores[0]}: a capacity or a request below zero at {t:g} h', kind='bad_setting'
+                f'{self.stores[0]}: a capacity or a request below zero at {digits(t)} h', kind='bad_setting'
             )
         return Asked(request, capacity, end_request, end_capacity)
 

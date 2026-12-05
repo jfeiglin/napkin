@@ -126,7 +126,7 @@ from itertools import pairwise
 from ...core import expr as nodes
 from ...core import linear as forms
 from ...core.comparisons import against, signed_gap
-from ...core.errors import ExpressionError
+from ...core.errors import ExpressionError, digits
 from ...core.fold import PARTS, walked
 from ...program.record import Unavailable
 from ..continuous import dense
@@ -437,7 +437,7 @@ class Triggers:
             if not self.holds(node):
                 owner = f' for {member}' if member else ''
                 raise SimulationError(
-                    f'{origin}: the assertion does not hold{owner} at t = {t:g} h', kind='assertion'
+                    f'{origin}: the assertion does not hold{owner} at t = {digits(t)} h', kind='assertion'
                 )
 
     def next_timer(self):
@@ -879,8 +879,8 @@ class Triggers:
             return not against('ne', gap, band)
         if against('ne', gap, band) and not nearest:
             raise SimulationError(
-                f'the crossing of {nodes.notation(left)} and {nodes.notation(right)} at {t:g} h '
-                f'cannot be certified: residual {gap:g} exceeds the comparison band {band:g}',
+                f'the crossing of {nodes.notation(left)} and {nodes.notation(right)} at {digits(t)} h '
+                f'cannot be certified: residual {digits(gap)} exceeds the comparison band {digits(band)}',
                 kind='contact_uncertified',
             )
 

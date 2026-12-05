@@ -15,6 +15,7 @@ from dataclasses import asdict, replace
 
 import pytest
 
+from napkin.core.errors import digits
 from napkin.engine import run
 from napkin.engine.report import Lag, Shown, report
 from napkin.model.compile import compile_text
@@ -231,7 +232,9 @@ def test_a_failed_run_reads_up_to_its_failure():
         """
     )
     found = reported(model, ['tank.water'], [4, 5, 6])
-    assert found.end == pytest.approx(5) and found.stopped.startswith('the run failed at 5 h: ')
+    # The assertion fails a little after 5 h, at the time that the record gives with its digits.
+    assert found.end == pytest.approx(5)
+    assert found.stopped.startswith(f'the run failed at {digits(found.end)} h: ')
     four, five, six = found.values[0].values
     assert (four, five) == pytest.approx((4, 5)) and isinstance(six, Unavailable)
 

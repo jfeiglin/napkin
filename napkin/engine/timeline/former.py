@@ -67,7 +67,7 @@ from ...core import expr as nodes
 from ...core import linear as forms
 from ...core import ops
 from ...core.comparisons import collapsed_interval
-from ...core.errors import ExpressionError
+from ...core.errors import ExpressionError, digits
 from ...core.fold import PARTS
 from ...program.proofs import always
 from ..failures import SimulationError
@@ -483,7 +483,7 @@ class Former(Sharing):
         if bad.any():
             k = int(np.flatnonzero(bad)[0])
             raise SimulationError(
-                f'{self.connections[k].name}: a capacity that is {capacity[k]:g} at {t:g} h',
+                f'{self.connections[k].name}: a capacity that is {digits(capacity[k])} at {digits(t)} h',
                 kind='bad_setting',
             )
         self.requests = requests
@@ -583,7 +583,9 @@ class Former(Sharing):
         flow = self.net.flows[f]
         signed = float(self._settings([self.plan.flows[flow].request], self.t)[0])
         if not math.isfinite(signed):
-            raise SimulationError(f'{flow}: a request that is {signed:g} at {self.t:g} h', kind='bad_setting')
+            raise SimulationError(
+                f'{flow}: a request that is {digits(signed)} at {digits(self.t)} h', kind='bad_setting'
+            )
         return signed
 
     def _place(self, s):
@@ -662,7 +664,7 @@ class Former(Sharing):
             cap = next(caps) if end.capacity is not None else None
             if not math.isfinite(wanted) or wanted < 0 or (cap is not None and (math.isnan(cap) or cap < 0)):
                 raise SimulationError(
-                    f'{end.store}.{end.side}: a request or a capacity that is {wanted:g}, {cap} at {t:g} h',
+                    f'{end.store}.{end.side}: a request or a capacity that is {digits(wanted)}, {cap} at {digits(t)} h',
                     kind='bad_setting',
                 )
             found[where] = (wanted, cap)
@@ -955,7 +957,7 @@ class Former(Sharing):
         if entry is None:
             # As the same read of known numbers (`collections._looked_up`): the run stops with `evaluation`.
             x = float(lazily(collection.key, self._reader(), self.plan.units, self.t))
-            raise ExpressionError(f'{collection.spelled}: no member has a key at or below {x:g}')
+            raise ExpressionError(f'{collection.spelled}: no member has a key at or below {digits(x)}')
         return (yield nodes.ref(collection.names[entry]))
 
     def _reduced(self, op, names, spelled):

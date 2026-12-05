@@ -115,7 +115,7 @@ from numpy.polynomial import chebyshev
 from ...core import evaluation
 from ...core import expr as nodes
 from ...core.comparisons import Comparisons
-from ...core.errors import ExpressionError
+from ...core.errors import ExpressionError, digits
 from ...core.evaluation import ARITHMETIC, failure
 from ...core.units import UnitRegistry, UnitSystem, rational
 from ...expressions import evaluate
@@ -265,7 +265,8 @@ def fitted(values, start, end, tolerance, names=None):
                 if len(over):
                     name = names[int(over[0])] if names is not None else 'a value'
                     raise SimulationError(
-                        f'the fit of {name} from {a:g} to {b:g} h needed more than {FIT_MOST_CUTS} cuts',
+                        f'the fit of {name} from {digits(a)} to {digits(b)} h needed more than '
+                        f'{FIT_MOST_CUTS} cuts',
                         kind='fit_limit',
                     )
                 middle = 0.5 * (a + b)
@@ -1993,7 +1994,7 @@ class Reader:
         from its history or by an evaluation (`at`)."""
         reason = self.record.unavailable(key, t)
         if reason is None and '#' in key.owner and not self.started(key.owner, t):
-            reason = f'{key.owner} has not started at {float(t):g} h'
+            reason = f'{key.owner} has not started at {digits(t)} h'
         if reason is None and key.store is None and name_of(key) not in self.plan.values:
             reason = absent(key, self._checked.get(key) or declaration(self.program, key))
         return reason

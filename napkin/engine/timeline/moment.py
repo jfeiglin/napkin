@@ -104,7 +104,7 @@ from functools import partial
 
 from ...core import expr as nodes
 from ...core.comparisons import against, recorded_number
-from ...core.errors import ExpressionError
+from ...core.errors import ExpressionError, digits
 from ...core.fold import walked
 from ...core.units import finite_number, rational
 from ...expressions import UnitSystem
@@ -436,7 +436,7 @@ class Moment:
                 self._round(self.round + 1)
                 if self.round == 1:
                     for at, name, kind in run.contacts:
-                        comparison = f'{kind} of {name} and the moment at {t:g} h'
+                        comparison = f'{kind} of {name} and the moment at {digits(t)} h'
                         value = self.plan.values.get(name)
                         owner = (
                             value.key.owner if value is not None and value.key else name.rpartition('.')[0]
@@ -480,7 +480,7 @@ class Moment:
         )
         events = ', '.join(f'{name} ({count} starts)' for name, count in started.items())
         return (
-            f'more than {limit} rounds at t = {t:g} h: the limit max_rounds is {limit} rounds at one '
+            f'more than {limit} rounds at t = {digits(t)} h: the limit max_rounds is {limit} rounds at one '
             f'time. Events started at this time: {events or "none"}.'
         )
 
@@ -501,7 +501,7 @@ class Moment:
                 self.execute(step.body, tx, made.scope)
             except (SimulationError, ExpressionError, ArithmeticError, Outside) as problem:
                 raise SimulationError(
-                    f'{problem} [stage {live.step + 1} of {made.id}, t = {run.now:g} h]',
+                    f'{problem} [stage {live.step + 1} of {made.id}, t = {digits(run.now)} h]',
                     kind=kind_of(problem),
                     details=getattr(problem, 'details', None),
                 ) from None
@@ -649,7 +649,7 @@ class Moment:
         plan = self.plan
         raise SimulationError(
             f'{name} = {quantity(plan, name, value)} is outside its range '
-            f'{span(plan, name, *bounds)} at t = {self.run.now:g} h',
+            f'{span(plan, name, *bounds)} at t = {digits(self.run.now)} h',
             kind='outside_range',
         )
 

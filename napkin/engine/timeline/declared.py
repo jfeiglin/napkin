@@ -59,7 +59,7 @@ import numpy as np
 from scipy.integrate import OdeSolution
 
 from ...core import expr as nodes
-from ...core.errors import ExpressionError
+from ...core.errors import ExpressionError, digits
 from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop
 from ..continuous.transfers import HeldAmounts, MovingAmounts
@@ -187,11 +187,11 @@ class DeclaredWay(Way):
             return self.former.problem(t, lower, upper)
         except ExpressionError as problem:
             raise SimulationError(
-                f'{problem} [the solver {declared.id}, t = {t:g} h]', kind='evaluation'
+                f'{problem} [the solver {declared.id}, t = {digits(t)} h]', kind='evaluation'
             ) from None
         except ValueError as problem:
             raise SimulationError(
-                f'the solver {declared.id} at t = {t:g} h: {problem}', kind='solve_refused'
+                f'the solver {declared.id} at t = {digits(t)} h: {problem}', kind='solve_refused'
             ) from None
 
     def _solved(self, t, problem, arrays):
@@ -205,7 +205,7 @@ class DeclaredWay(Way):
         except SolveFailure as failure:
             words = self.former.kept_words(arrays) if failure.name == INFEASIBLE else None
             raise SimulationError(
-                f'the solver {declared.id} cannot answer at t = {t:g} h: {failure}'
+                f'the solver {declared.id} cannot answer at t = {digits(t)} h: {failure}'
                 + (f'; {words}' if words else ''),
                 kind='solve_failed',
             ) from None
@@ -460,7 +460,7 @@ class DeclaredWay(Way):
                     selected[s] = True
                     if self._used_rates(self.value, selected, arrays)[s]:
                         raise SimulationError(
-                            f'{store}: the solver {self.declared.id} moves it past its bound at {t:g} h',
+                            f'{store}: the solver {self.declared.id} moves it past its bound at {digits(t)} h',
                             kind='past_bound',
                         )
                 # A store held on its bound reads its bound: its rate is zero (`books.py`).

@@ -18,8 +18,9 @@ import pytest
 from scipy.integrate import Radau
 
 import napkin.engine.continuous.integrate as integrate
+from napkin.core.errors import digits
 from napkin.engine.continuous import loop
-from napkin.engine.failures import SimulationError, digits
+from napkin.engine.failures import SimulationError
 from napkin.engine.field import at_start
 from napkin.engine.numerics import STEP_AIM, STEP_LONGEST_WAIT
 from napkin.engine.solvers import radau_rate
@@ -220,7 +221,7 @@ def test_a_stop_writes_its_time_with_the_digits_that_tell_it_from_every_other_ti
 
 
 def test_the_stall_rule_and_a_failed_evaluation_write_their_times_as_a_stop_does():
-    """Their times have the digits of a stop (`failures.digits`): two times one rounding apart, which
+    """Their times have the digits of a stop (`napkin.core.errors.digits`): two times one rounding apart, which
     `:g` writes alike, are two texts, each with the digits of its time."""
     times = [5.0, math.nextafter(5.0, 6.0)]
     crossing = math.nextafter(1e-8, 1.0)

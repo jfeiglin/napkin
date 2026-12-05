@@ -46,6 +46,7 @@ import math
 
 import numpy as np
 
+from ...core.errors import digits
 from ...program.config import Budgets
 from ..numerics import ANSWER_CHECK
 from . import distance, fair, ranked
@@ -131,7 +132,7 @@ class Solver:
             raise SolveFailure(
                 DROPPED,
                 'the working units',
-                f'a term of {share:g} of its row, which HiGHS drops',
+                f'a term of {digits(share)} of its row, which HiGHS drops',
                 {'term': share},
             )
         if not arrays.m and _fully_served_targets(arrays, w):
@@ -212,7 +213,7 @@ def _end_checks(arrays, w, optima, levels, x):
         return SolveFailure(
             NUMERICAL,
             f'objective {k}',
-            f'the answer reads {value:.9g} against the optimum {best:.9g}',
+            f'the answer reads {digits(value)} against the optimum {digits(best)}',
             {'lost': lost},
         )
     if len(levels):
@@ -226,7 +227,7 @@ def _end_checks(arrays, w, optima, levels, x):
             return SolveFailure(
                 NUMERICAL,
                 f'fair sharing, tier {int(w.tier[i])}',
-                f'claim {i} is served {served[i]:.9g} against its level {levels[i]:.9g}',
+                f'claim {i} is served {digits(served[i])} against its level {digits(levels[i])}',
                 {'claim': i},
             )
     size = 1.0 + abs(w.A) @ np.abs(xi)

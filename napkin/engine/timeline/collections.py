@@ -65,10 +65,9 @@ from itertools import islice
 import numpy as np
 
 from ...core import expr as nodes
-from ...core.errors import ExpressionError
+from ...core.errors import ExpressionError, digits
 from ...program.record import Unavailable
 from ...program.refs import REDUCTIONS
-from ..failures import digits
 from .reads import lazily
 from .trees import Pairwise
 

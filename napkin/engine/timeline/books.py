@@ -36,6 +36,7 @@ books (`saved.py`).
 
 import math
 
+from ...core.errors import digits
 from ..failures import SimulationError
 from ..numerics import bound_band, residue_band
 
@@ -136,12 +137,12 @@ class Books:
         if outside:
             outside.sort()
             readings = ', '.join(
-                f'{name} misses {target:.17g} by {target - level:.3g}, outside its band '
-                f'{self.band(name, target, level, traffic, rate, t):.3g}'
+                f'{name} misses {digits(target)} by {digits(target - level)}, outside its band '
+                f'{digits(self.band(name, target, level, traffic, rate, t))}'
                 for name, target, level, traffic, rate in outside
             )
             raise SimulationError(
-                f'a contact at {t:g} h cannot put its stocks on their levels: {readings}',
+                f'a contact at {digits(t)} h cannot put its stocks on their levels: {readings}',
                 kind='contact_residue',
                 details={'placements': tuple(found[:3] for found in outside)},
             )
@@ -254,9 +255,9 @@ class Books:
             band = float(bound_band(run.plan.units.comparisons.factor, floor, level))
             if abs(residue) > band:
                 raise SimulationError(
-                    f'{name}: its level moves {level - before:.17g} from {before:.17g} by {t:g} h, while '
-                    f'its legs move {(into - inflow) - (out - outflow):.17g}: the residue {residue:.3g} '
-                    f'is outside its band {band:.3g}',
+                    f'{name}: its level moves {digits(level - before)} from {digits(before)} by '
+                    f'{digits(t)} h, while its legs move {digits((into - inflow) - (out - outflow))}: '
+                    f'the residue {digits(residue)} is outside its band {digits(band)}',
                     kind='internal',
                 )
             self.book(name, residue)

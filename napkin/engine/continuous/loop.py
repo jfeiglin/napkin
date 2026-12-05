@@ -41,9 +41,9 @@ from typing import Any, NamedTuple
 import numpy as np
 from scipy.integrate import Radau
 
-from ...core.errors import ExpressionError
+from ...core.errors import ExpressionError, digits
 from ...program.config import Numerics
-from ..failures import SimulationError, digits
+from ..failures import SimulationError
 from ..numerics import STALLED_STEPS, STEP_AIM, STEP_LONGEST_WAIT, STEP_WORTH
 from ..solvers import radau_rate
 from . import rate_guard

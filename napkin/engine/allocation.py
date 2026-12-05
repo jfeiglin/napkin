@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..core.errors import digits
 from .failures import SimulationError
 from .locate import Line, bound_crossings, first_change
 from .numerics import bound_band, on_bound
@@ -94,7 +95,7 @@ class StockFaces:
         band = float(bound_band(self.factor, floor, value))
         if (target - value) / slope <= 0 and abs(value - target) > band:
             raise SimulationError(
-                f'{name}: the accepted transfers move it past its bound at {at:g} h', kind='past_bound'
+                f'{name}: the accepted transfers move it past its bound at {digits(at)} h', kind='past_bound'
             )
         line = Line(at, value, slope, origin=target)
         found = first_change(None, at, math.inf, band=band, exact=line, held=1 if lower else -1)
