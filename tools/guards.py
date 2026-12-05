@@ -109,6 +109,12 @@ DECLARED = [
     'tests/engine/test_whole_stock_identity.py',
 ]
 
+# The side of a switch at the start of a segment, and where it changes, on each method of rates that
+# move (Component, Sparse and MovingDeclared) against hand answers and the reference engine: the switch
+# cases of the port transforms (`switch_side_cases.py`, `switch_selection_cases.py`). The modules that
+# decide the sides of switches run them. About 45 s of the everyday tier.
+SWITCH_SIDES = ['tests/engine/test_port_invariance.py']
+
 GUARDS = {
     # The package. Each module of its top folder is part of the public API (`tests/test_api.py`).
     'napkin/*.py': ['tests/test_api.py'],
@@ -350,6 +356,8 @@ GUARDS = {
         'tests/reference/test_collection_keys.py',
     ],
     'napkin/engine/expectations.py': ['tests/engine/test_expectations.py'],
+    # The band rule: where the side that a step holds changes.
+    'napkin/engine/locate.py': SWITCH_SIDES,
     # The tolerances of the engine: the guard of their home and the tests that read them by name.
     'napkin/engine/numerics.py': [
         'tests/architecture/test_numerics.py',
@@ -446,6 +454,7 @@ GUARDS = {
         'tests/engine/test_contact_departures.py',
         'tests/engine/test_bound_release.py',
         'tests/engine/test_departure_once.py',
+        *SWITCH_SIDES,
     ],
     'napkin/engine/uncertainty.py': [
         'tests/test_spread.py',
@@ -488,6 +497,7 @@ GUARDS = {
     'napkin/engine/continuous/integrate.py': [
         'tests/engine/test_resolution.py',
         'tests/engine/test_switching_surfaces.py',
+        *SWITCH_SIDES,
     ],
     # The one integration loop: who makes and steps a solver, the step cap, the resumed steps.
     'napkin/engine/continuous/loop.py': [
@@ -633,6 +643,7 @@ GUARDS = {
         'tests/engine/test_valve_allocation.py',
         'tests/engine/test_contact_transfers.py',
         'tests/architecture/test_ways.py',
+        *SWITCH_SIDES,
     ],
     'napkin/engine/timeline/family.py': [
         'tests/commands/test_run.py',
@@ -788,6 +799,7 @@ GUARDS = {
         'tests/engine/test_held_branch_velocity.py',
         'tests/engine/test_switching_surfaces.py',
         'tests/engine/test_keyed_records.py',
+        *SWITCH_SIDES,
     ],
     'napkin/engine/timeline/run.py': [
         'tests/engine/test_refusals.py',
@@ -845,6 +857,7 @@ GUARDS = {
         'tests/engine/test_sparse_schedule.py',
         'tests/engine/test_sparse_rate_snapshots.py',
         'tests/architecture/test_ways.py',
+        *SWITCH_SIDES,
     ],
     'napkin/engine/timeline/stocks.py': [
         'tests/engine/test_port_invariance.py',
