@@ -753,10 +753,11 @@ class Former(Sharing):
         return bool(test)
 
     def _handlers(self):
-        """The handler of each operation in a value (`value`): the arithmetic of the core with the
-        solver's checks on top (`_arithmetic`, `sum(...)` too), the branch of a test, the relations of
-        a comparison, of `and`, of `all(...)` and of a membership, `max` as an epigraph; each other
-        operation of an unknown is one that the checks refuse."""
+        """The handler of each operation in a value (`value`): an operation with a linear rule
+        (`ops.Operation.linear`) by that rule of the core, the arithmetic with the solver's checks on
+        top (`_arithmetic`) and the branch of a test; the relations of a comparison, of `and`, of
+        `all(...)` and of a membership, `max` as an epigraph; each other operation of an unknown is
+        one that the checks refuse."""
 
         def unchecked(what):
             def handler(_, node):
@@ -764,15 +765,22 @@ class Former(Sharing):
 
             return handler
 
+        rules = {
+            'sum': self._arithmetic('sum'),
+            'product': self._arithmetic('product'),
+            'quotient': self._arithmetic('quotient'),
+            'choice': forms.RULES['choice'],
+        }
         table = dict.fromkeys(
             ops.OPERATIONS, unchecked(lambda node: f'the function {node.function} of an unknown')
         )
         table.update(
             {
-                **dict.fromkeys(('neg', 'pos', 'add', 'sub', 'sum'), self._arithmetic('sum')),
-                'mul': self._arithmetic('product'),
-                'div': self._arithmetic('quotient'),
-                'if': forms.RULES['choice'],
+                **{
+                    name: rules[operation.linear]
+                    for name, operation in ops.OPERATIONS.items()
+                    if operation.linear is not None
+                },
                 'not': unchecked('not of a relation or of an unknown'),
                 'pow': unchecked(lambda node: f'the operation {node.op} of an unknown'),
                 **dict.fromkeys(('eq', 'ne', 'lt', 'le', 'gt', 'ge'), self._compared),
