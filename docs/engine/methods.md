@@ -580,10 +580,15 @@ write of the round, the level that a contact placed, the trajectory of the metho
 - **The residue of a step.** At each moment, before its stages, the books read each stock of a set
   (`Books.step`; also where a set leaves its instance, `Books.retire`): the change of its level since
   they last read it, apart from what a contact or a write put there, against the amount of its
-  inflows less that of its outflows. The difference is the residue of the step. Its band is the
-  comparison factor times the largest of the stock's own scale, its two levels and the amount that
-  went through it; a residue outside it is a defect of a method (`internal`). The record holds the
-  total residue of each stock that has one (`Manifest.residues`), and a checkpoint the books.
+  inflows less that of its outflows. The difference is the residue of the step. A residue outside
+  its band is a defect of a method (`internal`). The record holds the total residue of each stock
+  that has one (`Manifest.residues`), and a checkpoint the books.
+- **The band of a step.** The band of the residue of a step is the larger of two values
+  (`numerics.residue_band`). The first is the comparison factor times the largest of the stock's own
+  scale, its two levels and the amount that went through it. The second is the roundoff of the sums
+  that the step compares. It is 32 units of the float epsilon times the total size of the two levels
+  and of the leg amounts at both reads. An amount is a sum from the start of the instance, so after
+  1e8 L it comes in steps of 1.5e-8 L.
 - **An accepted prefix only.** A reader sees only the transfers up to the accepted time of the
   method (`MovingTransfers._transferred`). A segment that went past a moment gives no credit for its
   tail.

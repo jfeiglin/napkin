@@ -46,9 +46,11 @@ def on_bound(level, bound, direction, factor, floor):
 
 def residue_band(factor, floor, level, traffic=0.0, rate=0.0, t=0.0):
     """The band of a residue, by which the level of a stock may miss its target at a contact, or the
-    bound on which a write puts it, an end of a move or an assignment (docs/design/decisions.md, change
-    37): the largest of the band of the stock at the target (`bound_band`), the roundoff of the float
-    sums that made the level, and what the level moves within the precision of the time of a contact.
+    bound on which a write puts it, an end of a move or an assignment, and by which the change of the
+    level over a step of the books may miss the amounts of its legs (docs/design/decisions.md, change
+    37): the largest of the band of the stock at the target or over the step (`bound_band`), the
+    roundoff of the float sums that made the level or that the step compares, and what the level moves
+    within the precision of the time of a contact.
 
     The sums add to the stock the amounts in and out of it, `traffic` in all. SUM_ROUNDOFF is the
     roundoff of a float sum as a part of its gross size, as for the net rate of a stock at its bound
@@ -56,6 +58,12 @@ def residue_band(factor, floor, level, traffic=0.0, rate=0.0, t=0.0):
     32 units of the epsilon bound 64 additions of the gross size, more than the terms of a step (the
     twelve stages of an integrator and the level, or the terms of a closed form). The band of the stock
     covers the size of the level, and the roundoff that of the amounts.
+
+    A step of the books (`Books._close`) compares its two levels with the amounts of the legs of the
+    stock from the start of the instance, where the books last read it and at the end of the step: a
+    float of the total of each leg there (`Way._transferred`), with its roundoff. Its `traffic` is the
+    sum of the sizes of the two levels and of the four amounts (in and out, at both reads): after 1e8 L
+    through a stock, an amount comes in steps of 1.5e-8 L.
 
     The time of a contact is a float, which its locator puts within ROOT_TOLERANCE of the root,
     absolute and relative: brentq at that tolerance, the tightest relative one that it takes

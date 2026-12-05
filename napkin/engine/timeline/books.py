@@ -26,9 +26,13 @@ writes is the level of the stock, so it leaves no residue.
 **A step** (`step`, at each moment, before its stages; `retire`, where a set leaves its instance): the
 change of the level of each stock since the books last read it is the amount of its inflows less that
 of its outflows (`Way._transferred`), apart from what a contact or a write put there. The difference is
-the residue of the step. The books add it to the residue of the stock and test it with the band of the
-stock over the step: the comparison factor times the largest of its scale, its two levels and the
-amount that went through it. A residue outside its band is a defect of a method (`internal`).
+the residue of the step. The books add it to the residue of the stock and test it with the band of a
+residue (`numerics.residue_band`): the larger of the band of the stock over the step (the comparison
+factor times the largest of its scale, its two levels and the amount that went through it) and the
+roundoff of the sums that the step compares (its two levels, and the amounts of the legs from the
+start of the instance at both reads). That roundoff grows with what went through the stock in the
+instance: after 1e8 L, an amount comes in steps of 1.5e-8 L, more than the band of a level of 1 L.
+A residue outside its band is a defect of a method (`internal`).
 
 The record holds the residue of each stock that has one (`Manifest.residues`), and a checkpoint the
 books (`saved.py`).
@@ -38,7 +42,7 @@ import math
 
 from ...core.errors import digits
 from ..failures import SimulationError
-from ..numerics import bound_band, residue_band
+from ..numerics import residue_band
 
 
 class Books:
@@ -243,7 +247,10 @@ class Books:
         if residue:
             run = self.run
             floor = max(run.own_scale(name), abs(before), (into - inflow) + (out - outflow))
-            band = float(bound_band(run.plan.units.comparisons.factor, floor, level))
+            # The sums that the step compares: its two levels, and the amounts from the start of the
+            # instance where the books last read the stock and at t.
+            sums = abs(before) + abs(level) + abs(inflow) + abs(into) + abs(outflow) + abs(out)
+            band = float(residue_band(run.plan.units.comparisons.factor, floor, level, sums))
             if abs(residue) > band:
                 raise SimulationError(
                     f'{name}: its level moves {digits(level - before)} from {digits(before)} by '

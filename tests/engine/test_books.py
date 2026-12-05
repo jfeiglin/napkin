@@ -3,8 +3,9 @@
 A stock has one level, the float of its method. A contact puts it exactly on its bound; the books keep
 the residue there, the bound less the method's level, and test it with the band of the stock at its
 bound (`contact_residue`). At each moment, the change of each level is the amount of its legs, to the
-residue of the step, which the books test with the band of the stock over the step (`internal`). The
-record holds the residue of each stock that has one (`Manifest.residues`).
+residue of the step, which the books test with the band of a residue of the step: the band of the stock
+over the step, or the roundoff of the sums that the step compares (`internal`). The record holds the
+residue of each stock that has one (`Manifest.residues`).
 """
 
 import pytest
