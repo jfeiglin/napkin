@@ -669,7 +669,9 @@ class Plan:
         self._fixed_filters = {}  # test tuple identity -> (tuple, whether all operands are immutable)
         self._fixed_lookups = {}  # the keyed reads that the inputs were found to fix (`_fixed`)
         self._expanded = {}
-        self._expansions = {}  # a node -> what it reads (`expansion`), until a definition changes
+        # A node that reads several names -> what it reads (`expansion`), kept from its second read on,
+        # until a definition changes; and the nodes read once so far.
+        self._expansions, self._read_once = {}, set()
         self._places = {}  # the place of each value in `values`, for `ordered`
         self._given = {(item.member, item.name): item for item in configuration.inputs}
         self._copies = []  # (distribution-valued value, the value whose distribution it copies, origin)
@@ -2724,15 +2726,29 @@ class Plan:
         return found
 
     def expansion(self, node):
-        """What a node reads through formulas and reductions (`Expanded`). It is found once for a node
-        whose names all have their values, until a commit defines a value again (`define`)."""
+        """What a node reads through formulas and reductions (`Expanded`). Of a node that reads one name
+        (with the time or not), it is what that name reads (`expanded`): no set is copied. Of a node
+        that reads several, it is kept from its second read on, when its names all have their values,
+        until a commit defines a value again (`define`). So the definition of a formula, which only its
+        expansion reads, keeps no copy of what its names read, and a node that many values read is
+        found twice."""
         found = self._expansions.get(node)
-        if found is None:
-            names = nodes.names(node)
-            parts = [self.expanded(name) for name in sorted(set(names) - {'t'})]
-            found = Expanded.union([Expanded(time='t' in names), *parts])
-            if all(name == 't' or name in self.values for name in names):
+        if found is not None:
+            return found
+        names = nodes.names(node)
+        read = sorted(names - {'t'})
+        if len(read) == 1:
+            found = self.expanded(read[0])
+            if 't' in names and not found.time:
+                found = Expanded(found.leaves, found.formulas, found.stepped, True)
+            return found
+        found = Expanded.union([Expanded(time='t' in names), *(self.expanded(name) for name in read)])
+        if all(name == 't' or name in self.values for name in names):
+            if node in self._read_once:
+                self._read_once.discard(node)
                 self._expansions[node] = found
+            else:
+                self._read_once.add(node)
         return found
 
     def expansion_of(self, names):
@@ -3278,6 +3294,7 @@ class RunPlan(Plan):
         self._nodes, self._points = plan._nodes.copy(), plan._points.copy()
         self._member_tests = plan._member_tests.copy()
         self._expanded, self._expansions = plan._expanded.copy(), plan._expansions.copy()
+        self._read_once = set(plan._read_once)
         self._fixed_lookups, self._fixed_filters = plan._fixed_lookups.copy(), plan._fixed_filters.copy()
         self._members, self._shared = plan._members.copy(), plan._shared.copy()
         self._chosen_of = plan._chosen_of.copy()
@@ -3353,6 +3370,7 @@ class RunPlan(Plan):
         found.append((t, made))
         self._expanded.clear()
         self._expansions.clear()
+        self._read_once.clear()
         self.units.comparisons.literals.clear()  # a literal operand can name it; no floor changes
         self._fixed_lookups.clear()
         self._members.clear()  # what the members of a keyed read read is found again too
@@ -3408,6 +3426,7 @@ class RunPlan(Plan):
             self._definitions.extend(name for _ in definitions)
         self._expanded.clear()
         self._expansions.clear()
+        self._read_once.clear()
         self.units.comparisons.literals.clear()
         self._fixed_lookups.clear()
         self._members.clear()
