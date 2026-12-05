@@ -300,6 +300,24 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   there, or a reader followed its last piece past its end (a moving solver's tank read 0.0 where it
   held 9.98). Each way now books its step to the stop, as at a moment, so each history reaches the
   stop. The time of a failure does not change: it is the last time that the run accepted (Z1b).
+- Fixed: a declared solver put the claim of an endpoint's request in its first tier, so a flow ranked
+  last took a share of the request beside the flows ranked first (seed 294 of
+  `tests/engine/test_claim_order.py`: f0 and f1 got 0.75 L/h each where the junction ranks f0 first;
+  now 1.5 and 0 L/h). An endpoint now claims its request in each layer of the flows that the solver
+  names there, over its flows of that layer or an earlier one (ruling R5 of change 36) (DP).
+- Fixed: a junction of a declared solver's own gave each of its outflows the largest layer of its
+  inflows after the ranks were counted, which broke the ranks among its outflows. The layers now come
+  from one graph of the ranks and the passes of the junctions (ruling R6 of change 36) (DP).
+- Changed: the exact search of rule E decides more sets within its limit of 5,000 steps. A face that
+  nothing feeds leaves the groups, and the search prunes by the balance of each set of linked
+  junctions (seed 2080 of `test_local_sharing.py`: 13,042 steps before, 888 now). No answer moves;
+  two random networks that stopped with `sharing_undetermined` now answer as the reference does (DP).
+- Fixed: the reference of rule E (`tests/reference`) shared a set again only when its problem changed,
+  also after an edit wrote one of its stores; it now shares again, as the engine does
+  ([docs/language/events.md](docs/language/events.md)) (DP).
+- Known issue: a claim in a declared solver does not wait for the rank of the only pipe that carries it
+  on from a junction of the solver's own (seed 608 of `test_claim_order.py`;
+  [docs/known-issues.md](docs/known-issues.md)) (DP).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal

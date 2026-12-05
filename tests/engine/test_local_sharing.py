@@ -21,7 +21,8 @@ has no answer for that part, the note is what the test asks. Where the search of
 large, the test has nothing to compare with.
 
 Before the search of a whole part, the engine searches its groups (`sharing._groups_of`): the flows that
-are left where each flow of capacity zero and each capacity that its members cannot fill leave the
+are left where each flow of capacity zero, each flow of a face that nothing feeds (an empty stock that
+nothing fills, a full one that nothing drains) and each capacity that its members cannot fill leave the
 part. Where the groups decide the fixed points, the search of the whole part finds the same ones.
 
 Each method shows the note of rule E in the trace with its answer: Lines, Component and Sparse.
