@@ -288,52 +288,80 @@ def test_where_the_groups_of_more_parts_decide_the_search_of_the_whole_part_find
     groups_and_whole(seed, routes, monkeypatch)
 
 
-def buffer():
+def buffer(closed=False):
     """A buffer, empty, takes 2 L/h from its maker and passes it on through `first`, ranked ahead at its
-    outflow, and `second`, which is closed (capacity zero). Its outflow takes at most 2 L/h and asks
-    1 L/h."""
+    outflow, and `second`, which asks 1 L/h: into a full tank that nothing drains, or, with `closed`,
+    out of the network with a capacity of zero. Its outflow takes at most 2 L/h and asks 1 L/h."""
     b = Builder(UNITS)
     outflow = endpoint(capacity=q(2, 'L/h'), request=q(1, 'L/h'), allocation=priority(named('maker').first))
     water = b.entity('buffer', value('water', 'L', 0, lower=0, upper=100, outflow=outflow)).water
+    if closed:
+        second = flow('second', water, SINK, request=q(1, 'L/h'), capacity=q(0, 'L/h'))
+    else:
+        second = flow(
+            'second',
+            water,
+            b.entity('tank', value('water', 'L', 10, lower=0, upper=10)).water,
+            request=q(1, 'L/h'),
+        )
     b.entity(
         'maker',
         flow('supply', SOURCE, water, request=q(2, 'L/h'), capacity=q(2, 'L/h')),
         flow('first', water, SINK, request=q(2, 'L/h')),
-        flow('second', water, SINK, request=q(1, 'L/h'), capacity=q(0, 'L/h')),
+        second,
     )
     return b.finish()
 
 
-@pytest.mark.parametrize('groups', [True, False], ids=['groups', 'whole part'])
-def test_a_closed_flow_leaves_the_part_and_the_one_fixed_point_of_its_group_is_the_answer(
-    groups, monkeypatch
-):
-    """The outflow of the buffer (`buffer`) and its stock share both pipes: a cycle, so the part goes to
-    the exact search. `second` carries nothing at each fixed point, and the flows that are left make one
-    group without a cycle. Its one fixed point is the answer of the part: 2 L/h through `supply` and
-    `first`, none through `second`, and the buffer stays empty, as in the reference. The search of the
-    group takes fewer steps than that of the whole part: within a limit between the two, the answer has
-    no note; without the groups, it is the state that the sweeps reach, with the note of a part past the
-    limit."""
-    monkeypatch.setattr(sharing, 'SHARING_SEARCH', 100)
-    if not groups:
-        monkeypatch.setattr(sharing, '_groups_of', lambda model: None)
-    program = buffer()
-    configuration = Configuration(Request(2))
+def buffer_rows(program, configuration):
+    """The rates of `supply`, `first` and `second` and the level of the buffer at 0, 1 and 2 h, the same
+    in the reference, and the notes of rule E in the trace."""
     record = run(program, configuration)
     assert record.failure is None
     keys = [Key('maker', (name, 'actual_rate')) for name in ('supply', 'first', 'second')]
     keys.append(Key('buffer', ('water',)))
     rows = [list(row.values) for row in read(record, program, keys, [0, 1, 2])]
-    assert rows == [[2, 2, 2], [2, 2, 2], [0, 0, 0], [0, 0, 0]]
     oracle, failed = run_of(program, configuration)
     assert failed is None
     assert [[float(value_at(oracle, program, key, t)) for t in (0, 1, 2)] for key in keys] == rows
-    notes = [entry.detail('sharing') for entry in record.entries('settle') if entry.detail('sharing')]
+    return rows, [entry.detail('sharing') for entry in record.entries('settle') if entry.detail('sharing')]
+
+
+@pytest.mark.parametrize('groups', [True, False], ids=['groups', 'whole part'])
+def test_a_flow_into_a_full_tank_leaves_the_part_and_the_one_fixed_point_of_its_group_is_the_answer(
+    groups, monkeypatch
+):
+    """The outflow of the buffer (`buffer`) and its stock share both pipes: a cycle, so the part goes to
+    the exact search. `second` goes into a full tank that nothing drains, so it carries nothing at each
+    fixed point, and the flows that are left make one group without a cycle. Its one fixed point is the
+    answer of the part: 2 L/h through `supply` and `first`, none through `second`, and the buffer stays
+    empty, as in the reference. The search of the group takes fewer steps than that of the whole part:
+    within a limit between the two, the answer has no note; without the groups, it is the state that
+    the sweeps reach, with the note of a part past the limit."""
+    monkeypatch.setattr(sharing, 'SHARING_SEARCH', 100)
+    if not groups:
+        monkeypatch.setattr(sharing, '_groups_of', lambda model: None)
+    rows, notes = buffer_rows(buffer(), Configuration(Request(2)))
+    assert rows == [[2, 2, 2], [2, 2, 2], [0, 0, 0], [0, 0, 0]]
     if groups:
         assert notes == []
     else:
         assert notes and all(note.startswith(sharing.LARGE_NOTE) for note in notes)
+
+
+def test_a_closed_flow_is_in_no_part_and_the_sweeps_give_the_answer(monkeypatch):
+    """With `second` closed (`buffer`), the outflow of the buffer has one connection that can carry flow
+    (`network.carrying`), so it shares with no other: the part of the buffer has no cycle, and its sweeps
+    give its one fixed point, with no search and no note. When the closed flow was in the part, the part
+    went to the exact search."""
+
+    def searched(*_):
+        raise AssertionError('the part of the buffer goes to the exact search')
+
+    monkeypatch.setattr(sharing, '_Search', searched)
+    rows, notes = buffer_rows(buffer(closed=True), Configuration(Request(2)))
+    assert rows == [[2, 2, 2], [2, 2, 2], [0, 0, 0], [0, 0, 0]]
+    assert notes == []
 
 
 def chain():
