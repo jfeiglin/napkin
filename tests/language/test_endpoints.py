@@ -404,16 +404,21 @@ def test_a_where_over_an_endpoints_flows_compares_their_ends_as_the_builder_writ
         ('sink == clinic', 'type', 'not to a member of clinic'),
         ('sink', 'type', 'where takes a yes/no, not an end of a flow'),
         ('sink + 1 L == clinic.water', 'type', 'an end of a flow'),
-        ('request > 1 L/h', 'where_live', 'the request of a flow is not'),
-        ('actual_rate > 0 L/h', 'where_live', 'the actual_rate of a flow is not'),
+        ('request > 1 L/h', 'where_live', 60),
+        ('actual_rate > 0 L/h', 'where_live', 60),
         ('sink == clinic.water.inflow', 'type', 'is no value'),
-        ('sink.outflow.actual_rate > 0 L/h', 'where_live', 'sink.outflow is not read there'),
+        ('sink.outflow.actual_rate > 0 L/h', 'where_live', 64),
     ],
 )
 def test_a_where_over_flows_tests_their_ends_by_identity_and_nothing_live(test, code, words):
+    """`words` is, for a refusal in the program's words, which the test does not read, its column: the
+    read inside the test."""
     text = DELIVERIES.replace('where(sink == clinic.water)', f'where({test})')
     found = refused(text, code, 14)
-    assert words in found.message, found
+    if isinstance(words, int):
+        assert found.column == words, found
+    else:
+        assert words in found.message, found
 
 
 def test_a_where_over_flows_compares_an_end_with_a_store_of_their_quantity():

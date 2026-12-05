@@ -341,12 +341,7 @@ class Resolver:
         """The rules of one step that names something: a projection of collections is no collection,
         a store (a stored number) has the endpoints, and SOURCE and SINK hold no value."""
         if found.many and following.kind == 'value' and isinstance(following.part.type, p.CollectionType):
-            self.fail(
-                'collection',
-                where,
-                f'`{spelled(path)}`: {following.part.name} is a collection on each member, and a projection '
-                'of collections is no collection: reduce it on the member, then reduce that value',
-            )
+            self.fail(*_at(where, nested_collection(spelled(path), following.part.name)))
         elif following.kind == 'endpoint' and found.part.kind != p.STATE:
             self.fail(*_at(where, no_endpoint(spelled(path), found.part.name)))
         elif following.kind == 'property' and following.name in ('mean', 'std') and _categorical(found):
@@ -443,7 +438,7 @@ class Resolver:
         found = self.resolve(path, scope, where, retained)
         collection = self.as_collection(found)
         if found is not None and collection is None:
-            self.fail('collection', where, f'`{spelled(path)}` is no collection')
+            self.fail(*_at(where, no_collection(spelled(path))))
         return collection
 
     def as_collection(self, found):
@@ -463,13 +458,13 @@ class Resolver:
                 found = Found('member', self.templates.get(found.part.type.template))
             if found is None or found.kind != 'member' or found.many:
                 if found is not None:
-                    self.fail('collection', where, f'`{spelled(item)}` in a literal is no member')
+                    self.fail(*_at(where, literal_item(spelled(item))))
                 continue
             templates.add(found.part.name)
         if len(set(literal.items)) < len(literal.items):
-            self.fail('duplicate_literal', where, 'a literal names a member twice')
+            self.fail(*_at(where, literal_twice()))
         if len(templates) > 1:
-            self.fail('collection', where, f'a literal of two templates: {", ".join(sorted(templates))}')
+            self.fail(*_at(where, literal_templates(templates)))
         if not templates:
             return Found('member', None, many=True)
         return Found('member', self.templates[templates.pop()], many=True)
@@ -602,9 +597,7 @@ class Resolver:
                     or (found.name == 'started' and found.of.kind == 'occurrence')
                 )
             if not settled:
-                self.fail(
-                    'where_live', where, f'`{name}` in a where is live state: put a formula on the member'
-                )
+                self.fail(*_at(where, live_in_where(name)))
 
     def flow_ends(self, test, scope, where):
         """The test of a where over flows compares an end of its member (`item.source`, `item.sink`) by
@@ -707,8 +700,9 @@ class Resolver:
         elif item.family == 'categorical':
             if not item.outcomes or len(item.outcomes) != len(item.params):
                 self.fail('distribution', where, 'a categorical needs one weight for each outcome')
-            if any(weight < 0 for weight in item.params) or sum(item.params) <= 0:
-                self.fail('distribution', where, 'the weights of a categorical are nonnegative, not all zero')
+            refusal = categorical_weights(item.params)
+            if refusal is not None:
+                self.fail(*_at(where, refusal))
             for outcome in item.outcomes:
                 self.enum_member(item.enum, outcome, where)
         elif len(item.params) not in counts:
@@ -716,12 +710,11 @@ class Resolver:
                 'distribution', where, f'{item.family} takes {" or ".join(map(str, counts))} parameters'
             )
         elif item.family in DISTRIBUTION_PARAMETERS and not all(_number(each) for each in item.params):
-            self.fail('distribution', where, f'the parameters of {item.family} are numbers written in place')
+            self.fail(*_at(where, numbers_in_place(item.family)))
         elif item.family in DISTRIBUTION_PARAMETERS:
-            broken = distribution_rule(item.family, item.params)
-            if broken is not None:
-                names = ', '.join(DISTRIBUTION_PARAMETERS[item.family][: len(item.params)])
-                self.fail('distribution', where, f'{item.family}({names}) needs {broken}')
+            refusal = parameter_rule(item.family, item.params)
+            if refusal is not None:
+                self.fail(*_at(where, refusal))
         if item.family != 'categorical':
             self.unit(item.unit, where)
 
@@ -744,7 +737,7 @@ class Resolver:
             self.fail('enum_member', where, f'no enum {enum!r}')
             return
         if member not in members:
-            self.fail('enum_member', where, f'{member} is not a member of {enum} ({", ".join(members)})')
+            self.fail(*_at(where, not_member(member, enum, members)))
 
     def unit(self, name, where):
         try:
@@ -1150,6 +1143,96 @@ def unitless_rate(flow):
     """A flow whose rates have no unit: no end is a store and no setting is written with its unit.
     The analysis gives a flow the type of its rates, so it refuses one with none."""
     return 'flow_units', f'{flow!r} needs the unit of its rates'
+
+
+def not_member(member, enum, members):
+    """A member that its enum does not have (`enum`, as the program names it: `enum[OPEN, CLOSED]`).
+    The analysis refuses one at the member inside its line, and adds the members that it is close to."""
+    return 'enum_member', f'{member} is not a member of {enum} ({", ".join(members)})'
+
+
+def literal_item(item):
+    """An item of a collection literal (`<a, b>`, `item` as it is written) that is no member."""
+    return 'collection', f'`{item}` in a literal is no member'
+
+
+def literal_templates(templates):
+    """A collection literal whose members are of two templates or more."""
+    return 'collection', f'a literal of two templates: {", ".join(sorted(templates))}'
+
+
+def literal_twice():
+    """A collection literal that names a member twice."""
+    return 'duplicate_literal', 'a literal names a member twice'
+
+
+def no_collection(path):
+    """What a filter, a key or a selection takes as its collection (`path`, as it is written) and is
+    none."""
+    return 'collection', f'`{path}` is no collection'
+
+
+def nested_collection(path, name):
+    """A projection (`path`, as it is written) of a part `name` that is a collection on each member."""
+    return (
+        'collection',
+        f'`{path}`: {name} is a collection on each member, and a projection of collections is no '
+        'collection: reduce it on the member, then reduce that value',
+    )
+
+
+def live_in_where(name):
+    """A read (`name`, as the test writes it) of what is live in the test of a where, which tests what
+    is fixed for each member. The analysis refuses one at the read inside its line."""
+    return 'where_live', f'`{name}` in a where is live state: put a formula on the member'
+
+
+def values_cycle(chain):
+    """Values whose starting values read each other (`chain`: their names, the first again at the
+    end), which have no order."""
+    return 'cycle', f'{" reads ".join(chain)}: the values on a cycle have no order'
+
+
+def start_arguments(event, wanted, given):
+    """A start of an event (`event`, as it is written) with another number of arguments than the
+    event's parameters."""
+    return 'arguments', f'`{event}` takes {wanted} arguments, not {given}'
+
+
+def numbers_in_place(family):
+    """A distribution whose parameters (a categorical's weights) are not all numbers written in
+    place: the program holds them as numbers, and an input that holds a distribution is what a run
+    changes (D2)."""
+    return 'distribution', f'the parameters of {family} are numbers written in place'
+
+
+def categorical_weights(weights):
+    """The rule of the weights of a categorical: none is negative and not all are zero, as a run
+    holds them too (a weight too small for a float draws as zero). The refusal, or None when they
+    hold it."""
+    rule = 'the weights of a categorical are nonnegative, not all zero'
+    if any(weight < 0 for weight in weights) or not any(weights):
+        return 'distribution', rule
+    if all(_drawn_as_zero(weight) for weight in weights):
+        return 'distribution', f'{rule} at execution precision'
+    return None
+
+
+def _drawn_as_zero(weight):
+    try:
+        return float(weight) == 0
+    except OverflowError:
+        return False
+
+
+def parameter_rule(family, params):
+    """The refusal of the parameters of a distribution of numbers that break its family's rule
+    (`distribution_rule`), or None when they hold it."""
+    broken = distribution_rule(family, params)
+    if broken is None:
+        return None
+    names = ', '.join(DISTRIBUTION_PARAMETERS[family][: len(params)])
+    return 'distribution', f'{family}({names}) needs {broken}'
 
 
 class _Checker(Resolver):
@@ -1680,11 +1763,7 @@ class _Checker(Resolver):
                 self.fail('unknown_name', where, f'`{spelled(statement.event)}` names no event')
             elif found is not None and len(statement.args) != len(found.part.params):
                 wanted = len(found.part.params)
-                self.fail(
-                    'arguments',
-                    where,
-                    f'`{spelled(statement.event)}` takes {wanted} arguments, not {len(statement.args)}',
-                )
+                self.fail(*_at(where, start_arguments(spelled(statement.event), wanted, len(statement.args))))
             for index, arg in enumerate(statement.args):
                 self.check_expr(arg, scope, where)
                 if found is not None and found.kind == 'event' and index < len(found.part.params):
@@ -2032,8 +2111,7 @@ class _Checker(Resolver):
 
         owner, _, name = chain[0]
         origin = root[name].origin if owner == '' else self.templates[owner].part(name).origin
-        words = ' reads '.join(named(node) for node in (*chain, chain[0]))
-        self.fail('cycle', origin, f'{words}: the values on a cycle have no order')
+        self.fail(*_at(origin, values_cycle([named(node) for node in (*chain, chain[0])])))
 
     @cached_property
     def member_orders(self):

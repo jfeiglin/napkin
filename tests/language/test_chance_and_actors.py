@@ -158,9 +158,7 @@ def test_a_distribution_whose_parameters_break_its_family_is_refused_by_name(wri
             compiled(f'service:\n    {line}\n')
         (problem,) = caught.value.problems
         at = 2 + line.count('\n')
-        assert (problem.code, problem.line, problem.message) == ('distribution', at, f'{written}: {rule}'), (
-            line
-        )
+        assert (problem.code, problem.line) == ('distribution', at) and rule in problem.message, line
 
 
 def test_a_distribution_that_holds_its_rules_at_their_edges_is_kept():

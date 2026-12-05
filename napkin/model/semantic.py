@@ -124,7 +124,7 @@ gives the part as its `origin` (`tank.water`, `Place.level`, `close` at the top 
   is read again (a gate, a trigger, a reset, an assertion) makes none (`formula_draws`, a rule of
   the program's checker). A
   distribution's parameters are numbers written in place, which hold its family's rule in one unit
-  (`check.distribution_rule`: `uniform(min, max)` needs min below max, and `uniform(5 h, 2 h)` is
+  (`check.parameter_rule`: `uniform(min, max)` needs min below max, and `uniform(5 h, 2 h)` is
   refused).
 - **Expressions** become a small typed form (`Const`, `Read`, `Apply`, `Retain`, `Distribution`,
   `Drawn`, `History`, `Reduced`) that the lowering writes as a program. A `Read` knows
@@ -184,22 +184,32 @@ from ..core.fold import walked
 from ..core.literals import Literals
 from ..core.units import authored_decimal, dimension_power, rational, scale_of
 from ..program.check import (
-    DISTRIBUTION_PARAMETERS,
+    categorical_weights,
     chosen_kind,
     claimed_twice,
     declared_twice,
-    distribution_rule,
     fixed_end,
     link_unset,
+    literal_item,
+    literal_templates,
+    literal_twice,
+    live_in_where,
+    nested_collection,
     no_claim,
+    no_collection,
     no_endpoint,
     no_store,
     no_value,
+    not_member,
+    numbers_in_place,
     outside_range,
     parameter_end,
+    parameter_rule,
     reversed_interval,
     solver_part,
+    start_arguments,
     unitless_rate,
+    values_cycle,
 )
 from ..program.config import Numerics
 from ..program.refs import MemberOrder, numeric_support
@@ -1313,6 +1323,12 @@ def close(name, names):
     return f'; did you mean {" or ".join(found)}?' if found else ''
 
 
+def _suggested(refusal, hint):
+    """A refusal by a rule of the program (`check`), with the analysis's suggestion (`close`)."""
+    code, message = refusal
+    return code, message + hint
+
+
 def literal(node):
     """The number of a literal (a number or a quantity, with its signs), or None."""
     sign = 1
@@ -1501,11 +1517,8 @@ class Resolver:
                 node,
             )
         if node.name not in expected.members:
-            self.fail(
-                'enum_member',
-                f'{node.name} is not a member of {expected}' + close(node.name, expected.members),
-                node,
-            )
+            members = expected.members
+            self.fail(*_suggested(not_member(node.name, expected, members), close(node.name, members)), node)
         return Const(node.name, expected)
 
     def expression(self, node, scope, unit=None):
@@ -2041,12 +2054,7 @@ class Resolver:
         if isinstance(scope.item, FlowOf) and name in (*ENDS, *FLOW_READS):
             # A bare name of a flow's own in the test of a where over flows is the member's.
             if name in FLOW_READS:
-                self.fail(
-                    'where_live',
-                    f'where tests what is fixed for each member, and the {name} of a flow is not: a '
-                    'where over flows compares their ends, as sink == clinic.water',
-                    node,
-                )
+                self.fail(*live_in_where(name), node)
             return Read(('item',), (name,), FlowEnd(scope.item.rate), True)
         if self.item_field(scope, name):
             return self.step(Read(('item',), (), scope.item, True), name, node)
@@ -2136,12 +2144,7 @@ class Resolver:
         inner = kind.of if many else kind
         steps = (*base.steps, name)
         if isinstance(inner, FlowEnd):
-            self.fail(
-                'where_live',
-                f'a where over flows compares their ends, as sink == clinic.water: the store at an end '
-                f'is live, and {base.steps[-1]}.{name} is not read there',
-                node,
-            )
+            self.fail(*live_in_where(f'{base.steps[-1]}.{name}'), node)
         if isinstance(inner, Ent):
             template = inner.template
             path = f'{template}.{name}'
@@ -2315,12 +2318,7 @@ class Resolver:
         if not isinstance(kind, Many):
             return found
         if isinstance(found, Many):
-            self.fail(
-                'collection',
-                f'{name} is a collection on each member, and a projection of collections is no '
-                'collection: reduce it on the member, then reduce that value',
-                node,
-            )
+            self.fail(*nested_collection(written_as(node), name), node)
         return Many(found, kind.key)
 
     def literal(self, node, scope):
@@ -2328,25 +2326,21 @@ class Resolver:
         if not node.items:
             self.fail('collection', 'an empty collection needs its type: name: <Template> = <>', node)
         items = tuple(self.path(item, scope) for item in node.items)
-        for item in items:
+        for item, written in zip(items, node.items):
             if not isinstance(item.type, Ent):
-                self.fail('collection', f'a collection lists members, and one of these is {item.type}', node)
+                self.fail(*literal_item(written_as(written)), node)
         templates = sorted({item.type.template for item in items})
         if len(templates) > 1:
-            self.fail(
-                'collection', f'a collection holds members of one template, not {", ".join(templates)}', node
-            )
+            self.fail(*literal_templates(templates), node)
         if len(set(items)) < len(items):
-            self.fail('duplicate_literal', 'a collection names each member once', node)
+            self.fail(*literal_twice(), node)
         return Read(('literal', items), (), Many(Ent(templates[0])), all(item.fixed for item in items))
 
     def keyed(self, node, scope):
         """Filter a collection, set its numeric key, or select one member."""
         source = self.path(node.base, scope)
         if not (isinstance(source.type, Many) and isinstance(source.type.of, (Ent, FlowOf, Occ))):
-            self.fail(
-                'collection', f'.{node.name}(...) takes a collection of members, not {source.type}', node
-            )
+            self.fail(*no_collection(written_as(node.base)), node)
         of, key = source.type.of, source.type.key
         if len(node.args) != 1:
             self.fail('arguments', f'.{node.name}(...) takes one argument', node)
@@ -2356,12 +2350,7 @@ class Resolver:
             self.want_bool(test, node, 'where')
             for read in reads_of(test):
                 if read.start == ('item',) and not self.filter_field(read):
-                    self.fail(
-                        'where_live',
-                        f'where tests what is fixed for each member, and {".".join(read.steps)} is not: '
-                        'for a live test, put a yes/no formula on the member and reduce it',
-                        node,
-                    )
+                    self.fail(*live_in_where('.'.join(read.steps)), node)
             return Read(('where', source, test), (), source.type, source.fixed and fixed(test))
         if node.name == 'by':
             if not isinstance(arg, n.Name):
@@ -2503,7 +2492,7 @@ class Resolver:
                     'one of them reads itself',
                     syntax,
                 )
-            self.fail('cycle', f'{chain}: the values on a cycle have no order', syntax)
+            self.fail(*values_cycle([*active[active.index(path) :], path]), syntax)
         if not self.active:
             return self.resolved(path)
         if self.inline >= INLINE:
@@ -2855,27 +2844,22 @@ class Resolver:
                 node,
             )
         weights = []
-        for name, arg in node.named:
+        for _, arg in node.named:
             found = literal(arg)
             if found is None or isinstance(found[1], n.Quantity):
-                self.fail('distribution', f'the weight of {name} is a plain number written in place', arg)
+                self.fail(*numbers_in_place(node.function), arg)
             weight = _parameter(found[0], decimal(arg))
             if weight < 0:
-                self.fail('distribution', f'the weight of {name} is not negative', arg)
+                self.fail(*categorical_weights((weight,)), arg)
             weights.append(weight)
-        if not any(weights):
-            self.fail('distribution', 'the weights of a categorical are not all zero', node)
-        if not any(map(float, weights)):
-            self.fail(
-                'distribution', 'the weights of a categorical are all zero at execution precision', node
-            )
+        refusal = categorical_weights(weights)
+        if refusal is not None:
+            self.fail(*refusal, node)
         outcomes = tuple(name for name, _ in node.named)
         enum = expected if isinstance(expected, EnumOf) else EnumOf(outcomes)
         for name in outcomes:
             if name not in enum.members:
-                self.fail(
-                    'enum_member', f'{name} is not a member of {enum}' + close(name, enum.members), node
-                )
+                self.fail(*_suggested(not_member(name, enum, enum.members), close(name, enum.members)), node)
         return Distribution('categorical', tuple(weights), Dist(enum), outcomes)
 
     def distribution(self, node, unit):
@@ -2890,12 +2874,7 @@ class Resolver:
         if any(item is None for item in found):
             # The program holds a distribution's parameters as numbers (`refs.Distribution`); a
             # distribution that a run should change is an input that holds it (D2).
-            self.fail(
-                'distribution',
-                f'the parameters of {node.function} are numbers written in place, as uniform(1 h, 3 h): an '
-                'input that holds a distribution is what a run changes (D2)',
-                node,
-            )
+            self.fail(*numbers_in_place(node.function), node)
         if isinstance(unit, EnumOf):
             self.fail('type', f'{node.function}(...) gives numbers, and its place takes {unit}', node)
         shapes = SHAPES.get(node.function, set())
@@ -2932,10 +2911,9 @@ class Resolver:
                 self.fail(
                     'number', f'argument {k + 1} of {node.function} overflows in {target}', node.args[k]
                 )
-        broken = distribution_rule(node.function, params)
-        if broken is not None:
-            names = ', '.join(DISTRIBUTION_PARAMETERS[node.function][: len(params)])
-            self.fail('distribution', f'{written_as(node)}: {node.function}({names}) needs {broken}', node)
+        refusal = parameter_rule(node.function, params)
+        if refusal is not None:
+            self.fail(*refusal, node)
         return Distribution(node.function, tuple(params), Dist(target))
 
     def support(self, source, lower, upper):
@@ -3447,13 +3425,7 @@ class Resolver:
             self.fail('start', f'.start(...) starts an event, not {event.type}', node)
         params = [self.value(f'{kind.event}.{item.name}') for item in self.syntax[kind.event][1].params]
         if len(call.args) != len(params):
-            names = ', '.join(param.name for param in params) or 'none'
-            self.fail(
-                'arguments',
-                f'{kind.event} takes {len(params)} argument{"s" if len(params) != 1 else ""} ({names}), '
-                f'not {len(call.args)}',
-                node,
-            )
+            self.fail(*start_arguments(written_as(call.base), len(params), len(call.args)), node)
         args = []
         for arg, param in zip(call.args, params):
             found = self.expression(arg, scope, param.type if isinstance(param.type, EnumOf) else None)
@@ -3474,12 +3446,9 @@ class Resolver:
         cases = []
         for case in node.cases:
             if case.member not in selector.type.members:
-                self.fail(
-                    'enum_member',
-                    f'{case.member} is not a member of {selector.type}'
-                    + close(case.member, selector.type.members),
-                    case,
-                )
+                members = selector.type.members
+                refusal = not_member(case.member, selector.type, members)
+                self.fail(*_suggested(refusal, close(case.member, members)), case)
             own = f'{path}.{case.member}'
             guard = None if case.guard is None else self.test(case.guard, scope, case, 'a guard')
             body = self.statements(own, 'do', scope, case.body)
@@ -3999,7 +3968,7 @@ class Resolver:
             return False, Given(column.name, Const(text, TEXT), cites, line)
         if isinstance(value.type, EnumOf):
             if text not in value.type.members:
-                self.fail('enum_member', f'{column.name} is {value.type}, and {text!r} is no member of it')
+                self.fail(*not_member(text, value.type, value.type.members))
             return False, Given(column.name, Const(text, value.type), cites, line)
         try:
             node = _cell_number(text) or parse_expression(text)
@@ -4951,8 +4920,7 @@ class Order:
             line, file = self.own[member][name].line, self.files[member]
         else:
             line, file = self.parts[self.template[member]][name].line, ''
-        chain = ' reads '.join([*names, names[0]])
-        return Problem('cycle', f'{chain}: the values on a cycle have no order', line, 0, file)
+        return Problem(*values_cycle([*names, names[0]]), line, 0, file)
 
 
 def select(keys, at):
