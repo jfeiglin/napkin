@@ -353,6 +353,61 @@ def test_a_read_below_the_first_key_gives_the_key_with_the_digits_that_tell_it_a
     assert all(digits(x) in reason for x, reason in zip(below, reasons, strict=True))
 
 
+PLACES = """scenario "No member"
+    horizon 1 h
+
+Place:
+    input need: L/h = 1 L/h
+    stock: L = 10 L in [0,]
+    flow use: this.stock -> SINK
+        request = REQUEST
+
+north: Place
+    need = 2 L/h
+south: Place
+    need = 3 L/h
+"""
+PLANNER = """
+planner:
+    share = solver:
+        inputs:
+            served = Place.instances
+        solve_for:
+            served.use.actual_rate
+        constraints:
+            CONSTRAINT
+        objective:
+            maximize(sum(served.use.actual_rate))
+"""
+EMPTY = 'max(Place.instances.where(need > 5 L/h).need)'
+BELOW = 'Place.instances.by(need).at(1 L/h).need'
+
+
+@pytest.mark.parametrize(
+    ('request_text', 'constraint'),
+    [
+        (EMPTY, None),
+        (BELOW, None),
+        ('this.need', f'sum(served.use.actual_rate) <= {EMPTY}'),
+        ('this.need', f'sum(served.use.actual_rate) <= {BELOW}'),
+        ('this.need', 'max(served.where(need > 5 L/h).use.actual_rate) <= 4 L/h'),
+        ('this.need', 'served.by(need).at(1 L/h).use.actual_rate <= 4 L/h'),
+    ],
+    ids=['request-max', 'request-at', 'solver-max', 'solver-at', 'unknown-max', 'unknown-at'],
+)
+def test_a_read_that_finds_no_member_stops_the_run_as_an_evaluation_wherever_it_is(request_text, constraint):
+    """`max` of an empty collection and a keyed read below its first key have no value: the run stops
+    at the read with the kind `evaluation`, in a request, in a declared solver's problem, and where
+    the solver reads its own unknowns through it (`Former`), as a formula of the record holds
+    `Unavailable` there."""
+    source = PLACES.replace('REQUEST', request_text)
+    if constraint is not None:
+        source += PLANNER.replace('CONSTRAINT', constraint)
+    model = compile_text(source, UNITS)
+    record = run(model.program, model.configuration)
+    assert (record.failure.t, record.failure.detail('kind')) == (0, 'evaluation')
+
+
 # ---- literals, assertions, initializers -------------------------------------------------------------
 
 

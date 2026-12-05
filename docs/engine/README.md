@@ -645,8 +645,7 @@ The kinds (`failures.KINDS`):
 | `bad_amount` | A move takes an amount that is below zero or is not finite. |
 | `bad_duration` | A delay or the time of a reset is not a duration of zero or more. |
 | `type_error` | A statement meets a part of the wrong type as the run goes: an assignment to what is no value, or a start of what is no event. |
-| `evaluation` | An expression cannot be evaluated, for example because of a division by zero. |
-| `no_member` | A read of a collection finds no member: the collection is empty, or no member has a key at or below the key that the read gives. |
+| `evaluation` | An expression cannot be evaluated, for example because of a division by zero, or a read of a collection finds no member: `min` or `max` of an empty collection, or a keyed read below its first key. |
 | `no_moment` | A read asks for the mean or the standard deviation of a distribution that has none. |
 | `no_outcome` | No eligible outcome of a categorical draw has a weight. |
 | `switch_draw` | A switch draws from a distribution that is not categorical. |
