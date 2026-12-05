@@ -435,6 +435,12 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   that it tests. Before, it read the last problem that the solver formed, which can be a problem with a
   store released that the solver did not answer. At the edge of the release test, the store then kept
   its bound with a tie in the trace where the values of its own problem release it (E2).
+- Fixed: the trace of a declared solver shows a tie only of an answer that the solver uses. Before, the
+  solver tested its kept answer at the problem as formed and put the ties of that test in the trace,
+  also where that answer did not serve. Where the answer served the problem with a store released,
+  that test read the problem as formed, not the problem of the answer, which decides the test exactly.
+  Now a kept answer serves a released problem only where its test at that problem, its own, releases
+  the same stores, and the trace shows the ties of that test (E2).
 - Removed: rule T, the order of the claims across a coupled part (`network.claim_order`, `Claim`, and
   the supply and room depths of the stores), from the engine and from the reference interpreter. The
   row of docs/known-issues.md on the sweeps of rule E goes, and a row on the limit of the exact search
