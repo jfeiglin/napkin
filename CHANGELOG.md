@@ -199,6 +199,11 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   `engine/surfaces.py`; `engine/departure.py` is gone. Sparse keeps the branches of each formula for
   the signs of its own switches, and the schedules that probes of switches share. No answer changes
   (C2).
+- Fixed: a switch at which a rate steps (a comparison, a membership, a keyed read) inside its
+  comparison band but off the switch holds its band until its first exit, as its comparison does
+  there; C2 had given it the side of change 38 anywhere in its band. The switch cases of the port
+  transforms give their derived answers again; no case of `tools/verify.py` quick, repro or timing
+  changes (C2).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
