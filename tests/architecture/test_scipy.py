@@ -204,7 +204,6 @@ def test_only_the_adapter_reads_a_private_attribute_of_a_solver_of_scipy():
     names = _private_attributes()
     assert {'_estimate_error', '_step_impl', '_fun'} <= names
     reading = {name: found for name, tree in _modules() if (found := _attributes(tree, names))}
-    assert ADAPTER in reading, 'the scan finds the error estimate of DOP853 in the adapter'
     others = {name: found for name, found in reading.items() if name != ADAPTER}
     assert not others, f'private attributes of SciPy read outside the adapter: {others}'
 

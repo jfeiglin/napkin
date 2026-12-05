@@ -16,12 +16,12 @@ from fractions import Fraction
 
 import numpy as np
 
-# Release from a bound (`departure`).
+# Release from a bound (`surfaces.released`).
 
 RELEASE_FACTOR = 1e-12
 """A stock leaves its bound only by a net rate above this part of the gross traffic at it."""
 RELEASE_EXACT_FACTOR = Fraction(1, 10**12)
-"""RELEASE_FACTOR as an exact fraction, for the test of the individual rates (`departure.refined`)."""
+"""RELEASE_FACTOR as an exact fraction, for the test of the individual rates (`surfaces.released_exactly`)."""
 SUM_ROUNDOFF = 32 * np.finfo(float).eps
 """The roundoff of a float sum, as a part of its gross size (of a row: of its largest term)."""
 
@@ -52,7 +52,7 @@ def residue_band(factor, floor, level, traffic=0.0, rate=0.0, t=0.0):
 
     The sums add to the stock the amounts in and out of it, `traffic` in all. SUM_ROUNDOFF is the
     roundoff of a float sum as a part of its gross size, as for the net rate of a stock at its bound
-    (`departure`): each addition rounds by at most half a unit in the last place of its result, so its
+    (`surfaces.released`): each addition rounds by at most half a unit in the last place of its result, so its
     32 units of the epsilon bound 64 additions of the gross size, more than the terms of a step (the
     twelve stages of an integrator and the level, or the terms of a closed form). The band of the stock
     covers the size of the level, and the roundoff that of the amounts.
@@ -88,17 +88,12 @@ STEP_LONGEST_WAIT = 32
 # what a rate that switches back and forth at a condition makes the solver do (`Limit.accepted`).
 STALLED_STEPS = 1000
 """Accepted steps in a row, each shorter than the run's `crossing`, after which a segment is stalled."""
-# Both estimates clear the band, or both stay inside it, by this many times their difference, plus
-# the solver's embedded error.
-CURVED_CHEAP_SAFETY = 4.0
-"""Two cheap estimates settle a curved comparison only by this many times their difference."""
-# Four DOP853 steps of 12 and the first rate. Nearly all take one step. A rejected step counts too, so
-# a trial that needs more uses the cheap estimates (`CurvedMotion`).
-CURVED_REFINED_EVALUATIONS = 49
-"""The most rate evaluations of the refined trial of a curved comparison, which is tried first."""
-# The estimates of 1, 2, 4 ... steps use at most about 12 × 63 rate evaluations at a contact.
-CURVED_FINEST_STEPS = 32
-"""The equal steps of the finest cheap estimate of a curved comparison (`CurvedMotion.change`)."""
+# The error of alpha is about the condition number times the relative error of the rates of change of the
+# switches, the comparison factor (1e-9): below this, alpha has its first three digits.
+SLIDING_CONDITION = 1e6
+"""The largest condition number of the equivalent control of switches at rest at once (`surfaces.py`)."""
+EPSILON = float(np.finfo(float).eps)
+"""The roundoff of a float, of the rates of change of a switch and of the steps of its differences."""
 PROOF_HALVINGS = 4
 """The most halvings of a step's proof cell before the rate guard retries the physical step."""
 

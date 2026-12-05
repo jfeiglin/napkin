@@ -25,7 +25,7 @@ CLOCK = 'the exact clock of the moments'
 CROSSING = 'the sign of a gap or of a turn of a cubic at a crossing, which floats cannot tell'
 LITERAL = 'an exact literal of the model, or the exact scale of its unit'
 OPENING = 'the opening of a stock and its bounds, exact, rounded once into its level (`Stocks.open`)'
-RELEASE = 'the test of a release on the accepted rates before cancellation (`departure.refined`)'
+RELEASE = 'the test of a release on the accepted rates before cancellation (`surfaces.released_exactly`)'
 SEARCH = (
     'the exact search of rule E, in exact fractions of the floats of a part: its levels, its corners '
     'and its test of a fixed point (`sharing._Search`, the ruling R3 under change 36)'
@@ -42,7 +42,6 @@ EXACT = {
     'napkin/engine/continuous/transfers.py::clock_primitive': AMOUNT,
     'napkin/engine/continuous/transfers.py::held_elapsed': AMOUNT,
     'napkin/engine/continuous/transfers.py::polynomial_amount': AMOUNT,
-    'napkin/engine/departure.py::refined': RELEASE,
     'napkin/engine/locate.py::_signed.gap': CROSSING,
     'napkin/engine/locate.py::_turn_sign': CROSSING,
     'napkin/engine/locate.py::_turns': CROSSING,
@@ -60,6 +59,7 @@ EXACT = {
     'napkin/engine/sharing.py::_rows': SEARCH,
     'napkin/engine/sharing.py::_solve_linear': SEARCH,
     'napkin/engine/sharing.py::_value': SEARCH,
+    'napkin/engine/surfaces.py::released_exactly': RELEASE,
     'napkin/engine/timeline/checkpoints.py::Breaks.checked': 'an edit of a checkpoint: a decimal of its text',
     'napkin/engine/timeline/former.py::Former._result.number': LITERAL,
     'napkin/engine/timeline/moment.py::Clock.exact': CLOCK,

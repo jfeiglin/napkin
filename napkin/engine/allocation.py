@@ -146,7 +146,7 @@ class StockFaces:
 
     def flags(self, values, rows=slice(None)):
         """Whether each stock of `rows` is on its lower and on its upper bound (`numerics.on_bound`):
-        the flags that `departure.settle` starts from."""
+        the flags that `surfaces.held_flags` starts from."""
         low = on_bound(values, self.lower[rows], -1, self.factor, self.low_floor[rows])
         high = on_bound(values, self.upper[rows], 1, self.factor, self.high_floor[rows])
         return low, high

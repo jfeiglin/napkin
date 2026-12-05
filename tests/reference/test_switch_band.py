@@ -121,16 +121,12 @@ def test_a_curved_departure_from_rest_turns_the_switch_on_at_once(text):
     assert other.values == pytest.approx((1,))
 
 
-def test_two_values_that_separate_slowly_from_equality_bypass_the_equal_shortcut(monkeypatch):
+def test_two_values_that_separate_slowly_from_equality_turn_the_switch_on_at_once():
     from napkin.engine import read
-    from napkin.engine.continuous import integrate
-    from napkin.engine.continuous.integrate import CurvedMotion
     from napkin.engine.timeline import Plan, Run
 
-    # The refined trial of this contact takes one step; with no rate evaluation allowed first, the
-    # probe takes the cheap estimates, as a contact whose refined trial needs many steps does.
-    monkeypatch.setattr(integrate, 'CURVED_REFINED_EVALUATIONS', 0)
-    # 2a and 2b start equal; a curves up from rest, so the refined trial finds a change of about 2e-16.
+    # 2a and 2b start equal; a curves up from rest, so the switch leaves on its upper side at once, by
+    # the second derivative of 2a - 2b (`surfaces.leaving`).
     model = compile_text(
         """scenario "Two values that start equal and separate slowly"
     horizon 1 h
@@ -145,57 +141,7 @@ yard:
 """,
         UNITS,
     )
-    change = CurvedMotion.change
-    found = []
-    monkeypatch.setattr(
-        CurvedMotion, 'change', lambda self, *args: found.append(change(self, *args)) or found[-1]
-    )
     record = Run(Plan.of(model.program, model.configuration)).run()
     assert record.failure is None
-    assert found and all(value > 0 for value in found)
     (other,) = read(record, model.program, ['yard.other'], [1])
     assert other.values == pytest.approx((1,))
-
-
-@pytest.mark.parametrize('slope', [0.0, 1.0], ids=['still', 'slow-separation'])
-def test_a_store_that_no_comparison_reads_cannot_stop_or_slow_a_departure(slope):
-    import math
-
-    import numpy as np
-
-    from napkin.core import expr as nodes
-    from napkin.engine.continuous.integrate import CurvedMotion
-
-    # a and b start equal. a stays still, or curves up from rest. c is read by no comparison, and its
-    # rate is only roundoff: a refined trial can never meet its tolerance on it. (At 3.1 h the times of
-    # the trial are not short binary fractions, so the roundoff is not zero there.)
-    t0, factor, calls = 3.1, 1e-9, []
-
-    def rates(t, y):
-        calls.append(t)
-        if len(calls) > 10_000:
-            raise AssertionError('the probe does not end')
-        return np.array([slope * (t - t0), 0.0, ((1e3 + t) - 1e3) - t])
-
-    place = {'a': 0, 'b': 1, 'c': 2}
-    y, h = np.zeros(3), math.sqrt(np.finfo(float).eps) * t0
-    motion = CurvedMotion(t0, y, h, rates(t0, y), rates, lambda t, y: None, place, factor)
-    change = motion.change(nodes.ref('a'), 0.0, nodes.ref('b'), 0.0, True)
-    assert change == 0 if slope == 0 else change > 0
-    assert len(calls) <= 1 + 1 + 49 + 12 * 63 + 6
-
-
-def test_a_refined_trial_within_its_limit_is_the_whole_refined_trial(monkeypatch):
-    from napkin.engine.continuous import integrate
-
-    # The one-step refined trials of these contacts give the same record whether the cheap
-    # estimates are ever needed or not.
-    model = compile_text(
-        MODEL.format(condition='10 L + 2 L * (t / 1 h) * (t / 1 h) > 10 L', horizon=1), UNITS
-    )
-    from napkin.engine.timeline import Plan, Run
-
-    first = Run(Plan.of(model.program, model.configuration)).run()
-    monkeypatch.setattr(integrate, 'CURVED_REFINED_EVALUATIONS', None)  # no limit: the whole refined trial
-    whole = Run(Plan.of(model.program, model.configuration)).run()
-    assert first == whole

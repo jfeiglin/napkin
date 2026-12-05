@@ -55,8 +55,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .. import departure, sharing
+from .. import sharing
 from ..numerics import CLAIM_FLOOR
+from ..surfaces import held_net
 from . import plan as plans
 from .pools import Csr
 
@@ -357,7 +358,9 @@ class Instant:
         # largest request of those endpoints.
         self.capacity, self.extra = sharing.lone_ends(net, asked)
         self.selected = 0  # the parts that the general path of sharing solved, not a closed form
-        self.notes = []  # (a flow, the words) of each answer that one class at each point chose (`sharing.general`)
+        # (a flow, the words) of each part whose answer is not the one state of rule E (`sharing.general`),
+        # which the trace shows (`Lines._noted`, `DeclaredWay._trace_answer`)
+        self.notes = []
         self.carries = carrying(
             net, asked.request, asked.capacity, asked.end_capacity
         )  # the connections that can carry flow at the instant
@@ -495,7 +498,7 @@ class Instant:
         """The values of the flows of one coupled part as they hold just after the instant (the rule
         of every moment: the rates over the interval after a moment are those of the state just after
         it), and the flags of its stores then. One solve with each store held on its bounds decides (a
-        sign test): a store held on one bound whose net rate moves it off (`departure.rate`: by more than
+        sign test): a store held on one bound whose net rate moves it off (`surfaces.held_net`: by more than
         the roundoff of its flows) is free just after, and its flag is cleared; every other store stays
         held. The values are the same with the store free: under rule E, the face of a store that its
         net rate leaves limits nothing, and its pull or push raises nothing (an empty store whose
@@ -531,9 +534,7 @@ class Instant:
             incoming = net.carried(full, self.asked, net.ends[IN].of(s))
             outgoing = net.carried(full, self.asked, net.ends[OUT].of(s))
             inflow, outflow = float(incoming.sum()), float(outgoing.sum())
-            found.append(
-                (s, departure.rate(inflow - outflow, inflow + outflow, lambda: (incoming, outgoing)))
-            )
+            found.append((s, held_net(inflow - outflow, inflow + outflow, lambda: (incoming, outgoing))))
         full[part] = 0.0
         return found
 

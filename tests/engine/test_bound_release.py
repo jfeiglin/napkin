@@ -1,4 +1,4 @@
-"""A store on a bound is released by one test in every method (`napkin/engine/departure.py`, `release`).
+"""A store on a bound is released by one test in every method (`napkin/engine/surfaces.py`, `released`).
 
 The rule (rule E, docs/language/flows-and-solvers.md): one solve with each store held on its bounds
 decides. A store whose net rate with it held moves it off by more than the band of a release
@@ -18,7 +18,7 @@ which no answer of rule E does:
 - within the band of a release (1e-13), the tank stays on its bound in both methods;
 - beyond it (1e-6), the tank held fills, so it leaves its bound at 1 h in both methods, and neither
   lets it fall below its bound. Lines keeps the rates of the one solve: free, the tank rises at the
-  slack. The sparse integrator also finds its rates again with the tank free (`departure.settle`),
+  slack. The sparse integrator also finds its rates again with the tank free (`surfaces.held_flags`),
   where the wrapper gives the outflow the 2 L/h that it asks, which empties the tank back past its
   bound: it stops by name. (It once had its own copy of the rule: it released the tank and let it
   fall at 1 L/h for the rest of the run.)
@@ -29,7 +29,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from napkin.engine import departure, sharing
+from napkin.engine import sharing, surfaces
 from napkin.engine.failures import SimulationError
 from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
@@ -114,7 +114,7 @@ def test_a_tank_that_held_fills_leaves_its_bound_and_never_falls_below_it(monkey
     if method == 'sparse':
         # No rates hold just after the moment at the lower bound of tank.water.
         assert record.failure.detail('kind') == 'chattering'
-        assert record.failure.detail('message').startswith(departure.no_rates('tank.water', True))
+        assert record.failure.detail('message').startswith(surfaces.no_rates('tank.water', True))
         assert record.failure.t == pytest.approx(1.0, abs=1e-6)
         assert water.at(record.failure.t) >= -1e-9
     else:
@@ -130,7 +130,7 @@ def test_the_rule_leaves_each_bound_on_its_own():
     def nets(low, high, watched):
         return np.array([1.0, 1.0])
 
-    low, high = departure.settle([True, True], [False, True], nets, str)
+    low, high = surfaces.held_flags([True, True], [False, True], nets, str)
     assert low.tolist() == [False, False] and high.tolist() == [False, True]
 
 
@@ -141,8 +141,8 @@ def test_the_rule_stops_where_a_released_store_moves_back_past_its_bound():
         return np.array([1e-6 if low[0] else -1.0])
 
     with pytest.raises(SimulationError) as stopped:
-        departure.settle([True], [False], nets, lambda i: 's')
-    assert stopped.value.kind == 'chattering' and str(stopped.value) == departure.no_rates('s', True)
+        surfaces.held_flags([True], [False], nets, lambda i: 's')
+    assert stopped.value.kind == 'chattering' and str(stopped.value) == surfaces.no_rates('s', True)
 
 
 def test_the_rule_releases_until_the_flags_stay():
@@ -154,7 +154,7 @@ def test_the_rule_releases_until_the_flags_stay():
         reads.append((low.tolist(), high.tolist()))
         return np.array([1.0, 1.0 if not low[0] else -1.0])
 
-    low, high = departure.settle([True, True], [False, False], nets, str)
+    low, high = surfaces.held_flags([True, True], [False, False], nets, str)
     assert low.tolist() == [False, False] and high.tolist() == [False, False]
     assert reads == [
         ([True, True], [False, False]),

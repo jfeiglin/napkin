@@ -252,14 +252,37 @@ times. The engine locates it to the crossing tolerance in time.
 - A run fails only when a hard rule breaks by more than its band.
 
 A contact can reach the threshold of a condition in a rate, for example
-`formula(1 L/h if this.tank > 5 L else 0 L/h)`. Then the engine selects the side of the condition on
-which the run continues:
+`formula(1 L/h if this.tank > 5 L else 0 L/h)`. Let g be the left side of the comparison minus its
+right side. σ− is the rate of change of g with the rates of the lower side, where g is below zero, and
+σ+ the same with the rates of the upper side. Then the engine selects the side of the condition on
+which the run continues ([change 38](../design/decisions.md#change-38)):
 
-- It selects the side toward which the state moves at the contact.
-- It checks that this side holds: with the rates of this side, the state stays on this side.
-- If the side does not hold, it tries the other sides of the conditions that meet at that time, in a
-  fixed order: on the threshold, below it, above it. It selects the first side that holds.
-- If no side holds, the run stops: the rates chatter.
+- Where σ− and σ+ have the same sign, the state crosses the switch: it continues on the side toward
+  which it moves.
+- Where σ− > 0 > σ+, each side moves the state onto the switch, and the state rests on it. Each rate
+  is α times its rate on the lower side plus 1 − α times its rate on the upper side, with
+  α = σ+ / (σ+ − σ−), so g stays at zero: the solution of Filippov. The trace records each rest with
+  its α (an entry `rest`). The engine calculates α again at each evaluation of the rates. The rest
+  ends where α reaches 0 or 1: there one side no longer moves the state onto the switch.
+- Where σ− < 0 < σ+, each side moves the state away from the switch. The run continues on the side
+  that the comparison takes at equality (`<=` and `>=` hold there, `<` and `>` do not), and the trace
+  records it (an entry `repel`).
+- Where σ− or σ+ is zero, the change of g over a short time on that side decides: the sign of the
+  second derivative of g, and where that is zero too, of the first derivative that is not, to the
+  fourth. Where the two sides give the same rates at the switch (of `min`, `max`, `clip` or `abs`),
+  the run continues on the side to which the state moves, and on the threshold where it moves to
+  neither side.
+- Where the switch is at a bound of a stock that the bound holds, σ− and σ+ are those of the held
+  stock. A side whose rates the bound keeps on the switch holds there, and the state does not rest.
+  Example: the outflows of a tank are cut off at and below 0 L, and an inflow is less than what they
+  ask. On its empty bound, the tank holds with the outflows open: they share what comes in.
+- Where several switches rest at the same time, the engine calculates one α for each switch, so that
+  each g stays at zero (the equivalent control). The answer is unique when the matrix of the
+  equivalent control is well conditioned (its condition number is at most 10⁶) and each α is from 0
+  to 1. Else the run stops (`sliding_undetermined`): the engine does not choose one of several
+  answers. Change the model so that the switches rest one at a time.
+- A moving declared solver does not average its answers: where its state would rest on a switch, the
+  run stops (`method_cannot_hold`).
 
 **Known limit: two sides can hold.** Example: tank A fills while tank B is below its mark and drains
 while B is above it, and B does the same with A. When both tanks are at their marks, "A rises and B
