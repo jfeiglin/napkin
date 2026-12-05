@@ -351,6 +351,11 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   (`results/paired-spreads.json`) are written again for the programs of the repair, and the brief of
   the scenario gives the last digits of the current engine; the sampled spreads are the same. The
   known issue of the notebook goes, and `tests/test_notebooks.py` expects no notebook to stop.
+- Changed: the summaries of the catalogue are published again on the engine of the repair. The
+  briefs of six variants of `water_controls_wipe` (asheville, clayton, el_dorado, juneau, minot and
+  richmond) and the readings of five of them change: 82 printed numbers move in their sixth
+  significant digit, by at most 8.0e-6 of the value, within the tolerance of the runs. The other
+  summaries are current.
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal

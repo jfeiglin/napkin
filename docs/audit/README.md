@@ -8,8 +8,50 @@ around it.
 The audit changed no file of `napkin/`, `tests/`, `tools/` or `scenarios/`. It added this folder, and
 one row to [the list of the documentation](../README.md).
 
+## Status after the repair
+
+This page describes the engine at `3cefe5f`, as the audit found it, and it stays as written. The repair
+that followed it ended on 2026-12-05. [The progress page](../progress.md) records each package of work
+and the checks of each wave. [The decisions](../design/decisions.md#change-36) record the owner's
+rulings on section 8, in changes 36 to 43.
+
+Each defect of 1.3 is fixed. Each test of `tests/audit/` asserts the right answer of its small model,
+and none is an `xfail` now.
+
+| # | Defect (1.3) | Fixed by | The small model now |
+| --- | --- | --- | --- |
+| 1 | Sparse misses a change of a condition inside a step (3.2) | R1, L2 | The four `pulse` models follow their closed form, x = x0 + 2t − t²/10, with the method that the plan chooses and on Sparse |
+| 2 | A stock that approaches its goal stops the run (3.1) | R1, D2, C2 | `goal_plain`, `goal_max` and `logistic` complete and agree with the reference of high precision |
+| 3 | Component stops a model that Sparse calculates (3.3) | L2, L3 | `refuse.scn` and the models of `component_refusals.py` complete; the size limit of 150 stocks is gone |
+| 4 | The reference interpreter gives a wrong answer (3.4) | V3 | `oracle_rises.py`: the reference and the engine agree |
+| 5 | A checkpoint does not resume from its saved state (3.5) | L2, D2, Z1 | `resume.py` resumes washington_dc bit for bit, from saved state only; there is no replay |
+| 6 | Refusals leave `run()` as exceptions (3.6) | V2 | `uncaught_refusals.py`: each refusal is a failure with a kind |
+| 7 | A stock held on its bound drifts through it (3.7) | D2 | The empty pool of `tier.scn` reads 0 L for the whole run |
+| 8 | MovingDeclared stops a run for its size (3.8) | R1 | A declared solver over 21 moving stocks runs |
+| 9 | The two front ends accept different programs (3.9) | F2 | `Builder` refuses litres plus hours, as the compiler does |
+| 10 | A store cannot slide on its bound (4.1) | E2 | `slide.scn` gives 1 and 1 L/h, by rule E (change 36) |
+| 11 | "Incompatible crossing levels" (4.2) | D2, D2f | `big_legs.scn` completes, with one float level (change 37) |
+| 12 | "Integration made no progress" (4.3) | N2, C1 | `tangent.scn` and the variants of its small model complete |
+| 13 | Fair sharing across a tier (4.4) | E2 | `tier.scn` shares by each endpoint, 1/2 L/h to each claim; `order_one_tank` and `order_two_tanks` give 5/6 and 1/6 L/h |
+
+The relay of 4.5 rests on its switch at the average rate (change 38): `relay.scn` holds 10 L with
+make = 2 L/h. P1, L1 and X1 fix the smaller defects of 3.10 but one, which stays a known issue:
+some handlers catch each exception around reads that run method code. The notebook of 4.6 reads
+only public names (Z2) and runs to its end.
+
+The main mechanisms of 5.1 have one implementation each now, and a test in `tests/architecture/` fails
+if a second one appears: local sharing (`test_sharing.py`), the integration loop (`test_loop.py`), the
+search for a crossing (`test_locate.py`), the sides of a switch and the bound of a stock
+(`test_surfaces.py`), the level of a stock (`test_levels.py`), the resolution of a path
+(`test_paths.py`), the walks of an expression (`test_fold.py`), the read of a collection
+(`test_collections.py`), the interface of a method (`test_ways.py`), failures (`test_failures.py`),
+tolerances (`test_numerics.py`), the private parts of SciPy (`test_scipy.py`) and the state of a run
+(`test_state.py`). [The progress page](../progress.md) says which package merged which copies, and
+[the known issues](../known-issues.md) list what the repair left.
+
 ## Contents
 
+- [Status after the repair](#status-after-the-repair)
 - [1. Summary](#1-summary)
 - [2. Method and limits](#2-method-and-limits)
 - [3. Defects that the audit found](#3-defects-that-the-audit-found)
