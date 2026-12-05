@@ -29,11 +29,15 @@ The definition
    connection is its request (of a route, the part of its request in that direction, else zero).
    At a stock on a bound, a flow counts by its net connection there: a flow with legs that fills
    and drains the stock is a net inflow or a net outflow (rate and weight the difference of those
-   of its legs), or no member where its legs balance. The points of the endpoints (L1, R1) count
-   each connection. An endpoint of one connection (each leg and each direction of a route counts,
-   even one that asks for nothing) shares with no other, so it is no point: its capacity K is a limit
-   of the connection (K, of a leg K / r), and its request R is a request of the flow (D, 8), not its
-   weight. A flow with legs takes no request of an endpoint.
+   of its legs), or no member where its legs balance. A connection with a capacity of zero, its own
+   or that of an endpoint that it meets, cannot carry: it carries nothing (its capacity, or the zero
+   of that endpoint, is a limit of its flow, 8), and it is in no point. The points of the endpoints
+   (L1, R1) count each connection that can carry. An endpoint of one connection that can carry (each
+   leg that asks for something and each direction of a route counts) shares with no other, so it is
+   no point: its capacity K is a limit of the connection (K, of a leg K / r), and its request R is a
+   request of the flow (D, 8), not its weight. A flow with legs takes no request of an endpoint. Only
+   a connection that can carry joins flows in a part (`split`), and rule E holds part by part: so a
+   closed pipe changes the answer of no part.
 3. Points. A point has members (connections) and a rule:
    - capacity (L1): an endpoint with a capacity K. Its connections share S = K.
    - empty (L2): a stock on its lower bound. Its outflows share S = the sum of its inflow rates.
@@ -291,6 +295,16 @@ class _Point:
         return self.kind in LIMITING
 
 
+def _carries(problem, capacity, source, sink):
+    """Whether a connection with the capacity `capacity` (None for none) from `source` to `sink` can carry
+    (2): neither its capacity nor that of an endpoint of the problem that it meets is zero."""
+    return capacity != 0 and not any(
+        each.capacity == 0
+        for each in problem.endpoints
+        if (each.stock, each.side) in ((source, OUTFLOW), (sink, INFLOW))
+    )
+
+
 class _Model:
     """A problem, with one direction for each route: its connections and its points."""
 
@@ -299,6 +313,7 @@ class _Model:
         self.flows = problem.flows
         self.kinds, self.caps, self.requests, self.connections = [], [], [], []
         self.zero = set()  # flows with legs that ask for nothing
+        carries = []  # whether each connection can carry (2)
         for i, flow in enumerate(self.flows):
             if flow.legs:
                 self.kinds.append('legs')
@@ -312,8 +327,11 @@ class _Model:
                             f'{flow.name}.{each.name}', i, each.source, each.sink, each.request, each.request
                         )
                     )
+                    carries.append(_carries(problem, each.capacity, each.source, each.sink))
                     if each.capacity is not None:
                         caps.append((('capacity', each.name), each.capacity / each.request))
+                    if not carries[-1] and each.capacity != 0:
+                        caps.append((('closed', each.name), Fraction(0)))  # an endpoint of capacity zero
                 self.caps.append(caps)
                 self.requests.append(None)
                 continue
@@ -334,22 +352,30 @@ class _Model:
                     _Connection(flow.name, i, flow.source, flow.sink, flow.request, Fraction(1))
                 )
                 self.requests.append(flow.request)
+            connection = self.connections[-1]
+            carries.append(_carries(problem, flow.capacity, connection.source, connection.sink))
+            if not carries[-1] and flow.capacity != 0:
+                caps.append((('closed',), Fraction(0)))  # an endpoint of capacity zero
         self.of_flow = defaultdict(list)
         at = defaultdict(list)
         for k, connection in enumerate(self.connections):
             self.of_flow[connection.flow].append(k)
+            if not carries[k]:
+                continue  # it carries nothing, and it is in no point (2)
             if connection.source is not None:
                 at[connection.source, OUTFLOW].append(k)
             if connection.sink is not None:
                 at[connection.sink, INFLOW].append(k)
         self.at = at
         # At a stock on a bound, each flow counts by its net rate there (2): a flow with legs that
-        # fills and drains the stock is one net inflow or outflow, or nothing where it balances.
+        # fills and drains the stock is one net inflow or outflow, or nothing where it balances. A
+        # connection that cannot carry counts nowhere.
         self.net = defaultdict(list)
         for stock in sorted({each.name for each in problem.stocks if each.lower or each.upper}):
             for i in range(len(self.flows)):
-                out = [self.connections[k] for k in self.of_flow[i] if self.connections[k].source == stock]
-                into = [self.connections[k] for k in self.of_flow[i] if self.connections[k].sink == stock]
+                mine = [k for k in self.of_flow[i] if carries[k]]
+                out = [self.connections[k] for k in mine if self.connections[k].source == stock]
+                into = [self.connections[k] for k in mine if self.connections[k].sink == stock]
                 scale = sum((c.scale for c in out), Fraction(0)) - sum((c.scale for c in into), Fraction(0))
                 weight = sum((c.weight for c in out), Fraction(0)) - sum(
                     (c.weight for c in into), Fraction(0)
@@ -363,13 +389,17 @@ class _Model:
                 self.net[stock, side].append(len(self.connections))
                 self.connections.append(made)
         ends = {(each.stock, each.side): each for each in problem.endpoints}
-        # An endpoint of one connection is no point (2): its capacity and its request are the
-        # connection's own.
+        # An endpoint of one connection that can carry is no point (2): its capacity and its request
+        # are the connection's own.
         count = defaultdict(int)
         for flow in self.flows:
             for each in flow.legs or (flow,):
                 pairs = [(each.source, each.sink)] + ([(each.sink, each.source)] if flow.route else [])
                 for source, sink in pairs:
+                    if (flow.legs and each.request <= 0) or not _carries(
+                        problem, each.capacity, source, sink
+                    ):
+                        continue
                     count[source, OUTFLOW] += source is not None
                     count[sink, INFLOW] += sink is not None
         lone = {key for key, n in count.items() if n == 1}
@@ -1349,7 +1379,9 @@ class Solution:
 
 
 def split(problem):
-    """The problem in parts: sets of flows that share a point, each with its stocks and endpoints."""
+    """The problem in parts: sets of flows that share a point, each with its stocks and endpoints. Only
+    a connection that can carry joins flows (2, `_carries`; a leg that asks for nothing carries nothing
+    too), as in the engine (`network.carrying`): so a closed pipe joins no two parts."""
     stocks = {each.name: each for each in problem.stocks}
     ends = {(each.stock, each.side): each for each in problem.endpoints}
     parent = list(range(len(problem.flows)))
@@ -1362,11 +1394,17 @@ def split(problem):
 
     meets = defaultdict(list)
     for i, flow in enumerate(problem.flows):
-        ends_of = (
-            [(each.source, each.sink) for each in flow.legs] if flow.legs else [(flow.source, flow.sink)]
-        )
-        if flow.route:
-            ends_of.append((flow.sink, flow.source))
+        if flow.legs:
+            ends_of = [
+                (each.source, each.sink)
+                for each in flow.legs
+                if each.request > 0 and _carries(problem, each.capacity, each.source, each.sink)
+            ]
+        else:
+            ends_of = [(flow.source, flow.sink)] + ([(flow.sink, flow.source)] if flow.route else [])
+            ends_of = [
+                (source, sink) for source, sink in ends_of if _carries(problem, flow.capacity, source, sink)
+            ]
         for source, sink in ends_of:
             for stock, side in ((source, OUTFLOW), (sink, INFLOW)):
                 if stock is None:

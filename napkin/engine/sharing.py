@@ -4,9 +4,12 @@
 A **part** is flows that `share` answers together. A part of an instant of a network
 (`timeline/network.py`, `Instant`) is a coupled part (`Part`: the flows of a store that rests on a
 bound that they meet, and of an endpoint of two connections or more that has a capacity or a request),
-or flows that nothing couples (`Alone`). Two methods give parts of their own: the groups of the stores
-of Lines that a moment reaches (`Downstream`), and a row of the family (`Single`). `share(part)` gives
-the value of each flow of a part: a rate, a route's signed rate, or a served fraction.
+or flows that nothing couples (`Alone`). Only the connections that can carry flow at the instant
+(`network.carrying`) couple flows and count at their endpoints: a connection that cannot carry (a
+capacity of zero, of its own or of an endpoint that it meets; a leg that asks nothing) is in no part
+and no point, and carries nothing. Two methods give parts of their own: the groups of the stores of
+Lines that a moment reaches (`Downstream`), and a row of the family (`Single`). `share(part)` gives the
+value of each flow of a part: a rate, a route's signed rate, or a served fraction.
 
 **Rule E** (decision D1 of the audit of December 2026; `docs/language/flows-and-solvers.md`, "Sharing
 is local"). Its exact reference is `tests/reference/sharing.py`, and this module follows the
@@ -137,14 +140,14 @@ class Alone(Part):
 
 
 class Downstream(Part):
-    """The outflows of the stores `stores` of an instant of Lines, from `known`, the value of each flow
-    before them (`downstream`)."""
+    """The outflows of the stores `stores` of an instant of Lines that can carry flow, from `known`, the
+    value of each flow before them (`downstream`)."""
 
     __slots__ = ('known',)
 
     def __init__(self, instant, stores, known):
-        outflows = instant.net.ends[network.OUT]
-        super().__init__(instant, [f for s in stores for f in outflows.of(s).tolist()], (downstream, stores))
+        outflows = [f for s in stores for f in instant.ends_of(network.OUT, s).tolist()]
+        super().__init__(instant, outflows, (downstream, stores))
         self.known = known
 
 
@@ -181,15 +184,26 @@ def prepare(part):
     return (general,) if found is None else found
 
 
-def lone_ends(net, asked):
+def lone_ends(net, asked, carries=None, counts=None):
     """The capacity of each connection within those of the endpoints that it alone meets, and the
     largest request of those endpoints (`network.Instant`: `capacity`, `extra`): an endpoint of one
     connection shares with no other. A pipe that meets no endpoint has no competing claim, not even one
-    of zero (-inf)."""
+    of zero (-inf). With `carries`, the connections that can carry flow at the instant and their
+    `counts` at each endpoint (`network.carrying`): a connection that cannot carry has a capacity of
+    zero, and an endpoint of one connection that can carry is that connection's alone."""
     capacity = asked.capacity.astype(float)
     extra = np.zeros(len(net.source))
     extra[net.free_pipe] = -math.inf
-    for side, (only, stores) in enumerate(net.lone):
+    lone = net.lone
+    if carries is not None:
+        capacity[~carries] = 0.0
+        lone = []
+        for side, (met, ends) in enumerate(net.met):
+            live = carries[met]
+            flows, stores = met[live], ends[live]
+            only = counts[side][stores] == 1
+            lone.append((flows[only], stores[only]))
+    for side, (only, stores) in enumerate(lone):
         capacity[only] = np.minimum(capacity[only], asked.end_capacity[side][stores])
         extra[only] = np.maximum(extra[only], asked.end_request[side][stores])
     return capacity, extra
@@ -282,29 +296,29 @@ def groups(part):
     flows (`paired`), or the groups in their order (`grouped`). It reads connections: a directed flow
     is one, and a flow with legs meets the groups through one leg at most, which a group holds; its
     other legs carry its fraction of their requests. A flow with legs that a group holds supplies no
-    store at its lower bound: its fraction is known only after its group."""
+    store at its lower bound: its fraction is known only after its group. The structure is that of the
+    connections that can carry flow (`network.carrying`): the others carry nothing."""
     instant = part.instant
     net, asked, lower, upper = instant.net, instant.asked, instant.lower, instant.upper
-    request, capacity = asked.request, instant.capacity
+    request, capacity, counts = asked.request, instant.capacity, instant.counts
     OUT, IN, LEG = network.OUT, network.IN, network.LEG
     flows = [int(f) for f in part.flows]
     directed = bool((net.kinds[flows] == network.DIRECTED).all())
     connections = [c for f in flows for c in instant._connections(f)]
     if (instant.extra[connections] > 0).any():
         return None  # a flow with a claim of its own endpoint beside its own claim
-    if any(net.source[c] == net.sink[c] >= 0 for c in connections):
+    live = [c for c in connections if instant.carries[c]]
+    if any(net.source[c] == net.sink[c] >= 0 for c in live):
         return None  # a flow into its own store
-    stores = sorted({int(s) for f in connections for s in (net.source[f], net.sink[f]) if s >= 0})
+    stores = sorted({int(s) for c in live for s in (net.source[c], net.sink[c]) if s >= 0})
     if (
         directed
         and len(connections) == 2
         and not any(request[c] > 0 and not network.is_claim(request[c]) for c in connections)
     ):
-        constrained = [
-            s for s in stores if (lower[s] and net.counts[OUT][s]) or (upper[s] and net.counts[IN][s])
-        ]
+        constrained = [s for s in stores if (lower[s] and counts[OUT][s]) or (upper[s] and counts[IN][s])]
         if len(constrained) == 1 and not any(
-            net.counts[side][s] > 1
+            counts[side][s] > 1
             and (
                 asked.end_request[side][s] > 0
                 or math.isfinite(asked.end_capacity[side][s])
@@ -314,12 +328,12 @@ def groups(part):
             for side in (IN, OUT)
         ):
             s = constrained[0]
-            ins, outs = net.ends[IN].of(s), net.ends[OUT].of(s)
+            ins, outs = instant.ends_of(IN, s), instant.ends_of(OUT, s)
             if len(ins) == len(outs) == 1 and {ins[0], outs[0]} == set(connections):
                 return (paired, connections, int(ins[0]), int(outs[0]), s)
     found, member = [], {}
     for s in stores:
-        outs, ins = net.ends[OUT].of(s), net.ends[IN].of(s)
+        outs, ins = instant.ends_of(OUT, s), instant.ends_of(IN, s)
         if upper[s] and len(ins):
             return None  # a full store passes room upstream
         if any(len(here) >= 2 and asked.end_request[side][s] > 0 for side, here in ((OUT, outs), (IN, ins))):
@@ -347,14 +361,11 @@ def groups(part):
                 return None  # two legs of one flow in groups, or a leg that asks less than a claim
             held[int(net.of[c])] = c
     if held and any(
-        int(net.of[g]) in held for kind, s, _ in found if kind == 'supply' for g in net.ends[IN].of(s)
+        int(net.of[g]) in held for kind, s, _ in found if kind == 'supply' for g in instant.ends_of(IN, s)
     ):
         return None  # a flow with legs in a group that supplies a store at its lower bound
     # What flows in through a connection that can carry flow (a closed one brings nothing).
-    supplies = [
-        [g for g in net.ends[IN].of(s).tolist() if instant.carries[g]] if kind == 'supply' else None
-        for kind, s, _ in found
-    ]
+    supplies = [instant.ends_of(IN, s).tolist() if kind == 'supply' else None for kind, s, _ in found]
     order = _upstream_first([[member[g] for g in mine if g in member] if mine else [] for mine in supplies])
     if order is None:
         return None  # a ring of stores at their lower bound passes supply around
@@ -488,21 +499,18 @@ def water(requests, capacities, available):
 
 
 def downstream(part, stores):
-    """The rates of the outflows of the stores `stores` (`Downstream`), store by store upstream first:
-    the outflows of a store at its lower bound share what flows in (`_fill`), and the other outflows
-    carry their requests within their capacities. What flows in is the rate given here of an outflow
-    of a store before it, else the value of the flow in `part.known`. None where the stores at their
-    lower bound pass supply around a ring (or a flow into its own store): the whole parts answer then."""
+    """The rates of the outflows of the stores `stores` that can carry flow (`Downstream`), store by
+    store upstream first: the outflows of a store at its lower bound share what flows in (`_fill`), and
+    the other outflows carry their requests within their capacities. What flows in is the rate given
+    here of an outflow of a store before it, else the value of the flow in `part.known`. None where the
+    stores at their lower bound pass supply around a ring (or a flow into its own store): the whole
+    parts answer then."""
     instant, known = part.instant, part.known
-    net, request, lower, carries = instant.net, instant.asked.request, instant.lower, instant.carries
+    net, request, lower = instant.net, instant.asked.request, instant.lower
     OUT, IN = network.OUT, network.IN
     place = {s: k for k, s in enumerate(stores)}
     needs = [
-        [
-            place[int(net.source[g])]
-            for g in net.ends[IN].of(s).tolist()
-            if carries[g] and net.source[g] in place
-        ]
+        [place[int(net.source[g])] for g in instant.ends_of(IN, s).tolist() if net.source[g] in place]
         if lower[s]
         else []
         for s in stores
@@ -517,9 +525,9 @@ def downstream(part, stores):
 
     for k in order:
         s = stores[k]
-        outs = net.ends[OUT].of(s).tolist()
+        outs = instant.ends_of(OUT, s).tolist()
         if lower[s]:
-            supplied = net.ends[IN].of(s).tolist()
+            supplied = instant.ends_of(IN, s).tolist()
             tiers = _tiers(instant, outs, OUT, s)
             found = _fill(instant, tiers, outs, OUT, s, rate_of, supplied, instant.capacity)
         else:
@@ -932,6 +940,8 @@ class _Model:
                 self.cap[k] = number(capacity[c])
                 self.want[k] = max(number(request[c]), number(extra[c]))
             for c, sigma in found:
+                if not instant.carries[c]:
+                    continue  # it carries nothing, and it is no member of a point (`network.carrying`)
                 for side, s in ((network.OUT, net.source[c]), (network.IN, net.sink[c])):
                     if s >= 0:
                         ends.setdefault((side, int(s)), []).append((k, int(c), sigma, number(request[c])))
@@ -950,7 +960,7 @@ class _Model:
             return len(points) - 1
 
         for (side, s), here in sorted(ends.items()):
-            if net.counts[side][s] < 2:
+            if instant.counts[side][s] < 2:
                 continue  # the settings of an endpoint of one connection are its own (`lone_ends`)
             members = [(k, sigma, w, rank(side, s, c)) for k, c, sigma, w in here]
             if math.isfinite(asked.end_capacity[side][s]):
@@ -2299,7 +2309,7 @@ def _numbers(instant, flows):
         instant.upper[stores],
         asked.end_request[:, stores],
         asked.end_capacity[:, stores],
-        net.counts[:, stores] >= 2,
+        instant.counts[:, stores] >= 2,
     ]
     found = tuple(np.ascontiguousarray(part).tobytes() for part in parts)
     if net.classes:
