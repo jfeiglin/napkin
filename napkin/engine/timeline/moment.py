@@ -323,11 +323,8 @@ class _Savepoint:
                 mapping.pop(name, None)
             mapping.update(previous)
         del recorder.trace[self.trace :]
-        for end, before in self.rankings.items():
-            if before is None:
-                plan.rankings.pop(end, None)
-            else:
-                plan.rankings[end] = before
+        for (store, side), before in self.rankings.items():
+            plan.allocate(store, side, before)
         recorder.cut(self.pieces)
         _cut(run.changes, self.changes)
         for store, count in self.transfers.items():
@@ -336,16 +333,7 @@ class _Savepoint:
             else:
                 del recorder.transfers[store][1][count:]
         for name, (count, value) in self.defined.items():
-            found = plan.defined.get(name)
-            if found is None or len(found) <= (count or 0):
-                continue  # the commit gave it no definition
-            # The value takes back its definition, so that what reads it is found again (`Plan.define`).
-            plan.define(name, value.node if value.kind == FORMULA else None, run.now, found[0][0])
-            if count is None:
-                del plan.defined[name]
-            else:
-                del found[count:]
-            plan.values[name] = value
+            plan.take_back(name, count, value, run.now)
 
 
 def _length(lists, name):

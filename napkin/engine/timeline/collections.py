@@ -244,6 +244,11 @@ class OccurrenceHistory(Sequence):
     def prefix(self, count):
         return OccurrenceHistory(self.points, self.starts, count)
 
+    def copied(self):
+        """A history of its own with the same occurrences, in the same order, which grows apart from this
+        one (a run's plan, `plan.RunPlan`)."""
+        return OccurrenceHistory(list(self.points), list(self.starts), self.stop)
+
     def through(self, time):
         return self.prefix(bisect_right(self.starts, time, 0, len(self)))
 

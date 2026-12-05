@@ -2,7 +2,7 @@
 
 An occurrence is made when a start registers: at the commit of the stage or of the setup that queued
 it, or at a firing of a trigger (`moment.py`). The plan gives it its values and flows under its id,
-`receiver.event#n`, the n-th start of that event on that receiver from 0 (`plan.Plan.occurrence`).
+`receiver.event#n`, the n-th start of that event on that receiver from 0 (`plan.RunPlan.occurrence`).
 Its entry gives them values in written order (D14): its parameters take the arguments, which the
 caller evaluated (each within its parameter's entry bounds), `started` the time, `done` false and
 `active` true, then each local and each plain setting of its flows its initializer, which reads what
@@ -209,7 +209,7 @@ class Occurrences:
         if value.scale is not None:
             # Its own scale (`Run.own_scale`); its comparison floor is its event's (`floors.Floors`).
             run.scales[name] = float(run.truth(value.scale))
-            plan.comparison_scales[name] = abs(run.scales[name])
+            plan.evaluated({name: abs(run.scales[name])})
         bounds = [None, None]
         for k, bound in enumerate((value.lower, value.upper)):
             if bound is not None:

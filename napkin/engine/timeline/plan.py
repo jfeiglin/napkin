@@ -142,6 +142,7 @@ import dataclasses
 import functools
 import math
 from bisect import bisect_right
+from copy import copy
 from dataclasses import dataclass, replace
 from itertools import pairwise
 
@@ -590,7 +591,7 @@ class Occurrence:
     parameters, its built-in fields, then its locals and the plain settings of its flows in written
     order); its stored numbers, its flows and its formulas, which freeze at its finish; the occurrences
     that its references name, and its arguments. Its id, its time of start (`started`), its arguments
-    and its references make it again (`Plan.occurrence`)."""
+    and its references make it again (`RunPlan.occurrence`)."""
 
     id: str
     member: str
@@ -1547,88 +1548,13 @@ class Plan:
                     )
         return tuple(items)
 
-    def allocate(self, store, side, ranking):
-        """Install an endpoint's resolved priority, or restore proportional sharing."""
-        if ranking is None:
-            self.rankings.pop((store, side), None)
-        else:
-            self.rankings[(store, side)] = ranking
-
     # ---- definitions that commits give ----------------------------------------------------------
-
-    def define(self, name, node, t, start):
-        """A commit gives a value a new definition from time t on: a `formula(...)` (its node over
-        engine names), or for a request or a capacity that was a formula, a captured number (node
-        None), which the run holds. `start` is the time from which the value exists. What reads the
-        value reads the new definition from then on: the expansions are found again."""
-        value = self.values[name]
-        found = self.defined.setdefault(name, [(start, value)])
-        made = value.redefined(node)
-        self.values[name] = made
-        found.append((t, made))
-        self._expanded.clear()
-        self._expansions.clear()
-        self.units.comparisons.literals.clear()  # a literal operand can name it; no floor changes
-        self._fixed_lookups.clear()
-        self._members.clear()  # what the members of a keyed read read is found again too
-        self._definitions.append(name)
 
     @property
     def version(self):
         """The count of the definitions that commits gave: what reads a value under its definition keeps
         it under this count (`occurrences.Occurrences`, `record.Recorder`)."""
         return len(self._definitions)
-
-    # ---- what a run changes of the plan, as data ------------------------------------------------
-
-    def run_state(self):
-        """What a run changed of the plan besides its occurrences, which a checkpoint saves
-        (`saved.py`): the definitions that commits gave (`define`: the start of the value, then the
-        time and the node of each), the allocations of the endpoints (`allocate`), the connections
-        present at each endpoint whose flows change in a run and each connection that was ever
-        present there, the flows of each endpoint, and the stores that move."""
-        return (
-            (
-                'definitions',
-                tuple(
-                    (name, found[0][0], tuple((t, made.node) for t, made in found[1:]))
-                    for name, found in self.defined.items()
-                ),
-            ),
-            ('rankings', tuple(self.rankings.items())),
-            ('end_flows', tuple((end, tuple(flows)) for end, flows in self.end_flows.items())),
-            ('end_history', tuple((end, tuple(flows)) for end, flows in self.end_history.items())),
-            ('ends', tuple((end, found.flows) for end, found in self.ends.items())),
-            ('moving', tuple(sorted(self.moving))),
-        )
-
-    def load_run_state(self, found):
-        """Give a plan whose run's occurrences it declared what `run_state` gave. What reads a value
-        that a commit defined again reads its definition: the expansions are found again (`define`)."""
-        for name, start, definitions in found['definitions']:
-            value = self.values[name]
-            made = self.defined[name] = [(start, value)]
-            for t, node in definitions:
-                value = value.redefined(node)
-                made.append((t, value))
-            self.values[name] = value
-            self._definitions.extend(name for _ in definitions)
-        self._expanded.clear()
-        self._expansions.clear()
-        self.units.comparisons.literals.clear()
-        self._fixed_lookups.clear()
-        self._members.clear()
-        self.rankings.clear()
-        self.rankings.update(found['rankings'])
-        self.end_flows.clear()
-        self.end_flows.update((end, list(flows)) for end, flows in found['end_flows'])
-        self.end_history.clear()
-        self.end_history.update((end, list(flows)) for end, flows in found['end_history'])
-        self._end_points.clear()
-        for end, flows in found['ends']:
-            self.ends[end] = replace(self.end_of(*end, ''), flows=flows)
-        self.moving.clear()
-        self.moving.update(found['moving'])
 
     def original(self, name):
         """A value as the program declares it, before any commit gave it a new definition."""
@@ -1809,210 +1735,6 @@ class Plan:
         return Trigger(
             key, trigger.origin, member.id, event.name, test, tuple(captures), reset, trigger.body, inner
         )
-
-    def occurrence(self, member, event_name, index, args, started, references=(), read_entry=None):
-        """The values and flows of a new occurrence of an event on a member (`Occurrence`), the
-        `index`-th start of that event on it: its parameters take the arguments (an entity's id for
-        an entity parameter), `started` the time of its start, `done` false and `active` true."""
-        template, row, receiver, event = self.events[(member, event_name)]
-        occ = f'{member}.{event_name}#{index}'
-        frame = Frame(occ, {}, Scope(template, event))
-        scope = (template, row, receiver, frame)
-        initial = []
-        for param, arg in zip(event.params, args):
-            key = Key(occ, (param.name,))
-            if isinstance(param.type, p.EntityType):
-                self._add(Value(name_of(key), key, LINK, nodes.const(arg)))
-                frame.names[param.name] = ('member', arg)
-            else:
-                bounds = [
-                    self.node(bound, scope, param.origin) if bound is not None else None
-                    for bound in (param.lower, param.upper)
-                ]
-                self._add(Value(name_of(key), key, STATE, nodes.const(arg), *_type_of(param.type), *bounds))
-                frame.names[param.name] = ('value', name_of(key))
-            initial.append(name_of(key))
-        for field, kind, value in (
-            ('started', INPUT, started),
-            ('done', STATE, False),
-            ('active', STATE, True),
-        ):
-            key = Key(occ, (field,))
-            self._add(Value(name_of(key), key, kind, nodes.const(value), '', field != 'started'))
-            initial.append(name_of(key))
-        self.frames[occ] = scope  # a reference of its own locals may name it
-        references = dict(references)
-        for part in event.locals:
-            if isinstance(part, p.Value) and isinstance(part.type, p.OccurrenceType):
-                frame.names[part.name] = self._referred(part, scope, occ, started, references, read_entry)
-                continue
-            if isinstance(part, p.Value) and part.kind == p.COLLECTION:
-                # A named collection is the collection that its init names, in this scope (`_named`).
-                frame.names[part.name] = (p.COLLECTION, part.init)
-                continue
-            kind = 'flow' if isinstance(part, p.Flow) else 'value'
-            frame.names[part.name] = (kind, name_of(Key(occ, (part.name,))))
-        first = len(self._declared)
-        for part in event.locals:
-            if isinstance(part, p.Value) and not isinstance(part.type, p.OccurrenceType):
-                self._declare(part, scope)
-        flows = []
-        for part in event.locals:
-            if isinstance(part, p.Flow):
-                self._declare_flow(part, scope)
-                flows.append(name_of(Key(occ, (part.name,))))
-        settings = self._occurrence_settings.get(id(event), ())
-        self._open_capacities(event, [scope], local=True)
-        for field, _ in settings:
-            if field[-1] not in SIDES:
-                self._open_capacity(name_of(Key(occ, field)))
-        for name in flows:
-            if name in self.flows:
-                for connection in self.flows[name].connections:
-                    self.connections[connection.name] = connection
-        for part in event.locals:
-            # The endpoints of a store of the occurrence: each that it sets, and each that its own flows
-            # meet, a value from its start whatever reads it; those that a statement names follow
-            # (`_name_ends`).
-            store = name_of(Key(occ, (part.name,)))
-            found = self.values.get(store) if isinstance(part, p.Value) else None
-            if found is not None and found.kind == STATE and not found.boolean:
-                self._stores[store] = (part, scope)  # a stored number of the occurrence: it has endpoints
-            met = {
-                side: tuple(
-                    connection.name
-                    for name in flows
-                    if name in self.flows
-                    for connection in self.flows[name].connections
-                    if store == (connection.source if side == 'outflow' else connection.sink)
-                )
-                for side in SIDES
-            }
-            if isinstance(part, p.Value) and (
-                part.outflow is not None or part.inflow is not None or any(met.values())
-            ):
-                if found is None or found.kind != STATE or found.boolean:
-                    raise AssertionError(f'{part.origin}: an endpoint of a value that is no stored number')
-                for side in SIDES:
-                    if getattr(part, side) is not None or met[side]:
-                        self._declare_end(
-                            store, part, scope, side, getattr(part, side) or p.Endpoint(), met[side]
-                        )
-        self._name_ends(event, [scope], local=True)
-        for field, property_name in settings:
-            if field[-1] in SIDES:
-                store, side = name_of(Key(occ, field[:-1])), field[-1]
-                self.end_of(store, side, event.origin)
-                self._set_ends.add((store, side))
-                if property_name == 'capacity':
-                    self._open_end_capacity(store, side)
-        self._copied()
-        makers = self._declared[first:]
-        del self._declared[first:]
-        for make in makers:
-            make()
-        stores, formulas = [], []
-        for part in event.locals:
-            name = name_of(Key(occ, (part.name,)))
-            if isinstance(part, p.Value) and (
-                isinstance(part.type, p.OccurrenceType) or part.kind == p.COLLECTION
-            ):
-                continue  # a reference names an occurrence, and a collection its members: no value
-            if isinstance(part, p.Value):
-                value = self.values.get(name)
-                if value is None or value.kind != FORMULA:
-                    # A `formula(...)` local takes no value at the entry: it is read where something
-                    # reads it, and freezes when its occurrence finishes (spec.md:634, D7, D14).
-                    initial.append(name)
-                for side in SIDES:
-                    end = self.ends.get((name, side))
-                    for setting in (end.request, end.capacity) if end is not None else ():
-                        if setting is not None:
-                            (formulas if self.values[setting].kind == FORMULA else initial).append(setting)
-                if value is None:
-                    # A distribution, then its `.mean` and `.std`, which a caller may read, from the start.
-                    found = self.distributions[name]
-                    for which in ('mean', 'std') if found.family != 'categorical' else ():
-                        initial.append(self._described(name, which))
-                    continue
-                if value.kind == STATE and isinstance(part.type, p.Number):
-                    stores.append(name)
-                    self._stores[name] = (part, scope)
-                    if id(part) in self._stock_locals:
-                        self.stocks.add(name)
-                elif value.kind == FORMULA:
-                    formulas.append(name)
-                continue
-            for setting in self._flow_settings(name):
-                (formulas if self.values[setting].kind == FORMULA else initial).append(setting)
-        self.occurrences[(member, event_name)].append(occ, started)
-        self._bind_steps(event, scope)
-        flows = tuple(name for name in flows if name in self.flows)
-        return Occurrence(
-            occ,
-            member,
-            event,
-            scope,
-            tuple(initial),
-            tuple(stores),
-            flows,
-            tuple(formulas),
-            tuple(references.items()),
-            tuple(args),
-        )
-
-    def _referred(self, value, scope, occ, t, references, read_entry):
-        """The occurrence that a reference to one (`parts.OccurrenceType`) names from the entry of its
-        own occurrence `occ` on, which it keeps after later starts (spec, "A finished occurrence is a
-        stable record"): of `e.occurrences.at(t)`, the newest that has started then, the one that
-        enters included; of an earlier reference, the one that it names. A read through it steps from
-        that occurrence (`_step`): live while it runs, frozen once it finishes (D7)."""
-        path, origin = value.init, value.origin
-        if isinstance(path.start, Lookup) and not path.steps:
-            key = path.start.key
-            source = self.resolve(path.start.source, scope, origin)
-            timed = isinstance(key.node, nodes.Ref) and isinstance(key.read(key.node.name), Time)
-            if source[0] != 'dynamic' or source[1][0] != 'occurrences' or source[2]:
-                raise Outside(f'{origin}: {value.name} refers to no occurrence of an event at the time t')
-            _, member, event = source[1]
-            made = self.occurrences[member, event]
-            entering = ('occurrence', occ) if occ.rpartition('#')[0] == f'{member}.{event}' else None
-            timed = timed and source[4] is None
-            selector = None if timed else self.node(key, scope, origin)
-            if value.name in references:
-                return ('occurrence', references[value.name])
-
-            try:
-                point = member_at(
-                    made,
-                    source[1],
-                    selector,
-                    lambda name: read_entry(name, scope),
-                    self.units,
-                    t,
-                    spelled(path),
-                    self,
-                    *source[3:],
-                    entering=entering,
-                )
-            except ExpressionError as problem:
-                raise SimulationError(f'{origin}: {problem}', kind='evaluation') from problem
-            if not timed or source[3] is not None:
-                references[value.name] = point[1]
-            return point
-        found = self.resolve(path, scope, origin)
-        if found[0] != 'occurrence':
-            raise AssertionError(f'{origin}: {value.name} refers to no occurrence, and the check passed it')
-        return found
-
-    def declare_occurrence(self, occ, args, started, references=()):
-        """The occurrence of an id (`member.event#index`) that a run made, declared from what the run
-        gave it (`occurrence`): its arguments, the time of its start and the occurrences that its
-        references name. A restore declares so the occurrences of a checkpoint (`saved.restore`), and a
-        reader those that the trace of a record starts (`record.Reader`), in their order of creation."""
-        head, index = occ.rsplit('#', 1)
-        member, event = head.rsplit('.', 1)
-        return self.occurrence(member, event, int(index), args, started, references)
 
     def _flow_settings(self, name):
         """The engine names of the requests and capacities of a flow (or of its legs), in order."""
@@ -3438,6 +3160,405 @@ class Plan:
                 done.add(name)
                 order.append(name)
         return order
+
+
+class RunPlan(Plan):
+    """The plan of one run (see the module): the plan of its program, with a copy of each table that a
+    run changes, in the same order, which the run alone changes. It holds the occurrences that the run
+    declares and what each adds (`occurrence`), the definitions that its commits give (`define`), the
+    allocations of its endpoints (`allocate`), the connections present at each endpoint whose flows
+    change in a run (`present`), the stores that move (`moves`) and the declared scales that it
+    evaluates (`evaluated`). It also holds what its reads find once: the expansions, the members of
+    a dynamic read now, the test of a where bound to each member, and the like. A run makes one
+    (`Run`), and so does a restore of a run (`saved.restore`, through the run) and a reader of a
+    record (`record.Reader`). The plan of the program changes nothing."""
+
+    def __init__(self, plan):
+        # What a run only reads, as the plan holds it: the program and its configuration, the events,
+        # the triggers, the declared solvers, the assertions and the connected sets of the start.
+        vars(self).update(vars(plan))
+        # The units, the comparisons and the floors of the run, which read the run's tables.
+        self.units = copy(plan.units)
+        self.units.comparisons = plan.units.comparisons.copied(self.units, self.comparison_quantity)
+        self.floors = plan.floors.copied(self)
+        # What its occurrences add, and the state of the run besides (`run_state`).
+        self.comparison_scales = dict(plan.comparison_scales)
+        self.values, self.draws, self.flows = dict(plan.values), dict(plan.draws), dict(plan.flows)
+        self.distributions, self.collections = dict(plan.distributions), dict(plan.collections)
+        self.changed, self.changed_of = dict(plan.changed), dict(plan.changed_of)
+        self.described, self.described_of = dict(plan.described), _lists(plan.described_of)
+        self.ends, self.rankings = dict(plan.ends), dict(plan.rankings)
+        self.connections, self._parts = dict(plan.connections), dict(plan._parts)
+        self._numbers = dict(plan._numbers)
+        self.frames, self._stores, self._derived = dict(plan.frames), dict(plan._stores), dict(plan._derived)
+        self.shared, self.stocks, self._set_ends = set(plan.shared), set(plan.stocks), set(plan._set_ends)
+        self.moving = set(plan.moving)
+        self.occurrences = {key: found.copied() for key, found in plan.occurrences.items()}
+        self.defined, self._definitions = _lists(plan.defined), list(plan._definitions)
+        self.end_flows, self.end_history = _lists(plan.end_flows), _lists(plan.end_history)
+        # What an occurrence declares passes through these, as it did as the plan was made; the makers
+        # of what it declares wait on `_declared` until its values are known (`end_of`).
+        self._given, self._copies = dict(plan._given), list(plan._copies)
+        self._busy, self._declared = set(plan._busy), []
+        # What its reads find once.
+        self._nodes, self._points = dict(plan._nodes), dict(plan._points)
+        self._member_tests = dict(plan._member_tests)
+        self._expanded, self._expansions = dict(plan._expanded), dict(plan._expansions)
+        self._fixed_lookups, self._fixed_filters = dict(plan._fixed_lookups), dict(plan._fixed_filters)
+        self._members, self._shared = dict(plan._members), dict(plan._shared)
+        self._chosen_of = dict(plan._chosen_of)
+        self._collection_points, self._places = dict(plan._collection_points), dict(plan._places)
+        self._end_points = dict(plan._end_points)
+        known, found = plan._settings_index
+        self._settings_index = (dict(known), _lists(found))
+
+    # ---- what the run changes of its endpoints and its stores ---------------------------------------
+
+    def allocate(self, store, side, ranking):
+        """Install an endpoint's resolved priority, or restore proportional sharing."""
+        if ranking is None:
+            self.rankings.pop((store, side), None)
+        else:
+            self.rankings[(store, side)] = ranking
+
+    def present(self, flow, joins):
+        """A flow of an occurrence joins the collections of the endpoints that it meets (`joins`), or
+        leaves them: the connections present at each endpoint, each connection that was ever present
+        there, and the flows of its `End`. Gives (the endpoint (store, side), the connections present
+        there before) for each connection of the flow at each of its ends, in order."""
+        before = []
+        for connection in self.flows[flow].connections:
+            for side, store in zip(SIDES, (connection.source, connection.sink)):
+                if store is None:
+                    continue
+                present = self.end_flows.setdefault((store, side), [])
+                before.append(((store, side), tuple(present)))
+                if joins:
+                    present.append(connection.name)
+                    self.end_history.setdefault((store, side), []).append(connection.name)
+                else:
+                    present.remove(connection.name)
+                self._end_points.pop((store, side), None)
+                end = self.ends.get((store, side))
+                if end is not None:
+                    self.ends[(store, side)] = replace(end, flows=tuple(present))
+        return before
+
+    def joined_ever(self, flow):
+        """Each connection of a flow of an occurrence in the history of the endpoints that it meets
+        (`members_ever`), as a reader declares the occurrences that a record's trace starts, of a run
+        that it does not run (`record.Reader`)."""
+        for connection in self.flows[flow].connections:
+            for side, store in zip(SIDES, (connection.source, connection.sink)):
+                if store is not None:
+                    self.end_history.setdefault((store, side), []).append(connection.name)
+
+    def moves(self, store):
+        """A store that a connected set made at a moment holds (`ways.Ways.restart_at_moment`): it
+        moves between moments from then on."""
+        self.moving.add(store)
+
+    def evaluated(self, scales):
+        """The declared scales that the run evaluated ({engine name: scale}, or (name, scale) pairs),
+        which the floors read (`floors.Floors`): of the values of the program at the start of the run
+        (`Run.start`), of the values of an occurrence at its start (`occurrences.Occurrences`), and as
+        a restore and a reader find them."""
+        self.comparison_scales.update(scales)
+
+    # ---- definitions that commits give ----------------------------------------------------------
+
+    def define(self, name, node, t, start):
+        """A commit gives a value a new definition from time t on: a `formula(...)` (its node over
+        engine names), or for a request or a capacity that was a formula, a captured number (node
+        None), which the run holds. `start` is the time from which the value exists. What reads the
+        value reads the new definition from then on: the expansions are found again."""
+        value = self.values[name]
+        found = self.defined.setdefault(name, [(start, value)])
+        made = value.redefined(node)
+        self.values[name] = made
+        found.append((t, made))
+        self._expanded.clear()
+        self._expansions.clear()
+        self.units.comparisons.literals.clear()  # a literal operand can name it; no floor changes
+        self._fixed_lookups.clear()
+        self._members.clear()  # what the members of a keyed read read is found again too
+        self._definitions.append(name)
+
+    def take_back(self, name, count, value, t):
+        """Take back the definitions that a failed commit gave a value at t (`moment._Savepoint`): it is
+        `value` again, with the `count` definitions that it had (None: it had none). The version counts
+        one more, so that what reads the value is found again (`define`)."""
+        found = self.defined.get(name)
+        if found is None or len(found) <= (count or 0):
+            return  # the commit gave it no definition
+        self.define(name, value.node if value.kind == FORMULA else None, t, found[0][0])
+        if count is None:
+            del self.defined[name]
+        else:
+            del found[count:]
+        self.values[name] = value
+
+    # ---- what a run changes of the plan, as data ------------------------------------------------
+
+    def run_state(self):
+        """What a run changed of the plan besides its occurrences, which a checkpoint saves
+        (`saved.py`): the definitions that commits gave (`define`: the start of the value, then the
+        time and the node of each), the allocations of the endpoints (`allocate`), the connections
+        present at each endpoint whose flows change in a run and each connection that was ever
+        present there, the flows of each endpoint, and the stores that move."""
+        return (
+            (
+                'definitions',
+                tuple(
+                    (name, found[0][0], tuple((t, made.node) for t, made in found[1:]))
+                    for name, found in self.defined.items()
+                ),
+            ),
+            ('rankings', tuple(self.rankings.items())),
+            ('end_flows', tuple((end, tuple(flows)) for end, flows in self.end_flows.items())),
+            ('end_history', tuple((end, tuple(flows)) for end, flows in self.end_history.items())),
+            ('ends', tuple((end, found.flows) for end, found in self.ends.items())),
+            ('moving', tuple(sorted(self.moving))),
+        )
+
+    def load_run_state(self, found):
+        """Give a plan whose run's occurrences it declared what `run_state` gave. What reads a value
+        that a commit defined again reads its definition: the expansions are found again (`define`)."""
+        for name, start, definitions in found['definitions']:
+            value = self.values[name]
+            made = self.defined[name] = [(start, value)]
+            for t, node in definitions:
+                value = value.redefined(node)
+                made.append((t, value))
+            self.values[name] = value
+            self._definitions.extend(name for _ in definitions)
+        self._expanded.clear()
+        self._expansions.clear()
+        self.units.comparisons.literals.clear()
+        self._fixed_lookups.clear()
+        self._members.clear()
+        self.rankings.clear()
+        self.rankings.update(found['rankings'])
+        self.end_flows.clear()
+        self.end_flows.update((end, list(flows)) for end, flows in found['end_flows'])
+        self.end_history.clear()
+        self.end_history.update((end, list(flows)) for end, flows in found['end_history'])
+        self._end_points.clear()
+        for end, flows in found['ends']:
+            self.ends[end] = replace(self.end_of(*end, ''), flows=flows)
+        self.moving.clear()
+        self.moving.update(found['moving'])
+
+    # ---- the occurrences that the run declares ---------------------------------------------------
+
+    def occurrence(self, member, event_name, index, args, started, references=(), read_entry=None):
+        """The values and flows of a new occurrence of an event on a member (`Occurrence`), the
+        `index`-th start of that event on it: its parameters take the arguments (an entity's id for
+        an entity parameter), `started` the time of its start, `done` false and `active` true."""
+        template, row, receiver, event = self.events[(member, event_name)]
+        occ = f'{member}.{event_name}#{index}'
+        frame = Frame(occ, {}, Scope(template, event))
+        scope = (template, row, receiver, frame)
+        initial = []
+        for param, arg in zip(event.params, args):
+            key = Key(occ, (param.name,))
+            if isinstance(param.type, p.EntityType):
+                self._add(Value(name_of(key), key, LINK, nodes.const(arg)))
+                frame.names[param.name] = ('member', arg)
+            else:
+                bounds = [
+                    self.node(bound, scope, param.origin) if bound is not None else None
+                    for bound in (param.lower, param.upper)
+                ]
+                self._add(Value(name_of(key), key, STATE, nodes.const(arg), *_type_of(param.type), *bounds))
+                frame.names[param.name] = ('value', name_of(key))
+            initial.append(name_of(key))
+        for field, kind, value in (
+            ('started', INPUT, started),
+            ('done', STATE, False),
+            ('active', STATE, True),
+        ):
+            key = Key(occ, (field,))
+            self._add(Value(name_of(key), key, kind, nodes.const(value), '', field != 'started'))
+            initial.append(name_of(key))
+        self.frames[occ] = scope  # a reference of its own locals may name it
+        references = dict(references)
+        for part in event.locals:
+            if isinstance(part, p.Value) and isinstance(part.type, p.OccurrenceType):
+                frame.names[part.name] = self._referred(part, scope, occ, started, references, read_entry)
+                continue
+            if isinstance(part, p.Value) and part.kind == p.COLLECTION:
+                # A named collection is the collection that its init names, in this scope (`_named`).
+                frame.names[part.name] = (p.COLLECTION, part.init)
+                continue
+            kind = 'flow' if isinstance(part, p.Flow) else 'value'
+            frame.names[part.name] = (kind, name_of(Key(occ, (part.name,))))
+        first = len(self._declared)
+        for part in event.locals:
+            if isinstance(part, p.Value) and not isinstance(part.type, p.OccurrenceType):
+                self._declare(part, scope)
+        flows = []
+        for part in event.locals:
+            if isinstance(part, p.Flow):
+                self._declare_flow(part, scope)
+                flows.append(name_of(Key(occ, (part.name,))))
+        settings = self._occurrence_settings.get(id(event), ())
+        self._open_capacities(event, [scope], local=True)
+        for field, _ in settings:
+            if field[-1] not in SIDES:
+                self._open_capacity(name_of(Key(occ, field)))
+        for name in flows:
+            if name in self.flows:
+                for connection in self.flows[name].connections:
+                    self.connections[connection.name] = connection
+        for part in event.locals:
+            # The endpoints of a store of the occurrence: each that it sets, and each that its own flows
+            # meet, a value from its start whatever reads it; those that a statement names follow
+            # (`_name_ends`).
+            store = name_of(Key(occ, (part.name,)))
+            found = self.values.get(store) if isinstance(part, p.Value) else None
+            if found is not None and found.kind == STATE and not found.boolean:
+                self._stores[store] = (part, scope)  # a stored number of the occurrence: it has endpoints
+            met = {
+                side: tuple(
+                    connection.name
+                    for name in flows
+                    if name in self.flows
+                    for connection in self.flows[name].connections
+                    if store == (connection.source if side == 'outflow' else connection.sink)
+                )
+                for side in SIDES
+            }
+            if isinstance(part, p.Value) and (
+                part.outflow is not None or part.inflow is not None or any(met.values())
+            ):
+                if found is None or found.kind != STATE or found.boolean:
+                    raise AssertionError(f'{part.origin}: an endpoint of a value that is no stored number')
+                for side in SIDES:
+                    if getattr(part, side) is not None or met[side]:
+                        self._declare_end(
+                            store, part, scope, side, getattr(part, side) or p.Endpoint(), met[side]
+                        )
+        self._name_ends(event, [scope], local=True)
+        for field, property_name in settings:
+            if field[-1] in SIDES:
+                store, side = name_of(Key(occ, field[:-1])), field[-1]
+                self.end_of(store, side, event.origin)
+                self._set_ends.add((store, side))
+                if property_name == 'capacity':
+                    self._open_end_capacity(store, side)
+        self._copied()
+        makers = self._declared[first:]
+        del self._declared[first:]
+        for make in makers:
+            make()
+        stores, formulas = [], []
+        for part in event.locals:
+            name = name_of(Key(occ, (part.name,)))
+            if isinstance(part, p.Value) and (
+                isinstance(part.type, p.OccurrenceType) or part.kind == p.COLLECTION
+            ):
+                continue  # a reference names an occurrence, and a collection its members: no value
+            if isinstance(part, p.Value):
+                value = self.values.get(name)
+                if value is None or value.kind != FORMULA:
+                    # A `formula(...)` local takes no value at the entry: it is read where something
+                    # reads it, and freezes when its occurrence finishes (spec.md:634, D7, D14).
+                    initial.append(name)
+                for side in SIDES:
+                    end = self.ends.get((name, side))
+                    for setting in (end.request, end.capacity) if end is not None else ():
+                        if setting is not None:
+                            (formulas if self.values[setting].kind == FORMULA else initial).append(setting)
+                if value is None:
+                    # A distribution, then its `.mean` and `.std`, which a caller may read, from the start.
+                    found = self.distributions[name]
+                    for which in ('mean', 'std') if found.family != 'categorical' else ():
+                        initial.append(self._described(name, which))
+                    continue
+                if value.kind == STATE and isinstance(part.type, p.Number):
+                    stores.append(name)
+                    self._stores[name] = (part, scope)
+                    if id(part) in self._stock_locals:
+                        self.stocks.add(name)
+                elif value.kind == FORMULA:
+                    formulas.append(name)
+                continue
+            for setting in self._flow_settings(name):
+                (formulas if self.values[setting].kind == FORMULA else initial).append(setting)
+        self.occurrences[(member, event_name)].append(occ, started)
+        self._bind_steps(event, scope)
+        flows = tuple(name for name in flows if name in self.flows)
+        return Occurrence(
+            occ,
+            member,
+            event,
+            scope,
+            tuple(initial),
+            tuple(stores),
+            flows,
+            tuple(formulas),
+            tuple(references.items()),
+            tuple(args),
+        )
+
+    def _referred(self, value, scope, occ, t, references, read_entry):
+        """The occurrence that a reference to one (`parts.OccurrenceType`) names from the entry of its
+        own occurrence `occ` on, which it keeps after later starts (spec, "A finished occurrence is a
+        stable record"): of `e.occurrences.at(t)`, the newest that has started then, the one that
+        enters included; of an earlier reference, the one that it names. A read through it steps from
+        that occurrence (`_step`): live while it runs, frozen once it finishes (D7)."""
+        path, origin = value.init, value.origin
+        if isinstance(path.start, Lookup) and not path.steps:
+            key = path.start.key
+            source = self.resolve(path.start.source, scope, origin)
+            timed = isinstance(key.node, nodes.Ref) and isinstance(key.read(key.node.name), Time)
+            if source[0] != 'dynamic' or source[1][0] != 'occurrences' or source[2]:
+                raise Outside(f'{origin}: {value.name} refers to no occurrence of an event at the time t')
+            _, member, event = source[1]
+            made = self.occurrences[member, event]
+            entering = ('occurrence', occ) if occ.rpartition('#')[0] == f'{member}.{event}' else None
+            timed = timed and source[4] is None
+            selector = None if timed else self.node(key, scope, origin)
+            if value.name in references:
+                return ('occurrence', references[value.name])
+
+            try:
+                point = member_at(
+                    made,
+                    source[1],
+                    selector,
+                    lambda name: read_entry(name, scope),
+                    self.units,
+                    t,
+                    spelled(path),
+                    self,
+                    *source[3:],
+                    entering=entering,
+                )
+            except ExpressionError as problem:
+                raise SimulationError(f'{origin}: {problem}', kind='evaluation') from problem
+            if not timed or source[3] is not None:
+                references[value.name] = point[1]
+            return point
+        found = self.resolve(path, scope, origin)
+        if found[0] != 'occurrence':
+            raise AssertionError(f'{origin}: {value.name} refers to no occurrence, and the check passed it')
+        return found
+
+    def declare_occurrence(self, occ, args, started, references=()):
+        """The occurrence of an id (`member.event#index`) that a run made, declared from what the run
+        gave it (`occurrence`): its arguments, the time of its start and the occurrences that its
+        references name. A restore declares so the occurrences of a checkpoint (`saved.restore`), and a
+        reader those that the trace of a record starts (`record.Reader`), in their order of creation."""
+        head, index = occ.rsplit('#', 1)
+        member, event = head.rsplit('.', 1)
+        return self.occurrence(member, event, int(index), args, started, references)
+
+
+def _lists(table):
+    """A copy of a table of lists, with a copy of each list: the same entries, in the same order."""
+    return {key: list(entries) for key, entries in table.items()}
 
 
 _VISITING = Expanded(frozenset({'<visiting>'}))

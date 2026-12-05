@@ -7,8 +7,8 @@ of a run reads is here, or is made again from what is here by the same code:
 
 - **the plan**: the program's plan, made again (`Plan.of`); each occurrence that the run declared,
   declared again in the order of creation from its id, its arguments, its start and its references
-  (`Plan.declare_occurrence`), which binds its statements as the live run bound them; then what else
-  the run changed of the plan, as data (`Plan.run_state`): the definitions and allocations of commits,
+  (`RunPlan.declare_occurrence`), which binds its statements as the live run bound them; then what else
+  the run changed of the plan, as data (`RunPlan.run_state`): the definitions and allocations of commits,
   the connections present at the endpoints whose flows change, and the stores that move.
 - **the run**: the values that it holds, their bounds, sizes and scales, the frozen formulas, the
   books of the stocks (`books.Books`: the residue of each stock, and where the books last read each
@@ -437,12 +437,10 @@ def restore(run, saved):
     plan, parts = run.plan, _parts(saved, len(run.triggers.states))
     run.started = True
     # The declared scales that the run evaluated, which the floors read (`floors.Floors`), first.
-    plan.comparison_scales.update(
-        (name, abs(value)) for name, value in parts['run']['scales'] if value is not None
-    )
+    plan.evaluated((name, abs(value)) for name, value in parts['run']['scales'] if value is not None)
     # Each occurrence, in the order in which the run made them, from its id, its arguments, its time of
-    # start and the occurrences that its references name (`Plan.declare_occurrence`); then what the run
-    # changed of the plan besides (`Plan.run_state`).
+    # start and the occurrences that its references name (`RunPlan.declare_occurrence`); then what the run
+    # changed of the plan besides (`RunPlan.run_state`).
     made = {}
     for name, args, references, _, started, *_ in parts['occurrences']['live']:
         made[name] = plan.declare_occurrence(name, args, started, references)

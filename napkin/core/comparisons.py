@@ -321,6 +321,18 @@ class Comparisons:
             row._literal_reference = lambda name: self.literal_value(expr.ref(resolve(name)))
         return row
 
+    def copied(self, units, named):
+        """These comparisons for `units` and the bindings `named` of another holder of the same values (a
+        run's plan, which a run changes, of a plan, which it does not): what they have found so far,
+        in tables of their own."""
+        found = Comparisons(units, self.factor, named)
+        found.floors = dict(self.floors)
+        found.literals, found.literal_gaps = _tables(self.literals), _tables(self.literal_gaps)
+        found._operand_walks = dict(self._operand_walks)
+        found.concrete_definitions = self.concrete_definitions
+        found._literal_reference = self._literal_reference
+        return found
+
     def _binding(self, name):
         found = self.named(name) if self.named is not None else (1.0, 1.0)
         if isinstance(found, Binding):
@@ -648,6 +660,11 @@ class Comparisons:
         ):
             return ORDER[op](a, b)
         return against(op, *self.gap_band(left, right, a, b))
+
+
+def _tables(cache):
+    """A copy of a cache of literal values, with a copy of each table that it holds (`literal_value`)."""
+    return {key: dict(entry) if isinstance(entry, dict) else entry for key, entry in cache.items()}
 
 
 def _union(found):
