@@ -86,6 +86,7 @@ from ..surfaces import (
     held_flags,
     held_nets,
     leaving,
+    on_switch,
     stepping,
 )
 from ..surfaces import text as switch_text
@@ -1410,15 +1411,19 @@ class Sparse(MovingTransfers, Way):
         """An unresolved or held face cannot choose an outgoing branch from its booked roundoff."""
         return self.field(t, y, allocation=True)
 
-    def _classify(self, clocks):
+    def _classify(self, clocks, rested=()):
         """The side of each switch that the segment holds (`signs`), and the switches at rest on it
         (`rest`), from the state at its start (`surfaces.py`), layer by layer: the inner switches first,
         whose sides the outer ones read (`integrate.switch_layers`). A fixed clock holds the side that it
         gives (`clocks`). Off its band, a switch takes the side where it is; a contact takes the case of
         its rates of change on its two sides (`_contacts`), and several at rest take the answer of their
-        equivalent control (`surfaces.equivalent_control`). The entries of the trace of the rests, with α, and of
-        the repelling switches go to `noted`. A switch that the state cannot read is one that the
-        segment does not read."""
+        equivalent control (`surfaces.equivalent_control`). A switch at which a rate steps (`jumps`) is
+        a contact only on the switch: where its two sides are equal to their roundoff
+        (`surfaces.on_switch`), where the step before located it (`contacted`), or where the segment
+        before rests on it (`rested`). Elsewhere in its band it holds its band, as its comparison does
+        there, to its first exit (the band rule, docs/language/numerics.md). The entries of the trace of
+        the rests, with α, and of the repelling switches go to `noted`. A switch that the state cannot
+        read is one that the segment does not read."""
         t, comparisons = self.t, self.plan.units.comparisons
         trial = self.faces.trial(self.y)
         signs, resting, self.noted = dict(clocks), [], []
@@ -1439,6 +1444,10 @@ class Sparse(MovingTransfers, Way):
                     continue
                 if sign:
                     signs[pair] = sign
+                elif pair in self.jumps and not (
+                    pair in self.contacted or pair in rested or on_switch(pair, values, comparisons)
+                ):
+                    signs[pair] = 0
                 else:
                     contacts.append(pair)
             for pair, (found, minus, plus) in self._contacts(contacts, signs, trial).items():
@@ -1832,7 +1841,7 @@ class Sparse(MovingTransfers, Way):
         rates. The trace then records the rests and the repelling switches of the segment."""
         self.vector.forget()
         self.choose({})
-        self.rest = None
+        rested, self.rest = (() if self.rest is None else self.rest.pairs), None
         if self.run.consumed:
             self.contact_clocks.update(self.run.consumed_in(self.surfaces, self.t))
             self.contacted = tuple(dict.fromkeys((*self.contacted, *self.contact_clocks)))
@@ -1847,7 +1856,7 @@ class Sparse(MovingTransfers, Way):
         )
         self.choose(clocks)
         self._flags()
-        self._classify(clocks)
+        self._classify(clocks, rested)
         self._rank()
         if self.signs and any(mask.any() for mask in self.faces.flags(self.y)):
             decided = self.lower_flags, self.upper_flags
@@ -1856,7 +1865,7 @@ class Sparse(MovingTransfers, Way):
                 np.array_equal(decided[0], self.lower_flags) and np.array_equal(decided[1], self.upper_flags)
             ):
                 self.rest = None
-                self._classify(clocks)
+                self._classify(clocks, rested)
                 self._rank()
         for pair, kind, details in self.noted:
             self._trace(pair, kind, **details)
