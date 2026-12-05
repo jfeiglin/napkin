@@ -1006,10 +1006,13 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
     def _next(self, until):
         """The next segment from the present: the steps of the integration loop toward `until`
         (`loop.accept_step`), to the end of the window or to the first event of a step, which ends the
-        segment there. Where the loop stops the run in a step after steps that it accepted, the segment
-        ends at the last of them (a plain one, which the run commits), and the next segment starts
-        there. The segment is a trial from the time of the way, and each of its steps a trial from
-        the time of the solver (`Run.trial`)."""
+        segment there. A time at which a request on the clock meets a hard limit on the clock
+        (`cap_turns`, `_turns`) ends the step there, a kink of the answers (`loop.KINK`), and the segment
+        with it: the pieces of the record are fitted to each segment (`_pieces`), so none spans the
+        kink. Where the loop stops the run in a step after steps that it accepted, the segment ends at
+        the last of them (a plain one, which the run commits), and the next segment starts there. The
+        segment is a trial from the time of the way, and each of its steps a trial from the time of the
+        solver (`Run.trial`)."""
         numerics = self.plan.numerics
         start = self.t
         with self.run.trial(start):
@@ -1041,14 +1044,13 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                     with self.run.trial(float(solver.t)):
                         step, events = loop.accept_step(
                             solver,
-                            (self._bounds, self._releases, self._switches),
+                            (self._bounds, self._releases, self._switches, self._turns),
                             guard=guard,
                             counter=self,
                             crossing=numerics.crossing,
                             failed=self._failed,
                             first=start,
                             cap=cap,
-                            turns=self.cap_turns,
                             accepted=self._test_requests,
                         )
                 except SimulationError:
@@ -1058,8 +1060,10 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                     break
                 times.append(float(step.solution.t))
                 outputs.append(step.solution)
-                if step.ended or solver.status == 'finished':
+                if step.ended or solver.status == 'finished' or events:
                     break
+            # A kink ends the segment with no event of it: the problem is solved there again (`step`).
+            events = [event for event in events if event[2] != loop.KINK]
             # The level of each store at the start: a held problem records its line from there.
             openings = dict(zip(self.stores, self._held(self.y).tolist())) if self.held_problem else None
         if plain:
@@ -1095,6 +1099,13 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             ):
                 yield at, self.stores[row], 'release'
 
+    def _turns(self, solution, start, end, y):
+        """The first time on the step at which a request on the clock meets a hard limit on the clock
+        (`turn_in`): a kink of the answers (`loop.KINK`)."""
+        at = self.turn_in(start, end)
+        if at is not None:
+            yield at, 'a request that meets a hard limit on the clock', loop.KINK
+
     def _switches(self, solution, start, end, y):
         """The physical comparisons that change branch on the step, and the bands of equality that the
         state leaves: each read at each time of `loop.reads` (the start of the step, each multiple of the
@@ -1123,7 +1134,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             else f'a {kind} event of {owner}'
             for _, owner, kind in events
         )
-        return f'{found}: the segment ends at its start, at {said or "a time when a request meets a limit"}'
+        return f'{found}: the segment ends at its start, at {said}'
 
     def _state(self, t):
         segment = self.pending
@@ -1209,7 +1220,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         if self.snapped:
             return math.inf
         if self.pending is None:
-            window = self.smooth_until(self.t, self.run.limit)
+            window = self.run.limit
             until = min((window, *(way.peek() for way in dict.fromkeys(self.following.values()))))
             if self.t >= until:
                 return math.inf  # a way that it follows commits its step that ends here first

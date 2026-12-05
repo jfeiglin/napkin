@@ -29,7 +29,9 @@ events of a step) and its booking. The loop owns what is the same for every meth
   its end, where the next step starts, and the first event ends the step. The loop takes a step that
   an event ends before the end of the solver's step, and whose nodes past the event read a field of
   another kind, again from its start to the event, and reads the events of the step taken again
-  (`_again`): its dense solution and its books read no node past that event;
+  (`_again`): its dense solution and its books read no node past that event. A kink (`KINK`: where
+  the sharing of the step changes which limit binds) is such an event: it ends the step and not its
+  segment;
 - the progress rule: a segment whose first event is at its start stops the run with the kind
   `no_progress`;
 - the shape of a pending step (`Step`).
@@ -52,11 +54,14 @@ from .scipy_adapter import end_at, next_step, restart_newton, retry_shorter, sna
 # What an evaluation of the rates raises where it fails: a value that cannot be evaluated, a setting that
 # the run refuses (a capacity below zero), a problem with no answer.
 FAILED = (SimulationError, ExpressionError, ArithmeticError, ValueError)
+# The kind of the event of a watch where the sharing of a step changes which limit binds: the values of
+# the flows have a kink there (`Sparse._kinks`). It ends the step, and the segment goes on.
+KINK = 'kink'
 
 
 class Step(NamedTuple):
     """A pending step: from `start` to `end`, its dense `solution`, the state `y` at `end`, and whether
-    its segment `ended` there (at an event, or where a request meets a hard limit)."""
+    its segment `ended` there, at an event other than a kink."""
 
     start: float
     end: float
@@ -282,7 +287,6 @@ def accept_step(
     first,
     cap=None,
     capture=None,
-    turns=(),
     accepted=None,
 ):
     """One accepted step of `solver`, and the `Step` that it makes pending, with its events.
@@ -318,7 +322,8 @@ def accept_step(
       (time, owner, kind). `y` is the state that the solver accepted at the end of the step, where its
       next step starts, which can differ from the dense solution there by their roundoff: a face that
       only that state passes is met at the end (`locate.bound_crossings`), so no step starts past a
-      face that the step before it did not meet. The first event ends the step there, and its segment.
+      face that the step before it did not meet. The first event ends the step there, and its segment
+      unless it is a kink.
     - The run keeps a step that an event ends more than `crossing` before the end of the solver's step
       only to that event. Where a node of the step past the event read a field of another kind than
       the step before it (`CollocationRates.stops`: a leg that moves at the start of the step stops
@@ -336,10 +341,15 @@ def accept_step(
       the nodes past their change read the same field), or with no capture (MovingDeclared, whose
       record reads the field along the part that it keeps and whose books are a part of its state),
       the step is kept as it is.
-    - With no event, `accepted(end, y)` tests the state that the solver accepted at the end of the step,
-      where it evaluated the rates.
-    - A segment also ends at the end of the solver's window when that is in `turns`, a time where a
-      request meets a hard limit.
+    - A kink (`KINK`) inside the step, where its sharing changes which limit binds, makes the step
+      taken again from its start to its first event wherever that is inside the step, with a capture
+      or without one: past the kink each node reads the values of the flows on the other side of it,
+      and the record of a flow draws its piece of the step through the nodes. The step taken again
+      ends where the solver stands: a kink that its watches find in it is the kink that it was taken
+      to, which is the event at its end where it finds no other. A kink ends the step, and its segment
+      goes on with the solver: the decision of the segment holds on both sides of it.
+    - Where no event ends the segment, `accepted(end, y)` tests the state that the solver accepted at
+      the end of the step, where it evaluated the rates.
     - The progress rule: a segment that ends at or before `first`, its start, stops the run with the
       kind `no_progress`, and `failed(t, why, events)` names the events there."""
     ceiling = solver.max_step
@@ -353,15 +363,23 @@ def accept_step(
     y = solution(end)
     events = [event for watch in watches for event in watch(solution, start, end, solver.y)]
     cut = min((at for at, _, _ in events), default=end)
-    if start < cut < end - crossing and capture is not None and capture.stops(solution, cut):
+    kinks = [event for event in events if event[2] == KINK and event[0] < end]
+    stops = start < cut < end - crossing and capture is not None and capture.stops(solution, cut)
+    if start < cut < end and (kinks or stops):
         start, end, solution = _again(solver, held, cut, solution, guard, crossing, capture)
         y = solution(end)
+        # The step taken again ends where the solver stands: at the kink that it was taken to, short of
+        # it, or at an event of another kind that it finds.
         events = [event for watch in watches for event in watch(solution, start, end, solver.y)]
+        events = [event for event in events if event[2] != KINK]
+        first_kink = next((event for event in kinks if event[0] == cut), None)
+        if first_kink is not None and not events and end == cut:
+            events = [first_kink]
     if capture is not None:
         capture.finish(solution)
-    if not events and accepted is not None:
+    ended = any(kind != KINK for _, _, kind in events)
+    if not ended and accepted is not None:
         accepted(end, solver.y)
-    ended = bool(events) or (solver.status == 'finished' and end in turns)
     if events:
         end = min(at for at, _, _ in events)
         y = solution(end)

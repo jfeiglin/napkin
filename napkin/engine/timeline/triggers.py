@@ -748,15 +748,16 @@ class Triggers:
 
     def _continued_root(self, left, right, moving, end):
         """A separate stock threshold may land a few ulps after the dense endpoint
-        of a physical switch. Certify its crossing in the incoming time band before
-        treating the comparison as a mere near approach."""
+        of a physical switch, or of a kink of the sharing (`Way.kink_at`). Certify its
+        crossing in the incoming time band before treating the comparison as a mere near
+        approach."""
         run = self.run
         stocks = moving if 't' not in moving else moving - {'t'}
         if not stocks or not stocks <= run.plan.moving:
             return None
         ways = {name: run.ways.instance_of(name) for name in stocks}
         through = run.clock.apart(end)
-        if not any(end in way.cap_turns or any(way.contacts_at(end, through)) for way in ways.values()):
+        if not any(way.kink_at(end) or any(way.contacts_at(end, through)) for way in ways.values()):
             return None
         tx = Tx('')
 

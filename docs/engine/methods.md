@@ -241,6 +241,17 @@ another set integrate together, level by level.
 - SciPy's Radau integrates it, with the sparse pattern of its Jacobian.
 - The flags of the bounds hold through a segment. A segment ends where a stock reaches a bound, where
   a stock leaves a bound, or where a keyed read selects another member.
+- A step ends where local sharing changes which limit binds (`Sparse._kinks`): where the rates meet a
+  capacity, a request or a floor of a flow, or a capacity or a request of an endpoint that several
+  flows meet, after they were away from it by more than its band. The rates are continuous there and
+  have a kink. The engine reads which limits bind where the step evaluated the rates (at its start, at
+  its nodes and at the reads of the step cap), places the first arrival at its root
+  (`locate.first_change`), and takes the step again from its start to the kink, so that no piece of
+  the record of a flow spans it. The segment goes on with its decision. By the band rule, a limit
+  that the rates meet at the start of a step makes no event there, and one that they meet for hours
+  ends no step ([numerics.md](../language/numerics.md#the-band-rule)). Where a request that is a line
+  on the clock meets a hard limit that is a line on the clock, the time is exact
+  (`MovingTransfers.capacity_turns`). Component does the same on the loop.
 - A failure of the solver stops the run, and so do 1,000 accepted steps in a row each shorter than
   the crossing tolerance (`chattering`).
 
@@ -269,6 +280,10 @@ state of a step, by the solver of the set. The engine does not trace these trial
   branch.
 - The engine finds each event on the dense solution of the step, and solves the problem there with
   the new flags.
+- A segment also ends where a request that is a line on the clock meets a hard limit that is a line
+  on the clock (`MovingTransfers.capacity_turns`): the answers have a kink there, and the record fits
+  the answers of each segment, so no piece spans it. A kink of the answers at another time is inside
+  a piece, within the tolerance of its fit.
 - The rules of the loop hold: where an evaluation fails at a trial state, the loop makes the step
   shorter; the step cap reads the field inside a long step; the stall rule and the progress rule stop
   the run.

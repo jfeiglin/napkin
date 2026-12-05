@@ -100,6 +100,12 @@ answer again by the general path, and the run stops where the two differ (`FAST_
 
 A flow from a store into itself counts by its net connection at its store, which is none: no bound of
 the store holds it.
+
+**The decision** of an answer is which of its limits bind (`Limits`): the capacity, the request or the
+floor of a flow, and the capacity or the request of an endpoint that several flows meet, which the
+values meet to the roundoff of their sum. The values are continuous in what the flows and endpoints
+ask; where the decision changes, they have a kink, and an integrator ends its step there
+(`timeline/sparse.py`, `Sparse._kinks`). The shares do not read the decision.
 """
 
 from __future__ import annotations
@@ -112,7 +118,7 @@ from itertools import combinations, product
 import numpy as np
 
 from .failures import SearchTooLarge, SimulationError
-from .numerics import SHARING_AGREE, SHARING_SEARCH, SHARING_SETTLED, SHARING_SWEEPS
+from .numerics import SHARING_AGREE, SHARING_SEARCH, SHARING_SETTLED, SHARING_SWEEPS, SUM_ROUNDOFF
 from .timeline import network
 
 # Whether `share` finds each fast answer again by the general path (see the module).
@@ -207,6 +213,79 @@ def lone_ends(net, asked, carries=None, counts=None):
         capacity[only] = np.minimum(capacity[only], asked.end_capacity[side][stores])
         extra[only] = np.maximum(extra[only], asked.end_request[side][stores])
     return capacity, extra
+
+
+class Limits:
+    """The limits of rule E that decide the values of the flows of a network (see the module), in one
+    order: the capacity of each connection within those of the endpoints that it alone meets, its
+    request, and its floor, the largest request of those endpoints and zero (`lone_ends`); then the
+    capacity and the request of each endpoint of `ends` ((side, store) each, an endpoint of two
+    connections or more). A limit binds at an answer where the rates of the connections meet it: the
+    rate of a connection is its capacity, its request or its floor, or the rates of the connections of
+    an endpoint add up to its capacity or to its request. Which limits bind is the decision of the
+    sharing at an instant, which the shares do not read: where it changes, the values of the flows have
+    a kink (`Sparse._kinks`). The limits follow the connections that can carry at each instant
+    (`network.Instant.carries`, `counts`): an endpoint of `ends` with fewer than two of them there is
+    the alone endpoint of the one that can carry, whose capacity and floor hold its limits
+    (`lone_ends`), and is no limit of its own there, so no limit is read twice. `scale` gives the scale
+    of the rate of each connection, for the comparison band of each limit (`margins`); that of an
+    endpoint is the largest of its connections."""
+
+    def __init__(self, net, ends, scale):
+        self.net, self.ends = net, tuple(ends)
+        members = [net.ends[side].of(s) for side, s in self.ends]
+        self.columns = np.concatenate(members) if members else np.zeros(0, dtype=np.int64)
+        # Where the connections of each endpoint start in `columns`, for the sums of their rates.
+        self.starts = np.cumsum([0, *(len(found) for found in members[:-1])], dtype=np.int64)
+        self.at = (
+            np.array([side for side, _ in self.ends], dtype=np.int64),
+            np.array([s for _, s in self.ends], dtype=np.int64),
+        )
+        scale = np.asarray(scale, dtype=float)
+        ending = np.array([scale[found].max() for found in members], dtype=float)
+        self.scale = np.concatenate((scale, scale, scale, ending, ending))
+
+    def margins(self, instants, carried, factor):
+        """(slack, roundoff, band) of each limit (a column) at each of the `instants` (a row), where the
+        connections carry the rates of `carried` (a row of each instant): how far the rates are from the
+        limit; the roundoff of that difference, SUM_ROUNDOFF of the sum of what it compares; and the
+        comparison band of the rates there, `factor` times the larger of the scale and of what it
+        compares. A limit binds where its slack is within its roundoff. A limit that an instant does not
+        set (a capacity of inf, an endpoint request of zero, a limit of an endpoint with fewer than two
+        connections that can carry there) is inf from the rates there, with no roundoff and a band of
+        inf: it neither binds nor leaves its band."""
+        carried = np.array(carried, dtype=float)
+        limits = [
+            np.array([instant.capacity for instant in instants], dtype=float),
+            np.array([instant.asked.request for instant in instants], dtype=float),
+            np.maximum(np.array([instant.extra for instant in instants], dtype=float), 0.0),
+        ]
+        values = [carried, carried, carried]
+        if self.ends:
+            total = np.add.reduceat(carried[:, self.columns], self.starts, axis=1)
+            shared = np.array([instant.counts[self.at] for instant in instants]) >= 2
+            capacity = np.array([instant.asked.end_capacity[self.at] for instant in instants], dtype=float)
+            request = np.array([instant.asked.end_request[self.at] for instant in instants], dtype=float)
+            limits += [
+                np.where(shared, capacity, math.inf),
+                np.where(shared & (request > 0), request, math.inf),
+            ]
+            values += [total, total]
+        limit, value = np.concatenate(limits, axis=1), np.concatenate(values, axis=1)
+        finite = np.isfinite(limit)
+        size = np.where(finite, np.maximum(np.abs(limit), np.abs(value)), math.inf)
+        roundoff = np.where(finite, SUM_ROUNDOFF * (np.abs(limit) + np.abs(value)), 0.0)
+        return np.abs(limit - value), roundoff, factor * np.maximum(self.scale, size)
+
+    def name(self, k):
+        """The name of the limit k, for the trace and the messages of a run."""
+        count = len(self.net.source)
+        if k < 3 * count:
+            which, c = divmod(k, count)
+            return f'the {("capacity", "request", "floor")[which]} of {self.net.connections[c]}'
+        which, e = divmod(k - 3 * count, len(self.ends))
+        side, s = self.ends[e]
+        return f'the {network.SIDES[side]} {("capacity", "request")[which]} of {self.net.stores[s]}'
 
 
 # ---- one flow -----------------------------------------------------------------------------------

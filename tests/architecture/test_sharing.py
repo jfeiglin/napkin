@@ -21,8 +21,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SHARING = 'napkin/engine/sharing.py'
 MODULE = 'napkin.engine.sharing'
 # What a module may use of `sharing.py`: the rule, the path of a part, the capacity and the request of
-# the endpoints that one connection meets, and the parts.
-INTERFACE = {'share', 'prepare', 'lone_ends', 'Part', 'Alone', 'Downstream', 'Single'}
+# the endpoints that one connection meets, the parts, and the limits whose binding is the decision of an
+# answer (`Limits`, where an integrator ends its step at a kink).
+INTERFACE = {'share', 'prepare', 'lone_ends', 'Part', 'Alone', 'Downstream', 'Single', 'Limits'}
 # The closed forms of sharing and their helpers, which `sharing.py` defines.
 CLOSED_FORMS = {
     'water',
