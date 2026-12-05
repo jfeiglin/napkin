@@ -318,6 +318,15 @@ CASES = [
         ),
         GO,
     ),
+    (
+        'unit',
+        lambda b: tank(
+            b,
+            value('sand', 'g', 0, lower=0),
+            event('go', after(q(0, 'h'), move(q(1, 'L'), this.water, this.sand))),
+        ),
+        GO,
+    ),
     ('formula_draws', lambda b: tank(b, value('next', 'h', formula(draw(uniform(1, 3, 'h'))))), 'tank.next'),
     (
         'formula_draws',
@@ -523,6 +532,19 @@ def test_what_the_rules_permit():
         value('still', 'h', formula(elapsed(keeper.water))),
     )
     b.setup(start(keeper.top_up), start(keeper.pour, keeper))
+    assert check(b.finish()) == ()
+
+
+def test_a_move_joins_two_stores_of_one_dimension_in_two_units():
+    """A move between stores of two units of one dimension (Wh and kWh) joins two stores of one
+    dimension, as the analysis of a model text accepts it."""
+    b = Builder(UNITS)
+    b.entity(
+        'battery',
+        value('charge', 'Wh', 5, lower=0),
+        value('bank', 'kWh', 0, lower=0),
+        event('go', after(q(0, 'h'), move(q(1, 'Wh'), this.charge, this.bank))),
+    )
     assert check(b.finish()) == ()
 
 

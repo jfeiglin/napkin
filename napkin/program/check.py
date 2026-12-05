@@ -68,11 +68,12 @@ The codes:
 - `unit`, `type`: an expression that breaks a rule of units of its operations (`core.units`: `+`
   of litres and hours, `exp` of litres), or whose place takes another unit or type (an initializer,
   a bound, a request, a delay, an assignment, a test that is no yes/no); `unit` among numbers and
-  `type` otherwise. A bare zero has every unit of a number (`typed`). Also `type`: a read of what
-  gives no value (a flow, an endpoint, an event, a solver, an allocation, `SOURCE` or `SINK`), a
-  sum, a min or a max of what are no numbers, a `where` over flows that reads an end of a flow
-  other than in `==` or `!=` with a stored number or with the other end, and an unknown of a solver
-  that is no number, no yes/no and no member of an enum.
+  `type` otherwise. A bare zero has every unit of a number (`typed`). Also `unit`: a move between
+  two stores of two dimensions (`move_units`). Also `type`: a read of what gives no value (a flow,
+  an endpoint, an event, a solver, an allocation, `SOURCE` or `SINK`), a sum, a min or a max of
+  what are no numbers, a `where` over flows that reads an end of a flow other than in `==` or `!=`
+  with a stored number or with the other end, and an unknown of a solver that is no number, no
+  yes/no and no member of an enum.
 - `cycle`: starting values that read each other: a value needs what its initializer reads, and a
   formula what it reads, member by member through the links of each row (`cycles`).
 - `collection`, `duplicate_literal`, `where_live`: one thing where a collection is needed or the
@@ -280,6 +281,17 @@ def _what(found):
             return words
         named = found.part.kind
     return f'an {named}' if named[:1] in ('a', 'e', 'i', 'o', 'u') else f'a {named}'
+
+
+def _many_what(found):
+    """What a path names, in words, where one stored number is wanted: as `_what` says, or a
+    projection over a collection (`a projection of L`), or a collection of the members of a template."""
+    named = _what(found)
+    if not found.many or found.kind == 'flow':
+        return named
+    if found.kind == 'value':
+        return f'a projection of {named}'
+    return f'a collection of {found.part.name}' if found.kind == 'member' else f'a collection of {named}'
 
 
 def _own_kind(event, name):
@@ -1139,31 +1151,49 @@ def fixed_end(target):
     )
 
 
-def no_store(code, what, end, template=None, projection=False):
-    """An end of a flow or of a move (`what`; `code` is `flow_end` or `move_end`) that is no stored
-    number: a projection over a collection (`projection`), a name that the members of `template` do
-    not have, or what is no stored number. The rates of a flow are the unit of its ends per time, so
-    the analysis refuses an end that is no number before the program exists."""
-    one = 'an end of a flow is one stored number' if code == 'flow_end' else 'a move takes one stored number'
+def no_store(what, end, template=None, projection=False):
+    """An end of a flow (`what`) that is no stored number: a projection over a collection
+    (`projection`), a name that the members of `template` do not have, or what is no stored number.
+    The rates of a flow are the unit of its ends per time, so the analysis refuses an end that is no
+    number before the program exists."""
     if projection:
-        return code, f'{what}, `{end}`, is a projection: {one}'
+        return 'flow_end', f'{what}, `{end}`, is a projection: an end of a flow is one stored number'
     if template is not None:
-        return code, f'{what}, `{end}`, is no stored number of {template}'
-    ends = (
-        'a flow ends at a stored value, SOURCE or SINK'
-        if code == 'flow_end'
-        else 'a move takes from a stored value and gives to one'
-    )
-    return code, f'{what}, `{end}`, is no stored number: {ends}'
+        return 'flow_end', f'{what}, `{end}`, is no stored number of {template}'
+    return 'flow_end', f'{what}, `{end}`, is no stored number: a flow ends at a stored value, SOURCE or SINK'
+
+
+# What a parameter of an event is, at an end of a flow or of a move (D13).
+_VALUE_COPY = (
+    'a value copy that holds no stock: an event that takes from a store takes its entity, as '
+    '`source: Tank`, and uses `source.water` (D13)'
+)
 
 
 def parameter_end(what, end):
-    """An end of a flow that is a parameter of an event: a value copy, which holds no stock."""
-    return (
-        'parameter_end',
-        f'{what}, `{end}`, is a parameter, a value copy that holds no stock: an event that takes from a '
-        'store takes its entity, as `source: Tank`, and uses `source.water` (D13)',
-    )
+    """An end of a flow or of a move that is a parameter of an event: a value copy, which holds no
+    stock."""
+    return 'parameter_end', f'{what}, `{end}`, is a parameter, {_VALUE_COPY}'
+
+
+def move_end(side, end, named, parameter=False):
+    """An end of a move that is no stored number (`side`: a move takes `from` one store and gives
+    `to` the other): `named` says what the path `end` names, in the words of the front end that
+    refuses it (its unit, a yes/no, a member, a projection, a flow, an event). The amount of a move
+    takes its unit from the stores, so the analysis refuses such an end before the program exists,
+    a parameter of the event too (`parameter`), which the checker refuses with `parameter_end`."""
+    verb = 'takes from' if side == 'from' else 'gives to'
+    if parameter:
+        named = f'a parameter, {_VALUE_COPY}'
+    return 'move_end', f'a move {verb} a stored number, and `{end}` is {named}'
+
+
+def move_units(source, destination):
+    """A move between two stores of two dimensions (their units, `source` and `destination`): a move
+    takes its amount from one store and gives it to the other, so both hold one dimension, in one
+    unit or in two. The analysis of a model text types the amount by the stores, so it refuses the
+    move before the program exists."""
+    return 'unit', f'a move joins two stores of one dimension: {source} and {destination}'
 
 
 def no_endpoint(path, name):
@@ -1756,7 +1786,7 @@ class _Checker(Resolver):
                 if end != (p.SOURCE if side == 'source' else p.SINK):
                     self.fail('flow_end', where, f'{end.name} cannot be the {side} of a flow')
             elif isinstance(end, Path):
-                found = self.store(end, scope, where, f'the {side} of {flow.name!r}', 'flow_end')
+                found = self.store(end, scope, where, f'the {side} of {flow.name!r}')
                 if found is not None:
                     units.append(found.part.type.unit)
                     self.ends.setdefault((owner_key(found.owner), found.part.name), []).append(where)
@@ -1767,8 +1797,11 @@ class _Checker(Resolver):
         for name, setting in (('request', flow.request), ('capacity', flow.capacity)):
             self.setting(setting, scope, f'{where}.{name}', rate, f'the {name} of {flow.name}')
 
-    def store(self, end, scope, where, what, code):
-        """The stored number that a path names, or None after a diagnostic."""
+    def store(self, end, scope, where, what, side=None):
+        """The stored number that a path names, or None after a diagnostic: at an end of a flow
+        (`what`), or of a move (`side`: a move takes `from` one store and gives `to` the other), a
+        parameter of the event (`parameter_end`) or what is no stored number (`flow_end`,
+        `move_end`)."""
         found = self.resolve(end, scope, where)
         if found is None:
             return None
@@ -1782,7 +1815,11 @@ class _Checker(Resolver):
             self.fail(*_at(where, parameter_end(what, spelled(end))))
             return None
         if value is None or found.many or value.kind != p.STATE or not isinstance(value.type, p.Number):
-            self.fail(*_at(where, no_store(code, what, spelled(end), projection=found.many)))
+            if side is None:
+                refusal = no_store(what, spelled(end), projection=found.many)
+            else:
+                refusal = move_end(side, spelled(end), _many_what(found))
+            self.fail(*_at(where, refusal))
             return None
         return found
 
@@ -1904,12 +1941,16 @@ class _Checker(Resolver):
             self.assign(statement, scope)
         elif isinstance(statement, p.Move):
             self.check_expr(statement.amount, scope, where)
-            amount = None
-            for end in (statement.source, statement.destination):
-                found = self.store(end, scope, where, 'an end of a move', 'move_end')
+            stores = []  # the unit and the domain of each end that is a store
+            for side, end in (('from', statement.source), ('to', statement.destination)):
+                found = self.store(end, scope, where, 'an end of a move', side)
                 if found is not None:
                     self.ends.setdefault((owner_key(found.owner), found.part.name), []).append(where)
-                    amount = amount or self.expected(found.part.type)
+                    stores.append((found.part.type.unit, self.expected(found.part.type)))
+            domains = [domain for _, domain in stores if domain is not None]
+            if len(domains) == 2 and not domains[0].compatible(domains[1]):
+                self.fail(*_at(where, move_units(stores[0][0], stores[1][0])))
+            amount = domains[0] if domains else None
             self.typed(statement.amount, scope, where, amount, 'the amount of a move')
         elif isinstance(statement, p.Start):
             found = self.resolve(statement.event, scope, where)
@@ -2047,7 +2088,8 @@ class _Checker(Resolver):
         except (units.ExpressionError, ArithmeticError):
             broken = self.broken_rule(expression.node, names)
             if broken is not None:
-                self.fail(broken[0], where, f'{what}, `{nodes.notation(expression.node)}`: {broken[1]}')
+                code, rule = broken
+                self.fail(code, where, f'{what}, `{nodes.notation(expression.node)}`: {rule}')
             return None
         if expected is None or actual.compatible(expected):
             return actual
