@@ -399,7 +399,9 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   inference of types and units and the resolution of names ([docs/compiler.md](docs/compiler.md)).
   A text with errors of both kinds shows the checker's refusals once the analysis's are fixed.
   `Builder` now also refuses a leg named `served_fraction`, `actual_rate`, `request` or `capacity`,
-  a priority that names one flow twice, and categorical weights that are all zero. Some refusals
+  a priority that names one flow twice, categorical weights that are all zero, and a move between
+  stores of two dimensions, such as litres into grams (the checker compared the amount of a move with
+  its source store but never with its destination). Some refusals
   have new words, with the same names, numbers and advice. `tests/architecture/test_front_ends.py`
   fails if the analysis refuses with a code of the checker by a rule of its own (F2b).
 - A check of the engine on its own work that fails raises `InternalFault`
