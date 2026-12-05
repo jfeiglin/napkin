@@ -270,6 +270,8 @@ ENDPOINT_PROPERTIES = ('actual_rate', 'capacity', 'request', 'allocation')
 FIXED_PROPERTIES = ('source', 'sink')
 RATES = ('actual_rate', 'served_fraction')  # the rates that a `solve_for` entry can name
 SETTABLE_PROPERTIES = ('request', 'capacity', 'allocation')
+# What a flow with legs reads, or refuses with what to read instead: no leg takes one of these names.
+LEGS_READ = ('served_fraction', 'actual_rate', 'request', 'capacity')
 TIME = units.Unit((('time', 1),))  # the domain of a time: a delay, `t`, `since(...)`
 
 # What each rule of units (`ops.UNIT_RULES`) takes, for the refusal of an operation that breaks it.
@@ -1096,6 +1098,26 @@ def no_endpoint(path, name):
     return 'flow_end', f'`{path}`: {name} is no stored number: a store has an outflow and an inflow'
 
 
+def declared_twice(what, name, first=''):
+    """A name declared twice where it names one part (`what`: a part of a template, a leg, a
+    parameter or a local of an event, a capture, a name of a solver). The analysis refuses the second
+    before the program exists, since two parts of one path are no program, and names the line of the
+    first (`first`)."""
+    after = f'; the first is {first}' if first else ''
+    return 'duplicate_name', f'{what} is declared twice: {name}{after}'
+
+
+def no_claim(item):
+    """An item of a priority (`item`, as it is written) that is no claim at one endpoint: a route, a
+    flow with legs, or what is no flow. The analysis refuses it at the item, inside its line."""
+    return 'priority_item', f'`{item}` is no directed flow or leg: name `.forward` or `.backward` of a route'
+
+
+def claimed_twice():
+    """A priority that names one flow twice."""
+    return 'priority_item', 'priority(...) names each flow once'
+
+
 def unitless_rate(flow):
     """A flow whose rates have no unit: no end is a store and no setting is written with its unit.
     The analysis gives a flow the type of its rates, so it refuses one with none."""
@@ -1146,7 +1168,7 @@ class _Checker(Resolver):
     def unique(self, names, where, what):
         twice = sorted(name for name, count in Counter(names).items() if count > 1)
         for name in twice:
-            self.fail('duplicate_name', where, f'{what} is declared twice: {name}')
+            self.fail(*_at(where, declared_twice(what, name)))
 
     # ---- templates and their members ---------------------------------------------------------------
 
@@ -1385,8 +1407,11 @@ class _Checker(Resolver):
         if isinstance(endpoint.allocation, p.Priority):
             side = 'source' if endpoint is value.outflow else 'sink'
             store = (owner_key(scope.event or scope.template), value.name)
-            for item in endpoint.allocation.items:
+            items = endpoint.allocation.items
+            for item in items:
                 self.priority_item(item, side, store, scope, where)
+            if len(set(items)) < len(items):
+                self.fail(*_at(where, claimed_twice()))
         elif not isinstance(endpoint.allocation, p.Proportional):
             self.fail('kind', where, 'an allocation is priority(...) or proportional()')
 
@@ -1410,11 +1435,7 @@ class _Checker(Resolver):
         elif found.kind == 'flow' and found.part is not None and found.part.kind == p.DIRECTED:
             end, flow_owner = getattr(found.part, side), found.owner
         else:
-            self.fail(
-                'priority_item',
-                where,
-                f'`{spelled(item)}` is no directed flow or leg: name `.forward` or `.backward` of a route',
-            )
+            self.fail(*_at(where, no_claim(spelled(item))))
             return
         if self.store_key(end, self.scope_of(flow_owner)) != store:
             self.fail('priority_item', where, f'`{spelled(item)}` is not at this endpoint')
@@ -1450,6 +1471,12 @@ class _Checker(Resolver):
                 self.fail('kind', where, 'a flow with legs has its legs and nothing else')
             self.unique([leg.name for leg in flow.legs], where, 'a leg')
             for leg in flow.legs:
+                if leg.name in LEGS_READ:
+                    self.fail(
+                        'reserved',
+                        leg.origin,
+                        f'a leg is not named {leg.name}: {flow.name}.{leg.name} reads the flow with legs',
+                    )
                 if leg.kind != p.DIRECTED:
                     self.fail('kind', leg.origin, 'a leg is a directed flow')
                 self.flow(leg, scope)

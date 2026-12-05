@@ -186,8 +186,11 @@ from ..core.units import authored_decimal, dimension_power, rational, scale_of, 
 from ..program.check import (
     DISTRIBUTION_PARAMETERS,
     chosen_kind,
+    claimed_twice,
+    declared_twice,
     distribution_rule,
     fixed_end,
+    no_claim,
     no_endpoint,
     no_store,
     parameter_end,
@@ -3085,22 +3088,14 @@ class Resolver:
         )
 
     def legs(self, path, owner, node):
-        """A flow with legs: each leg a directed flow of its own, at `path.leg`, named once, and by no
-        name that the flow reads or refuses itself (`restore.served_fraction`, `restore.request`)."""
+        """A flow with legs: each leg a directed flow of its own, at `path.leg`, named once. That no leg
+        takes a name that the flow reads or refuses itself (`restore.served_fraction`,
+        `restore.request`) is the program's rule (`check.LEGS_READ`, `reserved`)."""
         legs, seen = [], {}
         for leg in node.legs:
-            if leg.name in ('served_fraction', *FLOW_READS):
-                self.fail(
-                    'reserved',
-                    f'a leg is not named {leg.name}: {node.name}.{leg.name} reads the flow with legs',
-                    leg,
-                )
             if leg.name in seen:
-                self.fail(
-                    'duplicate_name',
-                    f'{node.name} has two legs named {leg.name}; the first is {self.on_line(seen[leg.name])}',
-                    leg,
-                )
+                first = self.on_line(seen[leg.name])
+                self.fail(*declared_twice(f'a leg of {node.name}', leg.name, first), leg)
             seen[leg.name] = leg.line
             legs.append(self.flow(f'{path}.{leg.name}', owner, leg))
         return DeclaredLegs(path, node.name, tuple(legs), node.text, self.evidence(node), node.line)
@@ -3252,35 +3247,17 @@ class Resolver:
             self.fail('arguments', 'priority(...) names the flows that it serves first, in order', node)
         items = []
         for arg in node.args:
+            # The program's rules of an item (`check.no_claim`, `check.claimed_twice`), refused at
+            # the item, inside its line: the checker places a refusal at the first word of a line.
             if not isinstance(arg, (n.Name, n.Member, n.Method)):
-                self.fail('priority_item', 'priority(...) names flows, as hospital.delivery', arg)
+                self.fail(*no_claim(written_as(arg)), arg)
             found = self.path(arg, scope)
             kind = found.type.of if isinstance(found.type, Many) else found.type
-            if isinstance(kind, RouteOf):
-                self.fail(
-                    'priority_item',
-                    'a reversible route is no claim at one endpoint: name its leg in the direction of '
-                    'this endpoint, as link.forward or link.backward',
-                    arg,
-                )
-            if isinstance(kind, LegsOf):
-                self.fail(
-                    'priority_item',
-                    'a flow with legs is no claim at one endpoint: name its leg at this endpoint, as '
-                    'restore.labor',
-                    arg,
-                )
             if not isinstance(kind, FlowOf) or not kind.flow:
-                what = "an endpoint's collection of flows" if isinstance(kind, FlowOf) else str(found.type)
-                self.fail(
-                    'priority_item',
-                    f'priority(...) ranks flows, or a projection of flows (customers.by(rank).delivery), '
-                    f'not {what}',
-                    arg,
-                )
+                self.fail(*no_claim(written_as(arg)), arg)
             items.append(found)
         if len(set(items)) < len(items):
-            self.fail('priority_item', 'priority(...) names each flow once', node)
+            self.fail(*claimed_twice(), node)
         return ('priority', tuple(items))
 
     def assertion(self, path, scope, node):
@@ -3326,11 +3303,8 @@ class Resolver:
         seen = {}
         for item in (*node.params, *node.locals):
             if item.name in seen:
-                self.fail(
-                    'duplicate_name',
-                    f'{path}.{item.name} is declared twice; the first is {self.on_line(seen[item.name])}',
-                    item,
-                )
+                what = f'a parameter or a local of {node.name}'
+                self.fail(*declared_twice(what, item.name, self.on_line(seen[item.name])), item)
             seen[item.name] = item.line
         params = tuple(self.value(f'{path}.{item.name}') for item in node.params)
         locals_ = []
@@ -3538,7 +3512,7 @@ class Resolver:
         for capture in node.captures:
             own = f'{path}.{capture.name}'
             if own in taken:
-                self.fail('duplicate_name', f'the capture {capture.name} is written twice', capture)
+                self.fail(*declared_twice('a capture', capture.name), capture)
             found = self.expression(capture.value, Scope(owner, captures=taken, trigger=path))
             if not isinstance(found.type, (Num, Word, EnumOf)):
                 self.fail(
@@ -3573,11 +3547,8 @@ class Resolver:
         unknowns = [entry for entry in node.solve_for if isinstance(entry, n.Unknown)]
         for item in (*node.inputs, *unknowns):
             if item.name in seen:
-                self.fail(
-                    'duplicate_name',
-                    f'{path}.{item.name} is declared twice; the first is {self.on_line(seen[item.name])}',
-                    item,
-                )
+                what = f'a name of the solver {node.name}'
+                self.fail(*declared_twice(what, item.name, self.on_line(seen[item.name])), item)
             seen[item.name] = item.line
         scope = self.scopes[path]
         inputs = tuple(self.binding(f'{path}.{item.name}') for item in node.inputs)
@@ -3919,8 +3890,8 @@ class Resolver:
                     origin,
                 )
             elif cell in ids:
-                message = f'{node.name} names the row {cell} twice; the first is on line {ids[cell]}'
-                self.report('duplicate_name', message, row.line, 0, origin)
+                first = f'on line {ids[cell]}'
+                self.report(*declared_twice(f'a row of {node.name}', cell, first), row.line, 0, origin)
             else:
                 ids[cell] = row.line
         self.ids[node.name] = ids
@@ -4627,21 +4598,14 @@ class Resolver:
         for item in self.tree.items:
             if isinstance(item, n.Record):
                 if item.name in records:
-                    self.report(
-                        'duplicate_name',
-                        f'the record {item.name} is declared twice, {self.on_line(records[item.name])} and '
-                        f'{self.on_line(item.line)}: a record has one name in its model',
-                        item.line,
-                    )
+                    first = self.on_line(records[item.name])
+                    self.report(*declared_twice('a record of the model', item.name, first), item.line)
                 records.setdefault(item.name, item.line)
             name = getattr(item, 'name', None)
             if isinstance(item, (n.Entity, n.Table, n.Declaration)) and name:
                 if name in seen:
-                    self.report(
-                        'duplicate_name',
-                        f'{name} is declared twice; the first is {self.on_line(seen[name])}',
-                        item.line,
-                    )
+                    first = self.on_line(seen[name])
+                    self.report(*declared_twice('a name of the model', name, first), item.line)
                 seen.setdefault(name, item.line)
             if isinstance(item, n.Entity):
                 own = {}
@@ -4649,12 +4613,9 @@ class Resolver:
                     member_name = getattr(member, 'name', None)
                     if isinstance(member, (n.Declaration, n.Flow, n.Event, n.Solver)) and member_name:
                         if member_name in own:
-                            self.report(
-                                'duplicate_name',
-                                f'{item.name}.{member_name} is declared twice; the first is '
-                                f'{self.on_line(own[member_name])}',
-                                member.line,
-                            )
+                            first = self.on_line(own[member_name])
+                            what = f'a part of {item.name}'
+                            self.report(*declared_twice(what, member_name, first), member.line)
                         own.setdefault(member_name, member.line)
 
     def note_records(self, notes):
