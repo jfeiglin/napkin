@@ -16,7 +16,6 @@ run's own: `Numerics.crossing` of its configuration, which a system holds as `cf
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping
 
 from ...core.errors import ExpressionError
@@ -25,11 +24,9 @@ from ...expressions import compile_program, evaluate
 
 def step_cap(numerics):
     """The step cap of a run, in hours (`numerics.max_step`): the interval at which the integration
-    loop reads the field and the conditions inside a long step (`loop.Cap`)."""
-    cap = float(numerics.max_step)
-    if not math.isfinite(cap) or cap <= 0:
-        raise ValueError('the step cap must be a finite and positive time')
-    return cap
+    loop reads the field and the conditions inside a long step (`loop.Cap`). It is a finite time above
+    zero: the configuration refuses any other (`napkin.program.config.Numerics`)."""
+    return float(numerics.max_step)
 
 
 class Context:

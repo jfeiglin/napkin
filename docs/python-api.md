@@ -218,9 +218,11 @@ defaults, and a Python caller sets them with `dataclasses.replace`.
 Each is a setting because it stops a runaway run or a costly solve, not because it shapes an answer.
 A run that stays within them gives the same histories and the same trace whatever they are. A run
 that passes one stops with the failure of its kind, and the engine gives no other answer in its
-place. Each counts work, never seconds, so a run that succeeds on one machine succeeds on another. A
-caller lowers one to stop a run sooner, or raises one for a run that passes it. The run store keeps a
-run under its whole configuration, so these settings are part of the key of a stored run.
+place. Each counts work, never seconds, so a run that succeeds on one machine succeeds on another.
+Each is a whole number from 1, and the configuration refuses any other value (`ConfigurationError`):
+no value turns one off. A caller lowers one to stop a run sooner, or raises one for a run that
+passes it. The run store keeps a run under its whole configuration, so these settings are part of
+the key of a stored run.
 
 ```python
 from dataclasses import replace

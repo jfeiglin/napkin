@@ -198,9 +198,6 @@ _LIBRARY = (
     'declared solver gives what it refuses the kind solve_refused (`declared.py`)'
 )
 ARGUMENTS = {
-    'napkin/engine/continuous/system.py::step_cap': (
-        'a configuration whose longest step is not finite: `Numerics` (napkin/program) lets it through'
-    ),
     'napkin/engine/estimators.py::mean_interval': 'fewer than two samples',
     'napkin/engine/estimators.py::quantile_interval': 'a quantile outside 0 to 1',
     'napkin/engine/failures.py::SimulationError.__init__': 'a kind that KINDS does not have',

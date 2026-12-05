@@ -1,9 +1,12 @@
 """The run configuration (`napkin/program/config.py`).
 
 The limits start at the defaults of D6; a median run has no seed and a sampled run needs one; an
-input is given once; a limit, a budget and a numerical setting are positive; the horizon is a
-number of hours.
+input is given once; a limit, a budget and `max_evaluations` are whole numbers from 1, and the
+other numerical settings finite numbers above zero; the horizon is a number of hours.
 """
+
+import math
+from dataclasses import fields
 
 import pytest
 
@@ -49,10 +52,6 @@ def test_a_configuration_that_no_run_can_take_is_refused(settings):
 @pytest.mark.parametrize(
     'make',
     [
-        lambda: Limits(max_rounds=0),
-        lambda: Limits(max_active=-1),
-        lambda: Budgets(fair_programs=0),
-        lambda: Numerics(rtol=0.0),
         lambda: Request(-1),
         lambda: Request('2 h'),
     ],
@@ -60,6 +59,47 @@ def test_a_configuration_that_no_run_can_take_is_refused(settings):
 def test_a_setting_out_of_its_range_is_refused(make):
     with pytest.raises(ConfigurationError):
         make()
+
+
+# The counts of the limits, the budgets and the numerics, and their other settings.
+COUNTS = [
+    (Limits, 'max_occurrences'),
+    (Limits, 'max_active'),
+    (Limits, 'max_rounds'),
+    (Budgets, 'fair_programs'),
+    (Budgets, 'newton_steps'),
+    (Budgets, 'qp_iterations'),
+    (Numerics, 'max_evaluations'),
+]
+FINITE = [(Numerics, 'rtol'), (Numerics, 'atol_factor'), (Numerics, 'max_step'), (Numerics, 'crossing')]
+
+
+def test_each_setting_is_a_count_or_a_finite_number():
+    found = {(kind, item.name) for kind in (Limits, Budgets, Numerics) for item in fields(kind)}
+    assert found == set(COUNTS) | set(FINITE)
+
+
+@pytest.mark.parametrize(('kind', 'name'), COUNTS)
+@pytest.mark.parametrize('value', [0, -1, 2.5, 10.0, math.inf, math.nan, True, '10'])
+def test_a_count_that_is_no_whole_number_from_1_is_refused(kind, name, value):
+    """The engine counts to a limit or a budget: no value of one is "no limit", and 10.0 is not 10."""
+    with pytest.raises(ConfigurationError):
+        kind(**{name: value})
+
+
+@pytest.mark.parametrize(('kind', 'name'), FINITE)
+@pytest.mark.parametrize('value', [0.0, -1e-9, math.inf, -math.inf, math.nan, True, '1'])
+def test_a_setting_that_is_no_finite_number_above_zero_is_refused(kind, name, value):
+    """A tolerance, a factor and a time: an infinite longest step is refused here, not in the run."""
+    with pytest.raises(ConfigurationError):
+        kind(**{name: value})
+
+
+def test_the_least_count_and_a_small_finite_number_are_taken():
+    for kind, name in COUNTS:
+        assert getattr(kind(**{name: 1}), name) == 1
+    for kind, name in FINITE:
+        assert getattr(kind(**{name: 1e-300}), name) == 1e-300
 
 
 def test_a_sampled_run_has_its_seed():

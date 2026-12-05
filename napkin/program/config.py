@@ -18,6 +18,10 @@ the run at a breakpoint and edits it (`checkpoint.py`).
   the linear programs of one fair-sharing step, the Newton steps of each distance stage, and the
   iterations of its exact fallback. A step that cannot finish within its budget stops the run with
   a diagnostic that names it.
+- **The range of a setting** is checked when the configuration is made (`ConfigurationError`), so
+  that a run never meets a setting that it cannot take. A limit, a budget and `max_evaluations` are
+  counts: each is a whole number from 1, and no value turns one off (the engine counts to it).
+  `rtol`, `atol_factor`, `max_step` and `crossing` are finite numbers above zero.
 - **The request** says until when and what to record, within a budget of pieces (R-A4a-07): the
   values that the record holds have at most that many pieces, and a record that would hold more ends
   at the last time at which they fit, with a failure that names the budget (`record.Record.within`).
@@ -33,6 +37,7 @@ the run at a breakpoint and edits it (`checkpoint.py`).
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING
@@ -70,11 +75,16 @@ class InputValue:
     value: Quantity | bool | EnumValue | str | Distribution
 
 
-def _positive(record):
+def _in_range(record, counts):
+    """Refuse a setting of a record out of its range (see the module): a count (a name in `counts`)
+    is a whole number from 1, and any other setting is a finite number above zero."""
     for item in fields(record):
         value = getattr(record, item.name)
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
-            raise ConfigurationError(f'{item.name} must be a positive number, not {value!r}')
+        if item.name in counts:
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ConfigurationError(f'{item.name} must be a whole number from 1, not {value!r}')
+        elif isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < math.inf:
+            raise ConfigurationError(f'{item.name} must be a positive finite number, not {value!r}')
 
 
 @dataclass(frozen=True)
@@ -87,7 +97,7 @@ class Limits:
     max_rounds: int = 1_000
 
     def __post_init__(self):
-        _positive(self)
+        _in_range(self, counts=('max_occurrences', 'max_active', 'max_rounds'))
 
 
 @dataclass(frozen=True)
@@ -109,7 +119,7 @@ class Budgets:
     qp_iterations: int = 100_000
 
     def __post_init__(self):
-        _positive(self)
+        _in_range(self, counts=('fair_programs', 'newton_steps', 'qp_iterations'))
 
 
 @dataclass(frozen=True)
@@ -127,7 +137,7 @@ class Numerics:
     crossing: float = 1e-8
 
     def __post_init__(self):
-        _positive(self)
+        _in_range(self, counts=('max_evaluations',))
 
     @property
     def comparison_factor(self):
