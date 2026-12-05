@@ -77,6 +77,7 @@ from ..surfaces import (
     REPEL,
     REST,
     UNKNOWN,
+    Parts,
     Rest,
     Slope,
     case,
@@ -710,7 +711,7 @@ class Sparse(MovingTransfers, Way):
         'incidence traffic reads timeless key_times through_stores held_levels '
         'lower_flags upper_flags kept_stores kept_flows node_moves region surfaces deciding switching labels '
         'rank_switches lookup_flows sided _sides_of switch_layers armed_faces first contact_clocks '
-        'contacted contacts band_contacts rest noted jumps slopes last_carried last_rates held_since held_slopes'
+        'contacted contacts band_contacts rest noted jumps slopes parts last_carried last_rates held_since held_slopes'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -943,6 +944,8 @@ class Sparse(MovingTransfers, Way):
         self.rest = None  # the switches at rest through the present segment (`surfaces.Rest`)
         self.noted = []  # the entries of the rests and repelling switches of a decision (`_classify`)
         self.slopes = {}  # the rate of change of each switch along a field (`surfaces.Slope`)
+        # The large parts of their derivatives, each read by its name (`surfaces.Parts`, `_side`).
+        self.parts = Parts(plan.units.comparisons.literal_value)
         self.contact_clocks = run.consumed_in(self.surfaces, t)
         self.contacted = tuple(self.contact_clocks)
         self.contacts = []  # located contacts on the pending smooth step
@@ -1326,7 +1329,7 @@ class Sparse(MovingTransfers, Way):
         sides of `read` (`_Reader.side`)."""
         slope = self.slopes.get(pair)
         if slope is None:
-            slope = self.slopes[pair] = Slope(pair, self.place, self._meaning)
+            slope = self.slopes[pair] = Slope(pair, self.place, self._meaning, self.parts)
         factor = self.plan.units.comparisons.factor
         if slope.nodes is None:
             return difference(pair, read.side, t, trial, rates, factor)
@@ -1384,16 +1387,23 @@ class Sparse(MovingTransfers, Way):
         return t, self.faces.trial(y)
 
     def _side(self, t, y):
-        """A function: the value of a side of a switch (a node of `surfaces`) at time t and state y."""
+        """A function: the value of a side of a switch (a node of `surfaces`), or of its derivative, at
+        time t and state y. A large part of a derivative is read by its name (`surfaces.Parts`): its
+        value at t and y, the first time that one is asked for."""
         trial = self._probe(t, y)
         found = dict(zip(self.sided, self._sides_of(t, y, trial.rates))) if self._sides_of else {}
-        units = self.plan.units
+        units, parts = self.plan.units, self.parts.nodes
 
         def read(name):
             if name not in found:
+                part = parts.get(name)
                 # The selected arm of a named formula can ask for a comparison-scale
                 # dependency outside the switch operands. Use the same trial state.
-                found[name] = trial.value(name)
+                found[name] = (
+                    trial.value(name)
+                    if part is None
+                    else lazily(self.region.expression(part), read, units, t)
+                )
             return found[name]
 
         return lambda node: float(lazily(self.region.expression(node), read, units, t))

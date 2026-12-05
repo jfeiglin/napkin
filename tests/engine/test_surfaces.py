@@ -18,9 +18,11 @@ from napkin.core import expr as nodes
 from napkin.engine import read, run
 from napkin.engine.failures import SimulationError
 from napkin.engine.surfaces import (
+    PART_SIZE,
     REPEL,
     REST,
     UNKNOWN,
+    Parts,
     Rest,
     case,
     classify,
@@ -31,6 +33,7 @@ from napkin.engine.surfaces import (
     leaving,
     sign,
 )
+from napkin.engine.timeline.reads import lazily
 from napkin.expressions import evaluate
 from napkin.model.compile import compile_text
 
@@ -172,6 +175,34 @@ def test_the_derivative_of_a_switch_goes_through_the_formulas_that_it_reads():
     assert values == {0: 1, 't': -6.0}
     assert set(gradient((level, nodes.ref('height')), {'level': 0}, meanings.get)) == {0}
     assert gradient((level, nodes.ref('other')), {'level': 0}, lambda name: UNKNOWN) is None
+
+
+def test_a_large_part_of_a_derivative_is_read_by_its_name_and_keeps_its_value():
+    """The chain rule writes a part of a derivative many times (`Parts`): a part of PART_SIZE nodes or
+    more is read by a name, once, and the derivative keeps its value to the last bit. A switch keeps
+    its operands as they are (a region keys its branch by them); a small part, and a part that is
+    literal, stay where they are."""
+    a, b, c = nodes.ref('a'), nodes.ref('b'), nodes.ref('c')
+    part = fixed = a
+    for k in range(PART_SIZE):
+        part = nodes.binary('add', nodes.binary('mul', part, b), nodes.const(k / 7))
+        fixed = nodes.binary('add', nodes.binary('mul', fixed, c), nodes.const(k / 7))
+    switch = nodes.call('max', [part, b])
+    small = nodes.binary('mul', a, b)
+    root = nodes.binary(
+        'mul', nodes.binary('add', part, switch), nodes.binary('sub', part, nodes.binary('add', small, fixed))
+    )
+    parts = Parts(lambda node: 1.0 if 'b' not in nodes.names(node) else None)
+    named = parts.named(root)
+    values = {'a': 0.5, 'b': 1.25, 'c': 0.75}
+
+    def read(name):
+        return values[name] if name in values else lazily(parts.nodes[name], read, {})
+
+    assert lazily(named, read, {}) == evaluate(root, values, {})
+    assert not set(nodes.names(named)) & set(values)  # it reads its large parts by their names
+    assert switch in parts.nodes.values()  # with its operands as they are
+    assert nodes.binary('add', small, fixed) in parts.nodes.values()
 
 
 def test_the_equivalent_control_of_one_switch_is_the_average_that_keeps_it_at_zero():

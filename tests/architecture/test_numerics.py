@@ -43,6 +43,7 @@ ELSEWHERE = {
     'napkin.engine.solve.problem.OTHER': CODE + ': the kind of an unknown',
     'napkin.engine.solve.problem.KINDS': CODE + ': the kinds of an unknown',
     'napkin.engine.study.CHUNKS': 'how a pool splits a study among its processes; no number changes',
+    'napkin.engine.surfaces.PART_SIZE': 'speed alone: a part read by its name or written out has one value',
     'napkin.engine.timeline.chance._HALF_LOG_TAU': 'a constant of the normal density: log(2 pi) / 2',
     'napkin.engine.timeline.network.OUT': CODE + ': a side of a store',
     'napkin.engine.timeline.network.IN': CODE + ': a side of a store',
