@@ -15,6 +15,7 @@ The expected texts are the numbers that the test writes in the model.
 
 from __future__ import annotations
 
+import re
 from fractions import Fraction
 
 import pytest
@@ -90,7 +91,10 @@ def test_a_move_that_would_leave_a_range_writes_its_numbers_in_the_stores_unit(u
     assert f'right.water would hold 5 {unit}, outside its range [0 {unit}, 4 {unit}]' in found
     stage = after(q(1, 'h'), move(q(9, unit), named('left').water, named('right').water))
     found = message(run(program(unit, stage, amount=q(5, unit)), Configuration(Request(2))))
-    assert f'left.water would hold -1 {unit}, outside its range [0 {unit}, inf]' in found
+    # 8 less 9 in canonical litres, which the message writes in the unit with its digits: -1, or in mL
+    # the float a rounding from it (-0.9999999999999991).
+    held = re.search(rf'left\.water would hold (\S+) {unit}, outside its range \[0 {unit}, inf\]', found)
+    assert held is not None and float(held[1]) == pytest.approx(-1)
 
 
 @pytest.mark.parametrize('unit', VOLUMES)

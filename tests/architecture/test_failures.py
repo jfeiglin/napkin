@@ -272,10 +272,6 @@ def test_the_scan_finds_a_number_that_the_message_of_a_failure_rounds(body, roun
 # message gives (`'tank.water' in message`): the words change with the text of a message, the rule
 # that stopped the run does not.
 _TEXT = 'the text of the message is what it tests'
-_SOLVE = (
-    'a failure of a declared solver (`solve_failed`) gives the name and the step of the failure of the '
-    'solve library (`SolveFailure`) in its words only'
-)
 _SWITCHES = (
     'the message names the switches as the trace does (`surfaces.text`), and the case of '
     '`sliding_undetermined` that stops the run, only in its words'
@@ -302,8 +298,6 @@ WORDS = {
     'tests/engine/test_refusals.py::test_a_formula_that_reads_a_capacity_left_out_among_flows_that_change_names_the_member': (
         _TEXT
     ),
-    'tests/engine/solver_flow_scale_cases.py::_observation': _SOLVE,
-    'tests/engine/solver_scale_cases.py::_probe': _SOLVE,
     'tests/engine/test_surfaces.py::test_switches_that_rest_at_once_with_no_unique_average_stop_the_run_by_name': (
         _SWITCHES
     ),

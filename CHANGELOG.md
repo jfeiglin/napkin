@@ -318,6 +318,20 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 - Known issue: a claim in a declared solver does not wait for the rank of the only pipe that carries it
   on from a junction of the solver's own (seed 608 of `test_claim_order.py`;
   [docs/known-issues.md](docs/known-issues.md)) (DP).
+- Changed: every message of a failure of the engine writes its numbers with the digits that tell them
+  apart (`napkin.core.errors.digits`, which moved from `failures.py`), not rounded to six digits, which
+  wrote two times one rounding apart alike: frozen, outside_range, bad_duration, solve_failed,
+  bad_setting, retirement and contact_residue among others; the words of the solve library; the
+  reason of an occurrence that has not started; the near tie of a contact; the record's texts of its
+  stop and of a time that it does not reach; and the keys of the checker's equal_keys and
+  below_first_key. `tests/architecture/test_failures.py` refuses a format that rounds such a number in
+  the engine. Texts only: no value changes (Z2c).
+- `Way.incoming_rates` gives the rates of the legs on the incoming trajectory for every method, and
+  Sparse overrides it. The books call it instead of probing a way with `getattr`, and
+  `tests/architecture/test_ways.py` refuses such a probe in the engine. No record or reading changes
+  (Z2c).
+- Changed: a run that stops with `solve_failed` gives the name of the solve's failure and its step in
+  its failure entry (`detail('solve')`, `detail('step')`). The tests read them, not the words (Z2c).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal

@@ -98,6 +98,7 @@ from typing import Any
 from ..core import expr as nodes
 from ..core import ops, units
 from ..core.comparisons import ORDER, outside_authored_range
+from ..core.errors import digits
 from ..core.literals import EXACT, Literals, node_parts
 from . import parts as p
 from .config import Numerics
@@ -2694,5 +2695,5 @@ def _exact(node, values, program):
 def _quantity(value, unit, program):
     """A canonical value written in a unit, for a message: `10 h`, `0.5 kW`."""
     number = value / program.unit(unit).scale
-    written = str(number.numerator) if number.denominator == 1 else f'{float(number):g}'
+    written = str(number.numerator) if number.denominator == 1 else digits(number)
     return f'{written} {unit}'.strip()

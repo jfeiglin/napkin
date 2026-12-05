@@ -131,8 +131,8 @@ def in_unit(units, number, unit):
     if isinstance(number, bool) or not isinstance(number, int | float):
         return repr(number)
     if not unit or not math.isfinite(number):
-        return f'{number:g}'
-    return f'{number / units.scale(unit):g} {unit}'
+        return digits(number)
+    return f'{digits(number / units.scale(unit))} {unit}'
 
 
 def quantity(plan, name, number):

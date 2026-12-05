@@ -348,7 +348,8 @@ The message names the solver, the time, the failure, the step and what the step 
 ## Failure names
 
 A solve gives the answer of the selection order, or raises a `SolveFailure` with one of these names
-(`napkin/engine/solve/failures.py`). The engine stops the run with the message
+(`napkin/engine/solve/failures.py`). The engine stops the run with the kind `solve_failed`, whose
+details give the name and the step (`detail('solve')`, `detail('step')`), and the message
 `the solver <id> cannot answer at t = <T> h: <name> in <step>: <detail>`.
 
 | Name | Cause |

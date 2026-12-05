@@ -10,12 +10,14 @@ attributes that its constructor, the run or `Way.restored` makes again.
 The tests here fail when a method does not register or does not do an operation, when a class has
 another constructor, when a module of `napkin/` other than way.py or a test asks whether an object is
 of the class of a method, or a test names the class of a method (a test asks the name of the method,
-`way.method`, or what it can do), when a method of a class (or of a class that it inherits) assigns an
-attribute of its instance that the class does not declare, and when an instance, after a run of its
-method, after a stop and after a restore, holds an attribute that its class does not declare (the run,
-the stocks and a restore also give an instance attributes). They also fail when a test patches the
-choice of a method (`plan.LIMIT`, `Plan.connect`): a test chooses the method of a set through its
-configuration (`Configuration.method`), which `plan.choose` takes.
+`way.method`, or what it can do), when a module of the engine probes an object for an operation of a
+method (`getattr(way, 'incoming_rates', None)`) instead of doing one that `Way` declares, when a method
+of a class (or of a class that it inherits) assigns an attribute of its instance that the class does
+not declare, and when an instance, after a run of its method, after a stop and after a restore, holds
+an attribute that its class does not declare (the run, the stocks and a restore also give an instance
+attributes). They also fail when a test patches the choice of a method (`plan.LIMIT`, `Plan.connect`):
+a test chooses the method of a set through its configuration (`Configuration.method`), which
+`plan.choose` takes.
 """
 
 import ast
@@ -287,6 +289,47 @@ def test_the_scan_finds_a_test_that_asks_the_class_of_a_method(snippet, found):
     assert (
         len(_questions(ROOT / 'tests' / 'snippet.py', tree, names, held=True) + _named(tree, names)) == found
     )
+
+
+def _probes(tree, names):
+    """Where a module probes an object for an attribute of the class of a method (`getattr(way,
+    'incoming_rates', None)`, `hasattr(way, 'lookahead')`): (line, the attribute)."""
+    return [
+        (node.lineno, node.args[1].value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, 'id', None) in ('getattr', 'hasattr')
+        and len(node.args) > 1
+        and isinstance(node.args[1], ast.Constant)
+        and node.args[1].value in names
+    ]
+
+
+def test_no_module_of_the_engine_probes_a_way_for_an_operation():
+    """A caller does the operations that `Way` declares, each of which a method overrides where it does
+    it in its own way (`Way.incoming_rates`, `Sparse.incoming_rates`): it never probes an instance for
+    an operation that only some methods have."""
+    names = {name for cls in _ways() for name in vars(cls) if not name.startswith('__')}
+    found = [
+        f'{path.relative_to(ROOT)}:{line}: {name}'
+        for path in sorted((ROOT / 'napkin' / 'engine').rglob('*.py'))
+        for line, name in _probes(ast.parse(path.read_text(), str(path)), names)
+    ]
+    assert found == []
+
+
+@pytest.mark.parametrize(
+    ('snippet', 'found'),
+    [
+        ("incoming = getattr(way, 'incoming_rates', None)", ['incoming_rates']),
+        ("if hasattr(way, 'lookahead'):\n    way.lookahead(t)", ['lookahead']),
+        ('rates = way.incoming_rates(t)', []),
+        ("others = getattr(levels, 'others', {})", []),
+    ],
+)
+def test_the_scan_finds_a_probe_for_an_operation_of_a_method(snippet, found):
+    names = {name for cls in _ways() for name in vars(cls) if not name.startswith('__')}
+    assert [name for _, name in _probes(ast.parse(snippet), names)] == found
 
 
 def _plan(node):

@@ -277,6 +277,13 @@ class Way(ABC):
         """The incoming trajectory, including its continuation to a coalesced moment."""
         return self.level_at(name, t)
 
+    def incoming_rates(self, t):
+        """The rates of the legs on the incoming trajectory at t, as a function of the name of a leg: the
+        actual rates that the run gives (`Run.value`). A method with a state of its step reads them
+        there, and starts no step (`Sparse.incoming_rates`)."""
+        run = self.run
+        return lambda leg: run.value(f'{leg}.actual_rate', t)
+
     def accepted_level(self, name, t):
         opening = self.run.opening_levels if t == self.run.now else {}
         return opening[name] if name in opening else self.incoming_level(name, t)
