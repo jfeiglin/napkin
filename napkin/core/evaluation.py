@@ -50,9 +50,10 @@ def _missing(name):
     raise ExpressionError(f'Missing value for {name!r}')
 
 
-class DomainError(ValueError):
-    """A number outside the domain of its function (`failure`). Its own kind, because Python's
-    message for it differs between versions."""
+class DomainError(ArithmeticError):
+    """A number outside the domain of its function (`failure`): a failure of the arithmetic, as a
+    division by zero is, so that no handler of a failure of the model takes a plain `ValueError`. Its
+    own kind, because Python's message for it differs between versions."""
 
 
 def _in_domain(function):
@@ -622,7 +623,7 @@ def value(node, environment, registry):
 
 
 # The failures of Python's arithmetic that the value of an expression can meet.
-ARITHMETIC = (ValueError, OverflowError, ZeroDivisionError, TypeError, KeyError)
+ARITHMETIC = (ValueError, OverflowError, ZeroDivisionError, DomainError, TypeError, KeyError)
 
 
 def failure(exc):
