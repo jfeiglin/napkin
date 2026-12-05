@@ -162,7 +162,7 @@ def test_a_store_that_a_flow_fills_from_outside_is_an_end_of_a_route():
 
 
 @pytest.mark.parametrize(
-    ('west', 'asked', 'rest', 'code', 'line', 'words'),
+    ('west', 'asked', 'rest', 'code', 'line', 'column', 'words'),
     [
         # A leg in the other direction is not incident there: the program's rule, at the setting's line.
         (
@@ -171,6 +171,7 @@ def test_a_store_that_a_flow_fills_from_outside_is_an_end_of_a_route():
             '',
             'priority_item',
             4,
+            9,
             'not at this endpoint',
         ),
         (
@@ -179,6 +180,7 @@ def test_a_store_that_a_flow_fills_from_outside_is_an_end_of_a_route():
             '',
             'priority_item',
             4,
+            46,
             'name its leg in the direction of this endpoint',
         ),
         (
@@ -187,6 +189,7 @@ def test_a_store_that_a_flow_fills_from_outside_is_an_end_of_a_route():
             '\n            limit = 2 L/h',
             'property',
             11,
+            9,
             'a reversible route takes request and capacity',
         ),
         (
@@ -195,16 +198,19 @@ def test_a_store_that_a_flow_fills_from_outside_is_an_end_of_a_route():
             '\n        x = formula(this.link.forward.capacity)',
             'unknown_name',
             11,
+            34,
             'limits both its legs',
         ),
-        ('', '1 L/h', '\n        x = formula(this.link.source)', 'unknown_name', 11, 'as forward.source'),
-        ('', '1 L/h', '\n        x = formula(this.link)', 'type', 11, 'a flow is no value'),
-        ('', '1 W', '', 'flow_units', 9, 'two dimensions'),
+        ('', '1 L/h', '\n        x = formula(this.link.source)', 'unknown_name', 11, 26, 'as forward.source'),
+        ('', '1 L/h', '\n        x = formula(this.link)', 'type', 11, 21, 'a flow is no value'),
+        ('', '1 W', '', 'flow_units', 9, 5, None),
     ],
 )
-def test_a_route_is_refused_with_its_code(west, asked, rest, code, line, words):
+def test_a_route_is_refused_with_its_code(west, asked, rest, code, line, column, words):
+    """Each refusal by its code and its place; `words`, where the test gives them, are in its message."""
     found = refused(CHANNEL.format(west=west, east='', request=asked, rest=rest), code, line)
-    assert words in found.message, found
+    assert found.column == column, found
+    assert words is None or words in found.message, found
 
 
 @pytest.mark.parametrize(

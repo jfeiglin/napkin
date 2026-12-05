@@ -8,7 +8,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.model import semantic as s
-from napkin.model.compile import library_units
+from napkin.model.compile import compile_text, library_units
 from napkin.model.language.parse import parse
 from napkin.model.language.problems import LanguageError
 from napkin.model.library import empty_library
@@ -426,5 +426,9 @@ def test_a_cycle_of_starting_values_is_refused():
     ],
 )
 def test_a_flow_is_refused_with_a_code(member, code):
+    """A flow is refused by the analysis or, once it is a program, by the program's checker
+    (`flow_end` of a number that is no store, `flow_units` of two dimensions): by the compiler."""
     text = 'tank:\n    input rate: L/h = 3\n    level = formula(this.water)\n    water: L = 8\n    energy: Wh = 1\n'
-    refused(text + textwrap.indent(member, '    '), code)
+    with pytest.raises(LanguageError) as caught:
+        compile_text(textwrap.dedent(text + textwrap.indent(member, '    ')), UNITS)
+    assert code in caught.value.codes, caught.value

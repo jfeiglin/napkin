@@ -183,7 +183,17 @@ from ..core.expr import DEEPEST
 from ..core.fold import walked
 from ..core.literals import Literals
 from ..core.units import authored_decimal, dimension_power, rational, scale_of, support_fits
-from ..program.check import DISTRIBUTION_PARAMETERS, chosen_kind, distribution_rule, fixed_end, solver_part
+from ..program.check import (
+    DISTRIBUTION_PARAMETERS,
+    chosen_kind,
+    distribution_rule,
+    fixed_end,
+    no_endpoint,
+    no_store,
+    parameter_end,
+    solver_part,
+    unitless_rate,
+)
 from ..program.config import Numerics
 from ..program.refs import MemberOrder, numeric_support
 from .language import nodes as n
@@ -2282,12 +2292,9 @@ class Resolver:
             )
         if name in SIDES:
             if not base.stored:
-                self.fail(
-                    'flow_end',
-                    f'{".".join(base.steps) or name} is no stored number: a store has an outflow and an '
-                    'inflow',
-                    node,
-                )
+                # Refused at the read, inside its line (`check.no_endpoint`): the checker places a
+                # refusal at the first word of a line.
+                self.fail(*no_endpoint(written_as(node), '.'.join(base.steps) or name), node)
             return Read(base.start, steps, self.projected(EndOf(self.per_hour(inner)), kind, name, node))
         if isinstance(inner, Dist) and name in ('mean', 'std'):
             if not isinstance(inner.of, Num):
@@ -3011,15 +3018,18 @@ class Resolver:
                 and isinstance(found[1], n.Quantity)
             ):
                 return self.quantity(1, found[1], self.scope_of(owner)).type
-        for end in (node.source, node.sink):
+        for side, end in (('source', node.source), ('sink', node.sink)):
             if end not in (('SOURCE',), ('SINK',)):
-                return self.per_hour(self.store(end, owner, node).type)
-        self.fail('flow_units', f'flow {node.name}: SOURCE -> SINK needs a rate written with its unit', node)
+                return self.per_hour(self.store(end, owner, node, f'the {side} of {node.name!r}').type)
+        self.fail(*unitless_rate(node.name), node)
 
-    def store(self, end, owner, node):
-        """The `Read` of the stored number that an end of a flow names, in the scope of the flow's
+    def store(self, end, owner, node, what):
+        """The `Read` of the number that an end of a flow (`what`) names, in the scope of the flow's
         owner: a store of its own member (`this.water`), through links (`this.origin.power`), of a
-        named member (`reservoir.water`, `sites.junction.power`) or of the top level."""
+        named member (`reservoir.water`, `sites.junction.power`) or of the top level. The rates of a
+        flow are its ends' unit per time (`rate`), so an end that is no number is refused here, by the
+        program's rules (`check.parameter_end`, `check.no_store`); that a number is a store, and no
+        parameter, the program's checker refuses."""
         written = n.Name(end[0], line=node.line, column=node.column)
         for name in end[1:-1]:
             written = n.Member(written, name, line=node.line, column=node.column)
@@ -3028,23 +3038,13 @@ class Resolver:
         if len(end) > 1:
             kind = found.type.of if isinstance(found.type, Many) else found.type
             if isinstance(kind, Ent) and f'{kind.template}.{end[-1]}' not in self.syntax:
-                self.fail('flow_end', f'{spelled} is no stored number of {kind.template}', node)
+                self.fail(*no_store('flow_end', what, spelled), node)
             found = self.step(found, end[-1], node)
-        if isinstance(found.type, Many):
-            self.fail('flow_end', f'{spelled} is a projection: an end of a flow is one stored number', node)
-        if found.start[0] == 'local' and not found.steps and isinstance(self.syntax[found.part][1], n.Param):
-            self.fail(
-                'parameter_end',
-                f'{spelled} is a parameter, a value copy that holds no stock: an event that takes from a store '
-                'takes its entity, as source: Tank, and uses source.water (D13)',
-                node,
-            )
-        if not found.stored:
-            self.fail(
-                'flow_end',
-                f'{spelled} is no stored number: a flow ends at a stored value, SOURCE or SINK',
-                node,
-            )
+        if not isinstance(found.type, Num):
+            local = found.start[0] == 'local' and not found.steps
+            if local and isinstance(self.syntax[found.part][1], n.Param):
+                self.fail(*parameter_end(what, spelled), node)
+            self.fail(*no_store('flow_end', what, spelled), node)
         return found
 
     def flow(self, path, owner, node):
@@ -3055,19 +3055,11 @@ class Resolver:
             return self.legs(path, owner, node)
         rate = self.rate(owner, node)
         ends = []
-        for end in (node.source, node.sink):
+        for side, end in (('source', node.source), ('sink', node.sink)):
             if end in (('SOURCE',), ('SINK',)):
                 ends.append(end[0])
                 continue
-            store = self.store(end, owner, node)
-            if self.per_hour(store.type).dimension != rate.dimension:
-                self.fail(
-                    'flow_units',
-                    f'flow {node.name}: its ends and its rates are of two dimensions '
-                    f'({store.type} against {rate}; a rate is its stock per time)',
-                    node,
-                )
-            ends.append(store)
+            ends.append(self.store(end, owner, node, f'the {side} of {node.name!r}'))
         route = node.arrow == '<->'
         settings = {}
         for item in node.properties:
@@ -3131,7 +3123,7 @@ class Resolver:
         end = ends[0] if name == 'source' else ends[1]
         if end in (('SOURCE',), ('SINK',)):
             self.fail('flow_end', f'the {name} of {flow.flow} is {end[0]}, which holds nothing to read', node)
-        store = self.store(end, owner, node)
+        store = self.store(end, owner, node, f'the {name} of {flow.flow}')
         if owner in self.scopes:
             # A flow of an occurrence: inside its event its ends are read as written there.
             if base.start[0] != 'local':

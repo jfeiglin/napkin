@@ -490,48 +490,56 @@ def test_a_setting_or_a_read_of_an_endpoint_is_refused_with_its_code(settings, r
     assert words in found.message, found
 
 
+# Each refusal by its code and its place; `words`, where the test gives them, are in its message.
 @pytest.mark.parametrize(
-    ('text', 'code', 'line', 'words'),
+    ('text', 'code', 'line', 'column', 'words'),
     [
         (
             'tank:\n    input water: L = 10\n        outflow.capacity = 1 L/h\n',
             'property',
             3,
+            0,
             'no stored number',
         ),
         (
             'tank:\n    input water: L = 10\n    x = formula(this.water.outflow.actual_rate)\n',
             'flow_end',
             3,
+            27,
             'no stored number',
         ),
         (
             'Tank:\n    water: L = 10\nsink:\n    flow f: Tank.instances.water -> SINK\n        request = 1 L/h\n',
             'flow_end',
             4,
-            'is a projection',
+            5,
+            None,
         ),
         (
             'tank:\n    input water: L = 10\n    flow f: this.water -> SINK\n        request = 1 L/h\n',
             'flow_end',
             3,
+            5,
             'no stored number',
         ),
         (
             'tank:\n    water: L = 10\n    flow f: this.water -> SINK\n        outflow.capacity = 1 L/h\n',
             'property',
             4,
+            9,
             'takes request and capacity',
         ),
         (
             'Place:\n    power: Wh = 0\nRoute:\n    origin: Place\n    flow f: this.origin.pwr -> SINK\n',
             'flow_end',
             5,
-            'this.origin.pwr is no stored number of Place',
+            5,
+            None,
         ),
         (
             'Place:\n    power: Wh = 0\nRoute:\n    origin: Place\n    flow f: this.orign.power -> SINK\n',
             'unknown_name',
+            5,
             5,
             'did you mean origin',
         ),
@@ -539,10 +547,12 @@ def test_a_setting_or_a_read_of_an_endpoint_is_refused_with_its_code(settings, r
             'tank:\n    water: L = 10\n    flow f: this.water -> pump.water\n',
             'unknown_name',
             3,
+            5,
             'names nothing',
         ),
     ],
 )
-def test_a_wrong_end_of_a_flow_is_refused_with_its_code(text, code, line, words):
+def test_a_wrong_end_of_a_flow_is_refused_with_its_code(text, code, line, column, words):
     found = refused(text, code, line)
-    assert words in found.message, found
+    assert found.column == column, found
+    assert words is None or words in found.message, found

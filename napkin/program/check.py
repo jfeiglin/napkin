@@ -346,12 +346,7 @@ class Resolver:
                 'of collections is no collection: reduce it on the member, then reduce that value',
             )
         elif following.kind == 'endpoint' and found.part.kind != p.STATE:
-            self.fail(
-                'flow_end',
-                where,
-                f'`{spelled(path)}`: {found.part.name} is no stored number: a store has an outflow and an '
-                'inflow',
-            )
+            self.fail(*_at(where, no_endpoint(spelled(path), found.part.name)))
         elif following.kind == 'property' and following.name in ('mean', 'std') and _categorical(found):
             self.fail(
                 'type',
@@ -1084,6 +1079,29 @@ def fixed_end(target):
     return 'fixed_write', f'the ends of a flow are fixed for the run: `{target}`'
 
 
+def no_store(code, what, end):
+    """An end of a flow or of a move (`what`) that is no stored number. The rates of a flow are the
+    unit of its ends per time, so the analysis refuses an end that is no number before the program
+    exists."""
+    return code, f'{what}, `{end}`, is no stored number'
+
+
+def parameter_end(what, end):
+    """An end of a flow that is a parameter of an event: a value copy, which holds no stock."""
+    return 'parameter_end', f'{what}, `{end}`, is a parameter: pass the entity and use its field (D13)'
+
+
+def no_endpoint(path, name):
+    """The outflow or the inflow of a value that is no stored number."""
+    return 'flow_end', f'`{path}`: {name} is no stored number: a store has an outflow and an inflow'
+
+
+def unitless_rate(flow):
+    """A flow whose rates have no unit: no end is a store and no setting is written with its unit.
+    The analysis gives a flow the type of its rates, so it refuses one with none."""
+    return 'flow_units', f'{flow!r} needs the unit of its rates'
+
+
 class _Checker(Resolver):
     """The checks of `check`, over every part of one program, with the writers of each value."""
 
@@ -1474,14 +1492,10 @@ class _Checker(Resolver):
             and value in scope.event.params
             and found.owner is scope.event
         ):
-            self.fail(
-                'parameter_end',
-                where,
-                f'{what}, `{spelled(end)}`, is a parameter: pass the entity and use its field (D13)',
-            )
+            self.fail(*_at(where, parameter_end(what, spelled(end))))
             return None
         if value is None or found.many or value.kind != p.STATE or not isinstance(value.type, p.Number):
-            self.fail(code, where, f'{what}, `{spelled(end)}`, is no stored number')
+            self.fail(*_at(where, no_store(code, what, spelled(end))))
             return None
         return found
 
@@ -1489,7 +1503,7 @@ class _Checker(Resolver):
         """The unit of a flow's rates is its ends' unit per time; two ends have one dimension."""
         rate = self.unit(flow.unit, where) if flow.unit else None
         if not flow.unit:
-            self.fail('flow_units', where, f'{flow.name!r} needs the unit of its rates')
+            self.fail(*_at(where, unitless_rate(flow.name)))
         stores = [self.unit(unit, where) for unit in units]
         stores = [unit for unit in stores if unit is not None]
         if len(stores) == 2 and not stores[0].compatible(stores[1]):
