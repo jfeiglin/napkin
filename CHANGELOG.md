@@ -405,6 +405,9 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   their rates makes its own instant of local sharing, and its notes did not go to the trace. Now the
   trace shows each note of the sharing at the start of each segment, with the flags that hold there:
   an entry `settle` of a flow of the part (E2).
+- Fixed: each answer of a declared solver shows in the trace the branch inputs and the notes of rule E
+  of its own problem. Before, it showed those of the last problem that the solver formed, which can be
+  a problem with a store released that the solver did not answer (E2).
 - Removed: rule T, the order of the claims across a coupled part (`network.claim_order`, `Claim`, and
   the supply and room depths of the stores), from the engine and from the reference interpreter. The
   row of docs/known-issues.md on the sweeps of rule E goes, and a row on the limit of the exact search

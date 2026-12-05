@@ -14,9 +14,11 @@ A solver decides only the rates that it names (the owner's rule after G2): a flo
 that it does not name keeps its endpoints' local sharing, and a relation on such a flow is refused by
 name. Where rule E gives such flows a state with a note (the greatest, that of one class at each
 endpoint, or that of the sweeps past the limit of the search), the trace shows the note with the
-answer of the solver, as it does for local sharing. A store that the answer moves off its bound is
-released at once and the problem solved again. The polish of an answer is relative to each unknown's
-own size: a small requested delivery survives it, and an idle pipe with a small capacity stays idle.
+answer of the solver, as it does for local sharing: the note of the problem of that answer, not of a
+problem with a store released that the solver formed and did not answer. A store that the answer
+moves off its bound is released at once and the problem solved again. The polish of an answer is
+relative to each unknown's own size: a small requested delivery survives it, and an idle pipe with a
+small capacity stays idle.
 
 The expected numbers are worked by hand from the rules of the spec: the staffing solver of
 "Allocating staff hours" gives care 70% of the staff hours (outreach at its minimum, 30%), and fair
@@ -772,6 +774,50 @@ def test_the_note_of_one_class_at_the_flows_that_a_solver_does_not_name_is_in_th
     assert note.startswith(sharing.ONE_CLASS_NOTE)
     names = ('tank.water', 'junction.water', 'pipes.first', 'pipes.second', 'pipes.up', 'pipes.drain')
     assert all(name in note for name in names)
+
+
+def test_the_trace_shows_the_notes_of_the_problem_of_the_answer_not_of_a_released_problem():
+    """The ring of two empty tanks, whose pipes ask 1 L/h within 1/2 L/h, and a fill of the first tank
+    that the solver names, which asks and carries at most `asked`. At 0 h the fill carries nothing: the
+    ring has the greatest state of rule E, with its note. At 1 h an event sets `asked` to 1 L/h: the
+    solver fills the first tank, which leaves its bound (no note). In the next round of the same time,
+    a second event sets `asked` to 0 again. The first tank is still empty, so it is on its bound again,
+    and the kept answer moves it off: the solver forms the problem with it released, which is not the
+    problem of the kept answer, and then solves the problem with it held (`DeclaredWay._settled`). That
+    answer holds the tank, and the ring has its greatest state again. The trace shows the note of that
+    problem with the answer, and not the notes of the released problem, which has none: an entry
+    `settle` of the first flow of the part, at 0 h and in the second round at 1 h."""
+    b = Builder(UNITS)
+    first = b.entity('first', value('water', 'L', 0, lower=0, upper=10))
+    second = b.entity('second', value('water', 'L', 0, lower=0, upper=10))
+    asked = formula(this.asked)
+    pipes = b.entity(
+        'pipes',
+        value('asked', 'L/h', 0),
+        flow('fill', SOURCE, first.water, request=asked, capacity=asked),
+        flow('there', first.water, second.water, request=q(1, 'L/h'), capacity=q(0.5, 'L/h')),
+        flow('back', second.water, first.water, request=q(1, 'L/h'), capacity=q(0.5, 'L/h')),
+        event('open', after(q(1, 'h'), assign(this.asked, q(1, 'L/h')), start(this.shut))),
+        event('shut', after(q(0, 'h'), assign(this.asked, q(0, 'L/h')))),
+    )
+    b.entity(
+        'provider', solver('plan', given('fill', named('pipes').fill), solve_for(local.fill.actual_rate))
+    )
+    b.setup(start(pipes.open))
+    program = b.finish()
+    record = run(program, Configuration(Request(2)))
+    assert record.failure is None
+    answered = [(entry.t, entry.round) for entry in record.entries('solve', 'provider.plan')]
+    assert answered == [(0, 0), (1, 1), (1, 2)]
+    for name, rate in (('fill', 0), ('there', 0.5), ('back', 0.5)):
+        assert values(record, program, f'pipes.{name}.actual_rate', (0, 1, 1.5)) == (rate, rate, rate)
+    entries = [entry for entry in record.entries('settle') if entry.detail('sharing')]
+    assert [(entry.t, entry.round) for entry in entries] == [(0, 0), (1, 2)]
+    for entry in entries:
+        assert entry.part == 'pipes.fill'
+        note = entry.detail('sharing')
+        assert note.startswith(sharing.GREATEST_NOTE)
+        assert all(name in note for name in ('first.water', 'second.water', 'pipes.there', 'pipes.back'))
 
 
 def test_flows_that_a_solver_does_not_name_can_leave_its_rows_no_answer_and_the_run_stops_by_name():

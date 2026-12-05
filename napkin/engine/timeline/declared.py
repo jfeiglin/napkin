@@ -154,22 +154,28 @@ class DeclaredWay(Way):
 
     def answer(self, t, lower, upper):
         """The answer of the problem at time t with the stores flagged on their bounds: (the value of
-        each flow, {result: value}). A problem equal to the one that the solver answered last is not
-        solved again. Used at the trial states of a moving set (`MovingDeclared`), which traces its
-        own solves."""
-        problem, arrays, signature = self._formed(t, lower, upper)
+        each flow, {result: value}, what the trace shows with it: `_formed`). A problem equal to the
+        one that the solver answered last is not solved again. Used at the trial states of a moving set
+        (`MovingDeclared`), which traces its own solves."""
+        problem, arrays, signature, traced = self._formed(t, lower, upper)
         last = self.run.ways.last.get(self.declared.id)
         if last is not None and last[0] == signature:
-            return self._values(arrays, last[1])
+            return *self._values(arrays, last[1]), traced
         x = self._solved(t, problem, arrays)
         self.run.ways.last[self.declared.id] = (signature, x)
-        return self._values(arrays, x)
+        return *self._values(arrays, x), traced
 
     def _formed(self, t, lower, upper):
-        """(the problem at time t with the stores flagged on their bounds, its arrays, its digest)."""
+        """(the problem at time t with the stores flagged on their bounds, its arrays, its digest, and
+        what the trace shows with its answer: the branch inputs that the problem read, where its
+        settings branch, and the notes of rule E at the flows that the solver does not name;
+        `_trace_answer`). The former holds these of the last problem that it formed only, so each
+        answer keeps those of its own problem. A checkpoint holds the digest as data (`saved.py`)."""
+        former = self.former
         problem = self._problem(t, lower, upper)
         arrays = problem.arrays()
-        return problem, arrays, _signature(arrays)  # a digest: a checkpoint holds it as data (`saved.py`)
+        traced = (tuple(sorted(former.consulted)) if former.conditional else None, tuple(former.kept_notes))
+        return problem, arrays, _signature(arrays), traced
 
     def _problem(self, t, lower, upper):
         """The problem at time t with the stores flagged on their bounds (`Former.problem`). A value
@@ -233,13 +239,13 @@ class DeclaredWay(Way):
         changed = self._publish(t, *answer)
         return self._lines(t, low, high, forced), changed
 
-    def _trace_answer(self, t, *, solved):
+    def _trace_answer(self, t, traced, *, solved):
         """Keep the branch inputs of committed answers, including a change that reuses the same LP, and
         each note of rule E at the flows that the solver does not name (`Former.kept_notes`), as the
-        lines keep theirs (`Lines._noted`)."""
+        lines keep theirs (`Lines._noted`): those of the problem of the answer (`traced`, `_formed`)."""
         declared = self.declared
+        reads, notes = traced
         if self.former.conditional:
-            reads = tuple(sorted(self.former.consulted))
             if not solved and self._last_reads is None:
                 # A rebuilt way may reuse a checkpoint's answer at its first instant.
                 self._last_reads = next(
@@ -258,7 +264,7 @@ class DeclaredWay(Way):
             self._last_reads = reads
         elif solved:
             self.recorder.entry(t, 'solve', declared.origin, declared.member)
-        for flow, words in self.former.kept_notes:
+        for flow, words in notes:
             self.recorder.entry(t, 'settle', flow, sharing=words)
 
     def _settled(self, t, low, high):
@@ -274,26 +280,34 @@ class DeclaredWay(Way):
 
         The solver keeps the problem that it settled on and its answer (`Ways.last`), which serve
         again, unsolved, where the problem is that one, as formed or with the bounds released that
-        the kept answer moves off. A solve that runs is traced once, as one of the run's. Gives
-        the answer (flows, results) and the lower and upper faces retained by that answer."""
+        the kept answer moves off. A solve that runs is traced once, as one of the run's, with the
+        branch inputs and the notes of the problem of its answer (`_formed`), not of a problem formed
+        after it. Gives the answer (flows, results) and the lower and upper faces retained by that
+        answer."""
         ways, sid = self.run.ways, self.declared.id
-        problem, arrays, signature = self._formed(t, low, high)
+        problem, arrays, signature, traced = self._formed(t, low, high)
         last = ways.last.get(sid)
         # A kept answer of other unknowns (a flow joined or left since) answers no problem here.
         if last is not None and len(last[1]) == len(arrays.keys):
             answer = self._values(arrays, last[1])
             leaving = self._moved(answer[0], low ^ high, low, inward=True)
             if last[0] == signature:
-                self._trace_answer(t, solved=False)
+                self._trace_answer(t, traced, solved=False)
                 return answer, low & ~leaving, high & ~leaving
-            if leaving.any() and self._formed(t, low & ~leaving, high & ~leaving)[2] == last[0]:
-                self._trace_answer(t, solved=False)
-                return answer, low & ~leaving, high & ~leaving
+            if leaving.any():
+                released = self._formed(t, low & ~leaving, high & ~leaving)
+                if released[2] == last[0]:
+                    self._trace_answer(t, released[3], solved=False)
+                    return answer, low & ~leaving, high & ~leaving
         x = self._solved(t, problem, arrays)
         # The release rule of every method (`surfaces.held_flags`), with the problem formed and solved
         # again whenever the flags change. A store on both of its bounds stays there.
         pinned = low & high
-        solved = {'flags': (low.copy(), high.copy()), 'answer': (signature, x, self._values(arrays, x))}
+        solved = {
+            'flags': (low.copy(), high.copy()),
+            'answer': (signature, x, self._values(arrays, x)),
+            'traced': traced,
+        }
 
         def nets(one_low, one_high, watched):
             full_low, full_high = one_low | pinned, one_high | pinned
@@ -303,6 +317,7 @@ class DeclaredWay(Way):
                 found = self._solved(t, again[0], again[1])
                 solved['flags'] = (full_low.copy(), full_high.copy())
                 solved['answer'] = (again[2], found, self._values(again[1], found))
+                solved['traced'] = again[3]
             return self._face_rates(solved['answer'][2][0], watched, publish=True)
 
         one_low, one_high = held_flags(
@@ -311,7 +326,7 @@ class DeclaredWay(Way):
         low, high = one_low | pinned, one_high | pinned
         signature, x, (flows, results) = solved['answer']
         ways.last[sid] = (signature, x)
-        self._trace_answer(t, solved=True)
+        self._trace_answer(t, solved['traced'], solved=True)
         return (flows, results), low, high
 
     def _who(self):
@@ -832,7 +847,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         untraced solve there, with the stores flagged on their bounds as the segment holds them."""
         self.trial, self.former.accepted = self._held(y), False
         try:
-            flows, results = self.answer(float(t), self.low, self.high)
+            flows, results, _ = self.answer(float(t), self.low, self.high)
             return flows, results, self._net(flows), self.former.requests
         finally:
             self.trial, self.former.accepted = None, True
@@ -931,8 +946,8 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                 self.trial = None
 
         self.low, self.high = held_flags(self.low, self.high, nets, lambda i: self.stores[i], *self._who())
-        flows, results = answered['answer']
-        self._trace_answer(t, solved=True)
+        flows, results, traced = answered['answer']
+        self._trace_answer(t, traced, solved=True)
         changed = self._publish(t, flows, results)
         if self.held_problem:
             self.amounts.held_solution(self.physical_rates(flows), t)
