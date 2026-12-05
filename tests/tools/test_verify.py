@@ -216,49 +216,23 @@ def test_a_capture_keeps_each_checkpoint_as_the_process_that_loads_its_file_sees
     assert isinstance(data['saved'], str)
 
 
-def left_out(data):
-    """JSON as a capture of the first version wrote it: a manifest or a configuration without its method
-    when the engine chooses it, and without its residues and its coverage note when it has none."""
-    if isinstance(data, list):
-        return [left_out(item) for item in data]
-    if not isinstance(data, dict):
-        return data
-    data = {name: left_out(item) for name, item in data.items()}
-    if data.get('$') in ('Manifest', 'Configuration'):
-        for name in ('method', 'residues', 'unchecked_time_rates'):
-            if name in data and not data[name]:
-                del data[name]
-    return data
-
-
-def first_version(text):
-    head, newline, body = text.rpartition('\n')
-    return head + newline + json.dumps(left_out(json.loads(body)), separators=(',', ':'))
-
-
-def test_a_capture_of_the_first_version_reads_with_the_fields_that_it_left_out(tmp_path, captured):
-    old = {name: value for name, value in captured.items() if name != 'capture'}
-    old = {
-        **old,
-        'record': first_version(old['record']),
-        'resumed': first_version(old['resumed']),
-        'checkpoints': [first_version(text) for text in old['checkpoints']],
-    }
-    assert old['record'] != captured['record']
-    write(tmp_path, old, captured['case'])
-    found = verify._load(verify._file(tmp_path, captured['case']))
-    for name in ('record', 'resumed', 'checkpoints'):
-        assert found[name] == captured[name]
+def test_the_comparisons_read_a_capture_of_this_version_only(tmp_path, captured):
+    write(tmp_path / 'this', captured, captured['case'])
+    assert verify._load(verify._file(tmp_path / 'this', captured['case'])) == captured
+    # The first version wrote no version.
+    first = {name: value for name, value in captured.items() if name != 'capture'}
+    write(tmp_path / 'first', first, captured['case'])
+    with pytest.raises(SystemExit):
+        verify._load(verify._file(tmp_path / 'first', captured['case']))
 
 
 def test_an_exact_difference_gives_its_size_and_a_broken_rule_is_a_difference_in_each_mode(captured):
     (kind, text), *_ = verify.compare_one(captured, edited(captured, raised), exact=True)[0]
     assert kind == 'value' and text.startswith('record: history tank.water, piece ')
     assert '(its value by ' in text
-    old = {key: value for key, value in captured.items() if key != 'invariants'}  # a capture before the rules
     bad = {**captured, 'invariants': ['conservation tank.water at 0 h: off']}
     for exact in (False, True):
-        assert verify.compare_one(old, bad, exact)[0] == [
+        assert verify.compare_one(captured, bad, exact)[0] == [
             ('invariant', 'invariant conservation tank.water at 0 h: off')
         ]
         assert verify.compare_one(bad, bad, exact)[0] == [
