@@ -52,6 +52,7 @@ from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
 
+from ...core.errors import digits
 from ...core.units import rational
 from ...program import parts as p
 from ...program.artifact import RECORDS, Artifact, ArtifactError, Sections
@@ -88,7 +89,7 @@ class Stopped(Exception):
     """A hit that stops the run: its `Stop`."""
 
     def __init__(self, stop):
-        super().__init__(f'stopped before {stop.at} at t = {stop.t:g} h')
+        super().__init__(f'stopped before {stop.at} at t = {digits(stop.t)} h')
         self.stop = stop
 
 

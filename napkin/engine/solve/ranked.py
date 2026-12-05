@@ -32,6 +32,7 @@ from __future__ import annotations
 import numpy as np
 import scipy.sparse as sp
 
+from ...core.errors import digits
 from ..numerics import HIGHS_FEASIBILITY, HIGHS_TIGHT, RANKED_DUAL
 from .failures import INFEASIBLE, NUMERICAL, UNBOUNDED, SolveFailure
 from .kept import AT_LOWER, AT_UPPER, AT_ZERO, BASIC, OPTIMAL, Kept, Status
@@ -107,7 +108,7 @@ def solve(kept, step, first=False):
         raise SolveFailure(
             NUMERICAL,
             step,
-            f'the optimum of HiGHS misses the program by {run.missed:.1e} of the size of its terms on a '
+            f'the optimum of HiGHS misses the program by {digits(run.missed)} of the size of its terms on a '
             f'program of {kept.m} rows and {kept.n} columns',
             reached,
         )

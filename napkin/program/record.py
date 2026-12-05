@@ -73,6 +73,7 @@ from dataclasses import dataclass, field, fields, replace
 from functools import cached_property
 from typing import Any
 
+from ..core.errors import digits
 from .config import Numerics
 from .refs import Number
 
@@ -335,11 +336,11 @@ class Record:
         if stop is None:
             return None
         if stop.kind == 'failure' and stop.detail('budget') is not None:
-            return f'the record stops at {float(stop.t):g} h: {stop.detail("message")}'
+            return f'the record stops at {digits(stop.t)} h: {stop.detail("message")}'
         if stop.kind == 'failure':
-            return f'the run failed at {float(stop.t):g} h: {stop.detail("message") or "the run failed"}'
+            return f'the run failed at {digits(stop.t)} h: {stop.detail("message") or "the run failed"}'
         return (
-            f'the run stopped at {float(stop.t):g} h at the breakpoint {stop.detail("breakpoint")}, '
+            f'the run stopped at {digits(stop.t)} h at the breakpoint {stop.detail("breakpoint")}, '
             f'before {stop.part}'
         )
 
@@ -349,7 +350,7 @@ class Record:
         stop = self.stop
         if stop is None or time < stop.t or (time == stop.t and stop.detail('budget') is None):
             return None
-        return Unavailable(f'{self.stopped()}: the record holds no value at {float(time):g} h')
+        return Unavailable(f'{self.stopped()}: the record holds no value at {digits(time)} h')
 
     def unavailable(self, key, time):
         """Why the record holds no value of a key at a time (see the module): a time before the run
@@ -357,9 +358,12 @@ class Record:
         when it holds one. Every reader asks this first."""
         time = float(time)
         if time < 0:
-            return f'the record holds no value at {time:g} h: the run starts at 0 h'
+            return f'the record holds no value at {digits(time)} h: the run starts at 0 h'
         if time > self.manifest.horizon:
-            return f'the record holds no value at {time:g} h: it reaches to its horizon, {float(self.manifest.horizon):g} h'
+            return (
+                f'the record holds no value at {digits(time)} h: it reaches to its horizon, '
+                f'{digits(self.manifest.horizon)} h'
+            )
         later = self.after(time)
         if later is not None:
             return later.reason

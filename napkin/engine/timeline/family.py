@@ -35,7 +35,7 @@ import math
 import numpy as np
 
 from ...core import arrays
-from ...core.errors import ExpressionError
+from ...core.errors import ExpressionError, digits
 from ...core.fold import walked
 from .. import sharing
 from ..allocation import StockFaces
@@ -137,7 +137,7 @@ class Columns:
                 continue
             if each in waiting:
                 raise SimulationError(
-                    f'{each}: a value that reads itself at t = {t:g} h', kind='reads_itself'
+                    f'{each}: a value that reads itself at t = {digits(t)} h', kind='reads_itself'
                 )
             try:
                 if isinstance(each, tuple):  # a column of a formula that rows share (`_at`)
@@ -287,7 +287,7 @@ class Family(Way):
             asked[self.capped] = np.minimum(asked[self.capped], capacities)
         if not np.all(np.isfinite(asked)):
             bad = [self.flows[k] for k in np.flatnonzero(~np.isfinite(asked))]
-            raise SimulationError(f'Nonfinite flow rates at {t:g} h: {bad}', kind='bad_setting')
+            raise SimulationError(f'Nonfinite flow rates at {digits(t)} h: {bad}', kind='bad_setting')
         if np.any(asked < 0):
             plan = self.plan
             of = [plan.flows[name].rate for name in self.flows]

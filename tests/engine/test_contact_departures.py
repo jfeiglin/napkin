@@ -6,6 +6,7 @@ from fractions import Fraction as F
 
 import pytest
 
+from napkin.core.errors import digits
 from napkin.engine import read
 from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.program.build import (
@@ -122,7 +123,7 @@ def test_consumed_contacts_have_the_same_departure_in_each_engine(case, gap, pat
             kind = 'upper bound' if bound else 'switch'
             assert (name, comparison, tolerance) == (
                 e.part,
-                f'{kind} of {e.part} and the moment at {float(at):g} h',
+                f'{kind} of {e.part} and the moment at {digits(at)} h',
                 config.numerics.crossing,
             )
             assert delta == e.detail('located') - e.t

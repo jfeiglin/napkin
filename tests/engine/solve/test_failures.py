@@ -18,6 +18,7 @@ from fractions import Fraction as F
 import numpy as np
 import pytest
 
+from napkin.core.errors import digits
 from napkin.engine.solve import (
     DISTANCE_BUDGET,
     DROPPED,
@@ -298,7 +299,8 @@ def test_an_optimum_whose_values_miss_the_program_stops_by_name(monkeypatch):
     assert (stopped.name, stopped.step) == (NUMERICAL, 'fair sharing, tier 0')
     # at t* = 1/3, a = b = 2 W; a read as 3 W misses a + b <= 4 W by 1 W of 1 + 3 + 2, its size
     assert stopped.reached == {'status': 'kOptimal', 'missed': pytest.approx(1 / 6), 'rows': 5, 'columns': 4}
-    assert 'misses the program by 1.7e-01 of the size of its terms on a program of 5 rows' in str(stopped)
+    missed = digits(stopped.reached['missed'])
+    assert f'misses the program by {missed} of the size of its terms on a program of 5 rows' in str(stopped)
 
 
 def test_unknown_failure_names_are_refused():

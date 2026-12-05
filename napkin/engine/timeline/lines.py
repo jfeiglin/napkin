@@ -41,6 +41,7 @@ import math
 import numpy as np
 
 from ...core import expr as nodes
+from ...core.errors import digits
 from .. import sharing
 from ..allocation import StockFaces
 from ..continuous.transfers import HeldAmounts
@@ -246,7 +247,8 @@ class Lines(Way):
                     else f'{self.stores[where[1]]}.{SIDES[where[0]]}'
                 )
                 raise SimulationError(
-                    f'{part}: a {what} that is {numbers[tuple(where)]:g} at {t:g} h', kind='bad_setting'
+                    f'{part}: a {what} that is {digits(numbers[tuple(where)])} at {digits(t)} h',
+                    kind='bad_setting',
                 )
         return Asked(request, capacity, end_request, end_capacity)
 
@@ -333,7 +335,7 @@ class Lines(Way):
                 slope = held_net(slope, inflow + outflow, lambda: (incoming, outgoing))
                 if (low and slope < 0) or (high and slope > 0):
                     raise SimulationError(
-                        f'{self.stores[s]}: local sharing moves it past its bound at {t:g} h',
+                        f'{self.stores[s]}: local sharing moves it past its bound at {digits(t)} h',
                         kind='past_bound',
                     )
                 if slope != 0.0 and (instant.lower[s] or instant.upper[s]):
@@ -513,7 +515,7 @@ def asked_of(net, raw, t, *, accepted, within=None, authored=None):
     if not np.isfinite(raw).all():
         k = int(np.flatnonzero(~np.isfinite(raw))[0])
         raise SimulationError(
-            f'{net.connections[k]}: a request that is {raw[k]:g} at {t:g} h', kind='bad_setting'
+            f'{net.connections[k]}: a request that is {digits(raw[k])} at {digits(t)} h', kind='bad_setting'
         )
     request = requests(
         raw, t, net.connections, accepted=accepted, within=within, exempt=exempt_of(net), authored=authored

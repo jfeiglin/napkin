@@ -60,6 +60,7 @@ from fractions import Fraction
 import numpy as np
 from scipy.optimize import brentq
 
+from ..core.errors import digits
 from .failures import SimulationError
 from .numerics import DIFFERENCE_ROUNDOFF, PREDICTION_HALVINGS, ROOT_TOLERANCE
 
@@ -326,7 +327,7 @@ class _Search:
                 raise SimulationError(
                     f'the first contact of {self.name} cannot be certified: its difference stays within '
                     f'the roundoff of its threshold through {PREDICTION_HALVINGS} halvings of a step from '
-                    f't = {s:g} h; compare a value that moves away from its threshold, or use an '
+                    f't = {digits(s)} h; compare a value that moves away from its threshold, or use an '
                     'inspection schedule',
                     kind='contact_uncertified',
                 )

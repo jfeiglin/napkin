@@ -95,6 +95,7 @@ import scipy.sparse as sp
 from scipy.sparse.csgraph import breadth_first_order, maximum_bipartite_matching
 from scipy.sparse.linalg import splu
 
+from ...core.errors import digits
 from ..numerics import (
     DISTANCE_BOUND_WEIGHT,
     DISTANCE_EXACT_ROUNDS,
@@ -188,13 +189,13 @@ def stage(A, row_lower, row_upper, lower, upper, target, weight, budgets, what):
         j = int(broken[np.argmax(past[broken])])
         reached.update({'coordinate': j, 'past': float(past[j])})
         raise SolveFailure(
-            NUMERICAL, step, f'the QP of HiGHS left coordinate {j} {past[j]:.1e} past its bound', reached
+            NUMERICAL, step, f'the QP of HiGHS left coordinate {j} {digits(past[j])} past its bound', reached
         )
     if status == Status.kIterationLimit:
         raise SolveFailure(
             DISTANCE_BUDGET,
             step,
-            f'the method did not converge in {newton} Newton steps (residual {residual:.1e}) '
+            f'the method did not converge in {newton} Newton steps (residual {digits(residual)}) '
             f'and the QP did not finish in {budgets.qp_iterations} iterations',
             reached,
         )

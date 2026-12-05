@@ -64,6 +64,7 @@ import numpy as np
 
 from ..core import expr as nodes
 from ..core.derivatives import ONE, TABLE, ZERO
+from ..core.errors import digits
 from ..core.fold import PARTS, fold
 from ..core.units import rational
 from ..expressions import ExpressionError, names_in
@@ -434,12 +435,12 @@ def equivalent_control(sides, at, pairs):
         names = ', '.join(map(text, pairs))
         if found is not None:
             said = (
-                f'their alphas would be {", ".join(f"{x:.6g}" for x in found)}, and each must be from 0 to 1'
+                f'their alphas would be {", ".join(digits(x) for x in found)}, and each must be from 0 to 1'
             )
         elif condition * EPSILON < 1:
             said = (
-                f'the condition number of the matrix of their equivalent control is {condition:.3g}, above '
-                f'{SLIDING_CONDITION:g}'
+                f'the condition number of the matrix of their equivalent control is {digits(condition)}, above '
+                f'{digits(SLIDING_CONDITION)}'
             )
         else:
             said = 'the matrix of their equivalent control is singular'

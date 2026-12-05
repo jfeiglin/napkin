@@ -43,6 +43,7 @@ from pathlib import Path
 import pytest
 
 from napkin import store
+from napkin.core.errors import digits
 from napkin.engine.timeline import Plan, Run, dumps, read, run
 from napkin.model.compile import compile_text
 from napkin.program.artifact import Artifact, value_of
@@ -379,7 +380,8 @@ GUARDED = """
     crew.watch.start()
     """
 STAGE = Breakpoint('crew.watch.step[0]')
-# A write by a statement, and one by a flow that the stage opens.
+# A write by a statement, and one by a flow that the stage opens. The flow fails once it has carried
+# 1e-10 L, 1e-10 h after 3 h, a time that the message writes with its digits.
 GUARDED_WRITES = {
     'statement': (
         'job.size = 1 L',
@@ -388,8 +390,8 @@ GUARDED_WRITES = {
     ),
     'flow': (
         'pipe.request = 1 L/h',
-        'the flow crew.watch#0.pipe carries 1 L/h into crew.repair#0.batch at t = 3 h: crew.repair#0.batch '
-        'belongs to the finished occurrence crew.repair#0, which is frozen',
+        f'the flow crew.watch#0.pipe carries 1 L/h into crew.repair#0.batch at t = {digits(3 + 1e-10)} h: '
+        'crew.repair#0.batch belongs to the finished occurrence crew.repair#0, which is frozen',
     ),
 }
 

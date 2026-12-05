@@ -66,7 +66,7 @@ from copy import copy
 
 from ...core import expr as nodes
 from ...core.comparisons import Comparisons, band_width, collapsed_interval
-from ...core.errors import ExpressionError
+from ...core.errors import ExpressionError, digits
 from ...core.fold import walked
 from ...expressions import evaluate
 from ...program.checkpoint import CheckpointError
@@ -741,7 +741,7 @@ class Run:
                         continue
                     if each in waiting:
                         raise SimulationError(
-                            f'{each}: a value that reads itself at t = {t:g} h', kind='reads_itself'
+                            f'{each}: a value that reads itself at t = {digits(t)} h', kind='reads_itself'
                         ) from None
                     try:
                         known[each] = yield self._derived(each, t, tx, known, waiting, region, observations)

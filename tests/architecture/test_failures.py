@@ -2,8 +2,9 @@
 
 A run stops with a `SimulationError` whose kind is one of `KINDS`, and the engine defines its exception
 types there. The tests here fail when a module of the engine defines another exception type, when a
-failure has no kind or a kind that `KINDS` does not have, and when the table of the kinds in
-docs/engine/README.md does not give each kind with its words.
+failure has no kind or a kind that `KINDS` does not have, when the table of the kinds in
+docs/engine/README.md does not give each kind with its words, and when the message of a failure rounds
+a number (`{t:g}`) instead of writing its digits (`napkin.core.errors.digits`).
 """
 
 import ast
@@ -181,6 +182,89 @@ def test_the_engine_docs_give_each_kind_with_its_words():
     section = text.split('\n## When a run stops\n', 1)[1].split('\n## ', 1)[0]
     rows = re.findall(r'^\| `([a-z_]+)` \| (.+) \|$', section, flags=re.MULTILINE)
     assert rows == list(KINDS.items())
+
+
+# The errors whose words are the message of a failure of a run, or a part of it: an expression that
+# cannot be evaluated, a part that the engine does not run, and a failure of the solve library, whose
+# words are in the message of `solve_failed`.
+MESSAGES = {'SimulationError', 'ExpressionError', 'Outside', 'SolveFailure'}
+# A format spec that rounds a number: a precision (`.3`), or the type of a float (`g`, `e`, `f`, `%`).
+ROUNDS = re.compile(r'\.\d|[eEfFgGn%]$')
+
+
+def _rounded(tree):
+    """The numbers that the message of a failure rounds with a format spec (`{t:g}`, `{x:.3g}`), as
+    (line, the number as written). A message is what a call of an error of `MESSAGES` is given, with
+    what the names that it reads hold where its function binds them (`said = f'...'`, `lines.append(
+    f'...')`): a function's names only, so a text of a report is not a message."""
+    functions = (ast.FunctionDef, ast.AsyncFunctionDef)
+    top = ast.Module([each for each in tree.body if not isinstance(each, (*functions, ast.ClassDef))], [])
+    found = set()
+    for scope in [top, *(node for node in ast.walk(tree) if isinstance(node, functions))]:
+        bound, work = {}, []
+        for node in ast.walk(scope):
+            if isinstance(node, ast.Assign | ast.AugAssign | ast.AnnAssign) and node.value is not None:
+                for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                    if isinstance(target, ast.Name):
+                        bound.setdefault(target.id, []).append(node.value)
+            if not isinstance(node, ast.Call):
+                continue
+            name = getattr(node.func, 'id', getattr(node.func, 'attr', None))
+            if name in MESSAGES:
+                work += node.args
+            elif name in ('append', 'extend', 'insert') and isinstance(node.func.value, ast.Name):
+                bound.setdefault(node.func.value.id, []).extend(node.args)
+        followed = set()
+        while work:
+            for node in ast.walk(work.pop()):
+                if isinstance(node, ast.FormattedValue) and node.format_spec is not None:
+                    spec = ''.join(
+                        each.value for each in node.format_spec.values if isinstance(each, ast.Constant)
+                    )
+                    if ROUNDS.search(spec):
+                        found.add((node.lineno, ast.unparse(node.value)))
+                elif isinstance(node, ast.Name) and node.id in bound and node.id not in followed:
+                    followed.add(node.id)
+                    work += bound[node.id]
+    return sorted(found)
+
+
+def test_a_failure_writes_each_number_with_its_digits():
+    """A message of a failure writes a number, a time above all, with the digits that tell it from every
+    other float (`napkin.core.errors.digits`): `:g` writes two times one rounding apart alike, and a
+    precision drops the digits that tell two numbers apart."""
+    found, calls = [], 0
+    for path, tree in _sources('napkin/engine'):
+        calls += sum(
+            isinstance(node, ast.Call)
+            and getattr(node.func, 'id', getattr(node.func, 'attr', None)) in MESSAGES
+            for node in ast.walk(tree)
+        )
+        found += [f'{path.relative_to(ROOT)}:{line}: {{{number}}}' for line, number in _rounded(tree)]
+    assert found == []
+    assert calls > 100  # the walk finds the failures of the engine
+
+
+@pytest.mark.parametrize(
+    ('body', 'rounded'),
+    [
+        ("raise SimulationError(f'it stops at {t:g} h', kind='frozen')", ['t']),
+        ("raise ExpressionError(f'no member has a key at or below {x:.3g}')", ['x']),
+        (
+            "said = f'the residual {gap:.1e}'\nraise SimulationError(f'it fails: {said}', kind='internal')",
+            ['gap'],
+        ),
+        ("lines = []\nlines.append(f'{a:.17g} h')\nraise Outside('; '.join(lines))", ['a']),
+        ("return SolveFailure(NUMERICAL, step, f'the answer reads {value:.9g}')", ['value']),
+        ("raise SimulationError(f'it stops at {digits(t)} h', kind='frozen')", []),
+        ("note = f'at {t:g} h'\nraise SimulationError('it stops', kind='frozen')", []),
+        ("raise ValueError(f'a report reads times up to {horizon:g} h')", []),
+        ("raise SimulationError(f'{name!r} after {count:d} rounds', kind='round_limit')", []),
+    ],
+)
+def test_the_scan_finds_a_number_that_the_message_of_a_failure_rounds(body, rounded):
+    tree = ast.parse('def f():\n' + ''.join(f'    {line}\n' for line in body.split('\n')))
+    assert [number for _, number in _rounded(tree)] == rounded
 
 
 # The tests that match the words of a failure, each with its reason. Every other test reads the kind
