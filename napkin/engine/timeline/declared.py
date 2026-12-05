@@ -74,6 +74,7 @@ from ..surfaces import (
     held_flags,
     held_nets,
     leaving,
+    on_switch,
     record_tie,
     released_exactly,
     stepping,
@@ -717,6 +718,8 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                     continue
                 if sign:
                     signs[pair] = sign
+                elif pair in self.jumps and not (pair in contacted or on_switch(pair, values, comparisons)):
+                    signs[pair] = 0
                 else:
                     contacts.append(pair)
             threshold, y, missed = dict.fromkeys(contacts, 0), self._held(self.y), set()

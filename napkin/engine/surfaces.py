@@ -4,11 +4,15 @@
 A switch is a pair of operands whose order selects a piece of a rate (`integrate.surfaces_of`), for
 example `3 L/h if this.stock <= 10 L else 0 L/h`: g = left - right, with the comparison band of the two
 (docs/language/numerics.md, "The comparison band"). Off its band, a segment takes the side where g is.
-At a contact, where g is in its band, the rates of change of g decide (`case`): σ− along the field
-with the switch on its lower side (g < 0), σ+ with it on its upper side, each read as the change of g
-over a short time h after the contact (`leaving`). To the second order, that change is h times the mean
-of σ at the contact and h later: σ and h/2 times the second derivative of g. So where σ is in its band,
-or the second derivative turns it within h, the second derivative decides (a tangent).
+At a contact, the rates of change of g decide (`case`): σ− along the field with the switch on its lower
+side (g < 0), σ+ with it on its upper side, each read as the change of g over a short time h after the
+contact (`leaving`). To the second order, that change is h times the mean of σ at the contact and h
+later: σ and h/2 times the second derivative of g. So where σ is in its band, or the second derivative
+turns it within h, the second derivative decides (a tangent). A switch of `min`, `max`, `clip` or `abs`
+is at a contact anywhere in its band. A switch at which a rate steps (`stepping`) is at a contact only
+on the switch: where its two sides are equal to their roundoff (`on_switch`), where the method located
+it, or where the method rests on it. Elsewhere in its band, it holds its band, as its comparison does
+there, to its first exit (the band rule, docs/language/numerics.md).
 
 | Case | σ− and σ+ | What the segment does |
 | --- | --- | --- |
@@ -102,6 +106,14 @@ def classify(lower, upper):
 def sign(value, band):
     """The sign of a value beyond its band, else 0."""
     return 1 if value > band else -1 if value < -band else 0
+
+
+def on_switch(pair, values, comparisons):
+    """Whether a state is on a switch: its two sides (`values`) are equal to the roundoff of their size,
+    SUM_ROUNDOFF of the size that sets their comparison band (its floor, or the larger side), as two
+    sums that are equal in exact arithmetic are."""
+    gap, band = comparisons.gap_band(*pair, *values)
+    return abs(gap) * comparisons.factor <= SUM_ROUNDOFF * band
 
 
 def leaving(slopes, rates, t, y, first):

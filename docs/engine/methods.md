@@ -336,9 +336,15 @@ One step never mixes two branches:
   uses its physical net rate. The derivative of the difference goes through the formulas that it
   reads (`surfaces.gradient`, with `core/derivatives.py`). Where the engine has no derivative of a
   value, a difference of second order along the field gives it (`surfaces.difference`).
+- A switch at which a rate steps (a comparison, a membership or a keyed read) is at a switch only on
+  it: its two sides are equal to the roundoff of their size (`surfaces.on_switch`), the step before
+  located it, or the segment before rests on it. Elsewhere in its band, it holds its band, as its
+  comparison does there, and the segment ends at its first exit from the band (the band rule in
+  [numerics.md](../language/numerics.md)).
 - A switch whose rates do not step (of `min`, `max`, `clip` or `abs`) has one rate on its two sides at
-  a contact: the segment takes the side to which that rate moves the state (`surfaces.leaving`), and
-  where it moves to neither side, it starts on the threshold and the root at its band exit stays armed.
+  a contact, anywhere in its band: the segment takes the side to which that rate moves the state
+  (`surfaces.leaving`), and where it moves to neither side, it starts on the threshold and the root at
+  its band exit stays armed.
 - A segment can rest on switches (`surfaces.Rest`). Each rate is the average of its rates on the two
   sides of each switch, with the α of the equivalent control, which the engine calculates again at
   each evaluation of the rates (`surfaces.control`). An entry `rest` gives each switch with its α. The

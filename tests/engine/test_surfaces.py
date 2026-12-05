@@ -286,3 +286,34 @@ plant:
     message = record.failure.detail('message')
     assert 'plant.stock against 10 L' in message and 'plant.stock - 5 L against 5 L' in message
     assert math.isfinite(record.failure.t)
+
+
+METER = """scenario "A meter on a level that starts in the band of its threshold"
+    horizon 1 h
+plant:
+    level: L = {start} L in [0,] scale 100000 L
+    delivery: L = 0 L
+    flow fill: SOURCE -> this.level
+        request = 0.0002 L/h
+    flow meter: SOURCE -> this.delivery
+        request = formula(1 L/h if this.level > 5 L else 0 L/h)
+"""
+
+
+@pytest.mark.parametrize('method', [None, 'sparse'], ids=['component', 'sparse'])
+@pytest.mark.parametrize(
+    ('start', 'opens'),
+    [('5.00005', 0.25), ('5', 0.0), ('5.0000000000001', 0.0)],
+    ids=['in-its-band', 'on-its-switch', 'on-its-switch-to-roundoff'],
+)
+def test_a_comparison_holds_its_band_off_its_switch_and_takes_its_side_on_it(method, start, opens):
+    """The band of `level > 5 L` is 1e-4 L (the scale 1e5 L), and the level rises at 2e-4 L/h. From
+    5.00005 L, half the band above 5 L, the comparison is at equality, false, until the level leaves the
+    band at 5.0001 L at 0.25 h (the band rule): the meter opens there. From 5 L, on the switch,
+    σ− = σ+ = 2e-4 L/h, so the level crosses it (change 38): the meter opens at 0 h. 1e-13 L above 5 L is
+    on the switch to the roundoff of the size of its band (`surfaces.on_switch`)."""
+    model = compile_text(METER.format(start=start), UNITS)
+    record = run(model.program, replace(model.configuration, method=method))
+    assert record.failure is None
+    (delivery,) = read(record, model.program, ['plant.delivery'], [0.2, 0.5, 1.0])
+    assert delivery.values == pytest.approx([max(t - opens, 0.0) for t in (0.2, 0.5, 1.0)], abs=1e-9)
