@@ -68,11 +68,12 @@ The codes:
 - `unit`, `type`: an expression that breaks a rule of units of its operations (`core.units`: `+`
   of litres and hours, `exp` of litres), or whose place takes another unit or type (an initializer,
   a bound, a request, a delay, an assignment, a test that is no yes/no); `unit` among numbers and
-  `type` otherwise. A bare zero has every unit of a number (`typed`). Also `type`: a read of what
-  gives no value (a flow, an endpoint, an event, a solver, an allocation, `SOURCE` or `SINK`), a
-  sum, a min or a max of what are no numbers, a `where` over flows that reads an end of a flow
-  other than in `==` or `!=` with a stored number or with the other end, and an unknown of a solver
-  that is no number, no yes/no and no member of an enum.
+  `type` otherwise. A bare zero has every unit of a number (`typed`). Also `unit`: a move between
+  two stores of two dimensions (`move_units`). Also `type`: a read of what gives no value (a flow,
+  an endpoint, an event, a solver, an allocation, `SOURCE` or `SINK`), a sum, a min or a max of
+  what are no numbers, a `where` over flows that reads an end of a flow other than in `==` or `!=`
+  with a stored number or with the other end, and an unknown of a solver that is no number, no
+  yes/no and no member of an enum.
 - `cycle`: starting values that read each other: a value needs what its initializer reads, and a
   formula what it reads, member by member through the links of each row (`cycles`).
 - `collection`, `duplicate_literal`, `where_live`: one thing where a collection is needed or the
@@ -1187,6 +1188,14 @@ def move_end(side, end, named, parameter=False):
     return 'move_end', f'a move {verb} a stored number, and `{end}` is {named}'
 
 
+def move_units(source, destination):
+    """A move between two stores of two dimensions (their units, `source` and `destination`): a move
+    takes its amount from one store and gives it to the other, so both hold one dimension, in one
+    unit or in two. The analysis of a model text types the amount by the stores, so it refuses the
+    move before the program exists."""
+    return 'unit', f'a move joins two stores of one dimension: {source} and {destination}'
+
+
 def no_endpoint(path, name):
     """The outflow or the inflow of a value that is no stored number."""
     return 'flow_end', f'`{path}`: {name} is no stored number: a store has an outflow and an inflow'
@@ -1932,12 +1941,16 @@ class _Checker(Resolver):
             self.assign(statement, scope)
         elif isinstance(statement, p.Move):
             self.check_expr(statement.amount, scope, where)
-            amount = None
+            stores = []  # the unit and the domain of each end that is a store
             for side, end in (('from', statement.source), ('to', statement.destination)):
                 found = self.store(end, scope, where, 'an end of a move', side)
                 if found is not None:
                     self.ends.setdefault((owner_key(found.owner), found.part.name), []).append(where)
-                    amount = amount or self.expected(found.part.type)
+                    stores.append((found.part.type.unit, self.expected(found.part.type)))
+            domains = [domain for _, domain in stores if domain is not None]
+            if len(domains) == 2 and not domains[0].compatible(domains[1]):
+                self.fail(*_at(where, move_units(stores[0][0], stores[1][0])))
+            amount = domains[0] if domains else None
             self.typed(statement.amount, scope, where, amount, 'the amount of a move')
         elif isinstance(statement, p.Start):
             found = self.resolve(statement.event, scope, where)

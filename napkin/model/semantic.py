@@ -197,6 +197,7 @@ from ..program.check import (
     live_in_where,
     member_no_value,
     move_end,
+    move_units,
     nested_collection,
     no_claim,
     no_collection,
@@ -3407,8 +3408,9 @@ class Resolver:
     def transfer(self, path, scope, node):
         """`move amount from source to destination`: an amount of the dimension of two stores, each a
         stored number (readonly or not). The amount takes its unit from the stores, so an end that is
-        no stored number (a formula, an input, a parameter, a projection, what is no number) is
-        refused here, by the program's rule (`check.move_end`)."""
+        no stored number (a formula, an input, a parameter, a projection, what is no number) and two
+        stores of two dimensions are refused here, by the program's rules (`check.move_end`,
+        `check.move_units`)."""
         ends = []
         for item, side in ((node.source, 'from'), (node.destination, 'to')):
             found = self.path(item, scope)
@@ -3418,9 +3420,7 @@ class Resolver:
                 self.fail(*move_end(side, written_as(item), str(found.type), parameter), node)
             ends.append(found)
         if ends[0].type.dimension != ends[1].type.dimension:
-            self.fail(
-                'unit', f'a move joins two stores of one dimension: {ends[0].type} and {ends[1].type}', node
-            )
+            self.fail(*move_units(ends[0].type, ends[1].type), node)
         amount = self.expression(node.amount, scope)
         self.want_number(amount, node, 'move')
         if amount.type.dimension != ends[0].type.dimension:
