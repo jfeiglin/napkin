@@ -147,6 +147,15 @@ def priority_elsewhere(b):
     )
 
 
+def priority_of_nothing(b):
+    """A stage that gives the outflow of a store a priority over a flow that names nothing."""
+    tank(
+        b,
+        flow('drain', this.water, SINK, request=q(1, 'L/h')),
+        event('go', after(q(1, 'h'), assign(this.water.outflow.allocation, priority(this.nothing)))),
+    )
+
+
 GO = 'tank.go.step[0].do[0]'  # the first statement of the first stage of `tank.go`
 DRAIN = flow('drain', this.water, SINK, request=q(1, 'L/h'))
 FILL = flow('fill', SOURCE, this.water, request=q(1, 'L/h'))
@@ -179,6 +188,7 @@ CASES = [
     ('unknown_name', lambda b: b.entity('tank', value('water', 'L', 8), volume=3), 'tank'),
     ('unknown_name', lambda b: b.root(value('total', 'L', formula(named('nowhere').water))), 'total'),
     ('unknown_name', lambda b: tank(b, event('go', after(q(1, 'h'), start(this.water)))), GO),
+    ('unknown_name', priority_of_nothing, GO),
     ('duplicate_name', lambda b: tank(b, value('water', 'L', 2)), 'tank'),
     ('duplicate_name', lambda b: (b.entity('a'), b.member('a', 'a')), 'members'),
     ('unknown_unit', lambda b: b.entity('tank', value('water', 'gal', 8)), 'tank.water'),

@@ -2421,6 +2421,8 @@ class _Checker(Resolver):
                     self.fail('assign_value', where, f'an allocation takes =, not {statement.op}')
                 elif not isinstance(value, (p.Priority, p.Proportional)):
                     self.fail('assign_value', where, 'an allocation takes priority(...) or proportional()')
+                else:
+                    return True
             elif not isinstance(value, (Expr, Formula)) or (
                 isinstance(value, Formula) and statement.op != '='
             ):
