@@ -374,6 +374,12 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   (`capacity_turns`). No piece of the record of a flow spans a kink. Three cases of the timing set
   (`prototype` at 0.5, 1 and 5 years) read at moved times, because a kink near 598.38 h adds check
   times. The other cases of the verification sets do not change (K1).
+- Fixed: the check of a step of the books could stop a valid run with the kind `internal` because of
+  roundoff alone. After about 1e8 L through a stock, the amounts of its legs change in steps of
+  1.5e-8 L. Also, the amount of a request on the clock reads the decimal of a time, and the level
+  reads the float. The band of a step now covers the roundoff of the sums that the step compares and
+  what its legs move within the precision of the times of its two reads (`numerics.residue_band`,
+  `numerics.time_precision`). The band only gets wider, and no record changes (B1).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal
