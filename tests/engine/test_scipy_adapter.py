@@ -19,6 +19,7 @@ from scipy.integrate import OdeSolution, Radau
 from napkin.engine.continuous.scipy_adapter import (
     C,
     end_at,
+    fast_reads,
     newton_norm,
     newton_tolerance,
     next_step,
@@ -371,6 +372,30 @@ def test_the_solution_of_a_step_made_again_from_its_parts_gives_the_same_floats(
             assert made(at).tobytes() == dense(at).tobytes()
         times = dense.t_old + dense.h * np.array([0.2, 0.7])
         assert made(times).tobytes() == dense(times).tobytes()
+
+
+@JACOBIANS
+def test_the_solution_of_the_last_step_gives_the_floats_of_scipy(sparsity):
+    """`fast_reads` gives the solution of the last step of a solver, the object that `dense_output()`
+    gives until the next step, whose value at one time (a float) takes less work: at each time of the
+    step, and past its end, the floats that SciPy's own call gave before, and at an array of times too.
+    The next step of the solver, which reads it at its nodes, gives the floats of a solver that reads
+    SciPy's own solution."""
+    solver, twin = stiff_solver(sparsity), stiff_solver(sparsity)
+    for _ in range(6):
+        solver.step()
+        twin.step()
+        dense = solver.dense_output()
+        times = [dense.t_old + x * dense.h for x in (0.0, 0.1, 0.5, 0.9, 1.0, 1.25)]
+        given = [dense(at).tobytes() for at in times]
+        array = dense(np.array(times)).tobytes()
+        found = fast_reads(solver.dense_output())
+        assert found is dense
+        assert found is solver.dense_output()
+        assert [found(at).tobytes() for at in times] == given
+        assert [found(np.float64(at)).tobytes() for at in times] == given
+        assert found(np.array(times)).tobytes() == array
+        assert solver.y.tobytes() == twin.y.tobytes()
 
 
 def test_a_solution_of_steps_keeps_its_times_and_the_solution_of_each_step():
