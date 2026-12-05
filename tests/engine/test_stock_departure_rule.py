@@ -52,9 +52,9 @@ yard:
         original = DeclaredWay._settled
 
         def capture_face(way, *args):
-            answer, low, high = original(way, *args)
+            answer, low, high, arrays = original(way, *args)
             declared_faces.append(bool((high if upper else low)[way.place['yard.stock']]))
-            return answer, low, high
+            return answer, low, high, arrays
 
         monkeypatch.setattr(DeclaredWay, '_settled', capture_face)
     machine = Run(Plan.of(model.program, model.configuration))
