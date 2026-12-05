@@ -570,7 +570,9 @@ room in both batteries, East gets 6 W and West 2 W. When East is full and takes 
 A solver decides only the rates and the values that its `solve_for` names.
 
 - A flow that the solver does not name keeps the local sharing of its endpoints. Its rate is the
-  rate that the rules of local sharing give it when no solver names a flow there. The solver reads
+  rate that the rules of local sharing give it when no solver names a flow there, at the bounds
+  where the solver's problem holds its stores: a store that the answer moves off its bound is free
+  for that rate too (ruling R4 of [change 36](../design/decisions.md#change-36)). The solver reads
   that rate as fixed, so the books still balance. If these rates leave the hard constraints of the
   solver no answer, the run stops with a diagnostic that names the solver, those flows and their
   rates.
