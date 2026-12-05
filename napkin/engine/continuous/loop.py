@@ -121,7 +121,7 @@ def apart(length, field, rate, state, rtol, atol):
     they do not see: a short pulse, or a switch of a rate inside the step."""
     scale = atol + rtol * np.abs(state)
     difference = length * (field - rate) / scale
-    return float(np.linalg.norm(difference) / difference.size**0.5)
+    return math.sqrt(difference.dot(difference)) / difference.size**0.5
 
 
 def departure(fun, solution, at, state, rtol, atol, rows=None):
@@ -133,7 +133,7 @@ def departure(fun, solution, at, state, rtol, atol, rows=None):
         mask = rows(field)
         if not mask.any():
             return 0.0
-        atol = np.broadcast_to(atol, mask.shape)[mask]
+        atol = atol[mask] if np.ndim(atol) else atol
         field, rate, state = field[mask], rate[mask], state[mask]
     return apart(solution.h, field, rate, state, rtol, atol)
 

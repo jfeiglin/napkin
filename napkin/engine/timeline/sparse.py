@@ -292,9 +292,11 @@ class Vector:
             if steady is None:
                 return evaluation.gathered(names, kind)
             evaluation.environment.update(steady.kept)
+            if steady.template is not None:
+                return evaluation.moved(steady)
             found = evaluation.gathered(names, kind)
             if not steady.kept:
-                steady.kept = {name: evaluation.environment[name] for name in steady.still}
+                steady.keep(names, found, self.schedule(names), evaluation.environment)
             return found
 
         return values
@@ -585,11 +587,17 @@ class _Evaluation:
     def gathered(self, names, kind):
         """The array of the values of `names`: the first that failed raises its failure."""
         self.run(self.vector.schedule(names))
-        found = [self.environment[name] for name in names]
-        for value in found:
-            if isinstance(value, _Held):
-                raise value.problem
-        return np.array(found, dtype=kind)
+        return np.array(_unheld(list(map(self.environment.__getitem__, names))), dtype=kind)
+
+    def moved(self, steady):
+        """`gathered` for the names of `steady` after its first evaluation (`_Steady.keep`): the steps of
+        their schedule that move, and the array of that evaluation with the values of the names that
+        move. The others hold no failure, so the first of these that failed raises its failure."""
+        self.run(steady.steps)
+        moved = _unheld(list(map(self.environment.__getitem__, steady.moved)))
+        found = steady.template.copy()
+        found[steady.at] = np.array(moved, dtype=float)
+        return found
 
     def run(self, steps):
         """Compute each step that this evaluation has not, in its order. A step that fails is held."""
@@ -637,17 +645,37 @@ class _Evaluation:
             environment[name] = found
 
 
+def _unheld(values):
+    """The list `values`, where none of them holds a failure (`_Held`): else the first that does raises it."""
+    if _Held in map(type, values):
+        raise next(value for value in values if type(value) is _Held).problem
+    return values
+
+
 class _Steady:
     """The values that the evaluations of some names keep through the reads of one step of the solver
     (`Vector.steady`): the names of their schedule that do not move in the step (`still`), and their
     values from the first evaluation that gave all of them (`kept`), which each later one starts
     from (`Vector.compiled`). Each is the value that a new evaluation gives, bit for bit: it reads the
-    same values."""
+    same values. Where the names are numbers, a later evaluation runs only the steps of their schedule
+    that move (`steps`), and its array is that of the first (`template`) with the values of the names
+    that move (`moved`, at their places `at`)."""
 
-    __slots__ = ('kept', 'still')
+    __slots__ = ('at', 'kept', 'moved', 'steps', 'still', 'template')
 
     def __init__(self, still):
         self.still, self.kept = still, {}
+        self.at = self.moved = self.steps = self.template = None
+
+    def keep(self, names, found, steps, environment):
+        """Keep what the first evaluation that gave each of `names` found in its `environment`, with
+        `steps`, the schedule of the names, and `found`, their array."""
+        kept = self.kept = {name: environment[name] for name in self.still}
+        if found.dtype == float:
+            self.steps = tuple(step for step in steps if step[0] not in kept)
+            at = [k for k, name in enumerate(names) if name not in kept]
+            self.at, self.moved = np.array(at, dtype=np.intp), tuple(names[k] for k in at)
+            self.template = found.copy()
 
 
 def identifiable_network(net, connections, plan):
@@ -732,7 +760,7 @@ class Sparse(MovingTransfers, Way):
         'sets keys set_levels key alive solver step_cap _history_end _history_rows _drift '
         'plan run recorder stores place net recorded flows leg_rows capture stepped capped end_settings '
         'following vector outputs decided decision_cost unpaid cap_turns setting_names settings '
-        'size request_nodes exempt below constant_requests identifiable levels lower upper faces atol '
+        'size request_nodes exempt setting_ranges below constant_requests identifiable levels lower upper faces atol '
         'incidence traffic reads timeless key_times through_stores held_levels '
         'lower_flags upper_flags kept_stores kept_flows node_moves region surfaces deciding switching labels '
         'rank_switches lookup_flows sided _sides_of switch_layers armed_faces first contact_clocks '
@@ -835,6 +863,15 @@ class Sparse(MovingTransfers, Way):
         self.request_nodes = [nodes.ref(name) for name in names[: len(connections)]]
         self.exempt = exempt_of(self.net)
         self.below = False
+        # The range of each other setting (`_asked`), out of which it stops the run, as nan does: a
+        # capacity is zero or more (any value on a free pipe), the request of an end is finite and zero
+        # or more, and its capacity zero or more.
+        free = self.net.free_pipe[np.array(self.capped, dtype=np.intp)]
+        of_ends = np.array([which == 'request' for _, _, which in self.end_settings], dtype=bool)
+        self.setting_ranges = (
+            np.r_[np.where(free, -math.inf, 0.0), np.zeros(len(of_ends))],
+            np.r_[np.full(len(free), math.inf), np.where(of_ends, np.finfo(float).max, math.inf)],
+        )
         if self.stores:
             self.amounts.clock_legs(self.net.connections, place, plan, run.env)
         self.constant_requests = self.held_settings(plan, names) or (
@@ -1096,20 +1133,16 @@ class Sparse(MovingTransfers, Way):
             else:
                 self.below = True
         request = asked_of(self.net, found[:size], t, accepted=accepted, within=within, authored=authored)
+        low, high = self.setting_ranges
+        if not ((low <= found[size:]) & (found[size:] <= high)).all():
+            raise SimulationError(
+                f'{self.stores[0]}: a capacity or a request below zero at {digits(t)} h', kind='bad_setting'
+            )
         capacity = np.full(size, math.inf)
         capacity[self.capped] = found[size : size + len(self.capped)]
         end_request, end_capacity = np.zeros((2, count)), np.full((2, count), math.inf)
         for (side, s, which), number in zip(self.end_settings, found[size + len(self.capped) :].tolist()):
             (end_request if which == 'request' else end_capacity)[side, s] = number
-        if (
-            np.isnan(found).any()
-            or ((capacity < 0) & ~self.net.free_pipe).any()
-            or (end_capacity < 0).any()
-            or not (np.isfinite(end_request) & (end_request >= 0)).all()
-        ):
-            raise SimulationError(
-                f'{self.stores[0]}: a capacity or a request below zero at {digits(t)} h', kind='bad_setting'
-            )
         return Asked(request, capacity, end_request, end_capacity)
 
     @contextmanager
@@ -1492,15 +1525,13 @@ class Sparse(MovingTransfers, Way):
         """The net rate into each store. The departure comparison applies to the held stores, or to
         `watched` where given (`surfaces.held_flags` also compares the stores that it just released)."""
         change = self.incidence @ carried
-        held = self.lower_flags | self.upper_flags
-        compared = held if watched is None else watched
-        gross = self.traffic @ np.abs(carried) if (compared.any() or held.any()) else None
+        compared = self.lower_flags | self.upper_flags if watched is None else watched
         if compared.any():
             # On a held face, proportional shares can sum a last bit above the inflow.
             # Use the same flow-balance roundoff as Lines; an interior level keeps its headroom.
             change = held_nets(
                 change,
-                gross,
+                self.traffic @ np.abs(carried),
                 compared,
                 lambda i: (carried[self.net.ends[IN].of(i)], carried[self.net.ends[OUT].of(i)]),
             )
