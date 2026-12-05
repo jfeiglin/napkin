@@ -329,6 +329,34 @@ b:
     assert b.values == pytest.approx([9, 6], rel=1e-12)
 
 
+@pytest.mark.parametrize(('exponent', 'closed'), [(0.5, True), (2, False)])
+def test_a_rate_of_sign_zero_lets_its_segment_take_a_closed_form_where_each_part_has_a_value(
+    exponent, closed, monkeypatch
+):
+    """`idle` asks the least of 2 L/h and a formula of sign zero (`core/signs.py`), so it carries
+    nothing, and the tank drains at 1 L/h: w = 10 - t. Component takes that line in one closed form
+    where each part of the rate has a value through the segment (`Classifier._safe`): a power of a base
+    that is never below zero has one for an exponent from 0 to 1. An exponent of 2 can make a number too
+    large to hold, so the loop integrates the segment, and gives the same line."""
+    forms = spied(monkeypatch)
+    text = f"""scenario "Idle"
+    horizon 4 h
+tank:
+    water: L = 10 L in [0 L,]
+    flow out: this.water -> SINK
+        request = 1 L/h
+    flow idle: this.water -> SINK
+        request = formula(min(this.asked, 2 L/h))
+    asked = formula(0 L/h * (max(t, 1 h) / (1 h)) ** {exponent})
+"""
+    model = compile_text(text, UNITS)
+    record = run(model.program, model.configuration)
+    assert record.failure is None, record.failure
+    assert (forms == [Affine]) if closed else (set(forms) == {None})
+    (water,) = read(record, model.program, ['tank.water'], [1, 4])
+    assert water.values == pytest.approx([9, 6], rel=1e-12)
+
+
 CHAIN = """scenario "A chain"
     horizon 4 h
 a:
