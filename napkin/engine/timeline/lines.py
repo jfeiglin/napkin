@@ -197,7 +197,7 @@ class Lines(Way):
             )
             and not any(plan.settled(end) for (store, _), end in plan.ends.items() if store in place)
         )
-        self.selected = False  # whether the selection order has solved a part of the sets
+        self.selected = False  # whether the general path of rule E has answered a part (`Instant.selected`)
         self.place = place
         self.row = {name: k for k, name in enumerate(self.flows)}
         self.leg_rows = (

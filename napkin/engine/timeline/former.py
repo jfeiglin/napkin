@@ -1,7 +1,10 @@
 """The problem of the selection order of a declared solver's set at an instant, by the rules of the
-solve library (`napkin/engine/solve/`): `Sharing` forms it over the flows of the set's network (their
-unknowns, the rows of their legs, endpoints and stores, and their claims), and `Former` adds the
-results, the constraints and the objectives of the solver (the way of the set is in `declared.py`):
+solve library (`napkin/engine/solve/`). `Former` makes it for the way of the set (`declared.py`). Its
+base class, `Sharing`, holds the steps that read the network of the set: the unknowns of the flows,
+the rows of their legs, of the endpoints and of the stores, and the claims. `Former` adds the results,
+the constraints and the objectives of the solver. Local sharing makes no problem: rule E gives the
+values of its parts (`engine/sharing.py`), and the problem fixes the flows that the solver does not
+name at those values. The problem holds:
 
 - **unknowns**: each flow of the set, with its request as its target and one canonical unit of its
   dimension as its reference scale (so flows of two dimensions that trade off are each divided by one
@@ -142,12 +145,14 @@ def _affine(value):
 
 
 class Sharing:
-    """The program of the selection order over the flows of a network at an instant, without
-    constraints and objectives (see the module): the unknown of each flow, the rows of its legs, of
-    the endpoints and of the stores that rest on a bound, the claims in their tiers, and the
-    preferred classes. `Former` forms it for a declared solver's set, with its results, its
-    constraints and its objectives between the steps; its `named` holds the flows that the solver
-    determines, and its `where` names the program in a diagnostic."""
+    """The steps of the problem of a declared solver's set that read the network of the set (see the
+    module): the unknown of each flow, the rows of its legs, of the endpoints and of the stores that
+    rest on a bound, the claims in their tiers, and the preferred classes. `Sharing` is only the base
+    class of `Former`, which adds the results, the constraints and the objectives between the steps,
+    and gives what the steps read of the solver: `where`, the name of the problem in a diagnostic,
+    `_route_request`, `_place` and `_no_request`. Local sharing makes no problem (rule E,
+    `engine/sharing.py`): it gives the values of the flows that the solver does not name, and
+    `_flows` fixes their unknowns at them (`kept`)."""
 
     def __init__(self, net):
         self.net = net
@@ -217,10 +222,6 @@ class Sharing:
             self.cols[name] = column
         return claims
 
-    def _route_request(self, f, mine):
-        """The signed request of route f: its forward leg's request less its backward leg's."""
-        return float(self.requests[mine[0]] - self.requests[mine[1]])
-
     def _endpoints(self, ends, claims):
         """The capacity row of each endpoint of `ends`, {(side, store): (request, capacity or None)},
         and its claims, added to `claims` (`_flows`): one in each layer of the flows that the solver
@@ -266,11 +267,6 @@ class Sharing:
         if self.classes is None:
             self.classes = self.net.ranking(self.carries)
         return self.classes.get(end, ())
-
-    def _place(self, s):
-        """The place of a store in the order in which the preferred classes of its endpoints are
-        served: its number in the network."""
-        return s
 
     def _stores(self, stores, lower, upper):
         """The row of each store of `stores` that rests on a bound: what leaves a store at its lower
