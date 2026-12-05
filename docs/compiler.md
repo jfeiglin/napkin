@@ -424,6 +424,7 @@ the text. A few rules are the analysis's own, because they are about what only t
 | A bare member of an enum | Its own rule (`enum_member`): a bare member takes its enum from its place, which only the analysis infers | `enum_member` of a member that its enum does not have |
 | A read of an end of a flow (`f.source`) | Its own rules (`flow_end`): the analysis writes the read as the path of the store, so a program has no such read | None |
 | A range or a scale on what is no number, or on a member | Its own rule (`range`): a program holds a range only on a number value | None |
+| A parameter of an event at an end of a move | `move_end`, as every end of a move that is no stored number, by `check.move_end` with the advice of D13 | `parameter_end`, as at an end of a flow (D13). The case keeps two codes: one code for both would change the code of a refusal |
 
 Each rule is written once
 ([audit 3.9](audit/README.md#39-the-two-front-ends-accept-different-programs)): the analysis refuses
