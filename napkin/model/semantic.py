@@ -196,6 +196,7 @@ from ..program.check import (
     literal_twice,
     live_in_where,
     member_no_value,
+    move_end,
     nested_collection,
     no_claim,
     no_collection,
@@ -3008,13 +3009,13 @@ class Resolver:
         if len(end) > 1:
             kind = found.type.of if isinstance(found.type, Many) else found.type
             if isinstance(kind, Ent) and f'{kind.template}.{end[-1]}' not in self.syntax:
-                self.fail(*no_store('flow_end', what, spelled, template=kind.template), node)
+                self.fail(*no_store(what, spelled, template=kind.template), node)
             found = self.step(found, end[-1], node)
         if not isinstance(found.type, Num):
             local = found.start[0] == 'local' and not found.steps
             if local and isinstance(self.syntax[found.part][1], n.Param):
                 self.fail(*parameter_end(what, spelled), node)
-            self.fail(*no_store('flow_end', what, spelled, projection=isinstance(found.type, Many)), node)
+            self.fail(*no_store(what, spelled, projection=isinstance(found.type, Many)), node)
         return found
 
     def flow(self, path, owner, node):
@@ -3405,12 +3406,16 @@ class Resolver:
 
     def transfer(self, path, scope, node):
         """`move amount from source to destination`: an amount of the dimension of two stores, each a
-        stored number (readonly or not); a formula, an input or a parameter is no store."""
+        stored number (readonly or not). The amount takes its unit from the stores, so an end that is
+        no stored number (a formula, an input, a parameter, a projection, what is no number) is
+        refused here, by the program's rule (`check.move_end`)."""
         ends = []
-        for item, what in ((node.source, 'from'), (node.destination, 'to')):
+        for item, side in ((node.source, 'from'), (node.destination, 'to')):
             found = self.path(item, scope)
             if isinstance(found.type, Many) or not found.stored:
-                self.fail('move_end', f'a move takes {what} a stored number, and this is {found.type}', node)
+                own = found.start[0] == 'local' and not found.steps
+                parameter = own and isinstance(self.syntax.get(found.part, ('', None))[1], n.Param)
+                self.fail(*move_end(side, written_as(item), str(found.type), parameter), node)
             ends.append(found)
         if ends[0].type.dimension != ends[1].type.dimension:
             self.fail(
