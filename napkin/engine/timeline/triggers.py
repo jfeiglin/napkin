@@ -546,10 +546,11 @@ class Triggers:
             ):
                 return (yield self._atoms_of(value.node, positive))
             reduction = self.plan.collections.get(node.name)
-            if reduction is not None and not reduction.dynamic and reduction.op in ('any', 'all'):
-                # `any` or `all` of yes/no values changes only where one of its members does.
+            if reduction is not None and reduction.op in ('any', 'all'):
+                # `any` or `all` of yes/no values changes only where one of its members does: its
+                # members now, also of a read of members that change in a run (`Collection.asked`).
                 atoms = []
-                for name in reduction.asked(reduction.present(self.run)):
+                for name in reduction.asked(reduction.present(self.run), self.plan):
                     atoms += yield self._atoms_of(nodes.ref(name), positive)
                 return atoms
             return []
