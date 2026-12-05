@@ -1043,13 +1043,19 @@ applies it, and package D2c removes the exact ledger.
 - The band of a residue, of a contact, of a write (an end of a move, an assignment) or of a step: the
   largest of the band of the stock at its target or over the step, the roundoff of the arithmetic
   that made the level or that the step compares, and what the level moves within the precision of the
-  time of a contact (`numerics.residue_band`). The roundoff is 32 units of the float epsilon times the
+  time of a contact or the legs of a step within the precision of its two times
+  (`numerics.residue_band`). The roundoff is 32 units of the float epsilon times the
   traffic of the stock: what its flows carried since the engine last read it, its moves in the run so
   far, and the amount of the write. The traffic of a step is the size of its two levels and of the
   amounts of the legs from the start of the instance at both reads; after 1e8 L, such an amount comes
   in steps of 1.5e-8 L (the band of a step: 2026-12-05). The time of a contact is a float, located
   to within 4 units of the float epsilon times (1 h + the time): its residue may be the rate of the
   level times that. Float limits, no modeling tolerance.
+- The times of a step (2026-12-05): the amount of a request on the clock reads the decimal of a time
+  (`transfers.ClockLeg`), and the level reads the float. The decimal is within half a unit in the last
+  place of the float (`numerics.time_precision`). A rate that holds or moves on a line over a step is
+  at most twice its mean at either end. So the band of a step also covers twice the mean rate of its
+  legs times that precision at each of its two times.
 - A start value is a write with no traffic. A stored number that starts outside its range, at the
   start of the run or as a local at the start of its occurrence, starts on the bound within the band
   of the value there, and stops the run past it (`Run.start_ranged`). An input and a parameter are

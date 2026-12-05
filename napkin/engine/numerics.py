@@ -44,13 +44,22 @@ def on_bound(level, bound, direction, factor, floor):
     return np.isfinite(bound) & (direction * (bound - level) <= bound_band(factor, floor, level))
 
 
-def residue_band(factor, floor, level, traffic=0.0, rate=0.0, t=0.0):
+def time_precision(t):
+    """The precision of a float time t: half its spacing (`np.spacing`). The decimal that writes the
+    float (`core.units.rational`) is within it of the float. The exact primitive of a request on the
+    clock reads that decimal (`transfers.ClockLeg`), and a method reads the float. A located time is
+    less precise: ROOT_TOLERANCE × (1 + |t|) (`residue_band`). Also for arrays."""
+    return 0.5 * np.spacing(np.abs(t))
+
+
+def residue_band(factor, floor, level, traffic=0.0, rate=0.0, t=0.0, mean=0.0, reads=()):
     """The band of a residue, by which the level of a stock may miss its target at a contact, or the
     bound on which a write puts it, an end of a move or an assignment, and by which the change of the
     level over a step of the books may miss the amounts of its legs (docs/design/decisions.md, change
     37): the largest of the band of the stock at the target or over the step (`bound_band`), the
-    roundoff of the float sums that made the level or that the step compares, and what the level moves
-    within the precision of the time of a contact.
+    roundoff of the float sums that made the level or that the step compares, what the level moves
+    within the precision of the time of a contact, and what the legs of a step move within the precision
+    of the times at which it reads them.
 
     The sums add to the stock the amounts in and out of it, `traffic` in all. SUM_ROUNDOFF is the
     roundoff of a float sum as a part of its gross size, as for the net rate of a stock at its bound
@@ -65,6 +74,12 @@ def residue_band(factor, floor, level, traffic=0.0, rate=0.0, t=0.0):
     sum of the sizes of the two levels and of the four amounts (in and out, at both reads): after 1e8 L
     through a stock, an amount comes in steps of 1.5e-8 L.
 
+    A step reads the amounts at two float times (`reads`): where the books last read the stock, and its
+    end. An amount there misses by up to the rate of its leg times the precision of the time
+    (`time_precision`): at 1e8 L/h and 1 h, 1.1e-8 L. `mean` is what went through the stock over the
+    step, per hour. A rate that holds or moves on a line over the step is at most twice its mean at
+    either end.
+
     The time of a contact is a float, which its locator puts within ROOT_TOLERANCE of the root,
     absolute and relative: brentq at that tolerance, the tightest relative one that it takes
     (`locate.crossing_time`, `locate.bound_crossings`), or closer, a bisection to adjacent instants
@@ -72,9 +87,10 @@ def residue_band(factor, floor, level, traffic=0.0, rate=0.0, t=0.0):
     from 1 h on, and a level that moves at `rate` there misses its target by up to `rate` times it.
 
     Float limits, no modeling tolerance: 0 where nothing went through the stock and nothing moves it."""
+    read = 2 * np.abs(mean) * sum(time_precision(each) for each in reads)
     return np.maximum(
         np.maximum(bound_band(factor, floor, level), SUM_ROUNDOFF * traffic),
-        np.abs(rate) * ROOT_TOLERANCE * (1 + np.abs(t)),
+        np.maximum(np.abs(rate) * ROOT_TOLERANCE * (1 + np.abs(t)), read),
     )
 
 

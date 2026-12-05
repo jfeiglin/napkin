@@ -25,17 +25,21 @@ writes is the level of the stock, so it leaves no residue.
 
 **A step** (`step`, at each moment, before its stages; `retire`, where a set leaves its instance): the
 change of the level of each stock since the books last read it is the amount of its inflows less that
-of its outflows (`Way._transferred`), apart from what a contact or a write put there. The difference is
+of its outflows (`Way._transferred`), apart from what a contact or a write put there; the difference is
 the residue of the step. The books add it to the residue of the stock and test it with the band of a
-residue (`numerics.residue_band`): the larger of the band of the stock over the step (the comparison
-factor times the largest of its scale, its two levels and the amount that went through it) and the
-roundoff of the sums that the step compares (its two levels, and the amounts of the legs from the
-start of the instance at both reads). That roundoff grows with what went through the stock in the
-instance: after 1e8 L, an amount comes in steps of 1.5e-8 L, more than the band of a level of 1 L.
-A residue outside its band is a defect of a method (`internal`).
+residue (`numerics.residue_band`). That band is the largest of the band of the stock over the step (the
+comparison factor times the largest of its scale, its two levels and the amount that went through it),
+the roundoff of the sums that the step compares (its two levels, and the amounts of the legs from the
+start of the instance at both reads), and what the legs move within the precision of the times of the
+two reads (twice what went through the stock per hour of the step, times the precision of each time).
+That roundoff grows with what went through the stock in the instance: after 1e8 L, an amount comes in
+steps of 1.5e-8 L, more than the band of a level of 1 L. The amount of a request on the clock reads the
+decimal of a time (`transfers.ClockLeg`), and the level the float: at 1e8 L/h near 1 h, they differ by
+up to 1.1e-8 L at each read. A residue outside its band is a defect of a method (`internal`).
 
-The record holds the residue of each stock that has one (`Manifest.residues`), and a checkpoint the
-books (`saved.py`).
+The record holds the residue of each stock that has one (`Manifest.residues`). A checkpoint holds the
+books, but not the time of each mark (`saved.py`). A restored mark is at the stop, where the books last
+read its stock or after it, so the band of its next step can only be wider.
 """
 
 import math
@@ -56,6 +60,9 @@ class Books:
         # its contacts and writes since. A stock whose set leaves its instance (`retire`), or that no
         # set holds (`held`), has none: the books read the next instance from its start.
         self.marks = {}
+        # A stock with a mark -> the time of its mark: where the books last read it, or the start of its
+        # instance. A checkpoint does not save it: a restored mark is at the stop (`saved.py`).
+        self.times = {}
         # A stock whose set left its instance -> its level there, where the next instance starts it.
         self.starts = {}
         self.decided = None  # (time, {stock: level}) of the last contacts placed (`install`)
@@ -212,6 +219,7 @@ class Books:
             legs = tuple(tuple(self.run.stock_state.incident(name, side)) for side in ('inflow', 'outflow'))
             level = self.run.env[name] if start is None else start
             mark = self.marks[name] = [level, 0.0, 0.0, legs]
+            self.times[name] = self.run.ways.instance_of(name).amounts.start
         return mark
 
     def step(self, t):
@@ -232,16 +240,19 @@ class Books:
         if way is not None:
             self._close(name, way, t, level)
         self.marks.pop(name, None)
+        self.times.pop(name, None)
         self.starts[name] = level
 
     def held(self, name):
         """A stock is held between moments, outside any set: none of its instances starts it."""
         self.marks.pop(name, None)
+        self.times.pop(name, None)
         self.starts.pop(name, None)
 
     def _close(self, name, way, t, level):
         mark = self._mark(name)
         before, inflow, outflow, legs = mark
+        since = self.times[name]
         into, out = self._amounts(way, legs, t)
         residue = (level - before) - ((into - inflow) - (out - outflow))
         if residue:
@@ -250,7 +261,15 @@ class Books:
             # The sums that the step compares: its two levels, and the amounts from the start of the
             # instance where the books last read the stock and at t.
             sums = abs(before) + abs(level) + abs(inflow) + abs(into) + abs(outflow) + abs(out)
-            band = float(residue_band(run.plan.units.comparisons.factor, floor, level, sums))
+            # What went through the stock per hour from its mark. A restored mark is at the stop, at or
+            # after where the books read the stock: a step to the stop itself has no bound.
+            moved = abs(into - inflow) + abs(out - outflow)
+            mean = moved / (t - since) if t > since else math.inf if moved else 0.0
+            band = float(
+                residue_band(
+                    run.plan.units.comparisons.factor, floor, level, sums, mean=mean, reads=(since, t)
+                )
+            )
             if abs(residue) > band:
                 raise SimulationError(
                     f'{name}: its level moves {digits(level - before)} from {digits(before)} by '
@@ -260,6 +279,7 @@ class Books:
                 )
             self.book(name, residue)
         mark[:3] = level, into, out
+        self.times[name] = t
 
     # ---- the record ---------------------------------------------------------------------------------
 
