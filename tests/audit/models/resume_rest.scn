@@ -1,8 +1,7 @@
 # Section 3.5 of the audit, in a small model. `finished` rests on its bound of 0 L: its two inflows
 # give less than `deliver` asks. The set of the four stocks goes to Sparse. A breakpoint at
-# plant.look.step[0] stops the run at 3 h. The run restored from the saved state of that stop
-# settles `finished` again and takes other steps, so its record is not the record of the run that
-# goes on in place.
+# plant.look.step[0] stops the run at 3 h. The run restored from the saved state of that stop gives
+# the record of the run that goes on in place, bit for bit.
 scenario "A stock that rests on its bound at a stop"
     horizon 6 h
 
