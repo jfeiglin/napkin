@@ -49,7 +49,7 @@ from ..failures import SimulationError
 from ..numerics import STALLED_STEPS, STEP_AIM, STEP_LONGEST_WAIT, STEP_WORTH
 from ..solvers import radau_rate
 from . import rate_guard
-from .scipy_adapter import end_at, next_step, restart_newton, retry_shorter, snapshot
+from .scipy_adapter import end_at, fast_reads, next_step, restart_newton, retry_shorter, snapshot
 
 # What an evaluation of the rates raises where it fails: a value that cannot be evaluated, a setting that
 # the run refuses (a capacity below zero), a problem with no answer.
@@ -121,7 +121,7 @@ def apart(length, field, rate, state, rtol, atol):
     they do not see: a short pulse, or a switch of a rate inside the step."""
     scale = atol + rtol * np.abs(state)
     difference = length * (field - rate) / scale
-    return float(np.linalg.norm(difference) / difference.size**0.5)
+    return math.sqrt(difference.dot(difference)) / difference.size**0.5
 
 
 def departure(fun, solution, at, state, rtol, atol, rows=None):
@@ -133,7 +133,7 @@ def departure(fun, solution, at, state, rtol, atol, rows=None):
         mask = rows(field)
         if not mask.any():
             return 0.0
-        atol = np.broadcast_to(atol, mask.shape)[mask]
+        atol = atol[mask] if np.ndim(atol) else atol
         field, rate, state = field[mask], rate[mask], state[mask]
     return apart(solution.h, field, rate, state, rtol, atol)
 
@@ -430,7 +430,7 @@ def _take(solver, guard, crossing, ceiling, *, cap=None, capture=None, guess=Non
                 stopped(solver.t, f'the solver failed ({message})'), kind='integration_failed'
             )
         start, end = solver.t_old, solver.t
-        solution = solver.dense_output()
+        solution = fast_reads(solver.dense_output())
         try:
             settled = capture is None or capture.settle(solver, solution)
         except FAILED as problem:
