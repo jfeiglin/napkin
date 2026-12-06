@@ -59,6 +59,7 @@ from __future__ import annotations
 import itertools
 import math
 import weakref
+from functools import partial
 
 import numpy as np
 
@@ -506,10 +507,9 @@ def held_net(net, traffic, terms):
 def held_nets(net, traffic, held, terms):
     """`held_net` of each store of the mask `held`, for arrays: the individual rates of a store
     (`terms(i)`) are read only where the test cannot tell; the net of another store is as it is."""
-    found = released(np.abs(net), traffic)
-    result = np.where(held & (found < 0), 0.0, net)
-    for i in np.flatnonzero(held & (found == 0)).tolist():
-        result[i] = released_exactly(*terms(i))[0]
+    result = net.copy()
+    for i in np.flatnonzero(held).tolist():
+        result[i] = held_net(float(net[i]), float(traffic[i]), partial(terms, i))
     return result
 
 

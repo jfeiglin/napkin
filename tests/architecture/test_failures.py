@@ -406,10 +406,6 @@ PLAIN_ERRORS = {'ValueError', 'LookupError', 'KeyError'}
 # The handlers of a failure of the model that still take a plain error, each with its reason, by where
 # the error is written: a tuple of the module (`FAILURES`), or the function of the handler.
 PLAIN = {
-    'napkin/engine/timeline/sparse.py::Sparse._record.delivered': (
-        'ValueError: a sample of the rates that the record of Sparse fits (`_RateSample`), which takes '
-        'what `loop.FAILED` took'
-    ),
     'napkin/engine/continuous/rate_guard.py::_UNPROVED': (
         'ValueError, LookupError: a proof of a bound that cannot read a value gives up, and the step '
         'goes on without it'

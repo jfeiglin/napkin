@@ -15,7 +15,9 @@ part of SciPy. This module holds each of them, behind a function whose text is i
 - `newton_tolerance` and `newton_norm`: where Newton's iteration in a step stops, and its norm;
 - `restart_newton`: a step taken again from the stage values that it accepted, or from the solution of
   the longer step that it takes again to an event;
-- `step_solution`: the solution of a step of Radau, made again from its parts with no solver.
+- `fast_reads` and `step_solution`: the solution of the last step of a solver, and the solution of a step
+  of Radau made again from its parts with no solver, each of which gives its value at one time with less
+  work than SciPy's, the same floats (`_Solution`).
 
 The project allows `scipy>=1.18,<2`, and a minor release of SciPy can change each of these parts.
 `tests/engine/test_scipy_adapter.py` pins each contract on the installed SciPy, so a release that breaks
@@ -147,4 +149,29 @@ def step_solution(t_old, t, y_old, q):
     `q` (`Q`) of its polynomial. No solver makes it, and it has none of the notes of the engine. At
     each time, it gives the same floats as the solution that the parts came from: a way keeps the rest
     of its step past a moment as data, and a checkpoint saves that data (`Sparse.kept`)."""
-    return RadauDenseOutput(t_old, t, y_old, q)
+    return _Solution(t_old, t, y_old, q)
+
+
+def fast_reads(solution):
+    """`solution`, the solution of the last step of a solver (`dense_output()`: the same object until its
+    next step, which the engine keeps its notes on, and which the solver reads at the nodes of that
+    step). That of a step of Radau gives its value at one time with less work from now on, the same
+    floats (`_Solution`)."""
+    if type(solution) is RadauDenseOutput:
+        solution.__class__ = _Solution
+    return solution
+
+
+class _Solution(RadauDenseOutput):
+    """The solution of a step of SciPy's Radau (`RadauDenseOutput`), whose value at one time, a float, takes
+    less work for the same floats: SciPy takes the powers x, x², x³ as the running product of copies of x
+    (`np.cumprod`), each the one before times x, as here, and their product with Q by `np.dot`, as here.
+    At an array of times, SciPy's."""
+
+    def __call__(self, t):
+        if not isinstance(t, float):
+            return super().__call__(t)
+        x = (t - self.t_old) / self.h
+        found = np.dot(self.Q, np.array((x, x * x, x * x * x)))
+        found += self.y_old
+        return found
