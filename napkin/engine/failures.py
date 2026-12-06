@@ -182,6 +182,15 @@ class Outside(Exception):
     reason, a rule of the spec or a type error that the program's check lets through."""
 
 
+class NoValue(LookupError):
+    """The record's signal of a value that it does not hold at a time (`timeline.record`): an operand
+    or an input with no recorded value then, a history that the record does not keep, a value before
+    its first piece. The record's handlers hold the value as unavailable with the message, and a read
+    of the members of a collection takes it as a member that is not one yet (`Plan.members_at`). It
+    is a LookupError, as the signal was before it had its own type; a `KeyError` or an `IndexError`
+    of a defect of the engine is none, and leaves those handlers."""
+
+
 def kind_of(problem):
     """The kind of an error that stops a run: the kind of a `SimulationError`, `internal` for a fault
     of the engine (`InternalFault`), `outside` for a part that the engine does not run (`Outside`),
