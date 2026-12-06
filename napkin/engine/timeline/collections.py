@@ -141,9 +141,10 @@ class Keys:
 class Stepped:
     """A keyed read by the time with keys that the inputs fix (`Plan.stepped`): the engine name of the
     value of the entry that it selects from each distinct key of its kept entries (`times`) to the next;
-    it reads that value, as it is then. Below the first key it fails."""
+    it reads that value, as it is then. Below the first key it fails, with the read as a model writes
+    it (`quoted`)."""
 
-    spelled: str
+    quoted: str
     times: np.ndarray
     names: tuple
 
@@ -152,7 +153,7 @@ class Stepped:
         first key."""
         place = at_or_below(self.times, t)
         if place < 0:
-            raise ExpressionError(f'{self.spelled}: no member has a key at or below {digits(t)}')
+            raise ExpressionError(f'{self.quoted}: no member has a key at or below {digits(t)}')
         return place
 
     def name_at(self, t):
@@ -272,7 +273,8 @@ class Members:
 @dataclass(frozen=True)
 class Collection:
     """A read of a collection (see the module): its engine name, its operation (`op`, a reduction,
-    `at` or `latest`) and its spelling, with its members (`tests`, `keys` and `names` of the entries
+    `at` or `latest`), its spelling (`refs.spelled`) and the read as a model writes it for a message
+    (`quoted`, `refs.quoted`), with its members (`tests`, `keys` and `names` of the entries
     that the plan resolved, or the `source` of members that change in a run with its `steps`, its
     where `keep` and its key field `by`) and the node of its key (`key`; `by_time` when it is the
     time `t`)."""
@@ -280,6 +282,7 @@ class Collection:
     name: str
     op: str
     spelled: str
+    quoted: str = field(compare=False)  # for the text of a message only
     tests: tuple[nodes.Node | None, ...] | None = None
     keys: tuple[str | int, ...] | None = None
     names: tuple[str, ...] | None = None
@@ -390,7 +393,7 @@ class Collection:
     def member_at(self, members, plan, read, t, units):
         """The member, of `members` that change in a run, that its key selects (`member_at`)."""
         return member_at(
-            members, self.source, self.key, read, units, t, self.spelled, plan, self.keep, self.by
+            members, self.source, self.key, read, units, t, self.quoted, plan, self.keep, self.by
         )
 
     def index(self, value, units, entries=None):
@@ -409,7 +412,7 @@ class Collection:
         (`Stepped`)."""
         times = index.times()
         names = tuple(self.names[entries[index.find(key)]] for key in times.tolist())
-        return Stepped(self.spelled, times, names)
+        return Stepped(self.quoted, times, names)
 
     def present(self, run, value=None, units=None, fresh=False):
         """Its members now in a run (`Members`), from what the run holds of them (`Run.kept_of`,
@@ -505,9 +508,10 @@ class Collection:
         return nodes.ref(fixed) if fixed else None
 
 
-def member_at(members, source, key, read, units, t, spelled, plan, keep=None, by=None, entering=None):
+def member_at(members, source, key, read, units, t, quoted, plan, keep=None, by=None, entering=None):
     """The member that a key selects (`at_or_below`) across active flows or occurrences, of those that
-    a where keeps (`MemberFilter.kept`). An occurrence that enters now (`entering`) is the newest."""
+    a where keeps (`MemberFilter.kept`). An occurrence that enters now (`entering`) is the newest.
+    `quoted` is the read as a model writes it, for the message of a read that selects none."""
     if entering is not None and (keep is not None or by is not None):
         members = [*members, entering]
         entering = None
@@ -529,12 +533,12 @@ def member_at(members, source, key, read, units, t, spelled, plan, keep=None, by
                 place = at_or_below(members, limit, key=lambda m: known(read(f'{m[1]}.started')))
             if place >= 0:
                 return members[place]
-        raise ExpressionError(f'{spelled}: no occurrence has started at or before the requested time')
+        raise ExpressionError(f'{quoted}: no occurrence has started at or before the requested time')
     limit = lazily(key, read, units, t)
     keys = [known(read(plan.project(m, (by,)))) if by is not None else plan.number(m[1]) for m in members]
     index = Keys(keys).find(limit)
     if index is None:
-        raise ExpressionError(f'{spelled}: no member has a key at or below {digits(limit)}')
+        raise ExpressionError(f'{quoted}: no member has a key at or below {digits(limit)}')
     return members[index]
 
 
@@ -547,7 +551,7 @@ def _dynamic_value(dynamic, members, plan, value, t, units):
     members = dynamic.selected(members, value, units, t, plan)
     if op == 'latest':
         if not members:
-            raise ExpressionError(f'{dynamic.spelled}: the event has not started')
+            raise ExpressionError(f'{dynamic.quoted}: the event has not started')
         return float(known(value(f'{members[-1][1]}.started')))
     if not dynamic.steps:
         return combined(op, [None] * len(members), dynamic.spelled)
@@ -602,7 +606,7 @@ def _looked_up(keyed, value, units, t, index=None):
     found = selected(keyed, value, units, t, index)
     if found is None:
         x = float(lazily(keyed.key, value, units, t))
-        raise ExpressionError(f'{keyed.spelled}: no member has a key at or below {digits(x)}')
+        raise ExpressionError(f'{keyed.quoted}: no member has a key at or below {digits(x)}')
     return value(keyed.names[found])
 
 

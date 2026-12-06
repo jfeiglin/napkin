@@ -559,7 +559,7 @@ class Vector:
             entry = self.held[name]
             if entry is None:
                 x = float(lazily(keyed.key, read, plan.units, t))
-                raise ExpressionError(f'{keyed.spelled}: no member has a key at or below {digits(x)}')
+                raise ExpressionError(f'{keyed.quoted}: no member has a key at or below {digits(x)}')
             return read(keyed.names[entry])
         # Of keys that the inputs fix, the index that the run holds (`Run.index_for`).
         found = self.run.index_for(name)

@@ -109,7 +109,7 @@ from ...core.fold import walked
 from ...core.units import finite_number, rational
 from ...expressions import UnitSystem
 from ...program import parts as p
-from ...program.refs import Distribution, Formula, Lookup, spelled
+from ...program.refs import Distribution, Formula, Lookup, quoted
 from ..failures import InternalFault, Outside, SimulationError, kind_of
 from ..numerics import on_bound
 from .collections import kept, member_at
@@ -614,7 +614,7 @@ class Moment:
                         read,
                         self.run.units_for(tx),
                         self.run.now,
-                        spelled(path),
+                        quoted(path),
                         self.plan,
                         *source[3:],
                     )
