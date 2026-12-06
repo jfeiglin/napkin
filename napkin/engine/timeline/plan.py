@@ -190,7 +190,7 @@ from ...program.refs import (
     quoted,
     spelled,
 )
-from ..failures import InternalFault, Outside, SimulationError
+from ..failures import InternalFault, NoValue, Outside, SimulationError
 from .collections import Collection, Entries, Keys, MemberFilter, OccurrenceHistory, member_at
 from .floors import Floors
 from .pools import pools_of
@@ -2634,7 +2634,7 @@ class Plan:
     def members_at(self, source, value, t=None):
         """The points of the members of a dynamic collection at the time at which `value` reads: the
         occurrences that have started, or the connections of members and of active occurrences.
-        `value(name)` raises LookupError for a value that does not exist yet."""
+        `value(name)` raises `NoValue`, the record's signal, for a value that does not exist yet."""
         if source[0] == 'occurrences':
             history = self.members(source)
             if t is not None:
@@ -2643,7 +2643,7 @@ class Plan:
             def future(point):
                 try:
                     value(f'{point[1]}.started')
-                except LookupError:
+                except NoValue:
                     return True
                 return False
 
@@ -2655,7 +2655,7 @@ class Plan:
                 try:
                     if not value(f'{owner}.active'):
                         continue
-                except LookupError:
+                except NoValue:
                     continue
             found.append(point)
         return found

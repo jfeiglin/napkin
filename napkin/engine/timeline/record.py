@@ -138,7 +138,7 @@ from ...program.record import (
 )
 from ..continuous.integrate import corners, switch_layers
 from ..continuous.scipy_adapter import C
-from ..failures import InternalFault, SimulationError
+from ..failures import InternalFault, NoValue, SimulationError
 from ..locate import CROSSING, crossing_time, first_change
 from ..numerics import FIT_DEGREE, FIT_MOST_CUTS, FIT_RELATIVE, FIT_SAMPLED, FIT_SHORTEST
 from .collections import Members, at_or_below, known
@@ -154,8 +154,9 @@ from .plan import (
 )
 from .reads import Reads, lazily
 
-# What evaluating a formula can raise: it then holds `Unavailable` with the reason.
-FAILURES = (ExpressionError, ArithmeticError, LookupError, SimulationError)
+# What evaluating a formula can raise: it then holds `Unavailable` with the reason. A value that the
+# record does not hold then is its own signal (`NoValue`); no other LookupError is one.
+FAILURES = (ExpressionError, ArithmeticError, NoValue, SimulationError)
 
 _piece_time = attrgetter('t')
 
@@ -389,7 +390,7 @@ def _bend_times(layers, operand, start, end, tolerance, crossing):
             def gap(t):
                 values = operand(left, t), operand(right, t)
                 if any(isinstance(value, Unavailable) for value in values):
-                    raise LookupError('an operand has no recorded value here')
+                    raise NoValue('an operand has no recorded value here')
                 difference = float(values[0]) - float(values[1])
                 if not math.isfinite(difference):
                     raise ArithmeticError('a difference of branch operands is not finite')
@@ -1266,7 +1267,7 @@ class Recorder:
         def point(t, readers):
             def value(read):
                 if read not in readers:
-                    raise LookupError(f'the record holds no value of {read}')
+                    raise NoValue(f'the record holds no value of {read}')
                 return known(readers[read](t))
 
             members = Members(plan.members_at(dynamic.source, value, t))
@@ -1646,7 +1647,7 @@ def _reader(history):
         if not start <= time < stop:
             k = bisect_right(pieces, time, key=_piece_time) - 1
             if k < 0:
-                raise LookupError(f'{history.key} has no value at {time} h')
+                raise NoValue(f'{history.key} has no value at {time} h')
             piece = pieces[k]
             start = piece.t
             stop = pieces[k + 1].t if k + 1 < len(pieces) else math.inf
@@ -1960,7 +1961,7 @@ class Reader:
     it evaluates at a time, what that evaluation read (`reads`). Each value at each time is found
     once, depth first with no recursion: an evaluation that asks for a read that is not known yet
     waits while the reader finds it (`_Pending`). Within the reader a value that has none at a time
-    (an occurrence that has not started, a history that the record does not keep) is a LookupError,
+    (an occurrence that has not started, a history that the record does not keep) is a `NoValue`,
     which a collection reads as "not a member yet"; `value` gives the reason as `Unavailable`.
 
     A record has one reader (`of`), which every read of it shares, and what it found once stays found
@@ -1994,7 +1995,7 @@ class Reader:
         self.definitions = self.plan.definitions_of(record.trace)
         # When each occurrence started, from the trace, which every record holds whole.
         self.starts = {}
-        self.found = {}  # (engine name, time) -> its value, or the LookupError of a value that has none
+        self.found = {}  # (engine name, time) -> its value, or the `NoValue` of a value that has none
         self.read = {}  # (engine name, time) -> the engine names that its evaluation read, in order
         # Each argument freezes what its expression actually read in the caller's transaction.
         # Use its unique parameter name as the identity of that evaluation, just as an
@@ -2073,7 +2074,7 @@ class Reader:
                 if why is not None:
                     return Unavailable(why)
             return value
-        except LookupError as problem:
+        except NoValue as problem:
             stopped = self.record.stopped()
             return Unavailable(str(problem) + (f': {stopped}' if stopped else ''))
 
@@ -2235,7 +2236,7 @@ class Reader:
         def at(t):
             found = tried(t)
             if isinstance(found, Unavailable):
-                raise LookupError(found.reason)
+                raise NoValue(found.reason)
             return found
 
         def tolerance(t):
@@ -2269,8 +2270,8 @@ class Reader:
 
     def at(self, name, t):
         """The value of an engine name at a time, from its history, or for a formula, a collection or
-        the time of a change from what it reads, in canonical units; a LookupError for a value that
-        has none then. Depth first, with no recursion (see the class)."""
+        the time of a change from what it reads, in canonical units; `NoValue` for a value that has
+        none then. Depth first, with no recursion (see the class)."""
         t = float(t)
         if self.definitions and self.comparison_time != t:
             # A literal operand reads the definitions of the time; no floor changes.
@@ -2294,12 +2295,12 @@ class Reader:
                         raise SimulationError(f'{other} reads itself', kind='reads_itself') from None
                 stack.extend(pending.names)
                 continue
-            except LookupError as problem:
+            except NoValue as problem:
                 self.found[top, t] = problem
             stack.pop()
             waiting.discard(top)
         found = self.found[name, t]
-        if isinstance(found, LookupError):
+        if isinstance(found, NoValue):
             raise found
         return found
 
@@ -2308,7 +2309,7 @@ class Reader:
         found = self.found.get((name, t), _Pending)
         if found is _Pending:
             raise _Pending((name,))
-        if isinstance(found, LookupError):
+        if isinstance(found, NoValue):
             raise found
         return found
 
@@ -2349,7 +2350,11 @@ class Reader:
         elif value.kind == CHANGED:
             found = self._changed(name, t, read)
         elif value.kind != FORMULA or (owner is not None and read(f'{owner}.active') is False):
-            return self._stored(value).at(t)
+            history = self._stored(value)
+            if not history.pieces or t < history.pieces[0].t:
+                # No value yet, which `History.at` would give as a plain LookupError.
+                raise NoValue(f'{history.key} has no value at {t} h')
+            return history.at(t)
         else:
             # What the formula reads is read where its evaluation asks for it (`reads.py`): a read
             # that has no value then makes the formula unavailable, with its reason. What every
@@ -2367,11 +2372,11 @@ class Reader:
         return found
 
     def _stored(self, value):
-        """The history that the record keeps of a value, or LookupError."""
+        """The history that the record keeps of a value, or `NoValue`."""
         try:
             return self.record.history(value.key)
         except KeyError:
-            raise LookupError(f'the record keeps no history of {value.key or value.name}') from None
+            raise NoValue(f'the record keeps no history of {value.key or value.name}') from None
 
     def _changed(self, name, t, read):
         """The last commit that changed the value by t, or its creation if no commit changed it."""
@@ -2382,7 +2387,7 @@ class Reader:
             through = bisect_right(history.changes, t)
             if through:
                 return history.changes[through - 1]
-            raise LookupError(f'{history.key} has no value at {t} h')
+            raise NoValue(f'{history.key} has no value at {t} h')
         # Earlier records have only displayed pieces. Held readings expose their jumps exactly.
         # A fitted curve's seam can differ by roundoff, so retain the earlier numerical guard there.
         pieces = history.pieces
