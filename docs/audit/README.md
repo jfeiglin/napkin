@@ -36,10 +36,14 @@ and none is an `xfail` now.
 
 The relay of 4.5 rests on its switch at the average rate (change 38): `relay.scn` holds 10 L with
 make = 2 L/h. P1, L1, X1 and Z3 fix the smaller defects of 3.10 but one, which stays a known issue
-in a narrower form: a check of the engine that fails now raises `InternalFault`, which no handler of
-a failure of the model takes (Z3), but a Python error of a defect that no check raises can still be
-taken as a failure of the model's evaluation. The notebook of 4.6 reads only public names (Z2) and
-runs to its end.
+in a narrower form:
+- A check of the engine that fails now raises `InternalFault`, which no handler of a failure of the
+  model takes (Z3).
+- A handler of a failure of the model takes no plain `ValueError` or `LookupError` of the engine (G2).
+- An `ArithmeticError` of a defect can still be taken as a failure of the model's evaluation.
+- The probes that give up a proof take plain errors, as `tests/architecture/test_failures.py` lists.
+
+The notebook of 4.6 reads only public names (Z2) and runs to its end.
 
 The main mechanisms of 5.1 have one implementation each now, and a test in `tests/architecture/` fails
 if a second one appears: local sharing (`test_sharing.py`), the integration loop (`test_loop.py`), the

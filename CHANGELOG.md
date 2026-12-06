@@ -415,6 +415,34 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   `Numerics(max_step=inf)` was accepted and then stopped the run with a `ValueError`.
   `napkin.dynamics` reads the rates of a method at a state through the interface of a method,
   `Way.rates`, and no longer reads the internals of a method (Z3).
+- Short runs are faster, and no record changes (SP1, SP2).
+  - Sparse reads only the switches that a step can move, and each side once. No change of a condition
+    between two reads is missed (audit 3.2).
+  - Each evaluation of Sparse's field reuses the settings that do not move, and takes the network's
+    last answer again where it asks the same. The probes of a decision keep the values that do not
+    move.
+  - The adapter reads the solution of a Radau step at one time with less work.
+  - At a moment, the triggers keep what they found out about their conditions. When the plan only
+    grew, the record adds the new values to its index of values, and does not make the index again.
+  - juneau and asheville stay slower than at the start. Most of what is left is the sharing at each
+    read of the step cap ([known issues](docs/known-issues.md#speed)).
+- The engine proves that a rate is zero for a segment with the one sign analysis of the core
+  (`core/signs.py`), which now also proves a choice, and a min or a max with a zero argument.
+  `continuous/kernels.py` keeps only the rule of the domain of a quotient and of a power (`_safe`).
+  No record changes (G1).
+- The rule on the number of arguments of a distribution has the code `distribution` in both front
+  ends. The compiler said `arguments`. A move from a parameter has the code `parameter_end`. A model
+  text said `move_end`.
+- Messages write the key of a lookup as a model writes it: `.at(1 L)`, not `.at(q(1, 'L'))`. This is
+  so in the messages of the checker, the plan, the proofs, the solvers and the run-time messages of a
+  collection. The name of a read in a node does not change (G3).
+- A handler of a failure of the model takes no plain `ValueError` or `LookupError` of the engine.
+  - A number outside the domain of its function is an `evaluation.DomainError`, an `ArithmeticError`.
+  - The record's signal of a value that it does not hold at a time has its own type,
+    `failures.NoValue`. The record, the reader, `Plan.members_at` and the evidence of a report take
+    only that type. So a `KeyError` or an `IndexError` of a defect of the engine is not read as an
+    unavailable value, or as a member that is not one yet.
+  - No record changes (G2).
 - Fixed: `Builder` accepted programs that the compiler refuses, such as `q(8, 'L') + q(1, 'h')`. The
   program checker now holds the rules of units, types, cycles of starting values and the parameters
   of distributions, and `Builder.finish` runs it and then the rules of the declared solvers. A refusal

@@ -36,6 +36,7 @@ comparisons, HiGHS, the public interfaces and the old syntax on 2026-12-03.
 | 10 | Z1, Z2, F8 | An immutable plan and resume without replay. Kinds, guards and documents | R | Merged: the first part of Z2 (67c7605), early: one export helper and the public names of the notebook, the contributing guide, a release check on Python 3.12, one code and one message for each refusal of a part of a solver. Merged: the second part of Z2 (7973c0e): tests assert kinds and method names, not words and classes; the missing guards (the test hooks of audit 6.4, levels as floats, a snippet test for each guard); an input or a parameter that is infinite outside a finite range stops with `outside_range` (the run admitted it); a starting value that reads itself stops with `reads_itself`. Z1 (5b0586e): a run resumes from its saved state only; the saved state holds the occurrences, definitions, allocations and connections that the run added, as data; the plan's log, `Plan.replay` and the session's log are deleted; a plan's attributes are written in its constructor only (guarded). Z2c part 1 (c9ec3ad): the tests of C1 and E2 read kinds; the guard of surfaces; the docs of rule E in Lines, `Numerics.crossing` and the limit of a condition on a moving actual rate. Z1b part (a) (9f70e12): a plan is frozen once made; each run, restore and reader changes a plan of its own (`RunPlan`), guarded; a literal that names a member twice stops the run where the run reads it. F8 (05e3363): the engine's linear forms and switches come from the fold of core (`continuous/affine.py` and `walk.py` deleted); a solver solves `sum(...)` and `all(...)` of its unknowns; a trigger on `any(...)` or `all(...)` of occurrences fires where a member first meets its condition. Z2c item 16 (48271ee): a cut step of Sparse whose flow stops past its event is taken again to the event, so the record's rates no longer drift there. Z2c's fix of a bound that only a step's accepted state passes (d44ab7d). Z2c part 2a (12785fe): the record locates a change of a yes/no or text through the locator; a stalled run's message gives its failure's time; `no_member` is folded into `evaluation`. Z1b part (b) (2854e12): only `Run` moves the run's time; at a failure every way books its step to the stop, so each history reaches it. DP (2ed30e6): the 29 failures of the deep tier since E2.4: a declared solver claims an endpoint's request in each layer of its flows (R5) and takes its layers from one graph (R6); the exact search of rule E decides more sets within its limit; the reference shares a set again after a write; a claim into a junction that does not wait for the rank of the pipe beyond is a known issue. Z2c part 2b (097dbe0, 3fae5cd): every number of a failure's message is written with its digits (guarded); the incoming rates are an operation of `Way` (a probe with `getattr` is guarded); `solve_failed` gives the solve's failure and step as details. Z2 is complete. M1b: see wave 9 |
 | After 10 | E3, K1, B1, M2 | The failures of the final checks | A, R | Merged: a test of contacts expects the level of a bound at a contact in the band of a moment on every method (9b9efe3). E3 (9183883, its follow-up a0d2f1b): a connection that cannot carry (a capacity of zero, its own or that of an endpoint that it meets, or a leg that asks nothing) is in no part, point or group of rule E, so a closed pipe changes nothing; the three networks of `test_closed_connections.py` that failed in the deep tier since the sixth step of E2 are everyday tests; a pipe that meets no endpoint keeps a capacity below zero, as before (a [known issue](known-issues.md)). K1 (380c026): a step ends where local sharing changes which limit binds, located by the one locator, so no piece of the record of a flow spans a kink; the 12 seeds of port invariance that failed before the repair pass. B1 (6a2adc9): the band of a step of the books covers the roundoff of the sums that the step compares and the precision of the times of its reads, so roundoff alone no longer stops a run with `internal`. M2 (b7f5a97): the plan keeps the expansion of a node from its second read on, and a trigger finds once for each name whether a part of its linear form reads what moves, so a chain of formulas costs memory and time in proportion to its length; the chain of 5,000 links of the deep tier, which ran out of memory, passes |
 | After the final checks | F2b, Z3 | Each refusal rule of the two front ends once. `napkin.dynamics` on a public `Way.rates`. A fault of the engine as a failure of the kind `internal` | R | Merged: an independent check of the plan against the code found these parts of F2, DY1, Z1 and V2 not done, and the owner chose to finish them. Z3 (8772ed1, its follow-up 9012001): `Way.rates`, which Sparse and Component give; `InternalFault` at the 49 checks of the engine on its own work, which only the boundaries of a run catch, so that no retry, fallback or capture takes a fault; a setting that a run cannot take refused when the configuration is made; `_Savepoint` stays (below). F2b (473ec78, its follow-up 326ef68): the analysis of a text leaves each rule that the checker holds to the checker, or calls the checker's rule where it must refuse before the program exists; the refusals keep their codes and places, and every program its bytes. One change of an answer, for invalid programs only: a builder program that moved litres into a store of grams ran, and is refused with `unit` now, as the compiler refuses it |
+| The follow-up of 2026-12-05 | G1, G2, G3, SP1, SP2 | The items that the repair left with no good reason: one sign analysis, narrower catches of the failures of a model, one code for each rule, and keys as a model writes them. The speed of short runs | R (G1 changes no record) | Merged: G (e42b654: G1 ac88847, G3 b06ae7d, G2 38c11ec), G3b (ad81f37), SP2 (080dac1), SP1 (0cf0060), G2b (75da0d3), cab43a4, G3c (d8cdd36). Each package was checked once: no case of the quick, repro or timing sets changes against 326ef68, bit for bit |
 
 ## What the repair leaves
 
@@ -44,13 +45,18 @@ issues](known-issues.md) list the issues that a model can meet.
 
 - **The closed form for parts with two unknowns** (E2) is not done. It is a matter of speed only: the
   exact search finds the same states.
-- **Moments that touch only what changed** (M1) are done in part. At each moment the engine still
-  starts the solvers again, predicts every trigger again, indexes every value of the record, builds a
-  set once in each instant, and MovingDeclared keeps no step (the row of wave 9 gives their shares).
-- **The analyses of an expression on the one fold** (F8) are done but for two modules:
-  `continuous/kernels.py` keeps its proof of a zero rate and its signs (`_proven_zero`, `zero`,
-  `nonnegative`), and `continuous/transfers.py` its polynomial of the clock (`_clock_polynomial`).
-  `tests/architecture/test_fold.py` names each, with its reason.
+- **Moments that touch only what changed** (M1, SP2) are done in part. At each moment, the triggers
+  keep what they found out about their conditions, and the record adds only the new values to its
+  index (SP2). At each moment the engine still does these things:
+  - it starts again a solver whose step a moment cut, 1.0 to 1.3% of each short run;
+  - it predicts every trigger again. A kept prediction would save about 1%, and a checkpoint keeps
+    none;
+  - it builds again a set whose reads changed, about 1.7% of washington_dc;
+  - MovingDeclared keeps no step.
+- **The analyses of an expression on the one fold** (F8, G1) are done, except for one:
+  `continuous/transfers.py` keeps its polynomial of the clock (`_clock_polynomial`). This is an exact
+  polynomial that no other module computes. `tests/architecture/test_fold.py` names it, with its
+  reason. Kernels prove a zero rate with the sign of the core (G1).
 - **The floors of comparisons** (D6) do not go in the program file. The plan finds each once, when it
   is built, from the program; no floor depends on the state of a run
   ([change 40](design/decisions.md#change-40), its amendment of 2026-12-05).
@@ -60,10 +66,7 @@ issues](known-issues.md) list the issues that a model can meet.
 - **The rules that only the analysis of a text applies** (F2, F2b). The analysis
   (`model/semantic.py`) keeps its own inference of types and units and its own resolution of names,
   which build the program before the checker can read it, and a few rules that `KEPT` of
-  `tests/architecture/test_front_ends.py` lists with the reason of each. One rule has two codes: the
-  number of the arguments of a distribution is `arguments` in the analysis and `distribution` in the
-  checker, and a move from a parameter is `move_end` in a text and `parameter_end` in a builder
-  program.
+  `tests/architecture/test_front_ends.py` lists with the reason of each. Each rule has one code (G3).
 - **The savepoint of a commit** (`moment._Savepoint`) stays, where the plan gives a snapshot of the
   declared state (Z1). A snapshot costs 290 to 3,450 µs a commit, against 5 to 10 µs, about 2.7 s
   more on the 9 s of the prototype's five years (Z3 measured it).
@@ -71,8 +74,10 @@ issues](known-issues.md) list the issues that a model can meet.
   `engine/numerics.py` holds the named tolerances and the functions of the bands, and the settings
   stay on `Numerics`, which the plan holds; `tests/architecture/test_numerics.py` guards the one home.
   V1's file of the durations of the tests was not made: `tools/check.py` asks pytest for them.
-- **Speed.** A package of speed was offered and not chosen. Some short runs are slower than at the
-  start of the repair, and the long ones are faster ([the known issues](known-issues.md)).
+- **Speed.** The package of speed (SP1, SP2) made each case faster, and changed no record. Most cases
+  are now faster than at the start of the repair. juneau and asheville are still slower than at the
+  start ([the known issues](known-issues.md#speed)). The live solver across moments was measured at
+  1.0 to 1.3% of each short run, and is not done.
 
 ## The checks of each wave
 
