@@ -1511,7 +1511,12 @@ class Plan:
             spelling = f'{store}.{side}.actual_rate'
             self._collect(
                 Collection(
-                    name_of(rate), 'sum', spelling, source=('flows', store, side), steps=('actual_rate',)
+                    name_of(rate),
+                    'sum',
+                    spelling,
+                    spelling,
+                    source=('flows', store, side),
+                    steps=('actual_rate',),
                 ),
                 unit,
                 key=rate,
@@ -2404,7 +2409,7 @@ class Plan:
         if names is not None and not entries.points and read.op == 'count':
             names = None
         self._derived[key] = name
-        reduction = Collection(name, read.op, spelled(read), tests=entries.tests, names=names)
+        reduction = Collection(name, read.op, spelled(read), quoted(read), tests=entries.tests, names=names)
         unit = self._unit_of(names[0]) if names and read.op in ('sum', 'min', 'max') else ''
         boolean = read.op in ('any', 'all')
         if self._fixed_tests(entries.tests):
@@ -2419,6 +2424,7 @@ class Plan:
                     selected,
                     'at',
                     f'{reduction.spelled}: {read.op} of an empty collection',
+                    f'{reduction.quoted}: {read.op} of an empty collection',
                     tests=entries.tests,
                     keys=tuple(range(len(names))),
                     names=names,
@@ -2473,7 +2479,15 @@ class Plan:
         boolean = bool(names) and self.values[names[0]].boolean
         self._collect(
             Collection(
-                name, 'at', spelled(path), tests=tests, keys=keys, names=names, key=x, by_time=by_time
+                name,
+                'at',
+                spelled(path),
+                quoted(path),
+                tests=tests,
+                keys=keys,
+                names=names,
+                key=x,
+                by_time=by_time,
             ),
             unit,
             boolean,
@@ -2492,7 +2506,15 @@ class Plan:
             unit, boolean = '', op in ('any', 'all')
         self._collect(
             Collection(
-                name, op, spelled(read), key=selector, source=source, steps=tuple(steps), keep=keep, by=by
+                name,
+                op,
+                spelled(read),
+                quoted(read),
+                key=selector,
+                source=source,
+                steps=tuple(steps),
+                keep=keep,
+                by=by,
             ),
             unit,
             boolean,
@@ -3620,7 +3642,7 @@ class RunPlan(Plan):
                     lambda name: read_entry(name, scope),
                     self.units,
                     t,
-                    spelled(path),
+                    quoted(path),
                     self,
                     *source[3:],
                     entering=entering,

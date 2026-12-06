@@ -928,7 +928,7 @@ class Former(Sharing):
             # Members that change in a run, which known numbers keep and select.
             members = self.plan.members(collection.source)
             if any(self.reads_unknown(control) for control in collection.controls(members, self.plan)):
-                raise self._unchecked(f'{collection.spelled}: a filter or a key that reads an unknown')
+                raise self._unchecked(f'{collection.quoted}: a filter or a key that reads an unknown')
             read, units = self._reader(), self.plan.units
             if collection.selects:
                 point = collection.member_at(members, self.plan, read, self.t, units)
@@ -944,7 +944,7 @@ class Former(Sharing):
         if self._symbolic(collection.key) or any(
             self.reads_unknown(read) for read in collection.reads() - set(collection.names)
         ):
-            raise self._unchecked(f'{collection.spelled}: a lookup keyed by an unknown')
+            raise self._unchecked(f'{collection.quoted}: a lookup keyed by an unknown')
         held = self.region.keyed(name) if self.region is not None else None
         if held is not None:
             return (yield nodes.ref(held))
@@ -952,7 +952,7 @@ class Former(Sharing):
         if entry is None:
             # As the same read of known numbers (`collections._looked_up`): the run stops with `evaluation`.
             x = float(lazily(collection.key, self._reader(), self.plan.units, self.t))
-            raise ExpressionError(f'{collection.spelled}: no member has a key at or below {digits(x)}')
+            raise ExpressionError(f'{collection.quoted}: no member has a key at or below {digits(x)}')
         return (yield nodes.ref(collection.names[entry]))
 
     def _reduced(self, op, names, spelled):

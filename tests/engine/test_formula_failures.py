@@ -16,7 +16,8 @@ The expected values are worked by hand. A plant's `lo` rises from 0 L at 1 L/h t
 around x = 0.5 L: x is in [lo, hi] until 0.5 h, out of it until 1 h, and from 1 h the interval is
 reversed, an error that names itself (`ops.REVERSED`). A tank drains from 3 L at 1 L/h, and a keyed
 read selects a level by the tank's water in litres: the level of rank 2 to 1 h, of rank 1 to 2 h,
-then none (no member has a key at or below the water).
+then none (no member has a key at or below the water). The reason writes the read as the model
+writes it: its key is `this.water / (1 L)`, not the name of the read in a node (`q(1, 'L')`).
 """
 
 from __future__ import annotations
@@ -81,7 +82,11 @@ CASES = {
     'keyed': (
         'tank.pick',
         LEVELS,
-        [(0, 1, 20.0), (1, 2, 10.0), (2, 4, 'no member has a key at or below')],
+        [
+            (0, 1, 20.0),
+            (1, 2, 10.0),
+            (2, 4, 'Level.instances.by(rank).at(this.water / (1 L)).height: no member has a key at or below'),
+        ],
     ),
 }
 
