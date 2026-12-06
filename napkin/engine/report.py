@@ -74,6 +74,7 @@ import numpy as np
 from ..program import parts as p
 from ..program.proofs import Change, Part, Proofs, kind_of
 from ..program.record import Key, Unavailable
+from .failures import NoValue
 from .timeline.plan import FORMULA, name_of
 from .timeline.record import Reader, declaration, declared, in_unit, key_of
 
@@ -743,7 +744,7 @@ class _Trail:
                 for t in sorted(times):
                     try:
                         self.reader.at(name, t)
-                    except LookupError:
+                    except NoValue:
                         continue
                     found |= {name} | {other for other, _ in self.read({(name, t)})}
         return found
