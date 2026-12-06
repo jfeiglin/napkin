@@ -15,8 +15,12 @@ The initial incident time and each participating system's exposure determine whe
 responding. Operators draw on usable storage and start manual production after their activation
 delay. Sellers serve their own customers before exporting water. Shared crews and replacement parts
 work through the outstanding jobs. A utility restores automatic operation when those jobs finish.
-If storage runs out, the advisory stays in force until control and supply return and its laboratory
-clearance period ends.
+A system issues a boil-water advisory when its customers cannot get their normal use: the wiped pumps
+cannot move the water, or the usable storage runs out and the supply is short. A system that keeps
+its own customers in full service cuts its sales and issues no advisory. The advisory stays in force
+until the customers' normal use returns and its laboratory clearance period ends. Hospitals use their
+reserves for the critical need that emergency deliveries do not meet. A buyer with several sellers
+asks each for a share of what it needs, in proportion to what each connection can carry now.
 
 `incident.begins` sets the time of the initial report. Each utility accepts a further field report
 through `has_setback`, `setback_at` and `setback_work`. The report posts additional controls work

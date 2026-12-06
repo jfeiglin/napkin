@@ -6,6 +6,8 @@ work it adds when supplied and an unchanged report when recognition is moved ear
 resident, hospital, crew, parts and wholesale accounting are still checked from each utility's run.
 """
 
+from collections import Counter
+
 import pytest
 
 import napkin
@@ -27,6 +29,20 @@ SHAPES = [
         'water_controls_wipe:lumberton',
     )
     if sid in PLACES
+]
+# Places where a system's stored water runs out while its plants still make what its own customers use.
+KEPT_SERVICE = [
+    pytest.param(sid, marks=[] if sid == 'water_controls_wipe:richmond' else [pytest.mark.deep])
+    for sid in ('water_controls_wipe:richmond', 'water_controls_wipe:cape_may', 'water_controls_wipe:lehigh')
+    if sid in PLACES
+]
+# Places whose systems supply hospitals.
+WITH_HOSPITALS = [param for param in PORTFOLIO if family.hospitals(param.values[0])]
+# Places with a buyer that has two sellers or more.
+SEVERAL_SELLERS = [
+    sid
+    for sid in PLACES
+    if max(Counter(buyer for _, buyer in family.ties(sid).values()).values(), default=0) >= 2
 ]
 TIMES = (0, 24, 72, 168, 336, 720, 1440)
 ACCOUNTS = (
@@ -56,6 +72,15 @@ def at(sid, record, keys, hour):
 
 def for_systems(sid, **fields):
     return {f'{system}.{name}': value for system in family.systems(sid) for name, value in fields.items()}
+
+
+def hourly(record):
+    return [float(hour) for hour in range(int(record.end) + 1)]
+
+
+def started(record, event):
+    """The times at which each occurrence of an event starts."""
+    return [entry.t for entry in record.entries('start') if entry.owner.split('#')[0] == event]
 
 
 @pytest.mark.parametrize('sid', PORTFOLIO)
@@ -223,3 +248,121 @@ def test_no_spares_and_a_late_batch_hold_the_replacement_work():
     assert at(sid, record, ['work_remaining'], record.end)['work_remaining'] >= required * (1 - 1e-9)
     default = completed(sid)
     assert at(sid, default, ['work_remaining'], default.end)['work_remaining'] == pytest.approx(0, abs=1e-5)
+
+
+@pytest.mark.parametrize('sid', PORTFOLIO)
+def test_customers_who_lose_water_are_under_an_advisory(sid):
+    """Each hour in which a system's customers get less than their normal use ends under the system's
+    boil-water advisory. The advisory starts when they lose water, and it ends no sooner than a clearance
+    time after their normal use comes back, which is longer than an hour."""
+    record = completed(sid)
+    hours = hourly(record)
+    short = 0
+    for system in family.systems(sid):
+        unserved, status = samples(
+            sid, record, [f'{system}.unserved', f'{system}.use_status'], hours
+        ).values()
+        for i in range(1, len(hours)):
+            if unserved[i] > unserved[i - 1] + 1e-9:
+                short += 1
+                assert status[i] == 'BOIL_WATER', (system, hours[i])
+    assert short
+
+
+@pytest.mark.parametrize('sid', KEPT_SERVICE)
+def test_customers_who_keep_their_normal_use_get_no_advisory(sid):
+    """With the pumps still moving water, operators who make by hand what their own customers use keep
+    them in full service when the stored water runs out: the system cuts its sales, and its pressure
+    holds, so it issues no advisory."""
+    record = completed(sid, for_systems(sid, pump_disabled=0))
+    hours = hourly(record)
+    emptied = 0
+    for system in family.systems(sid):
+        keys = [f'{system}.{name}' for name in ('finished', 'unserved', 'use_status')]
+        stock, unserved, status = samples(sid, record, keys, hours).values()
+        if unserved[-1] > 1e-9:
+            continue
+        emptied += min(stock) <= 1e-9
+        assert set(status) == {'POTABLE'}, system
+        assert not started(record, f'{system}.pressure_lost'), system
+    assert emptied
+
+
+@pytest.mark.parametrize('sid', PORTFOLIO)
+def test_an_advisory_ends_a_clearance_time_after_normal_use_comes_back(sid):
+    """Each advisory ends a clearance time after its last sampling starts. The sampling starts when the
+    customers get their normal use again, and they lose no water while the laboratory tests it."""
+    for run in catalogue_model(sid).declared.runs:
+        record = completed(sid, run=run.name)
+        for system in family.systems(sid):
+            (clearance,) = at(sid, record, [f'{system}.clearance_time'], 0).values()
+            sampled = started(record, f'{system}.sampling_starts')
+            cleared = started(record, f'{system}.cleared')
+            assert len(cleared) == len(started(record, f'{system}.pressure_lost')), (run.name, system)
+            for end in cleared:
+                begin = end - clearance
+                assert any(begin == pytest.approx(t, abs=1e-6) for t in sampled), (run.name, system, end)
+                (unserved,) = samples(sid, record, [f'{system}.unserved'], [begin, end]).values()
+                assert unserved[1] == pytest.approx(unserved[0], abs=1e-9), (run.name, system, end)
+
+
+@pytest.mark.parametrize('sid', WITH_HOSPITALS)
+def test_hospitals_are_short_of_water_only_once_their_reserves_run_out(sid):
+    """With nobody to run the plants by hand and emergency water too scarce for the hospitals,
+    deliveries start while the hospitals still hold reserves. The hospitals use their reserves for what
+    the deliveries do not bring, so their critical care is short of water only once a reserve is empty."""
+    settings = {
+        **for_systems(sid, manual_ready=False),
+        'relief.approved_supply': '0.001 Mgal/day',
+        'relief.start_delay': '0 h',
+    }
+    record = completed(sid, settings)
+    hours = hourly(record)
+    (state,) = samples(sid, record, ['relief.state'], hours).values()
+    both = short = 0
+    for hospital in family.hospitals(sid).values():
+        keys = [f'{hospital}.{name}' for name in ('reserve', 'request', 'constrained_hours')]
+        reserve, request, constrained = samples(sid, record, keys, hours).values()
+        for i in range(1, len(hours)):
+            if reserve[i] > 1e-9:
+                assert constrained[i] == pytest.approx(constrained[i - 1], abs=1e-9), (hospital, hours[i])
+                both += state[i] == 'ACTIVE' and request[i] > 0
+        short += constrained[-1] > 0
+    assert both and short
+
+
+@pytest.mark.parametrize('sid', SEVERAL_SELLERS)
+def test_a_buyer_with_several_sellers_takes_no_more_water_than_it_needs(sid):
+    """One seller of a buyer with several sellers has spare water for half of its connection once its
+    stored water is used up. The buyer asks the other sellers for the rest, never for more in all than it
+    needs and refills, and each system keeps its water balance: the water that it held, made, bought and
+    received is the water that it delivered, sent, sold, lost or still holds."""
+    ties = family.ties(sid)
+    buyer = next(b for b, n in Counter(b for _, b in ties.values()).items() if n >= 2)
+    own = [tie for tie, (_, b) in ties.items() if b == buyer]
+    default = completed(sid)
+    for tie in own:
+        seller = ties[tie][0]
+        keys = [*(f'{seller}.{name}' for name in ('demand', 'bought', 'nameplate')), f'{tie}.capacity']
+        demand, bought, nameplate, capacity = at(sid, default, keys, 0).values()
+        share = (demand + capacity / 2 - bought) / nameplate if nameplate > 0 else -1
+        if 0 < share < 1:
+            break
+    else:
+        pytest.fail(f'no seller of {buyer} can have spare water for half of its connection')
+    record = completed(sid, {f'{seller}.manual_share': share, f'{seller}.storage': '0.01 Mgal'})
+    times = [24.0, 72.0, 120.0, record.end]
+    (available,) = samples(sid, record, [f'{tie}.available'], times).values()
+    assert any(0 < value < 1 for value in available)
+    asks = samples(sid, record, [f'{t}.ask' for t in own], times).values()
+    need, refill = samples(sid, record, [f'{buyer}.need', f'{buyer}.refill'], times).values()
+    for i, t in enumerate(times):
+        assert sum(row[i] for row in asks) <= (need[i] + refill[i]) * (1 + 1e-9), t
+    fields = ('finished', 'produced', 'bought_in', 'purchased', 'delivered', 'exported', 'sold_out', 'lost')
+    for system in family.systems(sid):
+        rows = samples(sid, record, [f'{system}.{name}' for name in fields], [0.0, *times])
+        stock, made, bought_in, received, delivered, sent, sold, lost = rows.values()
+        for i, t in enumerate(times, start=1):
+            held = stock[0] + made[i] + bought_in[i] + received[i]
+            gone = stock[i] + delivered[i] + sent[i] + sold[i] + lost[i]
+            assert held == pytest.approx(gone, rel=1e-6, abs=1e-6), (system, t)

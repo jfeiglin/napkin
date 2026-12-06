@@ -183,11 +183,17 @@ def test_a_field_report_reopens_repair_and_clearance_only_when_observed(has_repo
     assert starts('responders.recognized') == [28]
     assert starts('juneau.observed_setback') == ([200] if has_report else [])
     restored = starts('juneau.controls_back')
-    samples = starts('juneau.sampling_starts')
-    assert len(restored) == len(samples) == (2 if has_report else 1)
+    lost, samples, cleared = (
+        starts(f'juneau.{name}') for name in ('pressure_lost', 'sampling_starts', 'cleared')
+    )
+    assert len(restored) == (2 if has_report else 1)
     assert 28 < restored[0] < 200
-    assert samples == pytest.approx(restored)
-    assert starts('juneau.cleared') == pytest.approx([t + 48 for t in samples])
+    # Each restoration gives the customers their normal use again, so the sampling starts at once.
+    assert all(any(t == pytest.approx(sample) for sample in samples) for t in restored)
+    # Each advisory ends a clearance time after its sampling starts, and the report adds one only when observed.
+    assert len(lost) == len(samples) == len(cleared)
+    assert cleared == pytest.approx([t + 48 for t in samples])
+    assert any(t >= 200 for t in lost) == has_report
     if has_report:
         assert 200 < restored[1] < 330
     keys = ['juneau.controls', 'juneau.controls_added', 'juneau.controls_work', 'juneau.controls_done']

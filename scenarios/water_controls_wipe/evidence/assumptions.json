@@ -285,15 +285,15 @@
   {
     "id": "A-SC43-CLEARANCE",
     "title": "Advisories and clearance",
-    "statement": "When a group's usable stored water is used up, the pressure falls and the group issues a boil-water advisory. Once its controls and its supply are back, it samples its water and a laboratory tests it, which takes a stated time, and the advisory ends.",
-    "rationale": "A utility issued a precautionary advisory after a loss of pressure in 2026. Boil-water notices after a hurricane and a feeder-main repair ended one to two days after sampling. The clearance time of each response tier is a choice within those intervals.",
+    "statement": "When a group's customers cannot get their normal use, because the wiped pumps cannot move the water or the usable stored water is used up, the pressure falls and the group issues a boil-water advisory. A group that keeps its own customers in full service cuts its sales first and issues no advisory. Once its customers get their normal use again, it samples its water and a laboratory tests it, which takes a stated time, and the advisory ends. If they lose water again before the end, it samples again later. The group sees a change of its operation and the end of its stored water at once, and other changes of its service at a check each hour.",
+    "rationale": "A utility issued a precautionary advisory after a loss of pressure in 2026, and lifted it after testing once its service came back within hours. Boil-water notices after a hurricane and a feeder-main repair ended one to two days after sampling. The clearance time of each response tier is a choice within those intervals. The hourly check is a choice for this scenario; a utility sees a loss of pressure through its readings and its customers' calls.",
     "status": "selected",
     "evidence_needed": "Sampling, laboratory and release timestamps for advisories after losses of pressure, and laboratory capacity during concurrent events.",
     "supports": [
       {
         "claim": "E-SC43-CLAYTON-2026",
         "relation": "mechanism_precedent",
-        "note": "A precautionary advisory after a loss of pressure."
+        "note": "A precautionary advisory after a loss of pressure, lifted after testing once service came back within hours."
       },
       {
         "claim": "E-SC43-CLEARANCE-INTERVAL",
@@ -353,7 +353,7 @@
   {
     "id": "A-SC43-HOSPITAL",
     "title": "Hospitals' reserves, critical need and constraints",
-    "statement": "The hospitals that each system supplies hold a stated number of days of their critical need in reserve, draw on it before emergency deliveries start, and constrain their functions in proportion to the shortfall that reserves, deliveries and the municipal supply leave. Each hospital's critical need is the same stated volume a day. The model reports the facility-hours constrained and converts them into no clinical harm.",
+    "statement": "The hospitals that each system supplies hold a stated number of days of their critical need in reserve, use it for the need that emergency deliveries do not meet, before and after the deliveries start, and constrain their functions in proportion to the shortfall that reserves, deliveries and the municipal supply leave. Each hospital's critical need is the same stated volume a day. The model reports the facility-hours constrained and converts them into no clinical harm.",
     "rationale": "An audited medical complex held 1.68 million gallons, about six days of its critical load of 0.278 million gallons a day. A hospital suspended new surgeries and diverted ambulances during a water loss and resumed about ninety minutes later. Voluntary facility assessments reported services degraded within hours of a water loss. None gives a defensible conversion from water loss to deaths or serious harm.",
     "status": "selected",
     "evidence_needed": "Audited critical demand, reserves and functional dependencies of a representative sample of hospitals, and the transfer capacity of receiving facilities.",
@@ -514,7 +514,7 @@
   {
     "id": "A-SC43-TIES",
     "title": "Sales between the systems of a place",
-    "statement": "A system that sells water to another system of the place serves its own customers first, then shares what is left among its buyers in proportion to what each asks. A buyer asks its sellers for what its customers, its losses and its own sales need beyond what it produces and buys from outside, plus the water that refills its storage over a stated time, up to the capacity of each connection. A buyer with two sellers asks each in proportion to the capacity of its connection. When a seller can fill only part of its connection, the buyer asks the others for the part that it cannot fill, up to their capacities. Where no source reports a connection's capacity, its recorded peak flow stands for it.",
+    "statement": "A system that sells water to another system of the place serves its own customers first, then shares what is left among its buyers in proportion to what each asks. A buyer asks its sellers for what its customers, its losses and its own sales need beyond what it produces and buys from outside, plus the water that refills its storage over a stated time, up to the capacity of each connection. A buyer with two sellers asks each in proportion to what its connection can carry now: its capacity, or the part that the seller can fill once its stored water is used up. So when one seller can fill only part of its connection, the buyer asks the others for more, up to their capacities. In all, it never asks for more than it needs. Where no source reports a connection's capacity, its recorded peak flow stands for it.",
     "rationale": "Wholesale contracts and connections set what a buyer can take, and a seller with too little water meets its own customers first in practice and in most contracts. The refill time and the split between two sellers are choices; a recorded peak is a floor on a connection's capacity, not its limit.",
     "status": "selected",
     "origin": "author",

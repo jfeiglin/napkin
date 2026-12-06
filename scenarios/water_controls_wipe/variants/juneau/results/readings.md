@@ -4,7 +4,7 @@ Water service, stored supplies and restoration work in Juneau, Alaska after an o
 
 The people that the water system of Juneau, Alaska serves, the hospitals that it supplies and the businesses that need public water there.
 
-Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a`. Readings are instantaneous, without reporting lags. All times are in hours.
+Model revision `e21fe712197e05279c612383b6269ca7056c83095009bdee9487a52ab1a238ab`. Readings are instantaneous, without reporting lags. All times are in hours.
 
 ## early
 
@@ -17,10 +17,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 0 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 0 | 0 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 0 | 19263 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 0 | 0 | people | advisory, counts_people_once |
+| people_under_advisory | 0 | 38526 | people | population_basis, juneau_homes_population, advisory, clearance, counts_people_once |
 | restored_share | 0 | 0.5 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, relief_by_response, start_basis, priority_basis, support_exercise |
-| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, relief_by_response, start_basis, support_exercise |
+| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 0 | 720 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 0 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 0 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -29,7 +29,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 0 | 0 | 1 | support_exercise |
 | support.waiting | 0 | 0 | work_h | support_exercise |
 | support.completed | 0 | 0 | work_h | support_exercise |
-| support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, relief_by_response, start_basis, priority_basis, support_exercise |
+| support.delivered | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, relief_by_response, start_basis, support_exercise |
 | person_days_lost | 2160 | 1605.25 | person*days | service_share, population_basis, juneau_homes_population, counts_people_once, demand_basis, juneau_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.198412 | Mgal | clearance, bulk_dependence, juneau_bought, counts_stocks_flows, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
@@ -37,10 +37,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 2160 | 6.18435e-05 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 2160 | 0 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 2160 | 0 | people | advisory, counts_people_once |
+| people_under_advisory | 2160 | 0 | people | advisory, clearance, counts_people_once |
 | restored_share | 2160 | 1 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 2160 | 0.00160525 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, relief_by_response, start_basis, priority_basis, support_exercise |
-| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 2160 | 0.00160525 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, relief_by_response, start_basis, support_exercise |
+| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 2160 | 0 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 2160 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 2160 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -49,7 +49,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 2160 | 0 | 1 | support_exercise |
 | support.waiting | 2160 | 0 | work_h | support_exercise |
 | support.completed | 2160 | 0 | work_h | support_exercise |
-| support.delivered | 2160 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, relief_by_response, start_basis, priority_basis, support_exercise |
+| support.delivered | 2160 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, relief_by_response, start_basis, support_exercise |
 
 ## delayed_none
 
@@ -62,10 +62,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 0 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 0 | 0 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 0 | 19263 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 0 | 0 | people | advisory, clearance, counts_people_once |
+| people_under_advisory | 0 | 38526 | people | population_basis, juneau_homes_population, advisory, clearance, counts_people_once |
 | restored_share | 0 | 0.5 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 0 | 0 | Mgal | constraint_basis, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, start_basis, priority_basis, support_exercise |
-| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, constraint_basis, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, start_basis, support_exercise |
+| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 0 | 720 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 0 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 0 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -74,7 +74,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 0 | 0 | 1 | support_exercise |
 | support.waiting | 0 | 0 | work_h | support_exercise |
 | support.completed | 0 | 0 | work_h | support_exercise |
-| support.delivered | 0 | 0 | Mgal | constraint_basis, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, start_basis, priority_basis, support_exercise |
+| support.delivered | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, constraint_basis, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, start_basis, support_exercise |
 | person_days_lost | 2160 | 19506.3 | person*days | service_share, population_basis, juneau_homes_population, counts_people_once, demand_basis, juneau_demand, stored_water_bridges |
 | unserved_volume | 2160 | 2.41102 | Mgal | clearance, bulk_dependence, juneau_bought, counts_stocks_flows, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
@@ -84,8 +84,8 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | people_interrupted_now | 2160 | 0 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
 | people_under_advisory | 2160 | 0 | people | advisory, clearance, counts_people_once |
 | restored_share | 2160 | 1 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 2160 | 0.00160525 | Mgal | constraint_basis, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, start_basis, priority_basis, support_exercise |
-| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 2160 | 0.00160525 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, constraint_basis, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, start_basis, support_exercise |
+| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 2160 | 0 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 2160 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 2160 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -94,7 +94,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 2160 | 0 | 1 | support_exercise |
 | support.waiting | 2160 | 0 | work_h | support_exercise |
 | support.completed | 2160 | 0 | work_h | support_exercise |
-| support.delivered | 2160 | 0 | Mgal | constraint_basis, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, start_basis, priority_basis, support_exercise |
+| support.delivered | 2160 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, constraint_basis, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, start_basis, support_exercise |
 
 ## standard
 
@@ -107,10 +107,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 0 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 0 | 0 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 0 | 19263 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 0 | 0 | people | advisory, counts_people_once |
+| people_under_advisory | 0 | 38526 | people | population_basis, juneau_homes_population, advisory, clearance, counts_people_once |
 | restored_share | 0 | 0.5 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, relief_by_response, start_basis, priority_basis, support_exercise |
-| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, relief_by_response, start_basis, support_exercise |
+| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 0 | 720 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 0 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 0 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -119,7 +119,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 0 | 0 | 1 | support_exercise |
 | support.waiting | 0 | 0 | work_h | support_exercise |
 | support.completed | 0 | 0 | work_h | support_exercise |
-| support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, relief_by_response, start_basis, priority_basis, support_exercise |
+| support.delivered | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, relief_by_response, start_basis, support_exercise |
 | person_days_lost | 2160 | 1605.25 | person*days | service_share, population_basis, juneau_homes_population, counts_people_once, demand_basis, juneau_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.198412 | Mgal | clearance, bulk_dependence, juneau_bought, counts_stocks_flows, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
@@ -127,10 +127,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 2160 | 6.18435e-05 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 2160 | 0 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 2160 | 0 | people | advisory, counts_people_once |
+| people_under_advisory | 2160 | 0 | people | advisory, clearance, counts_people_once |
 | restored_share | 2160 | 1 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 2160 | 0.00160525 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, relief_by_response, start_basis, priority_basis, support_exercise |
-| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 2160 | 0.00160525 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, relief_by_response, start_basis, support_exercise |
+| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 2160 | 0 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 2160 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 2160 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -139,7 +139,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 2160 | 0 | 1 | support_exercise |
 | support.waiting | 2160 | 0 | work_h | support_exercise |
 | support.completed | 2160 | 0 | work_h | support_exercise |
-| support.delivered | 2160 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, relief_by_response, start_basis, priority_basis, support_exercise |
+| support.delivered | 2160 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, min_of_capacities, relief_by_response, start_basis, support_exercise |
 
 ## support_single
 
@@ -152,10 +152,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 0 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 0 | 0 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 0 | 19263 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 0 | 0 | people | advisory, counts_people_once |
+| people_under_advisory | 0 | 38526 | people | population_basis, juneau_homes_population, advisory, clearance, counts_people_once |
 | restored_share | 0 | 0.5 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
+| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 0 | 720 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 0 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 0 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -164,7 +164,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 0 | 0 | 1 | service_incident, response_basis, removal_basis, support_exercise |
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
-| support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
+| support.delivered | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
 | person_days_lost | 2160 | 1605.25 | person*days | service_share, population_basis, juneau_homes_population, counts_people_once, demand_basis, juneau_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.198412 | Mgal | clearance, bulk_dependence, juneau_bought, counts_stocks_flows, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
@@ -172,10 +172,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 2160 | 6.18435e-05 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 2160 | 0 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 2160 | 0 | people | advisory, counts_people_once |
+| people_under_advisory | 2160 | 0 | people | advisory, clearance, counts_people_once |
 | restored_share | 2160 | 1 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 2160 | 0.00160525 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 2160 | 0.00160525 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
+| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 2160 | 0 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 2160 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 2160 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -184,7 +184,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 2160 | 0 | 1 | service_incident, response_basis, removal_basis, support_exercise |
 | support.waiting | 2160 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 2160 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
-| support.delivered | 2160 | 0.0016 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
+| support.delivered | 2160 | 0.0016 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
 
 ## support_single_rapid
 
@@ -197,10 +197,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 0 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 0 | 0 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 0 | 19263 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 0 | 0 | people | advisory, counts_people_once |
+| people_under_advisory | 0 | 38526 | people | population_basis, juneau_homes_population, advisory, clearance, counts_people_once |
 | restored_share | 0 | 0.5 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
+| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 0 | 720 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 0 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 0 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -209,7 +209,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 0 | 0 | 1 | service_incident, response_basis, removal_basis, support_exercise |
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
-| support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
+| support.delivered | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
 | person_days_lost | 2160 | 1605.25 | person*days | service_share, population_basis, juneau_homes_population, counts_people_once, demand_basis, juneau_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.198412 | Mgal | clearance, bulk_dependence, juneau_bought, counts_stocks_flows, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
@@ -217,10 +217,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 2160 | 6.18435e-05 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 2160 | 0 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 2160 | 0 | people | advisory, counts_people_once |
+| people_under_advisory | 2160 | 0 | people | advisory, clearance, counts_people_once |
 | restored_share | 2160 | 1 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 2160 | 0.00160525 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 2160 | 0.00160525 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
+| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 2160 | 0 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 2160 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 2160 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -229,7 +229,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 2160 | 0 | 1 | service_incident, response_basis, removal_basis, support_exercise |
 | support.waiting | 2160 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 2160 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
-| support.delivered | 2160 | 0.0016 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
+| support.delivered | 2160 | 0.0016 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
 
 ## support_daily
 
@@ -242,10 +242,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 0 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 0 | 0 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 0 | 19263 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 0 | 0 | people | advisory, counts_people_once |
+| people_under_advisory | 0 | 38526 | people | population_basis, juneau_homes_population, advisory, clearance, counts_people_once |
 | restored_share | 0 | 0.5 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
+| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 0 | 720 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 0 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 0 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -254,7 +254,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 0 | 0 | 1 | service_incident, response_basis, removal_basis, support_exercise |
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
-| support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
+| support.delivered | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
 | person_days_lost | 2160 | 1605.25 | person*days | service_share, population_basis, juneau_homes_population, counts_people_once, demand_basis, juneau_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.198412 | Mgal | clearance, bulk_dependence, juneau_bought, counts_stocks_flows, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
@@ -262,10 +262,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 2160 | 6.18435e-05 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 2160 | 0 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 2160 | 0 | people | advisory, counts_people_once |
+| people_under_advisory | 2160 | 0 | people | advisory, clearance, counts_people_once |
 | restored_share | 2160 | 1 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 2160 | 0.00160525 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 2160 | 0.00160525 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
+| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 2160 | 0 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 2160 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 2160 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -274,7 +274,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 2160 | 2 | 1 | service_incident, response_basis, removal_basis, support_exercise |
 | support.waiting | 2160 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 2160 | 96 | work_h | service_incident, response_basis, removal_basis, support_exercise |
-| support.delivered | 2160 | 0.0096 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
+| support.delivered | 2160 | 0.0096 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
 
 ## support_daily_rapid
 
@@ -287,10 +287,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 0 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 0 | 0 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 0 | 19263 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 0 | 0 | people | advisory, counts_people_once |
+| people_under_advisory | 0 | 38526 | people | population_basis, juneau_homes_population, advisory, clearance, counts_people_once |
 | restored_share | 0 | 0.5 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
+| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 0 | 720 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 0 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 0 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -299,7 +299,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 0 | 0 | 1 | service_incident, response_basis, removal_basis, support_exercise |
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
-| support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
+| support.delivered | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
 | person_days_lost | 2160 | 1605.25 | person*days | service_share, population_basis, juneau_homes_population, counts_people_once, demand_basis, juneau_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.198412 | Mgal | clearance, bulk_dependence, juneau_bought, counts_stocks_flows, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
@@ -307,10 +307,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 2160 | 6.18435e-05 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 2160 | 0 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 2160 | 0 | people | advisory, counts_people_once |
+| people_under_advisory | 2160 | 0 | people | advisory, clearance, counts_people_once |
 | restored_share | 2160 | 1 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 2160 | 0.00160525 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 2160 | 0.00160525 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
+| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 2160 | 0 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 2160 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 2160 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -319,7 +319,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 2160 | 6 | 1 | service_incident, response_basis, removal_basis, support_exercise |
 | support.waiting | 2160 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 2160 | 32 | work_h | service_incident, response_basis, removal_basis, support_exercise |
-| support.delivered | 2160 | 0.0032 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
+| support.delivered | 2160 | 0.0032 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
 
 ## support_frequent
 
@@ -332,10 +332,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 0 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 0 | 0 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 0 | 19263 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 0 | 0 | people | advisory, counts_people_once |
+| people_under_advisory | 0 | 38526 | people | population_basis, juneau_homes_population, advisory, clearance, counts_people_once |
 | restored_share | 0 | 0.5 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
+| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 0 | 720 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 0 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 0 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -344,7 +344,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 0 | 0 | 1 | service_incident, response_basis, removal_basis, support_exercise |
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
-| support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
+| support.delivered | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
 | person_days_lost | 2160 | 1605.25 | person*days | service_share, population_basis, juneau_homes_population, counts_people_once, demand_basis, juneau_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.198412 | Mgal | clearance, bulk_dependence, juneau_bought, counts_stocks_flows, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
@@ -352,10 +352,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 2160 | 6.18435e-05 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 2160 | 0 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 2160 | 0 | people | advisory, counts_people_once |
+| people_under_advisory | 2160 | 0 | people | advisory, clearance, counts_people_once |
 | restored_share | 2160 | 1 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 2160 | 0.00160525 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 2160 | 0.00160525 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
+| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 2160 | 0 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 2160 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 2160 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -364,7 +364,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 2160 | 0 | 1 | service_incident, response_basis, removal_basis, support_exercise |
 | support.waiting | 2160 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 2160 | 128 | work_h | service_incident, response_basis, removal_basis, support_exercise |
-| support.delivered | 2160 | 0.0128 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
+| support.delivered | 2160 | 0.0128 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
 
 ## support_frequent_rapid
 
@@ -377,10 +377,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 0 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 0 | 0 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 0 | 19263 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 0 | 0 | people | advisory, counts_people_once |
+| people_under_advisory | 0 | 38526 | people | population_basis, juneau_homes_population, advisory, clearance, counts_people_once |
 | restored_share | 0 | 0.5 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
+| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 0 | 720 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 0 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 0 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -389,7 +389,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 0 | 0 | 1 | service_incident, response_basis, removal_basis, support_exercise |
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
-| support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
+| support.delivered | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
 | person_days_lost | 2160 | 1605.25 | person*days | service_share, population_basis, juneau_homes_population, counts_people_once, demand_basis, juneau_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.198412 | Mgal | clearance, bulk_dependence, juneau_bought, counts_stocks_flows, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
@@ -397,10 +397,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 2160 | 6.18435e-05 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 2160 | 0 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 2160 | 0 | people | advisory, counts_people_once |
+| people_under_advisory | 2160 | 0 | people | advisory, clearance, counts_people_once |
 | restored_share | 2160 | 1 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 2160 | 0.00160525 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 2160 | 0.00160525 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
+| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 2160 | 0 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 2160 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 2160 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -409,7 +409,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 2160 | 4 | 1 | service_incident, response_basis, removal_basis, support_exercise |
 | support.waiting | 2160 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 2160 | 64 | work_h | service_incident, response_basis, removal_basis, support_exercise |
-| support.delivered | 2160 | 0.0064 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
+| support.delivered | 2160 | 0.0064 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
 
 ## support_recovery
 
@@ -422,10 +422,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 0 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 0 | 0 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 0 | 19263 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 0 | 0 | people | advisory, counts_people_once |
+| people_under_advisory | 0 | 38526 | people | population_basis, juneau_homes_population, advisory, clearance, counts_people_once |
 | restored_share | 0 | 0.5 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
+| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 0 | 720 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 0 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 0 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -434,7 +434,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 0 | 0 | 1 | service_incident, response_basis, removal_basis, support_exercise |
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
-| support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
+| support.delivered | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
 | person_days_lost | 2160 | 1605.25 | person*days | service_share, population_basis, juneau_homes_population, counts_people_once, demand_basis, juneau_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.198412 | Mgal | clearance, bulk_dependence, juneau_bought, counts_stocks_flows, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
@@ -442,10 +442,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 2160 | 6.18435e-05 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 2160 | 0 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 2160 | 0 | people | advisory, counts_people_once |
+| people_under_advisory | 2160 | 0 | people | advisory, clearance, counts_people_once |
 | restored_share | 2160 | 1 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 2160 | 0.00160525 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 2160 | 0.00160525 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
+| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 2160 | 0 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 2160 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 2160 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -454,7 +454,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 2160 | 2 | 1 | service_incident, response_basis, removal_basis, support_exercise |
 | support.waiting | 2160 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 2160 | 96 | work_h | service_incident, response_basis, removal_basis, support_exercise |
-| support.delivered | 2160 | 0.0096 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
+| support.delivered | 2160 | 0.0096 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
 
 ## support_recovery_rapid
 
@@ -467,10 +467,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 0 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 0 | 0 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 0 | 19263 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 0 | 0 | people | advisory, counts_people_once |
+| people_under_advisory | 0 | 38526 | people | population_basis, juneau_homes_population, advisory, clearance, counts_people_once |
 | restored_share | 0 | 0.5 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
+| hospital_hours_constrained | 0 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 0 | 720 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 0 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 0 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -479,7 +479,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 0 | 0 | 1 | service_incident, response_basis, removal_basis, support_exercise |
 | support.waiting | 0 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 0 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
-| support.delivered | 0 | 0 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
+| support.delivered | 0 | 0 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
 | person_days_lost | 2160 | 1605.25 | person*days | service_share, population_basis, juneau_homes_population, counts_people_once, demand_basis, juneau_demand, stored_water_bridges |
 | unserved_volume | 2160 | 0.198412 | Mgal | clearance, bulk_dependence, juneau_bought, counts_stocks_flows, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage |
 | rework_caused | 2160 | 0 | work_h | keeps_count_limited, service_incident |
@@ -487,10 +487,10 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | casualties | 2160 | Not estimated (The reviewed evidence does not establish how a loss of water service converts into serious harm. The model reports the hospitals' hours short of water instead. This outcome is not zero.) |  |  |
 | economic_loss | 2160 | 6.18435e-05 | USD2025_bn | activity_transfer, economy, demand_basis, juneau_demand, counts_stocks_flows, stored_water_bridges, juneau_va_rate |
 | people_interrupted_now | 2160 | 0 | people | population_basis, juneau_homes_population, counts_people_once, service_share, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| people_under_advisory | 2160 | 0 | people | advisory, counts_people_once |
+| people_under_advisory | 2160 | 0 | people | advisory, clearance, counts_people_once |
 | restored_share | 2160 | 1 | fraction | population_basis, juneau_homes_population, service_share, counts_people_once, clearance, bulk_dependence, juneau_bought, stored_water_bridges, demand_basis, juneau_demand, depth, room_identity, storage_hours, losses, juneau_nameplate, juneau_sold, manual, juneau_storage, counts_stocks_flows |
-| emergency_water_deficit | 2160 | 0.00160525 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
-| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, hospital_join, juneau_hospitals_facilities, demand_basis, juneau_demand, stored_water_bridges, start_basis |
+| emergency_water_deficit | 2160 | 0.00160525 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
+| hospital_hours_constrained | 2160 | 0 | facility_hours | constraint_basis, critical_basis, reserve_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, demand_basis, juneau_demand, stored_water_bridges, start_basis |
 | work_remaining | 2160 | 0 | work_h | work_completion, keeps_count_limited, work, sees_controls_fail |
 | people_followed | 2160 | 38526 | people | population_basis, juneau_homes_population, counts_people_once |
 | wider_loss | 2160 | Not estimated (Effects on other areas need a model of trade, inventories and substitution between areas that this scenario does not hold. This outcome is not zero.) |  |  |
@@ -499,17 +499,19 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 | support.filtered | 2160 | 7 | 1 | service_incident, response_basis, removal_basis, support_exercise |
 | support.waiting | 2160 | 0 | work_h | service_incident, response_basis, removal_basis, support_exercise |
 | support.completed | 2160 | 16 | work_h | service_incident, response_basis, removal_basis, support_exercise |
-| support.delivered | 2160 | 0.0016 | Mgal | counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, priority_basis, response_basis, removal_basis, support_exercise |
+| support.delivered | 2160 | 0.0016 | Mgal | critical_basis, priority_basis, hospital_join, juneau_hospitals_facilities, counts_quantity_value, counts_stocks_flows, ration_basis, population_basis, juneau_homes_population, counts_people_once, service_share, demand_basis, juneau_demand, stored_water_bridges, service_incident, min_of_capacities, relief_by_response, start_basis, response_basis, removal_basis, support_exercise |
 
 ## Evidence
 
 - **activity_transfer** (source_transfer). Businesses keep a share of their activity through an outage and its recovery, and the recovery lasts a multiple of the outage. A Swedish survey of stated impacts gives both for a 24-hour outage by sector, from a third of activity kept and a recovery factor of 2.7 in food production to four fifths kept and 1.1 in information services. The scenario applies sector averages chosen within that range to US areas.
-- **advisory** (assumption). When the usable stored water is used up, the pressure falls and the system issues a boil-water advisory, as a utility did after a loss of pressure in 2026. The advisory restricts the permitted use of the water, not its physical delivery.
+- **advisory** (assumption). When the system cannot deliver its customers' normal use, the pressure falls and the system issues a boil-water advisory, as a utility did after a loss of pressure in 2026. The cause is the wiped pumps or stored water that is used up. The system sees a change of its operation and the end of its stored water at once. While its stored water is used up, it also checks its customers' service each hour, a choice for this scenario. A system that keeps its own customers in full service cuts its sales first and issues no advisory. The advisory restricts the permitted use of the water, not its physical delivery.
 - **bulk_dependence** (assumption). A system that sells water to another system of the place serves its own customers first and shares what is left among its buyers in proportion to what each asks, so a buyer loses water when its seller runs short. Sales to and purchases from systems outside the place are the stated amounts of each system.
-- **clearance** (assumption). Once its controls and its sellers' controls are back, the system samples its water and a laboratory tests it before the advisory ends, which takes a stated time. The boil-water notices after a hurricane and a feeder-main repair ended one to two days after sampling.
+- **clearance** (assumption). Once its customers get their normal use again, the system samples its water and a laboratory tests it before the advisory ends, which takes a stated time. If they lose water again before the end, the system samples again later. The system sees the return of normal use at a change of its operation, and otherwise at a check each hour. A utility lifted its advisory after testing, once its service came back within hours. The boil-water notices after a hurricane and a feeder-main repair ended one to two days after sampling.
 - **constraint_basis** (assumption). While reserves and deliveries do not meet the critical need, the hospitals constrain their functions in proportion to the shortfall, as a hospital that suspended new surgeries and diverted ambulances during a water loss did. The model reports the facility_hours constrained and converts them into no clinical harm.
 - **counts_people_once** (identity). Each person is served by one system of the place, and the people of two systems never overlap.
+- **counts_quantity_value** (identity). The model counts this quantity. Each value that changes it has its own source.
 - **counts_stocks_flows** (identity). Water and money move once between stocks and tallies; the flows and the sum checks create and lose nothing.
+- **critical_basis** (assumption). Each hospital's critical care and plant need the same stated volume of water a day, of which the municipal supply meets the share that its system delivers. The volume is one sixtieth of 5 million gallons a day, the earlier choice for sixty hospitals; an audited complex estimated its critical acute-care and energy-plant demand at 0.278 million gallons a day.
 - **demand_basis** (assumption). The default daily use and plant capacity of a system, which each system of a place replaces with its own figures. The range is one that a reader can explore, from a system that only sells water to the largest metropolitan systems; it is not a measured interval.
 - **depth** (assumption). With its controls wiped, a plant loses the stated share of its production and the stated share of its delivery until operators run it by hand. Production loss and pumping loss are kept apart, because stored water bridges one but not the other. The shares are choices for each kind of system.
 - **economy** (assumption). The area that each system serves has a value added an hour, of which a stated share needs public water. A stated share of lost output is made up over a stated time once the water is back. A regional study estimated about 15 billion dollars of product lost in a month without water in the national capital region, and a flood study found that the duration of water loss explained business interruption; neither gives these shares, which are choices for this scenario.
@@ -531,6 +533,7 @@ Model revision `c96215bc5b7ed55d3eaaaffdebbfb2041b1040aa2b378322cb22246d6838030a
 - **ration_basis** (source_transfer). State planning guidance uses one gallon for each person a day as the minimum emergency drinking water allocation. The scenario applies it to each person without normal service.
 - **relief_by_response** (assumption). The faster responses bring more approved water, more tankers and more staff within hours; the delayed response takes two days and brings less. Each tier is a choice for this scenario.
 - **removal_basis** (assumption). After recognition, responders take a stated time to find and remove the attacker's credential and rebuild the platform's access controls. A regional system restored its SCADA in three days and kept its shared connections isolated for more than two months; a city took three weeks of manual operation.
+- **reserve_basis** (assumption). The hospitals that each system supplies hold a stated number of days of their critical need in reserve. They use it for the need that emergency deliveries do not meet, before and after the deliveries start. An audited medical complex held 1.68 million gallons, about six days of its critical load, and a hospital used about 293 gallons for each bed a day in ordinary operation. The reserve is a choice for this scenario.
 - **response_basis** (assumption). Operators see their controls fail at once, but recognizing a cyber attack on the shared platform takes the integrator and the state's responders a stated time. One New Jersey system's vendor identified a potential cyberattack twelve hours after the alarm, and a state cyber centre arrived the next morning.
 - **room_identity** (identity). Usable storage is stored water or empty room for it: water that leaves the store makes room, and water that arrives fills it.
 - **sees_controls_fail** (assumption). Operators see their controls stop responding as soon as the platform runs the attacker's commands. Two New Jersey systems received alarms within minutes of losing their remote monitoring.

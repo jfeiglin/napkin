@@ -82,7 +82,10 @@ Utility: @reach
     readonly parts_per_hour = 0.1 parts/work_h @work
         "Replacement parts installed in an hour of replacement work"
     input clearance_time = 48 h in [6 h, 336 h] @clearance
-        "Time to sample and test the water and end the advisory once the supply is back"
+        "Time to sample and test the water and end the advisory once the customers' normal use is back"
+    readonly check_interval = 1 h @advisory
+        "Time between the system's checks of its customers' service while its stored water is used up or its
+            advisory waits for sampling"
     input loss_share: fraction = 0.05 in [0, 0.5] @losses
         "Water lost from the pipes, as a share of normal use"
     input va_rate = 1000000 USD2025/h in [0 USD2025/h, 200000000 USD2025/h] @economy
@@ -195,10 +198,8 @@ Utility: @reach
         "Water that buyers in the scenario ask of the system an hour"
     readonly export_rate: formula(Mgal/h) = formula(sum(this.sells.rate)) @bulk_dependence
         "Water sent to buyers in the scenario an hour"
-    readonly shortfall: formula(fraction) = formula(sum(this.buys.missing)) @tie_weight
-        "Share of the system's need that its sellers cannot fill, which it asks of the others"
-    readonly supply_back: formula(bool) = formula(sum(this.buys.seller_wiped) <= 0) @clearance
-        "The system's sellers in the scenario have their controls"
+    readonly open_capacity: formula(Mgal/day) = formula(sum(this.buys.open)) @tie_weight
+        "Water that the system's connections to sellers in the scenario can carry now in a day"
     readonly supply_full: formula(Mgal/h) = formula(this.production_rate + this.bought + this.purchases) @counts_stocks_flows
         "Water that can reach the stored water an hour"
     readonly own_rate: formula(Mgal/h) = formula(this.demand * this.pump_factor) @stored_water_bridges
@@ -315,19 +316,39 @@ Utility: @reach
             this.controls_back.start()
         after 0 h:
             this.restore_controls.start()
-    pressure_lost = event(): @advisory
-        "{name}'s stored water is used up and the pressure falls, so it issues a boil-water advisory."
-        when this.use_status == POTABLE and this.finished <= 0 Mgal:
-            this.pressure_lost.start()
-        after 0 h:
+    pressure_watch = event(): @advisory
+        when (this.use_status == POTABLE or this.clearance == SAMPLING) and this.mode == DISRUPTED:
+            this.pressure_watch.start()
+        when (this.use_status == POTABLE or this.clearance == SAMPLING) and this.mode == MANUAL:
+            this.pressure_watch.start()
+        when (this.use_status == POTABLE or this.clearance == SAMPLING) and this.finished <= 0 Mgal:
+            this.pressure_watch.start()
+            reset after this.check_interval
+        after 0 h when this.use_status == POTABLE and this.service < 1:
             this.use_status = BOIL_WATER
             this.clearance = NONE
-    sampling_starts = event(): @clearance
-        "{name} samples its water for clearance, with its controls and its supply back."
-        when this.clearance == NONE and this.use_status == BOIL_WATER and this.controls != WIPED and this.supply_back:
-            this.sampling_starts.start()
-        after 0 h:
+            this.pressure_lost.start()
+        after 0 h when this.clearance == SAMPLING and this.service < 1:
+            this.clearance = NONE
+            this.sampling_stops.start()
+    pressure_lost = event(): @advisory
+        "{name}'s customers cannot get their normal use and the pressure falls, so it issues a boil-water
+            advisory."
+    service_watch = event(): @clearance
+        when this.use_status == BOIL_WATER and this.clearance == NONE and this.mode == MANUAL:
+            this.service_watch.start()
+        when this.use_status == BOIL_WATER and this.clearance == NONE and this.mode == RECOVERED:
+            this.service_watch.start()
+        when this.use_status == BOIL_WATER and this.clearance == NONE and this.pump_factor >= 1:
+            this.service_watch.start()
+            reset after this.check_interval
+        after 0 h when this.use_status == BOIL_WATER and this.clearance == NONE and this.service >= 1:
             this.clearance = SAMPLING
+            this.sampling_starts.start()
+    sampling_starts = event(): @clearance
+        "{name} samples its water for clearance, with its customers' normal use back."
+    sampling_stops = event(): @clearance
+        "{name}'s customers lose water again before the laboratory clears it, so it samples again later."
     cleared = event(): @clearance
         "{name}'s advisory ends when the laboratory results clear its water."
         when this.clearance == SAMPLING and elapsed(this.clearance) >= this.clearance_time:
@@ -452,19 +473,17 @@ Tie: @bulk_dependence
     input capacity = 10 Mgal/day in [0 Mgal/day, 500 Mgal/day] @bulk_dependence
         "Water the connection can carry in a day"
     readonly weight: formula(fraction) = formula(this.capacity / this.buyer.tie_capacity if this.buyer.tie_capacity > 0 Mgal/day else 0)
-        "Share of the buyer's need that it asks of this seller"
+        "Share of the capacity of the buyer's connections that this connection carries"
         @tie_weight
     readonly available: formula(fraction) = formula(1 if this.seller.finished > 0 Mgal else clip((this.seller.supply_full - this.seller.delivery_rate) / this.capacity, 0, 1) if this.capacity > 0 Mgal/day else 0) @tie_weight
         "Share of the connection's capacity that the seller can fill"
-    readonly missing: formula(fraction) = formula(this.weight * (1 - this.available)) @tie_weight
-        "Share of the buyer's need that this seller cannot fill"
-    readonly ask: formula(Mgal/h) = formula(min(this.capacity, (this.buyer.need + this.buyer.refill) * (this.weight * this.available + this.buyer.shortfall)))
+    readonly open: formula(Mgal/day) = formula(this.capacity * this.available) @tie_weight
+        "Water that the connection can carry now in a day, from what the seller can fill"
+    readonly ask: formula(Mgal/h) = formula(min(this.capacity, (this.buyer.need + this.buyer.refill) * (this.open / this.buyer.open_capacity if this.buyer.open_capacity > 0 Mgal/day else this.weight)))
         "Water the buyer asks of the seller an hour"
-        @refill_basis
+        @refill_basis @tie_weight
     readonly rate: formula(Mgal/h) = formula(this.ask * this.seller.sales_share) @bulk_dependence
         "Water the seller sends the buyer an hour"
-    readonly seller_wiped: formula(ratio) = formula(1 if this.seller.controls == WIPED else 0) @clearance
-        "The seller's controls are wiped"
 
 CrewPool: @shared_pool
     "A pool of qualified crews of one skill that the systems of the place share. It holds the utilities' own
@@ -694,7 +713,9 @@ Hospitals: @reserve_basis
         capacity = formula(this.constrained_rate)
     readonly request: formula(Mgal/h) = formula(this.number * this.critical_need * (1 - this.utility.service)) @critical_basis
         "Critical need that the municipal supply does not meet an hour"
-    readonly covered_share: formula(fraction) = formula(relief.truck_share if relief.state == ACTIVE else 1 if this.reserve > 0 Mgal else 0) @constraint_basis
+    readonly delivered_share: formula(fraction) = formula(relief.truck_share if relief.state == ACTIVE else 0) @priority_basis
+        "Share of the unmet critical need that the deliveries meet"
+    readonly covered_share: formula(fraction) = formula(1 if this.reserve > 0 Mgal else this.delivered_share) @constraint_basis
         "Share of the unmet critical need that the reserves or the deliveries meet"
     readonly constrained_rate: formula(facilities) = formula(this.facilities * (1 - this.utility.service) * (1 - this.covered_share))
         "Hospitals whose critical care is short of water"
@@ -706,17 +727,18 @@ Hospitals: @reserve_basis
     status ok
         "On municipal supply"
     flow draw: this.reserve -> this.reserve_used
-        "The hospitals draw on their reserves before deliveries start."
+        "The hospitals draw on their reserves for the need that deliveries do not meet."
         @reserve_basis
-        request = formula(this.request if relief.state == NOT_STARTED else 0 Mgal/h)
-        capacity = formula(this.request if relief.state == NOT_STARTED else 0 Mgal/h)
+        request = formula(this.request * (1 - this.delivered_share))
+        capacity = formula(this.request * (1 - this.delivered_share))
     flow truck: relief.supply -> this.trucked @constraint_basis
         "Tankers deliver water to the hospitals."
-        request = formula(this.request * relief.truck_share if relief.state == ACTIVE else 0 Mgal/h)
-        capacity = formula(this.request * relief.truck_share if relief.state == ACTIVE else 0 Mgal/h)
+        request = formula(this.request * this.delivered_share)
+        capacity = formula(this.request * this.delivered_share)
     reserves_out = event(): @constraint_basis
-        "{name}'s hospitals use up their reserves before emergency deliveries start, and postpone procedures."
-        when this.reserve <= 0 Mgal and relief.state == NOT_STARTED:
+        "{name}'s hospitals use up their reserves while emergency deliveries do not meet their need, and
+            postpone procedures."
+        when this.reserve <= 0 Mgal:
             this.reserves_out.start()
             reset when false
     assert this.reserve + this.reserve_used in [this.number * this.days_on_hand * this.critical_need - 0.001 Mgal, this.number * this.days_on_hand * this.critical_need + 0.001 Mgal]
@@ -1012,19 +1034,27 @@ record parts_and_labour: assumption "Installing a replacement controller needs a
         E-SC43-PUMP-LEAD-TIME
         E-SC43-COMPONENT-LEAD-TIMES
 
-record clearance: assumption "Once its controls and its sellers' controls are back, the system samples its
-    water and a laboratory tests it before the advisory ends, which takes a stated time. The boil-water
-    notices after a hurricane and a feeder-main repair ended one to two days after sampling."
+record clearance: assumption "Once its customers get their normal use again, the system samples its water and
+    a laboratory tests it before the advisory ends, which takes a stated time. If they lose water again before
+    the end, the system samples again later. The system sees the return of normal use at a change of its
+    operation, and otherwise at a check each hour. A utility lifted its advisory after testing, once its
+    service came back within hours. The boil-water notices after a hurricane and a feeder-main repair ended
+    one to two days after sampling."
     assumption A-SC43-CLEARANCE
     claims:
+        E-SC43-CLAYTON-2026
         E-SC43-CLEARANCE-INTERVAL
         E-SC43-CALGARY-STAGES
         E-SC43-CALGARY-RELEASE
         E-SC43-RECOMMISSIONING
 
-record advisory: assumption "When the usable stored water is used up, the pressure falls and the system issues
-    a boil-water advisory, as a utility did after a loss of pressure in 2026. The advisory restricts the
-    permitted use of the water, not its physical delivery."
+record advisory: assumption "When the system cannot deliver its customers' normal use, the pressure falls and
+    the system issues a boil-water advisory, as a utility did after a loss of pressure in 2026. The cause is
+    the wiped pumps or stored water that is used up. The system sees a change of its operation and the end of
+    its stored water at once. While its stored water is used up, it also checks its customers' service each
+    hour, a choice for this scenario. A system that keeps its own customers in full service cuts its sales
+    first and issues no advisory. The advisory restricts the permitted use of the water, not its physical
+    delivery."
     assumption A-SC43-CLEARANCE
     claims:
         E-SC43-CLAYTON-2026
@@ -1058,9 +1088,10 @@ record refill_basis: assumption "A buyer asks its sellers for what it needs, plu
     claims:
         E-SC43-REFILL
 
-record tie_weight: assumption "A buyer with two sellers asks each in proportion to the capacity of its
-    connection. When a seller can fill only part of its connection, the buyer asks the others for the part
-    that it cannot fill, up to their capacities."
+record tie_weight: assumption "A buyer with two sellers asks each in proportion to what its connection can
+    carry now: its capacity, or the part that the seller can fill once its stored water is used up. So when
+    one seller can fill only part of its connection, the buyer asks the others for more, up to their
+    capacities. In all, it never asks for more than it needs."
     assumption A-SC43-TIES
     claims:
         E-SC43-BULK-LINKING
@@ -1211,9 +1242,10 @@ record service_share: assumption "The share of the system's people without their
         E-SC43-PDD-FORM
 
 record reserve_basis: assumption "The hospitals that each system supplies hold a stated number of days of
-    their critical need in reserve. An audited medical complex held 1.68 million gallons, about six days of
-    its critical load, and a hospital used about 293 gallons for each bed a day in ordinary operation. The
-    reserve is a choice for this scenario."
+    their critical need in reserve. They use it for the need that emergency deliveries do not meet, before and
+    after the deliveries start. An audited medical complex held 1.68 million gallons, about six days of its
+    critical load, and a hospital used about 293 gallons for each bed a day in ordinary operation. The reserve
+    is a choice for this scenario."
     assumption A-SC43-HOSPITAL
     claims:
         E-SC43-HOSPITAL-RESERVE

@@ -356,6 +356,28 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   richmond) and the readings of five of them change: 82 printed numbers move in their sixth
   significant digit, by at most 8.0e-6 of the value, within the tolerance of the runs. The other
   summaries are current.
+- Fixed: three rules of `water_controls_wipe` (`water.scn`).
+  - A system issued its boil-water advisory when its usable stored water was used up, also when its
+    plants still made what its own customers used. It issued none while its wiped pumps left its
+    customers short. Now a system issues the advisory when its customers cannot get their normal use,
+    and samples for clearance when their normal use comes back. A loss of water during sampling
+    makes it sample again later. The system sees a change of its operation and the end of its
+    stored water at once, and other changes at a check each hour (`check_interval`).
+  - The hospitals stopped drawing on their reserves when emergency deliveries started, also when the
+    deliveries met only part of their need. Now they draw on their reserves for the part that the
+    deliveries do not meet.
+  - A buyer with several sellers asked the others for the water that one seller could not fill, and
+    also asked that seller for its full share. In all, it could ask for more than it needed, and the
+    extra water left the seller's stored water. Now it asks each seller in proportion to what its
+    connection can carry now (`Tie.open`), and never for more than it needs.
+  - The summaries of the 16 variants are published again. The water that customers did not get, the
+    person-days without service, the hospital hours and the economic loss do not change. The
+    advisories change: the wiped pumps of a struck system that serves customers leave them short from
+    the first hour, so its advisory starts then. In richmond, cape_may and lehigh, a system whose
+    stored water runs out while its plants serve its customers no longer issues one. In the
+    readings, 11 values of `people_under_advisory` at 0 h change, and the evidence of the hospital
+    values names the reserves. In the brief of clayton, `emergency_water_deficit` moves in its sixth
+    significant digit, within the tolerance of the runs.
 - Fixed: a connection that cannot carry (a capacity of zero, its own or that of an endpoint that it
   meets, or a leg that asks nothing) still changed the search of rule E in a part that it did not
   belong to. In three networks of the deep tests, adding a closed pipe changed the reason of a stop at
