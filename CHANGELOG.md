@@ -424,6 +424,18 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   - The adapter reads the solution of a Radau step at one time with less work.
   - At a moment, the triggers keep what they found out about their conditions. When the plan only
     grew, the record adds the new values to its index of values, and does not make the index again.
+  - CPU time against the start of the repair (c7c23b2), the median of 2 rounds back to back on a quiet
+    machine on 2026-12-06:
+
+    | Case | Start (s) | Now (s) |
+    | --- | --- | --- |
+    | juneau | 1.42 | 2.19 |
+    | asheville (`water_controls_wipe`) | 1.38 | 2.08 |
+    | jamestown (`water_controls_wipe`) | 5.60 | 4.58 |
+    | heat_wave | 8.24 | 5.91 |
+    | washington_dc | 14.82 | 9.06 |
+    | the timing set | 119.1 | 28.6 |
+
   - juneau and asheville stay slower than at the start. Most of what is left is the sharing at each
     read of the step cap ([known issues](docs/known-issues.md#speed)).
 - The engine proves that a rate is zero for a segment with the one sign analysis of the core
