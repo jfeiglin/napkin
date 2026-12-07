@@ -287,11 +287,12 @@ Queue:
 
 # A step works one queue. Its role's people move operations from that queue
 # into the next one, and each completed operation burns its expected share of
-# the capability the step uses. Hours, completed work and expected burns move
-# at the same fraction of their full rates, so an empty queue or an empty
-# capability tank slows all of them. A step that uses no capability keeps the
-# default pool with no burn. A step takes on at most its limit a year (its
-# capacity unless its line sets one), and spends only the hours that needs.
+# the capability the step uses. Hours, completed work, expected burns and the
+# lessons the work teaches move at the same fraction of their full rates, so
+# an empty queue or an empty capability tank slows all of them. A step that
+# uses no capability keeps the default pool with no burn. A step takes on at
+# most its limit a year (its capacity unless its line sets one), and spends
+# only the hours that needs.
 #
 # An operation of a step is noticed with exposure_chance, with a severity that
 # varies (a lognormal: its median and geometric spread; a mission account
@@ -388,6 +389,8 @@ Step:
             request = formula(this.full_output * this.value_per_operation)
         flow seen: SOURCE -> this.account.perceived
             request = formula(this.full_output * this.perceived_per_operation)
+        flow learn: SOURCE -> cna_knowhow.lessons
+            request = formula(this.full_output * this.lessons_per_operation)
     # A CNA operation whose tools are found also loses its access tools; they
     # burn, and CNA is charged for them, only while there are tools to burn,
     # and the step does not wait for them.
@@ -396,8 +399,6 @@ Step:
             request = formula(this.full_output * this.side_burned_per_operation)
         flow replace: SOURCE -> this.account.tool_hours
             request = formula(this.full_output * this.side_burned_per_operation * access_tools.replacement_hours)
-        flow learn: SOURCE -> cna_knowhow.lessons
-            request = formula(this.full_output * this.lessons_per_operation)
 
 # Analysts develop targets for a kill chain. Their staffing need is what the
 # first step after them can take on, plus moving the queue between them toward
