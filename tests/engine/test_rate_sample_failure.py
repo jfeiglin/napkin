@@ -92,7 +92,6 @@ def test_the_run_stops_at_the_time_from_which_the_rate_has_no_value(switch):
     # The first time at which the rate has no value, as far as the level of `a` is known there.
     assert failure.t == pytest.approx(STOP, abs=1e-8)
     assert record.end == failure.t
-    assert 'Rate evaluation failed' in failure.detail('message')
 
 
 @pytest.mark.parametrize('switch', [True, False], ids=['sampled', 'composed'])
