@@ -178,7 +178,6 @@ def at_stop(run):
     records from a projection of the recorder, so a pause leaves the run's own histories as they
     were, and the live ways keep their pending segments. A restored run installs the end states
     after its held stages."""
-    run.ways.sample_at_stop(run.now)
     if run.saved_arrival is not None:
         return run.recorder.projection(), run.saved_arrival
     # A later round can stop after the transfers were booked but before the

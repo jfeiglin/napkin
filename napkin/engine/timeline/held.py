@@ -49,12 +49,25 @@ class HeldState:
         """The line of store s: (value, rate, since)."""
         return float(self.y[s]), float(self.slope[s]), float(self.since[s])
 
-    def peek(self):
-        """The time of the next event of the lines, or inf."""
+    def prune(self):
+        """Drop the void entries at the head of the queue. A writer of the lines does it before it
+        takes the head (`meet`, `Family.step`, `Family.snap`), and a way before the run reads its
+        next event (`HeldLines.make_next`, `HeldLines.arrive`): the queue is saved, so no read
+        changes it."""
         due = self.due
         while due and due[0][2] != self.version[due[0][1]]:
             heapq.heappop(due)
-        return due[0][0] if due else math.inf
+
+    def peek(self):
+        """The time of the next event of the lines, or inf: a read. The head of the queue holds
+        where a writer left it (`prune`); behind a void head, the first entry that holds is the
+        earliest of those that hold."""
+        due = self.due
+        if not due:
+            return math.inf
+        if due[0][2] == self.version[due[0][1]]:
+            return due[0][0]
+        return min((entry[0] for entry in due if entry[2] == self.version[entry[1]]), default=math.inf)
 
 
 class HeldLines(Way):
@@ -75,9 +88,19 @@ class HeldLines(Way):
         """The line of a store: (value, rate, since)."""
         return self.lines.line(self.place[store])
 
+    def make_next(self):
+        """The queue of the lines starts with an entry that holds (`HeldState.prune`): a line holds
+        to its next event, so there is no step to make."""
+        self.lines.prune()
+
     def peek(self):
-        """The time of the next event of the lines, or inf."""
+        """The time of the next event of the lines, or inf: a read."""
         return self.lines.peek()
+
+    def arrive(self, t, through):
+        """`Way.arrive`, with the queue of the lines pruned first: `snap` takes its head."""
+        self.lines.prune()
+        return super().arrive(t, through)
 
     def timing_events(self, through):
         """The contacts of the present lines with their bounds through a time, coincident ones too."""

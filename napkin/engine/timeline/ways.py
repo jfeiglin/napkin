@@ -8,8 +8,12 @@ the instances of a run, each of one or more sets, and gives every engine of the 
 operations:
 
 - the value of a store and the rate of a flow at a time inside the present window of its instance;
-- `peek()`, the time of the next event inside an instance (a store that reaches or leaves a bound,
-  the end of a segment or of a step of the solver), and `step()`, which commits it;
+- `make_next()`, which makes the next step or segment of each instance at one place, between two
+  moments (`Run.ahead`); `peek()`, the time of the next event inside an instance (a store that
+  reaches or leaves a bound, the end of a segment or of a step of the solver), a read; and `step()`,
+  which commits it;
+- `publish`, at the places of a moment only (`_hold`, `opening`, `sample`): a read of an answer
+  (`shared_value`) reads what the run published;
 - `cut(t)`: an instance whose next segment or step was made past a moment commits it up to there;
 - `build(sets, values, t)` and `retire(ids)`.
 
@@ -101,7 +105,7 @@ class Ways:
         self.kept, self.last = {}, {}  # solver id -> its `solve.Solver`; -> (last problem, answer)
         self.references = {}  # a stored number that a solver determines -> its reference
         self.instances = []
-        self.sampled = {}  # component or sparse instance's first set id -> time of its published answers
+        self.sampled = {}  # first set ids of the instances whose answers the run samples (`sample`)
         self.moving_solvers = {}  # set ids of solvers whose incoming record needs its prepared prefix
         self.followers = set()  # ids of sets that sample another instance's incoming segment
         self.grouped = set()  # the ids of the sets that integrate with others in one instance
@@ -111,9 +115,10 @@ class Ways:
         # What the constructors of the instances found of the structure of their sets, each kept
         # until what it read changes (`kept.Kept`, `Sparse._structure`).
         self.structures = Kept(run.plan)
-        # The queue of next events (`peek`): the rank of each instance in cut order (None: to find
-        # again), a heap of (time, rank, entry, instance) for the instances whose next event holds,
-        # the entry of each such instance, and the instances that each peek asks, in cut order.
+        # The queue of next events (`make_next`, `peek`): the rank of each instance in cut order
+        # (None: to find again), a heap of (time, rank, entry, instance) for the instances whose next
+        # event holds, the entry of each such instance, and the instances that `make_next` asks, in
+        # cut order.
         self._ranks = None
         self._due, self._held, self._asked = [], {}, []
         self._entries = 0
@@ -157,38 +162,32 @@ class Ways:
         return way is not None and (way.holds_rates or name in way.held_rates)
 
     def publish(self, instance, t, incoming=False, flows=None):
-        """An instance publishes its answers at time t (`Way.publish`). One whose answers a read
-        samples (`sample_on_read`) has its sample of that time."""
+        """An instance publishes its answers at time t (`Way.publish`): where it starts (`_hold`),
+        where the run arrives at a moment (`opening`, `sample`), and where an event of a way whose
+        values hold settles in its instance (`Run._settle_event`). No read publishes."""
         instance.publish(t, incoming, flows)
-        if instance.sample_on_read:
-            self.sampled[instance.key] = t
 
     def shared_value(self, name):
-        """A numeric answer of the last sharing. An installed moving set samples just once at this
-        time, from its held inputs, branch choices and membership, even after a stage has written."""
-        if self.sampled and name.endswith(('.actual_rate', '.served_fraction')):
-            owner = name.rsplit('.', 1)[0]
-            instance = self.instance_of(owner)
-            if instance is None and name in self.plan.shared:  # a leg or the side of a store
-                instance = self.instance_of(owner.rsplit('.', 1)[0])
-            if (
-                instance is not None
-                and instance.sample_on_read
-                and self.sampled[instance.key] != self.run.now
-            ):
-                self.publish(instance, self.run.now, incoming=True)
+        """A numeric answer of the last sharing: a read. A set whose answers move between moments
+        published those of this moment where the run arrived (`opening`, `sample`), from its held
+        inputs, branch choices and membership, before a stage wrote; so what a read gives does not
+        depend on the reads before it."""
         return self.run.published.get(name, 0.0)
 
     def opening(self, t):
-        """A moving solver samples before stages write inputs used to fit its incoming record."""
+        """The run arrives at a moment at time t: each way whose answers move between moments
+        publishes those of t, before a stage reads or writes. A moving solver also prepares the fit
+        of its incoming record there, before the stages write its inputs."""
         for key in self.moving_solvers:
             self.publish(self.sets[key][1], t, incoming=True)
+        self.sample(t)
 
-    def sample_at_stop(self, t):
-        """Keep numeric answers at a breakpoint, including unread sets whose dense output ends here."""
-        for key, at in self.sampled.items():
-            if at != t:
-                self.publish(self.sets[key][1], t, incoming=True)
+    def sample(self, t):
+        """Each set whose answers a read of the moment gives (`Way.sample_on_read`) publishes those
+        of time t, one time for the moment: at an arrival (`opening`), and where an event of a way
+        is the moment, once every way stands there (`Run._settle_event`)."""
+        for key in self.sampled:
+            self.publish(self.sets[key][1], t, incoming=True)
 
     def result(self, name, t):
         """A result of a declared solver that is no rate: a stored number that it determines or an
@@ -224,44 +223,54 @@ class Ways:
         first = set(readers)
         return [*readers, *(way for way in self.instances if way not in first)]
 
-    def peek(self):
-        """(the time of the next event of an instance, the instance), or (inf, None); of instances
-        whose next events come at one time, the first in cut order (`cut_order`). A queue keeps the
-        time of each instance whose next event holds (`Way.holds_peek`) until it steps (`stepped`) or
-        the run passes a moment (`requeue`). Each peek asks the others, in cut order, as a scan of every
-        instance would: an instance makes its next step or segment when it is first asked."""
+    def make_next(self):
+        """Each instance makes its next step or segment, where it has none (`Way.make_next`): the one
+        place where the run asks, between two moments (`Run.ahead`), so that the next event of a way
+        is a read for the run (`peek`) and for a prediction (`Triggers._window`). The instances are
+        asked in cut order (`cut_order`), and a way that follows others asks them first. The queue
+        keeps the time of each instance whose next event holds from here (`Way.holds_peek`), until
+        the instance steps (`stepped`) or the run passes a moment (`requeue`); the others are asked
+        again at the next call: a way whose producer commits its due step first makes its step
+        after it."""
         if self._ranks is None:
             order = self.cut_order()
             self._ranks = {instance: rank for rank, instance in enumerate(order)}
             self._due, self._held, self._asked = [], {}, list(order)
-        found = (math.inf, math.inf, None)
         asked = []
         for instance in self._asked:
-            at, rank = instance.peek(), self._ranks[instance]
+            instance.make_next()
             if instance.holds_peek:
                 self._entries += 1
                 self._held[instance] = self._entries
-                heapq.heappush(self._due, (at, rank, self._entries, instance))
+                heapq.heappush(self._due, (instance.peek(), self._ranks[instance], self._entries, instance))
             else:
                 asked.append(instance)
-                if (at, rank) < found[:2]:
-                    found = (at, rank, instance)
         self._asked = asked
+        self._void_heads()
+
+    def _void_heads(self):
+        """The queue starts with the entry of an instance whose next event holds, or is empty."""
         due, held = self._due, self._held
         while due and held.get(due[0][3]) != due[0][2]:
             heapq.heappop(due)
-        if due and due[0][:2] < found[:2]:
-            found = (due[0][0], due[0][1], due[0][3])
-        return (found[0], found[2]) if found[0] < math.inf else (math.inf, None)
+
+    def peek(self):
+        """(the time of the next event of an instance, the instance), or (inf, None); of instances
+        whose next events come at one time, the first in cut order (`cut_order`). A read of the
+        head of the queue that `make_next` keeps: an instance that has no next step has no event."""
+        due = self._due
+        return (due[0][0], due[0][3]) if due and due[0][0] < math.inf else (math.inf, None)
 
     def stepped(self, instance):
-        """The instance stepped through its next event: the queue asks it again (`peek`)."""
+        """The instance stepped through its next event: its entry leaves the queue, and `make_next`
+        asks it again."""
         if self._held.pop(instance, None) is not None:
             insort(self._asked, instance, key=self._ranks.__getitem__)
+            self._void_heads()
 
     def requeue(self):
         """The run is past a moment, where every instance stood: each finds its next event again
-        (`peek`)."""
+        (`make_next`)."""
         self._ranks = None
 
     def coalesced_clock(self, at, first):
@@ -710,6 +719,8 @@ class Ways:
             self.followers.add(instance.key)
         if instance.samples_at_opening:
             self.moving_solvers[instance.key] = None
+        if instance.sample_on_read:
+            self.sampled[instance.key] = None
 
     def _hold(self, instance, keys):
         """An instance holds its sets, and starts."""
@@ -736,8 +747,6 @@ class Ways:
         """An instance of a checkpoint holds its sets again. It does not start: its state is that of
         the checkpoint, and the answers that the run published are its sample of the present time."""
         self._enrol(instance, keys)
-        if instance.sample_on_read:
-            self.sampled[instance.key] = self.run.now
 
     def restore_solvers(self, references, last, kept):
         """The registries of the declared solvers of a checkpoint, after its instances: the reference

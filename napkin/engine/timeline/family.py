@@ -403,6 +403,7 @@ class Family(HeldLines):
     def step(self, levels=()):
         """The next row that reaches its bound: the store is put on its bound, and the flow stops
         there. Gives the stores and the rates that change."""
+        self.lines.prune()
         reach, k, _, bounded = heapq.heappop(self.due)
         for end in (self.source[k], self.sink[k]):
             if end >= 0:
@@ -424,6 +425,7 @@ class Family(HeldLines):
     def snap(self, t=None, through=None):
         """Put the rows whose contact is due on their bounds at the moment's time."""
         changed, met = [], []
+        self.lines.prune()
         while self.due:
             reach, k, _, bounded = heapq.heappop(self.due)
             at = reach if t is None else t
@@ -434,6 +436,9 @@ class Family(HeldLines):
                     changed.append(self.stores[end])
             met.extend(put_bounds(self, self.y, self._bounds(reach, k, bounded)))
             self.version[k] += 1
-            if through is None or self.peek() > through:
+            if through is None:
+                break
+            self.lines.prune()
+            if not self.due or self.due[0][0] > through:
                 break
         return changed, met

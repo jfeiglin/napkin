@@ -97,7 +97,10 @@ class LineState(HeldState):
         and holds there from time t (or from the time at which it meets it); unless `invalidate` is
         false, its old prediction goes. Gives (time, store, kind) of each."""
         met = []
-        while self.due and (through is None or self.peek() <= through):
+        while True:
+            self.prune()
+            if not self.due or (through is not None and self.due[0][0] > through):
+                break
             at, s, _ = heapq.heappop(self.due)
             met.append((at, s, 'lower bound' if self.slope[s] < 0 else 'upper bound'))
             self.since[s], self.slope[s] = at if t is None else t, 0.0

@@ -2714,18 +2714,22 @@ class Sparse(MovingTransfers, Way):
         """The set leaves the run's ways."""
         self.alive = False
 
-    def peek(self, limit=None):
-        """The end of the next step of the solver, which is made now if it is not yet: a store that
-        reaches a bound, or leaves the bound that holds it, ends it there."""
+    def make_next(self, limit=None):
+        """Make the next step of the solver, where the way has none: a store that reaches a bound,
+        or leaves the bound that holds it, ends it there. A trial of a look ahead makes its steps to
+        `limit` at the latest (`lookahead`)."""
         if self.pending is not None:
             # A prepared step stays valid until its end or a moment that touches the way (`stands`).
-            return self.pending[1]
+            return
         # A way with stores keeps its step across a moment that leaves it as it is (`stands`): only its
         # own events and the band of the horizon end the step. A way without stores ends its step at
         # each moment, at the band of the run's next known moment at the latest (`Run.limit`).
         bound = self.run.clock.apart(self.plan.horizon) if self.stores else self.run.limit
-        required = bound if limit is None else min(limit, bound)
-        return self._prepare_step(required)
+        self._prepare_step(bound if limit is None else min(limit, bound))
+
+    def peek(self):
+        """The end of the next step of the solver (`make_next`), or inf for a way with none: a read."""
+        return math.inf if self.pending is None else self.pending[1]
 
     def _snapshot(self):
         """What a trial step changes, for `_restore`: the step with its contacts and history, the
@@ -2831,22 +2835,29 @@ class Sparse(MovingTransfers, Way):
         self.first = t
 
     def _prepare_step(self, until):
+        """The next step of the way, toward `until`, as its pending step; none where the way stands
+        at `until` already, or where a producer commits its due step first."""
         if self.t >= until:
-            return math.inf
+            return
         if not self.stores:
             choose = not self.selected
             self._start()
             if choose and self.outputs is not None:
                 self._anchor()
-            until = min((until, *(way.peek() for way in set(self.following.values()))))
+            # Each producer has its next step before this one reads its end.
+            followed = set(self.following.values())
+            for way in followed:
+                way.make_next()
+            until = min((until, *(way.peek() for way in followed)))
             if until <= self.t:
-                return math.inf  # the producer commits its due step before the next window
+                return  # the producer commits its due step before the next window
             with self.run.trial(self.t):
                 self.contacts, self.band_contacts = list(self._turns(lambda at: self.y, self.t, until)), []
             end = min((at for at, _, _ in self.contacts), default=until)
             self.pending = loop.Step(self.t, end, lambda at: self.y, self.y, bool(self.contacts))
             self._history_span()
-            return self._valid_end()
+            self._valid_end()
+            return
         if self.solver is None:
             self._start()
             self._pay_decision()
@@ -2858,7 +2869,8 @@ class Sparse(MovingTransfers, Way):
                 self.pending, self.contacts = closed
                 self.band_contacts = []
                 self._history_span()
-                return self._valid_end()
+                self._valid_end()
+                return
             self._new_solver(self.t, self.y, until, limit=limit)
         solver = self.solver
         # The timeline opens its next window: the solver goes on toward its new bound. Radau stops
@@ -2884,7 +2896,6 @@ class Sparse(MovingTransfers, Way):
             )
         self.band_contacts = []
         self._history_span()
-        return self.pending.end
 
     # The watches of a step (`loop.accept_step`): each gives (time, owner, kind) on the dense solution of
     # the step.
@@ -3092,7 +3103,7 @@ class Sparse(MovingTransfers, Way):
                 self.first = pending[0]  # the progress rule reads the start of the kept step
             while self.pending[1] < limit and not self.pending[4]:
                 self.pending = None
-                self.peek(limit)
+                self.make_next(limit)
             found = self.contacts
         finally:
             # A trial charges nothing and leaves nothing. The solver goes: kept, it would stand at the

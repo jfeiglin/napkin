@@ -484,7 +484,7 @@ class Moment:
                 break
         self.phase = 'between'
         run.limit = run.clock.apart(run.discrete())
-        run.triggers.predict_all()
+        run.ahead()
 
     def _round_limit(self, t, limit):
         started = Counter(

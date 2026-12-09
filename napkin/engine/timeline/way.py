@@ -49,9 +49,17 @@ class Way(ABC):
         """The set `key` leaves the instance at the run's time: nothing of it moves from now on."""
 
     @abstractmethod
+    def make_next(self):
+        """Make what the next event of the instance is read from (`peek`), where it is not made yet:
+        a way that moves makes its next step or segment, and a way whose values hold prunes the queue
+        of its lines. The run asks each instance at one place, between two moments
+        (`Ways.make_next`); a way that follows others asks them first."""
+
+    @abstractmethod
     def peek(self):
         """The time of the next event inside the instance (inf for none): a store that reaches or
-        leaves a bound, the end of a segment or of a step of its solver."""
+        leaves a bound, the end of a segment or of a step of its solver. A read: it changes nothing
+        (`make_next` made what it reads)."""
 
     @property
     def holds_peek(self):
@@ -148,7 +156,8 @@ class Way(ABC):
     # stages write the inputs that the fit of its incoming record reads (`Ways.opening`): a declared
     # solver whose problem moves.
     samples_at_opening = False
-    # Whether a read of an answer of the way samples it at the run's time (`Ways.shared_value`).
+    # Whether the answers of the way move between moments, so that the run samples them at each
+    # moment (`Ways.sample`), before a stage writes, for each read of the moment (`Ways.shared_value`).
     sample_on_read = False
     probe_until = inf  # a held value or outgoing line supports the full just-after probe
 

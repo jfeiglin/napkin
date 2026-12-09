@@ -1081,6 +1081,22 @@ of the engine after the repair. Each item below names its package of work.
   value of a name can be kept until the name has a later stamp. A checkpoint does not hold the
   stamps: a run that is made again starts them again. The answers and the checkpoints are the
   same, bit for bit (F1).
+- **A read of the engine only reads.** Three reads wrote. The next event of a way (`peek`) made
+  the next step of its solver, or dropped the void entries of the queue of its lines, which a
+  checkpoint holds. A read of a published rate (`Ways.shared_value`) took the sample of its set at
+  the first read of a moment. A prediction of a condition read the next event of each way that
+  moves what it reads, so it made steps too. Now each way makes its next step at one place, between
+  two moments (`Run.ahead`, `Ways.make_next`), before the predictions; each set whose answers move
+  between moments publishes them once, where the run arrives at a moment (`Ways.opening`,
+  `Ways.sample`); and the writers of the lines drop the void entries of the queue before they take
+  its head. So the next event of a way, a read of a rate and a prediction change nothing that a
+  checkpoint holds (`tests/engine/test_reads_only_read.py`), and the rules of
+  `tests/architecture/test_state.py` name the functions that make a step and those that publish.
+  The answers are the same, bit for bit, with one correction: at the horizon no moment follows, and
+  no way makes a step there. A condition that watched a set made a step of it at the horizon before,
+  and the decision of that step was an entry of the trace at the horizon (a rest, a repulsion or a
+  settling of the sharing) that a run that goes on past that time does not have. Now a run that
+  ends at a time and a run that goes on have one trace to that time (F2).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

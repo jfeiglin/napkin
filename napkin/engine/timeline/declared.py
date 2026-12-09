@@ -96,7 +96,7 @@ from .plan import DECLARED, FORMULA, MOVING_DECLARED, RATE
 from .reads import lazily
 from .record import fitted
 from .region import Region, key_surfaces
-from .way import MovingTransfers
+from .way import MovingTransfers, Way
 
 # What a probe of a switch meets where the state cannot read it, or where a side has no answer.
 _UNREAD = (ExpressionError, TypeError, ValueError, ArithmeticError, LookupError, SimulationError)
@@ -1185,19 +1185,31 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         """The answer at the start of the instance; the first segment is made when the run asks."""
         self._settle(self.t0, self.run.consumed_in(self.region.surfaces, self.t0))
 
+    def make_next(self):
+        """Make the next segment, where the way has none (`_next`): to the end of the window, and of
+        the next step of each way that it follows (`following`), which makes its own first."""
+        if self.snapped or self.pending is not None:
+            return
+        window = self.run.limit
+        followed = dict.fromkeys(self.following.values())
+        for way in followed:
+            way.make_next()
+        until = min((window, *(way.peek() for way in followed)))
+        if self.t >= until:
+            return  # a way that it follows commits its step that ends here first
+        self.pending = self._next(until)
+        self.pending.followed = until < window
+
     def peek(self):
-        """The end of the next segment, which is made now if it is not yet (`_next`): by the end of the
-        window, and of the next step of each way that it follows (`following`)."""
-        if self.snapped:
-            return math.inf
-        if self.pending is None:
-            window = self.run.limit
-            until = min((window, *(way.peek() for way in dict.fromkeys(self.following.values()))))
-            if self.t >= until:
-                return math.inf  # a way that it follows commits its step that ends here first
-            self.pending = self._next(until)
-            self.pending.followed = until < window
-        return self.pending.end
+        """The end of the next segment (`make_next`), or inf for a way with none: a read."""
+        return math.inf if self.snapped or self.pending is None else self.pending.end
+
+    def arrive(self, t, through):
+        """`Way.arrive`: the way has no queue of lines to prune (`HeldLines.arrive`). Its next
+        segment is made between moments (`Ways.make_next`), and a way with none there has none
+        here: the ways that it follows arrive after it (`Ways.cut_order`), so their next steps end
+        where they ended."""
+        return Way.arrive(self, t, through)
 
     def step(self, levels=()):
         """Commit the next segment; at an event a store meets or leaves its bound, and the problem

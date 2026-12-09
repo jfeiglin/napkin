@@ -515,6 +515,100 @@ def reads(run, self, name, plan):
     assert [what for _, what in _value_changes(functions['reads'], True)] == ['self.env[name]']
 
 
+# The functions that make the next step of a way (`Way.make_next`): the one place of the run, between
+# two moments (`Run.ahead`, through `Ways.make_next`); a way that follows others, which asks them
+# first (`Sparse._prepare_step`, `MovingDeclared.make_next`); and a look ahead, which makes trial
+# steps and restores the way after them (`Sparse.lookahead`).
+MAKERS = frozenset({'Ways.make_next', 'Sparse._prepare_step', 'MovingDeclared.make_next', 'Sparse.lookahead'})
+# The functions that publish the answers of a way (`Ways.publish`): where it starts, where the run
+# arrives at a moment, and where an event of a way whose values hold settles in its instance.
+PUBLISHERS = frozenset({'Ways._hold', 'Ways.opening', 'Ways.sample', 'Run._settle_event'})
+# The reads of the next event of a way and of a published answer, and the window of a prediction.
+READS = frozenset({'peek', 'shared_value', '_window'})
+# What a read may not call: a maker of a step, a publisher, the pruning of a queue.
+WRITERS = frozenset({'make_next', '_prepare_step', '_next', 'publish', 'prune', 'sample', 'opening'})
+
+
+def _callers(attribute):
+    """The qualified names of the functions of napkin that call a method `attribute`."""
+    found = set()
+    for _, tree in _modules():
+        for name, function in _functions(tree):
+            if any(
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == attribute
+                for node in ast.walk(function)
+            ):
+                found.add(name)
+    return found
+
+
+def _read_writes(function):
+    """(line, what) of each write in a function: an attribute or an item assigned or deleted, a
+    method that changes its container (`CHANGES`), a function that changes what it is given
+    (`CHANGING`), and a call of a writer of the ways (`WRITERS`)."""
+    found = []
+    for node in ast.walk(function):
+        for target in _targets(node):
+            if isinstance(target, (ast.Attribute, ast.Subscript)):
+                found.append((node.lineno, ast.unparse(target)))
+        if isinstance(node, ast.Call):
+            called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, 'id', '')
+            if called in CHANGES | CHANGING | WRITERS:
+                found.append((node.lineno, ast.unparse(node.func)))
+    return found
+
+
+def test_only_the_run_between_two_moments_makes_the_next_step_of_a_way():
+    """`make_next` is called in `MAKERS` only: no read of the next event of a way, no prediction and
+    no read of a rate makes a step."""
+    assert _callers('make_next') == MAKERS | {'Run.ahead'}
+
+
+def test_a_way_publishes_its_answers_at_the_places_of_a_moment_only():
+    """`Ways.publish` is called in `PUBLISHERS` only: no read of a rate publishes."""
+    assert _callers('publish') == PUBLISHERS | {'Ways.publish'}
+
+
+def test_the_next_event_of_a_way_a_published_answer_and_the_window_of_a_prediction_only_read():
+    """Each `peek` of the engine, `Ways.shared_value` and `Triggers._window` writes nothing and calls
+    no writer of the ways."""
+    found, reads = {}, 0
+    for path, tree in _modules():
+        for name, function in _functions(tree):
+            if name.rpartition('.')[2] in READS:
+                reads += 1
+                writes = _read_writes(function)
+                if writes:
+                    found[f'{path.relative_to(ROOT)}::{name}'] = writes
+    assert reads >= 8 and found == {}
+
+
+def test_the_scan_of_reads_finds_each_kind_of_write():
+    source = """
+def peek(self):
+    self.due = []
+    self.pending[1] = 0
+    del self.held[0]
+    self.due.pop()
+    heapq.heappop(self.due)
+    self.make_next()
+    self.ways.publish(self, 0)
+    return self.pending[1]
+"""
+    (function,) = ast.parse(source).body
+    assert [what for _, what in _read_writes(function)] == [
+        'self.due',
+        'self.pending[1]',
+        'self.held[0]',
+        'self.due.pop',
+        'heapq.heappop',
+        'self.make_next',
+        'self.ways.publish',
+    ]
+
+
 def test_a_trial_reads_at_its_time_and_gives_the_run_its_time_back():
     """What a trial of a way reads reads at the time of the trial (`Run.trial`), and after the trial the
     run stands where it stood, whether the trial ended or raised."""

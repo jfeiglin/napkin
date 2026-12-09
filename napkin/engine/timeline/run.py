@@ -1177,7 +1177,6 @@ class Run:
         before = self.now
         limit = float(self.discrete())
         self.limit = self.clock.apart(limit)
-        self.ways.requeue()
         while True:
             at, instance = self.ways.peek()
             at = float(at)
@@ -1253,12 +1252,31 @@ class Run:
             readers -= self.ways.followers  # these sets follow each smooth step of their suppliers
         if readers or (jumped and self.triggers.reads_any(changed)):
             aligned = self.ways.observe(at)
+            self.ways.sample(at)
             return Arrival(at, changed | aligned, self.ways.switched(at), arrives=False)
         flows = [name.rsplit('.', 1)[0] for name in rates if name.rsplit('.', 1)[0] in self.plan.flows]
         if jumped and flows and not self.ways.moving(self.ways.set_of[flows[0]]):
             self.ways.publish(instance, at, flows=flows)
-        self.triggers.predict(changed)
+        self.ahead(changed)
         return None
+
+    def ahead(self, changed=None):
+        """Between two moments, where the run stands: each way has its next step (`Ways.make_next`),
+        then the predictions are made from what holds (`triggers.py`). After a moment, where every
+        way stood, each way finds its next event again and every condition is predicted; after an
+        event that settled in its instance (`changed`: what it changed), the ways with no next step
+        make it, and the conditions that read what changed are predicted again. No other place makes
+        a step, so a prediction and the next event of the ways only read. At the horizon no moment
+        follows: no way makes a step past it, and no condition is predicted."""
+        if not self.now < self.plan.horizon:
+            return
+        if changed is None:
+            self.ways.requeue()
+        self.ways.make_next()
+        if changed is None:
+            self.triggers.predict_all()
+        else:
+            self.triggers.predict(changed)
 
     def _group(self, moment, independent):
         """The contacts that join the moment, by the clock's rule (`moment.Clock`): a contact inside its
