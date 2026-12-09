@@ -159,7 +159,7 @@ class Run:
         self.arriving = False
         self.saved_arrival = None
         self.cut_at_resume = []
-        self.opening_levels = {}
+        self.opening = (None, {})  # (the time of an arrival, the levels that it kept): `opening_level`
         self.contacts = ()
         self.arrival_limits = {}
         self.arrival_through = 0.0
@@ -646,7 +646,7 @@ class Run:
         comes here (`value`, `present`). A stock has one level, the float of its method
         (docs/design/decisions.md, change 37; `books.py`). Its sources, in this order: the write of a
         store of a set in this round (`written`); at the time of the moment, the level that a contact
-        placed (`bound_at`), or the one that the placement of a contact kept (`opening_levels`); at the
+        placed (`bound_at`), or the one that the placement of a contact kept (`opening_level`); at the
         time that the timeline accepted, the incoming step of the method of its set, continued to the
         moment that it joins (`Way.incoming_level`), unless a declared solver tries its step there or
         the moment settles; else the trajectory of that method (`Way.level_at`); else the value that
@@ -663,8 +663,8 @@ class Run:
         )
         if t == self.now and name in self.bound_at:
             level = self.bound_at[name]
-        elif t == self.now and name in self.opening_levels:
-            level = self.opening_levels[name]
+        elif (kept := self.opening_level(name, t)) is not None:
+            level = kept
         elif accepted:
             level = way.incoming_level(name, t)
         elif way is not None:
@@ -675,6 +675,15 @@ class Run:
             except KeyError:
                 raise ExpressionError(f'{name} has no value yet') from None
         return level
+
+    def opening_level(self, name, t):
+        """The level that the arrival of this moment kept for the stock `name`, for a read at the time
+        t, or None: the level of its method where two targets of the stock met (`Books.place`), and
+        each accepted level of a restored arrival (`saved.restore`). The table has the time of its
+        arrival (`_arrive`), and no read at another time takes it: at a later moment the stock has
+        the level of its method there, and so it has in a trial of a way ahead of the run (`trial`)."""
+        at, levels = self.opening
+        return levels.get(name) if t == at == self.now else None
 
     def _is_derived(self, name, tx):
         """Whether a value is computed from others where it is read: a formula (not frozen), a
@@ -1268,9 +1277,9 @@ class Run:
         if levels:
             decided, placed = self.books.place(levels, moment)
             self.bound_at = {name: decided[name] for name in placed}
-            self.opening_levels.update(
-                (name, level) for name, level in decided.items() if name not in self.bound_at
-            )
+            kept = {name: level for name, level in decided.items() if name not in self.bound_at}
+            at, levels = self.opening
+            self.opening = moment, ({**levels, **kept} if at == moment else kept)
             self.moved.update(self.bound_at)
         self.triggers.landed(crossings, moment)
         self.arriving = True
@@ -1306,7 +1315,7 @@ class Run:
             self.moved.update(self.saved_arrival[1])
             self.saved_arrival = None
             self.cut_at_resume.clear()
-            self.opening_levels.clear()
+            self.opening = (None, {})
             return
         t = self.now
         through = self.arrival_through if self.contacts else t

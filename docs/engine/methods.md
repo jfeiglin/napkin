@@ -578,7 +578,9 @@ A stock has one level: the float of its method ([change 37](../design/decisions.
 the state of the integrator (Sparse, MovingDeclared), the line `(t0, level0, rate)` of Family, Lines
 and Declared, or the closed form of Component. Every read of a level passes through `Run.level`: the
 write of the round, the level that a contact placed, the trajectory of the method
-(`Way.level_at`), or, outside a set, the value that the stock holds.
+(`Way.level_at`), or, outside a set, the value that the stock holds. A level that a contact placed,
+and the level that a stock kept where two of its targets met at one moment
+(`Run.opening_level`), are of the time of that arrival: no read at another time takes them.
 
 - **The legs' amounts are for the record.** Each method gives the cumulative amount that each leg
   carried from the start of its instance (`Way.transferred`): rate times time (`HeldAmounts`, for

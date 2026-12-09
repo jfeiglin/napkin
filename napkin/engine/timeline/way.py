@@ -309,8 +309,10 @@ class Way(ABC):
         return lambda leg: run.value(f'{leg}.actual_rate', t)
 
     def accepted_level(self, name, t):
-        opening = self.run.opening_levels if t == self.run.now else {}
-        return opening[name] if name in opening else self.incoming_level(name, t)
+        """The level of the stock `name` that the run accepted at the time t: the one that the arrival
+        of the moment kept (`Run.opening_level`), else the one of the incoming trajectory."""
+        kept = self.run.opening_level(name, t)
+        return self.incoming_level(name, t) if kept is None else kept
 
     def arrive(self, t, through):
         """Close the incoming segment after the stages and give the names the re-share needs."""

@@ -330,6 +330,50 @@ yard.clock.start()
     assert sum(row[6] for row in oracle.ledger if row[0] == 'flow' and row[3] == 'yard.ab') == 1
 
 
+@pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
+def test_a_stock_that_kept_its_level_at_a_tie_reads_its_own_level_at_each_later_moment(method):
+    """Two targets of `a` meet at 1 h, so `a` keeps the level of its method there, 3 L, which the run
+    holds for that moment (`Run.opening_level`). `a` goes on at -1 L/h. A
+    stage at 2 h and one at 2.5 h read `a`: 2 L and 1.5 L, the level of its method at each of those
+    moments, not the level that the moment at 1 h kept."""
+    text = """scenario "A tie, then two later reads"
+    horizon 3 h
+yard:
+    a: L = 4 L
+    b: L = 0 L
+    seen: L = 0 L
+    again: L = 0 L
+    flow ab: this.a -> this.b
+        request = 1 L/h
+    watcha = event():
+        when this.a <= 3 L:
+            this.watcha.start()
+        after 0 h
+    watchb = event():
+        when this.a <= 3.0000000001 L:
+            this.watchb.start()
+        after 0 h
+    clock = event():
+        after 2 h:
+            this.seen = this.a
+        after 0.5 h:
+            this.again = this.a
+yard.clock.start()
+"""
+    model = use_method(text, method, 'ab')
+    oracle, problem = run_of(model.program, model.configuration)
+    run = Run(Plan.of(model.program, model.configuration))
+    record = run.run()
+    assert problem is None and record.failure is None
+    (tie,) = [e for e in record.entries('settle') if e.part == 'stock placement']
+    assert tie.t == pytest.approx(1, rel=0, abs=1e-9)
+    for name, at, amount in (('seen', 2.25, 2), ('again', 2.75, Fraction(3, 2))):
+        key = Key('yard', (name,))
+        assert value_at(oracle, model.program, key, at) == amount
+        assert record.history(key).at(at) == pytest.approx(float(amount), rel=0, abs=1e-9)
+    assert run.level('yard.a', 3) == pytest.approx(1, rel=0, abs=1e-9)
+
+
 @pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('limit', ['zero-floor', 'positive-floor', 'capacity'])
 @pytest.mark.parametrize('within', [True, False], ids=['within-band', 'outside-band'])

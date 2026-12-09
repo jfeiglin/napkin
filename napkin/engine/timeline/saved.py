@@ -485,7 +485,7 @@ def _run(run, found):
     run.saved_arrival = found['arrival']
     if run.saved_arrival is not None:
         run.arriving = True
-        run.opening_levels = dict(run.saved_arrival[2])
+        run.opening = run.now, dict(run.saved_arrival[2])
     run.contacts, run.bound_at = tuple(found['contacts']), dict(found['bounds_at_arrival'])
     run.consumed = dict(found['consumed'])
     run.clock.separate = found['separate']

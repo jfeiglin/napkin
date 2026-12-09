@@ -879,6 +879,12 @@ of the engine after the repair. Each item below names its package of work.
   ends at the first time at which the network gives no rates (`Sparse._valid_end`), found one time
   by halving, and the run stops there with the kind `evaluation` and the words of a failed step of
   the solver (`loop.rate_failure`). No case of the quick set changes (W2).
+- **Fixed: after two targets of one stock met at one moment, the run read the level of that moment
+  at each later moment.** The stock keeps the level of its method at such a tie, and the run held
+  it in a table that only a restored run emptied. A later moment that read the stock got the old
+  level, and the books then stopped the run (`internal`): its level did not move, and its legs did.
+  This occurred on each of the six methods. The table now has the time of its arrival, and no read
+  at another time takes it (`Run.opening_level`). No case of the quick set changes (W3).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
