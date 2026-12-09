@@ -34,7 +34,7 @@ from .errors import ExpressionError
 UNKNOWN = object()
 # The number of nodes whose functions `function` keeps.
 LIMIT = 65536
-_FUNCTIONS = OrderedDict()
+_FUNCTIONS = {}  # node -> its function, the oldest first
 _LOCK = RLock()
 
 
@@ -496,6 +496,30 @@ def _converted(writer, values):
     return UNKNOWN if writer.units is None else _known(writer.units.normalize, *values)
 
 
+_normalized = _call(lambda args: f'R.normalize({args[0]}, {args[1]})', _converted)
+
+
+def _quantity(writer, node):
+    """The handler of a quantity `q(number, unit)`. Code that has no registry (the function of a
+    node, which every registry can run) cannot convert a unit literal when it is made. It asks the
+    registry of each evaluation for the literal by its node (`UnitRegistry.literal`), which converts
+    it one time. A literal is a finite number that is no yes/no, with the name of a unit: any other
+    quantity is converted at each evaluation, and fails there as it did."""
+    if writer.units is None and len(node.args) == 2:
+        number, unit = node.args
+        if (
+            isinstance(number, expr.Const)
+            and isinstance(unit, expr.Const)
+            and type(number.value) in (int, float)
+            and math.isfinite(number.value)
+            and isinstance(unit.value, str)
+        ):
+            index = len(writer.operands)
+            writer.operands.append(node)
+            return writer.checked(f'R.literal(_operands[{index}])'), UNKNOWN
+    return _normalized(writer, node)
+
+
 TABLE = ops.handlers(
     'the value of an expression',
     {
@@ -533,7 +557,7 @@ TABLE = ops.handlers(
         # that the program knows when it is made stays code, so it fails where a run reaches it.
         'within': _membership,
         **{name: _of_one(name) for name in OF_ONE},
-        'q': _call(lambda args: f'R.normalize({args[0]}, {args[1]})', _converted),
+        'q': _quantity,
     },
 )
 
@@ -587,11 +611,15 @@ def function_text(node, *, operands=None, read=from_environment):
 
 def function(node):
     """`f(E, R)`: the value of a node in the environment `E` (name → value), with the registry of units
-    `R` for its quantities. The functions of the last `LIMIT` nodes are kept."""
+    `R` for its quantities. The functions of the last `LIMIT` nodes that were made are kept. A kept
+    function is read from the table as it is, with no lock: the table gives a whole entry or none.
+    One is made under the lock, and the oldest goes when the table is full."""
+    found = _FUNCTIONS.get(node)
+    if found is not None:
+        return found
     with _LOCK:
-        found = _FUNCTIONS.get(node)
+        found = _FUNCTIONS.get(node)  # another thread made it while this one waited
         if found is not None:
-            _FUNCTIONS.move_to_end(node)
             return found
         # Rows with the same operations can share code. Close over this row's concrete
         # names and comparison operands; each call still reads its own environment and registry.
@@ -613,7 +641,7 @@ def function(node):
         found = scope['_bind'](operands, *names)
         _FUNCTIONS[node] = found
         while len(_FUNCTIONS) > LIMIT:
-            _FUNCTIONS.popitem(last=False)
+            del _FUNCTIONS[next(iter(_FUNCTIONS))]
         return found
 
 

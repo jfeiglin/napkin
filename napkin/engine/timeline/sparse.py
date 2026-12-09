@@ -204,7 +204,10 @@ class Vector:
         self.nodes = {}  # a formula -> its node with the installed branches, where they change it
         self.formulas = {}  # the definitions this installed set shares, until rebuilt
         self._kinds = {}  # name -> how an evaluation gets it (`_kind`)
-        self._schedules = {}  # a tuple of names -> its schedule for the installed branches
+        # A tuple of names -> its schedule for the installed branches; and the identity of a fixed
+        # list (`_lists`) -> its schedule, so that the list is not read again to find it.
+        self._schedules = {}
+        self._lists = {}  # the identity of each list of `compiled` -> the list, which this holds
         self._step_depends = {}  # a tuple of names -> what each step of its schedule depends on (`steady`)
         # The bit of what a value that can change at each time depends on (`_dependencies`).
         self._always = 1 << len(self.place)
@@ -277,6 +280,7 @@ class Vector:
         that they may read is met now, on an explicit stack, so that the constants are read when the
         instance is made (a keyed read that moves meets its members as it reads them)."""
         names = tuple(names)
+        self._lists[id(names)] = names
         stack = [name for name in names if name not in self._met]
         while stack:
             name = stack.pop()
@@ -423,16 +427,23 @@ class Vector:
         on its own path (which the plan refuses for a formula) is a step that fails where it runs. The
         installations with the same nodes and the same entries of the keyed reads that the instance holds
         share their steps (`_made`), in each segment: the sides of other switches can give them, as a
-        comparison `<=` gives the same branch on its threshold and below it."""
-        key = tuple(names)
-        found = self._schedules.get(key)
+        comparison `<=` gives the same branch on its threshold and below it. A list that `compiled`
+        holds (`_lists`) finds its steps by its identity: no name of it is read."""
+        held = id(names)
+        found = self._schedules.get(held)
         if found is not None:
             return found
-        same = (key, frozenset(self.nodes.items()), frozenset(self.held.items()))
-        found = self._made.get(same)
+        key = tuple(names)
+        found = self._schedules.get(key)
         if found is None:
-            found = self._made[same] = self._walk(key)
-        self._schedules[key] = found
+            same = (key, frozenset(self.nodes.items()), frozenset(self.held.items()))
+            found = self._made.get(same)
+            if found is None:
+                found = self._made[same] = self._walk(key)
+            self._schedules[key] = found
+        if held in self._lists:
+            # The vector holds the list, so no other object has its identity.
+            self._schedules[held] = found
         return found
 
     def _walk(self, key):

@@ -32,6 +32,7 @@ ADAPTER = 'napkin/engine/continuous/scipy_adapter.py'
 # The modules other than the adapter that read `vars()` or `__dict__` of an object, and what they read.
 # None of these is a SciPy object. A new reader goes in this list with what it reads.
 VARS = {
+    'napkin/core/units.py': 'a `UnitRegistry`, which a copy takes with a table of its own for what it finds',
     'napkin/engine/failures.py': 'a `SimulationError`, which pickle takes with its kind',
     'napkin/engine/timeline/plan.py': 'a `Plan`: the tables that it makes immutable, and a run copies',
     'napkin/engine/timeline/way.py': 'the classes of a way (`Way.state`)',

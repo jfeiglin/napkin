@@ -290,6 +290,13 @@ def _operand_walk(roots, walks):
     return compiled
 
 
+# No answer yet of `Comparisons.literal_sum` for a node: None is an answer (the sum is of no literals).
+_UNDECIDED = object()
+# The key in `Comparisons.literals` of what `literal_sum` decided of each sum, and in that table the
+# key of the factor that it was decided with.
+_SUMS = object()
+
+
 class Comparisons:
     """The scale of a numeric operand in the canonical units of this evaluation.
 
@@ -621,11 +628,21 @@ class Comparisons:
             return replacement
 
     def literal_sum(self, node, rounded):
-        """A named formula must expose the same small residual that its inline guard compares."""
-        if not isinstance(rounded, float) or not math.isfinite(rounded):
+        """A named formula must expose the same small residual that its inline guard compares. Whether
+        the operands of a sum are all literals (`rounded_literal`) is decided one time for its node,
+        until a definition changes (which clears `literals`, where the answers are) or the factor
+        does: a sum that is not, which is most of them, is given back as it is."""
+        decided = self.literals.get(_SUMS)
+        if decided is None or decided[_SUMS] is not self.factor:
+            decided = self.literals[_SUMS] = {_SUMS: self.factor}
+        replacement = decided.get(node, _UNDECIDED)
+        if replacement is None or not isinstance(rounded, float) or not math.isfinite(rounded):
             return rounded
-        replacement = self.rounded_literal(node)
-        return rounded if replacement is None else replacement
+        if replacement is _UNDECIDED:
+            replacement = decided[node] = self.rounded_literal(node)
+            if replacement is None:
+                return rounded
+        return replacement
 
     def literal_gap(self, left, right, *, bindings=False):
         """Exact gap and comparison band of two literal operands. A vectorized template

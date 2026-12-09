@@ -27,7 +27,8 @@ from collections.abc import Mapping
 
 from ...core import expr as nodes
 from ...core.errors import ExpressionError
-from ...expressions import evaluate
+from ...core.evaluation import checked_value
+from ...core.units import UnitRegistry, UnitSystem
 from ...program.record import Unavailable
 
 _MISSING = object()
@@ -74,5 +75,9 @@ class Reads(Mapping):
 
 
 def lazily(node, read, units, t=None):
-    """The value of a node whose names are read with `read(name)` as its evaluation asks for them."""
-    return evaluate(node, Reads(nodes.names(node), read, t), units)
+    """The value of a node whose names are read with `read(name)` as its evaluation asks for them:
+    the checked value of the node (`evaluation.checked_value`), whose failures name the expression.
+    The node is a node of the engine, so it passes none of the checks of a source that a program
+    writes (`expressions.evaluate`)."""
+    registry = units if isinstance(units, UnitRegistry) else UnitSystem(units)
+    return checked_value(node, Reads(nodes.names(node), read, t), registry)

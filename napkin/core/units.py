@@ -201,6 +201,7 @@ class UnitRegistry:
     def __init__(self, definitions: Mapping):
         self.comparisons = Comparisons(self)
         self._units, self._exact = {}, {}
+        self._literals = {}  # the node of a unit literal -> its number in execution units (`literal`)
         for name, spec in definitions.items():
             dimensions = spec.get('dimensions', spec.get('dimension'))
             if not isinstance(dimensions, Mapping):
@@ -290,6 +291,26 @@ class UnitRegistry:
         except OverflowError:
             raise ExpressionError('Unit conversion overflow') from None
         return result
+
+    def __copy__(self):
+        """A registry of the same units, with a table of its own for what it finds (`literal`): what
+        the copy finds does not change this one. Its holder gives it comparisons of its own
+        (`Comparisons.copied`)."""
+        found = object.__new__(type(self))
+        vars(found).update(vars(self))
+        found._literals = dict(self._literals)
+        return found
+
+    def literal(self, node):
+        """The number of a unit literal `q(number, unit)` in execution units (`normalize`), converted
+        one time for the scales of this registry and kept by the node of the literal. Two literals
+        whose numbers are equal are two nodes (`core/expr.py`), so a zero keeps its sign. A literal
+        that has no number (its unit is none of the registry) fails at each call."""
+        found = self._literals.get(node)
+        if found is None:
+            number, unit = node.args
+            found = self._literals[node] = self.normalize(number.value, unit.value)
+        return found
 
 
 class UnitSystem(UnitRegistry):

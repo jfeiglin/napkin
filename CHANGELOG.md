@@ -906,6 +906,19 @@ of the engine after the repair. Each item below names its package of work.
   from one moment to the next with their time. The run holds the nodes of the edges of an assertion
   whose two sides move (`Triggers._edges`): they were made again at each prediction, with what the
   engine keeps by node. `dense.Motion` has slots. The answers are the same, bit for bit (S2).
+- An evaluation of an expression does less work beside its arithmetic. The function of a node that
+  is kept is read from its table with no lock (`evaluation.function`); the table drops its oldest
+  function when it is full, where it dropped the one used least recently. A read of the engine
+  (`reads.lazily`) gives its node to `evaluation.checked_value`, with the same failures, and passes
+  none of the checks of a source that a program writes. A registry converts a unit literal one
+  time and keeps the number by the node of the literal (`UnitRegistry.literal`): the function of a
+  node converted `0.1 cup` at each evaluation, through the decimal of its number. A copy of a
+  registry has a table of its own. `Comparisons.literal_sum` decides one time for a node whether
+  the operands of a sum are all literals, until a definition or the comparison factor changes. A
+  vector finds the schedule of a list of names that it holds by the list itself, and reads no name
+  of the list again (`Vector.schedule`). In the test, 1,000 evaluations of one formula converted
+  its literal 1,000 times and asked about its sum 1,000 times: now one time each. The answers are
+  the same, bit for bit (S3).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
