@@ -257,7 +257,7 @@ change:
 
 | Tier | Command | What it runs | When |
 | --- | --- | --- | --- |
-| Touched | `python -B -m tools.check --touched` | Ruff on the changed Python files, the tests marked `smoke`, the tests that guard each changed module (`tools/guards.py`), and the tests of `ALWAYS` (the audit and the differential test), with 2 workers | While you change the code |
+| Touched | `python -B -m tools.check --touched` | Ruff on the changed Python files, the tests marked `smoke`, the tests that guard each changed module (`tools/guards.py`), and the tests of `ALWAYS` (the audit, the differential test and the guard that no file of `napkin/` names a model), with 2 workers | While you change the code |
 | Package gate | The touched tier, the tests of the folders that the change owns, and `python -B -m tools.verify check BASE --set quick --exact` | The tests of the change, and the proof that it keeps the results of the runs | Before a package of work merges |
 | Everyday | `python -m pytest -q -n 12 --ignore=scenarios/tests/test_catalogue.py` | The regular tier without the catalogue test. The generated corpus runs 300 seeds. | Before a merge into `main`, and at the end of each wave of the repair |
 | Catalogue | `python -B -m pytest scenarios/tests/test_catalogue.py` | Each scenario: it compiles, it runs, it keeps its format, and its oracles agree with its runs | After a change of the catalogue. `tools.check --all` and `--scenario ID` run it |

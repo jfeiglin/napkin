@@ -49,8 +49,9 @@ issues](known-issues.md) list the issues that a model can meet.
   keep what they found out about their conditions, and the record adds only the new values to its
   index (SP2). At each moment the engine still does these things:
   - it starts again a solver whose step a moment cut, 1.0 to 1.3% of each short run;
-  - it predicts every trigger again. A kept prediction would save about 1%, and a checkpoint keeps
-    none;
+  - it predicts every trigger again. A kept prediction would save about 1% of a run with few
+    conditions, and 36 to 39% of the run of the timing set with the most conditions
+    ([the review of 2026-12-09](#the-review-of-2026-12-09), finding I1). A checkpoint keeps none;
   - it builds again a set whose reads changed, about 1.7% of washington_dc;
   - MovingDeclared keeps no step.
 - **The analyses of an expression on the one fold** (F8, G1) are done, except for one:
@@ -124,3 +125,54 @@ issues](known-issues.md) list the issues that a model can meet.
 | 4.4 Fair sharing across a tier | E2 (fixed: `tier.scn`, `order_one_tank.scn` and `order_two_tanks.scn` split locally) |
 | 4.5 A relay stops by name | C2 |
 | 4.6 The three rows of the notebook | Z2 |
+
+## The review of 2026-12-09
+
+A review of the engine after the repair found one wrong answer, work that the engine does again and
+again, and mechanisms with more than one home. This section is the ledger of its packages.
+
+**The rules of this plan.**
+
+- **Nothing is specific to a model.** A package changes a mechanism. A faster path depends on a
+  property that the engine reads from the structure or the state of any program.
+  `tests/architecture/test_general.py` fails when a file of `napkin/` names a model, a scenario or a
+  timing case. The timing models are evidence only.
+- **Each package has one exit check**, written first and seen to fail. It measures the whole finding:
+  a count of what is left that must be zero, or a small program whose answer or whose amount of work
+  must be right. It has no list of exceptions.
+- **A package is not started, or it is done.** No commit is a first part. Done means: the exit check
+  passes, the touched tier passes, and `tools.verify check BASE --set quick --exact` shows the same
+  answers (a package of the kind A lists each changed case with its mathematics).
+- **An obstacle goes to the owner**, with its evidence. It does not go into a list of later work.
+- **Only the checks that correctness needs.** Each package: its exit check, the touched tier and the
+  exact comparison of the quick set. Each track, once at its end: the everyday tier, the timing set
+  bit for bit, the paired benchmark for a track of speed, and one run of the quick set with
+  `NAPKIN_VERIFY_FAST_PATHS=1`.
+
+**The base** is `05bdea4`. The plan is finished when no row is open.
+
+| Finding | Package | Type | Exit check | State |
+| --- | --- | --- | --- | --- |
+| A docstring of the engine names timing cases | 0: the guard of generality, the base, this ledger | R | `tests/architecture/test_general.py` | Done: the docstring of the savepoint gives no name, and its numbers are in [the measurements](design/measurements.md#the-savepoint-of-a-commit) |
+| W1: a closed form keeps a store held on a bound that it leaves; the recorded rates are wrong, or the run stops | W1 | A | A chain of 3, 4 and 10 compartments completes, and each recorded rate is its coefficient times its recorded source | Open |
+| W2: a rate sample that fails fits the whole span again, and the record extrapolates to the moment | W2 | A | A run whose sample fails stops at the time of that sample, with the span before it fitted once | Open |
+| W3: the table of opening levels of an arrival is cleared only on the restored path (not confirmed) | W3 | A or tests | A test pins the level that a later moment reads | Open |
+| W4: `tools/bench` times a run that fails as a measurement | W4 | Tools | A failing workload shows its kind | Open |
+| I3: a read of one number evaluates a whole vector | S1 | R | Many reads at one time evaluate the step once, on each of the three moving methods | Open |
+| I4: the contact search reads each side twice and prepares its motion for each piece | S2 | R | One read of each side per time, one preparation per step | Open |
+| I7: wrappers around each evaluation | S3 | R | A unit literal normalised once, a sum decided once, a schedule with no new key | Open |
+| I9: each read of the step cap pays the full bookkeeping | S4 | R | A steady step asks its settings once, with the same counts and checkpoint | Open |
+| I1: the analysis of a condition is made again at every moment | S5 | R | Two moments with no change of structure analyse a condition once | Open |
+| I8: a set that a moment touches is built from nothing | S6 | R | A set built twice with no change of structure makes each slope once | Open |
+| I10: scans that grow with the run | S7 | R | `Books.moved` reads no trace; a declared solver forms an unchanged problem once | Open |
+| R1: `MovingDeclared` holds copies of `Sparse` | D1 | R | Each of the eight names has one definition | Open |
+| R2: the held-line methods repeat their accessors | D2 | R | Each accessor has one definition | Open |
+| R3: `Ways` keeps its registries by hand, twice | D3 | R | No write of a registry of `Ways` outside `ways.py` | Open |
+| R4: two walks of a boolean condition | D4 | R | `moment.py` matches no `BoolOp` | Open |
+| R5: "which sets move" has three spellings | D5 | R | One definition | Open |
+| R6: small copies (budget check, kind of a failure, dense output) | D6 | R | Each occurs once | Open |
+| I11: tolerance literals outside `numerics.py` | D7 | R | `test_numerics.py` reads the bodies of functions | Open |
+| I6: writes of a value of the run that mark no name | F1 | R | No item write of `run.env`, `run.frozen` or `run.changes` outside one method | Open |
+| I5: reads that write | F2 | R | A read of a rate and a prediction leave the checkpoint unchanged | Open |
+| I1: every prediction is made again at every moment | A1 | A | The contact search of an unchanged condition runs once across many moments; a resumed run is bit for bit | Open |
+| I2: every condition is read again in every round | A2 | R | A condition whose inputs did not change is not evaluated again | Open |

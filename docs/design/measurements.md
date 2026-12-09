@@ -388,3 +388,24 @@ of `8c4cebd`.
   accept. Over a whole step, the opening's error integrates to zero.
 - **Component and moving declared solvers recording from their samples.** Their records cost 0.00 to
   0.02 s in the catalogue's models.
+
+## The savepoint of a commit
+
+A commit of a stage takes a savepoint (`moment._Savepoint`), not a snapshot of the declared state of
+the run. Z3 measured both at `fd64e77`, on the commits of one run of each of three timing cases of
+`tools/verify.py`:
+
+| Timing case | Commits of the run |
+| --- | ---: |
+| `prototype_5y` | 777 |
+| `washington_dc` | 144 |
+| `cyber_wartime` | 304 |
+
+| What a commit takes | Microseconds for each commit |
+| --- | ---: |
+| A savepoint | 5 to 10 |
+| A copy of only the parts that `discard` takes back | 64 to 810 |
+| A snapshot of the declared state | 290 to 3,450 |
+
+A snapshot takes 60 to 360 times as long as a savepoint. On `prototype_5y`, a run of about 9 s, the
+snapshots add about 2.7 s.

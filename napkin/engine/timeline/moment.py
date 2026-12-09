@@ -287,12 +287,11 @@ class _Savepoint:
 
     Why a savepoint, and not a snapshot of the declared state of the run (`saved.py`, what a
     checkpoint holds): a run commits often, and a commit seldom fails, so the savepoint takes only
-    what a commit can change. On the commits of one run of each of three timing cases of
-    `tools.verify` (prototype_5y, 777 commits; washington_dc, 144; cyber_wartime, 304), at fd64e77, a
-    savepoint took 5 to 10 microseconds for each commit. A snapshot of the declared state took 290 to
-    3,450 microseconds, 60 to 360 times as long, and a copy of only the parts that `discard` takes
-    back took 64 to 810 microseconds. On prototype_5y, a run of about 9 s, the snapshots add about
-    2.7 s. The cost of the savepoint is that it names each part of the record that a commit changes:
+    what a commit can change. A savepoint takes a few microseconds for each commit; a snapshot of the
+    declared state takes 60 to 360 times as long, and a copy of only the parts that `discard` takes
+    back takes about ten times as long (docs/design/measurements.md, "The savepoint of a commit",
+    gives the runs and their numbers). The cost of the savepoint is that it names each part of the
+    record that a commit changes:
     a part that a commit changes and that it does not name stays in the record of a stage that fails.
     The tests of a stage that fails check that its record holds nothing of the stage
     (tests/engine/test_audit_after_g2.py, tests/reference/test_events.py)."""

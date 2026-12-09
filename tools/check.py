@@ -56,7 +56,7 @@ LINTED = ('napkin', 'tools', 'tests', 'scenarios', 'docs', 'conftest.py')
 # any change, when they exist.
 TOUCHED_BASE = 'claude/beautiful-mayer-k9x8gb'
 TOUCHED_JOBS = 2
-ALWAYS = ('tests/audit/', 'tests/engine/test_differential.py')
+ALWAYS = ('tests/audit/', 'tests/engine/test_differential.py', 'tests/architecture/test_general.py')
 # A line that marks a test function `smoke` (the marker of pyproject.toml).
 SMOKE = re.compile(r'^\s*@pytest\.mark\.smoke\b', re.MULTILINE)
 # The oldest Python that `pyproject.toml` admits (`requires-python`): a release also runs the everyday
