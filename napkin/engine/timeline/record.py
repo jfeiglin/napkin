@@ -59,8 +59,10 @@ pieces of each value of a run:
   each change, which the locator places to within the crossing tolerance of the run
   (`locate.first_change`, `Numerics.crossing`). A formula
   that only names another value has that value's history. A formula that cannot be evaluated holds
-  `Unavailable` with the reason, from where it cannot be, found as a change of a yes/no is, also
-  inside a piece (a membership whose moving end passes the other): its values before are kept.
+  `Unavailable` with the reason, from where it cannot be, also inside a piece (a membership whose
+  moving end passes the other): its values before are kept. For a yes/no, that time is found as a
+  change of a yes/no is. For a number, it is the first time that a float holds at which the number
+  has no value (`_numbers`), because the fit of the values before it samples them up to it.
 
 **What a record holds** follows from its request and trace (`requested`): of every value, or of
 the values that the request names and what their formulas read under each definition that the
@@ -139,7 +141,7 @@ from ...program.record import (
 from ..continuous.integrate import corners, switch_layers
 from ..continuous.scipy_adapter import C
 from ..failures import InternalFault, NoValue, SimulationError
-from ..locate import CROSSING, crossing_time, first_change
+from ..locate import CROSSING, OUTSIDE, crossing_time, first_change
 from ..numerics import FIT_DEGREE, FIT_MOST_CUTS, FIT_RELATIVE, FIT_SAMPLED, FIT_SHORTEST
 from .collections import Members, at_or_below, known
 from .plan import (
@@ -1522,11 +1524,12 @@ def _order(history):
     return history.key.owner, history.key.steps
 
 
-def _switches(at, a, b, first, crossing):
+def _switches(at, a, b, first, crossing, place=CROSSING):
     """The pieces of a yes/no or a text from a to b: one at a, and one at each change, which the
     locator places between the points of a fit to within the crossing tolerance
-    (`locate.first_change`). `Unavailable` is one value whatever its reason: a stretch where the
-    value cannot be evaluated keeps the reason that it has where it starts."""
+    (`locate.first_change`), or with `place` `OUTSIDE` at the first time that a float holds at which
+    the value is another. `Unavailable` is one value whatever its reason: a stretch where the value
+    cannot be evaluated keeps the reason that it has where it starts."""
     pieces, value = [(a, first, 0.0)], first
     points = np.concatenate([[a], _times(a, b, _CHECKS[1:-1]), [b]])
     for before, after in pairwise(points):
@@ -1538,7 +1541,7 @@ def _switches(at, a, b, first, crossing):
 
         # The value that the piece holds at before, another at after. Two points of a span of a few
         # floats can be one time, which holds no change: the change is at it.
-        found = first_change(kept, before, after, place=CROSSING, crossing=crossing, accepted=(1.0, -1.0))
+        found = first_change(kept, before, after, place=place, crossing=crossing, accepted=(1.0, -1.0))
         right = after if found is None else found
         value = at(right)
         pieces.append((right, value, 0.0))
@@ -1555,8 +1558,11 @@ def _same(found, value):
 def _numbers(at, tried, a, b, first, tolerance, crossing):
     """The pieces of a number from a to b: fitted (`fitted`) where it can be evaluated, and
     `Unavailable` with the reason where it cannot (`at(t)` raises one of `FAILURES` there, `tried(t)`
-    gives it), each change between the two found to within the crossing tolerance as a change of a
-    yes/no is (`_switches`). A failure between the points of that search makes the rest of its
+    gives it). Each change between the two is at the first time that a float holds at which the
+    other holds (`_switches`, placed `OUTSIDE`), not at a time past it by the crossing tolerance: the
+    fit of a stretch samples it up to its end, with shorter pieces toward an end where the number is
+    not smooth (a square root that comes to zero), and one sample with no value there would make the
+    whole stretch unavailable. A failure between the points of that search makes the rest of its
     stretch unavailable."""
 
     def fit(c, d):
@@ -1570,7 +1576,12 @@ def _numbers(at, tried, a, b, first, tolerance, crossing):
         if not any(isinstance(piece[1], Unavailable) for piece in found):
             return found
     stretches = _switches(
-        lambda t: not isinstance(tried(t), Unavailable), a, b, not isinstance(first, Unavailable), crossing
+        lambda t: not isinstance(tried(t), Unavailable),
+        a,
+        b,
+        not isinstance(first, Unavailable),
+        crossing,
+        place=OUTSIDE,
     )
     pieces = []
     for (c, available, _), d in zip(stretches, [*(stretch[0] for stretch in stretches[1:]), b]):

@@ -22,6 +22,7 @@ writes it: its key is `this.water / (1 L)`, not the name of the read in a node (
 
 from __future__ import annotations
 
+import math
 import textwrap
 from dataclasses import replace
 
@@ -194,3 +195,48 @@ def test_a_fitted_formula_fails_where_it_divides_by_zero_and_not_on_a_side_that_
     assert isinstance(ratio[1].value, Unavailable) and 'a division by zero' in ratio[1].value.reason
     assert '/' in ratio[1].value.reason  # it names the expression
     assert [(float(piece.t), piece.value) for piece in safe][1:] == [(1.0, 0.0)]
+
+
+EDGE = """
+    scenario "An end that is not smooth"
+        horizon 12 h
+
+    tank:
+        a: L = 1 L in [0,]
+        b: L = 0 L in [0,]
+        flow drain: this.a -> this.b
+            request = formula(0.1 / 1 h * this.a)
+        root = formula(sqrt(this.a / 1 L - 0.5))
+        log = formula(ln(this.a / 1 L - 0.5))
+        inverse = formula(1 / max(this.a / 1 L - 0.5, 0))
+    """
+
+# Each formula of `EDGE`, as a function of x = a - 0.5, and the words of its failure at x = 0.
+EDGES = {
+    'root': (math.sqrt, 'outside the domain'),
+    'log': (math.log, 'outside the domain'),
+    'inverse': (lambda x: 1 / x, 'a division by zero'),
+}
+
+
+@pytest.mark.parametrize('name', sorted(EDGES))
+def test_a_number_that_is_not_smooth_where_it_stops_having_a_value_keeps_its_values_up_to_there(name):
+    """`a` is e^(-0.1 t) L, so `a - 0.5` comes to 0 at ln(2) / 0.1 = 6.93 h. A square root, a logarithm
+    and an inverse of it have a value before that time and none from it, and near it no polynomial
+    holds them: the fit of the stretch before it takes shorter and shorter pieces toward its end. The
+    end of that stretch was a time found past the change, by the crossing tolerance at most, so a
+    sample of a short piece had no value, and the whole stretch held `Unavailable`: from the start
+    of the piece of `a`, about an hour before. The end of a stretch that has a value is the first time
+    at which the number has none (`record._numbers`), so each of its samples has one."""
+    model = compiled(EDGE)
+    record = run(model.program, model.configuration)
+    assert record.failure is None, record.failure.detail('message')
+    exact, words = EDGES[name]
+    stop = math.log(2) / 0.1
+    history = Reader(record, model.program).history(Key('tank', (name,)))
+    unavailable = [piece for piece in history.pieces if isinstance(piece.value, Unavailable)]
+    assert [float(piece.t) for piece in unavailable] == [pytest.approx(stop, abs=1e-8)]
+    assert words in unavailable[0].value.reason
+    for t in (1.0, 6.5, 6.9, 6.93):
+        assert history.at(t) == pytest.approx(exact(math.exp(-0.1 * t) - 0.5), rel=1e-6), t
+    assert isinstance(history.at(7.0), Unavailable)

@@ -861,6 +861,14 @@ of the engine after the repair. Each item below names its package of work.
   (`kernels._moves_held`): the loop integrates the segment as far as the release of the stock, and
   the next segment can be a closed form. No case of the quick set, the timing set or the
   reproductions of `tools/verify.py` took such a closed form, and none changes (W1).
+- **Fixed: a number that is not smooth where it stops having a value lost its values before that
+  time.** The fitted history of a formula, and the kept history of a source-to-sink rate, ended a
+  stretch that has a value at a time past the change, by the crossing tolerance at most. Near a
+  square root that comes to zero, a logarithm or an inverse, the fit takes shorter and shorter
+  pieces, one sample had no value, and the whole stretch held `Unavailable`: from the start of the
+  piece of what the formula reads, which can be hours before. The stretch now ends at the first time
+  that a float holds at which the number has no value (`record._numbers`). No case of the quick set
+  changes (W5).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
