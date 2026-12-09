@@ -67,7 +67,8 @@ them can show other corners there.
 
 Where the structure of a part proves a closed form, a **fast path** gives the values of the general
 path without its sweeps. With `NAPKIN_VERIFY_FAST_PATHS=1` in the environment, `share` finds each fast
-answer again by the general path, and the run stops where the two differ (`FAST_PATHS_CHECKED`):
+answer again by the general path, and the run stops where the two differ
+(`failures.FAST_PATHS_CHECKED`):
 
 - **one flow** that nothing couples (`alone`): a directed flow's request within its capacities, raised
   to the largest request of an endpoint that it alone serves (`lone_ends`); a route's signed request
@@ -111,18 +112,15 @@ ask; where the decision changes, they have a kink, and an integrator ends its st
 from __future__ import annotations
 
 import math
-import os
 from fractions import Fraction
 from itertools import combinations, product
 
 import numpy as np
 
+from . import failures
 from .failures import InternalFault, SearchTooLarge, SimulationError
 from .numerics import SHARING_AGREE, SHARING_SEARCH, SHARING_SETTLED, SHARING_SWEEPS, SUM_ROUNDOFF
 from .timeline import network
-
-# Whether `share` finds each fast answer again by the general path (see the module).
-FAST_PATHS_CHECKED = os.environ.get('NAPKIN_VERIFY_FAST_PATHS') == '1'
 
 
 class Part:
@@ -174,7 +172,7 @@ def share(part):
     the path of the part, or by the path that `prepare` finds for it."""
     how, *arguments = part.how if part.how is not None else prepare(part)
     found = how(part, *arguments)
-    if FAST_PATHS_CHECKED and how is not general and found is not None:
+    if failures.FAST_PATHS_CHECKED and how is not general and found is not None:
         _checked(part, found)
     return found
 
@@ -2406,7 +2404,8 @@ def _numbers(instant, flows):
 
 
 def _checked(part, found):
-    """Stop where the general path gives a part other values than a fast path (`FAST_PATHS_CHECKED`).
+    """Stop where the general path gives a part other values than a fast path
+    (`failures.FAST_PATHS_CHECKED`).
     A `Single` is a part of one flow and its two stores; of `Alone` flows, each that nothing couples is
     a part of its own; a `Downstream` part is checked within the coupled parts that hold its flows. The
     check leaves no mark on the instant: its count of solves and its notes stay as they were."""

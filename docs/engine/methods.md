@@ -361,7 +361,10 @@ The control of the error of the solver decides its steps. Inside a step longer t
    at each half of the cap, so one read stands for all of them. There, a read calculates again only
    the settings that read a value that can move in the step (a store that moves, the time, a rate, a
    keyed or a dynamic read), also through the scale of a comparison. The other settings keep their
-   values from the first read of the step (`Vector.steady`). On MovingDeclared, each read is a solve.
+   values from the first read of the step (`Vector.steady`). Where no setting moves in the step, each
+   read asks the same of the network: the first read keeps its answer, and a later read counts as an
+   evaluation and leaves what a read leaves, with no evaluation of a setting
+   (`Sparse._read_field`). On MovingDeclared, each read is a solve.
 2. At each whole cap, the engine reads the conditions.
 
 After a fall to the cap, the solver waits before it tries a longer step again. The wait doubles with

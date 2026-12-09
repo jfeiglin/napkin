@@ -1,0 +1,128 @@
+"""The reads of the step cap inside a long step (`loop.Cap`, `Sparse._read_field`).
+
+A step of the solver that is longer than the step cap is used only where the field at each half
+interval of the cap agrees with the step (`loop.Cap.used`). Each of these reads evaluated the field
+in full: it asked each setting, made what the connections ask, and found the answer of the network
+for it. Where no setting moves in the step, each read asks the same and gets the same answer. The
+set now keeps the answer of the first read of such a step. A later read counts as an evaluation, and
+leaves what a read leaves (the instant, the notes of the sharing, the last rates, the sample of the
+read), with no evaluation of a setting.
+
+The run with the kept reads and the run that makes each read again and compares
+(`failures.FAST_PATHS_CHECKED`) give the same record, the same count of evaluations, the same times
+of the reads and the same checkpoint.
+"""
+
+from dataclasses import replace
+
+import pytest
+
+from napkin.engine import failures
+from napkin.engine.continuous import loop
+from napkin.engine.timeline import Plan, Run, dumps
+from napkin.engine.timeline.sparse import Sparse
+from napkin.model.compile import compile_text
+from napkin.program.checkpoint import Breakpoint, Checkpoint
+from tests.engine.resume_parity import first_difference
+
+UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
+# No setting reads a store: each rate holds through a step.
+STEADY = """scenario "Constant rates"
+    horizon 48 h
+yard:
+    a: L = 100 L in [0,]
+    b: L = 0 L in [0,]
+    seen: L = 0 L
+    flow ab: this.a -> this.b
+        request = 1 L/h
+    flow out: this.b -> SINK
+        request = 0.5 L/h
+    pause = event():
+        when t >= 30 h:
+            this.pause.start()
+        after 0 h:
+            this.seen = this.b
+"""
+# The request of `out` reads the store `b`, which moves in each step.
+MOVING = STEADY.replace('request = 0.5 L/h', 'request = formula(0.5 L/h + this.b / (4000 h))')
+
+
+def machine(text, *breakpoints):
+    model = compile_text(text, UNITS)
+    return Run(Plan.of(model.program, replace(model.configuration, method='sparse')), breakpoints)
+
+
+@pytest.fixture
+def steps(monkeypatch):
+    """One entry for each step that the cap tests in the runs that follow: how many times the cap
+    read the field in it (`reads`), how many times the set asked its settings for these reads
+    (`asked`), and the times of the reads that the step kept (`times`)."""
+    found, inside = [], [False]
+    used, departure, asked, arrival = loop.Cap.used, loop.departure, Sparse.asked, Sparse._arrival
+
+    def counted_used(self, solution, start, end):
+        found.append({'reads': 0, 'asked': 0, 'times': None})
+        inside[0] = True
+        try:
+            return used(self, solution, start, end)
+        finally:
+            inside[0] = False
+
+    def counted_departure(*args, **kwargs):
+        found[-1]['reads'] += 1
+        return departure(*args, **kwargs)
+
+    def counted_asked(self, *args, **kwargs):
+        if inside[0]:
+            found[-1]['asked'] += 1
+        return asked(self, *args, **kwargs)
+
+    def kept_arrival(self, solution, start, until, reads):
+        if found:
+            found[-1]['times'] = sorted(reads)
+        return arrival(self, solution, start, until, reads)
+
+    monkeypatch.setattr(loop.Cap, 'used', counted_used)
+    monkeypatch.setattr(loop, 'departure', counted_departure)
+    monkeypatch.setattr(Sparse, 'asked', counted_asked)
+    monkeypatch.setattr(Sparse, '_arrival', kept_arrival)
+    return found
+
+
+def test_a_step_whose_settings_hold_asks_them_at_one_read(steps):
+    record = machine(STEADY).run()
+    assert record.failure is None
+    read = [step for step in steps if step['reads']]
+    assert max(step['reads'] for step in read) > 10
+    assert [step['asked'] for step in read] == [1] * len(read)
+    # Each read left its sample for the step.
+    assert all(len(step['times']) == step['reads'] for step in read if step['times'] is not None)
+
+
+def test_a_step_with_a_setting_that_moves_asks_at_each_read(steps):
+    record = machine(MOVING).run()
+    assert record.failure is None
+    read = [step for step in steps if step['reads']]
+    assert max(step['reads'] for step in read) > 1
+    assert [step['asked'] for step in read] == [step['reads'] for step in read]
+
+
+def test_the_kept_reads_and_the_reads_made_again_give_one_run(steps, monkeypatch):
+    def outcome():
+        del steps[:]
+        live = machine(STEADY, Breakpoint('yard.pause.step[0]'))
+        stop = live.run()
+        assert isinstance(stop, Checkpoint) and stop.stop.t == 30
+        (way,) = {live.ways.instance_of(name) for name in ('yard.a', 'yard.b')}
+        saved, evaluations = dumps(stop), way.evaluations
+        record = live.resume()
+        assert record.failure is None
+        (way,) = {live.ways.instance_of(name) for name in ('yard.a', 'yard.b')}
+        return record, saved, evaluations, way.evaluations, [(s['reads'], s['times']) for s in steps]
+
+    kept = outcome()
+    monkeypatch.setattr(failures, 'FAST_PATHS_CHECKED', True, raising=False)
+    again = outcome()
+    assert first_difference(kept[0], again[0]) is None
+    assert kept[1:] == again[1:]
+    assert kept[2] > 0

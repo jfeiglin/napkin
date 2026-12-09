@@ -919,6 +919,18 @@ of the engine after the repair. Each item below names its package of work.
   of the list again (`Vector.schedule`). In the test, 1,000 evaluations of one formula converted
   its literal 1,000 times and asked about its sum 1,000 times: now one time each. The answers are
   the same, bit for bit (S3).
+- A long step of Sparse or Component whose settings do not move keeps the answer of the first read
+  of its step cap (`Sparse._read_field`). Each later read of the step counts as an evaluation and
+  leaves what a read leaves (the instant, the notes of the sharing, the last rates, the sample of
+  the read), and evaluates no setting: each read asked every setting again, made what the
+  connections ask and found the answer of the network for it, though the answer was the same. A
+  step keeps an answer only where it is a function of the settings and the flags of the stores:
+  no setting moves, the set has no values of its own at the time, and no capacity or end setting
+  is below zero where a branch is installed. In the test, three steps asked their settings 2, 26
+  and 68 times: now one time each. With `NAPKIN_VERIFY_FAST_PATHS=1` each read is made again and
+  must give what the step keeps; the switch is now `failures.FAST_PATHS_CHECKED`, for local
+  sharing too. The answers, the counts of evaluations and the checkpoints are the same, bit for
+  bit, with the switch and without it (S4).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

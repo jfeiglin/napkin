@@ -76,7 +76,7 @@ from ...core.evaluation import ARITHMETIC, failure
 from ...core.evaluation import function as evaluation_function
 from ...core.units import UnitRegistry, UnitSystem
 from ...program.record import Unavailable
-from .. import sharing
+from .. import failures, sharing
 from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop
 from ..continuous.scipy_adapter import C, end_at, step_solution
@@ -1405,13 +1405,7 @@ class Sparse(MovingTransfers, Way):
         """What the network gives of each flow at time t and state y, with the flags of the segment,
         and the rate of each connection (`steady`: `asked`). On a rest, what it gives at rest
         (`_rested`): each corner of the rest is an evaluation."""
-        count = 1 if self.rest is None else len(self.rest.corners)
-        if self.evaluations is not None:
-            self.evaluations += count
-            if self.evaluations > self.plan.numerics.max_evaluations:
-                raise SimulationError('Numerical evaluation budget exceeded', kind='evaluation_budget')
-        elif self.unpaid is not None:
-            self.unpaid += count
+        self._count(1 if self.rest is None else len(self.rest.corners))
         t, trial = self._held(t, y)
         if self.outputs is not None:
             values = self.outputs(t, trial)
@@ -1421,6 +1415,17 @@ class Sparse(MovingTransfers, Way):
             self.given = None  # the blend of the corners of the rest is the answer of no instant
             return found
         return self._given(t, trial, steady)
+
+    def _count(self, count):
+        """Count `count` evaluations of the rates: against the budget of the run, which stops it when
+        it is spent, or, for a reader of the run, as evaluations that no budget pays
+        (`_reading_rates`)."""
+        if self.evaluations is not None:
+            self.evaluations += count
+            if self.evaluations > self.plan.numerics.max_evaluations:
+                raise SimulationError('Numerical evaluation budget exceeded', kind='evaluation_budget')
+        elif self.unpaid is not None:
+            self.unpaid += count
 
     def _given(self, t, trial, steady=None):
         """What the network gives of each flow at time t and the state `trial`, with the branches that
@@ -1591,22 +1596,93 @@ class Sparse(MovingTransfers, Way):
         of a read. A store whose row of the step's polynomial is zero keeps its value through the step,
         so each setting that reads only such stores and values that hold keeps the value of the first
         read (`Vector.steady`), and a read evaluates only the settings that move. The sample of each
-        read goes to `cap_reads`, where the step reads which limits bind there (`_kinks`)."""
+        read goes to `cap_reads`, where the step reads which limits bind there (`_kinks`).
+
+        Where no setting moves in the step, each read asks the same of the network and gets the same
+        answer, so the first read keeps it (`_held_read`) and a later read takes it again (`_again`).
+        With `failures.FAST_PATHS_CHECKED` each read is made, and must give what the step keeps."""
         steady = None
         if not self.levels and self.rest is None:
             steady = self.vector.steady(self.setting_names, np.any(solution.Q, axis=1))
         field = partial(self.field, allocation=True, steady=steady)
-        if self.limits is None:
-            return field
-        reads = {}
-        self.cap_reads = solution, reads
+        reads = None
+        if self.limits is not None:
+            reads = {}
+            self.cap_reads = solution, reads
+        kept = None
 
         def read(t, y):
-            change = field(t, y)
-            reads[t] = self.last_rates
+            nonlocal kept
+            if kept is None:
+                change = field(t, y)
+                kept = self._held_read(steady, change)
+            elif failures.FAST_PATHS_CHECKED:
+                change = field(t, y)
+                self._same_read(kept, change, t)
+            else:
+                change = self._again(kept)
+            if reads is not None:
+                reads[t] = self.last_rates
             return change
 
         return read
+
+    def _held_read(self, steady, change):
+        """What the reads of the step cap keep of the read of the field that gave `change`, with the
+        steady values `steady` of the step (`_read_field`), or None where a later read can give another
+        answer. A read is a function of the settings, of the flags of the stores and, for some sets, of
+        the time and the state. It is a function of the settings and the flags only, which hold through
+        the reads of a step, where:
+
+        - each setting holds through the step (`_Steady`: no setting moves), so the set has one level
+          and no rest (`_read_field`);
+        - the set has no values of its own at the time and the state (`outputs`);
+        - no capacity or end setting is below zero where a branch is installed: such a setting is read
+          again as the program writes it, at the state of the read (`_asked`).
+
+        Kept: the instant, the values of the network, the rates of the connections, the net change of
+        the stores, and whether a request was below zero (`below`)."""
+        if steady is None or steady.template is None or len(steady.moved) or self.outputs is not None:
+            return None
+        size = len(self.net.source)
+        settings = steady.template
+        if self.vector.nodes and np.any(settings[size:] < 0):
+            return None
+        carried, primary, instant = self.last_rates
+        below = bool(np.any((settings[:size] < 0) & ~self.exempt))
+        return instant, primary.copy(), carried.copy(), change.copy(), below
+
+    def _again(self, kept):
+        """A read of the field at a time and a state of a step whose reads give one answer (`kept`,
+        `_held_read`): what `field` leaves, in its order, with no evaluation of a setting. It counts as
+        an evaluation (`_count`); it notes a request below zero; it leaves the instant, the notes of
+        its sharing where a decision collects them, and the last rates, as arrays of its own. It gives
+        the net change of the stores, an array of its own."""
+        instant, primary, carried, change, below = kept
+        self._count(1)
+        if below:
+            self.below = True
+        self.given = instant
+        if self.sharing_notes is not None:
+            self.sharing_notes += instant.notes
+        carried = carried.copy()
+        self.last_carried, self.last_rates = carried, (carried, primary.copy(), instant)
+        return change.copy()
+
+    def _same_read(self, kept, change, t):
+        """Stop where a read of the field that the step made again at the time t gives another answer
+        than the one that the step keeps (`failures.FAST_PATHS_CHECKED`)."""
+        _, primary, carried, held, _ = kept
+        found = self.last_rates
+        if not (
+            np.array_equal(change, held)
+            and np.array_equal(found[0], carried)
+            and np.array_equal(found[1], primary)
+        ):
+            raise InternalFault(
+                f'{self.stores[0]}: a read of the step cap at {digits(t)} h gives {change.tolist()}, '
+                f'the read that its step keeps {held.tolist()}'
+            )
 
     def _net(self, carried, *, allocation=False, watched=None):
         """The net rate into each store. The departure comparison applies to the held stores, or to

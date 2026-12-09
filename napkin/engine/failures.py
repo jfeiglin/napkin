@@ -21,7 +21,15 @@ that a study of many runs goes on; anywhere else it leaves as it is.
 
 from __future__ import annotations
 
+import os
 from functools import partial
+
+# Whether the engine finds each answer that it keeps, or that a fast path gives, again by its general
+# path, and stops with an `InternalFault` where the two differ: `NAPKIN_VERIFY_FAST_PATHS=1` in the
+# environment. The run is then the run of the general paths. A module reads it here at each use
+# (`failures.FAST_PATHS_CHECKED`), so it has one switch: the fast paths of local sharing
+# (`sharing.share`), and the reads of the step cap that a step keeps (`Sparse._read_field`).
+FAST_PATHS_CHECKED = os.environ.get('NAPKIN_VERIFY_FAST_PATHS') == '1'
 
 # {kind: what stops the run}: the rules that can stop a run. A table in docs/engine/README.md gives
 # each with the same words.
