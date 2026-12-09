@@ -27,6 +27,14 @@ caller asks an instance what its method can do (for example `moves`, `records_on
 checkpoint saves of an instance, and what the constructor and `Way.restored` make again from it
 (`napkin/engine/timeline/saved.py`).
 
+Two classes hold what several methods share. The methods whose rates move (Component, Sparse and
+MovingDeclared) share `MovingTransfers` (`way.py`). The methods whose values hold between moments
+(Family, Lines and Declared) share `HeldLines` (`napkin/engine/timeline/held.py`): each of their
+stocks moves on a line, and the operations that only read the lines (`rate_at`, `linear`, `peek`,
+`timing_events`, and `cut`, which commits nothing) have one definition there. The state of the
+lines reads them in one place too (`held.HeldState`). Lines and Declared start a line again at
+one function (`HeldLines._restarted`).
+
 The engine terms on this page (connected set, segment, residue, switch) are defined in
 [README.md](README.md#engine-terms). The other terms are in
 [the terms of the language](../language/README.md#terms).

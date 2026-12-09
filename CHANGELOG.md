@@ -1002,6 +1002,16 @@ of the engine after the repair. Each item below names its package of work.
   in which two tanks empty. Fresh processes of four hash seeds now write the same file for each
   checkpoint of each method of the timeline, and of a run in which eight stocks meet their
   bounds in the moment of a stop (`tests/engine/test_checkpoint_bytes.py`) (W6).
+- The family, the lines and a declared solver whose problem holds each wrote the operations that
+  only read the lines of their stocks: the rate of a flow, the line of a stock, the time of the
+  next event, the contacts of the lines, and a cut that commits nothing. The three now derive
+  from one class (`held.HeldLines`), which has the one definition of each. The arithmetic of a
+  line and the walk of the heap of its events were written two times, in the state of the lines
+  and in the family; they are in one class (`held.HeldState`), and the family reads its arrays
+  through a state of that class. The lines and the solver ended the restart of a line with the
+  same steps (the piece of the recorder, the time of the next contact); that is one function
+  (`HeldLines._restarted`). A checkpoint has the same bytes: the saved names of each method are
+  the same. The answers are the same, bit for bit (D2).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

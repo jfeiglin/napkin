@@ -43,9 +43,9 @@ from ..continuous.transfers import HeldAmounts
 from ..failures import InternalFault, SimulationError
 from ..requests import requests, within_band
 from .contacts import put_bounds
+from .held import HeldLines, HeldState, due_through
 from .plan import FAMILY, FORMULA, Pending
 from .reads import Reads, lazily
-from .way import Way
 
 
 class Columns:
@@ -217,7 +217,38 @@ class _Known(dict):
         return found
 
 
-class Family(Way):
+class _RowLines(HeldState):
+    """The lines of the stores of a family, as what reads the lines of a method reads them
+    (`held.HeldState`). The family holds the arrays, which a checkpoint saves by their names
+    (`Family.saved`), so the state reads them there. An event of the lines is that of a row, a flow:
+    an entry of `due` is (time, row, version, the stores that reach a bound), and `version` has a
+    number for each row."""
+
+    def __init__(self, family):
+        self.family = family
+
+    y = property(lambda self: self.family.y)
+    since = property(lambda self: self.family.since)
+    slope = property(lambda self: self.family.slope)
+    version = property(lambda self: self.family.version)
+    due = property(lambda self: self.family.due)
+
+    def bounds(self, k, bounded):
+        """(store, kind) of each store of `bounded` that row k puts on a bound: its source reaches
+        its lower bound, its sink its upper bound."""
+        source = self.family.source[k]
+        for end in bounded:
+            yield end, 'lower bound' if end == source else 'upper bound'
+
+    def contacts(self, through):
+        """(time, store, kind) of each store that a present row puts on a bound through `through`."""
+        for reach, k, version, bounded in due_through(self.due, through):
+            if version == self.version[k]:
+                for end, kind in self.bounds(k, bounded):
+                    yield reach, end, kind
+
+
+class Family(HeldLines):
     """Rows of the family of one run, from the time `t` on (see the module). `keys` are the ids that
     the run gives the sets, one for each row."""
 
@@ -227,7 +258,7 @@ class Family(Way):
     saved = 'y since slope asked wanted rate version due settings dead alive amounts'
     derived = (
         't0 sets keys set_rows plan recorder columns flows stores source sink lower upper faces requests '
-        'capped capacities recorded stepped place row'
+        'capped capacities recorded stepped place row lines'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -247,6 +278,7 @@ class Family(Way):
         self.y = np.array([float(values[name]) for name in stores])
         self.since = np.zeros(len(stores))  # the time at which the line of each store starts
         self.slope = np.zeros(len(stores))
+        self.lines = _RowLines(self)  # the lines, as the interface of a method reads them
         self.lower = np.array([run.bounds[name][0] for name in stores])
         self.upper = np.array([run.bounds[name][1] for name in stores])
         self.faces = StockFaces.of(run, stores, self.lower, self.upper)
@@ -277,6 +309,11 @@ class Family(Way):
     def __len__(self):
         return len(self.flows)
 
+    @property
+    def value(self):
+        """What the family gives of each flow, by its row: its actual rate."""
+        return self.rate
+
     # ---- the rates ------------------------------------------------------------------------------
 
     def _asked(self, t):
@@ -303,16 +340,13 @@ class Family(Way):
                     self.recorder.add(name, t, number, 0.0)
         return asked
 
-    def _value(self, store, t):
-        return self.y[store] + self.slope[store] * (t - self.since[store])
-
     def _start(self, k, t):
         """Row k delivers what it asks from time t, unless a bound holds it back (`sharing.Single`):
         its stores start their lines there, and the time at which one reaches its bound is due."""
         source, sink, asked = self.source[k], self.sink[k], self.asked[k]
         ends = [end for end in (source, sink) if end >= 0]
         for end in ends:
-            self.y[end], self.since[end] = self._value(end, t), t
+            self.y[end], self.since[end] = self.lines.value(end, t), t
         empty = source >= 0 and self.faces.at_lower(source, self.y[source])
         full = sink >= 0 and self.faces.at_upper(sink, self.y[sink])
         rate = sharing.share(sharing.Single(asked, empty, full, source == sink))
@@ -366,33 +400,13 @@ class Family(Way):
     def answers_at(self, t, incoming, flows):
         return {f'{flow}.actual_rate': float(self.rate[self.row[flow]]) for flow in flows}
 
-    def level_at(self, store, t):
-        """The value of a store at time t, on its present line."""
-        return float(self._value(self.place[store], t))
-
-    def rate_at(self, name, t):
-        """The actual rate of a flow."""
-        return float(self.rate[self.row[name.rsplit('.', 1)[0]]])
-
-    def linear(self, store):
-        """The line of a store: (value, rate, since)."""
-        s = self.place[store]
-        return float(self.y[s]), float(self.slope[s]), float(self.since[s])
-
-    def peek(self):
-        """The time at which the next row reaches its bound, or inf."""
-        due = self.due
-        while due and due[0][2] != self.version[due[0][1]]:
-            heapq.heappop(due)
-        return due[0][0] if due else math.inf
-
     def step(self, levels=()):
         """The next row that reaches its bound: the store is put on its bound, and the flow stops
         there. Gives the stores and the rates that change."""
         reach, k, _, bounded = heapq.heappop(self.due)
         for end in (self.source[k], self.sink[k]):
             if end >= 0:
-                self.y[end], self.since[end] = self._value(end, reach), reach
+                self.y[end], self.since[end] = self.lines.value(end, reach), reach
         put_bounds(self, self.y, self._bounds(reach, k, bounded))
         for name in levels:
             # A store whose grouped placement kept its incoming level starts its line again there.
@@ -404,13 +418,8 @@ class Family(Way):
         return stores, [f'{self.flows[k]}.actual_rate'], True
 
     def _bounds(self, reach, k, bounded):
-        for end in bounded:
-            yield reach, self.stores[end], 'lower bound' if end == self.source[k] else 'upper bound'
-
-    def timing_events(self, through):
-        for reach, k, version, bounded in due_through(self.due, through):
-            if version == self.version[k]:
-                yield from self._bounds(reach, k, bounded)
+        for end, kind in self.lines.bounds(k, bounded):
+            yield reach, self.stores[end], kind
 
     def snap(self, t=None, through=None):
         """Put the rows whose contact is due on their bounds at the moment's time."""
@@ -420,7 +429,7 @@ class Family(Way):
             at = reach if t is None else t
             for end in (self.source[k], self.sink[k]):
                 if end >= 0:
-                    self.y[end], self.since[end] = self._value(end, at), at
+                    self.y[end], self.since[end] = self.lines.value(end, at), at
                     self.slope[end] = 0.0
                     changed.append(self.stores[end])
             met.extend(put_bounds(self, self.y, self._bounds(reach, k, bounded)))
@@ -428,17 +437,3 @@ class Family(Way):
             if through is None or self.peek() > through:
                 break
         return changed, met
-
-    def cut(self, t):
-        """Nothing to commit: a line holds to its next event."""
-
-
-def due_through(heap, through):
-    """Entries at or before the cutoff, pruning entire subtrees of the time heap."""
-    pending = [0] if heap else []
-    while pending:
-        k = pending.pop()
-        if heap[k][0] > through:
-            continue
-        yield heap[k]
-        pending.extend(i for i in (2 * k + 1, 2 * k + 2) if i < len(heap))

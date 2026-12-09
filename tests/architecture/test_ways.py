@@ -23,7 +23,9 @@ a test chooses the method of a set through its configuration (`Configuration.met
 
 The methods that move share a class (`MovingTransfers`). What they share has one definition there
 (`SHARED`), and a method gives its own part of one at a hook: a test fails when a class of a method
-that moves defines one of them again.
+that moves defines one of them again. The methods whose values hold between moments share a class
+too (`held.HeldLines`), with one definition of each operation that only reads the lines of their
+stores (`HELD`): a test fails when a class of such a method defines one of them.
 """
 
 import ast
@@ -74,6 +76,9 @@ SHARED = (
     '_pending_amount',
     'incoming_level',
 )
+# The operations of a method that only read the lines of its stores: the methods whose values hold
+# between moments have one definition of each, in the class that they share.
+HELD = ('rate_at', 'linear', 'peek', 'timing_events', 'cut')
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
 # A tank with a drain, which empties it: it rests on its lower bound, and an event stops it on its way
 # down. With a fill, which the drain shares, it rests with the fill's rate.
@@ -184,6 +189,17 @@ def test_the_methods_that_move_define_each_shared_operation_one_time():
     assert homes == {name: [MovingTransfers.__name__] for name in SHARED}
     for name in SHARED:
         assert name not in MovingTransfers.__abstractmethods__
+
+
+def test_the_methods_that_hold_define_each_operation_that_reads_their_lines_one_time():
+    holding = [cls for cls in _ways() if cls is not Way and not issubclass(cls, MovingTransfers)]
+    methods = {way.method for way in WAYS.values() if not way.moves}
+    assert methods and methods == {way.method for way in WAYS.values() if way in holding}
+    shared = [cls for cls in holding if cls not in WAYS.values()]
+    assert len(shared) == 1, 'the methods that hold share one class, which is the class of no method'
+    assert all(issubclass(cls, shared[0]) for cls in holding)
+    homes = {name: [cls.__name__ for cls in holding if name in vars(cls)] for name in HELD}
+    assert homes == {name: [shared[0].__name__] for name in HELD}
 
 
 def test_each_method_has_the_one_constructor():

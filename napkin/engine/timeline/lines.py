@@ -49,37 +49,25 @@ from ..failures import InternalFault, SimulationError
 from ..requests import requests, within_band
 from ..surfaces import held_net
 from .contacts import continued_lines, put_lines
-from .family import Columns, due_through
+from .family import Columns
+from .held import HeldLines, HeldState, due_through
 from .network import BACKWARD, FORWARD, IN, OUT, SIDES, Asked, Instant, network_of
 from .plan import LINES
-from .way import Way
 
 
-class LineState:
+class LineState(HeldState):
     """The line of each store of a way whose values hold between moments (Lines, and a declared
     solver whose problem holds): from its value `y` at the time `since`, the store moves at the rate
-    `slope`. `y` is the array that the way holds as its own `y`, which the stocks read. A new line or a
-    contact changes the `version` of the line; `due` is the heap of (time, store, version) of the lines
-    that reach a bound. Only the operations here change a line: the way's own, and the contacts of the
-    way (`contacts.py`)."""
+    `slope` (`held.HeldState`, which reads the lines). `y` is the array that the way holds as its own
+    `y`, which the stocks read. A new line or a contact changes the `version` of the line; `due` is
+    the heap of (time, store, version) of the lines that reach a bound. Only the operations here
+    change a line: the way's own, and the contacts of the way (`contacts.py`)."""
 
     def __init__(self, y, since):
         self.y, self.since = y, since
         self.slope = np.zeros(len(y))
         self.version = np.zeros(len(y), dtype=np.int64)
         self.due = []
-
-    def value(self, s, t):
-        """The value of store s at time t, on its line."""
-        return self.y[s] + self.slope[s] * (t - self.since[s])
-
-    def values(self, t):
-        """The value of each store at time t, on its line."""
-        return self.y + self.slope * (t - self.since)
-
-    def line(self, s):
-        """The line of store s: (value, rate, since)."""
-        return float(self.y[s]), float(self.slope[s]), float(self.since[s])
 
     def start(self, s, value, t, slope):
         """Store s starts a new line at time t, from `value` at the rate `slope`."""
@@ -97,13 +85,6 @@ class LineState:
     def end(self):
         """No line has an event from now on."""
         self.due = []
-
-    def peek(self):
-        """The time at which the next line reaches its bound, or inf."""
-        due = self.due
-        while due and due[0][2] != self.version[due[0][1]]:
-            heapq.heappop(due)
-        return due[0][0] if due else math.inf
 
     def contacts(self, through):
         """(time, store, kind) of each present line that reaches a bound through `through`."""
@@ -134,7 +115,7 @@ class LineState:
         return list(levels)
 
 
-class Lines(Way):
+class Lines(HeldLines):
     """Sets of one run that run on lines, from the time `t` on (see the module). `keys` are the
     ids that the run gives the sets."""
 
@@ -342,13 +323,7 @@ class Lines(Way):
                     # Held by the closed form of groups (`_downstream`), which a release would not
                     # change: it leaves all the same, and its part is solved again at the next moment.
                     self.stale.add(s)
-            if slope == lines.slope[s] and s not in forced:
-                continue
-            lines.start(s, value, t, slope)
-            self.recorder.add(self.stores[s], t, float(value), float(slope))
-            reach = self.faces.contact(s, value, slope, t, self.stores[s])
-            if reach <= self.run.clock.apart(self.plan.horizon):
-                lines.reaches(s, reach)
+            self._restarted(s, value, t, slope, forced)
 
     # ---- moments ----------------------------------------------------------------------------------
 
@@ -455,23 +430,6 @@ class Lines(Way):
                     answers[f'{self.net.connections[c]}.actual_rate'] = float(self.rate[c])
         return answers
 
-    def level_at(self, store, t):
-        """The value of a store at time t, on its present line."""
-        return float(self.lines.value(self.place[store], t))
-
-    def rate_at(self, name, t):
-        """What the network gives of a flow: its actual rate, a route's signed rate, or a served
-        fraction."""
-        return float(self.value[self.row[name.rsplit('.', 1)[0]]])
-
-    def linear(self, store):
-        """The line of a store: (value, rate, since)."""
-        return self.lines.line(self.place[store])
-
-    def peek(self):
-        """The time at which the next line reaches its bound, or inf."""
-        return self.lines.peek()
-
     def step(self, levels=()):
         """The next line that reaches its bound, where the run stands (`Run._settle_event`): the store
         is put on its bound, and the parts of its flows are solved again. Gives the stores whose lines
@@ -486,17 +444,10 @@ class Lines(Way):
         rates = [self.recorded[g] for g in np.flatnonzero(self.value != before).tolist()]
         return stores, rates, True
 
-    def timing_events(self, through):
-        for reach, s, kind in self.lines.contacts(through):
-            yield reach, self.stores[s], kind
-
     def snap(self, t=None, through=None):
         """Put each due store on its bound at the time of the moment."""
         met = put_lines(self, t, through)
         return met, met
-
-    def cut(self, t):
-        """Nothing to commit: a line holds to its next event."""
 
 
 def exempt_of(net):

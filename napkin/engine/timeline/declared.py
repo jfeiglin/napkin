@@ -84,6 +84,7 @@ from ..surfaces import (
 from ..surfaces import text as switch_text
 from .contacts import continued_lines, put_bounds, put_lines
 from .former import Former
+from .held import HeldLines
 from .lines import LineState
 from .network import (
     DIRECT,
@@ -95,13 +96,13 @@ from .plan import DECLARED, FORMULA, MOVING_DECLARED, RATE
 from .reads import lazily
 from .record import fitted
 from .region import Region, key_surfaces
-from .way import MovingTransfers, Way
+from .way import MovingTransfers
 
 # What a probe of a switch meets where the state cannot read it, or where a side has no answer.
 _UNREAD = (ExpressionError, TypeError, ValueError, ArithmeticError, LookupError, SimulationError)
 
 
-class DeclaredWay(Way):
+class DeclaredWay(HeldLines):
     """One connected set of a declared solver, as a way of a run (`ways.py`), from the time `t` on
     (see the module). Its rates hold between its events, unless its problem moves (`moves`)."""
 
@@ -490,14 +491,8 @@ class DeclaredWay(Way):
                         )
                 # A store held on its bound reads its bound: its rate is zero (`books.py`).
                 slope = 0.0
-            if slope == lines.slope[s] and s not in forced:
-                continue
-            lines.start(s, value, t, slope)
-            self.recorder.add(store, t, value, slope)
-            changed.append(store)
-            reach = self.faces.contact(s, value, slope, t, self.stores[s])
-            if reach <= self.run.clock.apart(self.plan.horizon):
-                lines.reaches(s, reach)
+            if self._restarted(s, value, t, slope, forced):
+                changed.append(store)
         return changed
 
     # ---- the interface of a way (`ways.py`) --------------------------------------------------------
@@ -520,28 +515,9 @@ class DeclaredWay(Way):
 
     def level_at(self, name, t):
         """The value of a store on its line at time t, or of a result."""
-        s = self.place.get(name)
-        if s is None:
+        if name not in self.place:
             return self.results[name]
-        return float(self.lines.value(s, t))
-
-    def rate_at(self, name, t):
-        """What the solver gives of a flow: its actual rate, a route's signed rate, or a served
-        fraction."""
-        return float(self.value[self.row[name.rsplit('.', 1)[0]]])
-
-    def linear(self, store):
-        """The line of a store: (value, rate, since)."""
-        return self.lines.line(self.place[store])
-
-    def peek(self):
-        """The time at which the next line reaches its bound, or inf."""
-        return self.lines.peek()
-
-    def timing_events(self, through):
-        """The bound contacts of the current lines, including coincident contacts."""
-        for at, s, kind in self.lines.contacts(through):
-            yield at, self.stores[s], kind
+        return super().level_at(name, t)
 
     def _published(self, flows, results, requests):
         values = dict(zip(self.recorded, map(float, flows), strict=True))
@@ -578,9 +554,6 @@ class DeclaredWay(Way):
         at = self.peek() if t is None else t
         stores = put_lines(self, at, at if through is None else through)
         return stores, stores
-
-    def cut(self, t):
-        """Nothing to commit: a line holds to its next event."""
 
 
 class Segment:
