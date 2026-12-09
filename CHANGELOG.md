@@ -993,6 +993,15 @@ of the engine after the repair. Each item below names its package of work.
   lists in the engine; they have one name (`failures.UNREAD`). Guards read the classes
   (`tests/architecture/test_ways.py`) and the lists (`tests/architecture/test_single_homes.py`).
   The answers are the same, bit for bit (D1).
+- The file of a checkpoint did not have the same bytes in each process. A moment that puts
+  stocks on their bounds keeps the level of each one, and it kept them in the order of a set of
+  names. Python gives such a set another order in each process (the seed of the hash of its
+  strings), and a checkpoint saves the levels in their order. They now keep the order of the
+  placement. No record changes: each read asks for a level by its name. The defect showed when
+  two test runs of one commit gave different checkpoint bytes for a run that stops in a moment
+  in which two tanks empty. Fresh processes of four hash seeds now write the same file for each
+  checkpoint of each method of the timeline, and of a run in which eight stocks meet their
+  bounds in the moment of a stop (`tests/engine/test_checkpoint_bytes.py`) (W6).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

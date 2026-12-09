@@ -1276,7 +1276,9 @@ class Run:
         self.accepted = moment
         if levels:
             decided, placed = self.books.place(levels, moment)
-            self.bound_at = {name: decided[name] for name in placed}
+            # In the order of the placement: a set has another order in each process, and a
+            # checkpoint saves these levels in their order.
+            self.bound_at = {name: level for name, level in decided.items() if name in placed}
             kept = {name: level for name, level in decided.items() if name not in self.bound_at}
             at, levels = self.opening
             self.opening = moment, ({**levels, **kept} if at == moment else kept)
