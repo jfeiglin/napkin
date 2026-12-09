@@ -24,13 +24,9 @@ import numpy as np
 
 from ..core import expr as nodes
 from ..core.comparisons import against
-from ..core.errors import ExpressionError
-from .failures import SimulationError
+from .failures import UNREAD, SimulationError
 
 ZERO = nodes.const(0.0)
-# What the read of a request that the program writes can raise at a state: that request is then no
-# evidence that the held branch is right.
-UNREAD = (ExpressionError, ArithmeticError, LookupError, TypeError, ValueError)
 
 
 def within_band(comparisons, of):

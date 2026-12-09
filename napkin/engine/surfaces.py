@@ -68,10 +68,10 @@ from ..core.derivatives import ONE, TABLE, ZERO
 from ..core.errors import digits
 from ..core.fold import PARTS, fold
 from ..core.units import rational
-from ..expressions import ExpressionError, names_in
+from ..expressions import names_in
 from .continuous.integrate import comparison_side, steps, switched
 from .continuous.loop import stopped
-from .failures import SimulationError
+from .failures import UNREAD, SimulationError
 from .numerics import EPSILON, RELEASE_EXACT_FACTOR, RELEASE_FACTOR, SLIDING_CONDITION, SUM_ROUNDOFF
 
 # The cases of a switch at a contact that are not a side (`classify`).
@@ -385,7 +385,7 @@ def departing(pair, t, y, side_at, rates, comparisons, located=False):
             return found
         ((way, _),) = leaving((slope,), rates, t, y, rates(t, y))
         return way
-    except (ExpressionError, TypeError, ValueError, ArithmeticError, LookupError):
+    except UNREAD:
         return None
 
 

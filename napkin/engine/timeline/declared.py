@@ -773,15 +773,16 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         self.former.region = region
         region.set({}, {})
         comparisons = self.plan.units.comparisons
-        moving = self.run.triggers.moving_reads
-        _, _, clocks = integrate.clock_sides(region.surfaces, t, self._side(t, self.y), moving, contacted)
+        _, _, clocks = integrate.clock_sides(
+            region.surfaces, t, self._side(t, self.y), self._operand_moves, contacted
+        )
 
         def choose(signs):
             region.set(signs, region.selected_rows(self.run, signs, self._side(t, self.y)))
 
         signs = dict(clocks)
         choose(signs)
-        self.held_comparisons = self._held_comparisons(t)
+        self.held_comparisons = self._held_comparisons(t, self._held(self.y))
         for layer in self.switch_layers:
             side = self._side(t, self.y)
             contacts = []
@@ -793,7 +794,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                     if not (math.isfinite(values[0]) and math.isfinite(values[1])):
                         continue
                     sign = integrate.comparison_side(pair, side, comparisons, values)
-                except (ExpressionError, TypeError, ValueError, ArithmeticError, LookupError):
+                except failures.UNREAD:
                     continue
                 if sign:
                     signs[pair] = sign
@@ -857,33 +858,35 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             choose(signs)
         if region.lookups:
             rows, ranks = region.rank_members(
-                self.run, region.signs, t, self.y, self._side, self._branch_rates, moving, contacted
+                self.run,
+                region.signs,
+                t,
+                self.y,
+                self._side,
+                self._branch_rates,
+                self._operand_moves,
+                contacted,
             )
             region.set(region.signs | ranks, rows)
 
-    def _held_comparisons(self, t):
-        """The switches of a store that a bound holds against that bound, where the store is in the band
-        of the switch: the segment ends where it leaves that band (`_releases`)."""
-        watched, side, comparisons = set(), None, self.plan.units.comparisons
-        moving, y = self.run.triggers.moving_reads, self._held(self.y)
-        for pair in self.region.surfaces:
-            for node, other in (pair, pair[::-1]):
-                if not isinstance(node, nodes.Ref) or node.name not in self.place or moving(other):
-                    continue
-                i = self.place[node.name]
-                if not (self.low[i] or self.high[i]):
-                    continue
-                side = side or self._side(t, self.y)
-                try:
-                    limit = side(other)
-                except (ExpressionError, TypeError, ValueError, ArithmeticError, LookupError):
-                    continue
-                if not math.isfinite(limit) or limit not in (self.lower[i], self.upper[i]):
-                    continue
-                gap, band = comparisons.gap_band(node, other, float(y[i]), limit)
-                if abs(gap) <= band:
-                    watched.add((i, limit, comparisons.band_floor(node, other)))
-        return watched or None
+    def _held_flags(self):
+        return self.low, self.high
+
+    def _operand_moves(self, node):
+        return self.run.triggers.moving_reads(node)
+
+    def _event_store(self, row):
+        """An event of a step names a store by its name."""
+        return self.stores[row]
+
+    def _event_words(self, owner, kind):
+        return f'a {kind} event of {owner}'
+
+    def _stopped_way(self):
+        return f' (the solver {self.declared.id})'
+
+    def _located(self):
+        return self.pending.event or ()
 
     def answers_at(self, t, incoming, flows):
         """Publish every result of one trial answer, including the requests carried by its legs."""
@@ -986,12 +989,6 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         pattern = np.zeros((size, size))
         pattern[:, : len(self.stores)] = 1.0
         return pattern
-
-    def _compared(self, field):
-        """The rates that the step cap compares at a read, from the field there (`loop.Cap`): each
-        store that no bound holds, each held store that the field moves (`_moving`), and each leg."""
-        held = np.concatenate((self.low | self.high, np.zeros(len(self.leg_rows), dtype=bool)))
-        return ~held | (field != 0)
 
     # ---- segments ----------------------------------------------------------------------------------
 
@@ -1114,14 +1111,6 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         for at, row, kind in self.armed.crossings(solution, start, end):
             yield at, self.stores[row], kind
 
-    def _releases(self, solution, start, end, y):
-        """The held comparisons that the state leaves on the step: each releases its store."""
-        if self.held_comparisons:
-            for at, row in integrate.exits_of_held_comparisons(
-                self.held_comparisons, self.faces.factor, solution, start, end
-            ):
-                yield at, self.stores[row], 'release'
-
     def _turns(self, solution, start, end, y):
         """The first time on the step at which a request on the clock meets a hard limit on the clock
         (`turn_in`): a kink of the answers (`loop.KINK`)."""
@@ -1144,20 +1133,6 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                 if at is not None:
                     yield at, pair, 'switch' if sign else 'band exit'
                     break
-
-    def _failed(self, t, why, events=None):
-        """What a stop of the loop at time t says (`loop.accept_step`): why, for the solver of the set,
-        and with `events`, the events at the start of the segment, where it makes no progress."""
-        found = f'{loop.stopped(t, why)} (the solver {self.declared.id})'
-        if events is None:
-            return found
-        said = '; '.join(
-            f'a {kind} of the switch ({nodes.text(owner[0])}, {nodes.text(owner[1])})'
-            if isinstance(owner, tuple)
-            else f'a {kind} event of {owner}'
-            for _, owner, kind in events
-        )
-        return f'{found}: the segment ends at its start, at {said}'
 
     def _state(self, t):
         segment = self.pending
@@ -1211,7 +1186,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                 f'the legs are booked through {digits(self.amounts.through)} h, not through the start '
                 f'of the segment, {digits(segment.start)} h'
             )
-        self.amounts.select_clocks(self.low.__getitem__, self.high.__getitem__)
+        self.amounts.select_clocks(*self._clock_bounds())
         self.accept_amounts(segment.start, end, segment.solution(end)[len(self.stores) :])
         self.mark_rates(segment.solution, segment.start, end)
 
@@ -1282,10 +1257,6 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         changed = self._settle(segment.end, contacted, departing)
         return list(self.stores), sorted(set(changed) | set(self.recorded)), bool(segment.event)
 
-    def detected_switches(self):
-        if self.pending is not None:
-            yield from ((at, pair) for at, pair, kind in self.pending.event or () if kind == 'switch')
-
     def _put_contacts(self, due):
         for _, name, kind in due:
             if kind == 'release':
@@ -1334,16 +1305,12 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         self.value[:] = flows
         self.results.update(results)
 
-    def _clock_bounds(self):
-        return self.low.__getitem__, self.high.__getitem__
+    def _pending_amounts(self, t):
+        return self._dense(self.pending.solution, t)[len(self.stores) :]
 
-    def _pending_amount(self, row, t):
-        return self._dense(self.pending.solution, t)[len(self.stores) + row]
-
-    def incoming_level(self, name, t):
-        if self.pending is not None and self.pending.start < t:
-            return float(self._dense(self.pending.solution, t)[self.place[name]])
-        return self.level_at(name, t)
+    def _incoming_state(self, t):
+        segment = self.pending
+        return None if segment is None or t <= segment.start else self._dense(segment.solution, t)
 
     def level_at(self, name, t):
         """The value of a store, or of a result, at a time inside the present window; of a store,

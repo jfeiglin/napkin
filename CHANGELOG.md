@@ -981,6 +981,18 @@ of the engine after the repair. Each item below names its package of work.
   `NAPKIN_VERIFY_FAST_PATHS=1` each kept problem is formed again and must be the same. Guards keep
   the doors of the trace and of the reads of a former complete (`tests/architecture/test_doors.py`).
   The answers are the same, bit for bit (S7).
+- A declared solver whose problem moves held its own copy of eight operations of the sparse
+  integrator. Each now has one definition, in the class that the methods that move share
+  (`MovingTransfers`): the comparisons that a bound holds, the rows that the step cap compares,
+  the releases of a step, the words of a stop, the switches located on a step, the tests of a
+  held store, the amount of a leg and the level on the incoming step. A method gives its own
+  part at a hook: the flags of its held stores, whether an operand moves, the side of a switch,
+  how an event names a store, the words of an event, the events of its step, the amounts of its
+  legs and its incoming state. Three other places that wrote the tests of a held store by hand
+  now call the one definition. The errors of an expression that a state cannot read had five
+  lists in the engine; they have one name (`failures.UNREAD`). Guards read the classes
+  (`tests/architecture/test_ways.py`) and the lists (`tests/architecture/test_single_homes.py`).
+  The answers are the same, bit for bit (D1).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

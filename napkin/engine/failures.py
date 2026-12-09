@@ -24,6 +24,8 @@ from __future__ import annotations
 import os
 from functools import partial
 
+from ..core.errors import ExpressionError
+
 # Whether the engine finds each answer that it keeps, or that a fast path gives, again by its general
 # path, and stops with an `InternalFault` where the two differ: `NAPKIN_VERIFY_FAST_PATHS=1` in the
 # environment. The run is then the run of the general paths. A module reads it here at each use
@@ -139,6 +141,14 @@ KINDS = {
     # The engine.
     'internal': 'A check of the engine on its own work fails: a defect of the engine, not of the program.',
 }
+
+
+# What the read of an expression of the program raises at a state that cannot read it: a value that
+# the state does not give, an argument outside the domain of a function, a division by zero. A probe
+# that reads there (a side of a switch, a request that the program writes, an exact line) gives up
+# what it probes. It is no failure of the run (`SimulationError`) and no check of the engine
+# (`InternalFault`): a handler of these lets both pass.
+UNREAD = (ExpressionError, TypeError, ValueError, ArithmeticError, LookupError)
 
 
 class SimulationError(RuntimeError):

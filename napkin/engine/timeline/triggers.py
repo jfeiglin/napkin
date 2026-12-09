@@ -1276,7 +1276,7 @@ class Triggers:
                 start = difference(begin)
                 slope = difference(begin + 1) - start
                 return None if slope == 0 else float(Line(begin, start, slope).root())
-            except (ExpressionError, ArithmeticError, TypeError, ValueError, LookupError):
+            except failures.UNREAD:
                 return None  # sides that exact arithmetic does not read: the line's root
         for side, other in ((left, right), (right, left)):
             if not isinstance(side, nodes.Ref) or moving != {side.name}:

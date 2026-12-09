@@ -13,7 +13,8 @@ from ...core import expr as nodes
 from ...core import ops
 from ...core.comparisons import against, band_from_floor_width
 from ...core.fold import walked
-from ...expressions import ExpressionError, names_in
+from ...expressions import names_in
+from ..failures import UNREAD
 from ..locate import EXIT, OUTSIDE, Edge, first_change
 
 # The other side of the surface of `abs(x)`: the number zero.
@@ -315,7 +316,7 @@ def clock_sides(surfaces, t, side, moving, consumed=()):
     for pair in surfaces:
         try:
             limit = fixed_clock(pair, side, moving)
-        except (ExpressionError, TypeError, ValueError, ArithmeticError, LookupError):
+        except UNREAD:
             continue
         if limit is None or not math.isfinite(limit):
             continue

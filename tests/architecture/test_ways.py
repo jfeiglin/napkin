@@ -20,6 +20,10 @@ an attribute that its class does not declare (the run, the stocks and a restore 
 attributes), and when the rates at a state change the state of an instance or of its run. They also fail when a test patches the choice of a method (`plan.LIMIT`, `Plan.connect`):
 a test chooses the method of a set through its configuration (`Configuration.method`), which
 `plan.choose` takes.
+
+The methods that move share a class (`MovingTransfers`). What they share has one definition there
+(`SHARED`), and a method gives its own part of one at a hook: a test fails when a class of a method
+that moves defines one of them again.
 """
 
 import ast
@@ -36,7 +40,7 @@ import pytest
 from napkin.engine import methods_for
 from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.engine.timeline.saved import save
-from napkin.engine.timeline.way import Way
+from napkin.engine.timeline.way import MovingTransfers, Way
 from napkin.engine.timeline.ways import WAYS
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
@@ -58,6 +62,17 @@ OPERATIONS = (
     'level_at',
     'rate_at',
     'linear',
+)
+# The operations that the methods that move share: each has one definition, in `MovingTransfers`.
+SHARED = (
+    '_held_comparisons',
+    '_compared',
+    '_releases',
+    '_failed',
+    'detected_switches',
+    '_clock_bounds',
+    '_pending_amount',
+    'incoming_level',
 )
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
 # A tank with a drain, which empties it: it rests on its lower bound, and an event stops it on its way
@@ -159,6 +174,16 @@ def test_the_rates_at_a_state_leave_an_instance_and_its_run_as_they_were(method)
     assert save(read, read.recorder, None) == before
     save(unread, unread.recorder, None)  # the same reads of its state as the run that a reader read had
     assert read.resume() == unread.resume()
+
+
+def test_the_methods_that_move_define_each_shared_operation_one_time():
+    moving = [cls for cls in _ways() if issubclass(cls, MovingTransfers)]
+    methods = {way.method for way in WAYS.values() if way.moves}
+    assert methods and methods == {way.method for way in WAYS.values() if way in moving}
+    homes = {name: [cls.__name__ for cls in moving if name in vars(cls)] for name in SHARED}
+    assert homes == {name: [MovingTransfers.__name__] for name in SHARED}
+    for name in SHARED:
+        assert name not in MovingTransfers.__abstractmethods__
 
 
 def test_each_method_has_the_one_constructor():

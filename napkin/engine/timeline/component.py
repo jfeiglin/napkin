@@ -306,7 +306,7 @@ class ComponentWay(Sparse):
             super()._accept(solution, start, end)
         elif start < end:
             if self.amounts.clocks:
-                self.amounts.select_clocks(self.lower_flags.__getitem__, self.upper_flags.__getitem__)
+                self.amounts.select_clocks(*self._clock_bounds())
             self.accept_amounts(start, end, self._transfer_amount(solution, start, end))
 
     def _transfer_amount(self, solution, start, end):

@@ -135,8 +135,6 @@ class _RateSample(Exception):
 
 
 _MISSING = object()
-# What a read of a side of a switch can raise: the switch reads a branch that the state does not take.
-_UNREAD = (ExpressionError, TypeError, ValueError, ArithmeticError, LookupError)
 
 
 @dataclass
@@ -1853,7 +1851,7 @@ class Sparse(MovingTransfers, Way):
         trial = self.faces.trial(self.y)
         signs, resting, self.noted = dict(clocks), [], []
         self.choose(signs)
-        self.held_comparisons = self._held_comparisons(trial)
+        self.held_comparisons = self._held_comparisons(t, trial)
         for layer in self.switch_layers:
             side = self._side(t, trial)
             contacts = []
@@ -1865,7 +1863,7 @@ class Sparse(MovingTransfers, Way):
                     if not (math.isfinite(values[0]) and math.isfinite(values[1])):
                         continue
                     sign = integrate.comparison_side(pair, side, comparisons, values)
-                except _UNREAD:
+                except failures.UNREAD:
                     continue
                 if sign:
                     signs[pair] = sign
@@ -1910,7 +1908,7 @@ class Sparse(MovingTransfers, Way):
             def changes(at, y, rates):
                 try:
                     return self._slope(pair, at, y, rates, self.last_carried, _Reader(side_at, at, y))
-                except _UNREAD:
+                except failures.UNREAD:
                     unread.add(pair)
                     return math.nan, math.inf
 
@@ -1944,7 +1942,7 @@ class Sparse(MovingTransfers, Way):
             try:
                 for pair, (way, (sigma, _)) in along(steady).items():
                     found[pair] = way, sigma, sigma
-            except _UNREAD:
+            except failures.UNREAD:
                 pass
         for pair in contacts:
             if pair not in self.jumps:
@@ -1954,35 +1952,21 @@ class Sparse(MovingTransfers, Way):
                 for side in (-1, 1):
                     self.choose({**signs, **threshold, pair: side})
                     sides.append(along([pair])[pair])
-            except _UNREAD:
+            except failures.UNREAD:
                 continue
             (_, (minus, _)), (_, (plus, _)) = sides
             found[pair] = case(*sides), minus, plus
         return {pair: value for pair, value in found.items() if pair not in unread}
 
-    def _held_comparisons(self, trial):
-        """The switches of a store that a bound holds against that bound, where the store is in the band
-        of the switch: the segment ends where it leaves that band (`_releases`), as its store leaves
-        the bound."""
-        watched, side, comparisons = set(), None, self.plan.units.comparisons
-        for pair in self.surfaces:
-            for node, other in (pair, pair[::-1]):
-                if not isinstance(node, nodes.Ref) or node.name not in self.place or self.node_moves(other):
-                    continue
-                i = self.place[node.name]
-                if not (self.lower_flags[i] or self.upper_flags[i]):
-                    continue
-                side = side or self._side(self.t, trial)
-                try:
-                    limit = side(other)
-                except _UNREAD:
-                    continue
-                if not math.isfinite(limit) or limit not in (self.lower[i], self.upper[i]):
-                    continue
-                gap, band = comparisons.gap_band(node, other, float(trial[i]), limit)
-                if abs(gap) <= band:
-                    watched.add((i, limit, comparisons.band_floor(node, other)))
-        return watched or None
+    def _held_flags(self):
+        return self.lower_flags, self.upper_flags
+
+    def _operand_moves(self, node):
+        return self.node_moves(node)
+
+    def _event_store(self, row):
+        """An event of a step names a store by its row."""
+        return row
 
     def _trace(self, pair, kind, **details):
         """The entry of the trace of a switch that the segment rests on (`rest`) or leaves by the side rule
@@ -2113,7 +2097,7 @@ class Sparse(MovingTransfers, Way):
             def fails(t):
                 try:
                     gap(pair, t)
-                except _UNREAD:
+                except failures.UNREAD:
                     return -1.0
                 return 1.0
 
@@ -2137,7 +2121,7 @@ class Sparse(MovingTransfers, Way):
                         continue
                 width = band(pair)
                 start_band = width(start)
-            except _UNREAD:
+            except failures.UNREAD:
                 continue
             value = first * sign if sign else first
             if self._unmoved(pair, still):
@@ -2154,7 +2138,7 @@ class Sparse(MovingTransfers, Way):
             between its ends), where it is in (before, t]; else the time that the search between the
             two reads finds (`part`)."""
             if whole is not None and (before, t) != (start, end):
-                with suppress(*_UNREAD):
+                with suppress(*failures.UNREAD):
                     at = whole()
                     if at is not None and before < at <= t:
                         return at
@@ -2172,7 +2156,7 @@ class Sparse(MovingTransfers, Way):
                     now = gap(pair, t)
                     value = now * sign if sign else now
                     passed = next((edge for edge in edges if edge.past(value, t)), None)
-                except _UNREAD:
+                except failures.UNREAD:
                     fails = unread(pair)
 
                     def unreadable(fails=fails, before=before, t=t):
@@ -2233,7 +2217,7 @@ class Sparse(MovingTransfers, Way):
         reads of a step. A search that cannot give one stops the run by name."""
         try:
             at = find()
-        except _UNREAD as problem:
+        except failures.UNREAD as problem:
             at, why = None, f': {problem}'
         else:
             why = ''
@@ -2700,33 +2684,23 @@ class Sparse(MovingTransfers, Way):
         self._drift = None
         self._undecide()
 
-    def _failed(self, t, why, events=None):
-        """What a failure of the solver at time t says: why, and with `events`, where the segment ends at
-        its start (it makes no progress): each event there, by its kind, and for a store, its level
-        against the band of its bound (`numerics.bound_band`)."""
-        found = loop.stopped(t, why)
-        if events is not None:
-            said = []
-            for _, name, kind in events:
-                if isinstance(name, tuple):
-                    said.append(f'a {kind} of the switch ({nodes.text(name[0])}, {nodes.text(name[1])})')
-                elif kind == 'key':
-                    said.append(f'a change of the key {name}')
-                elif kind == loop.KINK:
-                    said.append(f'a kink of the sharing ({name})')
-                else:
-                    lower = kind == 'lower bound' or (kind == 'release' and self.lower_flags[name])
-                    bound = float((self.lower if lower else self.upper)[name])
-                    floor = (self.faces.low_floor if lower else self.faces.high_floor)[name]
-                    level = float(self.y[name])
-                    band = float(bound_band(self.faces.factor, floor, level))
-                    side = 'lower' if lower else 'upper'
-                    said.append(
-                        f'a {kind} event of {self.stores[name]}, whose level {level!r} is '
-                        f'{level - bound!r} from its {side} bound {bound!r}, against a band of {band!r}'
-                    )
-            return f'{found}: the segment ends at its start, at {"; ".join(said)}'
-        return found
+    def _event_words(self, name, kind):
+        """An event of a step in the words of a stop (`_failed`): a change of a key, a kink of the
+        sharing, or, for a store, its level against the band of its bound (`numerics.bound_band`)."""
+        if kind == 'key':
+            return f'a change of the key {name}'
+        if kind == loop.KINK:
+            return f'a kink of the sharing ({name})'
+        lower = kind == 'lower bound' or (kind == 'release' and self.lower_flags[name])
+        bound = float((self.lower if lower else self.upper)[name])
+        floor = (self.faces.low_floor if lower else self.faces.high_floor)[name]
+        level = float(self.y[name])
+        band = float(bound_band(self.faces.factor, floor, level))
+        side = 'lower' if lower else 'upper'
+        return (
+            f'a {kind} event of {self.stores[name]}, whose level {level!r} is '
+            f'{level - bound!r} from its {side} bound {bound!r}, against a band of {band!r}'
+        )
 
     # ---- the interface of a way (`ways.py`) ------------------------------------------------------
 
@@ -2801,13 +2775,6 @@ class Sparse(MovingTransfers, Way):
             self.decision_cost,
         ) = fields
         self.solver, self.capture = None, capture
-
-    def _compared(self, field):
-        """The stores that the step cap compares at a read, from the field there (`loop.Cap`): each store
-        that no bound holds, and each held store that the field moves off its bound (its net after the
-        departure comparison is not zero). A held store that stays has a net of zero: the cap does not
-        compare it."""
-        return ~(self.lower_flags | self.upper_flags) | (field != 0)
 
     def _closed(self, until):
         """A segment from the present that a closed form gives, with no step of the solver, as a
@@ -2944,14 +2911,6 @@ class Sparse(MovingTransfers, Way):
             if at is not None:
                 yield at, name, 'key'
 
-    def _releases(self, solution, start, end, y):
-        """The held comparisons that the state leaves on the step: each releases its store."""
-        if self.held_comparisons:
-            for at, row in integrate.exits_of_held_comparisons(
-                self.held_comparisons, self.faces.factor, solution, start, end
-            ):
-                yield at, row, 'release'
-
     def _switches(self, solution, start, end, y):
         """The switches that change on the step (`_turns`)."""
         return self._turns(solution, start, end)
@@ -3072,12 +3031,9 @@ class Sparse(MovingTransfers, Way):
     def _accept(self, solution, start, end):
         if self.stores and start < end:
             if self.amounts.clocks:
-                self.amounts.select_clocks(self.lower_flags.__getitem__, self.upper_flags.__getitem__)
+                self.amounts.select_clocks(*self._clock_bounds())
             self.accept_amounts(start, end, self._transfer_amount(solution, start, end))
             self.mark_rates(solution, start, end)
-
-    def _clock_bounds(self):
-        return self.lower_flags.__getitem__, self.upper_flags.__getitem__
 
     def _pending_end(self):
         return self.pending[1]
@@ -3091,9 +3047,8 @@ class Sparse(MovingTransfers, Way):
             kept = self._amount_read = (solution, start, end, self._transfer_amount(solution, start, end))
         return kept[3]
 
-    def _pending_amount(self, row, t):
-        prefix = self._amounts(self.pending[2], self.amounts.through, t)
-        return prefix if self.amounts.single is not None else prefix[row]
+    def _pending_amounts(self, t):
+        return self._amounts(self.pending[2], self.amounts.through, t)
 
     def step(self, levels=()):
         """Commit the next step: the stores and the rates of the set move through it. The rest of a step
@@ -3179,10 +3134,6 @@ class Sparse(MovingTransfers, Way):
                         yield at, flow, kind
                 elif kind == 'key':
                     yield at, owner, 'switch'
-
-    def detected_switches(self):
-        if self.pending is not None:
-            yield from ((at, pair) for at, pair, kind in self._located() if kind == 'switch')
 
     def _on_contacts(self, through, y):
         met = put_bounds(self, y, self._events(through))
@@ -3291,10 +3242,8 @@ class Sparse(MovingTransfers, Way):
             return solution.y_old
         return self._dense(solution, t if incoming else min(t, end))
 
-    def incoming_level(self, store, t):
-        if self.pending is not None:
-            return float(self._step_state(t, incoming=True)[self.place[store]])
-        return self.level_at(store, t)
+    def _incoming_state(self, t):
+        return None if self.pending is None else self._step_state(t, incoming=True)
 
     def incoming_rates(self, t):
         # An incoming read must not call _start: it can be part of closing the

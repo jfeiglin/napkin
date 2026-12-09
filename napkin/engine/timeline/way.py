@@ -4,16 +4,16 @@ timeline reaches a moment."""
 from abc import ABC, abstractmethod
 from bisect import bisect_right
 from functools import cached_property
-from math import inf
+from math import inf, isfinite
 from types import MappingProxyType
 
 import numpy as np
 
 from ...core import expr as nodes
 from ...core.units import rational
-from ..continuous import dense, rate_guard
+from ..continuous import dense, integrate, loop, rate_guard
 from ..continuous.transfers import ClockLeg, HeldAmounts, certified_amount, clock_primitive, held_elapsed
-from ..failures import InternalFault
+from ..failures import UNREAD, InternalFault
 from .rate_scope import clock_rates, rate_node
 
 
@@ -364,7 +364,12 @@ class MovingTransfers(Way):
     """The interface of a method whose rates move between moments (the component's, the sparse
     integrator's and a declared solver's whose problem moves): its stores move on curves (`motion`),
     and a directed connection's accepted prefix reads the dense output of its next step or segment
-    (`pending`). Each such method does the operations below that are abstract."""
+    (`pending`). Each such method does the operations below that are abstract. What the methods share
+    has one definition here (the comparisons that a bound holds, the rows that the step cap compares,
+    the releases of a step, the words of a stop, the switches located on a step, the tests of a held
+    store, the amount of a leg, the level on the incoming step): a method gives its own part of one at
+    a hook (`_held_flags`, `_operand_moves`, `_side`, `_event_store`, `_event_words`, `_stopped_way`,
+    `_located`, `_pending_amounts`, `_incoming_state`)."""
 
     moves = True
     _selected_guard = None  # the guard of the arms that the solver last selected (`guard_for`)
@@ -407,15 +412,126 @@ class MovingTransfers(Way):
         solver, which the run reads as it is."""
         return dense.of_step(output, rows, weights)
 
+    # ---- the hooks: what each method that moves gives of its own ---------------------------------
+
     @abstractmethod
+    def _held_flags(self):
+        """The stores that a bound holds: (a flag for each store that is held on its lower bound, a
+        flag for each that is held on its upper bound), two arrays in the order of `place`."""
+
+    @abstractmethod
+    def _operand_moves(self, node):
+        """Whether what the node of a side of a switch reads now moves between moments."""
+
+    @abstractmethod
+    def _side(self, t, y):
+        """A function: the value of a side of a switch (a node) at time t and the trial state y (a
+        state within the bounds of the stores)."""
+
+    @abstractmethod
+    def _event_store(self, row):
+        """How an event of a step names the store of `row`, as the other events of the method do."""
+
+    @abstractmethod
+    def _event_words(self, owner, kind):
+        """The words of an event of a step that is no change of a switch, for the message of a stop
+        (`_failed`)."""
+
+    def _stopped_way(self):
+        """What the words of a stop add to say which method stopped: nothing for the sets of the
+        network; a declared solver names itself."""
+        return ''
+
+    @abstractmethod
+    def _located(self):
+        """The events located on the pending step: (time, owner, kind) of each."""
+
+    @abstractmethod
+    def _pending_amounts(self, t):
+        """What the legs carry on the pending step through t: an amount for each row, or the one
+        amount of amounts that hold a single leg (`MovingAmounts.single`)."""
+
+    @abstractmethod
+    def _incoming_state(self, t):
+        """The state on the incoming step or segment at t, also past its end up to a moment that it
+        joins, or None where no step gives it (`incoming_level` then reads `level_at`)."""
+
+    # ---- what the methods that move share ----------------------------------------------------------
+
     def _clock_bounds(self):
         """Two tests of the store of index k (`place`): whether it is held on its lower bound, and
         whether on its upper bound."""
+        lower, upper = self._held_flags()
+        return lower.__getitem__, upper.__getitem__
 
-    @abstractmethod
+    def _held_comparisons(self, t, trial):
+        """The switches of a store that a bound holds against that bound, where the store is in the band
+        of the switch, from the trial state at time t: the segment ends where it leaves that band
+        (`_releases`), as its store leaves the bound. A switch whose other side the state cannot read
+        is none."""
+        watched, side, comparisons = set(), None, self.plan.units.comparisons
+        lower, upper = self._held_flags()
+        for pair in self.region.surfaces:
+            for node, other in (pair, pair[::-1]):
+                if (
+                    not isinstance(node, nodes.Ref)
+                    or node.name not in self.place
+                    or self._operand_moves(other)
+                ):
+                    continue
+                i = self.place[node.name]
+                if not (lower[i] or upper[i]):
+                    continue
+                side = side or self._side(t, trial)
+                try:
+                    limit = side(other)
+                except UNREAD:
+                    continue
+                if not isfinite(limit) or limit not in (self.lower[i], self.upper[i]):
+                    continue
+                gap, band = comparisons.gap_band(node, other, float(trial[i]), limit)
+                if abs(gap) <= band:
+                    watched.add((i, limit, comparisons.band_floor(node, other)))
+        return watched or None
+
+    def _releases(self, solution, start, end, y):
+        """The held comparisons that the state leaves on the step: each releases its store."""
+        if self.held_comparisons:
+            for at, row in integrate.exits_of_held_comparisons(
+                self.held_comparisons, self.faces.factor, solution, start, end
+            ):
+                yield at, self._event_store(row), 'release'
+
+    def _compared(self, field):
+        """The rows of the state that the step cap compares at a read, from the field there
+        (`loop.Cap`): each row that is no held store (a store that no bound holds; a leg, where the
+        state has rows of legs after its stores), and each held store that the field moves off its
+        bound (its net after the departure comparison is not zero). A held store that stays has a net
+        of zero: the cap does not compare it."""
+        lower, upper = self._held_flags()
+        held = np.zeros(len(field), dtype=bool)
+        held[: len(lower)] = lower | upper
+        return ~held | (field != 0)
+
+    def _failed(self, t, why, events=None):
+        """What a stop of the loop at time t says (`loop.accept_step`): why, and with `events`, where
+        the segment ends at its start (it makes no progress): each event there, by its kind."""
+        found = f'{loop.stopped(t, why)}{self._stopped_way()}'
+        if events is None:
+            return found
+        said = '; '.join(
+            f'a {kind} of the switch ({nodes.text(owner[0])}, {nodes.text(owner[1])})'
+            if isinstance(owner, tuple)
+            else self._event_words(owner, kind)
+            for _, owner, kind in events
+        )
+        return f'{found}: the segment ends at its start, at {said}'
+
     def _pending_amount(self, row, t):
         """The amount that the connection of `row` carries on the pending step through t, which the
         accepted prefix reads (`_transferred`)."""
+        amounts = self._pending_amounts(t)
+        return amounts if self.amounts.single is not None else amounts[row]
 
     # The hooks of `Way` that only a method that moves fills (a way whose values hold has their
     # defaults there): each moving method does them.
@@ -432,14 +548,16 @@ class MovingTransfers(Way):
     def record_through(self, t, recorder=None):
         """Give the recorder the history of the pending step through t (`Way.record_through`)."""
 
-    @abstractmethod
     def detected_switches(self):
         """The switches located on the pending step: (time, operands) (`Way.crossed_operands`)."""
+        if self.pending is not None:
+            yield from ((at, pair) for at, pair, kind in self._located() if kind == 'switch')
 
-    @abstractmethod
     def incoming_level(self, name, t):
         """The level of a store on the incoming step or segment, also past its end up to a moment
         that it joins (`Way.incoming_level`)."""
+        state = self._incoming_state(t)
+        return self.level_at(name, t) if state is None else float(state[self.place[name]])
 
     def _dense(self, solution, t):
         """The state that `solution`, the dense output of the pending step or segment, gives at the
