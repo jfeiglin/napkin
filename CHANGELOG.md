@@ -885,6 +885,10 @@ of the engine after the repair. Each item below names its package of work.
   level, and the books then stopped the run (`internal`): its level did not move, and its legs did.
   This occurred on each of the six methods. The table now has the time of its arrival, and no read
   at another time takes it (`Run.opening_level`). No case of the quick set changes (W3).
+- `tools/bench` says the kind of the failure of a run that stops, with its time, in the same words
+  for the first result, the warm runs and the survey (`measure.stopped`): `the run stops at 1 h
+  (outside_range): ...`. The words of a long failure lose their middle in the table, and the kind
+  is what tells two failures apart there (W4).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

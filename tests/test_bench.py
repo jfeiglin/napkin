@@ -499,11 +499,33 @@ def test_a_workload_that_fails_is_a_record_and_the_harness_goes_on(records):
     # The run stops: the compile is measured, and the failure is the first result's.
     assert 'failed' not in stops['compile']['cold']
     failed = stops['values']['one_run']['cold']
-    assert failed['failed'].startswith('RuntimeError: the run stops at 1 h: ') and 'from' not in failed
+    # The failure names its time and its kind (`measure.stopped`), then its words.
+    assert failed['failed'].startswith('RuntimeError: the run stops at 1 h (outside_range): ')
+    assert 'from' not in failed
     for later in measurements(stops)[2:]:
         assert later == {'failed': failed['failed'], 'from': 'first result'}
     assert not any('failed' in found for found in measurements(good))
     assert good['run'] is None and good['family'] == 'events' and good['size'] == 2
+
+
+def test_a_run_that_stops_says_its_time_and_its_kind_wherever_the_harness_runs_it(tmp_path):
+    """The first result, the warm runs and the survey each run the model. Each says of a run that
+    stops when it stopped and the kind of its failure, in the same words (`measure.stopped`): the
+    kind is what a reader of the table sorts the failures by, and the words of a long failure lose
+    their middle."""
+    path = tmp_path / 'stops' / 'model.scn'
+    path.parent.mkdir()
+    path.write_text(STOPS, encoding='utf-8')
+    (path.parent / 'units.json').write_text(json.dumps(families.RATIONING_UNITS), encoding='utf-8')
+    said = 'the run stops at 1 h (outside_range): '
+    first = measure.perform({'kind': 'first', 'path': str(path), 'started': 0.0})
+    assert first['failed'].startswith('RuntimeError: ' + said)
+    warm = measure.perform({'kind': 'warm', 'path': str(path), 'repeats': 1})
+    assert warm['failed'].startswith('RuntimeError: ' + said)
+    model = napkin.load_scenario(path)
+    record = napkin.run(model.program, model.configuration)
+    assert measure.stopped(record).startswith(said)
+    assert measure.stopped(record) == said + record.failure.detail('message')
 
 
 def test_a_long_failure_keeps_its_ends():

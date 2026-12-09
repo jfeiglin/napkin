@@ -140,6 +140,13 @@ def failure(exc):
     return {'failed': f'{type(exc).__name__}: {shortened(exc, LONGEST)}'}
 
 
+def stopped(record):
+    """What the harness says of a run that stopped before its horizon: when it stopped, the kind of its
+    failure (`Record.failure`), then its words. Each measurement that runs a model says it so."""
+    found = record.failure
+    return f'the run stops at {float(found.t):g} h ({found.detail("kind")}): {found.detail("message")}'
+
+
 def size(program, record):
     """The size of one run: the parts of its program (templates, members, values, flows and events,
     each counted once for its template) and the work of its record: its histories, their pieces, and
@@ -202,9 +209,7 @@ def first_task(task, save=None):
     record = napkin.run(model.program, configured(model, run))
     done = time.perf_counter()
     if record.failure is not None:
-        raise RuntimeError(
-            f'the run stops at {float(record.failure.t):g} h: {record.failure.detail("message")}'
-        )
+        raise RuntimeError(stopped(record))
     seconds = time.time() - task['started']
     return {
         'seconds': seconds,
@@ -261,7 +266,7 @@ def warm_task(task, save):
         record = once()
         seconds.append(time.perf_counter() - started)
     if record.failure is not None:
-        raise RuntimeError(f'the run stops: {record.failure.detail("message")}')
+        raise RuntimeError(stopped(record))
     warm = {
         'median_seconds': statistics.median(seconds),
         'min_seconds': min(seconds),
@@ -310,7 +315,7 @@ def warm_task(task, save):
                 runs[str(name)] = failure(exc)
                 continue
             if done.failure is not None:
-                runs[str(name)] = {'failed': f'the run stops: {done.failure.detail("message")}'}
+                runs[str(name)] = {'failed': shortened(stopped(done), LONGEST)}
                 continue
             runs[str(name)] = {
                 'seconds': time.perf_counter() - started,

@@ -64,7 +64,8 @@ One run and a batch are apart, and cold and warm are apart, so no number adds tw
 
 A measurement that fails is a record, `{"failed": "<ExceptionType>: <message>"}`, and the harness
 goes on: a model that does not compile, a run that stops, a process that ends before its result, and
-a process that takes more than `--timeout SECONDS` (default 600), which is stopped. The third process
+a process that takes more than `--timeout SECONDS` (default 600), which is stopped. The message of a
+run that stops gives its time and the kind of its failure (`measure.stopped`). The third process
 saves each measurement as it makes it, so a slow study loses no warm run. A measurement that needs a
 failed one is not tried: its record repeats the failure and names its stage (`from`). The command's
 exit status is 0 when the harness itself worked, whatever failed in a workload.
