@@ -151,6 +151,7 @@ import dataclasses
 import functools
 import math
 from bisect import bisect_right
+from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass, replace
 from itertools import pairwise
@@ -207,6 +208,13 @@ LINK = 'link'  # fixed: the id of the member that a link names, a text
 REDUCE = 'reduce'  # a reduction of resolved entries
 LOOKUP = 'lookup'  # a keyed read `.at(x)` of resolved entries
 DYNAMIC = 'dynamic'  # a read of a collection whose members change in a run
+
+# What a run changed of its plan, as `RunPlan.structure` names each change with what it is about.
+MEMBERS = 'members'  # the members of a dynamic collection, now or ever: its source
+DEFINED = 'defined'  # the definition of a value (None: of the values that a restore defined)
+RANKED = 'ranked'  # the allocation of an endpoint: (store, side)
+MOVES = 'moves'  # a store that moves between moments from now on
+SCALED = 'scaled'  # declared scales that the run evaluated
 CHANGED = 'changed'  # the time at which a stored value last changed at a commit (`elapsed`)
 DESCRIBED = 'described'  # `.mean` or `.std` of a distribution-valued value (`Plan.described`)
 RESULT = 'result'  # a value that a declared solver determines (`Plan.results`): its answer
@@ -620,6 +628,11 @@ class Plan:
     """See the module. `values` are in the order of the program: the root's, then each template's
     members in their order; `draws`, `flows` and `sets` likewise. Once made, a plan changes nothing:
     each of its tables is immutable (`_frozen`), and a run changes a copy of its own (`RunPlan`)."""
+
+    # The sets of the findings that say what they consult, the innermost last: each takes the source
+    # of a dynamic collection whose members the finding reads (`RunPlan.consulting`). A made plan
+    # has none.
+    _consulted = ()
 
     def __init__(self, program, configuration):
         self.program, self.configuration = program, configuration
@@ -2649,6 +2662,8 @@ class Plan:
         """The points of every member that a dynamic collection had in the run so far."""
         if source[0] == 'occurrences':
             return self.members(source)
+        if self._consulted:
+            self._consulted[-1].add(source)
         return [('flow', connection) for connection in self.end_history.get((source[1], source[2]), ())]
 
     occurrence_of = staticmethod(occurrence_owner)
@@ -2852,12 +2867,18 @@ class Plan:
 
     def incident(self, store, side):
         """The connections present at a side of a store now, in their order of creation."""
+        if self._consulted:
+            self._consulted[-1].add(('flows', store, side))
         found = self.end_flows if self.dynamic_ends else self._incident
         return tuple(found.get((store, side), ()))
 
     def members(self, source):
         """The points of the members of a dynamic collection now: every occurrence of an event that
-        has started, or the connections present at an endpoint."""
+        has started, or the connections present at an endpoint. A finding that says what it consulted
+        (`RunPlan.consulting`) gets the source, here, in `members_ever` and in `incident`: the reads of
+        the members."""
+        if self._consulted:
+            self._consulted[-1].add(source)
         if source[0] == 'occurrences':
             return self.occurrences[source[1:]]
         endpoint = source[1:]
@@ -3279,7 +3300,15 @@ class RunPlan(Plan):
     evaluates (`evaluated`). It also holds what its reads find once: the expansions, the members of
     a dynamic read now, the test of a where bound to each member, and the like. A run makes one
     (`Run`), and so does a restore of a run (`saved.restore`, through the run) and a reader of a
-    record (`record.Reader`). The plan of the program changes nothing."""
+    record (`record.Reader`). The plan of the program changes nothing.
+
+    Each method that changes a table of the plan names the change in `structure`, in order: (what it
+    is, what it is about), as `MEMBERS` and the names beside it say. What reads the plan and keeps
+    what it found follows the list from where it last stood, and drops what a change can make
+    different (`Triggers._structural`). A finding that reads the members of a dynamic collection says
+    so (`consulting`), so that a change of the members of one collection drops what consulted that
+    one. A value, a flow or a collection that an occurrence declares is new: nothing that was found
+    before it read it, and what reads it later is found then."""
 
     def __init__(self, plan):
         # What a run only reads, as the plan holds it: the program and its configuration, the events,
@@ -3320,6 +3349,23 @@ class RunPlan(Plan):
         self._end_points = plan._end_points.copy()
         known, found = plan._settings_index
         self._settings_index = (known.copy(), _lists(found))
+        # Each change of a table above that a method below made, in order (see the class), and the
+        # sets of the findings that say what they consult (`consulting`).
+        self.structure, self._consulted = [], []
+
+    @contextmanager
+    def consulting(self, sources):
+        """While this holds, the source of each dynamic collection whose members a finding reads
+        (`members`, `members_ever`) joins `sources`; at its end, the finding around it, if there is
+        one, consulted them too. What was found holds until the members of one of them change
+        (`structure`, `MEMBERS`) or a value gets a definition (`DEFINED`)."""
+        self._consulted.append(sources)
+        try:
+            yield
+        finally:
+            self._consulted.pop()
+            if self._consulted and self._consulted[-1] is not sources:
+                self._consulted[-1] |= sources
 
     # ---- what the run changes of its endpoints and its stores ---------------------------------------
 
@@ -3329,6 +3375,7 @@ class RunPlan(Plan):
             self.rankings.pop((store, side), None)
         else:
             self.rankings[(store, side)] = ranking
+        self.structure.append((RANKED, (store, side)))
 
     def present(self, flow, joins):
         """A flow of an occurrence joins the collections of the endpoints that it meets (`joins`), or
@@ -3351,6 +3398,7 @@ class RunPlan(Plan):
                 end = self.ends.get((store, side))
                 if end is not None:
                     self.ends[(store, side)] = replace(end, flows=tuple(present))
+                self.structure.append((MEMBERS, ('flows', store, side)))
         return before
 
     def joined_ever(self, flow):
@@ -3361,11 +3409,14 @@ class RunPlan(Plan):
             for side, store in zip(SIDES, (connection.source, connection.sink)):
                 if store is not None:
                     self.end_history.setdefault((store, side), []).append(connection.name)
+                    self.structure.append((MEMBERS, ('flows', store, side)))
 
     def moves(self, store):
         """A store that a connected set made at a moment holds (`ways.Ways.restart_at_moment`): it
         moves between moments from then on."""
-        self.moving.add(store)
+        if store not in self.moving:
+            self.moving.add(store)
+            self.structure.append((MOVES, store))
 
     def evaluated(self, scales):
         """The declared scales that the run evaluated ({engine name: scale}, or (name, scale) pairs),
@@ -3373,6 +3424,7 @@ class RunPlan(Plan):
         (`Run.start`), of the values of an occurrence at its start (`occurrences.Occurrences`), and as
         a restore and a reader find them."""
         self.comparison_scales.update(scales)
+        self.structure.append((SCALED, None))
 
     # ---- definitions that commits give ----------------------------------------------------------
 
@@ -3393,6 +3445,7 @@ class RunPlan(Plan):
         self._fixed_lookups.clear()
         self._members.clear()  # what the members of a keyed read read is found again too
         self._definitions.append(name)
+        self.structure.append((DEFINED, name))
 
     def take_back(self, name, count, value, t):
         """Take back the definitions that a failed commit gave a value at t (`moment._Savepoint`): it is
@@ -3407,6 +3460,7 @@ class RunPlan(Plan):
         else:
             del found[count:]
         self.values[name] = value
+        self.structure.append((DEFINED, name))
 
     # ---- what a run changes of the plan, as data ------------------------------------------------
 
@@ -3459,6 +3513,7 @@ class RunPlan(Plan):
             self.ends[end] = replace(self.end_of(*end, ''), flows=flows)
         self.moving.clear()
         self.moving.update(found['moving'])
+        self.structure.append((DEFINED, None))
 
     # ---- the occurrences that the run declares ---------------------------------------------------
 
@@ -3598,6 +3653,7 @@ class RunPlan(Plan):
             for setting in self._flow_settings(name):
                 (formulas if self.values[setting].kind == FORMULA else initial).append(setting)
         self.occurrences[(member, event_name)].append(occ, started)
+        self.structure.append((MEMBERS, ('occurrences', member, event_name)))
         self._bind_steps(event, scope)
         flows = tuple(name for name in flows if name in self.flows)
         return Occurrence(

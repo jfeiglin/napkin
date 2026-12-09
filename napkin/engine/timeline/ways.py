@@ -102,6 +102,8 @@ class Ways:
         self.followers = set()  # ids of sets that sample another instance's incoming segment
         self.grouped = set()  # the ids of the sets that integrate with others in one instance
         self._next = 0
+        # What `registered` found, and whether a set joined or left since (`_register`, `retire`).
+        self._registered, self._stale = None, True
         # The queue of next events (`peek`): the rank of each instance in cut order (None: to find
         # again), a heap of (time, rank, entry, instance) for the instances whose next event holds,
         # the entry of each such instance, and the instances that each peek asks, in cut order.
@@ -110,6 +112,21 @@ class Ways:
         self._entries = 0
 
     # ---- what the ways hold now ----------------------------------------------------------------
+
+    def registered(self):
+        """Which names the sets hold: (each store and each flow of a set, each result of a declared
+        solver whose problem moves between moments). It is one object from a change of these names to
+        the next: a set that leaves and is made again with the same names changes none of them, so
+        what was found of the names stays (`Triggers._structural`)."""
+        if self._stale:
+            self._stale = False
+            found = (
+                frozenset(self.set_of),
+                frozenset(name for name, key in self.result_of.items() if self.sets[key][0].moves),
+            )
+            if found != self._registered:
+                self._registered = found
+        return self._registered
 
     def instance_of(self, name):
         """The instance that holds a store or a flow, or None."""
@@ -470,6 +487,7 @@ class Ways:
         the order of the sets' ids (a set of ids has no order of its own)."""
         values = {}
         retiring = sorted(ids)
+        self._stale = True
         # A delivered rate can read another retiring group's incoming step.
         # Materialize all outgoing spans while every supplier is still installed.
         for key in retiring:
@@ -655,6 +673,7 @@ class Ways:
         if key is None:
             key = self._next
             self._next += 1
+        self._stale = True
         self.sets[key] = (connected, None)
         self.levels[key] = depth
         for name in (*connected.stores, *connected.flows):

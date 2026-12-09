@@ -595,6 +595,18 @@ pending step (`Way.motion(weights)`, `continuous/dense.py`). A contact search as
 stores, their weighted sums, the norms of a block), and a piece runs its arithmetic only. The
 search reads each side of its comparison one time at a time (`triggers._Asked`).
 
+A prediction asks four questions about the structure of a condition: which of its reads move, which
+of its keyed reads move, whether a side is affine in what moves, and which parts hold. The answers
+read the plan of the run and the names that the sets hold, and no value. Each answer is found one
+time and kept with the facts that it read (`Triggers._structural`): the dynamic collections whose
+members it consulted (`RunPlan.consulting`) and the names that it asked the registry of the sets for.
+The plan of a run names each change that the run makes of it (`RunPlan.structure`), and the registry
+gives one object for the names that its sets hold until these names change (`Ways.registered`). A
+kept answer is dropped when a fact that it read changes, and every answer when a value gets a
+definition. A start of an occurrence drops the answers that consulted the occurrences of its event.
+A set that is made again with the same names drops nothing. With `NAPKIN_VERIFY_FAST_PATHS=1`
+each kept answer is found again at each use and must be the same.
+
 - **The legs' amounts are for the record.** Each method gives the cumulative amount that each leg
   carried from the start of its instance (`Way.transferred`): rate times time (`HeldAmounts`, for
   Family, Lines and Declared), the collocation quadrature of each leg's rate on the accepted steps of

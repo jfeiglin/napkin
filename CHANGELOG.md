@@ -931,6 +931,21 @@ of the engine after the repair. Each item below names its package of work.
   must give what the step keeps; the switch is now `failures.FAST_PATHS_CHECKED`, for local
   sharing too. The answers, the counts of evaluations and the checkpoints are the same, bit for
   bit, with the switch and without it (S4).
+- What a prediction finds of the structure of a condition is found one time, not after each moment:
+  which reads move, which keyed reads move, whether a side is affine in what moves, and which
+  parts hold. These answers read the plan of the run and the names that the sets hold, and no
+  value. Each is kept with the facts that it read (`Triggers._structural`): the dynamic collections
+  whose members it consulted, and the names that it asked the registry of the sets for. The plan
+  of a run now names each change that the run makes of it (`RunPlan.structure`), and the registry
+  says when the names of its sets change (`Ways.registered`). A kept answer is dropped when a fact
+  that it read changes, and every answer when a value gets a definition. The plan of the review
+  gave one signal for every change of the plan. A measurement showed that this signal keeps 4% of
+  the answers in a run in which an occurrence starts at almost every moment, because each start
+  drops every answer. The record of the facts keeps 99.7% in the same run, and each of 285,000 kept
+  answers was the answer that the engine found. With `NAPKIN_VERIFY_FAST_PATHS=1` each kept answer
+  is found again at each use and must be the same. Three guards keep the signal complete
+  (`tests/architecture/test_structure.py`). The answers are the same, bit for bit, with the switch
+  and without it (S5).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
