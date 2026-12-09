@@ -1140,7 +1140,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         segment = self.pending
         if segment is None or t <= segment.start:
             return self._held(self.y)
-        return self._held(segment.solution(min(t, segment.solution.ts[-1])))
+        return self._held(self._dense(segment.solution, min(t, segment.solution.ts[-1])))
 
     def _pieces(self, end):
         """Fit the incoming stores, flow rates and solver results using their segment's inputs."""
@@ -1315,11 +1315,11 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         return self.low.__getitem__, self.high.__getitem__
 
     def _pending_amount(self, row, t):
-        return self.pending.solution(t)[len(self.stores) + row]
+        return self._dense(self.pending.solution, t)[len(self.stores) + row]
 
     def incoming_level(self, name, t):
         if self.pending is not None and self.pending.start < t:
-            return float(self.pending.solution(t)[self.place[name]])
+            return float(self._dense(self.pending.solution, t)[self.place[name]])
         return self.level_at(name, t)
 
     def level_at(self, name, t):

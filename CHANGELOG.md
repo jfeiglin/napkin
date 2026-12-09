@@ -889,6 +889,12 @@ of the engine after the repair. Each item below names its package of work.
   for the first result, the warm runs and the survey (`measure.stopped`): `the run stops at 1 h
   (outside_range): ...`. The words of a long failure lose their middle in the table, and the kind
   is what tells two failures apart there (W4).
+- The reads of one time evaluate a pending step one time. A method that moves keeps the last state
+  that the dense output of its step gave, by the output and the time (`MovingTransfers._dense`),
+  and the last amounts of its legs (`Sparse._amounts`); a rate finds its row in a table
+  (`Sparse.rate_rows`), not with a search of a list. The level of one store, the amount of one leg
+  and one rate each evaluated the whole vector again: 18 evaluations for the 18 reads of the test,
+  now 1. The answers are the same, bit for bit (S1).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

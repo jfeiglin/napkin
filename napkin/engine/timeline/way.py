@@ -7,6 +7,8 @@ from functools import cached_property
 from math import inf
 from types import MappingProxyType
 
+import numpy as np
+
 from ...core import expr as nodes
 from ...core.units import rational
 from ..continuous import rate_guard
@@ -372,7 +374,8 @@ class MovingTransfers(Way):
     # solver (`last_step`, `loop.accept_step`), its evaluations of the rates, the count of the stall
     # rule (`brief`, `brief_from`) and the held comparisons of its segment.
     saved = 't last_step evaluations brief brief_from held_comparisons'
-    derived = 'pending recorded_through _selected_guard _authored_guard'
+    derived = 'pending recorded_through _selected_guard _authored_guard _dense_read'
+    _dense_read = None  # (the dense output, the time, the state there) of the last read (`_dense`)
 
     @abstractmethod
     def drift(self):
@@ -417,6 +420,19 @@ class MovingTransfers(Way):
     def incoming_level(self, name, t):
         """The level of a store on the incoming step or segment, also past its end up to a moment
         that it joins (`Way.incoming_level`)."""
+
+    def _dense(self, solution, t):
+        """The state that `solution`, the dense output of the pending step or segment, gives at the
+        time t, as a read-only vector. The reads of a moment ask for one store, one rate or one leg
+        each at one time (`level_at`, `incoming_level`, `rate_at`, `_pending_amount`), and each needs
+        the whole vector: the last one is kept, by the output and the time. A read at another time,
+        or of another step, evaluates again."""
+        kept = self._dense_read
+        if kept is None or kept[0] is not solution or kept[1] != t:
+            state = np.array(solution(t), dtype=float)
+            state.flags.writeable = False
+            kept = self._dense_read = (solution, t, state)
+        return kept[2]
 
     @cached_property
     def _authored_guard(self):

@@ -801,6 +801,7 @@ class Sparse(MovingTransfers, Way):
     # The start of the step of the solver whose kink the way found last, and the time of the kink: the
     # step that the loop takes again ends there (`_kinks`). A new solver has none (`_new_solver`).
     kink_cut = None
+    _amount_read = None  # (the dense output, the start, the end, the amounts) of the last read (`_amounts`)
     # Its state (`Way.state`) beyond the state of its step (`MovingTransfers`): the levels of its stores,
     # the constants that it read (`vector.constants`, which the constructor reads again), the branches
     # and keyed entries that it selected, which `restored` installs again, and the rest of a step that a
@@ -815,7 +816,7 @@ class Sparse(MovingTransfers, Way):
         'lower_flags upper_flags kept_stores kept_flows node_moves region surfaces deciding switching labels '
         'rank_switches lookup_flows sided _sides_of switch_layers armed_faces first contact_clocks '
         'contacted contacts band_contacts rest noted jumps slopes parts last_carried last_rates held_since held_slopes '
-        'sharing_notes kept_limit limits given answered netted cap_reads kink_cut'
+        'sharing_notes kept_limit limits given answered netted cap_reads kink_cut rate_rows _amount_read'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -845,6 +846,7 @@ class Sparse(MovingTransfers, Way):
                 single = (sink, 1) if sink >= 0 else (source, -1)
         self.amounts = MovingAmounts(len(connections), t, single)
         self.leg_rows = {connection.name: k for k, connection in enumerate(connections)}
+        self.rate_rows = {name: k for k, name in enumerate(self.recorded)}  # the row of each rate
         self.capture = None
         self.stepped = frozenset(name for connected in sets for name in connected.stepped)
         self.capped = [k for k, connection in enumerate(connections) if connection.capacity is not None]
@@ -2904,8 +2906,17 @@ class Sparse(MovingTransfers, Way):
     def _pending_end(self):
         return self.pending[1]
 
+    def _amounts(self, solution, start, end):
+        """The amounts of the legs on the pending step from start to end (`_transfer_amount`): the
+        last ones are kept, by the dense output of the step and the two ends, as the last state is
+        (`_dense`). The reads of a moment ask for one leg each, with the same ends."""
+        kept = self._amount_read
+        if kept is None or kept[0] is not solution or kept[1] != start or kept[2] != end:
+            kept = self._amount_read = (solution, start, end, self._transfer_amount(solution, start, end))
+        return kept[3]
+
     def _pending_amount(self, row, t):
-        prefix = self._transfer_amount(self.pending[2], self.amounts.through, t)
+        prefix = self._amounts(self.pending[2], self.amounts.through, t)
         return prefix if self.amounts.single is not None else prefix[row]
 
     def step(self, levels=()):
@@ -3102,7 +3113,7 @@ class Sparse(MovingTransfers, Way):
         if t <= start:
             # A moment can commit a prefix and advance self.y inside this step.
             return solution.y_old
-        return solution(t if incoming else min(t, end))
+        return self._dense(solution, t if incoming else min(t, end))
 
     def incoming_level(self, store, t):
         if self.pending is not None:
@@ -3143,7 +3154,7 @@ class Sparse(MovingTransfers, Way):
         with self._reading_rates():
             if self.pending is None and self.solver is None:
                 self._start()  # the rates that the next step starts with
-            return float(self.values(t, y)[0][self.recorded.index(name)])
+            return float(self.values(t, y)[0][self.rate_rows[name]])
 
     def linear(self, store):
         """A store of the sparse integrator moves on a curve."""

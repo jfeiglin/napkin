@@ -581,6 +581,10 @@ write of the round, the level that a contact placed, the trajectory of the metho
 (`Way.level_at`), or, outside a set, the value that the stock holds. A level that a contact placed,
 and the level that a stock kept where two of its targets met at one moment
 (`Run.opening_level`), are of the time of that arrival: no read at another time takes them.
+A method that moves reads its pending step through the dense output of the step. It keeps the last
+state that the output gave, by the output and the time (`MovingTransfers._dense`), and the last
+amounts of its legs (`Sparse._amounts`), so the reads of one moment evaluate the step one time. No
+checkpoint holds them.
 
 - **The legs' amounts are for the record.** Each method gives the cumulative amount that each leg
   carried from the start of its instance (`Way.transferred`): rate times time (`HeldAmounts`, for
