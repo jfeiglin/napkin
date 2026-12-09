@@ -139,6 +139,11 @@ class Run:
         self.accepted = 0.0  # the physical cutoff chosen by the timeline
         self.unchecked_time_rates = {}  # mixed time-dependent setting -> first settled installation
         self.env = {'t': 0.0}  # the values of the start, and later each value held between moments
+        # How many values the run gave a name (`_stamp`), and for each name that count at its last
+        # value: what was found from the value of a name is found again once the name has a later
+        # stamp. A checkpoint does not hold them: a run that is made again starts them again
+        # (`load_values`), and finds again what it keeps.
+        self.stamped, self.stamps = 0, {}
         # The kept entries, the keyed reads by the time and the indexes of keys of the collections
         # (by name, and by the tuples that the reads of one collection share); the keys known.
         self._kept, self._stepped, self._indexes, self._known = {}, {}, {}, {}
@@ -266,7 +271,7 @@ class Run:
         value = self.plan.values.get(name)
         found = _literal(value.node, self.plan.units) if value is not None else None
         if found is not None:
-            env[name] = found  # a table's cell, a constant: it reads nothing
+            self.put(name, found)  # a table's cell, a constant: it reads nothing
             return found
         return walked(self._starting(name, set()))
 
@@ -280,7 +285,7 @@ class Run:
             missing = self._missing(name)
             if not missing:
                 try:
-                    env[name] = self._compute(name)
+                    self.put(name, self._compute(name))
                     break
                 except Pending as pending:
                     missing = pending.names
@@ -412,7 +417,7 @@ class Run:
                 low, high, initial = self.initial_range(name, lower, upper, found)
                 self.bounds[name] = low, high
                 if initial != found:
-                    self.env[name] = initial
+                    self.put(name, initial)
                 if (
                     value.given
                     and (lower is not None or upper is not None)
@@ -478,7 +483,7 @@ class Run:
             return None  # past any band
         kept = self.moment.ranged(name, value, bounds)
         if kept is not None and kept != value:
-            self.env[name] = kept
+            self.put(name, kept)
             opened = self.stock_state.openings.get(name)
             if opened is not None:
                 edge = 1 if value > kept else 0
@@ -850,8 +855,9 @@ class Run:
             changed = self.env.get(name, _MISSING) != value
         if name in self.ways.set_of:
             self.written[name] = value
+            self._stamp(name)
         else:
-            self.env[name] = value
+            self.put(name, value)
             self.recorder.add(name, self.now, value, 0.0)
         self.changed.add(name)
         for described in plan.described_of.get(name, ()):
@@ -860,7 +866,7 @@ class Run:
             self.changed.add(described)
         if changed:
             # `elapsed` restarts at a commit that changes the value.
-            self.changes.setdefault(name, []).append(self.now)
+            self._changed_now(name)
             if name in plan.changed_of:
                 self.changed.add(plan.changed_of[name])
         found = plan.values.get(name)
@@ -870,6 +876,44 @@ class Run:
             self.changed.add(('occurrences', receiver, event))
         for end in plan.setting_ends(name):
             self.changed.add(('flows', *end))
+
+    # ---- the doors of the values of the run ----------------------------------------------------
+    #
+    # The values that the run holds between moments (`env`), the values of its finished occurrences
+    # (`frozen`) and the times of the commits that changed a value (`changes`) change in the four
+    # methods below and in no other function (`tests/architecture/test_state.py`). Each stamps the
+    # name that takes a value.
+
+    def _stamp(self, name):
+        """A name takes a value: what was found from its value before is found again (`stamps`)."""
+        self.stamped += 1
+        self.stamps[name] = self.stamped
+
+    def put(self, name, value):
+        """The run holds `value` for `name` from now on (`env`): a value of the start, a value of an
+        occurrence at its entry, a capture of a firing, the opening of a stock, a write of a commit."""
+        self.env[name] = value
+        self._stamp(name)
+
+    def freeze(self, name, value):
+        """A formula of an occurrence that finished holds `value` from now on (`frozen`), which can
+        be `Unavailable` (D7)."""
+        self.frozen[name] = value
+        self._stamp(name)
+
+    def _changed_now(self, name):
+        """A commit changed the stored value `name` at the time of the run (`changes`): `elapsed`
+        starts again there."""
+        self.changes.setdefault(name, []).append(self.now)
+        self._stamp(name)
+
+    def load_values(self, env, frozen, changes):
+        """The tables of the values of a checkpoint (`saved.py`), whole. The stamps start again:
+        the run holds nothing that it found from a value before."""
+        self.env = {'t': self.now, **env}
+        self.frozen = frozen
+        self.changes = changes
+        self.stamped, self.stamps = 0, {}
 
     def define(self, name, node):
         """A commit gives a value a new definition: a formula's node, or None for a captured number
@@ -889,7 +933,7 @@ class Run:
 
     def hold(self, store, value):
         """A store that no flow meets any more holds its value."""
-        self.env[store] = value
+        self.put(store, value)
         self.books.held(store)
         self.recorder.add(store, self.now, value, 0.0)
 

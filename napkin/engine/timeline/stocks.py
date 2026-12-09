@@ -108,7 +108,7 @@ class Stocks:
             opening = limits[0]
         self.openings[store] = opening, run.now
         # Numerical trajectories and ordinary reads start from the once-rounded opening.
-        run.env[store] = float(opening)
+        run.put(store, float(opening))
 
     def incident(self, store, side):
         """The concrete legs of the incoming installation until its last stock is released."""

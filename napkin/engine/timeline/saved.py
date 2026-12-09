@@ -468,11 +468,13 @@ def restore(run, saved):
 def _run(run, found):
     run.stand_at(found['now'])
     run.limit = found['limit']
-    run.env = {'t': run.now, **dict(found['env'])}
+    run.load_values(
+        dict(found['env']),
+        dict(found['frozen']),
+        {name: list(times) for name, times in found['changes']},
+    )
     run.bounds = {name: tuple(bounds) for name, bounds in found['bounds']}
     run.scales, run.sizes = dict(found['scales']), dict(found['sizes'])
-    run.frozen = dict(found['frozen'])
-    run.changes = {name: list(times) for name, times in found['changes']}
     run.written = dict(found['written'])
     run.stock_state.openings = dict(found['openings'])
     run.stock_state.ranges = dict(found['stock_ranges'])

@@ -9,8 +9,11 @@ the stores that move; a checkpoint saves them as data and a restore loads them (
 `timeline/saved.py`). Only the constructors of `Plan` and `RunPlan` write an attribute of a plan, and no
 module but plan.py changes what a plan holds. Only `timeline/run.py` moves the time of a run
 (`run.now`): a trial of a way reads at its own time inside `Run.trial`, which gives the run its time
-back after it. And nothing replays a run: no module of napkin names a replay. The tests here fail when
-a module breaks one of these rules.
+back after it. The values that a run holds between moments (`run.env`), the values of its finished
+occurrences (`run.frozen`) and the times of the commits that changed a value (`run.changes`) change at
+the doors of `Run` only (`VALUE_DOORS`), which stamp the name that takes a value (`Run.stamps`): what
+was found from a value is found again after a stamp of its name. And nothing replays a run: no module
+of napkin names a replay. The tests here fail when a module breaks one of these rules.
 """
 
 import ast
@@ -366,6 +369,150 @@ def test_only_run_moves_the_time_of_a_run():
             if target.attr == 'now' and _named(target.value, 'run'):
                 found.append((str(path.relative_to(ROOT)), function, target.lineno))
     assert found == []
+
+
+# The tables of the values of a run, and the methods of `Run` that change them: each stamps the name
+# that takes a value, or starts the stamps again where it loads the tables whole.
+VALUE_TABLES = frozenset({'env', 'frozen', 'changes'})
+VALUE_DOORS = frozenset({'Run.__init__', 'Run.put', 'Run.freeze', 'Run._changed_now', 'Run.load_values'})
+
+
+def _table_of_a_run(node, inside_run):
+    """Whether an expression is a table of the values of a run: `run.env`, `self.run.frozen`,
+    `<x>.run.changes`, and `self.env` in a method of `Run`."""
+    if not (isinstance(node, ast.Attribute) and node.attr in VALUE_TABLES):
+        return False
+    owner = node.value
+    return _named(owner, 'run') or (inside_run and isinstance(owner, ast.Name) and owner.id == 'self')
+
+
+def _value_changes(function, inside_run):
+    """(line, what changes) of each change in a function of a table of the values of a run: an item
+    of it that is assigned or deleted, the table itself replaced, a method that changes it or an
+    entry of it (`CHANGES`), and each of these through a local name bound to the table."""
+    held = {
+        target.id
+        for node in ast.walk(function)
+        if isinstance(node, ast.Assign) and _table_of_a_run(node.value, inside_run)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+
+    def table(node):
+        return _table_of_a_run(node, inside_run) or (isinstance(node, ast.Name) and node.id in held)
+
+    def within(node):
+        """Whether an expression is a table, an item of one, or an entry that a method of one gives."""
+        while True:
+            if table(node):
+                return True
+            if isinstance(node, ast.Subscript):
+                node = node.value
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ENTRY
+            ):
+                node = node.func.value
+            else:
+                return False
+
+    found = []
+    for node in ast.walk(function):
+        for target in _targets(node):
+            if isinstance(node, ast.Assign) and isinstance(target, ast.Name):
+                continue  # a local name bound to a table: `held`
+            if (isinstance(target, ast.Subscript) and within(target.value)) or _table_of_a_run(
+                target, inside_run
+            ):
+                found.append((target.lineno, ast.unparse(target)))
+            elif isinstance(node, ast.AugAssign) and isinstance(target, ast.Name) and target.id in held:
+                found.append((target.lineno, target.id))
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in CHANGES
+            and within(node.func.value)
+        ):
+            found.append((node.lineno, ast.unparse(node.func)))
+    return sorted(set(found))
+
+
+def test_the_values_of_a_run_change_at_its_doors_only():
+    """`run.env`, `run.frozen` and `run.changes` change in the methods `VALUE_DOORS` of `Run`, and in
+    no other function of napkin."""
+    found = {}
+    for path, tree in _modules():
+        for name, function in _functions(tree):
+            inside_run = path == RUN and name.startswith('Run.')
+            if inside_run and name in VALUE_DOORS:
+                continue
+            changes = _value_changes(function, inside_run)
+            if changes:
+                found[f'{path.relative_to(ROOT)}::{name}'] = changes
+    assert found == {}
+
+
+def test_each_door_of_the_values_of_a_run_stamps_or_starts_the_stamps_again():
+    """A door that gives a name a value stamps the name (`Run._stamp`), and the door that loads the
+    tables whole starts the stamps again: a door that did neither would change a value unseen."""
+    functions = dict(_functions(ast.parse(RUN.read_text(), str(RUN))))
+    assert functions.keys() >= VALUE_DOORS
+    for door in sorted(VALUE_DOORS):
+        called = {
+            node.func.attr
+            for node in ast.walk(functions[door])
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+        }
+        written = {
+            target.attr
+            for node in ast.walk(functions[door])
+            for target in _targets(node)
+            if isinstance(target, ast.Attribute)
+        }
+        assert '_stamp' in called or {'stamps', 'stamped'} <= written, door
+
+
+def test_the_scan_of_the_values_of_a_run_finds_each_kind_of_change():
+    source = """
+def changes(run, self, name, value):
+    run.env[name] = value
+    self.run.frozen[name] = value
+    run.changes.setdefault(name, []).append(run.now)
+    del run.env[name]
+    run.env.update({name: value})
+    run.frozen = {}
+    env = run.env
+    env[name] = value
+    env.pop(name)
+    held = self.run.changes
+    held[name] += [value]
+
+
+def reads(run, self, name, plan):
+    found = run.env[name], run.frozen.get(name), list(run.changes)
+    env = run.env
+    other = {}
+    other[name] = env[name]
+    self.env[name] = found
+    plan.changes[name] = found
+    return env.get(name), name in env
+"""
+    functions = dict(_functions(ast.parse(source)))
+    assert [what for _, what in _value_changes(functions['changes'], False)] == [
+        'run.env[name]',
+        'self.run.frozen[name]',
+        'run.changes.setdefault',
+        'run.changes.setdefault(name, []).append',
+        'run.env[name]',
+        'run.env.update',
+        'run.frozen',
+        'env[name]',
+        'env.pop',
+        'held[name]',
+    ]
+    assert _value_changes(functions['reads'], False) == []
+    assert [what for _, what in _value_changes(functions['reads'], True)] == ['self.env[name]']
 
 
 def test_a_trial_reads_at_its_time_and_gives_the_run_its_time_back():

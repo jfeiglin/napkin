@@ -1070,6 +1070,17 @@ of the engine after the repair. Each item below names its package of work.
   times before). The roundoff of a float is `numerics.EPSILON` in each function: four functions
   asked the float type for it. Each number has the value that it had: the answers are the
   same, bit for bit (D7).
+- **The values of a run change at its doors only.** The values that a run holds between
+  moments (`run.env`), the values of its finished occurrences (`run.frozen`) and the times of
+  the commits that changed a value (`run.changes`) had seventeen writes in eleven functions of
+  five modules, and none of them said which name took a value. They now change in four methods
+  of `Run` and in no other function: `put`, `freeze`, `_changed_now` and `load_values` (the
+  tables of a checkpoint, whole). Each door stamps the name that takes a value (`Run.stamps`:
+  a count that grows with each value that the run gives a name), and a write of a commit to a
+  value that a method of the ways holds stamps the name too. So what the engine finds from the
+  value of a name can be kept until the name has a later stamp. A checkpoint does not hold the
+  stamps: a run that is made again starts them again. The answers and the checkpoints are the
+  same, bit for bit (F1).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

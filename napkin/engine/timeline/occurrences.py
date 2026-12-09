@@ -197,7 +197,7 @@ class Occurrences:
         finishes (`complete`)."""
         run, plan = self.run, self.plan
         if name in plan.distributions:
-            run.env[name] = plan.distributions[name]  # a distribution of the occurrence, to draw from
+            run.put(name, plan.distributions[name])  # a distribution of the occurrence, to draw from
             return
         value = plan.values[name]
         if value.kind == DESCRIBED:  # the `.mean` or the `.std` of a distribution of the occurrence
@@ -224,7 +224,7 @@ class Occurrences:
             size = max([unit, abs(number)] + [abs(b) for b in bounds if b is not None and math.isfinite(b)])
             run.sizes[name] = size
             run.recorder.tolerance[name] = run.amount_tolerance(name)
-        run.env[name] = number
+        run.put(name, number)
         run.recorder.add(name, run.now, number, 0.0)
 
     def _ranged(self, name, number, parameter=False):
@@ -574,7 +574,7 @@ class Occurrences:
                 frozen = Unavailable(
                     f'{name} was not available when {made.id} finished at t = {digits(t)} h: {problem}'
                 )
-            run.frozen[name] = frozen
+            run.freeze(name, frozen)
             run.recorder.add(name, t, frozen, 0.0)
         for flow in made.flows:
             run.flow_leaves(flow)
@@ -585,7 +585,7 @@ class Occurrences:
             store for store in made.stores if any(plan.incident(store, side) for side in SIDES)
         )
         for name, value in ((f'{made.id}.done', True), (f'{made.id}.active', False)):
-            run.env[name] = value
+            run.put(name, value)
             run.recorder.add(name, t, value, 0.0)
             run.changed.add(name)
         run.changed.add(('occurrences', made.member, made.event.name))

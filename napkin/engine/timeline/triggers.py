@@ -501,7 +501,7 @@ class Triggers:
         tx = Tx(trigger.member, stage=False)
         for name, node in trigger.captures:
             value, direct, dependencies = moment.argument(node, tx)
-            run.env[name] = value
+            run.put(name, value)
             tx.captures[name] = {name: direct, **dependencies}
         tx.near = (*near, *(tie for tie in band_entry if tie not in near))
         moment.execute(trigger.body, tx, trigger.scope)
