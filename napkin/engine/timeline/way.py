@@ -13,7 +13,7 @@ from ...core import expr as nodes
 from ...core.units import rational
 from ..continuous import dense, integrate, loop, rate_guard
 from ..continuous.transfers import ClockLeg, HeldAmounts, certified_amount, clock_primitive, held_elapsed
-from ..failures import UNREAD, InternalFault
+from ..failures import UNREAD, InternalFault, budget_spent
 from .rate_scope import clock_rates, rate_node
 
 
@@ -379,6 +379,18 @@ class MovingTransfers(Way):
     saved = 't last_step evaluations brief brief_from held_comparisons'
     derived = 'pending recorded_through _selected_guard _authored_guard _dense_read'
     _dense_read = None  # (the dense output, the time, the state there) of the last read (`_dense`)
+
+    def _spend(self, count, each=False):
+        """Count `count` evaluations of the rates against the budget of the run
+        (`Numerics.max_evaluations`): a count past the budget stops the run (`failures.budget_spent`).
+        With `each`, the evaluations were made one after the other before they are paid, and the
+        count stops at the first one past the budget, as it would have when they were made."""
+        total = self.evaluations + count
+        limit = self.plan.numerics.max_evaluations
+        if total > limit:
+            self.evaluations = limit + 1 if each else total
+            raise budget_spent()
+        self.evaluations = total
 
     @abstractmethod
     def drift(self):

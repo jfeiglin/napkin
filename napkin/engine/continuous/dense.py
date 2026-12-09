@@ -81,11 +81,18 @@ def held(values, weights):
 # the norms of a block) is made one time, when the function is made; a piece runs its arithmetic only.
 
 
+def is_step(output):
+    """Whether a dense output is that of a step of Radau, with the polynomial of the step (`Q`:
+    `scipy_adapter`), and not that of a step of no length, which holds one state
+    (`scipy.integrate.ConstantDenseOutput`). This is the one place that asks an output which it is."""
+    return hasattr(output, 'Q')
+
+
 def of_step(output, rows, weights):
     """The motion of the weighted stores `rows` of the dense output of one Radau step over a piece
     of the step (see the module)."""
-    if not hasattr(output, 'Q'):
-        # A step of no length (`scipy.integrate.ConstantDenseOutput`).
+    if not is_step(output):
+        # A step of no length.
         still = held(np.asarray(output.value, dtype=float)[rows], weights)
         return lambda start, end: still
     t_old, h = output.t_old, output.h

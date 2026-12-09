@@ -1044,6 +1044,18 @@ of the engine after the repair. Each item below names its package of work.
   field, the registry and the triggers call them. A rule fails when a module but the plan lists
   the methods, joins the way of a set with its flag, or reads the flag of a registered set
   (`tests/architecture/test_single_homes.py`). The answers are the same, bit for bit (D5).
+- **Three small mechanisms have one home each.** The count of the evaluations of the rates
+  against the budget of the run was written three times (two in the sparse integrator, one in a
+  declared solver whose problem moves), each with the words of the failure; it is one method
+  of the methods that move (`MovingTransfers._spend`), and the failure is made at one place
+  (`failures.budget_spent`). Two readers asked an error for an attribute `kind` to see whether it
+  was that failure; they call `failures.is_budget`, which reads the kind as `failures.kind_of`
+  gives it. Three readers asked a dense output for its attribute `Q` to see whether it was a
+  step of the solver or a step of no length; they call `dense.is_step`. Rules fail when a second
+  function reads the budget, when another module names the kind or the words of its failure,
+  when a module asks an error for a `kind`, and when a second place asks an output for `Q`
+  (`tests/architecture/test_single_homes.py`). The answers are the same, bit for bit, also
+  those of a run that spends its budget (D6).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

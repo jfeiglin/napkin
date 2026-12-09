@@ -904,7 +904,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             return self._at(t, y)
         except loop.FAILED as problem:
             region = self.region
-            if getattr(problem, 'kind', None) == 'evaluation_budget' or not (region.signs or region.rows):
+            if failures.is_budget(problem) or not (region.signs or region.rows):
                 raise
             held = region.signs, region.rows
             region.set({}, {})
@@ -945,9 +945,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         physical rate of each leg, whose amount the state integrates from the start of the segment
         (the legs never enter the problem; only the accepted dense prefix is booked). Each evaluation
         counts against the budget of evaluations of the run."""
-        self.evaluations += 1
-        if self.evaluations > self.plan.numerics.max_evaluations:
-            raise SimulationError('Numerical evaluation budget exceeded', kind='evaluation_budget')
+        self._spend(1)
         flows, _, net, requests, arrays = self._trial(t, y)
         return np.concatenate(
             (self._moving(flows, net, requests, arrays), self.physical_rates(flows, requests))

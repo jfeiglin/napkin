@@ -14,6 +14,15 @@ of the methods: `tests/architecture/test_ways.py`.)
   set's method says it (`Way.moves`), and `ways.moves` asks the class of the method of a set
   (`plan.method_of`). No other module lists the methods that move, and none joins the way of a set
   with its flag again.
+- The budget of evaluations of a run is counted at one place (`MovingTransfers._spend`), which
+  alone reads the budget. The failure of a spent budget is made at one place
+  (`failures.budget_spent`), and one function says whether a failure is that one
+  (`failures.is_budget`): the name of its kind and its words are in `failures.py` and in no other
+  module of the engine.
+- No module of the engine asks an error for an attribute `kind` that it may not have: the kind of a
+  failure is `failures.kind_of`, and the failure of the budget is `failures.is_budget`.
+- One function says whether a dense output is that of a step of the solver, with its polynomial, or
+  that of a step of no length (`dense.is_step`): no other code asks an output for its attribute `Q`.
 - A line of a store starts again at one place (`HeldLines._restarted`): the recorder takes its piece
   and its next contact is due there, for the lines and for a declared solver whose problem holds.
 - The errors that the read of an expression of the program raises at a state that cannot read it
@@ -30,6 +39,10 @@ ENGINE = ROOT / 'napkin' / 'engine'
 FAILURES = ENGINE / 'failures.py'
 WAYS = ENGINE / 'timeline' / 'ways.py'
 PLAN = ENGINE / 'timeline' / 'plan.py'
+WAY = ENGINE / 'timeline' / 'way.py'
+DENSE = ENGINE / 'continuous' / 'dense.py'
+BUDGET_KIND = 'evaluation_budget'
+BUDGET_WORDS = 'Numerical evaluation budget exceeded'
 # The methods of a list, a dict or a set that change it.
 CHANGES = {
     'add',
@@ -377,3 +390,105 @@ def test_the_reader_of_the_lists_of_methods_sees_a_list_and_a_join():
     assert _lists_of_methods(tree, methods) == [1, 2]
     assert _joins_of_way_and_flag(tree) == [6]
     assert _flags_of_registered_sets(ast.parse('a = ways.sets[key][0].moves\nb = instance.moves\n')) == [1]
+
+
+def _docstrings(tree):
+    """The nodes of the docstrings of a module: they tell, and are no code."""
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) and node.body:
+            first = node.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+                found.add(id(first.value))
+    return found
+
+
+def _texts(tree, wanted):
+    """The lines of the string constants of a module that hold `wanted`, its docstrings left out."""
+    told = _docstrings(tree)
+    return [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and wanted in node.value
+        and id(node) not in told
+    ]
+
+
+def _probes(tree, function, attribute):
+    """The lines of the calls `function(x, 'attribute', ...)` of a module."""
+    return [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == function
+        and len(node.args) >= 2
+        and isinstance(node.args[1], ast.Constant)
+        and node.args[1].value == attribute
+    ]
+
+
+def _reads_of(tree, attribute):
+    """(line, the function that holds it) of each read of an attribute `attribute` in a module."""
+    found = []
+
+    def visit(node, inside):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            inside = node.name
+        if isinstance(node, ast.Attribute) and node.attr == attribute:
+            found.append((node.lineno, inside))
+        for child in ast.iter_child_nodes(node):
+            visit(child, inside)
+
+    visit(tree, None)
+    return found
+
+
+def test_the_budget_of_evaluations_is_counted_at_one_place():
+    readers = {
+        path.relative_to(ROOT).as_posix(): sorted({inside for _, inside in found})
+        for path, tree in _sources()
+        if (found := _reads_of(tree, 'max_evaluations'))
+    }
+    assert readers == {WAY.relative_to(ROOT).as_posix(): ['_spend']}
+
+
+def test_the_failure_of_a_spent_budget_has_one_home():
+    kinds = _where((path, _texts(tree, BUDGET_KIND)) for path, tree in _sources())
+    words = _where((path, _texts(tree, BUDGET_WORDS)) for path, tree in _sources())
+    home = str(FAILURES.relative_to(ROOT))
+    assert set(kinds) == {home}
+    assert set(words) == {home} and len(words[home]) == 1
+
+
+def test_no_module_asks_an_error_for_a_kind_that_it_may_not_have():
+    probes = _where(
+        (path, _probes(tree, 'getattr', 'kind') + _probes(tree, 'hasattr', 'kind'))
+        for path, tree in _sources()
+    )
+    assert probes == {}
+
+
+def test_one_function_asks_whether_a_dense_output_has_a_polynomial():
+    probes = _where(
+        (path, _probes(tree, 'hasattr', 'Q') + _probes(tree, 'getattr', 'Q')) for path, tree in _sources()
+    )
+    home = str(DENSE.relative_to(ROOT))
+    assert set(probes) == {home} and len(probes[home]) == 1
+
+
+def test_the_readers_of_the_texts_and_the_probes_see_each_form():
+    tree = ast.parse(
+        '"""evaluation_budget in a docstring."""\n'
+        'def f(problem, output):\n'
+        '    """evaluation_budget."""\n'
+        "    if getattr(problem, 'kind', None) == 'evaluation_budget':\n"
+        "        return hasattr(output, 'Q')\n"
+        "    return getattr(problem, 'other', None), kind_of(problem), plan.numerics.max_evaluations\n"
+    )
+    assert _texts(tree, BUDGET_KIND) == [4]
+    assert _probes(tree, 'getattr', 'kind') == [4]
+    assert _probes(tree, 'hasattr', 'Q') == [5]
+    assert _reads_of(tree, 'max_evaluations') == [(6, 'f')]

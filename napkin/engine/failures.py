@@ -219,3 +219,16 @@ def kind_of(problem):
     if isinstance(problem, Outside):
         return 'outside'
     return 'evaluation'
+
+
+def budget_spent():
+    """What stops a run whose method evaluated its rates more times than the budget of the run allows
+    (`Numerics.max_evaluations`). The methods that move count their evaluations at one place
+    (`MovingTransfers._spend`)."""
+    return SimulationError('Numerical evaluation budget exceeded', kind='evaluation_budget')
+
+
+def is_budget(problem):
+    """Whether an error is the failure of a spent budget of evaluations (`budget_spent`), which no
+    shorter step and no other reading of the state answers."""
+    return kind_of(problem) == 'evaluation_budget'

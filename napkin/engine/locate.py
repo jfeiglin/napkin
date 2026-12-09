@@ -61,6 +61,7 @@ import numpy as np
 from scipy.optimize import brentq
 
 from ..core.errors import digits
+from .continuous.dense import is_step
 from .failures import SimulationError
 from .numerics import DIFFERENCE_ROUNDOFF, PREDICTION_HALVINGS, ROOT_TOLERANCE
 
@@ -612,7 +613,7 @@ def bound_crossings(output, start, end, rows, levels, directions, bands=None, *,
     not given): a row follows the band rule (`first_change`). When supplied,
     accepted_end is the accepted full state at end.
     """
-    if end <= start or not len(rows) or not hasattr(output, 'Q'):
+    if end <= start or not len(rows) or not is_step(output):
         return []
     rows, levels, directions = np.asarray(rows), np.asarray(levels), np.asarray(directions)
     bands = np.zeros(len(rows)) if bands is None else np.asarray(bands, dtype=float)

@@ -45,7 +45,7 @@ from scipy.integrate import Radau
 
 from ...core.errors import ExpressionError, digits
 from ...program.config import Numerics
-from ..failures import SimulationError
+from ..failures import SimulationError, is_budget
 from ..numerics import STALLED_STEPS, STEP_AIM, STEP_LONGEST_WAIT, STEP_WORTH
 from ..solvers import radau_rate
 from . import rate_guard
@@ -277,7 +277,7 @@ def _shorter(problem, tried, crossing, at):
     evaluation at a trial state or books that miss the change of the step: half as long. A problem in a
     step that is not longer than `crossing`, or of the budget of evaluations, stops the run at `at`
     (`rate_failure`)."""
-    if tried > crossing and getattr(problem, 'kind', None) != 'evaluation_budget':
+    if tried > crossing and not is_budget(problem):
         return tried / 2
     raise rate_failure(at, problem) from None
 

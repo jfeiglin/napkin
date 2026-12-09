@@ -1500,9 +1500,7 @@ class Sparse(MovingTransfers, Way):
         it is spent, or, for a reader of the run, as evaluations that no budget pays
         (`_reading_rates`)."""
         if self.evaluations is not None:
-            self.evaluations += count
-            if self.evaluations > self.plan.numerics.max_evaluations:
-                raise SimulationError('Numerical evaluation budget exceeded', kind='evaluation_budget')
+            self._spend(count)
         elif self.unpaid is not None:
             self.unpaid += count
 
@@ -2018,10 +2016,9 @@ class Sparse(MovingTransfers, Way):
         of a switch (`sided`) that reads only such stores and values that hold keeps the value of the
         first read, as the reads of the step cap do (`_read_field`). None where nothing holds, or where
         the solution is no polynomial of the solver."""
-        q = getattr(solution, 'Q', None)
-        if q is None or self._sides_of is None:
+        if self._sides_of is None or not dense.is_step(solution):
             return None
-        return self.vector.steady(self.sided, np.any(q, axis=1))
+        return self.vector.steady(self.sided, np.any(solution.Q, axis=1))
 
     def _unmoved(self, pair, still):
         """Whether a step keeps both sides of the switch `pair`: each name that their installed
@@ -2292,11 +2289,7 @@ class Sparse(MovingTransfers, Way):
         if it had decided itself."""
         cost, self.decision_cost = self.decision_cost, 0
         if cost and self.evaluations is not None:
-            limit = self.plan.numerics.max_evaluations
-            if self.evaluations + cost > limit:
-                self.evaluations = limit + 1
-                raise SimulationError('Numerical evaluation budget exceeded', kind='evaluation_budget')
-            self.evaluations += cost
+            self._spend(cost, each=True)
 
     def _undecide(self):
         """The start state changes: its decision and an unpaid cost of it go."""
