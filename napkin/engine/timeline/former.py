@@ -733,9 +733,8 @@ class Former(Sharing):
 
         low = number(value.lower, 'its lower bound', endpoint=True)
         high = number(value.upper, 'its upper bound', endpoint=True)
-        references = run.ways.references
-        if name not in references or self._own_unknown(name):
-            references[name] = number(value.node, 'its reference')
+        if name not in run.ways.references or self._own_unknown(name):
+            run.ways.refer(name, number(value.node, 'its reference'))
         reference = self._of_run(REFERENCE, name, self.t)
         scale = number(value.scale, 'its scale')
         lower = -math.inf if low is None else low

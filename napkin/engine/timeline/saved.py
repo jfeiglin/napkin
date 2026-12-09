@@ -61,7 +61,7 @@ from ...program.artifact import RECORDS
 from ...program.canonical import Malformed, decode, named, value_bytes
 from ..continuous.transfers import ClockLeg, HeldAmounts, MovingAmounts
 from ..failures import SimulationError
-from ..solve.solver import Basis, Solver
+from ..solve.solver import Basis
 from .network import Asked
 from .occurrences import Live
 from .plan import Connected
@@ -207,15 +207,12 @@ def at_stop(run):
     }
     for solver in run.ways.kept.values():
         memo[id(solver)] = solver  # the cut uses the prepared prefix; no solve is committed
-    ways = projected.ways = copy(run.ways)
-    ways.run = projected
     for way in run.ways.instances:
         if way.solver is not None:
             memo[id(way.solver)] = way.solver  # pending dense output is read; Radau takes no step
         if (not way.moves and not any(way.timing_events(run.clock.apart(run.now)))) or way.stands(run.now):
             memo[id(way)] = way  # a line with no due bound, or a way that the moment leaves, has no cut
-    ways.instances = [deepcopy(way, memo) for way in run.ways.instances]
-    ways.sets = {key: (connected, memo[id(way)]) for key, (connected, way) in run.ways.sets.items()}
+    ways = projected.ways = run.ways.projection(projected, memo)
     projected.arrival_limits = {memo[id(way)]: end for way, end in run.arrival_limits.items()}
     projected.finish_arrival()
     for way in ways.instances:
@@ -546,34 +543,27 @@ def _occurrences(run, found, made):
 
 def _restore_ways(run, found):
     ways = run.ways
-    ways._next, ways.grouped = found['next'], set(found['grouped'])
-    for key, level, connected in found['sets']:
-        ways._register(connected, level, key)
+    ways.restore_sets(found['next'], found['grouped'], found['sets'])
     deltas = {} if run.saved_arrival is None else dict(run.saved_arrival[0])
     for k, (method, keys, data) in enumerate(found['instances']):
         instance = _made(run, method, dict(data), observe=True)
-        for key in keys:
-            ways.sets[key] = (ways.sets[key][0], instance)
-        ways.instances.append(instance)
-        if instance.following:
-            ways.followers.add(instance.key)
-        if instance.sample_on_read:
-            ways.sampled[instance.key] = run.now
-        elif instance.samples_at_opening:
-            ways.moving_solvers[instance.key] = None
+        ways.restore_instance(instance, keys)
         if k in deltas:
             # Its own copy of each value: the instance holds the others, and the run its arrival.
             projected = _made(run, method, deepcopy(dict((*data, *deltas[k]))), observe=False)
             if instance.moves:
                 instance.arrival_amounts = projected.amounts
             run.cut_at_resume.append((k, keys, projected))
-    ways.references = dict(found['references'])
-    ways.last = {solver: (digest, x) for solver, digest, x in found['last']}
-    for solver, saved in found['kept']:
-        made = ways.kept[solver] = Solver(run.plan.configuration.budgets)
-        if saved is not None:
-            data = dict(saved)
-            made.basis = Basis(data['columns'], data['rows'])
+    kept = [(solver, _basis(saved)) for solver, saved in found['kept']]
+    ways.restore_solvers(found['references'], found['last'], kept)
+
+
+def _basis(saved):
+    """The basis of a declared solver from its saved state (`_solver`), or None."""
+    if saved is None:
+        return None
+    data = dict(saved)
+    return Basis(data['columns'], data['rows'])
 
 
 def _made(run, method, data, *, observe):

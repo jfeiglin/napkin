@@ -1306,14 +1306,7 @@ class Run:
             return
         self.arriving = False
         if self.saved_arrival is not None:
-            replaced = {self.ways.instances[k]: instance for k, _, instance in self.cut_at_resume}
-            for k, keys, instance in self.cut_at_resume:
-                self.ways.instances[k] = instance
-                for key in keys:
-                    self.ways.sets[key] = self.ways.sets[key][0], instance
-            for key in self.ways.followers:
-                inputs = self.ways.sets[key][1].following
-                inputs.update((name, replaced[way]) for name, way in inputs.items() if way in replaced)
+            self.ways.replace(self.cut_at_resume)
             self.moved.update(self.saved_arrival[1])
             self.saved_arrival = None
             self.cut_at_resume.clear()

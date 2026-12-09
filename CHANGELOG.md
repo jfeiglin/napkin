@@ -1012,6 +1012,18 @@ of the engine after the repair. Each item below names its package of work.
   same steps (the piece of the recorder, the time of the next contact); that is one function
   (`HeldLines._restarted`). A checkpoint has the same bytes: the saved names of each method are
   the same. The answers are the same, bit for bit (D2).
+- **The registries of the ways change in one module.** The run keeps registries of its sets and
+  of the instances of their methods (`timeline/ways.py` `Ways`: the instance of each set, the
+  instances, the sets that follow another, the time of the last sample of an instance, the
+  solver, the last answer and the references of each declared solver). Five other modules wrote
+  them: the restore of a checkpoint repeated the steps of a new instance, the projection of a
+  stop copied two of them, the end of an arrival replaced instances, a declared solver wrote
+  its solver and its answer, the former wrote a reference, and an instance wrote the time of its
+  sample when it published. Each of these changes is now a method of `Ways` (`restore_sets`,
+  `restore_instance`, `restore_solvers`, `projection`, `replace`, `solver`, `answered`, `refer`,
+  and the sample in `Ways.publish`), and a new instance and a restored one enter the registries
+  through one function (`_enrol`). A rule fails when another module writes a registry
+  (`tests/architecture/test_single_homes.py`). The answers are the same, bit for bit (D3).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

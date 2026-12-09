@@ -356,8 +356,6 @@ class Way(ABC):
                 else sum(run.published.get(f'{c}.actual_rate', 0.0) for c in run.plan.incident(store, side))
             )
             run.published[f'{store}.{side}.actual_rate'] = total
-        if self.sample_on_read:
-            run.ways.sampled[self.key] = t
 
 
 class MovingTransfers(Way):

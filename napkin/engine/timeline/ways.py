@@ -53,11 +53,13 @@ from __future__ import annotations
 import heapq
 import math
 from bisect import insort
+from copy import copy, deepcopy
 from dataclasses import replace
 
 from ...core import expr as nodes
 from ...core.fold import walked
 from ..failures import InternalFault, SimulationError
+from ..solve import Solver
 from .component import ComponentWay
 from .declared import DeclaredWay, MovingDeclared
 from .family import Family
@@ -154,7 +156,11 @@ class Ways:
         return way is not None and (way.holds_rates or name in way.held_rates)
 
     def publish(self, instance, t, incoming=False, flows=None):
+        """An instance publishes its answers at time t (`Way.publish`). One whose answers a read
+        samples (`sample_on_read`) has its sample of that time."""
         instance.publish(t, incoming, flows)
+        if instance.sample_on_read:
+            self.sampled[instance.key] = t
 
     def shared_value(self, name):
         """A numeric answer of the last sharing. An installed moving set samples just once at this
@@ -688,8 +694,8 @@ class Ways:
             self.readers.setdefault(name, set()).add(key)
         return key
 
-    def _hold(self, instance, keys):
-        """An instance holds its sets, and starts."""
+    def _enrol(self, instance, keys):
+        """An instance holds its sets: the registries name it."""
         for key in keys:
             self.sets[key] = (self.sets[key][0], instance)
         self.instances.append(instance)
@@ -697,6 +703,84 @@ class Ways:
             self.followers.add(instance.key)
         if instance.samples_at_opening:
             self.moving_solvers[instance.key] = None
+
+    def _hold(self, instance, keys):
+        """An instance holds its sets, and starts."""
+        self._enrol(instance, keys)
         instance.prepare_clock_rates(observe=True)
         instance.begin()
         self.publish(instance, self.run.now)
+
+    # ---- the registries of a run that is made again, of a projection, and of the solvers -------
+    #
+    # Each registry of the sets and of the instances changes in this module, and in no other
+    # (`tests/architecture/test_single_homes.py`): a new set (`build`), one that leaves (`retire`),
+    # and the methods below.
+
+    def restore_sets(self, following, grouped, sets):
+        """The sets of a checkpoint (`saved.py`), each with its own id and its level, before their
+        instances: `following` is the id of the next new set, and `grouped` are the ids of the sets
+        that integrate with others."""
+        self._next, self.grouped = following, set(grouped)
+        for key, level, connected in sets:
+            self._register(connected, level, key)
+
+    def restore_instance(self, instance, keys):
+        """An instance of a checkpoint holds its sets again. It does not start: its state is that of
+        the checkpoint, and the answers that the run published are its sample of the present time."""
+        self._enrol(instance, keys)
+        if instance.sample_on_read:
+            self.sampled[instance.key] = self.run.now
+
+    def restore_solvers(self, references, last, kept):
+        """The registries of the declared solvers of a checkpoint, after its instances: the reference
+        of each stored number, the last answer of each solver (the solver, the signature of its
+        problem, the answer), and a new `solve.Solver` for each solver that the run kept, with the
+        basis of its last answer (None: it kept none)."""
+        self.references = dict(references)
+        self.last = {name: (signature, x) for name, signature, x in last}
+        for name, basis in kept:
+            made = self.kept[name] = Solver(self.plan.configuration.budgets)
+            if basis is not None:
+                made.basis = basis
+
+    def replace(self, cut):
+        """Each instance of `cut` (its place among the instances, the ids of its sets, the instance)
+        takes the place of the one that a checkpoint restored: the instance at the cut of its arrival
+        (`Run.finish_arrival`). A set that follows a replaced instance follows the new one."""
+        replaced = {self.instances[k]: instance for k, _, instance in cut}
+        for k, keys, instance in cut:
+            self.instances[k] = instance
+            for key in keys:
+                self.sets[key] = self.sets[key][0], instance
+        for key in self.followers:
+            inputs = self.sets[key][1].following
+            inputs.update((name, replaced[way]) for name, way in inputs.items() if way in replaced)
+
+    def projection(self, run, memo):
+        """The ways of a projection `run` of the run (`saved.at_stop`): they name `run`, and hold a
+        copy of each instance. `memo` holds what a copy shares with the run, and an instance that
+        needs no copy as itself (`copy.deepcopy`). The other registries are those of the run."""
+        view = copy(self)
+        view.run = run
+        view.instances = [deepcopy(way, memo) for way in self.instances]
+        view.sets = {key: (connected, memo[id(way)]) for key, (connected, way) in self.sets.items()}
+        return view
+
+    def solver(self, name):
+        """The `solve.Solver` that the run keeps for the declared solver `name`: made at its first
+        solve, or for a checkpoint, and kept from one solve to the next."""
+        kept = self.kept.get(name)
+        if kept is None:
+            kept = self.kept[name] = Solver(self.plan.configuration.budgets)
+        return kept
+
+    def answered(self, name, signature, x):
+        """The declared solver `name` answered the problem of `signature` with `x`: its last answer,
+        which a problem of the same signature takes with no solve."""
+        self.last[name] = (signature, x)
+
+    def refer(self, name, reference):
+        """The reference of a stored number that a solver determines: its value when the solver first
+        reads it, or when the solver takes it as an unknown of its own."""
+        self.references[name] = reference

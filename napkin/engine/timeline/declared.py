@@ -67,7 +67,7 @@ from ..continuous import dense, integrate, loop
 from ..continuous.transfers import HeldAmounts, MovingAmounts
 from ..failures import InternalFault, SimulationError
 from ..numerics import HIGHS_FEASIBILITY
-from ..solve import INFEASIBLE, SolveFailure, Solver
+from ..solve import INFEASIBLE, SolveFailure
 from ..surfaces import (
     REPEL,
     REST,
@@ -167,7 +167,7 @@ class DeclaredWay(HeldLines):
         if last is not None and last[0] == signature:
             return *self._values(arrays, last[1]), arrays, traced
         x = self._solved(t, problem, arrays)
-        self.run.ways.last[self.declared.id] = (signature, x)
+        self.run.ways.answered(self.declared.id, signature, x)
         return *self._values(arrays, x), arrays, traced
 
     def _formed(self, t, lower, upper):
@@ -222,9 +222,7 @@ class DeclaredWay(HeldLines):
     def _solved(self, t, problem, arrays):
         """The answer of a problem by the selection order, on the solver that the run keeps."""
         run, declared = self.run, self.declared
-        kept = run.ways.kept.get(declared.id)
-        if kept is None:
-            kept = run.ways.kept[declared.id] = Solver(self.plan.configuration.budgets)
+        kept = run.ways.solver(declared.id)
         try:
             found = kept.solve(problem)
         except SolveFailure as failure:
@@ -365,7 +363,7 @@ class DeclaredWay(HeldLines):
         )
         low, high = one_low | pinned, one_high | pinned
         signature, x, (flows, results) = solved['answer']
-        ways.last[sid] = (signature, x)
+        ways.answered(sid, signature, x)
         self._trace_answer(t, solved['traced'], solved=True)
         return (flows, results), low, high, solved['arrays']
 

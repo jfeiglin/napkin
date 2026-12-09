@@ -3,6 +3,9 @@
 (The operations that the methods that move share have their rule with the other rules of the classes
 of the methods: `tests/architecture/test_ways.py`.)
 
+- The registries of the sets and of the instances of a run (`Ways`: which instance holds a set,
+  which set holds a name, the solvers that the run keeps, ...) change in `timeline/ways.py` and in
+  no other module: a new set, a restored one and a projection pass the same methods.
 - A line of a store starts again at one place (`HeldLines._restarted`): the recorder takes its piece
   and its next contact is due there, for the lines and for a declared solver whose problem holds.
 - The errors that the read of an expression of the program raises at a state that cannot read it
@@ -17,6 +20,26 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / 'napkin' / 'engine'
 FAILURES = ENGINE / 'failures.py'
+WAYS = ENGINE / 'timeline' / 'ways.py'
+# The methods of a list, a dict or a set that change it.
+CHANGES = {
+    'add',
+    'append',
+    'clear',
+    'difference_update',
+    'discard',
+    'extend',
+    'insert',
+    'intersection_update',
+    'pop',
+    'popitem',
+    'remove',
+    'reverse',
+    'setdefault',
+    'sort',
+    'symmetric_difference_update',
+    'update',
+}
 
 # What the read of an expression raises at a state that cannot read it (`failures.UNREAD`).
 UNREAD = {'ExpressionError', 'TypeError', 'ValueError', 'ArithmeticError', 'LookupError'}
@@ -65,6 +88,114 @@ def test_the_reader_of_the_calls_names_the_function_of_each():
         '    def two(self):\n        def inner():\n            lines.reaches(3, 4)\n        return reaches(5)\n'
     )
     assert _calls(tree, 'reaches') == [(3, 'one'), (6, 'inner')]
+
+
+def _registries():
+    """The registries of `Ways`: each attribute that its constructor makes, but the run and the plan."""
+    tree = ast.parse(WAYS.read_text(encoding='utf-8'))
+    (ways,) = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'Ways']
+    (made,) = [node for node in ways.body if isinstance(node, ast.FunctionDef) and node.name == '__init__']
+    return {
+        node.attr
+        for node in ast.walk(made)
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.ctx, ast.Store)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == 'self'
+    } - {'run', 'plan'}
+
+
+def _registry(node, names, aliases):
+    """The registry of `Ways` that an expression names, below any index: `x.ways.sets`, `ways.sets`,
+    or a local name that the function gave one (`aliases`). None for any other expression."""
+    while isinstance(node, ast.Subscript):
+        node = node.value
+    if isinstance(node, ast.Name):
+        return aliases.get(node.id)
+    if isinstance(node, ast.Attribute) and node.attr in names:
+        base = node.value
+        if (isinstance(base, ast.Name) and base.id == 'ways') or (
+            isinstance(base, ast.Attribute) and base.attr == 'ways'
+        ):
+            return node.attr
+    return None
+
+
+def _registry_writes(tree, names):
+    """(line, the registry) of each place of a module that changes a registry of `Ways`: an assignment
+    of it or of an item of it, a deletion, or a call of a method that changes it; also through a local
+    name that holds it."""
+    found = []
+    functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)]
+    for scope in [tree, *functions]:
+        aliases = {}
+        for node in ast.walk(scope):
+            if isinstance(node, ast.Assign):
+                held = _registry(node.value, names, {}) if isinstance(node.value, ast.Attribute) else None
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and held is not None:
+                        aliases[target.id] = held
+        for node in ast.walk(scope):
+            targets = ()
+            if isinstance(node, ast.Assign | ast.Delete):
+                targets = node.targets
+            elif isinstance(node, ast.AugAssign | ast.AnnAssign):
+                targets = (node.target,)
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in CHANGES
+                and (held := _registry(node.func.value, names, aliases)) is not None
+            ):
+                found.append((node.lineno, held))
+            for target in targets:
+                for each in target.elts if isinstance(target, ast.Tuple | ast.List) else (target,):
+                    if isinstance(each, ast.Name):
+                        continue  # a local name takes a registry: the alias, which the calls above read
+                    held = _registry(each, names, aliases)
+                    if held is not None:
+                        found.append((node.lineno, held))
+    return sorted(set(found))
+
+
+def test_the_registries_of_the_ways_change_in_their_module_only():
+    names = _registries()
+    assert {'sets', 'set_of', 'instances', 'kept', 'last', 'references', 'sampled'} <= names
+    found = _where(
+        (path, _registry_writes(tree, names))
+        for path in sorted((ROOT / 'napkin').rglob('*.py'))
+        if path != WAYS
+        for tree in [ast.parse(path.read_text(encoding='utf-8'))]
+    )
+    assert found == {}
+
+
+def test_the_reader_of_the_registries_sees_each_form_of_a_change():
+    names = {'sets', 'last', 'instances', 'followers'}
+    tree = ast.parse(
+        'def one(run, ways):\n'
+        '    ways.sets[1] = 2\n'
+        '    run.ways.last = {}\n'
+        '    run.ways.instances.append(3)\n'
+        '    del self.run.ways.sets[4]\n'
+        '    a, ways.followers = 5, set()\n'
+        'def two(run):\n'
+        '    held = run.ways.last\n'
+        '    held[6] = 7\n'
+        '    held.update(x=8)\n'
+        'def reads(run, ways):\n'
+        '    seen = ways.sets\n'
+        '    return seen.get(9), run.ways.last[10], len(ways.instances), other.sets.append(11)\n'
+    )
+    assert _registry_writes(tree, names) == [
+        (2, 'sets'),
+        (3, 'last'),
+        (4, 'instances'),
+        (5, 'sets'),
+        (6, 'followers'),
+        (9, 'last'),
+        (10, 'last'),
+    ]
 
 
 def _listed(tree, names):
