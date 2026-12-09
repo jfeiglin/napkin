@@ -18,7 +18,7 @@ from ...core import derivatives, expr, intervals, ops
 from ...core.comparisons import against
 from ...core.errors import ExpressionError
 from ..failures import SimulationError
-from ..numerics import PROOF_HALVINGS
+from ..numerics import EPSILON, PROOF_HALVINGS, STAGE_BASIS_HALF
 from .scipy_adapter import C, retry_shorter, shortest_step, snapshot
 from .transfers import _WEIGHTS
 
@@ -223,8 +223,8 @@ def _stage_range(stages, a, b):
     if c2 and a < -c1 / (2 * c2) < b:
         points.append(-c1 / (2 * c2))
     values = [c0 + x * (c1 + x * c2) for x in points]
-    spread = 2.5 * max(high - low for low, high in stages)
-    spread += 16 * math.ulp(1.0) * float(np.sum(np.abs(_WEIGHTS) @ np.abs(middles)))
+    spread = STAGE_BASIS_HALF * max(high - low for low, high in stages)
+    spread += 16 * EPSILON * float(np.sum(np.abs(_WEIGHTS) @ np.abs(middles)))
     if not all(map(math.isfinite, (*values, spread))):
         return intervals.WHOLE
     return min(values) - spread, max(values) + spread

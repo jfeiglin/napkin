@@ -1056,6 +1056,20 @@ of the engine after the repair. Each item below names its package of work.
   when a module asks an error for a `kind`, and when a second place asks an output for `Q`
   (`tests/architecture/test_single_homes.py`). The answers are the same, bit for bit, also
   those of a run that spends its budget (D6).
+- **A function of the engine writes no tolerance.** The rule of the numbers of the engine read
+  the names at the level of a module only, so a tolerance written inside a function passed it.
+  The rule now reads each function and each class: a float there is a plain number of
+  arithmetic (0, 1/2, 1, 2), a number of a formula of mathematics that the rule lists with its
+  formula (three), or it has a name in `engine/numerics.py`. Sixteen numbers of functions got
+  their names (the margin and the floor of the next step, the bound of the basis of the stages,
+  the tolerance of the quadrature of a rate, the limit of the series of the integrals of exp and
+  of a finite exp, the tolerance of the exact search of rule E, the step and the orders of the
+  weights of the distance stage, the floor and the default of the tolerance of a fit, the
+  roundoff of a seam of the record, the end of a series of a moment), and the confidence of an
+  interval that a caller does not choose has one name (`estimators.CONFIDENCE`, written seven
+  times before). The roundoff of a float is `numerics.EPSILON` in each function: four functions
+  asked the float type for it. Each number has the value that it had: the answers are the
+  same, bit for bit (D7).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

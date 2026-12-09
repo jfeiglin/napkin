@@ -63,7 +63,7 @@ from scipy.optimize import brentq
 from ..core.errors import digits
 from .continuous.dense import is_step
 from .failures import SimulationError
-from .numerics import DIFFERENCE_ROUNDOFF, PREDICTION_HALVINGS, ROOT_TOLERANCE
+from .numerics import DIFFERENCE_ROUNDOFF, EPSILON, PREDICTION_HALVINGS, ROOT_TOLERANCE
 
 # How a change is placed (see the module).
 ROOT, OUTSIDE, CROSSING = 'root', 'outside', 'crossing'
@@ -474,7 +474,7 @@ def _turns(c, b, a):
     if aa == 0:
         return ((-cc / (2 * bb), b > 0),) if bb else ()
     discriminant = bb * bb - aa * cc
-    if abs(discriminant) <= 8 * math.ulp(1.0) * (bb * bb + abs(aa * cc)):
+    if abs(discriminant) <= 8 * EPSILON * (bb * bb + abs(aa * cc)):
         # A double root of the derivative is a stationary inflection, not a turn.
         exact = Fraction(b) ** 2 - 3 * Fraction(a) * Fraction(c)
         if exact <= 0:
@@ -517,7 +517,7 @@ def _signed(initial, level, sign, c, b, a):
         nonlocal exact_d
         value = ((a * x + b) * x + c) * x + d
         size = ((abs(a) * x + abs(b)) * x + abs(c)) * x + abs(d)
-        if abs(value) > 8 * math.ulp(1.0) * size:
+        if abs(value) > 8 * EPSILON * size:
             return value
         if exact_d is None:
             # Subtracting a small nonzero bound from a much larger initial
@@ -624,9 +624,7 @@ def bound_crossings(output, start, end, rows, levels, directions, bands=None, *,
     # moving rows (including ones whose accepted endpoint certifies a contact).
     # A row in its band can leave it past its face: its band widens the enclosure.
     reach = np.abs(coefficients).sum(axis=1)
-    nearby = (reach > 0) & (
-        np.abs(offsets) <= np.nextafter((reach + bands) * (1 + 4 * math.ulp(1.0)), np.inf)
-    )
+    nearby = (reach > 0) & (np.abs(offsets) <= np.nextafter((reach + bands) * (1 + 4 * EPSILON), np.inf))
     final = None
     if accepted_end is not None:
         final = (np.asarray(accepted_end)[rows] - levels) * directions

@@ -84,7 +84,7 @@ from ..continuous.scipy_adapter import C, end_at, step_solution
 from ..continuous.transfers import CollocationRates, MovingAmounts, radau_amount
 from ..failures import InternalFault, SimulationError
 from ..locate import ARRIVAL, CROSSING, OUTSIDE, Line, first_change, rule
-from ..numerics import SUM_ROUNDOFF, bound_band
+from ..numerics import FIT_LEAST_TOLERANCE, FIT_RATE_TOLERANCE, SUM_ROUNDOFF, bound_band
 from ..requests import within_band
 from ..surfaces import (
     REPEL,
@@ -2467,14 +2467,14 @@ class Sparse(MovingTransfers, Way):
                 times = solution.t_old + solution.h * np.concatenate(([0.0], C))
                 columns = collocated(solution.t_old, solution.h, states(times))
             else:
-                tolerance = np.maximum(self.atol[self.kept_stores], 1e-300)
+                tolerance = np.maximum(self.atol[self.kept_stores], FIT_LEAST_TOLERANCE)
                 columns = fitted(states, start, end, tolerance, [self.stores[k] for k in self.kept_stores])
             for k, rows in zip(self.kept_stores, columns, strict=True):
                 yield self.stores[k], rows
 
         if self.kept_flows and not self._composed():
             tolerance = np.array(
-                [self.recorder.tolerance.get(self.recorded[k], 1e-9) for k in self.kept_flows]
+                [self.recorder.tolerance.get(self.recorded[k], FIT_RATE_TOLERANCE) for k in self.kept_flows]
             )
             if samples is not None:
                 rows = np.array([sample[1][self.kept_flows] for sample in samples])

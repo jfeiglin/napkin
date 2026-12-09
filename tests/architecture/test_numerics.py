@@ -10,6 +10,12 @@ has no line of text or no reader, when a module other than config.py computes th
 factor, when a reader fits by other settings than its run's, and when a module reads the amount
 tolerance of a run (`Run.amount_tolerance`) as a band.
 
+The same holds inside a function and a class. A float that a function of the engine writes is one
+of the plain numbers of arithmetic (0, 1/2, 1, 2), or a number of a formula of mathematics that
+`MATHEMATICS` gives with its reason; every other float there is a tolerance or a limit, and has its
+name in numerics.py. The roundoff of a float is `numerics.EPSILON`: no other module asks the float
+type for it. (An integer in a function is outside this rule: a count, an index, a coefficient.)
+
 A number is a numeric literal, arithmetic of numbers, a value of the float type (`np.finfo(float).eps`,
 `sys.float_info.epsilon`), a mathematical constant (`math.pi`, `math.inf`), a call of `float`, `int`,
 `Fraction`, `Decimal`, `sqrt`, `log` or `exp` on numbers, a name of another number (also one that the
@@ -34,6 +40,7 @@ CODE = 'a code, not a quantity'
 ELSEWHERE = {
     'napkin.engine.continuous.kernels._PADE': 'the coefficients of the [13/13] Pade approximant of exp',
     'napkin.engine.continuous.kernels._THETA': 'the largest norm for which that approximant holds (Higham)',
+    'napkin.engine.estimators.CONFIDENCE': 'the confidence of an interval where the caller chooses none',
     'napkin.engine.expectations.PERCENTILES': 'the percentiles that a summary shows',
     'napkin.engine.solve.kept.DUAL_SIMPLEX': CODE + ': an option value of HiGHS',
     'napkin.engine.solve.kept.PRIMAL_SIMPLEX': CODE + ': an option value of HiGHS',
@@ -56,6 +63,31 @@ ELSEWHERE = {
     'napkin.engine.timeline.network.LEG': CODE + ': the role of a connection',
     'napkin.engine.timeline.trees.REBUILD_SHARE': 'speed alone: either way of a change gives the same tree',
 }
+
+# The floats that a function may write with no name: the plain numbers of arithmetic.
+PLAIN = {0.0, 0.5, 1.0, 2.0}
+# The other floats that functions of the engine write, which are numbers of a formula of mathematics
+# and no tolerance: (module, function, value) and the formula. A new float of a function goes in
+# numerics.py, or in this list with its formula.
+MATHEMATICS = {
+    (
+        'napkin.engine.continuous.loop',
+        'next_limit',
+        0.25,
+    ): 'a fourth root: the difference of a step grows as the fourth power of its length',
+    (
+        'napkin.engine.timeline.chance',
+        'described',
+        12.0,
+    ): 'the variance of a uniform distribution is the square of its width over 12',
+    (
+        'napkin.engine.solve.distance',
+        'solve',
+        10.0,
+    ): 'the base of a power of ten: the regularization follows the decimal order of the residual',
+}
+# The ways to ask the float type for its roundoff at 1, which is `numerics.EPSILON`.
+ROUNDOFF = {'math.ulp(1.0)', 'math.ulp(1)', 'np.spacing(1.0)', 'np.spacing(1)', 'numpy.spacing(1.0)'}
 
 CALLS = {'float', 'int', 'Fraction', 'Decimal', 'sqrt', 'log', 'exp'}
 CONSTANTS = {'math.pi', 'math.e', 'math.tau', 'math.inf', 'np.pi', 'np.e', 'np.inf'}
@@ -159,6 +191,70 @@ def test_the_engine_defines_its_numbers_in_numerics():
     }
     assert sorted(found - set(ELSEWHERE)) == []
     assert sorted(set(ELSEWHERE) - found) == []  # a name that is gone leaves the list too
+
+
+def _written(tree):
+    """(line, the innermost function or class that holds it, value) of each float that a module writes
+    inside a function or a class."""
+    found = []
+
+    def visit(node, inside):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            inside = node.name
+        if inside is not None and isinstance(node, ast.Constant) and isinstance(node.value, float):
+            found.append((node.lineno, inside, node.value))
+        for child in ast.iter_child_nodes(node):
+            visit(child, inside)
+
+    visit(tree, None)
+    return found
+
+
+def _roundoffs(tree):
+    """The lines of a module that ask the float type for its roundoff at 1."""
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and ast.unparse(node) in ROUNDOFF:
+            found.append(node.lineno)
+        asks = isinstance(node, ast.Attribute) and node.attr in ('eps', 'epsilon')
+        if asks and ast.unparse(node).startswith(('np.finfo(', 'numpy.finfo(', 'sys.float_info.')):
+            found.append(node.lineno)
+    return sorted(found)
+
+
+def _trees():
+    for path in sorted(ENGINE.rglob('*.py')):
+        if path != HOME:
+            yield path, ast.parse(path.read_text(), str(path))
+
+
+def test_a_function_of_the_engine_writes_no_tolerance():
+    found = {}
+    for path, tree in _trees():
+        for line, inside, value in _written(tree):
+            if value not in PLAIN:
+                found.setdefault((_module(path), inside, value), []).append(line)
+    assert {key: lines for key, lines in found.items() if key not in MATHEMATICS} == {}
+    assert sorted(set(MATHEMATICS) - set(found)) == []  # a number that is gone leaves the list too
+
+
+def test_the_roundoff_of_a_float_is_asked_in_numerics_only():
+    found = {str(path.relative_to(ROOT)): lines for path, tree in _trees() if (lines := _roundoffs(tree))}
+    assert found == {}
+
+
+def test_the_scan_finds_a_float_and_a_roundoff_inside_a_function():
+    tree = ast.parse(
+        'NEAR = 1e-12\n'
+        'def close(a, b, tolerance=1e-9):\n'
+        '    return abs(a - b) <= max(tolerance, 4 * math.ulp(1.0)) * 0.5\n'
+        'class Fit:\n'
+        '    rtol = 1e-6\n'
+        '    def band(self, size):\n'
+        '        return size * np.finfo(float).eps + sys.float_info.epsilon + math.ulp(size)\n'
+    )
+    assert _written(tree) == [(2, 'close', 1e-9), (3, 'close', 1.0), (3, 'close', 0.5), (5, 'Fit', 1e-6)]
+    assert _roundoffs(tree) == [3, 7, 7]
 
 
 def test_the_scan_finds_a_number_outside_numerics():

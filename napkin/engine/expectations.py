@@ -68,7 +68,7 @@ def _numbers(values):
     return np.asarray([float(value) for value in values], dtype=float)
 
 
-def mean(values, confidence=0.95):
+def mean(values, confidence=estimators.CONFIDENCE):
     """The mean of the samples, with Student's interval (`Estimate`)."""
     x = _numbers(values)
     if len(x) == 1:
@@ -77,7 +77,7 @@ def mean(values, confidence=0.95):
     return Estimate(found['mean'], found['low'], found['high'], confidence, len(x))
 
 
-def quantile(values, p, confidence=0.95):
+def quantile(values, p, confidence=estimators.CONFIDENCE):
     """The quantile `p` (0 < p < 1) of the samples, type 7, with the interval of two order statistics
     (`Estimate`; no interval when the samples are too few for the confidence)."""
     x = _numbers(values)
@@ -88,7 +88,7 @@ def quantile(values, p, confidence=0.95):
     return Estimate(value, found['low'], found['high'], confidence, len(x))
 
 
-def exceedance(values, threshold, confidence=0.95):
+def exceedance(values, threshold, confidence=estimators.CONFIDENCE):
     """The share of the samples above `threshold`, with its Clopper-Pearson interval (`Estimate`): the
     bounds of the share p at which k of n samples above the value, or more (for the low bound) and k or
     fewer (for the high bound), would be as likely as the half of the error, 0 and 1 at the ends."""
@@ -107,7 +107,7 @@ def exceedance(values, threshold, confidence=0.95):
     return Estimate(k / n, low, high, confidence, n)
 
 
-def summary(values, central, confidence=0.95):
+def summary(values, central, confidence=estimators.CONFIDENCE):
     """The summary of one value over the samples (`Summary`). A yes/no counts as 1 or 0, so its mean is
     the share of the samples in which it holds; a text, or a value that one sample could not give
     (`Unavailable`), leaves the value without a summary."""

@@ -24,6 +24,7 @@ from ...core.fold import walked
 from ...core.literals import Literals, node_parts
 from ...core.units import rational
 from ..failures import InternalFault, SimulationError
+from ..numerics import QUADRATURE_RELATIVE
 from .scipy_adapter import C, newton_norm, newton_tolerance, watch_rates
 
 
@@ -120,10 +121,17 @@ def certified_amount(rate, a, b, label, points=()):
     inner = sorted({float(at) for at in points if a < at < b})
     if inner:
         answer = quad(
-            rate, a, b, epsabs=0, epsrel=1e-13, full_output=True, points=inner, limit=50 + 2 * len(inner)
+            rate,
+            a,
+            b,
+            epsabs=0,
+            epsrel=QUADRATURE_RELATIVE,
+            full_output=True,
+            points=inner,
+            limit=50 + 2 * len(inner),
         )
     else:
-        answer = quad(rate, a, b, epsabs=0, epsrel=1e-13, full_output=True)
+        answer = quad(rate, a, b, epsabs=0, epsrel=QUADRATURE_RELATIVE, full_output=True)
     if len(answer) > 3:
         raise SimulationError(f'{label}: {answer[3]}', kind='transfer_uncertified')
     parts = answer[2]

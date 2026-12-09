@@ -16,8 +16,11 @@ import math
 import numpy as np
 from scipy import stats
 
+# The confidence of an interval where the caller chooses none.
+CONFIDENCE = 0.95
 
-def mean_interval(values, confidence=0.95):
+
+def mean_interval(values, confidence=CONFIDENCE):
     """{mean, se, low, high, n} of independent samples of one distribution. The interval is
     Student's: it has the confidence that it says when the mean of n samples is close to normal."""
     x = np.asarray(values, dtype=float)
@@ -29,7 +32,7 @@ def mean_interval(values, confidence=0.95):
     return {'mean': mean, 'se': se, 'low': mean - half, 'high': mean + half, 'n': n}
 
 
-def quantile_interval(values, p, confidence=0.95):
+def quantile_interval(values, p, confidence=CONFIDENCE):
     """{low, high, ranks, coverage} for the quantile `p` (0 < p < 1) of the distribution of
     independent samples: two of the sorted values, of the ranks (l, u) from 1, such that the
     quantile is between them with at least `confidence`. It holds for every continuous

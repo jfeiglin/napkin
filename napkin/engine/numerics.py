@@ -106,6 +106,10 @@ STEP_AIM = 0.25
 # intervals that costs more evaluations of the field than the steps that it saves.
 STEP_WORTH = 2.0
 """A step longer than the check interval is worth its reads from this many intervals (`next_limit`)."""
+STEP_MARGIN = 0.9
+"""The next step is this part of the step that would bring its difference to STEP_AIM (`next_limit`)."""
+STEP_LEAST_DIFFERENCE = 1e-6
+"""The least difference of a step that `next_limit` divides by: a smaller one lengthens the step no more."""
 STEP_LONGEST_WAIT = 32
 """The most steps of the check interval that the solver takes before it tries a longer step again."""
 # With the default crossing, a stalled segment has moved less than 1e-5 h in that many steps. This is
@@ -138,6 +142,17 @@ PREDICTION_HALVINGS = 4096
 """The most halvings of one step that the prediction of a comparison reads."""
 JUST_AFTER = 1e-6
 """The hours after now at which a condition is read "just after"."""
+# The rates of a step are known in an interval at each of its three stages. The quadratic through
+# them is within the half-widths of the intervals times the sum of the absolute values of the
+# Lagrange basis, which is below 5 on the step.
+STAGE_BASIS_HALF = 2.5
+"""Half the bound of the sum of the absolute Lagrange basis values of the stages of a step (`rate_guard`)."""
+QUADRATURE_RELATIVE = 1e-13
+"""The relative tolerance of the quadrature of a rate over a step (`transfers.certified_amount`)."""
+EXPONENT_SERIES = 1e-3
+"""Below this size of their exponent, the integrals of exp over a piece take their series (`dense`)."""
+EXP_FINITE = 709.0
+"""exp of a float below this is finite; from it on, `dense._expm1` gives infinity."""
 
 # Local sharing (`sharing`, `timeline.network`).
 
@@ -150,6 +165,8 @@ SHARING_SWEEPS = 2000
 """The most sweeps of the iteration of one group of rule E (`sharing.general`)."""
 SHARING_AGREE = 1e-9
 """Two answers of a group of rule E that differ by less than this part of its largest value are one."""
+SHARING_EXACT_PART = 1e-9
+"""The tolerance of the exact search of rule E in floats: this part of 1 plus the sum of its numbers."""
 # A step of the exact search of rule E (a term that a flow tries, a solve of the levels of a leaf) takes
 # 10 to 70 microseconds, so that the search of one part takes at most about a third of a second. Past the
 # limit, the part takes the state that its sweeps reach, with a note (`sharing._swept`).
@@ -191,7 +208,9 @@ DISTANCE_FIRST_WEIGHT = 1.0
 DISTANCE_LAST_WEIGHT = 1e-3
 """The last proximal weight of a coordinate (`solve.distance`)."""
 DISTANCE_SETTLED_STEPS = 3
-"""A proximal problem solved in this many Newton steps lowers the weight tenfold (`solve.distance`)."""
+"""A proximal problem solved in this many Newton steps lowers the weight (`solve.distance`)."""
+DISTANCE_WEIGHT_STEP = 10.0
+"""The proximal weight falls by this factor each time that it is lowered (`solve.distance`)."""
 DISTANCE_MET = 1e-9
 """A row is met when its residual is below this times (1 + the size of its terms) (`solve.distance`)."""
 DISTANCE_FIXED_MET = 1e-6
@@ -202,6 +221,8 @@ DISTANCE_BOUND_WEIGHT = 1e8
 """A coordinate at a bound weighs (1 + this) times more in the Newton system (`solve.distance`)."""
 DISTANCE_REGULARIZATION = 1e-14
 """The regularization of the Newton system (`solve.distance`)."""
+DISTANCE_LM_ORDERS = (-14, -4)
+"""The decimal orders between which the Levenberg-Marquardt regularization follows the residual."""
 DISTANCE_REFINEMENTS = 2
 """The steps of iterative refinement of a solve by LDL' (`solve.distance`)."""
 DISTANCE_LDL_ERROR = 1e-10
@@ -223,11 +244,19 @@ FIT_MOST_CUTS = 4096
 # within about r times that spacing.
 FIT_SAMPLED = 4
 """The spacings of a float time, times the rate of the value, that a check of a fit allows."""
+FIT_LEAST_TOLERANCE = 1e-300
+"""The least tolerance of the fit of a stock: the tolerance of a stock of size zero is zero."""
+FIT_RATE_TOLERANCE = 1e-9
+"""The tolerance of the fit of a rate for which the recorder holds none (`Sparse._record`)."""
+SEAM_ROUNDOFF = 1e-12
+"""Two fitted pieces change a value at their seam only past this part of the larger of 1 and the value."""
 
 # Distributions (`timeline.chance`).
 
 TAIL_DEPTH = 50.0
 """A tail's density counts until it falls by e^-TAIL_DEPTH: no moment then changes by a part in 1e20."""
+SERIES_DONE = 1e-17
+"""A series of a moment of a distribution ends at a term below this part of its sum (`chance._excess`)."""
 
 # Studies (`sampling`).
 

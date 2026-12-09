@@ -103,10 +103,12 @@ from ..numerics import (
     DISTANCE_FIXED_MET,
     DISTANCE_LAST_WEIGHT,
     DISTANCE_LDL_ERROR,
+    DISTANCE_LM_ORDERS,
     DISTANCE_MET,
     DISTANCE_REFINEMENTS,
     DISTANCE_REGULARIZATION,
     DISTANCE_SETTLED_STEPS,
+    DISTANCE_WEIGHT_STEP,
     EXACT_DENSE,
     EXACT_MET,
 )
@@ -270,7 +272,7 @@ def nearest(A, row_lower, row_upper, lower, upper, target, weight, steps, superl
         if taken >= steps or outer >= steps:
             raise Unconverged(taken, residual)
         if used <= DISTANCE_SETTLED_STEPS and eps > DISTANCE_LAST_WEIGHT:
-            eps = max(DISTANCE_LAST_WEIGHT, eps / 10.0)
+            eps = max(DISTANCE_LAST_WEIGHT, eps / DISTANCE_WEIGHT_STEP)
             dual.weigh(np.where(prox, eps, dual.w))
     z = _exact(E, e, zl, zu, dual.w, c, prox, np.r_[np.full(nf, -1), loose], z, tolerance)
     x[free] = z[:nf]
@@ -474,7 +476,9 @@ class _Dual:
             # Levenberg-Marquardt: delta follows the residual, a power of ten, so that one
             # factorization serves while the free set and delta stay
             delta = (
-                10.0 ** np.clip(np.ceil(np.log10(size)) - 2, -14, -4) if self.lm else DISTANCE_REGULARIZATION
+                10.0 ** np.clip(np.ceil(np.log10(size)) - 2, *DISTANCE_LM_ORDERS)
+                if self.lm
+                else DISTANCE_REGULARIZATION
             )
             key = (free.tobytes(), delta)
             if self.factor is None or self.factor[0] != key:

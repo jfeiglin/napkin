@@ -36,7 +36,7 @@ import numpy as np
 from ...distributions import FAMILIES, PERT_WEIGHT, quantile
 from ...program.config import MEDIAN
 from ..failures import SimulationError
-from ..numerics import TAIL_DEPTH
+from ..numerics import SERIES_DONE, TAIL_DEPTH
 
 
 def uniform(seed, key):
@@ -147,7 +147,7 @@ def _excess(h):
         term *= h * h / ((2 * k) * (2 * k + 1))  # h^(2k+1) / (2k+1)!
         part = 2 * k * term
         total += part
-        if abs(part) <= 1e-17 * abs(total):
+        if abs(part) <= SERIES_DONE * abs(total):
             return total
         k += 1
 

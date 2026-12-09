@@ -40,6 +40,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..numerics import EXP_FINITE, EXPONENT_SERIES
+
 
 @dataclass(frozen=True, slots=True)
 class Motion:
@@ -180,7 +182,7 @@ def of_exponential(solution, rows, weights):
 def _integrals(m, length):
     """The integral of exp(m σ) over [0, length], and the integral of that integral."""
     x = m * length
-    if abs(x) < 1e-3:
+    if abs(x) < EXPONENT_SERIES:
         # Their series, where the closed forms below lose their digits, each with a bound on the
         # rest of its terms (|x|^3 / 24 e^|x| and |x|^3 / 120 e^|x|), so that each stays above its integral.
         r = abs(x) ** 3
@@ -198,4 +200,4 @@ def _times(factor, bound):
 
 def _expm1(x):
     """exp(x) - 1, and infinity where it overflows."""
-    return math.expm1(x) if x < 709.0 else math.inf
+    return math.expm1(x) if x < EXP_FINITE else math.inf

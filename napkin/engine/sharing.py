@@ -119,7 +119,14 @@ import numpy as np
 
 from . import failures
 from .failures import InternalFault, SearchTooLarge, SimulationError
-from .numerics import SHARING_AGREE, SHARING_SEARCH, SHARING_SETTLED, SHARING_SWEEPS, SUM_ROUNDOFF
+from .numerics import (
+    SHARING_AGREE,
+    SHARING_EXACT_PART,
+    SHARING_SEARCH,
+    SHARING_SETTLED,
+    SHARING_SWEEPS,
+    SUM_ROUNDOFF,
+)
 from .timeline import network
 
 
@@ -1406,7 +1413,7 @@ def _tolerance(model):
     numbers = [x for x in (*model.cap, *model.want) if x is not None and x < math.inf]
     for p in model.points:
         numbers += [abs(w) for w in p.weight] + ([p.amount] if p.amount is not None else [])
-    return 1e-9 * float(1 + sum(numbers))
+    return SHARING_EXACT_PART * float(1 + sum(numbers))
 
 
 class _Search:

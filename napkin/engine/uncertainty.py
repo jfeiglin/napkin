@@ -40,6 +40,7 @@ from functools import partial
 
 from ..program.config import MEDIAN
 from . import expectations
+from .estimators import CONFIDENCE
 from .report import reading_scale, report
 from .sampling import SamplingSettings, sampled
 from .study import run_all
@@ -128,7 +129,7 @@ def monte_carlo(
     settings=None,
     *,
     table=None,
-    confidence=0.95,
+    confidence=CONFIDENCE,
     with_scales=False,
     jobs=1,
     central=None,

@@ -46,7 +46,14 @@ from scipy.integrate import Radau
 from ...core.errors import ExpressionError, digits
 from ...program.config import Numerics
 from ..failures import SimulationError, is_budget
-from ..numerics import STALLED_STEPS, STEP_AIM, STEP_LONGEST_WAIT, STEP_WORTH
+from ..numerics import (
+    STALLED_STEPS,
+    STEP_AIM,
+    STEP_LEAST_DIFFERENCE,
+    STEP_LONGEST_WAIT,
+    STEP_MARGIN,
+    STEP_WORTH,
+)
 from ..solvers import radau_rate
 from . import rate_guard
 from .scipy_adapter import end_at, fast_reads, next_step, restart_newton, retry_shorter, snapshot
@@ -142,7 +149,11 @@ def next_limit(length, far, check, ceiling):
     """The longest step after a step of `length` whose largest difference is `far`: the difference
     grows as the fourth power of the step, so this is the step that brings it to `STEP_AIM`, with a
     margin; the check interval when that is not worth more than the interval; `ceiling` at the most."""
-    longest = 0.9 * length * (STEP_AIM / max(far, 1e-6)) ** 0.25 if math.isfinite(far) else 0.0
+    longest = (
+        STEP_MARGIN * length * (STEP_AIM / max(far, STEP_LEAST_DIFFERENCE)) ** 0.25
+        if math.isfinite(far)
+        else 0.0
+    )
     return min(ceiling, longest) if longest >= STEP_WORTH * check else min(ceiling, check)
 
 

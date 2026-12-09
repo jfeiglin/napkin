@@ -142,7 +142,7 @@ from ..continuous.integrate import corners, switch_layers
 from ..continuous.scipy_adapter import C
 from ..failures import InternalFault, NoValue, SimulationError
 from ..locate import CROSSING, OUTSIDE, crossing_time, first_change
-from ..numerics import FIT_DEGREE, FIT_MOST_CUTS, FIT_RELATIVE, FIT_SAMPLED, FIT_SHORTEST
+from ..numerics import FIT_DEGREE, FIT_MOST_CUTS, FIT_RELATIVE, FIT_SAMPLED, FIT_SHORTEST, SEAM_ROUNDOFF
 from .collections import Members, at_or_below, known
 from .plan import (
     BUILTINS,
@@ -2477,7 +2477,7 @@ class Reader:
             if held or isinstance(before, bool | str) or isinstance(after, bool | str):
                 if before != after:
                     return piece.t
-            elif abs(float(after) - float(before)) > 1e-12 * max(1.0, abs(float(before))):
+            elif abs(float(after) - float(before)) > SEAM_ROUNDOFF * max(1.0, abs(float(before))):
                 return piece.t
         return pieces[0].t
 
