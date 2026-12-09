@@ -264,16 +264,22 @@ def reads(start, end, cap):
     return times
 
 
+def rate_failure(at, problem):
+    """What stops the run where the rates have no value at the time `at`, for the failure `problem` of
+    their evaluation: a `SimulationError` as it is, another failure with the kind `evaluation`."""
+    if isinstance(problem, SimulationError):
+        return problem
+    return SimulationError(f'Rate evaluation failed at {digits(at)} h: {problem}', kind='evaluation')
+
+
 def _shorter(problem, tried, crossing, at):
     """The longest step after `problem` in a step of length `tried` from the time `at`, a failed
     evaluation at a trial state or books that miss the change of the step: half as long. A problem in a
-    step that is not longer than `crossing`, or of the budget of evaluations, stops the run at `at`: a
-    `SimulationError` as it is, another failure with the kind `evaluation`."""
+    step that is not longer than `crossing`, or of the budget of evaluations, stops the run at `at`
+    (`rate_failure`)."""
     if tried > crossing and getattr(problem, 'kind', None) != 'evaluation_budget':
         return tried / 2
-    if isinstance(problem, SimulationError):
-        raise problem
-    raise SimulationError(f'Rate evaluation failed at {digits(at)} h: {problem}', kind='evaluation') from None
+    raise rate_failure(at, problem) from None
 
 
 def accept_step(

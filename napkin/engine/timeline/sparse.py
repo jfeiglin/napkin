@@ -2317,9 +2317,7 @@ class Sparse(MovingTransfers, Way):
             for k, rows in zip(self.kept_stores, columns, strict=True):
                 yield self.stores[k], rows
 
-        if self.kept_flows and not (
-            self.outputs is not None and (self.held_rates or not (self.surfaces or self.stepped))
-        ):
+        if self.kept_flows and not self._composed():
             tolerance = np.array(
                 [self.recorder.tolerance.get(self.recorded[k], 1e-9) for k in self.kept_flows]
             )
@@ -2346,22 +2344,95 @@ class Sparse(MovingTransfers, Way):
             for k, rows in zip(self.kept_flows, columns, strict=True):
                 yield self.recorded[k], rows
 
+    def _composed(self):
+        """Whether the record composes the rates of a step from the histories of what they read, with
+        no sample of the network on the step (`Recorder._rate_interval`): the outputs of a set with no
+        stores, where they hold, or have no switch and no stepped read (`_anchor`)."""
+        return self.outputs is not None and (bool(self.held_rates) or not (self.surfaces or self.stepped))
+
     def _fit_incoming(self, start, end):
-        """A valid fit of the incoming left side, up to the first invalid rate sample."""
+        """The fit of the pending step from start to end for the record (`_record`), as far as the
+        network gives its rates: (the end of the fit, its rows, and the failure of the rates there, or
+        None where the fit reaches `end`). A sample that has no value limits the fit. The first time at
+        which the rates have no value is located once (`_first_failure`), and the span before it is
+        fitted once: a fit never starts again for each failed sample."""
         problem = None
         while end > start:
             try:
                 return end, tuple(self._record(self.pending[2], start, end)), problem
             except _RateSample as failure:
-                # All samples lie strictly before the right endpoint. A failed
-                # sample limits this fit without invalidating an earlier observation.
+                # All samples lie strictly before the right endpoint.
                 if not start <= failure.at < end:
                     raise InternalFault(
                         f'a rate sample at {digits(failure.at)} h, outside the fit from {digits(start)} h '
                         f'to {digits(end)} h'
                     ) from failure
-                end, problem = failure.at, failure.problem.with_traceback(None)
+                end, problem = self._first_failure(start, failure)
         return start, (), problem
+
+    def _first_failure(self, start, failure):
+        """(the first time at which the network gives no rates on the pending step, the failure there),
+        between `start` and the sample that failed (`failure`, a `_RateSample`): the first
+        representable time at which a sample fails, after one at which it has a value, by halving
+        (`locate.first_change`, placed `OUTSIDE`). So each sample of a fit that ends there is before
+        it, and has a value where the rates have none from one time on. A step that has no rates at
+        its start gives its start."""
+        solution, found = self.pending[2], {failure.at: failure.problem}
+
+        def valued(at):
+            """1 where the network gives the rates at the time `at`, and -1 where it has none."""
+            if at not in found:
+                try:
+                    with self._reading_rates():
+                        self.values(at, solution(at))
+                    found[at] = None
+                except (SimulationError, ExpressionError, ArithmeticError) as problem:
+                    found[at] = problem
+            return 1.0 if found[at] is None else -1.0
+
+        first = failure.at
+        if valued(start) < 0:
+            first = start
+        elif first > start:
+            located = first_change(valued, start, first, place=OUTSIDE, accepted=(1.0, -1.0))
+            if located is not None and valued(located) < 0:
+                first = located
+        return float(first), found[first].with_traceback(None)
+
+    def _valued_end(self):
+        """(the end of the pending step, None) where the network gives the rates at that end, and else
+        what `_first_failure` gives from there. This is the one read of the rates of a step that the
+        record composes (`_composed`): as the last node of a step of the solver is at its end."""
+        pending = self.pending
+        try:
+            with self._reading_rates():
+                self.values(pending.end, pending.solution(pending.end))
+        except (SimulationError, ExpressionError, ArithmeticError) as problem:
+            return self._first_failure(pending.start, _RateSample(float(pending.end), problem))
+        return pending.end, None
+
+    def _valid_end(self):
+        """The end of the pending step that no solver made (a set with no stores, a closed form of
+        `component.ComponentWay`), once its record is made (`_incoming_rows`). Such a step reads its
+        rates only for its record, so the fit of the record is what finds a rate that has no value
+        from a time of the step on; where the record composes the rates and reads no sample
+        (`_composed`), a read at the end of the step finds it (`_valued_end`). The step then ends at
+        that time: the run arrives there, as it arrives at the end of the last step that a solver
+        accepts before a rate fails, and the next step, which has no rates at its start, stops the
+        run there (`loop.rate_failure`). Each history ends at the stop: no read of the record
+        follows a piece past it."""
+        end, rows, problem = self._incoming_rows()
+        pending = self.pending
+        if problem is None and self._composed():
+            end, problem = self._valued_end()
+        if problem is None or end >= pending.end:
+            return pending.end
+        if end <= pending.start:
+            raise loop.rate_failure(pending.start, problem) from None
+        self.pending = loop.Step(pending.start, end, pending.solution, np.array(pending.solution(end)), False)
+        self.contacts, self.band_contacts = [], []
+        self._history_end, self._history_rows = end, (end, rows, None)
+        return end
 
     def _incoming_rows(self):
         """Every view of this step reads the same grid and polynomial coefficients. A solver's step
@@ -2637,7 +2708,7 @@ class Sparse(MovingTransfers, Way):
             end = min((at for at, _, _ in self.contacts), default=until)
             self.pending = loop.Step(self.t, end, lambda at: self.y, self.y, bool(self.contacts))
             self._history_span()
-            return end
+            return self._valid_end()
         if self.solver is None:
             self._start()
             self._pay_decision()
@@ -2649,7 +2720,7 @@ class Sparse(MovingTransfers, Way):
                 self.pending, self.contacts = closed
                 self.band_contacts = []
                 self._history_span()
-                return self.pending.end
+                return self._valid_end()
             self._new_solver(self.t, self.y, until, limit=limit)
         solver = self.solver
         # The timeline opens its next window: the solver goes on toward its new bound. Radau stops

@@ -869,6 +869,16 @@ of the engine after the repair. Each item below names its package of work.
   piece of what the formula reads, which can be hours before. The stretch now ends at the first time
   that a float holds at which the number has no value (`record._numbers`). No case of the quick set
   changes (W5).
+- **Fixed: a run did not stop at the time from which a rate had no value, where no solver made the
+  step.** A set with no stocks and a closed form of Component read their rates only for the record.
+  Where the record fitted them from samples, each sample with no value started the fit again from
+  the start of the step (25 fits and 20,173 evaluations of the network for one step of the test), the
+  run stopped at the next moment, and the record gave the last polynomial of each rate far past its
+  end: -8.4e67 L/h at 7.5 h for a rate that has no value from 6.93 h. Where the record composed the
+  rates, the run stopped at the next moment that made the set again, or did not stop. The step now
+  ends at the first time at which the network gives no rates (`Sparse._valid_end`), found one time
+  by halving, and the run stops there with the kind `evaluation` and the words of a failed step of
+  the solver (`loop.rate_failure`). No case of the quick set changes (W2).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

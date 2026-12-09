@@ -270,6 +270,16 @@ another set integrate together, level by level.
   (`MovingTransfers.capacity_turns`). Component does the same on the loop.
 - A failure of the solver stops the run, and so do 1,000 accepted steps in a row each shorter than
   the crossing tolerance (`chattering`).
+- A step that no solver made (a set with no stocks, a closed form of Component) ends at the first
+  time at which the network gives no rates (`Sparse._valid_end`). The engine reads the rates of such a
+  step only for the record. Where the record fits them from samples, the first sample that has no
+  value starts the search. Where the record composes them from the histories of what they read
+  (`Sparse._composed`), one read at the end of the step does. The engine halves to the first time
+  that a float holds at which the rates have no value (`locate.first_change`), and fits the span
+  before it one time. The run arrives at that time, and the next step, which has no rates at its
+  start, stops the run with the kind `evaluation`, as a step of the solver does
+  (`loop.rate_failure`). A rate that has no value only between two samples, or only inside a step
+  that the record composes, is not seen, as between the nodes of a step of the solver.
 
 ## Declared
 
