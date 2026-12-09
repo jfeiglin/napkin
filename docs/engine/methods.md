@@ -598,7 +598,7 @@ search reads each side of its comparison one time at a time (`triggers._Asked`).
 A prediction asks four questions about the structure of a condition: which of its reads move, which
 of its keyed reads move, whether a side is affine in what moves, and which parts hold. The answers
 read the plan of the run and the names that the sets hold, and no value. Each answer is found one
-time and kept with the facts that it read (`Triggers._structural`): the dynamic collections whose
+time and kept with the facts that it read (`Triggers.kept`, `timeline/kept.py`): the dynamic collections whose
 members it consulted (`RunPlan.consulting`) and the names that it asked the registry of the sets for.
 The plan of a run names each change that the run makes of it (`RunPlan.structure`), and the registry
 gives one object for the names that its sets hold until these names change (`Ways.registered`). A
@@ -606,6 +606,16 @@ kept answer is dropped when a fact that it read changes, and every answer when a
 definition. A start of an occurrence drops the answers that consulted the occurrences of its event.
 A set that is made again with the same names drops nothing. With `NAPKIN_VERIFY_FAST_PATHS=1`
 each kept answer is found again at each use and must be the same.
+
+A moment that touches a set ends its instance and makes a new one. What the constructor of Sparse
+and Component finds of the structure of the instance is kept the same way (`Sparse._structure`,
+`Ways.structures`): the stores that the settings of each flow read, the switching surfaces of the
+settings and of their keyed reads, the switches at which a rate steps, the flows that each switch
+decides and the layers of the switches. It is found one time for the sets of the instance, the
+names of its settings and the names that it takes from other instances. The symbolic rate of
+change of a switch (`surfaces.Slope`) is kept with the structure, so a new instance of the same
+structure makes none again. The classification of the switches at the new state runs at each
+build, with the values of that state.
 
 - **The legs' amounts are for the record.** Each method gives the cumulative amount that each leg
   carried from the start of its instance (`Way.transferred`): rate times time (`HeldAmounts`, for

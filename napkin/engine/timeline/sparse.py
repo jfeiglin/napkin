@@ -63,6 +63,7 @@ from __future__ import annotations
 import math
 from bisect import bisect_left
 from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
 from functools import partial
 from itertools import pairwise, takewhile
 from operator import itemgetter
@@ -136,6 +137,33 @@ class _RateSample(Exception):
 _MISSING = object()
 # What a read of a side of a switch can raise: the switch reads a branch that the state does not take.
 _UNREAD = (ExpressionError, TypeError, ValueError, ArithmeticError, LookupError)
+
+
+@dataclass
+class _Structure:
+    """What the constructor of a set finds of the structure of its instance, and of no value
+    (`Sparse._structure`): the stores that the settings of each flow read (`reads`), whether no
+    setting reads the time or a stepped value (`timeless`), the keyed reads of the settings that
+    move (`switching`), the switching surfaces of the settings (`surfaces`) and of their keyed reads
+    (`lookups`), the switches at which a rate steps (`jumps`), the flows that each switch decides
+    (`deciding`) and that read each keyed read (`lookup_flows`, None with no keyed read), the layers
+    of the switches (`switch_layers`) and the names that their sides read (`sided`). An instance
+    reads these and changes none. `slopes` keeps the rate of change of each switch that an instance
+    asked for (`surfaces.Slope`), and `parts` the large parts of their derivatives by their names
+    (`surfaces.Parts`): they are no part of what two structures compare."""
+
+    reads: list
+    timeless: bool
+    switching: tuple
+    surfaces: object
+    lookups: dict
+    jumps: frozenset
+    deciding: dict
+    lookup_flows: dict | None
+    switch_layers: object
+    sided: list
+    slopes: dict = field(compare=False)
+    parts: Parts = field(compare=False)
 
 
 class _Reader:
@@ -826,7 +854,8 @@ class Sparse(MovingTransfers, Way):
         'incidence traffic reads timeless key_times through_stores held_levels '
         'lower_flags upper_flags kept_stores kept_flows node_moves region surfaces deciding switching labels '
         'rank_switches lookup_flows sided _sides_of switch_layers armed_faces first contact_clocks '
-        'contacted contacts band_contacts rest noted jumps slopes parts last_carried last_rates held_since held_slopes '
+        'contacted contacts band_contacts rest noted jumps slopes parts structure last_carried last_rates held_since '
+        'held_slopes '
         'sharing_notes kept_limit limits given answered netted cap_reads kink_cut rate_rows _amount_read'
     )
 
@@ -982,39 +1011,6 @@ class Sparse(MovingTransfers, Way):
         # flow whose settings read the rates of an earlier level reads its stores too. The field is
         # `timeless` when no setting reads the time, a stepped value or a producer that moves: then
         # it changes only with the state (`loop.Cap`).
-        self.reads = []
-        self.timeless = self.outputs is None and not self.following
-        for f, flow in enumerate(self.flows):
-            found = plan.settings_reads(plan.flows[flow])
-            self.timeless = self.timeless and not (found.time or found.stepped)
-            mine = {place[name] for name in found.leaves if name in place}
-            level = levels[self._set_of_flow(f)]
-            if level > 0:
-                mine |= {k for k in range(len(stores)) if levels[int(self.net.store_sets[k])] < level}
-            self.reads.append(sorted(mine))
-        self.evaluations = 0
-        self.key_times = sorted({float(at) for name in self.stepped for at in run.stepped_of(name).times})
-        self.through_stores = (self.net.counts[0] > 0) & (self.net.counts[1] > 0)
-        self.held_comparisons = None
-        self.held_levels = self.y
-        self.lower_flags = np.zeros(len(stores), dtype=bool)
-        self.upper_flags = np.zeros(len(stores), dtype=bool)
-        # Every trajectory is recorded whatever the request (`Recorder.refresh_needed`).
-        self.kept_stores = list(range(len(stores)))
-        self.kept_flows = list(range(len(self.recorded)))
-        self.brief, self.brief_from = 0, None  # the steps in a row shorter than a moment (`_count`)
-        self.switching = [
-            (name, self._selector(plan.collections[name]))
-            for name in sorted(plan.expansion_of(names).leaves)
-            if name in plan.collections
-            and plan.collections[name].indexed
-            and not plan.stepped(name)
-            and plan.lookup_moves(name, place)
-        ]
-        # The switching surfaces of the settings (`integrate.surfaces_of`): a segment takes a side of
-        # each, or rests on one, from the state at its start (`_classify`), ends where one changes side
-        # (`_turns`) or where its rest ends (`_rest_ends`), and a moment at the end of a step finds the
-        # ones that it reached there (`switched_at`). A surface's sides are read through their names.
         formulas = {
             name: plan.values[name].node
             for name in formulas
@@ -1032,30 +1028,47 @@ class Sparse(MovingTransfers, Way):
                 leaf in place or leaf in vector.rates or leaf in self.following for leaf in found.leaves
             )
 
-        def nodes_of(settings):
-            return [
-                plan.values[name].node
-                for name in settings
-                if getattr(plan.values.get(name), 'node', None) is not None
-            ]
-
         self.node_moves = moves
-        surfaces = integrate.surfaces_of(nodes_of([*names, *defined]), formulas, moves)
-        self.region = Region(surfaces, key_surfaces(plan, plan.expansion_of(names).leaves, moves, formulas))
-        keyed = (pair for name in self.region.lookups for pair in self.region.lookup_surfaces(name))
-        self.jumps = stepping(nodes_of([*names, *defined]), formulas, keyed)
-        self.surfaces = self.region.surfaces
-        self.deciding = integrate.flow_switches(
-            ((name, nodes_of(plan.settings_of(plan.flows[name]))) for name in self.flows), formulas, moves
+        # What depends on the structure of the instance and on no value (`_Structure`): found one time
+        # for its sets, the names of its settings and the names that it takes from other instances,
+        # and kept until what it read changes (`Ways.structures`, `kept.Kept`).
+        structure = self.structure = run.ways.structures.get(
+            (
+                'sets',
+                tuple(sets),
+                tuple(levels),
+                tuple(names),
+                tuple(defined),
+                tuple(earlier),
+                frozenset(self.following),
+                tuple(self.flows),
+            ),
+            lambda facts: self._structure(names, defined, formulas, moves),
         )
-        if self.region.lookups:
-            self.lookup_flows = {}
-            for flow in self.flows:
-                fields = plan.settings_reads(plan.flows[flow])
-                for name in fields.leaves & self.region.lookups.keys():
-                    self.lookup_flows.setdefault(name, []).append(flow)
-                    for pair in self.region.lookup_surfaces(name):
-                        self.deciding.setdefault(pair, []).append(flow)
+        self.reads = structure.reads
+        self.timeless = self.outputs is None and not self.following and structure.timeless
+        self.evaluations = 0
+        self.key_times = sorted({float(at) for name in self.stepped for at in run.stepped_of(name).times})
+        self.through_stores = (self.net.counts[0] > 0) & (self.net.counts[1] > 0)
+        self.held_comparisons = None
+        self.held_levels = self.y
+        self.lower_flags = np.zeros(len(stores), dtype=bool)
+        self.upper_flags = np.zeros(len(stores), dtype=bool)
+        # Every trajectory is recorded whatever the request (`Recorder.refresh_needed`).
+        self.kept_stores = list(range(len(stores)))
+        self.kept_flows = list(range(len(self.recorded)))
+        self.brief, self.brief_from = 0, None  # the steps in a row shorter than a moment (`_count`)
+        self.switching = [(name, self._selector(plan.collections[name])) for name in structure.switching]
+        # The switching surfaces of the settings (`integrate.surfaces_of`): a segment takes a side of
+        # each, or rests on one, from the state at its start (`_classify`), ends where one changes side
+        # (`_turns`) or where its rest ends (`_rest_ends`), and a moment at the end of a step finds the
+        # ones that it reached there (`switched_at`). A surface's sides are read through their names.
+        self.region = Region(structure.surfaces, structure.lookups)
+        self.jumps = structure.jumps
+        self.surfaces = self.region.surfaces
+        self.deciding = dict(structure.deciding)
+        if structure.lookup_flows is not None:
+            self.lookup_flows = structure.lookup_flows
         self.labels = {}
         if not stores:
             from .triggers import _affine
@@ -1071,22 +1084,90 @@ class Sparse(MovingTransfers, Way):
                     moving = moving | {'t'}
                 self.labels[pair] = (moving, affine, f'switch ({nodes.text(a)}, {nodes.text(b)})')
                 self.deciding[pair] = list(self.flows)
-        sided = {name for a, b in self.surfaces for name in (*nodes.names(a), *nodes.names(b))}
-        self.switch_layers = integrate.switch_layers(self.surfaces, formulas)
-        self.sided = sorted(sided - {'t'})
+        self.switch_layers = structure.switch_layers
+        self.sided = structure.sided
         self._sides_of = vector.compiled(self.sided) if self.sided else None
         self.signs = {}  # the side of each switch that the present step holds (`_turns`)
         self.rest = None  # the switches at rest through the present segment (`surfaces.Rest`)
         self.noted = []  # the entries of the rests and repelling switches of a decision (`_classify`)
-        self.slopes = {}  # the rate of change of each switch along a field (`surfaces.Slope`)
-        # The large parts of their derivatives, each read by its name (`surfaces.Parts`, `_side`).
-        self.parts = Parts(plan.units.comparisons.literal_value)
+        # The rate of change of each switch along a field that this instance asked for (`_slope`): the
+        # structure keeps each (`surfaces.Slope`), with the large parts of their derivatives, each read
+        # by its name (`surfaces.Parts`, `_side`).
+        self.slopes = {}
+        self.parts = structure.parts
         self.contact_clocks = run.consumed_in(self.surfaces, t)
         self.contacted = tuple(self.contact_clocks)
         self.contacts = []  # located contacts on the pending smooth step
         # Contacts that a look ahead found in the rest of the moment's time band, after the pending
         # step (`lookahead`): read with the step's own until the step goes.
         self.band_contacts = []
+
+    def _structure(self, names, defined, formulas, moves):
+        """What the constructor finds of the structure of the instance (`_Structure`), from the names
+        of its settings, the rates that it defines, the nodes of its formulas and which nodes move
+        (`moves`). It reads the plan of the run, the network of the instance and the levels of its
+        sets, and no value."""
+        plan, place, levels = self.plan, self.place, self.set_levels
+        # The stores that the settings of each flow read, and those of the endpoints at its ends; a
+        # flow whose settings read the rates of an earlier level reads its stores too. No setting
+        # reads the time or a stepped value where `timeless`.
+        reads, timeless = [], True
+        for f, flow in enumerate(self.flows):
+            found = plan.settings_reads(plan.flows[flow])
+            timeless = timeless and not (found.time or found.stepped)
+            mine = {place[name] for name in found.leaves if name in place}
+            level = levels[self._set_of_flow(f)]
+            if level > 0:
+                mine |= {k for k in range(len(place)) if levels[int(self.net.store_sets[k])] < level}
+            reads.append(sorted(mine))
+        switching = tuple(
+            name
+            for name in sorted(plan.expansion_of(names).leaves)
+            if name in plan.collections
+            and plan.collections[name].indexed
+            and not plan.stepped(name)
+            and plan.lookup_moves(name, place)
+        )
+
+        def nodes_of(settings):
+            return [
+                plan.values[name].node
+                for name in settings
+                if getattr(plan.values.get(name), 'node', None) is not None
+            ]
+
+        surfaces = integrate.surfaces_of(nodes_of([*names, *defined]), formulas, moves)
+        lookups = key_surfaces(plan, plan.expansion_of(names).leaves, moves, formulas)
+        region = Region(surfaces, lookups)
+        keyed = (pair for name in region.lookups for pair in region.lookup_surfaces(name))
+        jumps = stepping(nodes_of([*names, *defined]), formulas, keyed)
+        deciding = integrate.flow_switches(
+            ((name, nodes_of(plan.settings_of(plan.flows[name]))) for name in self.flows), formulas, moves
+        )
+        lookup_flows = None
+        if region.lookups:
+            lookup_flows = {}
+            for flow in self.flows:
+                fields = plan.settings_reads(plan.flows[flow])
+                for name in fields.leaves & region.lookups.keys():
+                    lookup_flows.setdefault(name, []).append(flow)
+                    for pair in region.lookup_surfaces(name):
+                        deciding.setdefault(pair, []).append(flow)
+        sided = {name for a, b in region.surfaces for name in (*nodes.names(a), *nodes.names(b))}
+        return _Structure(
+            reads,
+            timeless,
+            switching,
+            surfaces,
+            lookups,
+            jumps,
+            deciding,
+            lookup_flows,
+            integrate.switch_layers(region.surfaces, formulas),
+            sorted(sided - {'t'}),
+            {},
+            Parts(plan.units.comparisons.literal_value),
+        )
 
     def _selector(self, keyed):
         """A function (t, y) -> the entry that a keyed read selects there (None below its first
@@ -1502,7 +1583,15 @@ class Sparse(MovingTransfers, Way):
         sides of `read` (`_Reader.side`)."""
         slope = self.slopes.get(pair)
         if slope is None:
-            slope = self.slopes[pair] = Slope(pair, self.place, self._meaning, self.parts)
+            kept = self.structure.slopes
+            slope = kept.get(pair)
+            if slope is None:
+                slope = kept[pair] = Slope(pair, self.place, self._meaning, self.parts)
+            elif failures.FAST_PATHS_CHECKED and not slope.same(self.place, self._meaning):
+                raise InternalFault(
+                    f'{switch_text(pair)}: a kept derivative of a switch differs from the derivative now'
+                )
+            self.slopes[pair] = slope
         factor = self.plan.units.comparisons.factor
         if slope.nodes is None:
             return difference(pair, read.side, t, trial, rates, factor)

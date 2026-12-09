@@ -1,8 +1,8 @@
 """What is kept of the structure of a run is dropped by a complete signal of change.
 
-An answer about the structure of a condition is kept with the facts that it read
-(`Triggers._structural`): the dynamic collections whose members it consulted, and the names that it
-asked the registry of the sets for. The answer is right for as long as each change of these facts
+A finding about the structure of a run is kept with the facts that it read (`kept.Kept`): the
+dynamic collections whose members it consulted, and the names that it asked the registry of the sets
+for. The answer is right for as long as each change of these facts
 reaches the table that keeps it. Three rules make the signal complete.
 
 - Each method of the plan of a run that changes a table names the change (`RunPlan.structure`).
@@ -237,3 +237,123 @@ def test_the_names_of_the_sets_change_at_two_methods_that_say_so():
             and node.value.value is True
             for node in ast.walk(methods[name])
         ), name
+
+
+# ---- what a kept finding must not read, and what an instance must not change -------------------------
+
+TIMELINE = ENGINE / 'timeline'
+# The tables of the plan of a run whose changes drop no kept finding (`kept.UNREAD`).
+UNREAD_TABLES = {'rankings', 'comparison_scales', 'moving'}
+# The functions of the plan that read them: the makers of the tables, the methods that change them
+# and name the change, the state that a checkpoint saves, and the ranking of an allocation that a
+# commit gives. No finding about the structure of a run passes there.
+UNREAD_READERS = {'__init__', '_ranking', 'allocate', 'evaluated', 'load_run_state', 'moves', 'run_state'}
+# The functions that find what a `Kept` keeps.
+FINDERS = {
+    'triggers.py': {'_moving_reads', '_lookups_of', '_affine', '_form', '_same_still'},
+    'sparse.py': {'_structure'},
+}
+# The tables of a structure that the instances of a set share (`sparse._Structure`).
+SHARED = {'reads', 'jumps', 'switch_layers', 'sided', 'lookup_flows', 'structure'}
+
+
+def _functions(path):
+    return [node for node in ast.walk(ast.parse(path.read_text())) if isinstance(node, ast.FunctionDef)]
+
+
+def _reads_of_self(function, names):
+    return {
+        node.attr
+        for node in ast.walk(function)
+        if isinstance(node, ast.Attribute)
+        and node.attr in names
+        and isinstance(node.value, ast.Name)
+        and node.value.id == 'self'
+    }
+
+
+def test_no_kept_finding_reads_a_table_whose_change_drops_nothing():
+    for name in ('plan.py', 'collections.py'):
+        functions = _functions(TIMELINE / name)
+        readers = set()
+        for function in functions:
+            inner = [
+                f
+                for f in functions
+                if f is not function and function.lineno <= f.lineno <= function.end_lineno
+            ]
+            if _reads_of_self(function, UNREAD_TABLES) and not any(
+                _reads_of_self(each, UNREAD_TABLES) for each in inner
+            ):
+                readers.add(function.name)
+        assert readers <= UNREAD_READERS, name
+    for name, finders in FINDERS.items():
+        functions = {function.name: function for function in _functions(TIMELINE / name)}
+        assert finders <= functions.keys(), name
+        for finder in sorted(finders):
+            named = {
+                node.attr
+                for node in ast.walk(functions[finder])
+                if isinstance(node, ast.Attribute) and node.attr in UNREAD_TABLES
+            }
+            assert named == set(), (name, finder)
+
+
+def _shared_table(node):
+    """The table of a structure that a target or a receiver is, or is inside of: `self.<table>` under
+    at least one item or attribute, or None."""
+    inside = False
+    while isinstance(node, (ast.Subscript, ast.Attribute)) and not (
+        isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+    ):
+        node, inside = node.value, True
+    if inside and isinstance(node, ast.Attribute) and node.attr in SHARED and node.value.id == 'self':
+        return node.attr
+    return None
+
+
+def test_an_instance_changes_no_table_of_its_structure():
+    """The instances of one structure share its tables (`sparse._Structure`): no method of Sparse or
+    of Component writes an item of one, calls a method that changes one, or writes a field of the
+    structure."""
+    found = []
+    for name in ('sparse.py', 'component.py'):
+        for function in _functions(TIMELINE / name):
+            for node in ast.walk(function):
+                tables = []
+                if isinstance(node, (ast.Assign, ast.Delete)):
+                    targets = [t for target in node.targets for t in getattr(target, 'elts', [target])]
+                    tables = [_shared_table(target) for target in targets]
+                elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
+                    tables = [_shared_table(node.target)]
+                elif (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr in CHANGES
+                ):
+                    receiver = node.func.value
+                    direct = (
+                        isinstance(receiver, ast.Attribute)
+                        and isinstance(receiver.value, ast.Name)
+                        and receiver.value.id == 'self'
+                        and receiver.attr in SHARED
+                    )
+                    tables = [receiver.attr if direct else _shared_table(receiver)]
+                found += [f'{name}:{node.lineno} {function.name}: self.{table}' for table in tables if table]
+    assert found == []
+
+
+def test_the_reader_of_shared_tables_sees_a_change():
+    """The guard fails for a write of an item of a shared table and for a call that changes one."""
+    for text in (
+        'self.reads[0] = []',
+        'self.jumps.add(pair)',
+        'self.structure.slopes = {}',
+        'del self.sided[0]',
+    ):
+        node = ast.parse(text).body[0]
+        target = node.targets[0] if isinstance(node, (ast.Assign, ast.Delete)) else node.value.func.value
+        direct = isinstance(target, ast.Attribute) and target.attr in SHARED
+        assert direct or _shared_table(target), text
+    assert _shared_table(ast.parse('self.reads = found').body[0].targets[0]) is None
+    assert _shared_table(ast.parse('self.deciding[pair] = flows').body[0].targets[0]) is None

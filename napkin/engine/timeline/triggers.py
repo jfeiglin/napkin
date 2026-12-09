@@ -97,14 +97,13 @@ diagnostic when such a condition is watched, never polling.
 **What a prediction keeps.** Which reads of a condition move, which keyed reads move, whether a side
 is affine in what moves and which parts hold are answers about the structure of the run: they read
 the plan of the run and the names that the sets hold, and no value. Each is found one time and kept
-with the facts that it read (`_structural`): the source of each dynamic collection whose members it
-consulted (`RunPlan.consulting`), and each name that it asked the registry of the sets for. The plan
-names each change that the run makes of it (`RunPlan.structure`) and the registry says when its names
-change (`Ways.registered`); a kept answer is dropped when a fact that it read changes, and every
-answer when a value gets a definition. So a start of an occurrence finds again the answers that
-consulted the occurrences of its event, and no other. What reads values (the weights of an affine
-side) is found once from the predictions at the end of a moment to the next moment (`analysis`).
-The checked run (`failures.FAST_PATHS_CHECKED`) finds each kept answer again and compares.
+with the facts that it read (`kept`, `kept.Kept`): the source of each dynamic collection whose
+members it consulted, and each name that it asked the registry of the sets for. A kept answer is
+dropped when a fact that it read changes, and every answer when a value gets a definition. So a
+start of an occurrence finds again the answers that consulted the occurrences of its event, and no
+other. What reads values (the weights of an affine side) is found once from the predictions at the
+end of a moment to the next moment (`analysis`). The checked run (`failures.FAST_PATHS_CHECKED`)
+finds each kept answer again and compares.
 
 **Near-ties** (change 10). A tiny difference can flip a discrete outcome; the engine does not
 compute it more precisely, it marks it. A condition whose answer was decided by a numeric comparison
@@ -153,8 +152,9 @@ from ..continuous.integrate import contact_band, switch_time
 from ..failures import InternalFault, SimulationError
 from ..locate import ARRIVAL, CROSSING, EXIT, Edge, Line, first_change, inverse_level, next_to_root
 from ..numerics import JUST_AFTER
+from .kept import Kept
 from .moment import Tx, in_unit, near_ties
-from .plan import FORMULA, MEMBERS, MOVES, RANKED, RATE, SCALED
+from .plan import FORMULA, RATE
 from .reads import lazily
 
 # The comparisons of `napkin/core/expr`, as functions of the difference of their sides and of the
@@ -171,17 +171,13 @@ _EDGES = {
     'ne': ('low', 'high'),
 }
 _UNKNOWN = object()
-# The changes of the plan of a run (`RunPlan.structure`) that no answer about the structure of a
-# condition reads (`Triggers._structural`): an allocation orders how an endpoint shares, a scale
-# sets a tolerance, and the stores that move are asked of the registry of the sets, by name.
-_UNREAD = {RANKED, SCALED, MOVES}
 
 
 class _Still(dict):
     """Which parts and names read nothing that moves, for some moving names (`Plan.reads_none_of`):
     part or name -> whether it holds, with the sources of the dynamic collections whose members
     the findings consulted (`sources`), so that a change of the members of one of them drops the
-    table (`Triggers._follow`)."""
+    table (`kept.Kept.table`)."""
 
     __slots__ = ('sources',)
 
@@ -192,7 +188,7 @@ class _Still(dict):
 
 class _Held:
     """The names that the sets hold (`Ways.set_of`), for a finding that says which names it asked
-    for: each joins `facts` (`Triggers._structural`)."""
+    for: each joins `facts` (`kept.Kept.get`)."""
 
     __slots__ = ('facts', 'held')
 
@@ -263,12 +259,10 @@ class Triggers:
         # What the predictions found of the conditions since the end of the last moment, by what they
         # asked (`_kept`); None inside a moment, which can change it (see the module).
         self.analysis = None
-        # What was found of the structure of the conditions (`_structural`): what was asked -> (the
-        # answer, the facts that it read); the moving names -> which parts hold for them (`_still`);
-        # a fact -> what was asked of the answers that read it; and how far the tables followed the
-        # changes of the plan (`RunPlan.structure`) and of the names of the sets (`Ways.registered`).
-        self.structural, self.stills, self.read_by = {}, {}, {}
-        self.followed, self.registered = 0, None
+        # What was found of the structure of the conditions, each answer with the facts that it read
+        # (see the module): which reads move, which keyed reads move, whether a side is affine, and
+        # the tables of the parts that hold (`_still`).
+        self.kept = Kept(run.plan, run.ways.registered)
         # (left, right) of an assertion whose two sides move -> the nodes of the edges of its band
         # (`_edges`), made one time in a run.
         self.edges = {}
@@ -282,59 +276,6 @@ class Triggers:
         if found is _UNKNOWN:
             found = analysis[key] = find()
         return found
-
-    def _structural(self, key, find):
-        """An answer about the structure of a condition (see the module): what `find(facts)` gives,
-        which reads the plan of the run and the names of the sets and adds to `facts` each name that
-        it asks the registry for. It is found one time, until a fact that it read changes
-        (`_follow`). The checked run finds it again at each call and compares."""
-        if len(self.plan.structure) != self.followed or self.run.ways.registered() is not self.registered:
-            self._follow()
-        kept = self.structural.get(key)
-        if kept is not None and not failures.FAST_PATHS_CHECKED:
-            return kept[0]
-        facts = set()
-        with self.plan.consulting(facts):
-            found = find(facts)
-        if kept is not None:
-            if found != kept[0]:
-                raise InternalFault(f'{key[0]}: a kept answer about a condition differs from the answer now')
-            return kept[0]
-        self.structural[key] = (found, facts)
-        for fact in facts:
-            self.read_by.setdefault(fact, set()).add(key)
-        return found
-
-    def _follow(self):
-        """Drop what a change since the last call can make different: of the plan
-        (`RunPlan.structure`) or of the names that the sets hold (`Ways.registered`)."""
-        structure, registered = self.plan.structure, self.run.ways.registered()
-        if len(structure) == self.followed and registered is self.registered:
-            return
-        changed, everything = set(), False
-        for what, about in structure[self.followed :]:
-            if what == MEMBERS:
-                changed.add(about)
-            elif what not in _UNREAD:
-                everything = True  # a definition: what each value reads is found again
-        self.followed = len(structure)
-        before, self.registered = self.registered, registered
-        if before is not None and before is not registered:
-            changed.update(before[0] ^ registered[0], before[1] ^ registered[1])
-        if everything:
-            self.structural.clear()
-            self.stills.clear()
-            self.read_by.clear()
-            return
-        for fact in changed:
-            for key in self.read_by.pop(fact, ()):
-                for other in self.structural.pop(key)[1]:
-                    if other != fact and other in self.read_by:
-                        self.read_by[other].discard(key)
-        for moving in [
-            moving for moving, still in self.stills.items() if not still.sources.isdisjoint(changed)
-        ]:
-            del self.stills[moving]
 
     # ---- reading --------------------------------------------------------------------------------
 
@@ -462,8 +403,8 @@ class Triggers:
     def moving_reads(self, *parts, through_rates=True):
         """The engine names that the nodes read, through formulas, that move between moments: the
         time, the stores of the sets, and the rates of flows. Found one time, until what it read
-        changes (`_structural`): a caller does not change the set."""
-        return self._structural(
+        changes (`kept`): a caller does not change the set."""
+        return self.kept.get(
             ('moving', parts, through_rates), lambda facts: self._moving_reads(parts, through_rates, facts)
         )
 
@@ -1284,7 +1225,7 @@ class Triggers:
 
     def _is_affine(self, node, moving):
         """Whether a node is affine in the moving names `moving` (`_affine`). Found one time, until
-        what it read changes (`_structural`): it read what the table of the parts that hold read
+        what it read changes (`kept`): it read what the table of the parts that hold read
         (`_still`), and the members that it consulted itself."""
 
         def find(facts):
@@ -1293,19 +1234,16 @@ class Triggers:
             facts |= still.sources
             return found
 
-        return self._structural(('affine', node, frozenset(moving)), find)
+        return self.kept.get(('affine', node, frozenset(moving)), find)
 
     def _still(self, moving):
         """Which parts and names hold for the moving names `moving` (`_form`): one table, until the
         members of a dynamic collection that a finding in it consulted change, or a value gets a
-        definition (`_follow`). The checked run finds each kept entry again, once from a moment to
-        the next, and compares."""
-        self._follow()
+        definition (`kept`). The checked run finds each kept entry again, once from a moment to the
+        next, and compares."""
         key = frozenset(moving)
-        found = self.stills.get(key)
-        if found is None:
-            found = self.stills[key] = _Still()
-        elif failures.FAST_PATHS_CHECKED:
+        found, kept = self.kept.table(key, _Still)
+        if kept and failures.FAST_PATHS_CHECKED:
             self._kept(('still', key), lambda: self._same_still(found, key))
         return found
 
@@ -1351,8 +1289,8 @@ class Triggers:
 
     def _moving_lookups(self, *parts):
         """The keyed reads that the nodes read, through formulas, that move between moments. Found
-        one time, until what it read changes (`_structural`): a caller does not change the list."""
-        return self._structural(('lookups', parts), lambda facts: self._lookups_of(parts, facts))
+        one time, until what it read changes (`kept`): a caller does not change the list."""
+        return self.kept.get(('lookups', parts), lambda facts: self._lookups_of(parts, facts))
 
     def _lookups_of(self, parts, facts):
         plan = self.plan

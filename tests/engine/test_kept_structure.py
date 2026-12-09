@@ -1,4 +1,4 @@
-"""What the predictions find of the structure of a condition is found one time (`Triggers._structural`).
+"""What the predictions find of the structure of a condition is found one time (`Triggers.kept`).
 
 A prediction asks of each condition which names that it reads move between moments, which keyed
 reads move, and whether each side is affine in the names that move. The answers depend on the plan
@@ -197,7 +197,7 @@ def test_the_checked_run_refuses_a_kept_answer_that_differs(monkeypatch):
     monkeypatch.setattr(failures, 'FAST_PATHS_CHECKED', True, raising=False)
     live = machine(QUIET, Breakpoint('yard.work.step[2]'))
     assert isinstance(live.run(), Checkpoint)
-    table = live.triggers.structural
+    table = live.triggers.kept.found
     key = next(key for key in table if key[0] == 'moving' and table[key][0])
     table[key] = (set(), *table[key][1:])  # the kept answer says that nothing moves
     failure = live.resume().failure

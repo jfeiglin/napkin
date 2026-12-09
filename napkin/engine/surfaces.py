@@ -228,6 +228,11 @@ class Slope:
             self.by_rows = [named(found[key]) for key in found if key != 't']
             self.by_time = None if 't' not in found else named(found['t'])
 
+    def same(self, place, meaning):
+        """Whether the derivative of its switch, found again from nothing, is the one that it holds: the
+        check of a slope that an instance takes from another of the same structure (`Sparse._slope`)."""
+        return gradient(self.pair, place, meaning) == self.nodes
+
     def along(self, read, rates, traffic, factor):
         """(σ, its band) at a time and a state: `read(node)` gives the value of a node there, `rates` the
         rate of each store along the field, `traffic` the gross traffic at each store (what flows in and

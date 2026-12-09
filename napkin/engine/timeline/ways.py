@@ -61,6 +61,7 @@ from ..failures import InternalFault, SimulationError
 from .component import ComponentWay
 from .declared import DeclaredWay, MovingDeclared
 from .family import Family
+from .kept import Kept
 from .lines import Lines
 from .plan import (
     COMPONENT,
@@ -104,6 +105,9 @@ class Ways:
         self._next = 0
         # What `registered` found, and whether a set joined or left since (`_register`, `retire`).
         self._registered, self._stale = None, True
+        # What the constructors of the instances found of the structure of their sets, each kept
+        # until what it read changes (`kept.Kept`, `Sparse._structure`).
+        self.structures = Kept(run.plan)
         # The queue of next events (`peek`): the rank of each instance in cut order (None: to find
         # again), a heap of (time, rank, entry, instance) for the instances whose next event holds,
         # the entry of each such instance, and the instances that each peek asks, in cut order.

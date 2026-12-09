@@ -934,7 +934,7 @@ of the engine after the repair. Each item below names its package of work.
 - What a prediction finds of the structure of a condition is found one time, not after each moment:
   which reads move, which keyed reads move, whether a side is affine in what moves, and which
   parts hold. These answers read the plan of the run and the names that the sets hold, and no
-  value. Each is kept with the facts that it read (`Triggers._structural`): the dynamic collections
+  value. Each is kept with the facts that it read (`Triggers.kept`, `kept.Kept`): the dynamic collections
   whose members it consulted, and the names that it asked the registry of the sets for. The plan
   of a run now names each change that the run makes of it (`RunPlan.structure`), and the registry
   says when the names of its sets change (`Ways.registered`). A kept answer is dropped when a fact
@@ -946,6 +946,20 @@ of the engine after the repair. Each item below names its package of work.
   is found again at each use and must be the same. Three guards keep the signal complete
   (`tests/architecture/test_structure.py`). The answers are the same, bit for bit, with the switch
   and without it (S5).
+- A set that a moment makes again finds what depends on its structure one time, not at each build.
+  The constructor of Sparse and Component found again, for each new instance, the stores that the
+  settings of each flow read, the switching surfaces of the settings and of their keyed reads, the
+  switches at which a rate steps, the flows that each switch decides and the layers of the
+  switches; the classification then made the symbolic rate of change of each switch again
+  (`surfaces.Slope`). These read the structure of the run and no value. They are now one finding
+  (`Sparse._structure`) for the sets of the instance, the names of its settings and the names that
+  it takes from other instances, kept with the facts that it read (`Ways.structures`), and the
+  slopes are kept with it. The table of S5 is now a module of its own, which the triggers and the
+  sets both use (`timeline/kept.py`). The classification of the switches at the new state runs at
+  each build, as before. In a run that makes one set again 41 times, 244 slopes were made for 14
+  switches: now 14, and the structure is found one time. With `NAPKIN_VERIFY_FAST_PATHS=1` each
+  kept structure and each kept slope is found again and must be the same. The answers are the
+  same, bit for bit, with the switch and without it (S6).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
