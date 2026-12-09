@@ -30,8 +30,9 @@ import numpy as np
 from ..core.errors import ExpressionError
 from .allocation import StockFaces
 from .failures import SimulationError
-from .timeline.plan import COMPONENT, DECLARED, MOVING_DECLARED, SPARSE, STATE, Plan, method_of
+from .timeline.plan import DECLARED, STATE, Plan
 from .timeline.run import Run
+from .timeline.ways import moves
 
 # What an evaluation of the rates raises where the field has no value at a state: a request or a
 # capacity that the run refuses, a formula that fails.
@@ -99,12 +100,12 @@ class Field:
         moving, still, instances = [], [], {}
         for connected in plan.sets:
             name = (connected.flows or (connected.solver,))[0]
-            if method_of(connected) == MOVING_DECLARED:
+            if moves(connected) and connected.way == DECLARED:
                 raise ValueError(
                     f'{name}: a declared solver determines these rates, and its problem moves; the '
                     'field reads the rates of the continuous engine and of the sparse integrator'
                 )
-            if id(connected) in waiting and connected.way in (COMPONENT, SPARSE):
+            if moves(connected) and id(connected) in waiting:
                 raise ValueError(
                     f'{name}: these rates read what a declared solver gives, which settles after the '
                     'setup; the field reads the run at its start'

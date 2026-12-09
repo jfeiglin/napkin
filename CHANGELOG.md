@@ -1034,6 +1034,16 @@ of the engine after the repair. Each item below names its package of work.
   answers a condition through its boolean forms (`tests/architecture/test_single_homes.py`). The
   answers are the same, bit for bit, and the time of a run with many conditions is the same
   (D4).
+- **One definition says whether the rates of a set move between moments.** The class of each
+  method says it (`Way.moves`). Three other spellings said it again from the names of the
+  methods: a list of the methods that move in the registry of the sets, the same list in the
+  field of rates (`engine/field.py`), and the join of the way of a set with its flag that makes
+  the name of its method (`plan.method_of`). Two readers also read the flag of a registered set
+  directly. Now `ways.moves` asks the class of the method of a set, and
+  `Ways.moving_result` says whether a name is a result of a solver whose problem moves; the
+  field, the registry and the triggers call them. A rule fails when a module but the plan lists
+  the methods, joins the way of a set with its flag, or reads the flag of a registered set
+  (`tests/architecture/test_single_homes.py`). The answers are the same, bit for bit (D5).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

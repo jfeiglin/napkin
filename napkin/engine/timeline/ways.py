@@ -82,9 +82,10 @@ from .sparse import Sparse
 WAYS = {way.method: way for way in (Family, Lines, ComponentWay, Sparse, DeclaredWay, MovingDeclared)}
 
 
-def _moves(connected):
-    """Whether the rates of a connected set move between moments."""
-    return connected.way in (COMPONENT, SPARSE) or (connected.way == DECLARED and connected.moves)
+def moves(connected):
+    """Whether the rates of a connected set move between moments: what the class of its method says
+    (`Way.moves`). This is the one place that asks it of a set; an instance says it of itself."""
+    return WAYS[method_of(connected)].moves
 
 
 class Ways:
@@ -128,7 +129,7 @@ class Ways:
             self._stale = False
             found = (
                 frozenset(self.set_of),
-                frozenset(name for name, key in self.result_of.items() if self.sets[key][0].moves),
+                frozenset(name for name in self.result_of if self.moving_result(name)),
             )
             if found != self._registered:
                 self._registered = found
@@ -414,10 +415,15 @@ class Ways:
                     found.add(key)
         return found
 
+    def moving_result(self, name):
+        """Whether a name is a result of a declared solver whose problem moves between moments."""
+        key = self.result_of.get(name)
+        return key is not None and moves(self.sets[key][0])
+
     def moving(self, key):
         """Whether the rates of a set now move between moments: by its way, or because it integrates
         with a set whose rates move."""
-        return _moves(self.sets[key][0]) or key in self.grouped
+        return moves(self.sets[key][0]) or key in self.grouped
 
     def producers(self, names):
         """{name: the instance that gives it}, in the order of the names, for each rate and result of
@@ -642,12 +648,13 @@ class Ways:
         integrates = [False] * len(made)
         for index in sorted(range(len(made)), key=lambda index: level[index]):
             connected = made[index]
-            moving[index] = _moves(connected)
+            moving[index] = moves(connected)
             for name in connected.rates:
                 owner = new_rates.get(name)
                 producer = rate_sets.get(name)
-                moves = moving[owner] if owner is not None else producer is not None and self.moving(producer)
-                if not moves:
+                if not (
+                    moving[owner] if owner is not None else producer is not None and self.moving(producer)
+                ):
                     continue
                 if connected.solver is not None or not connected.stores:
                     integrates[index] = moving[index] = True  # it follows the steps of the producer
@@ -665,7 +672,7 @@ class Ways:
                     )
                 together[root(index)] = root(owner)
         for index, connected in enumerate(made):
-            if connected.way == DECLARED and moving[index] and not connected.moves:
+            if method_of(connected) == DECLARED and moving[index]:
                 # A declared solver's set that follows a set that moves moves too (`MovingDeclared`).
                 made[index] = replace(connected, moves=True, group=replace(connected.group, moves=True))
         joined = {}

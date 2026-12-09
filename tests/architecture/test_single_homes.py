@@ -10,6 +10,10 @@ of the methods: `tests/architecture/test_ways.py`.)
   (`reads.decided`): the terms of `and` and `or` up to the one that decides, the selected side of a
   choice, a membership as its chain. The truth of a condition and its near-ties give that function
   their own reading of a comparison.
+- Whether the rates of a connected set move between moments has one definition: the class of the
+  set's method says it (`Way.moves`), and `ways.moves` asks the class of the method of a set
+  (`plan.method_of`). No other module lists the methods that move, and none joins the way of a set
+  with its flag again.
 - A line of a store starts again at one place (`HeldLines._restarted`): the recorder takes its piece
   and its next contact is due there, for the lines and for a declared solver whose problem holds.
 - The errors that the read of an expression of the program raises at a state that cannot read it
@@ -25,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / 'napkin' / 'engine'
 FAILURES = ENGINE / 'failures.py'
 WAYS = ENGINE / 'timeline' / 'ways.py'
+PLAN = ENGINE / 'timeline' / 'plan.py'
 # The methods of a list, a dict or a set that change it.
 CHANGES = {
     'add',
@@ -287,3 +292,88 @@ def test_the_reader_of_the_walks_sees_a_walk_in_a_function_inside_another():
         '    return nodes.membership(part)\n'
     )
     assert _walks_of_a_condition(tree) == ['walk']
+
+
+def _methods():
+    """The names that the plan gives the methods of a connected set (`plan.METHODS`)."""
+    for node in ast.parse(PLAN.read_text(encoding='utf-8')).body:
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name) and node.value.id == 'METHODS':
+            return {name.id for name in node.targets[0].elts}
+    raise AssertionError('the plan names its methods in one assignment from METHODS')
+
+
+def _lists_of_methods(tree, methods):
+    """The lines of a module that ask whether a method is one of several that it lists: a test `in`
+    or `not in` against a list that names two or more methods."""
+    found = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Compare) and any(isinstance(op, ast.In | ast.NotIn) for op in node.ops)):
+            continue
+        for listed in node.comparators:
+            if isinstance(listed, ast.Tuple | ast.List | ast.Set):
+                named = [part for part in listed.elts if isinstance(part, ast.Name) and part.id in methods]
+                if len(named) > 1:
+                    found.append(node.lineno)
+    return found
+
+
+def _joins_of_way_and_flag(tree):
+    """The lines of a module that join the way of a set with its flag `moves` in one boolean test,
+    which is what `plan.method_of` does."""
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.BoolOp):
+            read = {part.attr for part in ast.walk(node) if isinstance(part, ast.Attribute)}
+            if {'way', 'moves'} <= read:
+                found.append(node.lineno)
+    return found
+
+
+def _flags_of_registered_sets(tree):
+    """The lines of a module that read the flag `moves` of a set of the registry of the sets
+    (`sets[key][0].moves`), where `Ways.moving` and `Ways.moving_result` answer."""
+    return [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and node.attr == 'moves'
+        and isinstance(node.value, ast.Subscript)
+        and isinstance(node.value.slice, ast.Constant)
+        and node.value.slice.value == 0
+    ]
+
+
+def test_the_methods_that_move_are_listed_by_no_module():
+    methods = _methods()
+    assert methods == {'FAMILY', 'LINES', 'COMPONENT', 'SPARSE', 'DECLARED', 'MOVING_DECLARED'}
+    found = [
+        (
+            path,
+            sorted(
+                {
+                    *_lists_of_methods(tree, methods),
+                    *_joins_of_way_and_flag(tree),
+                    *_flags_of_registered_sets(tree),
+                }
+            ),
+        )
+        for path, tree in _sources()
+        if path != PLAN
+    ]
+    assert _where(found) == {}
+
+
+def test_the_reader_of_the_lists_of_methods_sees_a_list_and_a_join():
+    tree = ast.parse(
+        'a = connected.way in (COMPONENT, SPARSE)\n'
+        'b = connected.way not in [FAMILY, LINES]\n'
+        'c = connected.way in (COMPONENT,)\n'
+        'for way in (FAMILY, LINES):\n'
+        '    pass\n'
+        'd = connected.way == DECLARED and connected.moves\n'
+        'e = connected.way == DECLARED and moving[index]\n'
+    )
+    methods = {'FAMILY', 'LINES', 'COMPONENT', 'SPARSE', 'DECLARED', 'MOVING_DECLARED'}
+    assert _lists_of_methods(tree, methods) == [1, 2]
+    assert _joins_of_way_and_flag(tree) == [6]
+    assert _flags_of_registered_sets(ast.parse('a = ways.sets[key][0].moves\nb = instance.moves\n')) == [1]

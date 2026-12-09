@@ -415,7 +415,7 @@ class Triggers:
                 value = plan.values.get(name)
                 if name in run.ways.set_of or (value is not None and value.kind == RATE):
                     found.add(name)
-                elif name in run.ways.result_of and run.ways.sets[run.ways.result_of[name]][0].moves:
+                elif run.ways.moving_result(name):
                     found.add(name)  # a result of a solver whose problem moves between moments
         return found
 
