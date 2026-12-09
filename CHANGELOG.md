@@ -895,6 +895,17 @@ of the engine after the repair. Each item below names its package of work.
   (`Sparse.rate_rows`), not with a search of a list. The level of one store, the amount of one leg
   and one rate each evaluated the whole vector again: 18 evaluations for the 18 reads of the test,
   now 1. The answers are the same, bit for bit (S1).
+- A contact search of a condition does each part of its work one time (`Triggers._contact`,
+  `triggers._Asked`). It read each side of the comparison again for the band and again where a root
+  was tested against the band, up to four reads of one side at one time: it now reads a side one
+  time at a time. It asked a way for the motion of its part at each piece, and the way made the rows
+  of its stores and the weighted form of its step again each time (4, 8 and 147 times in one search
+  of the three methods that move, in the test): a way now gives the function of a piece
+  (`Way.motion(weights)`), a search asks it one time, and the form of a dense output is made one
+  time (`dense.of_step`, `dense.of_lines`, `dense.of_exponential`). The weights of a side are kept
+  from one moment to the next with their time. The run holds the nodes of the edges of an assertion
+  whose two sides move (`Triggers._edges`): they were made again at each prediction, with what the
+  engine keeps by node. `dense.Motion` has slots. The answers are the same, bit for bit (S2).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

@@ -41,7 +41,7 @@ from dataclasses import dataclass
 import numpy as np
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Motion:
     """How a weighted sum moves over a piece (see the module): its value and its rate at the start of
     the piece, the most that its rate differs from that rate over the piece (`spread`), the most
@@ -76,63 +76,98 @@ def held(values, weights):
     return Motion(float(weights @ values), size=float(np.abs(weights) @ np.abs(values)))
 
 
-def of_step(output, rows, weights, start, end):
-    """The motion of the weighted stores `rows` of the dense output of one Radau step over
-    [start, end], a piece of the step (see the module)."""
+# Each function below gives the motion of the weighted stores `rows` of one form as a function of a
+# piece, (start, end) -> `Motion`. What no piece changes (the rows of the form, their weighted sums,
+# the norms of a block) is made one time, when the function is made; a piece runs its arithmetic only.
+
+
+def of_step(output, rows, weights):
+    """The motion of the weighted stores `rows` of the dense output of one Radau step over a piece
+    of the step (see the module)."""
     if not hasattr(output, 'Q'):
         # A step of no length (`scipy.integrate.ConstantDenseOutput`).
-        return held(np.asarray(output.value, dtype=float)[rows], weights)
-    x = (start - output.t_old) / output.h
-    span = (end - start) / output.h  # the piece in units of the step
-    q = output.Q[rows]
-    values = output.y_old[rows] + q @ np.array([x, x * x, x * x * x])
+        still = held(np.asarray(output.value, dtype=float)[rows], weights)
+        return lambda start, end: still
+    t_old, h = output.t_old, output.h
+    q, y_old = output.Q[rows], output.y_old[rows]
     p1, p2, p3 = (weights @ q).tolist()
-    c1 = span * (p1 + 2 * p2 * x + 3 * p3 * x * x)
-    c2 = span * span * (p2 + 3 * p3 * x)
-    c3 = span**3 * p3
-    length = end - start
-    return Motion(
-        float(weights @ values),
-        c1 / length,
-        (2 * abs(c2) + 3 * abs(c3)) / length,
-        abs(c1) + abs(c2) + abs(c3),
-        float(np.abs(weights) @ np.abs(values)),
-    )
+    sizes = np.abs(weights)
+
+    def piece(start, end):
+        x = (start - t_old) / h
+        span = (end - start) / h  # the piece in units of the step
+        values = y_old + q @ np.array([x, x * x, x * x * x])
+        c1 = span * (p1 + 2 * p2 * x + 3 * p3 * x * x)
+        c2 = span * span * (p2 + 3 * p3 * x)
+        c3 = span**3 * p3
+        length = end - start
+        return Motion(
+            float(weights @ values),
+            c1 / length,
+            (2 * abs(c2) + 3 * abs(c3)) / length,
+            abs(c1) + abs(c2) + abs(c3),
+            float(sizes @ np.abs(values)),
+        )
+
+    return piece
 
 
-def of_exponential(solution, rows, weights, start, end):
-    """The motion of the weighted stores `rows` of a compartment segment's closed form over
-    [start, end] (see the module)."""
-    length = end - start
-    state = solution(start)
-    values, slope = state[rows], solution.slope[rows]
+def of_lines(solution, rows, weights):
+    """The motion of the weighted stores `rows` of a segment of constant rates (`kernels.Affine`)
+    over a piece: their sum is on a line."""
+    rate = float(weights @ solution.slope[rows])
+    sizes = np.abs(weights)
+
+    def piece(start, end):
+        values = solution(start)[rows]
+        return Motion(
+            float(weights @ values), rate, 0.0, abs(rate) * (end - start), float(sizes @ np.abs(values))
+        )
+
+    return piece
+
+
+def of_exponential(solution, rows, weights):
+    """The motion of the weighted stores `rows` of a compartment segment's closed form over a piece
+    (see the module)."""
+    slope = solution.slope[rows]
     outside = np.ones(len(rows), dtype=bool)
-    rate = spread = change = 0.0
-    if len(solution.rows):
-        columns, block = solution.columns, solution.block
-        matrix = block[:-1, :-1]
+    block = len(solution.rows) > 0
+    if block:
+        columns = solution.columns
+        matrix, constant = solution.block[:-1, :-1], solution.block[:-1, -1]
         place = np.minimum(np.searchsorted(columns, rows), len(columns) - 1)
         outside = columns[place] != rows
         w = np.zeros(len(columns))
         np.add.at(w, place[~outside], weights[~outside])
-        derivative = matrix @ state[columns] + block[:-1, -1]
-        rate = float(w @ derivative)
-        top = float(np.abs(derivative).max())  # |y'(s)| in the largest norm
         total, flowing = float(np.abs(w).sum()), float(np.abs(matrix.T @ w).sum())  # |w|, |A^T w|
         absolute = np.abs(matrix)
         norm = float(absolute.sum(axis=1).max())
         log_norm = float((np.diag(matrix) + absolute.sum(axis=1) - np.abs(np.diag(matrix))).max())
-        phi, psi = _integrals(log_norm, length)
-        spread = min(_times(total * top, _expm1(norm * length)), _times(flowing * top, phi))
-        change = min(_times(total * top, phi), abs(rate) * length + _times(flowing * top, psi))
     lines = float(weights[outside] @ slope[outside])
-    return Motion(
-        float(weights @ values),
-        rate + lines,
-        spread,
-        change + abs(lines) * length,
-        float(np.abs(weights) @ np.abs(values)),
-    )
+    sizes = np.abs(weights)
+
+    def piece(start, end):
+        length = end - start
+        state = solution(start)
+        values = state[rows]
+        rate = spread = change = 0.0
+        if block:
+            derivative = matrix @ state[columns] + constant
+            rate = float(w @ derivative)
+            top = float(np.abs(derivative).max())  # |y'(s)| in the largest norm
+            phi, psi = _integrals(log_norm, length)
+            spread = min(_times(total * top, _expm1(norm * length)), _times(flowing * top, phi))
+            change = min(_times(total * top, phi), abs(rate) * length + _times(flowing * top, psi))
+        return Motion(
+            float(weights @ values),
+            rate + lines,
+            spread,
+            change + abs(lines) * length,
+            float(sizes @ np.abs(values)),
+        )
+
+    return piece
 
 
 def _integrals(m, length):

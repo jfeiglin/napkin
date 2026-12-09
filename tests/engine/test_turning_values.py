@@ -232,7 +232,7 @@ def test_the_motion_of_a_step_is_the_cubic_of_its_dense_output():
     solver.step()
     output = solver.dense_output()
     s, e = 0.25 * output.t, 0.75 * output.t
-    found = dense.of_step(output, np.array([0]), np.array([3.0]), s, e)
+    found = dense.of_step(output, np.array([0]), np.array([3.0]))(s, e)
     assert found.value == pytest.approx(s**3, rel=1e-9)
     assert found.rate == pytest.approx(3 * s * s, rel=1e-9)
     assert found.spread == pytest.approx(3 * (e * e - s * s), rel=1e-9)
@@ -245,7 +245,7 @@ def test_the_motion_of_a_closed_form_bounds_its_rate_by_the_growth_of_its_matrix
     # With the logarithmic norm -1/2, phi(2) = (exp(-1) - 1) / (-1/2) = 2 (1 - exp(-1)), and the
     # bounds |A^T w| phi |y'(1)| and |w| phi |y'(1)| give each exactly.
     solution = MatrixExponential.of(np.array([[-0.5, 0.0]]), 1, 0.0, np.array([4.0]))
-    found = dense.of_exponential(solution, np.array([0]), np.array([1.0]), 1.0, 3.0)
+    found = dense.of_exponential(solution, np.array([0]), np.array([1.0]))(1.0, 3.0)
     assert found.value == pytest.approx(4 * math.exp(-0.5), rel=1e-12)
     assert found.rate == pytest.approx(-2 * math.exp(-0.5), rel=1e-12)
     assert found.spread == pytest.approx(2 * math.exp(-0.5) * (1 - math.exp(-1)), rel=1e-12)
@@ -257,8 +257,8 @@ def test_a_sum_that_a_closed_form_conserves_holds_through_any_piece():
     # holds at 1000, and A^T w = 0 says so for a piece of any length, though each store moves.
     matrix = np.array([[-0.05, 0.0, 0.0], [0.05, 0.0, 0.0]])
     solution = MatrixExponential.of(matrix, 2, 0.0, np.array([1000.0, 0.0]))
-    found = dense.of_exponential(solution, np.array([0, 1]), np.array([1.0, 1.0]), 0.0, 120.0)
+    found = dense.of_exponential(solution, np.array([0, 1]), np.array([1.0, 1.0]))(0.0, 120.0)
     assert found.value == pytest.approx(1000, rel=1e-15)
     assert (found.rate, found.spread, found.change) == (0, 0, 0)
-    waiting = dense.of_exponential(solution, np.array([0]), np.array([1.0]), 0.0, 120.0)
+    waiting = dense.of_exponential(solution, np.array([0]), np.array([1.0]))(0.0, 120.0)
     assert waiting.rate == -50 and waiting.change >= 1000 * (1 - math.exp(-6))

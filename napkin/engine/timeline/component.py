@@ -17,7 +17,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -338,20 +338,14 @@ class ComponentWay(Sparse):
             return float(pending[2].initial[k]), float(pending[2].slope[k]), float(pending[2].start)
         return None
 
-    def motion(self, weights, start, end):
-        """How the sum of the stores of `weights` ({store: weight}) moves from start to end inside the
-        next step (`continuous/dense.py`): a line, the closed form of compartments, or the cubic of a
-        step of the solver."""
-        pending = self.pending
-        if pending is None or not isinstance(pending[2], (Affine, MatrixExponential)):
-            return super().motion(weights, start, end)
-        rows = np.array([self.place[name] for name in weights], dtype=np.int64)
-        w = np.array(list(weights.values()), dtype=float)
-        solution = pending[2]
-        if isinstance(solution, MatrixExponential):
-            return dense.of_exponential(solution, rows, w, start, end)
-        rate = float(w @ solution.slope[rows])
-        return replace(dense.held(solution(start)[rows], w), rate=rate, change=abs(rate) * (end - start))
+    def _motion_of(self, output, rows, weights):
+        """The motion of the weighted stores `rows` of the next step (`continuous/dense.py`): a line,
+        the closed form of compartments, or the cubic of a step of the solver."""
+        if isinstance(output, MatrixExponential):
+            return dense.of_exponential(output, rows, weights)
+        if isinstance(output, Affine):
+            return dense.of_lines(output, rows, weights)
+        return super()._motion_of(output, rows, weights)
 
     def _step_state(self, t, *, incoming=False):
         pending = self.pending

@@ -72,6 +72,11 @@ over the piece), so:
   output (no step of the integrator, no evaluation of a rate), until each piece is certain or
   shorter than the crossing tolerance, whose end then decides.
 
+A search keeps what it asked (`_Asked`). It reads a side one time at a time: the difference, the band
+that is made from the two sides, and a root that is tested against the band take the same read. It
+asks each way one time for the motion of its part (`Way.motion` gives the function of a piece), and
+the form of a dense output is made one time, so a piece runs the arithmetic of its form only.
+
 So an excursion inside one step is found, though the step's ends do not show it. A value that comes
 within b of its threshold without crossing it enters the band, and the moment there reads the
 condition within tolerance: a trigger fires there marked as a near-tie (below), or misses within
@@ -137,7 +142,7 @@ from ...core.fold import PARTS, walked
 from ...program.record import Unavailable
 from ..continuous import dense
 from ..continuous.dense import Motion
-from ..continuous.integrate import switch_time
+from ..continuous.integrate import contact_band, switch_time
 from ..failures import SimulationError
 from ..locate import ARRIVAL, CROSSING, EXIT, Edge, Line, first_change, inverse_level, next_to_root
 from ..numerics import JUST_AFTER
@@ -173,6 +178,36 @@ class State:
     firings: int = 0
 
 
+class _Asked:
+    """What one contact search has asked (`Triggers._contact`), each kept for the search. What a
+    search reads holds through it: no moment is made inside one.
+
+    - `value(node, t)`: the value of a node at time t (`Triggers.side`). So the difference of the two
+      sides, the band that is made from them, a root that is tested against that band and a weight
+      that one of them gives take one read of a side at a time.
+    - `motion(way, part)`: the function of a piece that a way gives for the motion of its part of the
+      difference (`Way.motion`), for each span of the window that the search walks."""
+
+    __slots__ = ('motions', 'side', 'values')
+
+    def __init__(self, side):
+        self.side, self.values, self.motions = side, {}, {}
+
+    def value(self, node, t):
+        key = node, t
+        found = self.values.get(key, _UNKNOWN)
+        if found is _UNKNOWN:
+            found = self.values[key] = self.side(node, t)
+        return found
+
+    def motion(self, way, part):
+        key = way, tuple(part.items())
+        found = self.motions.get(key)
+        if found is None:
+            found = self.motions[key] = way.motion(part)
+        return found
+
+
 class Triggers:
     """The triggers and the watched conditions of one run (see the module)."""
 
@@ -190,6 +225,9 @@ class Triggers:
         # What the predictions found of the conditions since the end of the last moment, by what they
         # asked (`_kept`); None inside a moment, which can change it (see the module).
         self.analysis = None
+        # (left, right) of an assertion whose two sides move -> the nodes of the edges of its band
+        # (`_edges`), made one time in a run.
+        self.edges = {}
 
     def _kept(self, key, find):
         """What `find()` gives, found once between two moments (`analysis`), at each call inside one."""
@@ -709,26 +747,52 @@ class Triggers:
         one side that covers it is enough until that side ceases to do so. For a gap outside
         the edge, any side can admit it. A change schedules a fresh read of the whole assertion."""
         comparisons = self.plan.units.comparisons
-        fixed = comparisons.band_floor(left, right)
         # If just one operand moves, each signed edge is monotone in that operand for a factor < 1.
         if comparisons.factor < 1 and (not self.moving_reads(left) or not self.moving_reads(right)):
             return self._contact(left, op, right, moving, now, until, start)
-        sides = [(fixed, nodes.const(fixed))]
-        for operand in (left, right):
+        fixed, floor, scaled, gap, opposite = self._edges(left, right)
+        sides = [(fixed, floor)]
+        for operand, signed in zip((left, right), scaled, strict=True):
             value = float(self.path_side(operand, now))
-            for factor in (comparisons.factor, -comparisons.factor):
-                sides.append((factor * value, nodes.binary('mul', nodes.const(factor), operand)))
-        gap = nodes.binary('sub', left, right)
+            sides += [(factor * value, side) for factor, side in signed]
         largest = max(sides, key=lambda item: item[0])
         first = None
         for edge in _EDGES[op]:
-            distance, residual = (start, gap) if edge == 'high' else (-start, nodes.unary('neg', gap))
+            distance, residual = (start, gap) if edge == 'high' else (-start, opposite)
             for width, side in [largest] if distance <= largest[0] else sides:
                 limit = min(until, first) if first is not None else until
                 at = self._contact(residual, 'le', side, moving, now, limit, distance - width, zero_band=True)
                 if at is not None:
                     first = at
         return first
+
+    def _edges(self, left, right):
+        """The nodes of the edges of the band of an assertion whose two sides move
+        (`_assertion_contact`): the floor width and its constant, each operand times the factor and
+        times its negative ((factor, node), for each operand), the difference of the operands, and its
+        negative. They are a function of the two sides and of the units of the plan, so the run keeps
+        them: a node that nothing holds is made again (`core/expr.py`), and then what the engine keeps
+        by node (what a node reads, the function of a node) is made again with it, at each
+        prediction."""
+        found = self.edges.get((left, right))
+        if found is None:
+            comparisons = self.plan.units.comparisons
+            fixed = comparisons.band_floor(left, right)
+            gap = nodes.binary('sub', left, right)
+            found = self.edges[left, right] = (
+                fixed,
+                nodes.const(fixed),
+                tuple(
+                    tuple(
+                        (factor, nodes.binary('mul', nodes.const(factor), operand))
+                        for factor in (comparisons.factor, -comparisons.factor)
+                    )
+                    for operand in (left, right)
+                ),
+                gap,
+                nodes.unary('neg', gap),
+            )
+        return found
 
     def _reachable(self, node, assertion=False):
         """Remove a held short-circuit prefix for this prediction. A discrete write
@@ -948,18 +1012,26 @@ class Triggers:
     ):
         """The first time in (now, until] at which a comparison of values on curves can change its
         answer, read within its band, or None: step by step, each piece of a step skipped, decided by
-        its ends, or halved (see the module). `start` is its difference now."""
+        its ends, or halved (see the module). `start` is its difference now. The search reads a side
+        one time at a time, and asks a way one time (`_Asked`)."""
+        asked = _Asked(self.side)
+        value = asked.value
         # Search the modeled interval first. Only a contact still missing there
         # needs the incoming continuation through the horizon's coincidence band.
         horizon = self.plan.horizon
         if now < horizon < until:
-            at = self._contact(
-                left, op, right, moving, now, horizon, start, outgoing, physical, zero_band=zero_band
+            at = self._search(
+                left, op, right, moving, now, horizon, start, outgoing, physical, zero_band, asked
             )
             if at is not None:
                 return at
-            start = self.side(left, horizon) - self.side(right, horizon)
+            start = value(left, horizon) - value(right, horizon)
             now = horizon
+        return self._search(left, op, right, moving, now, until, start, outgoing, physical, zero_band, asked)
+
+    def _search(self, left, op, right, moving, now, until, start, outgoing, physical, zero_band, asked):
+        """The search of `_contact` in one span of the window, with what the search has asked."""
+        comparisons, value = self.plan.units.comparisons, asked.value
         spelled = f'{nodes.notation(left)} {_SPELLING[op]} {nodes.notation(right)}'
         read = {now: start}
         widths = {}
@@ -968,40 +1040,34 @@ class Triggers:
             if outgoing or physical or zero_band:
                 return 0.0
             if t not in widths:
-                widths[t] = float(self.gap_band(left, right, t)[1])
+                widths[t] = float(comparisons.gap_band(left, right, value(left, t), value(right, t))[1])
             return widths[t]
 
         def difference(t):
             # The difference as the run reads it at time t, on the dense output of its sets.
             found = read.get(t)
             if found is None:
-                found = read[t] = float(self.side(left, t)) - float(self.side(right, t))
+                found = read[t] = float(value(left, t)) - float(value(right, t))
             return found
+
+        def reader(t):
+            return lambda node: value(node, t)
+
+        # Whether a gap at a time is inside the band of the two sides there (`Triggers.within`).
+        within = contact_band((left, right), reader, self.plan.units)
 
         before = {edge: False if outgoing else _side(edge, start, width(now)) for edge in _EDGES[op]}
         edges = tuple(_edge(edge, side, width) for edge, side in before.items())
-        motion, breaks = self._forms(left, right, moving, now, until, spelled)
+        motion, breaks = self._forms(left, right, moving, now, until, spelled, asked)
 
         def root(edge, s, e, speed=None):
             # The root of the difference itself where the comparison is physical or holds an open
             # side; the exit of the band where it holds an equality (`locate.first_change`).
             if physical:
-                return first_change(
-                    difference, s, e, held=None, within=lambda at, gap: self.within(left, right, at, gap)
-                )
+                return first_change(difference, s, e, held=None, within=within)
             if outgoing == 0:
-                return switch_time(
-                    (left, right), lambda t: lambda node: self.side(node, t), s, e, self.plan.units, 0
-                )
-            return first_change(
-                difference,
-                s,
-                e,
-                held=None,
-                side=outgoing,
-                speed=speed,
-                within=lambda at, gap: self.within(left, right, at, gap),
-            )
+                return switch_time((left, right), reader, s, e, self.plan.units, 0)
+            return first_change(difference, s, e, held=None, side=outgoing, speed=speed, within=within)
 
         found = first_change(
             difference,
@@ -1022,11 +1088,12 @@ class Triggers:
             return found if found is not None and found > now else None
         return None if found is None else min(max(found, self.run.clock.apart(now)), until)
 
-    def _forms(self, left, right, moving, now, until, spelled):
+    def _forms(self, left, right, moving, now, until, spelled, asked):
         """How the difference of a comparison's sides moves through the window (see the module): a
         function (s, e) -> its `Motion` over a piece inside one form of each read, and the times
         inside the window at which a form changes; (None, ()) for one store that only rises or only
-        falls, of a way that gives no form. What the engine cannot bound stops the run by name."""
+        falls, of a way that gives no form. What the engine cannot bound stops the run by name. Each
+        way is asked one time in a search for the motion of its part (`asked`, `_Asked`)."""
         plan, ways = self.plan, self.run.ways
         still = self._still(moving)  # which parts hold, for the forms of the sides (`_form`)
         if not (self._is_affine(left, moving, still) and self._is_affine(right, moving, still)):
@@ -1037,8 +1104,8 @@ class Triggers:
                 'compare such a sum, or use an inspection schedule',
                 kind='contact_uncertified',
             )
-        weights = self._weights(left, moving, now, still)
-        for name, weight in self._weights(right, moving, now, still).items():
+        weights = self._weights(left, moving, now, still, asked.value)
+        for name, weight in self._weights(right, moving, now, still, asked.value).items():
             weights[name] = weights.get(name, 0.0) - weight
         live = [name for name, weight in weights.items() if weight != 0]
         lines, curved, formless = [], {}, []  # lines: (weight, value, rate, since)
@@ -1080,32 +1147,40 @@ class Triggers:
                 kind='contact_uncertified',
             )
         breaks = sorted({at for instance in curved for at in instance.breaks(now, until)})
+        moved = [asked.motion(instance, part) for instance, part in curved.items()]
 
         def motion(s, e):
             found = Motion()
-            for weight, value, rate, since in lines:
-                found += dense.line(weight * (value + rate * (s - since)), weight * rate, e - s)
-            for instance, part in curved.items():
-                found += instance.motion(part, s, e)
+            for weight, level, rate, since in lines:
+                found += dense.line(weight * (level + rate * (s - since)), weight * rate, e - s)
+            for piece in moved:
+                found += piece(s, e)
             return found
 
         return motion, breaks
 
-    def _weights(self, node, moving, t, still=None):
+    def _weights(self, node, moving, t, still=None, value=None):
         """The weight of each moving name in an affine node (`_affine`): its linear form (`_form`)
         through the formulas that are not frozen and the sums of their kept entries, with what holds
-        between moments read at time t: {name: weight}."""
-        run, plan = self.run, self.plan
-        form = _form(
-            node,
-            moving,
-            plan,
-            lambda reduction: reduction.asked(reduction.present(run), plan),
-            followed=lambda name: name not in run.frozen,
-            number=lambda part: float(self.side(part, t)),
-            still=still,
-        )
-        return {name: weight for name, (weight, _) in form.items()}
+        between moments read at time t: {name: weight}. Found once between two moments for a node, its
+        moving names and a time (`_kept`): what holds changes only at a moment. Each caller gets its
+        own table. `value` reads a part at a time for a search (`_Asked`)."""
+        read = self.side if value is None else value
+
+        def find():
+            run, plan = self.run, self.plan
+            form = _form(
+                node,
+                moving,
+                plan,
+                lambda reduction: reduction.asked(reduction.present(run), plan),
+                followed=lambda name: name not in run.frozen,
+                number=lambda part: float(read(part, t)),
+                still=still,
+            )
+            return {name: weight for name, (weight, _) in form.items()}
+
+        return dict(self._kept(('weights', node, frozenset(moving), t), find))
 
     def _is_affine(self, node, moving, still=None):
         """Whether a node is affine in the moving names `moving` (`_affine`); kept between moments

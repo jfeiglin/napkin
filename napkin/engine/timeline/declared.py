@@ -1350,19 +1350,24 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             return []
         return [float(at) for at in segment.solution.ts.tolist() if start < at < end]
 
-    def motion(self, weights, start, end):
-        """How the sum of the stores of `weights` ({store: weight}) moves from start to end, a piece
-        inside one step of the next segment (`continuous/dense.py`): the cubic of the step of the loop
-        that holds the piece, which the run reads as it is; before that segment, the present state."""
-        rows = np.array([self.place[name] for name in weights], dtype=np.int64)
-        w = np.array(list(weights.values()), dtype=float)
-        segment = self.pending
-        if segment is None or end <= segment.start:
-            return dense.held(self._held(self.y)[rows], w)
-        solution = segment.solution
-        k = int(np.searchsorted(solution.ts, 0.5 * (start + end), side='right')) - 1
-        output = solution.interpolants[min(max(k, 0), len(solution.interpolants) - 1)]
-        return dense.of_step(output, rows, w, start, end)
+    def motion(self, weights):
+        """How the sum of the stores of `weights` ({store: weight}) moves over a piece inside one step
+        of the next segment (`continuous/dense.py`), as the function of a piece (`Way.motion`): the
+        cubic of the step of the loop that holds the piece, which the run reads as it is; before
+        that segment, the present state."""
+        rows, w = self._weighted(weights)
+        forms = {}
+
+        def piece(start, end):
+            segment = self.pending
+            if segment is None or end <= segment.start:
+                return dense.held(self._held(self.y)[rows], w)
+            solution = segment.solution
+            k = int(np.searchsorted(solution.ts, 0.5 * (start + end), side='right')) - 1
+            output = solution.interpolants[min(max(k, 0), len(solution.interpolants) - 1)]
+            return self._form_of(forms, output, rows, w)(start, end)
+
+        return piece
 
     def rate_at(self, name, t):
         """What the solver gives of a flow at a time inside the present window."""

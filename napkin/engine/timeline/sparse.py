@@ -3164,11 +3164,17 @@ class Sparse(MovingTransfers, Way):
         """None: the next step of the solver is one form, the cubic of its dense output."""
         return []
 
-    def motion(self, weights, start, end):
-        """How the sum of the stores of `weights` ({store: weight}) moves from start to end inside the
-        next step, from its dense output (`continuous/dense.py`), which the run reads as it is."""
-        rows = np.array([self.place[name] for name in weights], dtype=np.int64)
-        w = np.array(list(weights.values()), dtype=float)
-        if self.pending is None:
-            return dense.held(self.y[rows], w)
-        return dense.of_step(self.pending[2], rows, w, start, end)
+    def motion(self, weights):
+        """How the sum of the stores of `weights` ({store: weight}) moves inside the next step, from
+        its dense output (`continuous/dense.py`, `_motion_of`), which the run reads as it is: the
+        function of a piece (`Way.motion`). Before a step is made the stores hold."""
+        rows, w = self._weighted(weights)
+        forms = {}
+
+        def piece(start, end):
+            pending = self.pending
+            if pending is None:
+                return dense.held(self.y[rows], w)
+            return self._form_of(forms, pending[2], rows, w)(start, end)
+
+        return piece

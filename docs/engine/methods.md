@@ -586,6 +586,12 @@ state that the output gave, by the output and the time (`MovingTransfers._dense`
 amounts of its legs (`Sparse._amounts`), so the reads of one moment evaluate the step one time. No
 checkpoint holds them.
 
+A method that moves gives the motion of a weighted sum of its stores as a function of a piece of its
+pending step (`Way.motion(weights)`, `continuous/dense.py`). A contact search asks it one time
+(`Triggers._contact`). The function makes the form of a dense output one time (the rows of the
+stores, their weighted sums, the norms of a block), and a piece runs its arithmetic only. The
+search reads each side of its comparison one time at a time (`triggers._Asked`).
+
 - **The legs' amounts are for the record.** Each method gives the cumulative amount that each leg
   carried from the start of its instance (`Way.transferred`): rate times time (`HeldAmounts`, for
   Family, Lines and Declared), the collocation quadrature of each leg's rate on the accepted steps of

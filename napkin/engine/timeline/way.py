@@ -11,7 +11,7 @@ import numpy as np
 
 from ...core import expr as nodes
 from ...core.units import rational
-from ..continuous import rate_guard
+from ..continuous import dense, rate_guard
 from ..continuous.transfers import ClockLeg, HeldAmounts, certified_amount, clock_primitive, held_elapsed
 from ..failures import InternalFault
 from .rate_scope import clock_rates, rate_node
@@ -383,9 +383,29 @@ class MovingTransfers(Way):
         before the next step or segment is made."""
 
     @abstractmethod
-    def motion(self, weights, start, end):
-        """How the sum of the stores of `weights` ({store: weight}) moves from start to end inside the
-        next step or segment (`continuous/dense.py`)."""
+    def motion(self, weights):
+        """How the sum of the stores of `weights` ({store: weight}) moves inside the next step or
+        segment: the function (start, end) -> its `Motion` over a piece (`continuous/dense.py`). A
+        search asks it one time (`Triggers._forms`); the function makes the form of each dense output
+        that a piece lies in one time (`_form_of`), and a piece runs the arithmetic of its form."""
+
+    def _weighted(self, weights):
+        """The rows of the stores of `weights` ({store: weight}) in the state, and their weights."""
+        rows = np.array([self.place[name] for name in weights], dtype=np.int64)
+        return rows, np.array(list(weights.values()), dtype=float)
+
+    def _form_of(self, forms, output, rows, weights):
+        """The motion of the weighted stores `rows` over a piece of one dense output, (start, end) ->
+        `Motion`, made one time for a search: `forms` holds what the search made, by the output."""
+        found = forms.get(id(output))
+        if found is None or found[0] is not output:
+            found = forms[id(output)] = (output, self._motion_of(output, rows, weights))
+        return found[1]
+
+    def _motion_of(self, output, rows, weights):
+        """The motion of the weighted stores `rows` of one dense output: the cubic of a step of the
+        solver, which the run reads as it is."""
+        return dense.of_step(output, rows, weights)
 
     @abstractmethod
     def _clock_bounds(self):
