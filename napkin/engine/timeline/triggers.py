@@ -137,6 +137,7 @@ import heapq
 import math
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import partial
 from itertools import pairwise
 
 from ...core import expr as nodes
@@ -155,7 +156,7 @@ from ..numerics import JUST_AFTER
 from .kept import Kept
 from .moment import Tx, in_unit, near_ties
 from .plan import FORMULA, RATE
-from .reads import lazily
+from .reads import decided, lazily
 
 # The comparisons of `napkin/core/expr`, as functions of the difference of their sides and of the
 # tolerance of what they read.
@@ -288,54 +289,46 @@ class Triggers:
         more than the widest tolerance of the run is added to `close`, when it is given, so that a
         condition with none has no near-tie to look for. It is read through boolean formulas with no
         recursion (`fold.walked`)."""
-        return walked(self._truth_of(node, t, band, close))
+        return walked(
+            decided(node, self._formula, partial(self._part, t), partial(self._compared, t, band, close))
+        )
 
-    def _truth_of(self, node, t, band, close):
-        """The computation of `_truth`: each part through a boolean formula is one that it yields."""
-        plan, run = self.plan, self.run
+    def _formula(self, name):
+        """The node of the boolean formula that a name of a condition reads through, or None: a name
+        that an edit froze is the value that it has."""
+        found = self.plan.values.get(name)
+        if found is not None and found.kind == FORMULA and found.boolean and name not in self.run.frozen:
+            return found.node
+        return None
+
+    def _part(self, t, node):
+        """The answer at time t of a part of a condition that has no boolean structure."""
         if isinstance(node, nodes.Const):
             return node.value
         if isinstance(node, nodes.Ref):
-            found = plan.values.get(node.name)
-            if found is not None and found.kind == FORMULA and found.boolean and node.name not in run.frozen:
-                return (yield self._truth_of(found.node, t, band, close))
-            return _known(run.value(node.name, t))
-        if isinstance(node, nodes.BoolOp):
-            decides = node.op == 'or'  # the answer of a term that decides the whole
-            for part in node.values:
-                if bool((yield self._truth_of(part, t, band, close))) == decides:
-                    return decides
-            return not decides
-        if isinstance(node, nodes.Unary) and node.op == 'not':
-            return not (yield self._truth_of(node.operand, t, band, close))
-        if isinstance(node, nodes.IfElse):
-            test = yield self._truth_of(node.test, t, band, close)
-            return (yield self._truth_of(node.body if test else node.orelse, t, band, close))
-        membership = nodes.membership(node)
-        if membership is not None:
-            # The membership itself first, which fails by name where its interval is reversed; then
-            # its chain `lo <= x <= hi`, read within tolerance as any comparison.
-            self.side(node, t)
-            return (yield self._truth_of(membership[0], t, band, close))
-        if isinstance(node, nodes.Compare):
-            for left, op, right in zip(node.operands, node.ops, node.operands[1:]):
-                a, b = self.side(left, t), self.side(right, t)
-                if isinstance(a, bool | str) or isinstance(b, bool | str):
-                    found = (a == b) if op == 'eq' else (a != b) if op == 'ne' else None
-                    if found is None:
-                        raise ExpressionError(f'{nodes.notation(node)}: only == and != compare these values')
-                else:
-                    if band or close is not None:
-                        difference, tolerance = plan.units.comparisons.gap_band(left, right, a, b)
-                    else:
-                        difference, tolerance = float(a) - float(b), 0.0
-                    if close is not None and against('eq', difference, tolerance):
-                        close.append(node)
-                    found = against(op, difference, tolerance if band else 0.0)
-                if not found:
-                    return False
-            return True
+            return _known(self.run.value(node.name, t))
         return self.side(node, t)
+
+    def _compared(self, t, band, close, node):
+        """The answer at time t of a chain of comparisons, each read within the tolerance of its
+        sides (`band`), up to the link that fails."""
+        for left, op, right in zip(node.operands, node.ops, node.operands[1:]):
+            a, b = self.side(left, t), self.side(right, t)
+            if isinstance(a, bool | str) or isinstance(b, bool | str):
+                found = (a == b) if op == 'eq' else (a != b) if op == 'ne' else None
+                if found is None:
+                    raise ExpressionError(f'{nodes.notation(node)}: only == and != compare these values')
+            else:
+                if band or close is not None:
+                    difference, tolerance = self.plan.units.comparisons.gap_band(left, right, a, b)
+                else:
+                    difference, tolerance = float(a) - float(b), 0.0
+                if close is not None and against('eq', difference, tolerance):
+                    close.append(node)
+                found = against(op, difference, tolerance if band else 0.0)
+            if not found:
+                return False
+        return True
 
     def side(self, node, t):
         """The value of a side of a comparison at time t, which reads only what its evaluation takes

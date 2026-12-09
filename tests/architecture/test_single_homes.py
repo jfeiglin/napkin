@@ -6,6 +6,10 @@ of the methods: `tests/architecture/test_ways.py`.)
 - The registries of the sets and of the instances of a run (`Ways`: which instance holds a set,
   which set holds a name, the solvers that the run keeps, ...) change in `timeline/ways.py` and in
   no other module: a new set, a restored one and a projection pass the same methods.
+- The answer of a condition is decided through its boolean structure in one function
+  (`reads.decided`): the terms of `and` and `or` up to the one that decides, the selected side of a
+  choice, a membership as its chain. The truth of a condition and its near-ties give that function
+  their own reading of a comparison.
 - A line of a store starts again at one place (`HeldLines._restarted`): the recorder takes its piece
   and its next contact is due there, for the lines and for a declared solver whose problem holds.
 - The errors that the read of an expression of the program raises at a state that cannot read it
@@ -223,3 +227,63 @@ def test_the_reader_of_the_lists_sees_a_list_in_a_handler():
         'C = (ExpressionError, TypeError, ValueError, ArithmeticError, LookupError, SimulationError)\n'
     )
     assert _listed(tree, UNREAD) == [1, 4]
+
+
+def _walks_of_a_condition(tree):
+    """The functions of a module that answer a condition through its boolean forms: each innermost
+    function that names the class of a boolean operation (`BoolOp`) and reads a membership as its
+    chain (`membership`), and makes no boolean operation (`boolean`: a function that makes one
+    writes an expression again, and answers none)."""
+    found = []
+    for function in ast.walk(tree):
+        if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        inner = {
+            id(node)
+            for child in ast.walk(function)
+            if child is not function
+            and isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda)
+            for node in ast.walk(child)
+        }
+        named = {
+            node.attr if isinstance(node, ast.Attribute) else node.id
+            for node in ast.walk(function)
+            if id(node) not in inner and isinstance(node, ast.Attribute | ast.Name)
+        }
+        made = {
+            node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id
+            for node in ast.walk(function)
+            if id(node) not in inner
+            and isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute | ast.Name)
+        }
+        if {'BoolOp', 'membership'} <= named and 'boolean' not in made:
+            found.append(function.name)
+    return found
+
+
+def test_the_answer_of_a_condition_is_decided_in_one_function():
+    found = {
+        path.relative_to(ROOT).as_posix(): walks
+        for path, tree in _sources()
+        if (walks := _walks_of_a_condition(tree))
+    }
+    assert found == {'napkin/engine/timeline/reads.py': ['decided']}
+
+
+def test_the_reader_of_the_walks_sees_a_walk_in_a_function_inside_another():
+    tree = ast.parse(
+        'def outer(node):\n'
+        '    def walk(part):\n'
+        '        if isinstance(part, nodes.BoolOp):\n'
+        '            return any(walk(each) for each in part.values)\n'
+        '        return nodes.membership(part)\n'
+        '    return walk(node)\n'
+        'def other(part):\n'
+        '    return isinstance(part, nodes.BoolOp)\n'
+        'def written_again(part):\n'
+        '    if isinstance(part, nodes.BoolOp):\n'
+        '        return nodes.boolean(part.op, part.values)\n'
+        '    return nodes.membership(part)\n'
+    )
+    assert _walks_of_a_condition(tree) == ['walk']

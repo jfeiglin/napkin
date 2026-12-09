@@ -114,7 +114,7 @@ from ..failures import InternalFault, Outside, SimulationError, kind_of
 from ..numerics import on_bound
 from .collections import kept, member_at
 from .plan import BACKWARD, FORMULA, FORWARD
-from .reads import lazily
+from .reads import decided, lazily
 
 _SETUP = 'setup'  # what a stop in the setup holds
 
@@ -1101,7 +1101,8 @@ def near_ties(
     each numeric comparison that decides its answer, through boolean formulas, whose sides differ by
     no more than the band of their two values, and with `later`, still do an instant later. `side(node)`
     is the value of a side, as the
-    reader of the condition gives them. The terms read are those of the answer's path: `and` and `or`
+    reader of the condition gives them. The terms read are those of the answer's path
+    (`reads.decided`, the one walk of a condition): `and` and `or`
     stop at the term that decides, a conditional takes its selected side. Of those, the ones that
     decide are kept: every term of a true `and` or of a false `or`, since each one turned the other
     way would turn the answer; else only the term that stopped it; of a chain of comparisons, every
@@ -1113,40 +1114,19 @@ def near_ties(
     comparisons = plan.units.comparisons if comparisons is None else comparisons
     definition = plan.values.get if definition is None else definition
 
-    def decided(part):
-        """(the answer of a part, the near-ties of the comparisons that decide it), as a computation
-        of `fold.walked`: each part through a boolean formula is one that it yields, so a chain of
-        them is no limit of Python's."""
-        if isinstance(part, nodes.Ref):
-            value = definition(part.name)
-            if value is not None and value.kind == FORMULA and value.boolean and part.name not in frozen:
-                return (yield decided(value.node))
-            return bool(side(part)), []
-        if isinstance(part, nodes.BoolOp):
-            stops = part.op == 'or'  # the answer of a term that decides the whole
-            ties = []
-            for each in part.values:
-                answer, mine = yield decided(each)
-                if answer == stops:
-                    return answer, mine
-                ties += mine
-            return not stops, ties
-        if isinstance(part, nodes.Unary) and part.op == 'not':
-            answer, mine = yield decided(part.operand)
-            return not answer, mine
-        if isinstance(part, nodes.IfElse):
-            test, mine = yield decided(part.test)
-            answer, more = yield decided(part.body if test else part.orelse)
-            return answer, mine + more
-        membership = nodes.membership(part)
-        if membership is not None:
-            side(part)  # the membership itself, which fails by name where its interval is reversed
-            return compared(membership[0])
-        if isinstance(part, nodes.Compare):
-            return compared(part)
-        return bool(side(part)), []
+    def formula(name):
+        value = definition(name)
+        if value is not None and value.kind == FORMULA and value.boolean and name not in frozen:
+            return value.node
+        return None
 
     def compared(part):
+        """The answer of a chain of comparisons, whose near-ties join those of the condition."""
+        answer, ties = links(part)
+        found.extend(ties)
+        return answer
+
+    def links(part):
         ties = []
         for left, op, right in zip(part.operands, part.ops, part.operands[1:], strict=False):
             a, b = side(left), side(right)
@@ -1188,4 +1168,6 @@ def near_ties(
             ties += tie
         return True, ties
 
-    return tuple(dict.fromkeys(walked(decided(node))[1]))
+    found = []
+    walked(decided(node, formula, lambda part: bool(side(part)), compared, found))
+    return tuple(dict.fromkeys(found))

@@ -81,3 +81,51 @@ def lazily(node, read, units, t=None):
     writes (`expressions.evaluate`)."""
     registry = units if isinstance(units, UnitRegistry) else UnitSystem(units)
     return checked_value(node, Reads(nodes.names(node), read, t), registry)
+
+
+def decided(node, formula, value, compared, kept=None):
+    """The answer of a condition, decided through its boolean structure as the language reads it: a
+    name through the boolean formula that defines it, the terms of `and` and `or` up to the one that
+    decides, the selected side of a choice, and a membership as its chain `lo <= x <= hi`, once the
+    membership itself is evaluated (a reversed interval fails by name). This is the one walk of a
+    condition that answers it: the truth of a condition (`Triggers._truth`) and its near-ties
+    (`moment.near_ties`) differ in how they read a part, which they give:
+
+    - `formula(name)`: the node of the boolean formula that the name reads through, or None;
+    - `value(part)`: the answer of a part with no boolean structure (a name, a constant, a call);
+    - `compared(chain)`: the answer of a chain of comparisons.
+
+    With `kept`, a list that `compared` adds to (what it found of the comparisons that it read), the
+    list holds at the end what the parts that decide the answer added: every term of a true `and`
+    or of a false `or`, since each one turned the other way would turn the answer; else only the
+    term that stopped it.
+
+    It is a computation of `fold.walked`: each part through a boolean formula is one that it yields,
+    so a chain of them is no limit of Python's."""
+    if isinstance(node, nodes.Ref):
+        found = formula(node.name)
+        if found is not None:
+            return (yield decided(found, formula, value, compared, kept))
+        return value(node)
+    if isinstance(node, nodes.BoolOp):
+        decides = node.op == 'or'  # the answer of a term that decides the whole
+        start = 0 if kept is None else len(kept)
+        for part in node.values:
+            mark = 0 if kept is None else len(kept)
+            if bool((yield decided(part, formula, value, compared, kept))) == decides:
+                if kept is not None:
+                    del kept[start:mark]
+                return decides
+        return not decides
+    if isinstance(node, nodes.Unary) and node.op == 'not':
+        return not (yield decided(node.operand, formula, value, compared, kept))
+    if isinstance(node, nodes.IfElse):
+        test = yield decided(node.test, formula, value, compared, kept)
+        return (yield decided(node.body if test else node.orelse, formula, value, compared, kept))
+    membership = nodes.membership(node)
+    if membership is not None:
+        value(node)
+        return (yield decided(membership[0], formula, value, compared, kept))
+    if isinstance(node, nodes.Compare):
+        return compared(node)
+    return value(node)

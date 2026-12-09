@@ -1024,6 +1024,16 @@ of the engine after the repair. Each item below names its package of work.
   and the sample in `Ways.publish`), and a new instance and a restored one enter the registries
   through one function (`_enrol`). A rule fails when another module writes a registry
   (`tests/architecture/test_single_homes.py`). The answers are the same, bit for bit (D3).
+- **One function decides a condition through its boolean structure.** The truth of a condition
+  (`Triggers._truth`) and its near-ties (`moment.near_ties`) each walked a condition with the
+  same rules: a name through the boolean formula that defines it, the terms of `and` and `or`
+  up to the one that decides, the selected side of a choice, a membership as its chain. The walk
+  is now one function (`timeline/reads.py` `decided`). The two readers give it their own reading
+  of a name and of a chain of comparisons, and the near-ties give it the list that keeps the
+  ties of the parts that decide the answer. A rule fails when a second function of the engine
+  answers a condition through its boolean forms (`tests/architecture/test_single_homes.py`). The
+  answers are the same, bit for bit, and the time of a run with many conditions is the same
+  (D4).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
