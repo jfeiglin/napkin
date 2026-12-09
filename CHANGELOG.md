@@ -848,6 +848,20 @@ word and form, and what replaced it. The catalogue and the examples are in the n
   models with feedback. `tests/audit/` asserts the right answer of each reproduction of the audit
   (V3).
 
+**The review of 2026-12-09** ([docs/progress.md](docs/progress.md#the-review-of-2026-12-09)). A review
+of the engine after the repair. Each item below names its package of work.
+
+- `tests/architecture/test_general.py` fails when a file of `napkin/` names a model, a scenario or a
+  case of the timing set: the package holds general mechanisms only (step 0).
+- **Fixed: a closed form of Component moved a stock that its segment held on a bound.** The levels
+  were right, but the segment kept the flag of the held stock, and local sharing read it at each time
+  of the segment. A chain of three compartments, of which only the first holds something at the
+  start, recorded the rate of its second flow 74 times too large at 100 h, with no failure. A chain
+  of four stopped with `sharing_undetermined`. No closed form holds now where it moves a held stock
+  (`kernels._moves_held`): the loop integrates the segment as far as the release of the stock, and
+  the next segment can be a closed form. No case of the quick set, the timing set or the
+  reproductions of `tools/verify.py` took such a closed form, and none changes (W1).
+
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
 

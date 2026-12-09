@@ -446,9 +446,22 @@ class Classifier:
         return False
 
 
+def _moves_held(run, moved):
+    """Whether a closed form moves a store that the segment holds on a bound (`run.active_bounds`);
+    `moved` tells of each store whether the closed form moves it. No closed form holds then.
+
+    A segment holds a store with a flag, and the network reads the flags at each time of the segment:
+    they give the rates of the record, and each rate that the run reads inside the segment. The flags
+    are those of the rates only while each held store stays on its bound. A closed form that moves a
+    held store has the right levels and stale flags. The integration loop takes such a segment, and
+    ends it where the store leaves the band of its bound (`StockFaces.armed`), so the next segment
+    starts with the store free and can be a closed form."""
+    return any(moved[i] for i, _ in run.active_bounds)
+
+
 def affine_segment(system, run, classifier, derivative, descriptors, end):
     """The constant-rate solution up to the first bound crossing, or None when a rate moves within
-    the segment.
+    the segment, or when a rate moves a store that the segment holds on a bound (`_moves_held`).
 
     Returns the segment end, the solution and the bounds that the solution reaches at that end.
     """
@@ -458,6 +471,8 @@ def affine_segment(system, run, classifier, derivative, descriptors, end):
     # The rates of the start, which local sharing gave, hold as far as the first bound only where
     # what it read holds: the rates of the flows and the settings of their endpoints.
     if any(classifier.dynamic(setting) for setting in s.endpoint_settings):
+        return None
+    if _moves_held(run, derivative != 0):
         return None
     stops = []
     exact_targets = []
@@ -540,9 +555,10 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
     resulting positive compartments for the entire segment.
 
     Returns the segment end, the solution and the bounds that it reaches at that end, or None where
-    no closed form of compartments holds, or where its exponential would move more than
-    `EXPONENTIAL_MOST_STORES` stores (`numerics.py`), which cost more than the loop: the integration
-    loop integrates the segment then.
+    no closed form of compartments holds, where it would move a store that the segment holds on a
+    bound (`_moves_held`), or where its exponential would move more than `EXPONENTIAL_MOST_STORES`
+    stores (`numerics.py`), which cost more than the loop: the integration loop integrates the
+    segment then.
     """
     s = system
     if s.ends:
@@ -770,15 +786,10 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
         if definitions[s.state_ids[i]].kind == 'cumulative' and row[i] < 0:
             return None
     exact_targets = []
-    # A clipped boundary allocation stays fixed only while its rows are constant-rate.
-    for i, _ in run.active_bounds:
-        if np.any(linear_part[i]) and not (
-            lower[i] == 0
-            and not math.isfinite(upper[i])
-            and matrix[i, dimension] >= 0
-            and all(linear_part[i, k] >= 0 for k in range(dimension) if k != i)
-        ):
-            return None
+    # A store that the segment holds on a bound stays there, or no closed form holds: a row of the
+    # matrix moves it, and so does a constant rate.
+    if _moves_held(run, np.any(linear_part, axis=1) | (matrix[:dimension, dimension] != 0)):
+        return None
     for kind, desc in descriptors:
         if kind == 'bound':
             i, bound = desc

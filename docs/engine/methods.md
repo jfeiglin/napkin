@@ -221,6 +221,15 @@ stocks, and a fan of stocks that all read one from about 100. So a segment whose
 move more than 100 stocks runs on the loop. The size of the set does not matter: a segment of a large
 set whose moving stocks are few takes its closed form.
 
+A closed form moves no stock that the segment holds on a bound (`kernels._moves_held`). A segment
+holds a stock with a flag, and local sharing reads the flags at each time of the segment: they give
+each rate of the record. A closed form that moved a held stock would have the right levels and a
+flag that holds no more. The loop integrates such a segment, and ends it where the stock leaves the
+band of its bound ([Sparse](#sparse)). The next segment starts with the stock free, and can be a
+closed form. In a chain of linear compartments of which only the first holds something at the
+start, each other stock starts on its lower bound: the loop integrates until the first of them
+leaves the band of its bound, and one closed form gives the rest of the run.
+
 A closed form ends at the horizon or where a stock reaches a bound. A moment of the run that does not
 change the set keeps the rest of the closed form, as it keeps the rest of a step of the loop, a later
 moment inside it leaves the set as it stands, and a run resumed from such a moment does the same

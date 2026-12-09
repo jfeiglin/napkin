@@ -259,7 +259,9 @@ class ComponentWay(Sparse):
         """The segment from the present as far as `until` at most, where its structure proves a closed
         form (`kernels`): the constant rates of `Affine`, or the linear compartments of
         `MatrixExponential`. It ends at the first bound that a store reaches, where it puts the store
-        (its contacts). None where no closed form holds: the loop integrates the segment."""
+        (its contacts). None where no closed form holds, and a closed form that would move a store
+        that the segment holds on a bound is none (`kernels._moves_held`): the loop integrates the
+        segment."""
         s = self.system
         bounds = {(i, 'min') for i in np.flatnonzero(self.lower_flags).tolist()}
         bounds |= {(i, 'max') for i in np.flatnonzero(self.upper_flags).tolist()}

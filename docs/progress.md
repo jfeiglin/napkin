@@ -153,8 +153,8 @@ again, and mechanisms with more than one home. This section is the ledger of its
 
 | Finding | Package | Type | Exit check | State |
 | --- | --- | --- | --- | --- |
-| A docstring of the engine names timing cases | 0: the guard of generality, the base, this ledger | R | `tests/architecture/test_general.py` | Done: the docstring of the savepoint gives no name, and its numbers are in [the measurements](design/measurements.md#the-savepoint-of-a-commit) |
-| W1: a closed form keeps a store held on a bound that it leaves; the recorded rates are wrong, or the run stops | W1 | A | A chain of 3, 4 and 10 compartments completes, and each recorded rate is its coefficient times its recorded source | Open |
+| A docstring of the engine names timing cases | 0: the guard of generality, the base, this ledger | R | `tests/architecture/test_general.py` | Done (bcfbba9): the docstring of the savepoint gives no name, and its numbers are in [the measurements](design/measurements.md#the-savepoint-of-a-commit) |
+| W1: a closed form keeps a store held on a bound that it leaves; the recorded rates are wrong, or the run stops | W1 | A | A chain of 3, 4 and 10 compartments completes, and each recorded rate is its coefficient times its recorded source (`tests/engine/test_closed_form_holds.py`) | Done: no closed form holds where it moves a held store (`kernels._moves_held`). No case of the quick set changes, bit for bit; no case of the quick, timing or reproduction sets took such a closed form |
 | W2: a rate sample that fails fits the whole span again, and the record extrapolates to the moment | W2 | A | A run whose sample fails stops at the time of that sample, with the span before it fitted once | Open |
 | W3: the table of opening levels of an arrival is cleared only on the restored path (not confirmed) | W3 | A or tests | A test pins the level that a later moment reads | Open |
 | W4: `tools/bench` times a run that fails as a measurement | W4 | Tools | A failing workload shows its kind | Open |
