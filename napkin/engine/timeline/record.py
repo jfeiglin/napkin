@@ -591,6 +591,10 @@ class Recorder:
         # The raw lists that a projection copied before it wrote them; None: it owns every list.
         self._owned = None
         self.trace = []
+        # What the recorder keeps of the trace as it changes (`_count`, `take_back`, `load_trace`), so
+        # that no read scans it: a stock -> (the total of the amounts of its moves, that before its
+        # last move), and an occurrence -> the number of its starts.
+        self._moved, self._started = {}, {}
         self.formulas = set()  # the formulas whose pieces the run gives (the family's settings)
         self.run = None  # the run, which knows the entries that each collection keeps
         self.round = 0  # the round of the moment where the run is
@@ -625,10 +629,72 @@ class Recorder:
         and the trace stays as it was."""
         if kind not in KINDS:
             raise InternalFault(f'{kind!r} is no kind of an entry of a record (record.KINDS)')
-        self.trace.append(Entry(t, self.round, kind, part, owner, tuple(details.items())))
+        made = Entry(t, self.round, kind, part, owner, tuple(details.items()))
+        self.trace.append(made)
+        self._count(made)
         if kind == 'start':
             # A predeclared occurrence can become visible without growing plan.values.
             self._indexed_value_count = None
+
+    # The trace changes at four places, and each keeps what the recorder holds of it: an entry joins
+    # it (`entry`), a failed commit takes its last entries back (`take_back`), a checkpoint gives its
+    # own (`load_trace`), and a projection copies it (`projection`).
+
+    def _count(self, entry):
+        """An entry joins the trace: its start, or the amount of its move at each of its two ends. The
+        total of a stock is the sum of its amounts in the order of the trace, from zero."""
+        if entry.kind == 'start':
+            self._started[entry.owner] = self._started.get(entry.owner, 0) + 1
+        elif entry.kind == 'move':
+            ends = entry.detail('source'), entry.detail('destination')
+            if ends[0] != ends[1]:
+                for end in ends:
+                    before = self._moved.get(end)
+                    total = (0.0 if before is None else before[0]) + entry.detail('amount')
+                    self._moved[end] = (total, before)
+
+    def _discount(self, entry):
+        """The last entry leaves the trace: what `_count` kept of it goes."""
+        if entry.kind == 'start':
+            left = self._started[entry.owner] - 1
+            if left:
+                self._started[entry.owner] = left
+            else:
+                del self._started[entry.owner]
+        elif entry.kind == 'move':
+            ends = entry.detail('source'), entry.detail('destination')
+            if ends[0] != ends[1]:
+                for end in ends:
+                    before = self._moved[end][1]
+                    if before is None:
+                        del self._moved[end]
+                    else:
+                        self._moved[end] = before
+
+    def take_back(self, mark):
+        """The entries of the trace from the place `mark` leave it: those of a commit that failed
+        (`_Savepoint.discard`)."""
+        for entry in reversed(self.trace[mark:]):
+            self._discount(entry)
+        del self.trace[mark:]
+
+    def load_trace(self, entries):
+        """The trace of a checkpoint is the trace of the run (`saved.py`)."""
+        self.trace = list(entries)
+        self._moved, self._started = {}, {}
+        for entry in self.trace:
+            self._count(entry)
+
+    def moved(self, name):
+        """The total of the amounts of the moves of a stock in the run so far: each move between two
+        different stocks counts at its two ends (`Books.moved`)."""
+        found = self._moved.get(name)
+        return 0.0 if found is None else found[0]
+
+    def started(self):
+        """The occurrences that started in the run so far, and None: the owner of what no occurrence
+        owns (`_prepare_histories`)."""
+        return {*self._started, None}
 
     def failure(self, t, message, **details):
         """The entry of the failure that stopped a run at time t."""
@@ -654,6 +720,7 @@ class Recorder:
         view._raw_due = set(self._raw_due)
         view.pieces = dict(self.pieces)
         view.trace = list(self.trace)
+        view._moved, view._started = dict(self._moved), dict(self._started)
         return view
 
     def external(self, store, t, amount, start):
@@ -794,7 +861,7 @@ class Recorder:
         indexed (`_grown`)."""
         plan = self.plan
         request = plan.configuration.request
-        started = {entry.owner for entry in self.trace if entry.kind == 'start'} | {None}
+        started = self.started()
         index = self._index = self._grown(started) or self._indexed(started)
         names, fitted = index.names, self._fitted
         calculated = index.derived.intersection(names)

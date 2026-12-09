@@ -396,6 +396,82 @@ class Sharing:
         self.rows.append((key, affine.terms, -affine.constant if op == '==' else -math.inf, -affine.constant))
 
 
+# The doors of the reads of the run of a problem (`Former._of_run`).
+COLUMNS, VALUE, REGION, PRESENT, REFERENCE = 'columns', 'value', 'region', 'present', 'reference'
+
+
+def _flags(flags):
+    return np.asarray(flags, dtype=bool).tobytes()
+
+
+def _alike(found, before):
+    """Whether a read of the run gives what it gave before: a value of the same type, bit for bit for
+    an array and for a number (0.0 and -0.0 are two values, and a NaN is the NaN that it was)."""
+    if isinstance(before, np.ndarray):
+        return (
+            isinstance(found, np.ndarray)
+            and found.dtype == before.dtype
+            and found.shape == before.shape
+            and found.tobytes() == before.tobytes()
+        )
+    if type(found) is not type(before):
+        return False
+    if isinstance(before, float):
+        return found.hex() == before.hex()
+    return bool(found == before)
+
+
+class _Formed:
+    """The last problem that a former formed, with what it was formed from besides the structure of
+    its set, which a former has for its life: the time, the flags of the stores, whether the state is
+    one that the way accepts, the region with its branches and its keyed rows, the number of the
+    changes of the structure of the plan so far (`RunPlan.structure`), and each read of the run in
+    its order, (door, what, time, the value read) (`Former._of_run`). With it: the requests of the
+    problem, whether a request was below zero at a trial state (`Former.below`), and what the way made
+    of the problem (`made`: `DeclaredWay._formed`). A copy of a former (a projection of a run at a
+    stop, `saved.py`) keeps no problem: it forms its own."""
+
+    __slots__ = (
+        'accepted',
+        'below',
+        'lower',
+        'made',
+        'problem',
+        'reads',
+        'region',
+        'requests',
+        'rows',
+        'signs',
+        'structure',
+        't',
+        'upper',
+    )
+
+    def __init__(self, former, t, lower, upper):
+        region = self.region = former.region
+        self.t, self.lower, self.upper = t, _flags(lower), _flags(upper)
+        self.accepted, self.structure = former.accepted, len(former.plan.structure)
+        self.signs, self.rows = (None, None) if region is None else (dict(region.signs), dict(region.rows))
+        self.reads, self.below, self.requests, self.problem, self.made = [], False, None, None, None
+
+    def __deepcopy__(self, memo):
+        return None
+
+    def serves(self, former, t, lower, upper):
+        """Whether everything that the problem was formed from, except the values that it read of the
+        run, is as it was."""
+        region = former.region
+        return (
+            self.t == t
+            and self.accepted is former.accepted
+            and self.region is region
+            and self.structure == len(former.plan.structure)
+            and self.lower == _flags(lower)
+            and self.upper == _flags(upper)
+            and (region is None or (self.signs == region.signs and self.rows == region.rows))
+        )
+
+
 class Former(Sharing):
     """The problem of a declared solver's set at an instant (see the module). One former serves an
     instance of the way: what each name reads is found once."""
@@ -436,6 +512,9 @@ class Former(Sharing):
         # request was below zero at a trial state since the way last tested an accepted one.
         self.accepted, self.below = True, False
         self.exempt = exempt_of(net)
+        # The last problem formed with what it was formed from (`_Formed`, `same`), and the reads of
+        # the run of the problem that is being formed (`_of_run`); None while none is.
+        self.formed = self._log = None
 
     # ---- whether a name reads an unknown -------------------------------------------------------
 
@@ -464,7 +543,43 @@ class Former(Sharing):
 
     def problem(self, t, lower, upper):
         """The problem (`solve.Problem`) at time t, with the stores flagged on their lower and upper
-        bounds; the request of each connection is `requests`."""
+        bounds; the request of each connection is `requests`. The former keeps it with what it was
+        formed from (`_Formed`), which `same` reads."""
+        self.formed = None
+        formed = _Formed(self, t, lower, upper)
+        below, self.below, self._log = self.below, False, formed.reads
+        try:
+            formed.problem = self._form(t, lower, upper)
+        finally:
+            formed.below, self.below, self._log = self.below, below or self.below, None
+        formed.requests = self.requests
+        self.formed = formed
+        return formed.problem
+
+    def same(self, t, lower, upper):
+        """The last problem that the former formed (`formed`), where it is the problem at time t with
+        the stores flagged so; else None. It is that problem where what it was formed from is as it
+        was: the time, the flags, whether the state is one that the way accepts, the region and its
+        branches, the structure of the plan (`_Formed.serves`), and each value that it read of the
+        run, which is read again here in the same order (`_of_run`). What a problem reads next
+        follows from what it read before, so reads that are all the same give the same problem. The
+        former is then as the forming of that problem left it: its time, its requests, and the mark
+        of a request below zero at a trial state (`below`). A read that fails gives None: the problem
+        is formed again, which gives the failure its words."""
+        last = self.formed
+        if last is None or not last.serves(self, t, lower, upper):
+            return None
+        try:
+            for door, what, at, found in last.reads:
+                if not _alike(self._of_run(door, what, at), found):
+                    return None
+        except (ExpressionError, SimulationError):
+            return None
+        self.t, self.requests, self.below = t, last.requests, self.below or last.below
+        return last
+
+    def _form(self, t, lower, upper):
+        """The problem of `problem`, formed."""
         net, declared = self.net, self.declared
         self.t = t
         self._begin()
@@ -621,6 +736,7 @@ class Former(Sharing):
         references = run.ways.references
         if name not in references or self._own_unknown(name):
             references[name] = number(value.node, 'its reference')
+        reference = self._of_run(REFERENCE, name, self.t)
         scale = number(value.scale, 'its scale')
         lower = -math.inf if low is None else low
         upper = math.inf if high is None else high
@@ -632,7 +748,7 @@ class Former(Sharing):
         if scale is None:
             width = upper - lower
             scale = width if math.isfinite(width) and width > 0 else 1.0
-        return self.problem_.unknown(('value', name), lower, upper, OTHER, references[name], abs(scale))
+        return self.problem_.unknown(('value', name), lower, upper, OTHER, reference, abs(scale))
 
     def _own_unknown(self, name):
         """Whether a result is an unknown of the solver's own, whose preferred value it evaluates at
@@ -668,16 +784,34 @@ class Former(Sharing):
 
     # ---- expressions with unknowns ----------------------------------------------------------------
 
-    def _reader(self):
-        t, region = self.t, self.region
-        if region is None:
-
-            def read(name):
-                return self.run.value(name, t)
+    def _of_run(self, door, what, t):
+        """One read of the run at time t, at one of its doors: the values of names as an array
+        (`COLUMNS`, `Columns.at`), the value of a name (`VALUE`, `Run.value`), its value on the
+        branches of the region (`REGION`, `Run.in_region`), the names of the entries that a reduction
+        of resolved entries keeps now (`PRESENT`, `Collection.present`), and the reference that the
+        run holds of a result (`REFERENCE`, `Ways.references`, which `_result` gives). A problem
+        reads the state of the run here and nowhere else, and a problem that is being formed keeps
+        each read in its order (`problem`), so that `same` can make the reads again."""
+        if door == COLUMNS:
+            found = self.columns.at(what, t)
+        elif door == REGION:
+            found = self.run.in_region(what, t, self.region)
+        elif door == VALUE:
+            found = self.run.value(what, t)
+        elif door == PRESENT:
+            found = what.asked(what.present(self.run))
         else:
+            found = self.run.ways.references.get(what)
+        if self._log is not None:
+            self._log.append((door, what, t, found))
+        return found
 
-            def read(name):
-                return self.run.in_region(name, t, region)
+    def _reader(self):
+        t, of_run = self.t, self._of_run
+        door = VALUE if self.region is None else REGION
+
+        def read(name):
+            return of_run(door, name, t)
 
         if not self.conditional:
             return read
@@ -702,14 +836,14 @@ class Former(Sharing):
                     # A held branch can continue below zero past its switch: the request that the
                     # program writes decides there.
                     def authored(k):
-                        return self.run.value(self.connections[k].request, t)
+                        return self._of_run(VALUE, self.connections[k].request, t)
             else:
                 self.below = True
         return asked_of(self.net, raw, t, accepted=self.accepted, within=within, authored=authored)
 
     def _settings(self, names, t):
         if self.region is None:
-            return self.columns.at(names, t)
+            return self._of_run(COLUMNS, names, t)
         read = self._reader()
         return np.array([read(name) for name in names])
 
@@ -938,7 +1072,7 @@ class Former(Sharing):
             return (yield from self._reduced(collection.op, names, collection.spelled))
         if not collection.selects:
             # A reduction of resolved entries: the values of the entries that its where keeps.
-            names = collection.asked(collection.present(self.run))
+            names = self._of_run(PRESENT, collection, self.t)
             return (yield from self._reduced(collection.op, names, collection.spelled))
         # A keyed read that selects its member from known numbers reads that member's value.
         if self._symbolic(collection.key) or any(

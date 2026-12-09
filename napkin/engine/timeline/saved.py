@@ -509,7 +509,7 @@ def _restore_books(books, found):
 
 def _recorder(recorder, found):
     recorder.pieces = {name: list(pieces) for name, pieces in found['pieces']}
-    recorder.trace = list(found['trace'])
+    recorder.load_trace(found['trace'])
     recorder.constants = dict(found['constants'])
     recorder.tolerance = dict(found['tolerance'])
     recorder.formulas = set(found['formulas'])

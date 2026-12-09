@@ -73,7 +73,7 @@ def _fresh(live, observed):
     ref = Recorder(plan, dict(live.constants), dict(live.tolerance))
     ref.pieces = {name: list(pieces) for name, pieces in live.saved_pieces()}
     ref.transfers = {name: (start, list(items)) for name, (start, items) in live.transfers.items()}
-    ref.trace = list(live.trace)
+    ref.load_trace(live.trace)
     ref.round = live.round
     ref.formulas = set(live.formulas)
     ref._wanted = None if live._wanted is None else set(live._wanted)

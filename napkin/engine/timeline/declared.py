@@ -61,6 +61,7 @@ from scipy.integrate import OdeSolution
 
 from ...core import expr as nodes
 from ...core.errors import ExpressionError, digits
+from .. import failures
 from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop
 from ..continuous.transfers import HeldAmounts, MovingAmounts
@@ -173,12 +174,34 @@ class DeclaredWay(Way):
         what the trace shows with its answer: the branch inputs that the problem read, where its
         settings branch, and the notes of rule E at the flows that the solver does not name;
         `_trace_answer`). The former holds these of the last problem that it formed only, so each
-        answer keeps those of its own problem. A checkpoint holds the digest as data (`saved.py`)."""
+        answer keeps those of its own problem. A checkpoint holds the digest as data (`saved.py`).
+
+        The last problem that the former formed serves again, not formed and its digest not made
+        again, where what it was formed from is as it was (`Former.same`): a solver that is asked two
+        times with the same inputs forms its problem one time. The checked run
+        (`failures.FAST_PATHS_CHECKED`) forms it again and compares."""
+        last = self.former.same(t, lower, upper)
+        if last is None or last.made is None:
+            return self._form(t, lower, upper)
+        if failures.FAST_PATHS_CHECKED:
+            made, again = last.made, self._form(t, lower, upper)
+            if again[2:] != made[2:]:
+                raise InternalFault(
+                    f'the solver {self.declared.id} kept a problem at t = {digits(t)} h that is not the '
+                    'problem that it forms there'
+                )
+            return again
+        return last.made
+
+    def _form(self, t, lower, upper):
+        """What `_formed` gives, of a problem that the former forms now, which keeps it with the
+        problem (`former._Formed.made`)."""
         former = self.former
         problem = self._problem(t, lower, upper)
         arrays = problem.arrays()
         traced = (tuple(sorted(former.consulted)) if former.conditional else None, tuple(former.kept_notes))
-        return problem, arrays, _signature(arrays), traced
+        made = former.formed.made = problem, arrays, _signature(arrays), traced
+        return made
 
     def _problem(self, t, lower, upper):
         """The problem at time t with the stores flagged on their bounds (`Former.problem`). A value

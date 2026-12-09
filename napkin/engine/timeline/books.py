@@ -85,16 +85,11 @@ class Books:
         return (into - mark[1]) + (out - mark[2]) + self.moved(name)
 
     def moved(self, name):
-        """The amounts of the moves of a stock in the run so far, from the trace (`Moment.move`). A read
-        of the books tests what the legs carried, and takes the level that a move left as it is: the
-        roundoff of the move stays in the level."""
-        total = 0.0
-        for entry in self.run.recorder.trace:
-            if entry.kind == 'move':
-                ends = entry.detail('source'), entry.detail('destination')
-                if name in ends and ends[0] != ends[1]:
-                    total += entry.detail('amount')
-        return total
+        """The amounts of the moves of a stock in the run so far, which the recorder totals as its
+        trace takes them (`Recorder.moved`, `Moment.move`). A read of the books tests what the legs
+        carried, and takes the level that a move left as it is: the roundoff of the move stays in the
+        level."""
+        return self.run.recorder.moved(name)
 
     def rate(self, name, way, t):
         """The rate of the level of a stock of a set on its incoming trajectory at t: what its inflows

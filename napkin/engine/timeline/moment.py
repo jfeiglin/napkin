@@ -300,7 +300,7 @@ class _Savepoint:
         recorder, plan = run.recorder, run.plan
         self.run = run
         self.wanted = recorder._wanted
-        self.trace = len(recorder.trace) if tx.mark is None else tx.mark
+        self.entries = len(recorder.trace) if tx.mark is None else tx.mark
         names = set(tx.writes)
         for name in tx.writes:
             names.update(plan.described_of.get(name, ()))
@@ -333,7 +333,7 @@ class _Savepoint:
             for name in self.names:
                 mapping.pop(name, None)
             mapping.update(previous)
-        del recorder.trace[self.trace :]
+        recorder.take_back(self.entries)
         for (store, side), before in self.rankings.items():
             plan.allocate(store, side, before)
         recorder.cut(self.pieces)

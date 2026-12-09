@@ -288,6 +288,12 @@ nothing that moves, so its answer holds between moments, its rates are constant 
 line. The problem is solved once in a round, after the stages commit. A problem equal to the last one
 is not solved again. Each solve is a `solve` entry of the trace.
 
+The former keeps the last problem that it formed with what it was formed from: the time, the flags of
+the stores, the branches of its region, the structure of the plan and each value that it read of the
+run. When the way asks for a problem, the former reads those values again (`Former.same`). Where each
+is the same, the problem is the last one, and it is not formed again. This occurs most on
+MovingDeclared, whose integration loop asks for the field two times at one trial state.
+
 A stock that reaches a bound is put on it, and the problem is solved again with the row of that
 bound. A stock whose answer moves it away from its bound is released at once, and the problem is
 solved again without the bound (`DeclaredWay._settled`). [solver.md](solver.md) tells how the solver

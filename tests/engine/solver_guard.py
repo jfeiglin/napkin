@@ -53,7 +53,7 @@ class _MomentState(Run):
         units.comparisons.concrete_definitions = True
         self._kept, self._stepped, self._indexes, self._known = {}, {}, {}, {}
         self.recorder = copy(live.recorder)
-        self.recorder.trace = []
+        self.recorder.load_trace(())
         self.recorder.run = self
         self.chance = copy(live.chance)
         self.chance.run = self

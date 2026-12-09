@@ -960,6 +960,27 @@ of the engine after the repair. Each item below names its package of work.
   switches: now 14, and the structure is found one time. With `NAPKIN_VERIFY_FAST_PATHS=1` each
   kept structure and each kept slope is found again and must be the same. The answers are the
   same, bit for bit, with the switch and without it (S6).
+- A run does not scan its trace again, and a solver does not form again a problem that it has.
+  `Books.moved` read the whole trace at each call to total the moves of a stock, and the index of
+  the histories read it to find the occurrences that started. The recorder now keeps the total of
+  the moves of each stock and the starts of each occurrence as its trace changes
+  (`Recorder.moved`, `Recorder.started`). The trace changes at five methods of the recorder and at
+  no other place in the engine: it starts empty, an entry joins it, a failed commit takes its last
+  entries back (`take_back`), a checkpoint gives its own (`load_trace`), and a projection copies
+  it. The total of a stock is the sum of its amounts in the order of the trace, so it is the
+  number that the scan gave. A declared solver formed its whole problem and made its digest at
+  each ask, to learn that the problem was the last one. A former now keeps the last problem with
+  what it was formed from: the time, the flags of the stores, the branches of its region, the
+  structure of the plan, and each value that it read of the run (`Former.same`). At the next ask
+  it reads those values again, which was one sixth of the cost of forming in the solver tests;
+  where each is the same, the problem is that one. What a problem reads next follows from what it
+  read before, so reads that are all the same give the same problem. A former reads the state of
+  the run at one method (`Former._of_run`). Two reads that did not pass one place now pass it: the
+  entries that a reduction keeps, and the reference of a result. In a run of a solver whose
+  requests follow its tanks, 80 of 881 problems are not formed again. With
+  `NAPKIN_VERIFY_FAST_PATHS=1` each kept problem is formed again and must be the same. Guards keep
+  the doors of the trace and of the reads of a former complete (`tests/architecture/test_doors.py`).
+  The answers are the same, bit for bit (S7).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
