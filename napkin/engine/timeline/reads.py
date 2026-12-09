@@ -33,6 +33,12 @@ from ...program.record import Unavailable
 
 _MISSING = object()
 
+# What a kept read of a round reads besides the names of values (`Run.reading`, `Triggers._read_once`):
+# the state of the ways, which changes where `Ways.version` grows, and a draw, which no kept answer
+# gives again.
+THE_WAYS = object()
+DRAWN = object()
+
 
 class Reads(Mapping):
     """The names `names` of a node, each read with `read(name)` when the evaluation first asks for it,

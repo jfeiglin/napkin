@@ -1097,6 +1097,21 @@ of the engine after the repair. Each item below names its package of work.
   and the decision of that step was an entry of the trace at the horizon (a rest, a repulsion or a
   settling of the sharing) that a run that goes on past that time does not have. Now a run that
   ends at a time and a run that goes on have one trace to that time (F2).
+- **A condition is evaluated again in a round only where what it read changed.** Each round of a
+  moment read every trigger, reset, gate and assertion again, changed or not. Now a read of a round
+  keeps its answer, its comparisons within tolerance and what it read: the name of each value with
+  its stamp (`Run.stamps`, F1), the members of each collection that it consulted, and whether it
+  read a level, a rate or a result of the ways. In a later round of the same moment it gives the
+  kept answer where each stamp is the same, the ways changed nothing that it read (`Ways.version`,
+  which grows where an instance publishes, is cut or observed, and where a set joins or leaves), no
+  formula was frozen, and the plan of the run changed nothing but the members of collections that it
+  did not consult. A read that draws is made again. The state machine of the triggers runs in every
+  round. The checked mode (`NAPKIN_VERIFY_FAST_PATHS=1`) reads each condition again and stops the
+  run where a kept answer differs. A rule of `tests/architecture/test_state.py` holds each change of
+  what the ways give a read to its growth of `Ways.version`. On the guard family of `tools/bench` at
+  size 40, the run evaluates its conditions 3,525 times instead of 5,986; on the run of a model of
+  the catalogue with many conditions, 5,064 times instead of 7,486, and the run takes about 3% less
+  time. The answers and the checkpoints are the same, bit for bit (A2).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

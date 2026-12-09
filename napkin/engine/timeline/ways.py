@@ -110,6 +110,10 @@ class Ways:
         self.followers = set()  # ids of sets that sample another instance's incoming segment
         self.grouped = set()  # the ids of the sets that integrate with others in one instance
         self._next = 0
+        # A count that grows at each change of what the ways give a read at the time of the run: an
+        # instance that publishes, a set that leaves or joins, an observation or a cut of a moment
+        # (`Triggers._read_once`).
+        self.version = 0
         # What `registered` found, and whether a set joined or left since (`_register`, `retire`).
         self._registered, self._stale = None, True
         # What the constructors of the instances found of the structure of their sets, each kept
@@ -165,6 +169,7 @@ class Ways:
         """An instance publishes its answers at time t (`Way.publish`): where it starts (`_hold`),
         where the run arrives at a moment (`opening`, `sample`), and where an event of a way whose
         values hold settles in its instance (`Run._settle_event`). No read publishes."""
+        self.version += 1
         instance.publish(t, incoming, flows)
 
     def shared_value(self, name):
@@ -344,6 +349,7 @@ class Ways:
 
     def cut(self, t):
         """Every instance stands at time t. Give the stores brought to a bound by the cut."""
+        self.version += 1
         met = set()
         for instance in self.cut_order():
             met.update(instance.cut(t) or ())
@@ -354,6 +360,7 @@ class Ways:
         records on arrival snaps them and cuts (`Way.arrive`), and any other observation cuts it; a way
         that does not snaps them and ends its step at t (`Sparse.observe`). A way that the moment leaves
         as it is (`Way.stands`) is not observed."""
+        self.version += 1
         changed = set()
         for way in self.cut_order():
             if way.stands(t):
@@ -510,6 +517,7 @@ class Ways:
     def retire(self, ids, t):
         """The sets `ids` leave their instances at time t; gives the values of their stores there, in
         the order of the sets' ids (a set of ids has no order of its own)."""
+        self.version += 1
         values = {}
         retiring = sorted(ids)
         self._stale = True
@@ -551,6 +559,7 @@ class Ways:
         instance each, every component and sparse set alone, and the sets that integrate together
         in one instance of the sparse integrator. The method of a set that integrates with another
         is `plan.choose`'s, from what the set alone could not tell it (`integration`)."""
+        self.version += 1
         if not sets:
             return []
         made, level, joined, integrates = self.integration(sets)
@@ -764,6 +773,7 @@ class Ways:
         """Each instance of `cut` (its place among the instances, the ids of its sets, the instance)
         takes the place of the one that a checkpoint restored: the instance at the cut of its arrival
         (`Run.finish_arrival`). A set that follows a replaced instance follows the new one."""
+        self.version += 1
         replaced = {self.instances[k]: instance for k, _, instance in cut}
         for k, keys, instance in cut:
             self.instances[k] = instance

@@ -12,8 +12,10 @@ module but plan.py changes what a plan holds. Only `timeline/run.py` moves the t
 back after it. The values that a run holds between moments (`run.env`), the values of its finished
 occurrences (`run.frozen`) and the times of the commits that changed a value (`run.changes`) change at
 the doors of `Run` only (`VALUE_DOORS`), which stamp the name that takes a value (`Run.stamps`): what
-was found from a value is found again after a stamp of its name. And nothing replays a run: no module
-of napkin names a replay. The tests here fail when a module breaks one of these rules.
+was found from a value is found again after a stamp of its name. What the ways give a read changes
+where `Ways.version` grows: each method of `Ways` that changes it grows the version, or is called only by
+methods that do or that restore a checkpoint. And nothing replays a run: no module of napkin names a
+replay. The tests here fail when a module breaks one of these rules.
 """
 
 import ast
@@ -607,6 +609,133 @@ def peek(self):
         'self.make_next',
         'self.ways.publish',
     ]
+
+
+# What a read of a round gets of the ways changes where an instance publishes, is cut or observed, or
+# where a set joins or leaves the registries that a read consults. Each method of `Ways` that does one
+# of these grows `Ways.version`, which a kept read of a round compares (`Triggers._read_once`), or is
+# called only by methods that grow it or that restore a checkpoint: a moment begins after a restore,
+# and its rounds keep nothing of before (`Triggers.begin`).
+WAY_CHANGES = frozenset({'publish', 'cut', 'observe', 'arrive', 'retire'})
+CONSULTED = frozenset({'sets', 'instances', 'set_of', 'result_of'})
+RESTORES = frozenset({'restore_sets', 'restore_instance', 'restore_solvers'})
+
+
+def _ways_methods():
+    tree = ast.parse((NAPKIN / 'engine' / 'timeline' / 'ways.py').read_text())
+    (ways,) = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'Ways']
+    # The constructor makes the empty registries, before any read.
+    return {
+        node.name: node for node in ways.body if isinstance(node, ast.FunctionDef) and node.name != '__init__'
+    }
+
+
+def _on_self(node):
+    """The attribute of `self` that an expression names, below any index, or None."""
+    while isinstance(node, ast.Subscript):
+        node = node.value
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == 'self':
+        return node.attr
+    return None
+
+
+def _changes_what_a_read_gets(method):
+    """Whether a method of `Ways` calls a change of an object that is not the ways (`WAY_CHANGES`), or
+    writes a registry that a read consults (`CONSULTED`)."""
+    for node in ast.walk(method):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            called = node.func
+            if called.attr in WAY_CHANGES and not (
+                isinstance(called.value, ast.Name) and called.value.id == 'self'
+            ):
+                return True
+            if called.attr in CHANGES and _on_self(called.value) in CONSULTED:
+                return True
+        for target in _targets(node):
+            for each in target.elts if isinstance(target, ast.Tuple | ast.List) else (target,):
+                if _on_self(each) in CONSULTED:
+                    return True
+    return False
+
+
+def _grows_the_version(method):
+    return any(
+        isinstance(node, ast.AugAssign) and ast.unparse(node.target) == 'self.version'
+        for node in ast.walk(method)
+    )
+
+
+def _unsignalled(methods, outside):
+    """The methods that change what a read gets with no growth of the version: neither they nor each of
+    their callers (in `Ways`, transitively) grows it or restores a checkpoint. `outside` gives, for a
+    method, whether a function outside `Ways` calls it: such a call has no growth of its own."""
+    callers = {name: set() for name in methods}
+    for name, method in methods.items():
+        for node in ast.walk(method):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == 'self'
+                and node.func.attr in callers
+            ):
+                callers[node.func.attr].add(name)
+
+    def signalled(name, seen):
+        if _grows_the_version(methods[name]) or name in RESTORES:
+            return True
+        if name in seen or outside(name) or not callers[name]:
+            return False
+        return all(signalled(caller, seen | {name}) for caller in callers[name])
+
+    return sorted(
+        name
+        for name, method in methods.items()
+        if _changes_what_a_read_gets(method) and not signalled(name, set())
+    )
+
+
+def test_each_change_of_what_the_ways_give_a_read_grows_their_version():
+    methods = _ways_methods()
+    changing = {name for name, method in methods.items() if _changes_what_a_read_gets(method)}
+    assert {'publish', 'cut', 'observe', 'retire', 'replace', '_register', '_enrol'} <= changing
+    assert (
+        _unsignalled(methods, lambda name: any(not caller.startswith('Ways.') for caller in _callers(name)))
+        == []
+    )
+
+
+def test_the_scan_of_the_version_of_the_ways_finds_a_change_with_no_growth():
+    source = """
+class Ways:
+    def __init__(self):
+        self.version = 0
+    def publish(self, instance):
+        self.version += 1
+        instance.publish()
+    def held(self, instance):
+        self._join(instance)
+    def _join(self, instance):
+        self.instances.append(instance)
+    def build(self, instance):
+        self.version += 1
+        self._make(instance)
+    def _make(self, instance):
+        self.sets[0] = instance
+    def drop(self, key):
+        del self.set_of[key]
+    def cut(self, t):
+        for each in self.instances:
+            each.cut(t)
+    def restore_sets(self, sets):
+        self.sets = dict(sets)
+"""
+    (ways,) = ast.parse(source).body
+    methods = {node.name: node for node in ways.body if isinstance(node, ast.FunctionDef)}
+    assert _unsignalled(methods, lambda name: name == 'held') == ['_join', 'cut', 'drop']
+    assert _unsignalled(methods, lambda name: False) == ['_join', 'cut', 'drop']
+    grows = ast.parse('def held(self, instance):\n    self.version += 1\n    self._join(instance)').body[0]
+    assert _unsignalled({**methods, 'held': grows}, lambda name: False) == ['cut', 'drop']
 
 
 def test_a_trial_reads_at_its_time_and_gives_the_run_its_time_back():

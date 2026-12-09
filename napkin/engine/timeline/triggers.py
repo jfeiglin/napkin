@@ -38,7 +38,14 @@ not taken (`since(e)` before the first start) fails nothing, and a comparison on
 contact to predict until it can be read.
 
 **When an answer can change.** What holds between moments changes at the commits and settlings of
-the moments, and every condition is read in every round. Between moments, each watched condition
+the moments, and every condition is read in every round. In a round after the first, a read whose
+reads did not change since it was made at this moment gives what it gave (`_read_once`): each value
+that it read has the stamp that it had (`Run.stamps`), the ways give what they gave where it read
+them (`Ways.version`), no formula was frozen, and the plan of the run changed no member of a
+collection that it consulted and nothing else (`RunPlan.structure`). A read that draws is made
+again. What a read finds of the near-ties of a firing (`run.consumed`) changes where the run arrives
+at a moment only, before its rounds. The state machine of the triggers runs in every round, on these
+answers. Between moments, each watched condition
 (the condition of every trigger, the reset of a disarmed trigger, the gate of a waiting occurrence,
 each assertion over state) gives the first time after now at which one of its comparisons on moving
 values can change its answer (`predict`). Where a comparison is affine in what it reads and each
@@ -139,6 +146,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from functools import partial
 from itertools import pairwise
+from typing import NamedTuple
 
 from ...core import expr as nodes
 from ...core import linear as forms
@@ -155,8 +163,8 @@ from ..locate import ARRIVAL, CROSSING, EXIT, Edge, Line, first_change, inverse_
 from ..numerics import JUST_AFTER
 from .kept import Kept
 from .moment import Tx, in_unit, near_ties
-from .plan import FORMULA, RATE
-from .reads import decided, lazily
+from .plan import FORMULA, MEMBERS, RATE
+from .reads import DRAWN, THE_WAYS, decided, lazily
 
 # The comparisons of `napkin/core/expr`, as functions of the difference of their sides and of the
 # tolerance of what they read.
@@ -243,6 +251,22 @@ class _Asked:
         return found
 
 
+class _Read(NamedTuple):
+    """A read of a round (`Triggers._read_once`): the condition, its answer and the comparisons within
+    tolerance, with what it read: each name with its stamp (`Run.stamps`), the length of the structure
+    of the plan of the run, the sources of the collections that it consulted, the version of the ways
+    where it read them (else None) and the count of the frozen formulas."""
+
+    node: object
+    answer: object
+    close: tuple
+    stamps: tuple
+    position: int
+    sources: frozenset
+    ways: int
+    frozen: int
+
+
 class Triggers:
     """The triggers and the watched conditions of one run (see the module)."""
 
@@ -260,6 +284,9 @@ class Triggers:
         # What the predictions found of the conditions since the end of the last moment, by what they
         # asked (`_kept`); None inside a moment, which can change it (see the module).
         self.analysis = None
+        # The reads of the rounds of the present moment, each with what it read (`_read_once`), and
+        # whether the reads of a round are in progress (`conditions`).
+        self.read, self.in_rounds = {}, False
         # What was found of the structure of the conditions, each answer with the facts that it read
         # (see the module): which reads move, which keyed reads move, whether a side is affine, and
         # the tables of the parts that hold (`_still`).
@@ -267,6 +294,11 @@ class Triggers:
         # (left, right) of an assertion whose two sides move -> the nodes of the edges of its band
         # (`_edges`), made one time in a run.
         self.edges = {}
+
+    def begin(self):
+        """A moment begins: what the predictions found and what the rounds read hold no more (see the
+        module)."""
+        self.analysis, self.read = None, {}
 
     def _kept(self, key, find):
         """What `find()` gives, found once between two moments (`analysis`), at each call inside one."""
@@ -288,10 +320,72 @@ class Triggers:
         """The truth of a condition at time t; a comparison read on the way whose sides differ by no
         more than the widest tolerance of the run is added to `close`, when it is given, so that a
         condition with none has no near-tie to look for. It is read through boolean formulas with no
-        recursion (`fold.walked`)."""
+        recursion (`fold.walked`). A read of the rounds is made once while what it read holds
+        (`_read_once`): within the band of the comparisons, what `close` gets does not change the
+        answer."""
+        if self.in_rounds and band:
+            return self._read_once(('truth', id(node), t), node, close, partial(self._walk, node, t, band))
+        return self._walk(node, t, band, close)
+
+    def _walk(self, node, t, band, close):
         return walked(
             decided(node, self._formula, partial(self._part, t), partial(self._compared, t, band, close))
         )
+
+    def _read_once(self, key, node, close, read):
+        """What `read(found)` gives of `node`, with the comparisons within tolerance in `found` (to
+        `close`, when it is given), where it was not read at this moment or what it read changed
+        since; else what it gave then (see the module). The checked run reads it again and compares
+        (`failures.FAST_PATHS_CHECKED`)."""
+        run = self.run
+        kept = self.read.get(key)
+        same = kept is not None and kept.node is node and self._holds_yet(kept)
+        if same and not failures.FAST_PATHS_CHECKED:
+            if close is not None:
+                close.extend(kept.close)
+            return kept.answer
+        found, names, sources = [], set(), set()
+        reading, run.reading = run.reading, names
+        try:
+            with run.plan.consulting(sources):
+                answer = read(found)
+        finally:
+            run.reading = reading
+        if reading is not None:
+            reading.update(names)
+        if same:
+            if (answer, tuple(found)) != (kept.answer, kept.close):
+                raise InternalFault(
+                    f'{nodes.notation(node)}: a kept read of a round differs from the read now'
+                )
+        elif DRAWN not in names:
+            stamps = run.stamps
+            self.read[key] = _Read(
+                node,
+                answer,
+                tuple(found),
+                tuple((name, stamps.get(name, 0)) for name in names if isinstance(name, str)),
+                len(run.plan.structure),
+                frozenset(sources),
+                run.ways.version if THE_WAYS in names else None,
+                len(run.frozen),
+            )
+        if close is not None:
+            close.extend(found)
+        return answer
+
+    def _holds_yet(self, kept):
+        """Whether nothing that a kept read read changed (see the module). A formula is frozen once,
+        where its occurrence finishes, and stays frozen: the count of the frozen formulas grows with
+        each."""
+        run = self.run
+        if (kept.ways is not None and kept.ways != run.ways.version) or kept.frozen != len(run.frozen):
+            return False
+        for what, about in run.plan.structure[kept.position :]:
+            if what != MEMBERS or about in kept.sources:
+                return False
+        stamps = run.stamps
+        return all(stamps.get(name, 0) == stamp for name, stamp in kept.stamps)
 
     def _formula(self, name):
         """The node of the boolean formula that a name of a condition reads through, or None: a name
@@ -343,6 +437,8 @@ class Triggers:
         for name in self.moving_reads(*parts) - {'t'}:
             way = self._giver(name)
             if way is not None:
+                if self.run.reading is not None:
+                    self.run.reading.add(THE_WAYS)
                 later = min(later, way.probe_until)
         return max(t, later)
 
@@ -362,8 +458,14 @@ class Triggers:
 
     def near(self, node, origin, t, *, firing=None):
         """The near-ties of a condition that holds at time t (see the module): sides within the
-        tolerance of what they read, now and an instant later."""
+        tolerance of what they read, now and an instant later. A read of the rounds is made once
+        while what it read holds (`_read_once`)."""
+        if self.in_rounds:
+            key = ('near', id(node), origin, t, firing)
+            return self._read_once(key, node, None, lambda _: self._near(node, origin, t, firing))
+        return self._near(node, origin, t, firing)
 
+    def _near(self, node, origin, t, firing):
         def later(left, right):
             # A side that cannot be read an instant later is not shown to move through: it stays marked.
             try:
@@ -427,6 +529,23 @@ class Triggers:
         module)."""
         run = self.run
         t = run.now
+        self.in_rounds = True
+        try:
+            fires, releases = self._read_round(t)
+        finally:
+            self.in_rounds = False
+        for state, near, band_entry in fires:
+            self.fire(state, near, band_entry)
+        for live, origin, near in releases:
+            if live.waiting:
+                if near:
+                    run.recorder.entry(t, 'release', origin, live.id, near=near)
+                run.occurrences.reach(live, live.step + 1)
+
+    def _read_round(self, t):
+        """The reads of a round (`conditions`): the triggers that fire, with their near-ties, and the
+        gates that release, with theirs; an assertion that fails stops the run."""
+        run = self.run
         fires = []
         for state in self.states:
             trigger = state.plan
@@ -458,13 +577,7 @@ class Triggers:
             if self.holds(node):
                 releases.append((live, step.origin, self.near(node, step.origin, t)))
         self.check()
-        for state, near, band_entry in fires:
-            self.fire(state, near, band_entry)
-        for live, origin, near in releases:
-            if live.waiting:
-                if near:
-                    run.recorder.entry(t, 'release', origin, live.id, near=near)
-                run.occurrences.reach(live, live.step + 1)
+        return fires, releases
 
     def miss(self, trigger):
         """An armed trigger whose condition is false: an entry `miss` when it came within tolerance of

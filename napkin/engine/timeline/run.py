@@ -94,7 +94,7 @@ from .plan import (
     Pending,
     RunPlan,
 )
-from .reads import lazily
+from .reads import DRAWN, THE_WAYS, lazily
 from .record import HistoryFull, Recorder
 from .saved import restore
 from .stocks import Stocks
@@ -144,6 +144,10 @@ class Run:
         # stamp. A checkpoint does not hold them: a run that is made again starts them again
         # (`load_values`), and finds again what it keeps.
         self.stamped, self.stamps = 0, {}
+        # What the read of a round in progress reads (`Triggers._read_once`), or None: each name that
+        # `value` is asked for joins it, `THE_WAYS` where it reads a level, a rate or a result of the
+        # ways, and `DRAWN` where it draws, which no kept answer can give again.
+        self.reading = None
         # The kept entries, the keyed reads by the time and the indexes of keys of the collections
         # (by name, and by the tuples that the reads of one collection share); the keys known.
         self._kept, self._stepped, self._indexes, self._known = {}, {}, {}, {}
@@ -586,6 +590,9 @@ class Run:
         the module); a stage's own writes (`tx`) first."""
         t = self.now if t is None else float(t)
         plan = self.plan
+        reading = self.reading
+        if reading is not None:
+            reading.add(name)
         if tx is not None and name in tx.writes:
             value = tx.writes[name]
             if isinstance(value, Unavailable):
@@ -595,6 +602,10 @@ class Run:
             return value
         found = plan.values.get(name)
         kind = found.kind if found is not None else None
+        if reading is not None and (
+            kind in (RATE, RESULT) or name in plan.shared or name in plan.stocks or name in self.ways.set_of
+        ):
+            reading.add(THE_WAYS)
         if (
             t == self.now
             and self.moment.phase in UNSETTLED
@@ -620,6 +631,8 @@ class Run:
         if name in self.written:
             return self.written[name]
         if kind is None and name in plan.draws:
+            if reading is not None:
+                reading.add(DRAWN)
             return self.chance.draw(name, tx=tx)
         if kind == RATE:
             return self.ways.rate(name, t)
@@ -630,6 +643,8 @@ class Run:
         if kind == CHANGED:
             return self.changed_at(name, tx)
         if kind == DESCRIBED:
+            if reading is not None:
+                reading.add(plan.described[name][0])  # the value whose distribution it describes
             return self.chance.described(name, tx)
         if kind == FORMULA:
             frozen = self.frozen.get(name)
@@ -816,13 +831,19 @@ class Run:
         stored = self.plan.changed[name]
         if tx is not None and stored in tx.writes and tx.writes[stored] != self.value(stored):
             return float(self.now)
+        if self.reading is not None:
+            self.reading.add(stored)  # its changes are stamped with its name (`_changed_now`)
         found = self.changes.get(stored)
         return found[-1] if found else self.changed_start(stored)
 
     def changed_start(self, stored):
         """The time from which a stored value exists: 0, or the start of its occurrence."""
         owner = self.plan.occurrence_of(stored)
-        return 0.0 if owner is None else float(self.env[f'{owner}.started'])
+        if owner is None:
+            return 0.0
+        if self.reading is not None:
+            self.reading.add(f'{owner}.started')
+        return float(self.env[f'{owner}.started'])
 
     # ---- what a moment changes ---------------------------------------------------------------------
 
