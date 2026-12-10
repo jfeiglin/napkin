@@ -1238,7 +1238,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                 f'of the segment, {digits(segment.start)} h'
             )
         self.amounts.select_clocks(*self._clock_bounds())
-        self.accept_amounts(segment.start, end, segment.solution(end)[len(self.stores) :])
+        self.accept_amounts(segment.start, end, self._dense(segment.solution, end)[len(self.stores) :])
         self.mark_rates(segment.solution, segment.start, end)
 
     def record_through(self, end, recorder=None):

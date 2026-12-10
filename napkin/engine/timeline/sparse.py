@@ -66,7 +66,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import pairwise, takewhile
-from operator import itemgetter
+from operator import is_, itemgetter
 
 import numpy as np
 import scipy.sparse as sp
@@ -135,6 +135,8 @@ class _RateSample(Exception):
 
 
 _MISSING = object()
+# A kept read of the values of a set with no stores leaves the instant as it was (`Sparse._read_values`).
+_NO_INSTANT = object()
 
 
 @dataclass
@@ -709,6 +711,13 @@ def _unheld(values):
     return values
 
 
+def _same_array(found, kept):
+    """Whether two answers of the network are the same, bit for bit (`Sparse._read_values`)."""
+    if found.dtype != kept.dtype or found.shape != kept.shape:
+        return False
+    return found.tolist() == kept.tolist() if found.dtype == object else found.tobytes() == kept.tobytes()
+
+
 class _Steady:
     """The values that the evaluations of some names keep through the reads of one step of the solver
     (`Vector.steady`): the names of their schedule that do not move in the step (`still`), and their
@@ -839,6 +848,11 @@ class Sparse(MovingTransfers, Way):
     # step that the loop takes again ends there (`_kinks`). A new solver has none (`_new_solver`).
     kink_cut = None
     _amount_read = None  # (the dense output, the start, the end, the amounts) of the last read (`_amounts`)
+    # The last answer of the network to a read of the rates (`_read_values`): (what it is a function of,
+    # as numbers and bytes; the objects of the decision that it read; the values; the rates of the
+    # connections; the instant that it left, or `_NO_INSTANT`; the notes of rule E of its sharing;
+    # whether a request was below zero).
+    _rates_read = None
     # Its state (`Way.state`) beyond the state of its step (`MovingTransfers`): the levels of its stores,
     # the constants that it read (`vector.constants`, which the constructor reads again), the branches
     # and keyed entries that it selected, which `restored` installs again, and the rest of a step that a
@@ -854,7 +868,8 @@ class Sparse(MovingTransfers, Way):
         'rank_switches lookup_flows sided _sides_of switch_layers armed_faces first contact_clocks '
         'contacted contacts band_contacts rest noted jumps slopes parts structure last_carried last_rates held_since '
         'held_slopes '
-        'sharing_notes kept_limit limits given answered netted cap_reads kink_cut rate_rows _amount_read'
+        'sharing_notes kept_limit limits given answered netted cap_reads kink_cut rate_rows _amount_read '
+        '_rates_read'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -1464,11 +1479,11 @@ class Sparse(MovingTransfers, Way):
 
     def answers_at(self, t, incoming, flows):
         pending = self.pending
-        y = self.y if pending is None else pending[2](t)
+        y = self.y if pending is None else self._dense(pending[2], t)
         with self._reading_rates():
             if not incoming:
                 self._start()
-            primary, carried = self.values(t, y)
+            primary, carried = self._read_values(t, y)
         numbers = primary if self.net.plain else np.concatenate((primary, carried))
         return dict(zip(self.answer_names(), map(float, numbers)))
 
@@ -1503,6 +1518,80 @@ class Sparse(MovingTransfers, Way):
             self.given = None  # the blend of the corners of the rest is the answer of no instant
             return found
         return self._given(t, trial, steady)
+
+    def _read_values(self, t, y):
+        """What the network gives at time t and state y (`values`) for a read of the run (`rate_at`,
+        `incoming_rates`, `answers_at`), as read-only arrays. A moment reads one rate or one leg at each
+        read, at one time and state, and each read needs the whole network: the last answer is kept
+        (`_rates_read`). It is a function of the time, the state and the decision of the segment: the
+        flags of the stores, the installed branches, the entries that the keyed reads hold, the sides
+        of the region, and the rest and its α. The settings read the constants that the instance read
+        once (`Vector.constant`) and the tables that the run holds for the whole run. A read where
+        these are those of the last, bit for bit and with the same objects, takes the answer again:
+        it counts as `values` does (`_count`), and leaves the instant, the notes of its sharing where a
+        decision collects them, and a request below zero, as `values` does. The α of a rest is that
+        after the read: a read from there finds it again. A new decision drops the answer (`_decide`).
+        A set with no stores that follows the steps
+        of other ways (`following`) evaluates at each read: what it reads of them can change with no
+        change of its own key. The checked run (`failures.FAST_PATHS_CHECKED`) evaluates each read
+        again and stops where the answer differs from the kept one."""
+        if self.following:
+            return self.values(t, y)
+        kept = self._rates_read
+        if kept is not None and self._same_decision(kept, t, y):
+            _, _, primary, carried, instant, notes, below = kept
+            if failures.FAST_PATHS_CHECKED:
+                found = self.values(t, y)
+                if not (_same_array(found[0], primary) and _same_array(found[1], carried)):
+                    raise InternalFault(
+                        f'{self.stores[0] if self.stores else self.recorded[0]}: a read of the rates at '
+                        f'{digits(t)} h gives {found[0].tolist()}, the read that the set keeps '
+                        f'{primary.tolist()}'
+                    )
+                return primary, carried
+            self._count(1 if self.rest is None else len(self.rest.corners))
+            if below:
+                self.below = True
+            if instant is not _NO_INSTANT:
+                self.given = instant
+            if self.sharing_notes is not None:
+                self.sharing_notes += notes
+            return primary, carried
+        outer, before = self.sharing_notes, self.below
+        self.sharing_notes, self.below = [], False
+        try:
+            primary, carried = self.values(t, y)
+        finally:
+            notes, below = self.sharing_notes, self.below
+            self.sharing_notes, self.below = outer, before or below
+            if outer is not None:
+                outer += notes
+        primary.flags.writeable = False
+        if carried is not primary:
+            carried.flags.writeable = False
+        instant = _NO_INSTANT if self.outputs is not None else self.given
+        self._rates_read = (*self._decision_key(t, y), primary, carried, instant, notes, below)
+        return primary, carried
+
+    def _decision_key(self, t, y):
+        """What a read of the rates at time t and state y is a function of (`_read_values`): (the
+        numbers and the bytes, the objects that are the same objects)."""
+        lower, upper, rest, region = self.lower_flags, self.upper_flags, self.rest, self.region
+        numbers = (
+            t,
+            y.tobytes(),
+            lower.tobytes(),
+            upper.tobytes(),
+            tuple(self.selection.items()),
+            None if rest is None else rest.alpha.tobytes(),
+        )
+        objects = (lower, upper, rest, self.vector.nodes, self.vector.branches, region.signs, region.rows)
+        return numbers, objects
+
+    def _same_decision(self, kept, t, y):
+        """Whether a read of the rates at time t and state y reads what the kept read `kept` read."""
+        numbers, objects = self._decision_key(t, y)
+        return kept[0] == numbers and all(map(is_, kept[1], objects))
 
     def _count(self, count):
         """Count `count` evaluations of the rates: against the budget of the run, which stops it when
@@ -2302,7 +2391,9 @@ class Sparse(MovingTransfers, Way):
         them (`_classify`), and the flags again with those sides. A rest decided with flags that these
         change is decided again with them: a store that its bound holds at the level of a switch moves
         at its held rate there, so the switch takes the side that holds, or rests at the α of the held
-        rates. The trace then records the rests and the repelling switches of the segment."""
+        rates. The trace then records the rests and the repelling switches of the segment. The answer
+        that the last read of the rates kept goes (`_read_values`)."""
+        self._rates_read = None
         self.vector.forget()
         self.choose({})
         rested, self.rest = (() if self.rest is None else self.rest.pairs), None
@@ -2694,7 +2785,7 @@ class Sparse(MovingTransfers, Way):
             return
         self._accept(solution, start, t)
         self.t = float(t)
-        self.y = self.pending[3] if t == end else np.array(solution(t), dtype=float)
+        self.y = self.pending[3] if t == end else np.array(self._dense(solution, t), dtype=float)
         self._drift = None
         self._undecide()
 
@@ -3067,10 +3158,13 @@ class Sparse(MovingTransfers, Way):
     def _amounts(self, solution, start, end):
         """The amounts of the legs on the pending step from start to end (`_transfer_amount`): the
         last ones are kept, by the dense output of the step and the two ends, as the last state is
-        (`_dense`). The reads of a moment ask for one leg each, with the same ends."""
+        (`_dense`), read-only. The reads of a moment ask for one leg each, with the same ends."""
         kept = self._amount_read
         if kept is None or kept[0] is not solution or kept[1] != start or kept[2] != end:
-            kept = self._amount_read = (solution, start, end, self._transfer_amount(solution, start, end))
+            amounts = self._transfer_amount(solution, start, end)
+            if isinstance(amounts, np.ndarray):
+                amounts.flags.writeable = False
+            kept = self._amount_read = (solution, start, end, amounts)
         return kept[3]
 
     def _pending_amounts(self, t):
@@ -3276,7 +3370,7 @@ class Sparse(MovingTransfers, Way):
         # old face constraints while the outgoing branch is being selected.
         y = self._step_state(t, incoming=True)
         with self._reading_rates():
-            carried = self.values(t, y)[1]
+            carried = self._read_values(t, y)[1]
         return lambda name: float(carried[self.leg_rows[name]])
 
     def level_at(self, store, t):
@@ -3305,7 +3399,7 @@ class Sparse(MovingTransfers, Way):
         with self._reading_rates():
             if self.pending is None and self.solver is None:
                 self._start()  # the rates that the next step starts with
-            return float(self.values(t, y)[0][self.rate_rows[name]])
+            return float(self._read_values(t, y)[0][self.rate_rows[name]])
 
     def linear(self, store):
         """A store of the sparse integrator moves on a curve."""

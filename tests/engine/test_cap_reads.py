@@ -2,12 +2,14 @@
 `MovingDeclared._read_field`).
 
 A step of the solver that is longer than the step cap is used only where the field at each half
-interval of the cap agrees with the step (`loop.Cap.used`). Each of these reads evaluated the field
-in full: it asked each setting, made what the connections ask, and found the answer of the network
-for it. Where no setting moves in the step, each read asks the same and gets the same answer. The
-set now keeps the answer of the first read of such a step. A later read counts as an evaluation, and
-leaves what a read leaves (the instant, the notes of the sharing, the last rates, the sample of the
-read), with no evaluation of a setting.
+interval of the cap agrees with the step (`loop.Cap.used`). Each of these reads read the whole field.
+Where no setting moves in the step, each read asks the same and gets the same answer, and a later
+read evaluated no setting already: it copied the values of the settings that the first read kept
+(`Vector.steady`), made what the connections ask from them (`Sparse.asked`), and took the last
+answer of the network and the last net change again by a comparison of their bytes
+(`Sparse._answer`, `Sparse._net`). The set now keeps the answer of the first read of such a step. A
+later read counts as an evaluation, and leaves what a read leaves (the instant, the notes of the
+sharing, the last rates, the sample of the read), with no call of `Sparse.asked`.
 
 A declared solver whose problem moves asked its problem at each read, and got the answer of the
 solver for it. Where the problem reads nothing that moves in the step (no time, no value of another
@@ -86,7 +88,7 @@ def machine(text, *breakpoints):
 @pytest.fixture
 def steps(monkeypatch):
     """One entry for each step that the cap tests in the runs that follow: how many times the cap
-    read the field in it (`reads`), how many times the set asked its settings for these reads
+    read the field in it (`reads`), how many times the set called `Sparse.asked` for these reads
     (`asked`), and the times of the reads that the step kept (`times`)."""
     found, inside = [], [False]
     used, departure, asked, arrival = loop.Cap.used, loop.departure, Sparse.asked, Sparse._arrival

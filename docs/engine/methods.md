@@ -652,7 +652,20 @@ kept level serves the opening stages of its moment and ends where the arrival is
 read takes the write of a stage or the level of the method.
 A method that moves reads its pending step through the dense output of the step. It keeps the last
 state that the output gave, by the output and the time (`MovingTransfers._dense`), and the last
-amounts of its legs (`Sparse._amounts`), so the reads of one moment evaluate the step one time. No
+amounts of its legs, by the output and the two ends (`Sparse._amounts`). The answers that a set
+publishes (`answers_at`) and the state that the books take (`commit_through`) read the state there
+too. Sparse and Component also keep the last answer of the network to a read of the rates
+(`rate_at`, `incoming_rates`, `answers_at`), by the time, the state and the decision of the segment
+(`Sparse._read_values`). So the reads of one time evaluate the step one time, and the network one
+time. A set with no stores that follows the steps of another way evaluates its rates at each read: what
+it reads of the other way can change with no change of its own key. A declared solver whose problem
+moves forms and solves its problem one time for the reads of one time, and each read reads again
+what the problem reads of the run (`Former.same`).
+
+Only the last state, the last amounts and the last answer are kept, and a read at another time
+evaluates again. At a moment that joins a step past its end, `level_at` and `rate_at` read the step
+at its end, and `incoming_level` and `incoming_rates` read it at the time of the moment: reads that
+change between the two evaluate the step at each change. The kept values are read-only, and no
 checkpoint holds them.
 
 A method that moves gives the motion of a weighted sum of its stores as a function of a piece of its

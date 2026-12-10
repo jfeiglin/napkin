@@ -897,7 +897,12 @@ of the engine after the repair. Each item below names its package of work.
   and the last amounts of its legs (`Sparse._amounts`); a rate finds its row in a table
   (`Sparse.rate_rows`), not with a search of a list. The level of one store, the amount of one leg
   and one rate each evaluated the whole vector again: 18 evaluations for the 18 reads of the test,
-  now 1. The answers are the same, bit for bit (S1).
+  now 1. The answers are the same, bit for bit (S1). This held only in part (S11). Each read of a
+  rate still evaluated the settings and the network of the set, and the answers that a set
+  publishes (`answers_at`) and the state that the books take (`commit_through`) read the dense
+  output beside the kept state. The kept amounts of the legs were writable. Only the last state is
+  kept: at a moment that joins a step past its end, reads that change between the end of the step
+  and the time of the moment evaluate the step at each change.
 - A contact search of a condition does each part of its work one time (`Triggers._contact`,
   `triggers._Asked`). It read each side of the comparison again for the band and again where a root
   was tested against the band, up to four reads of one side at one time: it now reads a side one
@@ -932,12 +937,14 @@ of the engine after the repair. Each item below names its package of work.
 - A long step of Sparse or Component whose settings do not move keeps the answer of the first read
   of its step cap (`Sparse._read_field`). Each later read of the step counts as an evaluation and
   leaves what a read leaves (the instant, the notes of the sharing, the last rates, the sample of
-  the read), and evaluates no setting: each read asked every setting again, made what the
-  connections ask and found the answer of the network for it, though the answer was the same. A
+  the read), with no call of `Sparse.asked`. Before, such a later read evaluated no setting
+  already: it copied the values of the settings that the first read kept (`Vector.steady`), made
+  what the connections ask from them (`Sparse.asked`), and took the last answer of the network and
+  the last net change again by a comparison of their bytes (`Sparse._answer`, `Sparse._net`). A
   step keeps an answer only where it is a function of the settings and the flags of the stores:
   no setting moves, the set has no values of its own at the time, and no capacity or end setting
-  is below zero where a branch is installed. In the test, three steps asked their settings 2, 26
-  and 68 times: now one time each. With `NAPKIN_VERIFY_FAST_PATHS=1` each read is made again and
+  is below zero where a branch is installed. In the test, the 2, 26 and 68 reads of three steps
+  each called `Sparse.asked`: now only the first read of each step does. With `NAPKIN_VERIFY_FAST_PATHS=1` each read is made again and
   must give what the step keeps; the switch is now `failures.FAST_PATHS_CHECKED`, for local
   sharing too. The answers, the counts of evaluations and the checkpoints are the same, bit for
   bit, with the switch and without it (S4).
@@ -1454,6 +1461,27 @@ of the engine after the repair. Each item below names its package of work.
   (`Run.projected`), so it writes no table of the run that goes on. The rule of the syntax stays as
   a second check, and it now finds each of the forms above (`tests/architecture/test_state.py`). The
   answers, the checkpoints and the records are the same, bit for bit (F4).
+- **A read of the rates of Sparse or Component evaluates the network one time for the reads of one
+  time.** A moment reads one rate, the rates of the legs or the answers of a set at each read, and each
+  read evaluated the settings and the network of the set again. The set now keeps the last answer,
+  by the time, the state and the decision of its segment: the flags of the stores, the installed
+  branches, the entries of the keyed reads, the sides of the region, and the rest and its α
+  (`Sparse._read_values`). A read that takes it again counts as an evaluation and leaves what a read
+  leaves (the instant, the notes of the sharing, a request below zero), and a new decision drops it.
+  A set with no stores that follows another way evaluates at each read: what it reads of the other
+  way can change with no change of its own key. The answers that a set publishes (`answers_at`) and
+  the state that the books take (`commit_through`, also of MovingDeclared) read the kept state of
+  the step (`MovingTransfers._dense`), and the kept amounts of the legs are read-only. In the test,
+  three rounds of the reads of the rates of a set at one time evaluated its network 12 times: now 1;
+  three reads of the rate of a set that follows the tanks evaluated the networks 9 times: now 4; the
+  moment at 1 h of a stage that reads a level and a published rate evaluated the dense output at
+  1 h 3 times (Sparse, Component) and 2 times (MovingDeclared): now 1. With
+  `NAPKIN_VERIFY_FAST_PATHS=1` each read of the rates is made again and must give the kept answer,
+  bit for bit. The answers and the checkpoints are the same, bit for bit. A declared solver whose
+  problem moves still answers each read of a rate (`MovingDeclared._at`) and reads again what its
+  problem reads of the run (`Former.same`); it forms and solves the problem one time (S7, S9). The
+  texts of S1 and S4 that said more than the code did are corrected, and so is the comment of the
+  checked switch, which said that the checked run is the run of the general paths (S11).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
