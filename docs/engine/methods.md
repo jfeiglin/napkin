@@ -185,8 +185,9 @@ stock is a straight line.
   - the stocks that left a bound.
 - A part has a closed form where one holds (one flow, or groups in supply order). Groups in
   supply order hold flows with legs too: such a flow meets a group through its one leg there, and
-  its other legs carry the same fraction of their requests. A part with a route, or with a flow
-  with legs in a group that also supplies an empty stock, has no closed form. Else rule E gives its
+  its other legs carry the same fraction of their requests. A part with a route, with a flow
+  with legs in a group that also supplies an empty stock, or with a request that is no claim (above
+  zero, at or below the smallest normal float), has no closed form. Else rule E gives its
   values by its general path (`sharing.share`, `sharing.general`;
   [change 36](../design/decisions.md#change-36)): each point shares by its own allocation, and a flow
   gets the least offer of its points. Sweeps of the points reach the one fixed point of a part with

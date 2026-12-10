@@ -67,8 +67,11 @@ them can show other corners there.
 
 Where the structure of a part proves a closed form, a **fast path** gives the values of the general
 path without its sweeps. With `NAPKIN_VERIFY_FAST_PATHS=1` in the environment, `share` finds each fast
-answer again by the general path, and the run stops where the two differ
-(`failures.FAST_PATHS_CHECKED`):
+answer again by the general path, and the run stops where the two differ by more than the band of the
+part (`failures.FAST_PATHS_CHECKED`, `_checked`): SHARING_AGREE of the largest finite number that its
+values are made of or are, and the roundoff of the operations that underflow on the way to a value
+(`_band`). A part with a request that is no claim (`network.is_claim`) has no closed form of groups or
+of a pair: the general path gives it rule E (`_unclaimed`). The fast paths:
 
 - **one flow** that nothing couples (`alone`): a directed flow's request within its capacities, raised
   to the largest request of an endpoint that it alone serves (`lone_ends`); a route's signed request
@@ -90,14 +93,21 @@ answer again by the general path, and the run stops where the two differ
   fraction would be known only after its group), and the groups have an order upstream first: no ring
   of stores at their lower bound passes supply around. A leg is rigid: its fraction is at most one.
   Each group fills the classes of its endpoint, own tier by own tier, within what it has: equal served
-  fractions within the capacities (water-filling, `water`). A flow into its own store goes to the
-  general path;
+  fractions within the capacities (water-filling, `water`). A flow into its own store, and a part
+  with a request that is no claim (`_unclaimed`), go to the general path;
 - **the groups downstream of stores** (`downstream`), for the sets of Lines whose flows are directed and
-  rigid and whose endpoints have no setting, while no store rests on its upper bound with inflows: the
-  outflows of each store at its lower bound share what flows in, and every other flow carries its
-  request within its capacity. A flow's rate then depends only on what is upstream of it, so the groups
-  of the stores that a moment reaches give, from what the other flows carry, the rates that the whole
-  part gives.
+  rigid and whose endpoints have no setting, while no store rests on its upper bound with inflows and
+  no outflow of the stores asks less than a claim: the outflows of each store at its lower bound share
+  what flows in, and every other flow carries its request within its capacity. A flow's rate then
+  depends only on what is upstream of it, so the groups of the stores that a moment reaches give, from
+  what the other flows carry, the rates that the whole part gives.
+
+A request at or below the claim floor, the smallest normal float, is no claim (`network.is_claim`),
+but it is a request of rule E as any other: the general path gives its connection up to its request.
+The groups share by served fractions, and a share of such a request has fewer bits than a float
+(`numerics.CLAIM_FLOOR`), so a part with one has no closed form of groups or of a pair: the general
+path answers it (`_unclaimed`, the one test of it on the fast paths). A flow alone and a `Single` give
+such a connection its request within its capacities, as rule E does.
 
 A flow from a store into itself counts by its net connection at its store, which is none: no bound of
 the store holds it.
@@ -127,6 +137,7 @@ from .numerics import (
     SHARING_SETTLED,
     SHARING_SWEEPS,
     SUM_ROUNDOFF,
+    UNDERFLOW_ROUNDOFF,
 )
 from .timeline import network
 
@@ -392,17 +403,15 @@ def groups(part):
     flows = [int(f) for f in part.flows]
     directed = bool((net.kinds[flows] == network.DIRECTED).all())
     connections = [c for f in flows for c in instant._connections(f)]
+    if _unclaimed(instant, connections):
+        return None  # a request that is no claim: the general path gives it rule E
     if (instant.extra[connections] > 0).any():
         return None  # a flow with a claim of its own endpoint beside its own claim
     live = [c for c in connections if instant.carries[c]]
     if any(net.source[c] == net.sink[c] >= 0 for c in live):
         return None  # a flow into its own store
     stores = sorted({int(s) for c in live for s in (net.source[c], net.sink[c]) if s >= 0})
-    if (
-        directed
-        and len(connections) == 2
-        and not any(request[c] > 0 and not network.is_claim(request[c]) for c in connections)
-    ):
+    if directed and len(connections) == 2:
         constrained = [s for s in stores if (lower[s] and counts[OUT][s]) or (upper[s] and counts[IN][s])]
         if len(constrained) == 1 and not any(
             counts[side][s] > 1
@@ -444,8 +453,8 @@ def groups(part):
     held = {}  # the leg of each flow with legs that a group holds
     for c in member:
         if net.roles[c] == LEG:
-            if int(net.of[c]) in held or (request[c] > 0 and not network.is_claim(request[c])):
-                return None  # two legs of one flow in groups, or a leg that asks less than a claim
+            if int(net.of[c]) in held:
+                return None  # two legs of one flow in groups
             held[int(net.of[c])] = c
     if held and any(
         int(net.of[g]) in held for kind, s, _ in found if kind == 'supply' for g in instant.ends_of(IN, s)
@@ -470,6 +479,15 @@ def groups(part):
         for f in flows
     ]
     return (grouped, reads, free, steps)
+
+
+def _unclaimed(instant, connections):
+    """Whether a connection of `connections` asks less than a claim: a request above zero and at or
+    below the claim floor (`network.is_claim`). The one test of such a request on the fast paths (see
+    the module): a part with one has no closed form of groups or of a pair (`groups`, `downstream`),
+    and the general path gives it rule E."""
+    request = instant.asked.request[np.asarray(connections, dtype=np.int64)]
+    return bool(((request > 0) & ~network.is_claim(request)).any())
 
 
 def _upstream_first(needs):
@@ -517,22 +535,19 @@ def grouped(part, reads, free, steps):
         rates.update(_fill(instant, tiers, members, side, s, rates.__getitem__, supplied, capacity))
     return np.array(
         [
-            rates[c]
-            if f is None
-            else rates[c] / request[c]
-            if c >= 0 and network.is_claim(request[c])
-            else fractions[f]
+            rates[c] if f is None else rates[c] / request[c] if c >= 0 and request[c] > 0 else fractions[f]
             for c, f in reads
         ]
     )
 
 
 def _tiers(instant, members, side, s):
-    """The claims of `members` (`network.is_claim`), connections of the endpoint (side, s), class by
-    class of the allocation of the endpoint (its priority classes, `Network.classes`; one class without
-    them): an array of connections each. Each point shares by its own allocation."""
+    """The members that ask (each a claim: a part with a request that is no claim has no closed form,
+    `_unclaimed`), connections of the endpoint (side, s), class by class of the allocation of the
+    endpoint (its priority classes, `Network.classes`; one class without them): an array of
+    connections each. Each point shares by its own allocation."""
     net, request = instant.net, instant.asked.request
-    claims = [c for c in members if network.is_claim(request[c])]
+    claims = [c for c in members if request[c] > 0]
     classes = net.classes.get((side, s))
     if not classes:
         return [np.array(claims, dtype=np.int64)] if claims else []
@@ -590,11 +605,13 @@ def downstream(part, stores):
     store upstream first: the outflows of a store at its lower bound share what flows in (`_fill`), and
     the other outflows carry their requests within their capacities. What flows in is the rate given
     here of an outflow of a store before it, else the value of the flow in `part.known`. None where the
-    stores at their lower bound pass supply around a ring (or a flow into its own store): the whole
-    parts answer then."""
+    stores at their lower bound pass supply around a ring (or a flow into its own store), or where an
+    outflow asks less than a claim (`_unclaimed`): the whole parts answer then."""
     instant, known = part.instant, part.known
     net, request, lower = instant.net, instant.asked.request, instant.lower
     OUT, IN = network.OUT, network.IN
+    if _unclaimed(instant, part.flows):
+        return None
     place = {s: k for k, s in enumerate(stores)}
     needs = [
         [place[int(net.source[g])] for g in instant.ends_of(IN, s).tolist() if net.source[g] in place]
@@ -929,12 +946,15 @@ def _near(instant, flows, directions, values):
     return None
 
 
-def _agree(a, b, part, size=0.0):
-    """Whether two lists of values are one, to `part` of their largest finite size, or of `size` where
-    that is larger (the size of the values of the sweeps that gave them, `_Model.size`)."""
+def _agree(a, b, part, size=0.0, least=None):
+    """Whether two lists of values are one: each two differ by no more than `part` of their largest
+    finite size, or of `size` where that is larger, and the absolute error of each value in `least`
+    (none where it is None). The sweeps give the size of their values (`_Model.size`); the checked run
+    gives the band of a part (`_band`)."""
     scale = max((abs(x) for x in (*a, *b) if abs(x) < math.inf), default=0.0)
     scale = max(scale, size)
-    return all(x == y or abs(x - y) <= part * scale for x, y in zip(a, b))
+    least = [0.0] * len(a) if least is None else least
+    return all(x == y or abs(x - y) <= part * scale + e for x, y, e in zip(a, b, least))
 
 
 class _Point:
@@ -2412,45 +2432,96 @@ def _numbers(instant, flows):
 
 
 def _checked(part, found):
-    """Stop where the general path gives a part other values than a fast path
-    (`failures.FAST_PATHS_CHECKED`).
-    A `Single` is a part of one flow and its two stores; of `Alone` flows, each that nothing couples is
-    a part of its own; a `Downstream` part is checked within the coupled parts that hold its flows. The
-    check leaves no mark on the instant: its count of solves and its notes stay as they were."""
+    """Stop where the general path gives a part other values than a fast path, by more than the band of
+    the part (`_band`; `failures.FAST_PATHS_CHECKED`). Each part is checked on its own: a `Single` is a
+    part of one flow and its two stores; of `Alone` flows, each that nothing couples is a part of its
+    own; a `Downstream` part is checked within the coupled parts that hold its flows. The check leaves
+    no mark on the instant: its count of solves and its notes stay as they were."""
     if isinstance(part, Single):
-        expected, found = [_single_twin(part)], [found]
+        instant, fast, parts = _single_twin(part), {0: found}, [[0]]
     else:
         instant = part.instant
-        selected, notes = instant.selected, len(instant.notes)
-        expected, found = _general_twin(part, found)
-        instant.selected = selected
-        del instant.notes[notes:]
-    if not _agree(list(found), list(expected), SHARING_AGREE):
-        raise InternalFault(
-            f'local sharing: a fast path gives {list(found)}, the general path {list(expected)}'
+        fast = dict(zip(np.asarray(part.flows).tolist(), np.asarray(found).tolist()))
+        if isinstance(part, Alone):
+            parts = [[f] for f in fast if not instant.coupled(f)]
+        elif isinstance(part, Downstream):
+            parts = instant.parts(list(fast))
+        else:
+            parts = [list(fast)]
+    selected, notes = instant.selected, len(instant.notes)
+    for flows in parts:
+        expected = dict(zip(flows, general(Part(instant, flows)).tolist()))
+        size, least = _band(instant, flows)
+        mine = [k for k, f in enumerate(flows) if f in fast]
+        given = [float(fast[flows[k]]) for k in mine]
+        wanted = [expected[flows[k]] for k in mine]
+        if not _agree(given, wanted, SHARING_AGREE, size, [least[k] for k in mine]):
+            raise InternalFault(f'local sharing: a fast path gives {given}, the general path {wanted}')
+    instant.selected = selected
+    del instant.notes[notes:]
+
+
+def _band(instant, flows):
+    """(size, least) of a part, the flows `flows` of an instant: two answers of the part are one where
+    each two values differ by no more than SHARING_AGREE of the size and the error `least` of the value
+    of the flow (`_agree`, `_checked`).
+
+    The size. A value of rule E is a capacity, a request or an extra request of its flow, or a share of
+    a supply or of a target of a point by the requests of its members: the capacity or the request of
+    an endpoint, or the sum of the values of the flows of the other side of a store. Each operation
+    rounds to a part of the size of what it reads. So the size of the part is the largest finite size
+    of the requests, the capacities and the extra requests of its connections, and of the capacities
+    and the requests of the endpoints that they meet; `_agree` adds the size of the values, which can
+    be a sum.
+
+    The error of the underflow (`least`), from the standard model of floats
+    (`numerics.UNDERFLOW_ROUNDOFF`): a product or a quotient whose result is subnormal is off by half the
+    least subnormal at most, and no other operation is off by more than its relative error. A fast path
+    makes a share in a group as the fraction of the supply (one quotient) times the request (one
+    product): the error of the quotient, times the request, is within the size, and the product is off
+    by half the least subnormal. A min or a max makes no error. The supply of a group is the sum of the
+    values upstream of it, made in the same way, and the shares pass on what they hold of its error, in
+    parts of one at most. So each rate of a fast path is off by half the least subnormal for each
+    connection of the part, at most. So is each rate of the general path: the exact search rounds each
+    value once, and the sweeps make the same quotients and products at the points of the part, upstream
+    first. For the two answers: the least subnormal for each connection of the part. The value of a
+    flow with legs is a served fraction, a rate over the request of its leg (`grouped`), so its error
+    is that over its least request, where that is below one. A part with a request that is no claim has
+    no closed form of groups (`_unclaimed`), so that request is the smallest normal float at least, and
+    the error of a served fraction is the machine epsilon (the least subnormal over the smallest normal
+    float) for each connection of the part at most."""
+    net, asked = instant.net, instant.asked
+    flows = np.asarray(flows, dtype=np.int64)
+    mine = [np.asarray([f]) if net.plain else net.conns.of(f) for f in flows.tolist()]
+    connections = np.concatenate(mine) if mine else np.zeros(0, dtype=np.int64)
+    source, sink = net.source[connections], net.sink[connections]
+    numbers = np.abs(
+        np.concatenate(
+            (
+                asked.request[connections],
+                instant.capacity[connections],
+                instant.extra[connections],
+                asked.end_capacity[network.OUT][source[source >= 0]],
+                asked.end_request[network.OUT][source[source >= 0]],
+                asked.end_capacity[network.IN][sink[sink >= 0]],
+                asked.end_request[network.IN][sink[sink >= 0]],
+            )
         )
-
-
-def _general_twin(part, found):
-    """The values that the general path gives the flows of a part of an instant, and those that a fast
-    path found for them (`_checked`)."""
-    if isinstance(part, Alone):
-        instant = part.instant
-        alone_flows = [k for k, f in enumerate(part.flows) if not instant.coupled(f)]
-        return [float(general(Part(instant, [part.flows[k]]))[0]) for k in alone_flows], [
-            found[k] for k in alone_flows
-        ]
-    if isinstance(part, Downstream):
-        instant, values = part.instant, {}
-        for flows in instant.parts(part.flows):
-            values.update(zip(flows, general(Part(instant, flows)).tolist()))
-        return [values[f] for f in part.flows], found
-    return general(Part(part.instant, part.flows)), found
+    )
+    numbers = numbers[np.isfinite(numbers)]
+    rounding = UNDERFLOW_ROUNDOFF * len(connections)
+    least = []
+    for f, legs in zip(flows.tolist(), mine):
+        requests = asked.request[legs]
+        requests = requests[requests > 0]
+        fraction = net.kinds[f] == network.LEGS and len(requests) > 0
+        least.append(rounding / min(1.0, requests.min()) if fraction else rounding)
+    return float(numbers.max(initial=0.0)), least
 
 
 def _single_twin(part):
-    """The value that the general path gives a `Single`: one directed flow between two stores of no
-    other flow, on the bounds that the part gives."""
+    """The instant of a `Single` (`_checked`): one directed flow between two stores of no other flow,
+    on the bounds that the part gives."""
     source, sink = (0, 0) if part.loop else (0, 1)
     count = 1 if part.loop else 2
     net = network.Network(['f'], [f's{n}' for n in range(count)], [source], [sink], {}, [0], [0] * count)
@@ -2463,5 +2534,4 @@ def _single_twin(part):
     lower, upper = np.zeros(count, dtype=bool), np.zeros(count, dtype=bool)
     lower[source] = part.empty
     upper[sink] = upper[sink] or part.full
-    instant = network.Instant(net, asked, lower, upper)
-    return float(general(Part(instant, [0]))[0])
+    return network.Instant(net, asked, lower, upper)

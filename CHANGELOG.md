@@ -1920,6 +1920,34 @@ of the engine after the repair. Each item below names its package of work.
   the kept predictions that they hold. The quick set and the timing set are the same, bit for bit
   (A7).
 
+- **Fixed: a group of directed flows gave a request that is no claim nothing, and the checked run of
+  local sharing compared by the size of the answers only.** A request at or below the claim floor,
+  the smallest normal float, is no claim of the selection order (`network.is_claim`), but rule E
+  gives its connection up to its request, and so does the general path. The pair and a leg in a
+  group sent a part with such a request to the general path; a group of directed flows, and the
+  groups downstream of the stores of Lines, left it out of their tiers and gave it nothing. So one
+  rule gave two answers by the shape of the part. Now one test sends each part with such a request to
+  the general path (`sharing._unclaimed`). With `NAPKIN_VERIFY_FAST_PATHS=1`, local sharing finds the
+  answer of each fast path again by the general path. It compared within `SHARING_AGREE` of the
+  largest answer only, which is zero where each answer is zero or subnormal. So the checked run
+  stopped 8 seeds of `tests/engine/test_sharing_plan.py`, where the groups gave 0 and rule E the least
+  subnormal: 7 for a request that is no claim, 1 where the water filling divided a subnormal supply
+  into zero. Now each part is compared within its band (`sharing._band`): `SHARING_AGREE` of the
+  largest finite number that its values are made of (the requests, the capacities and the extra
+  requests of its connections, and the capacities and the requests of the endpoints that they meet)
+  or that they are, and the roundoff of the products and quotients that underflow. In the standard
+  model of floats, such an operation is off by half the least subnormal at most
+  (`numerics.UNDERFLOW_ROUNDOFF`), so the two answers differ by the least subnormal for each
+  connection of the part, over the request of its leg for a served fraction. Each part of an `Alone`,
+  a `Downstream` and a `Single` is checked on its own. In `tests/engine/test_bound_release.py`, the
+  general path is a wrapper that gives each served fraction short by 1e-6. It also shortened the rate
+  of `tick`, a directed flow that nothing couples, which the checked run gives to the general path:
+  so the checked run stopped its two cases. The wrapper now shortens the flows with legs only. A fast
+  path that is wrong by a part in a million still stops the checked run
+  (`tests/engine/test_checked_sharing.py`). No record of tests/engine and no case of the quick set or
+  of the timing set changes, bit for bit. In the checked run, no test of tests/engine stops with the
+  fault of local sharing (W20).
+
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
 

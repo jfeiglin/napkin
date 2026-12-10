@@ -22,19 +22,30 @@ which no answer of rule E does:
   where the wrapper gives the outflow the 2 L/h that it asks, which empties the tank back past its
   bound: it stops by name. (It once had its own copy of the rule: it released the tank and let it
   fall at 1 L/h for the rest of the run.)
+
+The checked run (`failures.FAST_PATHS_CHECKED`) finds the answer of each fast path again by the
+wrapper, and gives the record of the run. The wrapper shortens served fractions only: before W20 it
+also shortened the rate of `tick`, a directed flow that nothing couples (`sharing.alone`), so the
+checked run stopped at the start, where the fast path gave `tick` the rate of rule E.
 """
 
 from __future__ import annotations
 
+import math
+from fractions import Fraction
+
 import numpy as np
 import pytest
 
-from napkin.engine import sharing, surfaces
+from napkin.engine import failures, sharing, surfaces
 from napkin.engine.failures import SimulationError
 from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline.network import LEGS, Asked, Instant, Network
 from napkin.model.compile import compile_text
+from napkin.program.canonical import value_bytes
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
+from tests.reference.sharing import directed, problem, solve
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 HORIZON = 4.0
@@ -70,14 +81,17 @@ tank:
 
 def with_slack(monkeypatch, slack):
     """The general path, giving each served fraction inside its bounds (0 and 1, its target 1) short
-    by `slack` of itself. Gives the number of such fractions of each call."""
+    by `slack` of itself. Gives the number of such fractions of each call. Only a flow with legs has a
+    served fraction: the rate of a directed flow stays, also one between 0 and 1, such as that of `tick`,
+    which the checked run finds again here (W20)."""
     monkeypatch.setattr(sharing, 'groups', lambda part: None)  # the general path
     real = sharing.general
     calls = []
 
     def general(part):
         found = real(part)
-        inside = (found != 0) & (found != 1)
+        legs = part.instant.net.kinds[np.asarray(part.flows)] == LEGS
+        inside = legs & (found != 0) & (found != 1)
         calls.append(int(inside.sum()))
         found = found.copy()
         found[inside] *= 1 - slack
@@ -121,6 +135,38 @@ def test_a_tank_that_held_fills_leaves_its_bound_and_never_falls_below_it(monkey
         assert record.failure is None, record.failure
         for at in (1.5, 2, 3, HORIZON):
             assert water.at(at) == pytest.approx(1e-6 * (at - 1), rel=1e-6), (at, water.at(at))
+
+
+@pytest.mark.parametrize('slack', [1e-13, 1e-6])
+@pytest.mark.parametrize('moving, method', CASES)
+def test_the_checked_run_gives_the_record_of_the_run(monkeypatch, moving, method, slack):
+    """The checked run (`failures.FAST_PATHS_CHECKED`) finds the answer of each fast path again by the
+    general path, here the wrapper, and gives the record of the run, bit for bit."""
+    with_slack(monkeypatch, slack)
+    _, record = ran(moving)
+    monkeypatch.setattr(failures, 'FAST_PATHS_CHECKED', True, raising=False)
+    _, checked = ran(moving)
+    assert value_bytes(checked) == value_bytes(record)
+
+
+def test_a_rate_that_nothing_couples_is_the_rate_of_rule_e_on_each_path(monkeypatch):
+    """The part at which the checked run stopped the tank on the lines (W20): the flow `tick` alone, at
+    the rate that it asks there. Rule E gives it that rate, and so do the fast path (`alone`), the
+    general path and the wrapper, which shortens served fractions only."""
+    asked = 0.9996962012156836
+    network = Network(['tick'], ['clock'], [0], [-1], {}, np.zeros(1), np.zeros(1))
+    instant = Instant(
+        network,
+        Asked(np.array([asked]), np.array([math.inf]), np.zeros((2, 1)), np.full((2, 1), math.inf)),
+        np.array([False]),
+        np.array([False]),
+    )
+    exact = solve(problem([directed('tick', 'clock', None, Fraction(asked))])).unique
+    assert exact == {'tick': Fraction(asked)}
+    assert sharing.alone(sharing.Alone(instant, np.arange(1))).tolist() == [asked]
+    assert sharing.general(sharing.Part(instant, [0])).tolist() == [asked]
+    with_slack(monkeypatch, 1e-6)
+    assert sharing.general(sharing.Part(instant, [0])).tolist() == [asked]
 
 
 def test_the_rule_leaves_each_bound_on_its_own():

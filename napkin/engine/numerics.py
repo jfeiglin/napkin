@@ -206,7 +206,15 @@ SHARING_SETTLED = 1e-14
 SHARING_SWEEPS = 2000
 """The most sweeps of the iteration of one group of rule E (`sharing.general`)."""
 SHARING_AGREE = 1e-9
-"""Two answers of a group of rule E that differ by less than this part of its largest value are one."""
+"""Two answers of rule E that differ by no more than this part of their size are one (`sharing._agree`)."""
+# The standard model of floats with gradual underflow (Higham, Accuracy and Stability of Numerical
+# Algorithms, 2.1): an operation gives fl(x op y) = (x op y)(1 + d) + e, with |d| <= 2^-53 and
+# |e| <= 2^-1075, half the least subnormal. e is not zero only for a product or a quotient whose result
+# is subnormal (a sum and a difference are exact there), and then d is zero. So beyond its relative
+# error, a value that n such operations make is off by n halves of the least subnormal at most, and
+# each of two answers by the least subnormal for each operation that can make it (`sharing._band`).
+UNDERFLOW_ROUNDOFF = float(np.finfo(float).smallest_subnormal)
+"""The least subnormal float, 2^-1074: twice the absolute error of a product or quotient that underflows."""
 SHARING_EXACT_PART = 1e-9
 """The tolerance of the exact search of rule E in floats: this part of 1 plus the sum of its numbers."""
 # A step of the exact search of rule E (a term that a flow tries, a solve of the levels of a leaf) takes

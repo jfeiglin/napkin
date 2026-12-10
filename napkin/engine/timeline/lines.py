@@ -22,13 +22,14 @@ the sets whose lines or rates it changes, and of no other (`Lines._reached`).
 **Downstream only.** Where every flow of the sets is directed and rigid (it never carries more than
 its request: `Plan.rigid`) and no endpoint has a capacity or a request, every part has the closed
 form of groups in supply order (`sharing.groups`) while no store rests on its upper bound with
-inflows: the outflows of a store at its lower bound share what flows in, every other flow carries
-its request within its capacity. A flow's rate then depends only on what is upstream of it. So when
-a store meets or leaves its bound, only the outflows of that store, and of the stores at their lower
-bound downstream of it, change; a moment solves those groups alone, upstream first, with the same
-arithmetic (`sharing.Downstream`), and every other rate is the one that the whole part would give
-again. This holds while every solve of the sets has been of a closed form: once the selection
-order solves a part, or a store rests on its upper bound with inflows, moments solve whole parts.
+inflows and no flow asks less than a claim (`sharing.downstream`): the outflows of a store at its
+lower bound share what flows in, every other flow carries its request within its capacity. A flow's
+rate then depends only on what is upstream of it. So when a store meets or leaves its bound, only
+the outflows of that store, and of the stores at their lower bound downstream of it, change; a
+moment solves those groups alone, upstream first, with the same arithmetic (`sharing.Downstream`),
+and every other rate is the one that the whole part would give again. This holds while every solve
+of the sets has been of a closed form: once the selection order solves a part, or a store rests on
+its upper bound with inflows, moments solve whole parts.
 
 The recorder takes a piece of each store at each change of its line, and a piece of what the network
 gives of each flow (`Flows`: an actual rate, a route's signed rate, a served fraction) at each change
@@ -374,8 +375,9 @@ class Lines(HeldLines):
         """The groups downstream of the stores `changed`, whose flags are set again at t, upstream
         first (see the module, and `sharing.Downstream`); gives the stores whose flows changed. The
         stores that the groups reach are flagged at t as a part's stores are. None, with no rate
-        changed, where a store rests on its upper bound with inflows, or where the stores at their lower
-        bound pass supply around a ring: the whole parts are solved then."""
+        changed, where a store rests on its upper bound with inflows, where the stores at their lower
+        bound pass supply around a ring, or where an outflow asks less than a claim
+        (`sharing.downstream`): the whole parts are solved then."""
         instant, net = self.instant, self.net
         lower, upper = instant.lower, instant.upper
         self._flags(changed, t)
@@ -395,7 +397,7 @@ class Lines(HeldLines):
         part = sharing.Downstream(instant, sorted(region), self.value)
         found = sharing.share(part)
         if found is None:
-            return None  # a ring of stores at their lower bound: the whole parts answer it
+            return None  # a ring, or a request that is no claim: the whole parts answer it
         touched = set()
         for f, rate in zip(part.flows, found.tolist()):
             if rate != self.value[f]:
