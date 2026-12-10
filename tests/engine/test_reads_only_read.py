@@ -7,18 +7,28 @@ gave depended on the reads before it. A prediction of a condition read the next 
 that moves what it reads, so it made steps too.
 
 Each way now makes its next step at one place (`Ways.make_next`, from `Run.ahead`), before the
-predictions, and each set whose answers a read samples publishes them once, where the run arrives at
-a moment (`Ways.opening`). So each of these reads only reads. At the horizon no moment follows, and
-no way makes a step there: a prediction made one before, and the decision of that step was an entry
-of the trace at the horizon that a run that goes on does not have.
+predictions, and each set whose answers a read samples publishes them once in each moment: where the
+run arrives at it (`Ways.opening`), or, in a moment that an event of a way makes, after its first
+settling (`Ways.sample`). So each of these reads only reads. At the horizon no moment follows, and no
+way makes a step there: a prediction made one before, and the decision of that step was an entry of
+the trace at the horizon that a run that goes on does not have. A way that has no step decides at one
+door, and no read decides (`tests/engine/test_decisions_at_one_door.py`).
 
 The cases are those of the checkpoint tests (one for each method of the timeline,
 `tests/engine/test_checkpoints.py`), the case of the checkpoint bytes in which the lines of several
 stocks change in one moment, and two cases in which a line of an instance changes at a moment and no
-condition reads it (`slowing_family`, `slowing_lines`). Each runs with no stop, moment after moment as `Run.loop`
-runs it, and the test compares the saved state of the run (`saved.save`) before and after the reads.
-A case of the checkpoint bytes that fails (`FAILURES`) runs to its failure, which has the kind of its
-case: the reads of the moments before the failure only read.
+condition reads it (`slowing_family`, `slowing_lines`). Each runs with no stop, moment after moment as
+`Run.loop` runs it, and the test compares the saved state of the run (`saved.save`) before and after
+the reads. A case of the checkpoint bytes that fails (`FAILURES`) runs to its failure, which has the
+kind of its case: the reads of the moments before the failure only read.
+
+The predictions are those of the run itself: at each place where the run makes them, after each
+moment and after each event that settles in its instance, the test compares the saved state of the
+run before them with the state after them and after a read of the next event of each way. The run
+makes the next steps of its ways before its predictions (`Run.ahead`), so the state before them is the
+state after `Ways.make_next`. The test of F2 took its state after the predictions of the run and
+predicted again: a prediction that made a step found it made, and the test passed on the code before
+F2, where the first prediction made steps.
 """
 
 from __future__ import annotations
@@ -31,6 +41,7 @@ from napkin.engine import run as run_of
 from napkin.engine.failures import SimulationError, kind_of
 from napkin.engine.timeline import Plan, Run, saved
 from napkin.engine.timeline.plan import FAMILY, LINES
+from napkin.engine.timeline.triggers import Triggers
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -122,32 +133,49 @@ def as_its_case(name):
     assert kind_of(raised.value) == FAILURES[name]
 
 
-def between_moments(case):
-    """The run of a case after its start, and after each of its moments to the horizon."""
-    run = started(case)
-    yield run
-    while run.now < run.plan.horizon:
-        run.moment.at(arrived(run))
-        yield run
+def predicted(name, monkeypatch):
+    """Run a case with no stop, to its horizon or to its failure (`as_its_case`). At each prediction
+    that the run makes (`Triggers.predict_all` after a moment, `Triggers.predict` after an event that
+    settles in its instance), compare the saved state before it with the state after it and after a
+    read of the next event of each way and of the ways. Gives the kind of each prediction, in the order
+    of the run, and the run (None where its plan fails)."""
+    made, runs = [], []
+    for kind in ('predict_all', 'predict'):
+        prediction = getattr(Triggers, kind)
 
-
-@pytest.mark.parametrize('name', sorted(CASES))
-def test_the_next_event_of_a_way_and_a_prediction_only_read(name):
-    moments = 0
-    with as_its_case(name):
-        for run in between_moments(CASES[name]()):
-            moments += 1
+        def checked(triggers, *names, prediction=prediction, kind=kind):
+            run = triggers.run
             before = state(run)
+            found = prediction(triggers, *names)
+            assert state(run) == before, f'a prediction ({kind}) wrote at {run.now} h'
             for instance in run.ways.instances:
                 instance.peek()
             run.ways.peek()
             assert state(run) == before, f'a next event wrote at {run.now} h'
-            run.triggers.predict_all()
-            assert state(run) == before, f'a prediction wrote at {run.now} h'
+            made.append(kind)
+            return found
+
+        monkeypatch.setattr(Triggers, kind, checked)
+    with as_its_case(name):
+        runs.append(started(CASES[name]()))
+        runs[0].loop()
+    return made, (runs or [None])[0]
+
+
+@pytest.mark.parametrize('name', sorted(CASES))
+def test_the_next_event_of_a_way_and_a_prediction_only_read(name, monkeypatch):
+    made, run = predicted(name, monkeypatch)
     if name in FAILURES:
         return
-    assert moments > 1
+    assert 'predict_all' in made
     assert {connected.way for connected, _ in run.ways.sets.values()} == CASES[name]().ways
+
+
+def test_a_prediction_after_an_event_that_settles_in_its_instance_only_reads(monkeypatch):
+    """Each step of the solver of the tank of `draining` ends at an event of its instance, which
+    settles there; the run then predicts again the conditions that read the tank (`Triggers.predict`)."""
+    made, _ = predicted('draining', monkeypatch)
+    assert 'predict' in made
 
 
 @pytest.mark.parametrize('name', sorted(CASES))

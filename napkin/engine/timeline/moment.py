@@ -931,14 +931,24 @@ class Moment:
 
     def settle(self):
         """Build again the sets that the round touched (see the module); gives the stores of the
-        sets that it built."""
+        sets that it built. Before, where every way stands after the cut of the arrival, each way that
+        stays and has no step decides the start of its next segment (`Ways.decide`), so that a set
+        that the settling builds reads it decided; a set that the settling builds decides where it
+        starts. At a horizon that is no other moment (`Run.bare`) the ways decide too, as the
+        conditions of the moment read them there, but no segment starts there and a decision gives the
+        trace no entry (`Sparse._traced`). Then each set that published no answers at this time
+        publishes them (`Ways.sample`): in a moment that an event makes, after its first settling,
+        before a condition or a stage reads them."""
         run, ways = self.run, self.run.ways
         self.phase = 'settle'
         run.finish_arrival()
         names = run.changed_names()
         joined, left = list(run.joined), set(run.left)
         touched, made = self._region(names, joined, left)
-        return ways.restart_at_moment(touched, made, names, joined, left)
+        ways.decide(touched)
+        stay = ways.restart_at_moment(touched, made, names, joined, left)
+        ways.sample(run.now)
+        return stay
 
     def _region(self, names, joined, left):
         """Find all connected sets affected by this round before retiring any installation."""

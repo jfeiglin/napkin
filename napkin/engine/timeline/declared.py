@@ -864,6 +864,20 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         finally:
             self.trial, self.former.accepted = None, True
 
+    def _read(self, t, y):
+        """The answer at a trial state for a read of the way (`rate_at`, `level_at`, `drift`): the answer
+        of `_at`, after which what a checkpoint holds of the solver is as it was: the requests of the
+        problem that the former formed last, the last answer of the solver and the basis where its next
+        solve starts (`Ways.held_answer`). So a read of the way changes nothing that a later step
+        solves, or that a checkpoint saves."""
+        ways, name, former = self.run.ways, self.declared.id, self.former
+        requests, held = former.requests, ways.held_answer(name)
+        try:
+            return self._at(t, y)
+        finally:
+            former.requests = requests
+            ways.answer_again(name, held)
+
     def _trial(self, t, y):
         """The answer at a trial state of a step (`_at`), and whether the branches that the segment holds
         gave it. Past its switch, a branch that the segment holds can have no answer (a limit `<= fmax(0
@@ -1349,13 +1363,15 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             return float(self._state(t)[s])
         if self.pending is None or t <= self.pending.start:
             return self.results[name]
-        return self._at(t, self._state(t))[1][name]
+        return self._read(t, self._state(t))[1][name]
 
     def drift(self):
         """The rate of each store at the present state, a store held on a bound at zero: what a
         condition read an instant after a moment (`numerics.JUST_AFTER`) follows before the next segment
-        is made, as a line follows its rate. It is the answer of an untraced solve there."""
-        return self._derivative(self.t, self.y)
+        is made, as a line follows its rate. It is the answer of an untraced solve there, which a read
+        makes (`_read`)."""
+        flows, _, net, requests, arrays = self._read(self.t, self.y)
+        return self._moving(flows, net, requests, arrays)
 
     def breaks(self, start, end):
         """The times strictly between start and end at which the form of the next segment changes:
@@ -1389,7 +1405,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         f = self.row[name.rsplit('.', 1)[0]]
         if self.pending is None or t <= self.pending.start:
             return float(self.value[f])
-        return float(self._at(t, self._state(t))[0][f])
+        return float(self._read(t, self._state(t))[0][f])
 
     def _present_state(self):
         """The state of the stores, each within its bounds (`_held`)."""

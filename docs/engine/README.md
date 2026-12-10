@@ -250,6 +250,29 @@ its steps. A model of many independent members still pays, at each moment of one
 member's prediction (`Triggers.predict_all`), for the books' read of each stock (`Books.step`) and
 for a look at each instance's next event (`Ways.peek`).
 
+**Where a way decides.** A set of a method that moves and that has no step at a time decides the
+start of its next segment there: the flags of its bounds, the sides of its switches and its rests
+(`Sparse._decide`, the trace entries `rest` and `repel`). It decides at one door only
+(`Sparse.decide`), at these places:
+
+- where the set starts (`Sparse.begin`) and where it makes its next step (`Sparse._prepare_step`);
+- in each settling of a moment, after the cut of the arrival and before the settling builds again the
+  sets that the round touched (`Moment.settle`, `Ways.decide`): each set that stays decides, and a
+  set that the settling builds decides where it starts;
+- where a checkpoint between two moments makes the sets again (`saved.restore`). At a stop at an
+  arrival, the cut makes the sets again, and the settling decides;
+- where the run ends at the horizon (`Sparse.finish`).
+
+A set that follows others asks them to decide first. A read decides nothing: `rate_at`, `level_at`,
+`drift` and `answers_at` read the decision that the door made. A read that finds no step and no
+decision is a fault of the engine (`InternalFault`). So the place of a decision and of its entries in
+the trace does not change with what the run reads or where it stops. At a horizon that is no other
+moment (`Run.bare`), the settling decides too, because the conditions of the moment read the ways an
+instant after the horizon. But the run ends there, so no segment starts there, and a run that goes
+on has no moment there: that decision gives the trace no entry (`Sparse._traced`). In a moment that
+an event makes, a set whose answers a read of the moment gives publishes them after the first
+settling (`Ways.sample`), where it decided, before a condition or a stage reads them.
+
 Every surface that a step reads changes by one rule, and one locator finds where
 (`napkin/engine/locate.py`, `first_change`): a stock against its bound, a switch in a rate, a
 trigger's condition, the release of a held stock and the exit of a held comparison. A step that starts

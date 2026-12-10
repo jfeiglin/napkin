@@ -948,8 +948,9 @@ class Sparse(MovingTransfers, Way):
         self.outputs = vector.compiled(defined) if defined else None
         self.held_rates = set()
         self.selected = False
-        # A stateful way decides its start once for each start state (`_start`): an observation can
-        # decide first, and the step that starts from that decision pays for its evaluations.
+        # A stateful way decides its start once for each start state (`_start`): its door can decide
+        # first (`decide`, in a settling), and the step that starts from that decision pays for its
+        # evaluations.
         self.decided, self.decision_cost, self.unpaid = False, 0, None
 
         # Where the sharing of a step changes which limit binds, the step ends (`_kinks`): the limits of
@@ -1476,11 +1477,13 @@ class Sparse(MovingTransfers, Way):
         return at, pairs[owner] if isinstance(owner, tuple) else owner, kind
 
     def answers_at(self, t, incoming, flows):
+        """The answers of the set at time t (`Way.answers_at`): of its incoming step, or, where it has no
+        step, of the decision of its next segment, which its door made (`decide`). A read: it decides
+        nothing (`_decided`)."""
         pending = self.pending
         y = self.y if pending is None else self._dense(pending[2], t)
+        self._decided()
         with self._reading_rates():
-            if not incoming:
-                self._start()
             primary, carried = self._read_values(t, y)
         numbers = primary if self.net.plain else np.concatenate((primary, carried))
         return dict(zip(self.answer_names(), map(float, numbers)))
@@ -2021,6 +2024,15 @@ class Sparse(MovingTransfers, Way):
         """An event of a step names a store by its row."""
         return row
 
+    def _traced(self):
+        """Whether a decision here gives the trace its entries (`rest`, `repel`, and `settle` of its
+        sharing). Not at a horizon that is no other moment (`Run.bare`): the run ends there, so no
+        segment starts there, and a run that goes on has no moment there and no decision in its trace
+        there. The way decides there all the same (`Ways.decide`), for the conditions that the moment
+        reads there an instant after the horizon (`drift`)."""
+        run = self.run
+        return not (run.bare and self.t == run.plan.horizon)
+
     def _trace(self, pair, kind, **details):
         """The entry of the trace of a switch that the segment rests on (`rest`) or leaves by the side rule
         (`repel`), with the flows that read it: once at its time."""
@@ -2314,17 +2326,58 @@ class Sparse(MovingTransfers, Way):
             return set()
         return {flow for pair in self.contacted for flow in self.deciding.get(pair, ())}
 
+    def decide(self, paid=False):
+        """The door where the way decides the start of its next segment when it has no step (`_start`):
+        where it starts (`begin`), where it makes its next step (`_prepare_step`), where it stands at the
+        horizon (`finish`), and in each settling of a moment, for each way that stays there, and where a
+        checkpoint makes the ways again (`Ways.decide`). A way that follows others asks them to decide
+        first, as what it decides reads them. A read decides nothing: it reads what the door decided
+        (`_decided`), so the place of a decision and of its entries in the trace does not depend on
+        what the run reads, or on where it stops. The step that starts from the decision pays for its
+        evaluations (`paid`: here, else at its start, `_pay_decision`), and a way without stores decides
+        again there, as its producers can have moved since; at the other places a decided way stays as it
+        is. Gives whether this way or one that it follows decided here (a step that starts from the
+        decision decides or reads it, `paid`): a decision changes what a read of the way gets."""
+        if self.pending is not None or self.solver is not None:
+            return False
+        found = False
+        for way in dict.fromkeys(self.following.values()):
+            found = way.decide() or found
+        if paid:
+            self._start()
+            return True
+        if self.decided or (self.outputs is not None and self.selected):
+            return found
+        with self._reading_rates():
+            self._start()
+        return True
+
+    def _decided(self):
+        """A read of a way that has no step reads the decision of its next segment, which the door made
+        (`decide`). A way that has neither is a fault of the engine: a read never decides."""
+        if (
+            self.pending is None
+            and self.solver is None
+            and not self.decided
+            and not (self.outputs is not None and self.selected)
+        ):
+            raise InternalFault(
+                f'a read of the set {self.key} at {digits(self.t)} h finds no step and no decision of its '
+                'next segment: a way decides at its door (Sparse.decide)'
+            )
+
     def _start(self):
         """Where a step starts: the entries that the keyed reads hold, the flags of the bounds, and the
-        sides of the switches and the rest on them (`_classify`). A stateful way decides once
-        for each start state: an observation (a build, a rate read) can decide before the step does, and
-        the step reads that decision and pays for its evaluations then (`_pay_decision`). A way
-        without stores reads its producers just after t, and their steps can change between two calls,
-        so it decides at each call."""
+        sides of the switches and the rest on them (`_classify`), from the door only (`decide`). A
+        stateful way decides once for each start state: the door can decide before the step does (in a
+        settling, `Ways.decide`), and the step reads that decision and pays for its evaluations then
+        (`_pay_decision`). A way without stores reads its producers just after t, and their steps can
+        change between two steps, so it decides at each call."""
         if self.outputs is not None and self.selected:
             return
         if not self.stores:
             self._decide()
+            self.decided = True
             return
         if self.decided:
             return
@@ -2340,8 +2393,8 @@ class Sparse(MovingTransfers, Way):
         self.decided, self.decision_cost = True, cost if unpaid else 0
 
     def _pay_decision(self):
-        """The step that starts from a decision that an observation made pays for its evaluations, as
-        if it had decided itself."""
+        """The step that starts from a decision that the door made with no payment (`decide`: where the
+        way starts, or in a settling) pays for its evaluations, as if it had decided itself."""
         cost, self.decision_cost = self.decision_cost, 0
         if cost and self.evaluations is not None:
             self._spend(cost, each=True)
@@ -2387,9 +2440,10 @@ class Sparse(MovingTransfers, Way):
                 self.rest = None
                 self._classify(clocks, rested)
                 self._rank()
-        for pair, kind, details in self.noted:
-            self._trace(pair, kind, **details)
-        self._noted_sharing(notes)
+        if self._traced():
+            for pair, kind, details in self.noted:
+                self._trace(pair, kind, **details)
+            self._noted_sharing(notes)
         if self.outputs is not None:
             self.held_rates = {name for name in self.recorded if self._holds(name)}
             self.selected = True
@@ -2770,9 +2824,11 @@ class Sparse(MovingTransfers, Way):
     # ---- the interface of a way (`ways.py`) ------------------------------------------------------
 
     def begin(self):
-        """Anchor an algebraic output at its sharing. Its smooth span reads its input histories."""
+        """Decide the start of the first segment (`decide`): an algebraic output pays for it, as it pays
+        for its anchor at its sharing (its smooth span reads its input histories); the first step of any
+        other way pays for it at its start."""
+        self.decide(paid=self.outputs is not None)
         if self.outputs is not None:
-            self._start()
             self._anchor()
 
     def _anchor(self):
@@ -2913,7 +2969,7 @@ class Sparse(MovingTransfers, Way):
             return
         if not self.stores:
             choose = not self.selected
-            self._start()
+            self.decide(paid=True)
             if choose and self.outputs is not None:
                 self._anchor()
             # Each producer has its next step before this one reads its end, in the order of the
@@ -2932,7 +2988,7 @@ class Sparse(MovingTransfers, Way):
             self._valid_end()
             return
         if self.solver is None:
-            self._start()
+            self.decide(paid=True)
             self._pay_decision()
             self.below = False
             limit, self.kept_limit = self.kept_limit, None
@@ -3238,8 +3294,8 @@ class Sparse(MovingTransfers, Way):
         their pieces. The evaluations count for no budget of the run."""
         if self.pending is not None or self.t != t or self.outputs is not None:
             return
+        self.decide()
         with self._reading_rates():
-            self._start()
             values, carried = self.values(t, self.y)
         slopes = self.incidence @ carried  # the rate of each store there
         for k in self.kept_stores:
@@ -3343,9 +3399,8 @@ class Sparse(MovingTransfers, Way):
         (`numerics.JUST_AFTER`) follows before the next step is made, as a line follows its rate. The
         evaluation counts for no budget of the run."""
         if self._drift is None:
+            self._decided()  # the rates that the next step starts with
             with self._reading_rates():
-                if self.pending is None and self.solver is None:
-                    self._start()  # the rates that the next step starts with
                 self._drift = self.field(self.t, self.y)
         return self._drift
 
@@ -3353,9 +3408,8 @@ class Sparse(MovingTransfers, Way):
         """What the network gives of a flow at time t (an actual rate, a route's signed rate or a
         served fraction)."""
         y = self._step_state(t)
+        self._decided()  # where the way has no step: the rates that the next step starts with
         with self._reading_rates():
-            if self.pending is None and self.solver is None:
-                self._start()  # the rates that the next step starts with
             return float(self._read_values(t, y)[0][self.rate_rows[name]])
 
     def _present_state(self):

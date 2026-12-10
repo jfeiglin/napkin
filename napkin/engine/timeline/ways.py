@@ -12,6 +12,9 @@ operations:
   moments (`Run.ahead`); `peek()`, the time of the next event inside an instance (a store that
   reaches or leaves a bound, the end of a segment or of a step of the solver), a read; and `step()`,
   which commits it;
+- `decide()`, the door where each way that moves and has no step decides the start of its next
+  segment, in each settling of a moment (`Moment.settle`); a way decides there, where it starts and
+  where it makes its next step, and no read decides (`Sparse.decide`);
 - `publish`, at the places of a moment only (`_hold`, `opening`, `sample`): a read of an answer
   (`shared_value`) reads what the run published;
 - `cut(t)`: an instance whose next segment or step was made past a moment commits it up to there;
@@ -48,7 +51,9 @@ first and the flows are shared again after, so while the stages of a round run, 
 once a firing has changed something, every rate and result that the settling decides (of local
 sharing as of a declared solver, a flow from SOURCE to SINK too) is the one of the last settling.
 Each affected set publishes its numeric answers after the sharing. An untouched component or sparse
-set samples its installed segment at the moment's time when its answer is read. A flow that joins
+set publishes the answers of its incoming segment at the moment's time where the run arrives there
+(`opening`), and, in a moment that an event makes, the answers of its next segment after the first
+settling, where it decided (`sample`); a read reads what the set published. A flow that joins
 reads zero and a flow that leaves keeps its opening rate until the settling retires it.
 """
 
@@ -111,7 +116,9 @@ class Ways:
         self.left = {}
         self.references = {}  # a stored number that a solver determines -> its reference
         self.instances = []
-        self.sampled = {}  # first set ids of the instances whose answers the run samples (`sample`)
+        # The first set id of each instance whose answers the run samples (`sample`): the time at which
+        # it last published them, or None.
+        self.sampled = {}
         self.moving_solvers = {}  # set ids of solvers whose incoming record needs its prepared prefix
         self.followers = set()  # ids of sets that sample another instance's incoming segment
         self.grouped = set()  # the ids of the sets that integrate with others in one instance
@@ -174,10 +181,13 @@ class Ways:
 
     def publish(self, instance, t, incoming=False, flows=None, held=False):
         """An instance publishes its answers at time t (`Way.publish`): where it starts (`_hold`),
-        where the run arrives at a moment (`opening`, `sample`), and where an event of a way whose
-        values hold settles in its instance (`Run._settle_event`). No read publishes."""
+        where the run arrives at a moment (`opening`), after the first settling of a moment that an
+        event makes (`sample`), and where an event of a way whose values hold settles in its instance
+        (`Run._settle_event`). No read publishes."""
         self.version += 1
         instance.publish(t, incoming, flows, held)
+        if instance.sample_on_read:
+            self.sampled[instance.key] = t
 
     def shared_value(self, name):
         """A numeric answer of the last sharing: a read. A set whose answers move between moments
@@ -199,17 +209,20 @@ class Ways:
         of its incoming record there, before the stages write its inputs."""
         for key in self.moving_solvers:
             self.publish(self.sets[key][1], t, incoming=True)
-        self.sample(t)
+        self.sample(t, every=True)
 
-    def sample(self, t):
+    def sample(self, t, every=False):
         """Each set whose answers a read of the moment gives (`Way.sample_on_read`) publishes those
-        of time t, one time for the moment: at an arrival (`opening`), and where an event of a way
-        is the moment, once every way stands there (`Run._settle_event`). A failure of their
-        evaluation is held there (`Way.publish`): it stops the run where a read takes one of them
-        (`shared_value`), and an answer that no read takes fails nothing, as the side that the own
-        contact of a step leaves, at that contact."""
-        for key in self.sampled:
-            self.publish(self.sets[key][1], t, incoming=True, held=True)
+        of time t, one time for the moment: every such set at an arrival (`opening`, `every`), and,
+        where an event of a way is the moment, each set that its first settling did not build, after
+        that settling (`Moment.settle`), where every way stands there and has decided (`decide`). A
+        set that published at t is not asked again. A failure of their evaluation is held there
+        (`Way.publish`): it stops the run where a read takes one of them (`shared_value`), and an
+        answer that no read takes fails nothing, as the side that the own contact of a step leaves,
+        at that contact."""
+        for key, at in self.sampled.items():
+            if every or at != t:
+                self.publish(self.sets[key][1], t, incoming=True, held=True)
 
     def result(self, name, t):
         """A result of a declared solver that is no rate: a stored number that it determines or an
@@ -244,6 +257,23 @@ class Ways:
         readers = [self.sets[key][1] for key in sorted(self.followers, key=self.levels.get, reverse=True)]
         first = set(readers)
         return [*readers, *(way for way in self.instances if way not in first)]
+
+    def decide(self, touched=()):
+        """Each way that moves and has no step decides the start of its next segment, where it has not
+        decided it (`Way.decide`), in the order of the instances, but those of the sets `touched`,
+        which a settling builds again; a way that follows others asks them first. The run asks in each
+        settling of a moment, after the cut of its arrival and before the sets that the settling touched
+        are built again (`Moment.settle`), and where a checkpoint makes the ways again
+        (`saved.restore`). So each read of the moment after the cut finds each way decided, and the
+        place of each decision and of its entries in the trace is the same whatever the run reads and
+        wherever it stops. A decision changes what a read of its way gets: the version grows where a
+        way decided, and only there, so a kept read of a later round stays (`Triggers._read_once`)."""
+        decided = False
+        for instance in self.instances:
+            if not any(key in touched for key in instance.keys):
+                decided = instance.decide() or decided
+        if decided:
+            self.version += 1
 
     def make_next(self):
         """Each instance makes its next step or segment, where it has none (`Way.make_next`): the one
@@ -785,6 +815,8 @@ class Ways:
         """An instance of a checkpoint holds its sets again. It does not start: its state is that of
         the checkpoint, and the answers that the run published are its sample of the present time."""
         self._enrol(instance, keys)
+        if instance.sample_on_read:
+            self.sampled[instance.key] = self.run.now
 
     def restore_solvers(self, references, last, kept):
         """The registries of the declared solvers of a checkpoint, after its instances: the reference
@@ -850,6 +882,27 @@ class Ways:
         """The declared solver `name` answered the problem of `signature` with `x`: its last answer,
         which a problem of the same signature takes with no solve."""
         self.last[name] = (signature, x)
+
+    def held_answer(self, name):
+        """What a solve of the declared solver `name` changes of what the run keeps (`answered`,
+        `Solver.solve`): (its last answer, its solver, the basis where its next solve starts)."""
+        solver = self.kept.get(name)
+        return self.last.get(name), solver, None if solver is None else solver.basis
+
+    def answer_again(self, name, held):
+        """The last answer of the declared solver `name`, its solver and the basis of that solver are
+        again those of `held` (`held_answer`): a read at a trial state solved there
+        (`MovingDeclared._read`), and keeps nothing of it."""
+        last, solver, basis = held
+        if last is None:
+            self.last.pop(name, None)
+        else:
+            self.last[name] = last
+        if solver is None:
+            self.kept.pop(name, None)
+        else:
+            self.kept[name] = solver
+            solver.start_from(basis)
 
     def refer(self, name, reference):
         """The reference of a stored number that a solver determines: its value when the solver first

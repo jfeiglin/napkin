@@ -314,9 +314,10 @@ another set integrate together, level by level.
   where the failure has none. A rate that has no value only between two samples, or only inside a
   step that the record composes, is not seen, as between the nodes of a step of the solver.
 - A set whose answers a read of the moment gives publishes them where the run arrives at a moment
-  (`Ways.sample`). A failure of their evaluation there is held (`reads.Held`): a read of one of them
-  stops the run with it, and an answer that no read takes fails nothing, as the side that the own
-  contact of a step leaves, at that contact. A checkpoint keeps the failure.
+  (`Ways.opening`), and, in a moment that an event makes, after the first settling, where the set
+  decided (`Ways.sample`). A failure of their evaluation there is held (`reads.Held`): a read of
+  one of them stops the run with it, and an answer that no read takes fails nothing, as the side that
+  the own contact of a step leaves, at that contact. A checkpoint keeps the failure.
 - A set that follows another (a set with no stocks that reads a rate or a level that moves) reads the
   instance that it follows at each evaluation (`Sparse.following`), which a restore of a checkpoint
   replaces (`Ways.replace`).
@@ -482,6 +483,16 @@ One step never mixes two branches:
   the sides that it chose. A rest decided with flags that this changes is decided again with the new
   flags, so a store that its bound holds at the level of a switch moves at its held rate there. The
   trace records the rests and the repelling switches of the final decision.
+- A set decides at one door (`Sparse.decide`): where it starts, where it makes its next step, in each
+  settling of a moment before the sets that the round touched are built again (`Ways.decide`), where
+  a checkpoint between two moments makes it again, and at the end of the run. A read of the set
+  (`rate_at`, `level_at`, `drift`, `answers_at`) decides nothing: it reads the decision of the door,
+  and a read that finds none stops the run with an internal fault (`Sparse._decided`). A stateful
+  set decides once for each start state; the step that starts from a decision of a settling pays for
+  its evaluations (`Sparse._pay_decision`). A set without stores decides again at each step, as its
+  producers can move. At a horizon that is no other moment, where the run ends and a run that goes
+  on has no moment, the decision gives the trace no entry (`Sparse._traced`). The time of each entry
+  of the trace is a float (`Recorder.entry`).
 - Between switches, each formula keeps the branch that its segment departed on
   (`integrate.branch_expression`). A held zero makes the strict comparisons false and the inclusive
   comparisons true through the whole segment, also at the trial states of the solver.

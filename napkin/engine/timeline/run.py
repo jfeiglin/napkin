@@ -1404,8 +1404,9 @@ class Run:
         if not jumped:
             readers -= self.ways.followers  # these sets follow each smooth step of their suppliers
         if readers or (jumped and self.triggers.reads_any(changed)):
+            # The event is the moment: its first settling decides each way and samples its answers
+            # there (`Moment.settle`), before a condition reads them.
             aligned = self.ways.observe(at)
-            self.ways.sample(at)
             return Arrival(at, changed | aligned, self.ways.switched(at), arrives=False)
         flows = [name.rsplit('.', 1)[0] for name in rates if name.rsplit('.', 1)[0] in self.plan.flows]
         if jumped and flows and not self.ways.moving(self.ways.set_of[flows[0]]):

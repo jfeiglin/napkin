@@ -58,6 +58,14 @@ class Way(ABC):
         of its lines. The run asks each instance at one place, between two moments
         (`Ways.make_next`); a way that follows others asks them first."""
 
+    def decide(self, paid=False):
+        """Where the way has no step, decide the start of its next segment: the one door of a decision
+        (`Sparse.decide`), which the run opens at fixed places of a moment (`Ways.decide`) and where a
+        way starts and makes its next step. Gives whether a way decided there. A read of a way decides
+        nothing. A way whose values hold, and a declared solver, which answers at each state that it is
+        asked, decide nothing here."""
+        return False
+
     @abstractmethod
     def peek(self):
         """The time of the next event inside the instance (inf for none): a store that reaches or

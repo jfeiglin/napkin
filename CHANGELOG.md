@@ -1138,7 +1138,18 @@ of the engine after the repair. Each item below names its package of work.
   no way makes a step there. A condition that watched a set made a step of it at the horizon before,
   and the decision of that step was an entry of the trace at the horizon (a rest, a repulsion or a
   settling of the sharing) that a run that goes on past that time does not have. Now a run that
-  ends at a time and a run that goes on have one trace to that time (F2).
+  ends at a time and a run that goes on have one trace to that time (F2). This held only in part
+  (F3). A read of a sparse set that had no step decided it (`Sparse._start`): a read of a rate, of
+  the drift of its stocks or of a level after its time, and the publication of a set that follows
+  it. So the place of a decision, and of its entries in the trace, depended on what the run read and
+  where it stopped. The answers were not the same bit for bit outside the quick set, and F2 did not
+  list the change: in a moment that an event makes, the sample of a follower decided its supplier
+  inside the publication, before the settling built the supplier again, and gave its entry a time of
+  numpy; after an arrival, a supplier with no step decided where the run made its next steps, where
+  it had decided at the first read of a condition. The test of F2 took its state after the
+  predictions of the run and predicted again, so it passed on the code before F2. And a read of a
+  declared solver whose problem moves, at a trial state, changed the requests of its problem, its
+  last answer and the basis of its solver, which a checkpoint holds.
 - **A condition is evaluated again in a round only where what it read changed.** Each round of a
   moment read every trigger, reset, gate and assertion again, changed or not. Now a read of a round
   keeps its answer, its comparisons within tolerance and what it read: the name of each value with
@@ -1519,6 +1530,34 @@ of the engine after the repair. Each item below names its package of work.
   bit for bit (0 of 28 cases). A program whose closed form moves more than 100 stocks takes it now,
   and its answers agree with those of the integration to the tolerance of the solver, not bit for
   bit (D9).
+- **A way that has no step decides at one door, and a read decides nothing.** A sparse set that had
+  no step decided the start of its next segment (its flags, its switches and its rests, the trace
+  entries `rest` and `repel`) at the first place that asked for it: a read of a rate, of the drift
+  of its stocks or of a level, the publication of a set that follows it, the next step, or the end
+  of the run. So the place of the decision, and of its entries in the trace, changed with what the
+  run read and where it stopped. In a moment that an event makes, the sample of a follower decided
+  its supplier inside the publication, before the settling built the supplier again, and gave the
+  entry a time of numpy. Now the set decides at one door (`Sparse.decide`): where it starts, where
+  it makes its next step, in each settling of a moment after the cut of the arrival and before the
+  sets that the round touched are built again (`Ways.decide`, `Moment.settle`), where a checkpoint
+  between two moments makes the ways again (`saved.restore`), and where the run ends. A set that
+  follows others asks them first. Where a set decides there, the version of the ways grows, so a
+  kept read of a later round of the moment stays (`Triggers._read_once`). At a horizon that is no
+  other moment the sets decide too, for the conditions that read them an instant after it, but the
+  decision gives the trace no entry: the run ends there, and a run that goes on has no moment and
+  no decision there (`Sparse._traced`). A read of a set (`rate_at`, `drift`, `answers_at`) reads the
+  decision of the door; a read that finds none stops the run with an internal fault
+  (`Sparse._decided`). In a moment that an event makes, the sets publish their answers after the
+  first settling (`Ways.sample`), where each one decided. The time of each entry of the trace is a
+  float (`Recorder.entry`). A read of a declared solver whose problem moves, at a trial state, no
+  longer changes the requests of its problem, its last answer or the basis of its solver
+  (`MovingDeclared._read`, `Ways.held_answer`, `Ways.answer_again`, `Solver.start_from`). The test
+  of the predictions of F2 now takes its state after the next steps of the run and compares it after
+  the predictions, also after an event that settles in its instance; it fails on the code before F2.
+  The records change in the place of decision entries only: a decision of a moment is an entry of
+  the first settling of the moment, and its time is a float. In the tests of the engine, 296 of
+  20,247 records (of 203 tests) change, each only in the type of the time of entries of its trace.
+  The quick set is the same bit for bit (F3).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

@@ -681,10 +681,11 @@ class Recorder:
     def entry(self, t, kind, part, owner='', **details):
         """One entry of the trace, in the round where the run is (`round`: 0 is the setup), of one of the
         kinds of a record (`record.KINDS`): any other kind is a defect of the engine (`InternalFault`),
-        and the trace stays as it was."""
+        and the trace stays as it was. Its time is a float, whatever number the caller gives: the end
+        of a step of a solver is a number of numpy, and a record holds one type of time."""
         if kind not in KINDS:
             raise InternalFault(f'{kind!r} is no kind of an entry of a record (record.KINDS)')
-        made = Entry(t, self.round, kind, part, owner, tuple(details.items()))
+        made = Entry(float(t), self.round, kind, part, owner, tuple(details.items()))
         self.trace.append(made)
         self._count(made)
         if kind == 'start':

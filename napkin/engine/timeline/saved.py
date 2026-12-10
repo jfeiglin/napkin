@@ -478,6 +478,12 @@ def restore(run, saved):
         held = ([run.occurrences.live[name] for name in held[0]], held[1])
     moment.held = held
     _restore_ways(run, parts['ways'])
+    if run.saved_arrival is None:
+        # After the cut of its arrival, each way that has no step decided the start of its next
+        # segment (`Moment.settle`): it decides it again from its saved state, at its door
+        # (`Ways.decide`), before a read. At a stop before that cut, the ways stand as they arrived,
+        # the cut makes them again (`Ways.replace`), and the settling decides.
+        run.ways.decide()
 
 
 def _run(run, found):

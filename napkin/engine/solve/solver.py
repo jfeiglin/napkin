@@ -122,6 +122,12 @@ class Solver:
         self.budgets = budgets or Budgets()
         self.basis = None  # the `Basis` of the last program of the last solve: where the next one starts
 
+    def start_from(self, basis):
+        """The next solve starts from `basis` (a `Basis`, or None): after a solve whose answer the run
+        keeps nothing of, the solver is again as it was before it (`timeline/ways.py`
+        `Ways.answer_again`)."""
+        self.basis = basis
+
     def solve(self, problem):
         """The answer of the selection order for `problem` (a `Problem`)."""
         arrays = problem.arrays()

@@ -827,10 +827,13 @@ READS = frozenset({'peek', 'shared_value', '_window'})
 WRITERS = frozenset({'make_next', '_prepare_step', '_next', 'publish', 'prune', 'sample', 'opening'})
 
 
-def _callers(attribute):
-    """The qualified names of the functions of napkin that call a method `attribute`."""
+def _callers(attribute, module=None):
+    """The qualified names of the functions of napkin (of the module `module` only, a path) that call a
+    method `attribute`."""
     found = set()
-    for _, tree in _modules():
+    for path, tree in _modules():
+        if module is not None and path != module:
+            continue
         for name, function in _functions(tree):
             if any(
                 isinstance(node, ast.Call)
@@ -907,12 +910,88 @@ def peek(self):
     ]
 
 
+# A way that moves and has no step decides the start of its next segment at one door (`Sparse.decide`),
+# which calls `Sparse._start`, which calls `Sparse._decide`. The door is open where a way starts
+# (`Sparse.begin`), where it makes its next step (`Sparse._prepare_step`), where it stands at the horizon
+# (`Sparse.finish`), where a way that follows others asks them to decide first (`Sparse.decide`), and
+# for each way that stays in a settling or that a checkpoint makes again (`Ways.decide`, from
+# `Moment.settle` and `saved.restore`).
+DOORS = frozenset({'Sparse.begin', 'Sparse._prepare_step', 'Sparse.finish', 'Sparse.decide', 'Ways.decide'})
+DECIDING = frozenset({'Moment.settle', 'restore'})
+# The reads of a way: a rate, a level, the drift of its stores, its answers, and what the network of a
+# sparse set gives (`Sparse.values`). A read can keep what it found (`Sparse.drift`), but it decides no
+# way, makes no step and publishes nothing.
+WAY_READS = frozenset({'rate_at', 'level_at', 'drift', 'answers_at', 'values'})
+# What a read of a way may not call: the door and what it calls, the start and the end of a way, which
+# open it, and the writers of the ways (`WRITERS`).
+DECIDERS = frozenset({'decide', '_start', '_decide', 'begin', 'finish'})
+TIMELINE = NAPKIN / 'engine' / 'timeline'
+
+
+def _decides(function):
+    """(line, what) of each call in a function of a decider or of a writer of the ways."""
+    found = []
+    for node in ast.walk(function):
+        if isinstance(node, ast.Call):
+            called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, 'id', '')
+            if called in DECIDERS | WRITERS:
+                found.append((node.lineno, ast.unparse(node.func)))
+    return found
+
+
+def test_a_way_that_has_no_step_decides_at_one_door():
+    """Only the door calls `Sparse._start`, only `Sparse._start` calls `Sparse._decide`, and the door
+    is called at its places only. A method `_start` of another module is no decision (`Family._start`
+    starts a row of the family)."""
+    assert _callers('decide') == DOORS | DECIDING
+    assert _callers('_decide') == {'Sparse._start'}
+    assert _callers('_start', TIMELINE / 'sparse.py') == {'Sparse.decide'}
+
+
+def test_a_read_of_a_way_decides_nothing():
+    """Each read of a way of the timeline (`WAY_READS`) calls no decider and no writer of the ways."""
+    found, reads = {}, 0
+    for path in sorted(TIMELINE.glob('*.py')):
+        for name, function in _functions(ast.parse(path.read_text(), str(path))):
+            if name.rpartition('.')[2] in WAY_READS:
+                reads += 1
+                calls = _decides(function)
+                if calls:
+                    found[f'{path.relative_to(ROOT)}::{name}'] = calls
+    assert reads >= 15 and found == {}
+
+
+def test_the_scan_of_the_reads_of_a_way_finds_each_call_of_a_decider():
+    source = """
+def rate_at(self, name, t):
+    self._drift = None
+    self._start()
+    self.decide()
+    way._decide()
+    self.begin()
+    self.make_next()
+    run.ways.publish(self, t)
+    finish(t)
+    return self.values(t, self.y)[0]
+"""
+    (function,) = ast.parse(source).body
+    assert [what for _, what in _decides(function)] == [
+        'self._start',
+        'self.decide',
+        'way._decide',
+        'self.begin',
+        'self.make_next',
+        'run.ways.publish',
+        'finish',
+    ]
+
+
 # What a read of a round gets of the ways changes where an instance publishes, is cut or observed, or
-# where a set joins or leaves the registries that a read consults. Each method of `Ways` that does one
-# of these grows `Ways.version`, which a kept read of a round compares (`Triggers._read_once`), or is
-# called only by methods that grow it or that restore a checkpoint: a moment begins after a restore,
-# and its rounds keep nothing of before (`Triggers.begin`).
-WAY_CHANGES = frozenset({'publish', 'cut', 'observe', 'arrive', 'retire'})
+# decides (`Ways.decide`), or where a set joins or leaves the registries that a read consults. Each
+# method of `Ways` that does one of these grows `Ways.version`, which a kept read of a round compares
+# (`Triggers._read_once`), or is called only by methods that grow it or that restore a checkpoint: a
+# moment begins after a restore, and its rounds keep nothing of before (`Triggers.begin`).
+WAY_CHANGES = frozenset({'publish', 'cut', 'observe', 'arrive', 'retire', 'decide'})
 CONSULTED = frozenset({'sets', 'instances', 'set_of', 'result_of'})
 RESTORES = frozenset({'restore_sets', 'restore_instance', 'restore_solvers'})
 
@@ -994,7 +1073,7 @@ def _unsignalled(methods, outside):
 def test_each_change_of_what_the_ways_give_a_read_grows_their_version():
     methods = _ways_methods()
     changing = {name for name, method in methods.items() if _changes_what_a_read_gets(method)}
-    assert {'publish', 'cut', 'observe', 'retire', 'replace', '_register', '_enrol'} <= changing
+    assert {'publish', 'cut', 'observe', 'retire', 'decide', 'replace', '_register', '_enrol'} <= changing
     assert (
         _unsignalled(methods, lambda name: any(not caller.startswith('Ways.') for caller in _callers(name)))
         == []
