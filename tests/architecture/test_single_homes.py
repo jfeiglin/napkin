@@ -1555,8 +1555,8 @@ def _restart_steps(tree, scope):
       every text 'reaches' (a method taken and called later, or asked for by its name);
     - 'push': an entry goes on a heap of due events by hand, a push (`heapq.heappush` under any name)
       onto an attribute `due`, or onto a name that is bound to one in its function;
-    - 'due': whether the run reaches the time of a contact, a comparison with the time apart from the
-      horizon (`clock.apart(...horizon)`), itself or through a name that is bound to it;
+    - 'due': whether the run reaches the time of a contact, a comparison with the end of the window of
+      the horizon (`clock.reach(...horizon)`), itself or through a name that is bound to it;
     - 'piece': the recorder takes the piece of the line of a store, a call `x.add(...)` of four
       arguments whose first is a store (an item of `stores`) and whose last, the slope, is no number.
 
@@ -1574,7 +1574,7 @@ def _restart_steps(tree, scope):
     def horizon(each):
         return (
             isinstance(each, ast.Call)
-            and getattr(each.func, 'attr', None) == 'apart'
+            and getattr(each.func, 'attr', None) == 'reach'
             and any(getattr(part, 'attr', None) == 'horizon' for arg in each.args for part in ast.walk(arg))
         )
 
@@ -1641,9 +1641,9 @@ RESTART_SPELLINGS = {
     'a contact by hand': 'def f(self, s, value, t, slope):\n'
     '    return self.faces.contact(s, value, slope, t, self.stores[s])\n',
     # The steps that the restart of a row of a family wrote again before D9.
-    'the horizon by hand': 'def f(self, reach):\n    return reach <= self.run.clock.apart(self.plan.horizon)\n',
+    'the horizon by hand': 'def f(self, reach):\n    return reach <= self.run.clock.reach(self.plan.horizon)\n',
     'the horizon through a name, turned over': 'def f(self, reach):\n'
-    '    last = self.run.clock.apart(self.plan.horizon)\n    if not last < reach:\n        return reach\n',
+    '    last = self.run.clock.reach(self.plan.horizon)\n    if not last < reach:\n        return reach\n',
     'the piece of a line by hand': 'def f(self, end, t):\n'
     '    self.recorder.add(self.stores[end], t, float(self.y[end]), float(self.slope[end]))\n',
     'the piece through a name': 'def f(self, end, t, rate):\n    name = self.stores[end]\n'
@@ -1656,7 +1656,7 @@ def test_the_reader_of_the_restarts_sees_each_spelling():
     text = (
         'import heapq\n\n\ndef f(self, run, thread, values):\n    run.start()\n    thread.start()\n'
         '    heapq.heappush(self.schedule, values)\n    return self.start + values.reaches_by\n'
-        'def g(self, t, end):\n    if t <= self.run.clock.apart(t):\n        return self.limit\n'
+        'def g(self, t, end):\n    if t <= self.run.clock.reach(t):\n        return self.limit\n'
         '    self.recorder.add(self.stores[end], t, float(self.y[end]), 0.0)\n'
         '    self.recorder.add(self.flows[end], t, 1.0, None)\n    self.seen.add(self.stores[end])\n'
     )

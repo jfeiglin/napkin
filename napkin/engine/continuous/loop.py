@@ -23,7 +23,7 @@ events of a step) and its booking. The loop owns what is the same for every meth
 - the step cap (`Cap`): the field at each half of the cap inside a long step, and the conditions
   at each cap (`reads`);
 - the stall rule (`stalled`): after `STALLED_STEPS` accepted steps in a row, each shorter than the
-  time between two moments that the run tells apart (`Numerics.crossing`), the run stops with the kind
+  half width of the window of a moment (`Numerics.crossing`), the run stops with the kind
   `chattering` where it stands, at the start of the last of them;
 - the events: each watch reads the dense solution of the step and the state that the solver accepted at
   its end, where the next step starts, and the first event ends the step. The loop takes a step that
@@ -171,8 +171,8 @@ class Limit:
       solution where a longer step fails each time, about one step in `STEP_LONGEST_WAIT` is lost,
       and not each second one.
 
-    It also counts the accepted steps in a row that are shorter than `moment`, the time between two
-    moments that the engine tells apart (`accepted`): after `STALLED_STEPS` of them, the segment is
+    It also counts the accepted steps in a row that are shorter than `moment`, the half width of the
+    window of a moment (`accepted`): after `STALLED_STEPS` of them, the segment is
     stalled. A run gives its own (`Numerics.crossing`); the default is that of a configuration."""
 
     def __init__(self, check, ceiling, moment=Numerics.crossing):

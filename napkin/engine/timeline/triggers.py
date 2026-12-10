@@ -104,6 +104,20 @@ rate that jumps). The prediction holds within the window of the ways that it rea
 steps) and is made again after it. A strict comparison whose difference moves has no first instant:
 the run stops with a diagnostic when such a condition is watched, never polling.
 
+**A comparison that a moment read within its band.** A search places a crossing where the difference
+is within the band of its operands (`locate.first_change`), which can be a rounding before the root
+of the difference as the run reads it, and a stage near a crossing reads the difference within its
+band too. The rounds of the moment read the condition within its band and act on its answer, and
+that answer changes only where the difference leaves its band at an edge of its comparison
+(`_EDGES`). So a comparison that the rounds of a moment read within its band gives no new contact
+until its difference leaves its band (`_banded`; docs/language/numerics.md, "Contacts and
+placement"), a line and a curve alike: the prediction finds first where the difference leaves its
+band (`_leaves`). Where its answer changes there, that exit is its contact (`band`); else its next
+contact is searched from there, as from a time outside its band. The predictions made after an event
+before the next moment keep the rule while the difference has not left its band (`bands_read`). A band
+entry and a change of an assertion are read at the first time that the run tells apart from now, or
+at the end of their window where an event of a way that they read comes before it (`_search`).
+
 **What a prediction keeps.** Which reads of a condition move, which keyed reads move, whether a side
 is affine in what moves and which parts hold are answers about the structure of the run: they read
 the plan of the run and the names that the sets hold, and no value. Each is found one time and kept
@@ -349,9 +363,15 @@ class _Atom(NamedTuple):
     - `root`: of a line, the root of its line (also one in the past); of a curve, its first physical
       crossing; of an assertion, the first change of its answer; None for none;
     - `fixed`: the root that the complete condition reads (`_observed`), where it is one;
-    - `band`: of a curve, its first entry into its band before `root`;
-    - `within`: of a line, whether its difference was within its band at the origin;
-    - `choice`: of an assertion, the edge of its band that the search follows (`_assertion_choice`)."""
+    - `band`: of a curve, its first entry into its band before `root`; of a comparison that the rounds
+      of a moment read within its band, where its difference leaves its band at an edge at which its
+      answer changes;
+    - `within`: whether the rounds of a moment read the comparison within its band and its difference
+      had not left its band at the origin (`_banded`): `root` and `band` are then searched from where
+      it leaves its band (`_leaves`), and `root` is none before it;
+    - `choice`: of an assertion, the edge of its band that the search follows (`_assertion_choice`);
+    - `exit`: where `within`, the time at which its difference leaves its band, or None where it does
+      not in the window; the prediction holds until then (`_unreached`)."""
 
     left: object
     op: str
@@ -365,6 +385,7 @@ class _Atom(NamedTuple):
     band: float | None = None
     within: bool = False
     choice: tuple | None = None
+    exit: float | None = None
 
 
 class _Forecast(NamedTuple):
@@ -425,6 +446,12 @@ class Triggers:
         # sets since each was made (`kept.Since`).
         self.forecasts = {}
         self.since = Since(run.plan, run.ways.registered)
+        # The time of the moment whose rounds read the conditions, while the predictions at its end are
+        # made (`predict_all`), else None; and, while a prediction after an event is made (`_watch`),
+        # (left, right) -> `exit` of each comparison that the prediction that it makes again found
+        # within its band (`within`): each is read within its band until its difference leaves it
+        # (`_banded`).
+        self.ended, self.bands_read = None, {}
 
     def begin(self):
         """A moment begins: what the predictions found and what the rounds read hold no more (see the
@@ -831,15 +858,21 @@ class Triggers:
         prediction of the moment before that holds (`_kept_forecast`) is not made again; the others
         are made in the order of the watched conditions, and a prediction of a condition that is not
         watched goes. Where one gives a time up to the next moment, the prediction of the moment
-        gives it (`_of_the_moment`)."""
+        gives it (`_of_the_moment`). The rounds of the moment read each condition now: a comparison
+        that they read within its band gives no new contact until its difference leaves its band
+        (`_banded`)."""
         self.analysis = {}
         self.contacts, self.windows, self.version, self.readers = [], [], {}, {}
         self.witnesses.clear()
         watched = self.watched()
         for key, node in watched:
             self._index(key, node)
-        for key, node in watched:
-            self._watch(key, node, self._kept_forecast(key, node))
+        self.ended = self.run.now
+        try:
+            for key, node in watched:
+                self._watch(key, node, self._kept_forecast(key, node))
+        finally:
+            self.ended = None
         keys = {key for key, _ in watched}
         for key in [key for key in self.forecasts if key not in keys]:
             del self.forecasts[key]
@@ -885,11 +918,18 @@ class Triggers:
         the prediction of the moment (`_of_the_moment`)."""
         version = self.version[key] = self.version.get(key, 0) + 1
         strict, made = key[0] != 'assert', forecast is None
-        if made:
-            forecast = self._predicted(node, strict=strict)
-            self.forecasts.pop(key, None)
-            self.forecasts[key] = forecast
-        at, until, witnesses, band_reads = self._gated(self._of_the_moment(node, strict, forecast, made))
+        if self.ended is None:
+            previous = self.forecasts.get(key)
+            atoms = () if previous is None else previous.atoms
+            self.bands_read = {(atom.left, atom.right): atom.exit for atom in atoms if atom.within}
+        try:
+            if made:
+                forecast = self._predicted(node, strict=strict)
+                self.forecasts.pop(key, None)
+                self.forecasts[key] = forecast
+            at, until, witnesses, band_reads = self._gated(self._of_the_moment(node, strict, forecast, made))
+        finally:
+            self.bands_read = {}
         if witnesses or band_reads:
             self.witnesses[key] = at, node, witnesses, band_reads
         else:
@@ -917,19 +957,19 @@ class Triggers:
 
     def _due(self, forecast):
         """Whether a prediction gives a time up to the band of the end of the window to the next moment
-        that the run knows (`Clock.apart`): a root of a line, a crossing or an entry into the band of a
+        that the run knows (`Clock.reach`): a root of a line, a crossing or an entry into the band of a
         curve, or a change of an assertion, after now, which `_gated` gives the run or reads past the
         end of that window."""
         run = self.run
         now, limit, horizon = run.now, run.limit, self.plan.horizon
         for atom in forecast.atoms:
             kind = atom.kind
-            if kind in (_ENDED, _UNREAD, _FLAT) or (kind == _LINE and atom.within):
+            if kind in (_ENDED, _UNREAD, _FLAT):
                 continue
             until = min(atom.window, limit)
             if kind == _ASSERTED:
                 until = min(until, horizon)
-            reach = run.clock.apart(until)
+            reach = run.clock.reach(until)
             if any(found is not None and now < found <= reach for found in (atom.root, atom.band)):
                 return True
         return False
@@ -981,28 +1021,32 @@ class Triggers:
 
     def _unreached(self, forecast):
         """Whether what a prediction found holds at the present time: no window of its comparisons
-        ended, and no root, band entry or change that it found came, in the band of now
-        (`Clock.apart`); the difference of each line is on the side of its band where it was, and
-        each assertion reads the edge of its band that it read (`_assertion_choice`)."""
+        ended, and no root, band entry, band exit or change that it found came, in the window of now
+        (`Clock.reach`); the difference of each comparison of a line or a curve is within its band now
+        where it was at the origin, as the rounds of this moment read it (`_banded`); and each
+        assertion reads the edge of its band that it read (`_assertion_choice`)."""
         run = self.run
         now = run.now
-        apart = run.clock.apart(now)
+        reach = run.clock.reach(now)
         for atom in forecast.atoms:
-            if atom.window <= apart:
+            if atom.window <= reach:
                 return False
             kind = atom.kind
-            came = [found for found in (atom.root, atom.band) if found is not None and found <= apart]
-            if kind in (_CURVE, _ASSERTED) and came:
-                return False
-            if kind not in (_LINE, _ASSERTED):
+            if kind not in (_LINE, _CURVE, _ASSERTED):
                 continue
-            if kind == _LINE and forecast.origin < atom.root <= apart:
+            # The root of a line can lie before the origin; the other times found lie after it.
+            root = (
+                None
+                if kind == _LINE and atom.root is not None and atom.root <= forecast.origin
+                else atom.root
+            )
+            if any(found is not None and found <= reach for found in (root, atom.band, atom.exit)):
                 return False
             try:
                 start = self.path_side(atom.left, now) - self.path_side(atom.right, now)
             except (TypeError, ValueError):
                 return False
-            if kind == _LINE and self.within(atom.left, atom.right, now, start) != atom.within:
+            if kind != _ASSERTED and self.within(atom.left, atom.right, now, start) != atom.within:
                 return False
             if kind == _ASSERTED and self._assertion_choice(atom.left, atom.op, atom.right, float(start)) != (
                 atom.choice
@@ -1028,6 +1072,7 @@ class Triggers:
                 and one.choice == other.choice
                 and _agree(one.root, other.root, one.window, tolerance)
                 and _agree(one.band, other.band, one.window, tolerance)
+                and _agree(one.exit, other.exit, one.window, tolerance)
             )
             if not same:
                 raise InternalFault(
@@ -1037,12 +1082,17 @@ class Triggers:
     def saved(self):
         """The predictions that the run keeps, as data, for a checkpoint (`saved.py`), in their order:
         each that changed nothing while it was made and whose reads hold (`_unchanged`), with its
-        condition, what it read and what it found. The stamps are of this process, and stay."""
+        condition, what it read and what it found: `exit` (`_Atom`) where it has one, last, so that a
+        comparison with none is the data that it was before it had the field. The stamps are of this
+        process, and stay."""
         found = []
         for key, forecast in self.forecasts.items():
             if forecast.volatile or not self._unchanged(forecast):
                 continue
-            atoms = tuple((*atom[:4], tuple(sorted(atom.moving)), *atom[5:]) for atom in forecast.atoms)
+            atoms = tuple(
+                (*atom[:4], tuple(sorted(atom.moving)), *atom[5 : None if atom.exit is not None else -1])
+                for atom in forecast.atoms
+            )
             found.append(
                 (
                     key,
@@ -1258,24 +1308,68 @@ class Triggers:
                     'inclusive threshold',
                     kind='strict_threshold',
                 )
+            # A comparison that the rounds of a moment read within its band gives no new contact until
+            # its difference leaves its band (`_banded`): its search starts where it leaves (`_leaves`),
+            # and where its answer changes there, that exit is its contact.
+            within = self._banded(left, right, now, start)
+            origin, begin, exit, band = now, start, None, None
+            if within:
+                exit, begin, changes = self._leaves(left, op, right, moving, now, until, start)
+                origin = None if exit is None or changes else exit
+                band = exit if changes else None
             if linear:
-                # A comparison on its boundary now changes its answer just after now, which this
-                # moment reads (`holds` just after); else the root of its line, however near.
+                # The root of its line, however near: a line within its band crosses it there, and
+                # leaves its band past it.
                 root = self._exact_root(left, right, moving, now)
                 if root is None:
                     root = Line.through(now, start, until, end).root()
-                within = self.within(left, right, now, start)
-                fixed = self._observed(node, root) if not within and now < root <= until else root
-                found.append(atom(_LINE, until, root=root, fixed=fixed, within=within))
+                if within and (origin is None or root <= origin):
+                    root = None
+                fixed = self._observed(node, root) if root is not None and now < root <= until else root
+                found.append(atom(_LINE, until, root=root, fixed=fixed, band=band, within=within, exit=exit))
                 continue
-            root = self._contact(left, op, right, moving, now, until, float(start), physical=True)
-            # A turning or asymptotic value can enter the comparison band without ever reaching the
-            # threshold, before its crossing or with none. It may fire there, but it has no level to
-            # snap.
-            band = self._contact(left, op, right, moving, now, until if root is None else root, float(start))
+            root = None
+            if origin is not None:
+                root = self._contact(left, op, right, moving, origin, until, float(begin), physical=True)
+                # A turning or asymptotic value can enter the comparison band without ever reaching the
+                # threshold, before its crossing or with none. It may fire there, but it has no level to
+                # snap.
+                band = self._contact(
+                    left, op, right, moving, origin, until if root is None else root, float(begin)
+                )
             fixed = None if root is None else self._observed(node, root)
-            found.append(atom(_CURVE, until, root=root, fixed=fixed, band=band))
+            found.append(atom(_CURVE, until, root=root, fixed=fixed, band=band, within=within, exit=exit))
         return node, tuple(found)
+
+    def _banded(self, left, right, now, start):
+        """Whether the rounds of a moment read a comparison within its band, and its difference (`start`
+        now) has not left its band since (docs/language/numerics.md, "Contacts and placement"): it is
+        within its band now, and either the moment ends now (`ended`), or the prediction that this one
+        makes again after an event found it so and where it leaves its band (`bands_read`) is after now.
+        Its answer changes only where its difference leaves its band, so its root within its band is
+        no new contact, of a line or of a curve: a search places a crossing where the difference is
+        within its band, which can be a rounding before its root, and a stage near a crossing reads it
+        within its band too."""
+        if not self.within(left, right, now, start):
+            return False
+        if self.ended == now:
+            return True
+        exit = self.bands_read.get((left, right), _UNKNOWN)
+        return exit is not _UNKNOWN and (exit is None or now < exit)
+
+    def _leaves(self, left, op, right, moving, now, until, start):
+        """Where the difference of a comparison within its band now (`start`) first leaves its band in
+        (now, until]: (that time, the difference there, whether the answer of the comparison changes
+        there: it leaves at an edge of the comparison, `_EDGES`); (None, None, False) where it does not.
+        The exit is read at the first time that the run tells apart from now at the earliest
+        (`_search`)."""
+        exit = self._contact(left, 'eq', right, moving, now, until, float(start))
+        if exit is None:
+            return None, None, False
+        gap = self.side(left, exit) - self.side(right, exit)
+        if self.within(left, right, exit, gap):
+            return None, None, False
+        return exit, gap, ('low' if gap < 0 else 'high') in _EDGES[op]
 
     def _observed(self, node, root):
         """The time of a physical crossing that the complete condition reads. At a steep crossing,
@@ -1311,18 +1405,12 @@ class Triggers:
                     earliest = min(earliest, atom.root)
                 continue
             root, physical, continued = None, False, False
-            if kind == _LINE:
-                if atom.within or atom.root <= now:
-                    continue
-                if atom.root <= until:
-                    root = atom.fixed
-                elif run.clock.within(atom.root, until):
-                    root, continued = self._continued_root(atom.left, atom.right, atom.moving, until), True
-                else:
-                    continue
-                physical = True
-            elif atom.root is not None and atom.root <= until:
+            ahead = atom.root is not None and now < atom.root  # a root of a line can be in the past
+            if ahead and atom.root <= until:
                 root, physical = atom.fixed, True
+            elif ahead and kind == _LINE and run.clock.within(atom.root, until):
+                root, physical = self._continued_root(atom.left, atom.right, atom.moving, until), True
+                continued = True
             elif atom.band is not None and atom.band <= until:
                 root = atom.band
                 if run.clock.within(root, until):
@@ -1465,7 +1553,7 @@ class Triggers:
         if not stocks or not stocks <= run.plan.moving:
             return None
         ways = {name: run.ways.instance_of(name) for name in stocks}
-        through = run.clock.apart(end)
+        through = run.clock.reach(end)
         if not any(way.kink_at(end) or any(way.contacts_at(end, through)) for way in ways.values()):
             return None
         tx = Tx('')
@@ -1495,7 +1583,7 @@ class Triggers:
         """Give the physical placements and the moving names that reached a comparison band.
         A band entry can change the outgoing rates even when the stock keeps its balance."""
         changed, crossings = set(), []
-        if self.next_contact() > self.run.clock.apart(t):
+        if self.next_contact() > self.run.clock.reach(t):
             return levels, changed, crossings
         for key, (at, test, pairs, band_reads) in self.witnesses.items():
             if not self.run.clock.within(at, t) or at > self.run.arrival_through:
@@ -1703,8 +1791,8 @@ class Triggers:
             name=spelled,
             settles=physical,
         )
-        # A change just after now is read at the first instant that the engine tells apart from now:
-        # what is due before it is due at now (`moment.Clock`).
+        # A change just after now is read at the first time that the run tells apart from now, past the
+        # window of now: what is due in that window is due at now (`moment.Clock`).
         if outgoing is not None or physical:
             return found if found is not None and found > now else None
         return None if found is None else min(max(found, self.run.clock.apart(now)), until)
@@ -1917,11 +2005,11 @@ class Triggers:
         marks that change), or the band of the horizon. A moment that changes what the prediction read
         makes it again (`_kept_forecast`)."""
         run = self.run
-        until = run.clock.apart(self.plan.horizon)
+        until = run.clock.reach(self.plan.horizon)
         keys = run.key_times()
         after = bisect_right(keys, run.now)
         if after < len(keys):
-            until = min(until, run.clock.apart(keys[after]))
+            until = min(until, run.clock.reach(keys[after]))
         for name in moving:
             instance = None if name == 't' else self._giver(name)
             if instance is not None:

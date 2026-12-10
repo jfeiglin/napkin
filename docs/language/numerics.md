@@ -220,8 +220,18 @@ root, to within 4 units of the float epsilon times (1 h + the time), and a chang
 condition to within the crossing tolerance (`crossing`, [Numerical settings](#numerical-settings)).
 
 - A contact joins a nearby **moment** only when two tests pass. Its located time is within the
-  crossing tolerance of the moment. The stock at the time of the moment is within its own band of
-  the threshold or the bound. Else the contact is a moment of its own, at its located time.
+  window of the moment (`crossing`, both ends included). The stock at the time of the moment is
+  within its own band of the threshold or the bound. Else the contact is a moment of its own, at its
+  located time.
+- A comparison that a moment read within its band gives no new contact until the difference of its
+  sides leaves the band. A moment reads a comparison within its band and acts on it. This occurs at
+  a contact that the engine placed where the difference is within the band, which can be a rounding
+  before the root of that difference. It also occurs at a stage near the crossing. The root of the
+  difference can come after the moment, within the band: it is no new contact. The answer of the
+  comparison changes only where the difference leaves the band at an edge of the comparison: below
+  for `>=`, above for `<=`, on each side for `==`. Where the answer changes, that exit is the next
+  contact. Else the next contact is searched from the exit, as for a difference outside its band.
+  This is the same for a stock on a line and for a stock on a curve.
 - An earlier contact runs before the stages that are due. A later contact waits across those stages
   when their writes keep it.
 - A stock has one level: the float of the method that moves it. A `move` takes one float from its
@@ -353,7 +363,8 @@ Once the engine knows the two times between which a surface changes, it places t
   when the band of the operands is narrower;
 - the exit from a band at the first float time past the band;
 - a trigger's condition and the entry that a keyed read selects to the crossing tolerance, at the first
-  time read past the change.
+  time read past the change. A change of a trigger's condition in the window of a moment, after the
+  moment, is placed at the first time that the engine tells apart from the moment.
 
 A change is after the start of its step: a root next to the start is placed at the first float time
 past it. A step past a kink of local sharing is taken again from its start to the kink: the step ends
@@ -399,7 +410,7 @@ The configuration of a run holds its numerical settings. A model sets only the s
 | `atol_factor` | 1e-10 | Sets the absolute tolerance for a stock as a fraction of its scale. It also affects the comparison factor. |
 | `max_step` | 1 h | The step cap. `resolution` sets it for the default run. Its meaning depends on the method ([methods.md](../engine/methods.md#integration-tolerances)): on Component, the interval at which the engine reads the roots and the rates inside a long step; on MovingDeclared, the longest step of the solver. Sparse does not read it. |
 | `max_evaluations` | 2,000,000 | The most evaluations of the rates in one run |
-| `crossing` | 1e-8 h | The least time between two moments that the engine tells apart. A time at most this after a moment is due at the moment, and a contact this close to a moment joins it ([Contacts and placement](#contacts-and-placement)). The engine places a change of a trigger's condition or of a keyed read to within it, and a stock's arrival at a bound closer, at its root ([Where a change is placed](#where-a-change-is-placed)). A run whose solver takes 1,000 steps in a row, each shorter than it, stops (`chattering`). |
+| `crossing` | 1e-8 h | The half width of the window of a moment. The window of a moment at time t holds the times from t − `crossing` to t + `crossing`, both ends included. The first time that the engine tells apart from t is the first float time past t + `crossing`. A time in the window after a moment is due at the moment, and a contact in the window joins it ([Contacts and placement](#contacts-and-placement)). The engine places a change of a trigger's condition or of a keyed read to within it, and a stock's arrival at a bound closer, at its root ([Where a change is placed](#where-a-change-is-placed)). A run whose solver takes 1,000 steps in a row, each shorter than it, stops (`chattering`). |
 
 The engine chooses its own steps. A run that needs finer steps on Component or MovingDeclared sets
 `max_step`.

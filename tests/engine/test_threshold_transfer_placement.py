@@ -331,13 +331,8 @@ yard.clock.start()
     assert sum(row[6] for row in oracle.ledger if row[0] == 'flow' and row[3] == 'yard.ab') == 1
 
 
-@pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
-def test_a_stock_that_kept_its_level_at_a_tie_reads_its_own_level_at_each_later_moment(method):
-    """Two targets of `a` meet at 1 h, so `a` keeps the level of its method there, 3 L, which the run
-    holds for that moment (`Run.opening_level`). `a` goes on at -1 L/h. A
-    stage at 2 h and one at 2.5 h read `a`: 2 L and 1.5 L, the level of its method at each of those
-    moments, not the level that the moment at 1 h kept."""
-    text = """scenario "A tie, then two later reads"
+# Two targets of `a` that meet at 1 h, and two later stages that read `a`.
+TIE = """scenario "A tie, then two later reads"
     horizon 3 h
 yard:
     a: L = 4 L
@@ -361,7 +356,15 @@ yard:
             this.again = this.a
 yard.clock.start()
 """
-    model = use_method(text, method, 'ab')
+
+
+@pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
+def test_a_stock_that_kept_its_level_at_a_tie_reads_its_own_level_at_each_later_moment(method):
+    """Two targets of `a` meet at 1 h, so `a` keeps the level of its method there, 3 L, which the run
+    holds for that moment (`Run.opening_level`). `a` goes on at -1 L/h. A
+    stage at 2 h and one at 2.5 h read `a`: 2 L and 1.5 L, the level of its method at each of those
+    moments, not the level that the moment at 1 h kept."""
+    model = use_method(TIE, method, 'ab')
     oracle, problem = run_of(model.program, model.configuration)
     run = Run(Plan.of(model.program, model.configuration))
     record = run.run()

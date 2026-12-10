@@ -1284,7 +1284,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         passing = segment.followed and not segment.event and not segment.plain
         answer = self._at(segment.end, self._state(segment.end)) if passing else None
         self._commit(segment.end)
-        due = segment.due(self.run.clock.apart(segment.end))
+        due = segment.due(self.run.clock.reach(segment.end))
         if due:
             self._put_contacts(due)
         for name in levels:

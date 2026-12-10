@@ -246,7 +246,7 @@ def at_stop(run):
     for way in run.ways.instances:
         if way.solver is not None:
             memo[id(way.solver)] = way.solver  # pending dense output is read; Radau takes no step
-        if (not way.moves and not any(way.timing_events(run.clock.apart(run.now)))) or way.stands(run.now):
+        if (not way.moves and not any(way.timing_events(run.clock.reach(run.now)))) or way.stands(run.now):
             memo[id(way)] = way  # a line with no due bound, or a way that the moment leaves, has no cut
     ways = projected.ways = run.ways.projection(projected, memo)
     projected.arrival_limits = {memo[id(way)]: end for way, end in run.arrival_limits.items()}

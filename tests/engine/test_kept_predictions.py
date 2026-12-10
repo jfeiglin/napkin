@@ -188,9 +188,11 @@ def near(n):
     """A tank on the sparse integrator fills at 2 L/h from 0 L, and a trigger watches `water >=
     0.999999995 L + t * 1 L/h`, which holds from 0.999999995 h; `n` ticks come at 0.1 h to `n`/10 h.
     The search over the window to the horizon (1.1 h) places the crossing on the dense output two
-    roundings before the search over the window to the next moment (the clock at 1 h) does: a contact
-    placed by the first would be a moment at which the prediction made again finds the crossing of the
-    second, a second moment within the band of the first."""
+    roundings before the search over the window to the next moment (the clock at 1 h) does. Either
+    places it where the difference reads -2.2e-16 L, within its band: the moment there reads the
+    condition within its band, and the root of the difference a rounding or two later is no new
+    contact, as its difference leaves its band past it (`Triggers._banded`,
+    `tests/engine/test_moments_apart.py`)."""
     b = Builder(UNITS)
     b.entity(
         'tank',
@@ -337,13 +339,15 @@ def test_a_start_and_a_finish_of_an_occurrence_make_the_prediction_again():
 
 def test_a_line_that_enters_its_band_between_two_moments_is_predicted_again_there(monkeypatch):
     """The prediction of `band` from 0 h finds the root of the line of `a` at 6 h, out of the band
-    there. At 4.5 h the difference is inside the band, where a prediction made then finds no change
-    of `a` (the comparison holds within tolerance), and so no moment at 6 h. The run makes the
-    prediction again at 4.5 h, and again at 6.5 h, after the root that the one of 4.5 h found: the
-    run is the run that makes each prediction at each moment, bit for bit."""
+    there. At 4.5 h the difference is inside the band, where the moment reads the comparison within
+    tolerance, so a prediction made then finds no new contact until the difference leaves its band,
+    at 8 h, below it, where the answer of `<=` does not change (`Triggers._banded`): no moment at 6 h.
+    The run makes the prediction again at 4.5 h, and keeps it to the last tick, at 7.5 h, as the
+    difference stays within its band: the run is the run that makes each prediction at each moment,
+    bit for bit."""
     found, moments, _, kept = searched(band(), Configuration(Request(10)), 10)
     assert kept.failure is None and fires(kept) == []
-    assert found["a.water <= q(2, 'L') and b.water <= q(-1, 'L')"] == 3  # at 0 h, 4.5 h and 6.5 h
+    assert found["a.water <= q(2, 'L') and b.water <= q(-1, 'L')"] == 2  # at 0 h and 4.5 h
     assert moments == [0, 0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5]
     as_before(monkeypatch)
     assert value_bytes(run(band(), Configuration(Request(10)))) == value_bytes(kept)
@@ -441,14 +445,14 @@ def test_a_way_that_decides_again_in_a_restore_keeps_its_course(program):
 def test_a_contact_that_the_run_acts_on_is_the_one_that_the_run_that_makes_each_again_places(n, monkeypatch):
     """The run of `near` keeps the prediction of its trigger from a moment before the last tick (as no
     tick writes what it reads), in the window to the horizon. It fires at the contact that the run that
-    makes each prediction at each moment places, and has the moments of that run: with no tick, one
-    moment at the contact, where a contact placed by the kept search would be one, and the crossing
-    that the prediction made again there finds another, 2.2e-16 h later."""
+    makes each prediction at each moment places, two roundings after the place that the kept search
+    gives, and has the moments of that run: one moment at the contact, as the moment there reads the
+    condition within its band, and the root of the difference a rounding later is no new contact
+    (`Triggers._banded`)."""
     make, configuration, contact = PROGRAMS['near']
     _, moments, _, record = searched(make(n), configuration, 2)
     as_before(monkeypatch)
     _, before, _, then = searched(make(n), configuration, 2)
     assert fires(record) == fires(then) == [('tank.alarm.when[0]', pytest.approx(contact, rel=0, abs=1e-12))]
     assert moments == before
-    if n == 0:
-        assert [time for time in moments if abs(time - contact) < 1e-12] == [fires(record)[0][1]]
+    assert [time for time in moments if abs(time - contact) < 1e-12] == [fires(record)[0][1]]

@@ -126,7 +126,9 @@ class Budgets:
 class Numerics:
     """The numerical settings: the relative tolerance of integration, the absolute tolerance of a
     store as a factor of its scale, the longest step (h), the most evaluations of one run, and the
-    least time between two moments that the engine tells apart (h, `crossing`). A change of a
+    half width of the window of a moment (h, `crossing`): the window of a moment at time t holds the
+    times from t - `crossing` to t + `crossing`, both included, and the first time that the engine
+    tells apart from t is the first float time past it (`moment.Clock`). A change of a
     trigger's condition or of a keyed read is placed to within `crossing`, and the arrival of a store
     at a bound closer, at its root (docs/python-api.md, "The time between two moments")."""
 

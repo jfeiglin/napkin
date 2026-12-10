@@ -99,7 +99,7 @@ def test_a_changed_capacity_retires_its_group_and_keeps_the_other_group(monkeypa
             # or it keeps the rest of a step that goes on past the band of the moment (`Sparse.cut`).
             pending, now = way.pending, way.run.now
             assert way.amounts.through == way.t == now and way.solver is None
-            assert pending is None or pending.end > way.run.clock.apart(now)
+            assert pending is None or pending.end > way.run.clock.reach(now)
             destination.extend(way.stores)
 
     def retiring(way, key):

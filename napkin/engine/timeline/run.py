@@ -1329,14 +1329,14 @@ class Run:
         (`_moment`), with the contacts that join it (`_group`), and the ways arrive there (`_arrive`)."""
         before = self.now
         limit = float(self.discrete())
-        self.limit = self.clock.apart(limit)
+        self.limit = self.clock.reach(limit)
         while True:
             at, instance = self.ways.peek()
             at = float(at)
             contact = float(self.triggers.next_contact())
             moment, independent, levels = self._moment(at, instance, self._known_moment(limit, contact))
             if at < moment and (
-                not self.clock.within(at, moment) or not any(instance.timing_events(self.clock.apart(moment)))
+                not self.clock.within(at, moment) or not any(instance.timing_events(self.clock.reach(moment)))
             ):
                 arrival = self._settle_event(at, instance, levels)
                 if arrival is not None:
@@ -1388,7 +1388,7 @@ class Run:
         # A flow at a store of a finished occurrence carries no rate up to the event.
         self.occurrences.carried(self.now, at)
         self.stand_at(at)
-        through = self.clock.apart(at)
+        through = self.clock.reach(at)
         apart = min(instance.separate_contacts(at, through), default=math.inf)
         if apart <= through:
             through = math.nextafter(apart, -math.inf)
@@ -1440,7 +1440,7 @@ class Run:
         was first proposed)."""
         proposed = moment
         while True:
-            threshold = self.clock.apart(moment)
+            threshold = self.clock.reach(moment)
             if moment < proposed:
                 # An independent clock sits at the proposed later moment. After
                 # separating an earlier stock, leave that clock and its stage there.

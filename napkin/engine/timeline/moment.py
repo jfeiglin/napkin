@@ -81,7 +81,10 @@ trigger, a reset or a gate: `triggers.py`), a contact that joins a known moment 
   time. The time of a moment is a float; it is read again as its decimal, so a chain of decimal
   durations never drifts, and no state but floats is kept (a checkpoint saves the same).
 - **What is due is fixed when a moment begins**: a time at most the time tolerance
-  (`Numerics.crossing`) after the moment's time is due at it (`due`). The first round of a moment
+  (`Numerics.crossing`) after the moment's time is due at it (`due`). That is the end of the window
+  of the moment, included (`reach`); a contact joins the moment in its window (`within`), and the
+  first time that the run tells apart from the moment is the first float time past it (`apart`), at
+  which a change that a search finds in the window is read. The first round of a moment
   takes its stages and rearms its triggers by that rule; a later round takes what the moment itself
   scheduled with no delay, so a delay above zero reached in a moment is due at a later moment; and
   the horizon is due at the first moment within the tolerance before it. So a time that carries the
@@ -202,17 +205,25 @@ class Clock:
         return float(rational(t) + rational(duration))
 
     def due(self, at, t, opening=True):
-        """Whether a time is due at the moment of time t: at most the time tolerance after it when the
-        moment begins (`opening`), else at t."""
-        return at <= self.apart(t) if opening and self.separate != t else at <= t
+        """Whether a time is due at the moment of time t: in its window when the moment begins
+        (`opening`, `reach`), else at t."""
+        return at <= self.reach(t) if opening and self.separate != t else at <= t
 
     def within(self, at, t):
-        """Whether a located contact is in the closed time window around the independent moment t."""
-        return t - self.crossing <= at <= self.apart(t)
+        """Whether a located contact is in the window of the independent moment t: from the time
+        tolerance before t to its end (`reach`), both included."""
+        return t - self.crossing <= at <= self.reach(t)
+
+    def reach(self, t):
+        """The end of the window of the moment of time t: the time tolerance after t, included. A time
+        in the window is due at t or joins it (`due`, `within`); the run tells apart from t only a later
+        time (`apart`). This is the one home of the edge of the window."""
+        return t + self.crossing
 
     def apart(self, t):
-        """The first time that the engine tells apart from t."""
-        return t + self.crossing
+        """The first time that the run tells apart from t: the first float time past its window
+        (`reach`)."""
+        return math.nextafter(self.reach(t), math.inf)
 
 
 @dataclass(frozen=True)
@@ -466,7 +477,7 @@ class Moment:
             if not self.again and (due is None or not run.clock.due(due, t, opening=False)):
                 break
         self.phase = 'between'
-        run.limit = run.clock.apart(run.discrete())
+        run.limit = run.clock.reach(run.discrete())
         run.ahead()
 
     def _round_limit(self, t, limit):

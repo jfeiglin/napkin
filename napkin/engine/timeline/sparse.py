@@ -2867,7 +2867,7 @@ class Sparse(MovingTransfers, Way):
         # A way with stores keeps its step across a moment that leaves it as it is (`stands`): only its
         # own events and the band of the horizon end the step. A way without stores ends its step at
         # each moment, at the band of the run's next known moment at the latest (`Run.limit`).
-        bound = self.run.clock.apart(self.plan.horizon) if self.stores else self.run.limit
+        bound = self.run.clock.reach(self.plan.horizon) if self.stores else self.run.limit
         self._prepare_step(bound if limit is None else min(limit, bound))
 
     def peek(self):
@@ -3354,12 +3354,12 @@ class Sparse(MovingTransfers, Way):
         pending = self.pending
         if pending is None or self.solver is not None or not self.stores or not pending[0] < self.t < t:
             return False
-        through = self.run.clock.apart(t)
+        through = self.run.clock.reach(t)
         return pending[1] > through and not any(self.contacts_at(t, through))
 
     def cut(self, t):
         """The run stands at time t. The work of the step through t is booked and recorded, and the
-        solver goes. A step that goes on past the band of t (`Clock.apart`) keeps the rest, with the
+        solver goes. A step that goes on past the band of t (`Clock.reach`) keeps the rest, with the
         decision of its segment (`kept`): the next step starts a new solver at its end. Any other step
         ends at t: the next step starts a new solver there, from the state of the step at t. A way
         that a checkpoint at t makes again holds the same step, and so starts the same solvers
@@ -3369,7 +3369,7 @@ class Sparse(MovingTransfers, Way):
             self.advance(min(t, pending[1]))
             if t > pending[0]:
                 self.contacted = ()
-            if self.stores and pending[1] > self.run.clock.apart(t):
+            if self.stores and pending[1] > self.run.clock.reach(t):
                 if self.solver is not None:
                     limit = self.step_cap.limit
                     self.kept_limit = float(limit.allowed), limit.wait, limit.after

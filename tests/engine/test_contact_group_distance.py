@@ -293,22 +293,21 @@ def mixed_model(source, method):
     return configured(compile_text(source, UNITS), method)
 
 
-@pytest.mark.parametrize('method', METHODS)
-@pytest.mark.parametrize(
-    'threshold,second_stock,reset,expected',
-    [
-        ('0.999999995', False, '', '0.999999995'),
-        ('1.000000005', False, '', '1.000000005'),
-        ('0.9999999999', False, '', '1'),
-        ('0.999999995', True, '', '0.999999995'),
-        ('1.000000005', True, '', '1'),
-        ('1.000000005', True, 'reset when false', '1'),
-    ],
-    ids=['clock-early', 'clock-late', 'clock-in-band', 'stock-early', 'stock-banded-visit', 'stock-once'],
-)
-def test_each_moving_stock_qualifies_at_a_nearby_stage(method, threshold, second_stock, reset, expected):
-    from tests.reference.from_program import run_of
+# A stock that crosses a threshold that reads a second moving operand near the stage of a clock at 1 h:
+# case -> (the threshold, in L; whether the second operand is a stock, else the time; the reset of the
+# trigger; where the trigger fires, in h).
+NEARBY = {
+    'clock-early': ('0.999999995', False, '', '0.999999995'),
+    'clock-late': ('1.000000005', False, '', '1.000000005'),
+    'clock-in-band': ('0.9999999999', False, '', '1'),
+    'stock-early': ('0.999999995', True, '', '0.999999995'),
+    'stock-banded-visit': ('1.000000005', True, '', '1'),
+    'stock-once': ('1.000000005', True, 'reset when false', '1'),
+}
 
+
+def nearby_stage(threshold, second_stock, reset, extra=False):
+    """The source of a case of `NEARBY`; `extra`: with a stage at 0.5 h too."""
     # In the two-stock case the gap changes at only 1 L/h, yet each stock
     # travels about 5e-6 L across the time gap, outside its own 1e-6 L band.
     rate = 1000 if second_stock else 2
@@ -338,17 +337,22 @@ yard:
         request = 999 L/h
         capacity = 999 L/h
 """
-    source += 'yard.clock.start()\n'
-    case = mixed_model(source, method)
-    empty = mixed_model(
-        source.replace(
-            'yard.clock.start()',
-            """    extra = event():
+    if extra:
+        source += """    extra = event():
         after 0.5 h
 yard.extra.start()
-yard.clock.start()""",
-        ),
-        method,
+"""
+    return source + 'yard.clock.start()\n'
+
+
+@pytest.mark.parametrize('method', METHODS)
+@pytest.mark.parametrize('threshold,second_stock,reset,expected', list(NEARBY.values()), ids=list(NEARBY))
+def test_each_moving_stock_qualifies_at_a_nearby_stage(method, threshold, second_stock, reset, expected):
+    from tests.reference.from_program import run_of
+
+    rate = 1000 if second_stock else 2
+    case, empty = (
+        mixed_model(nearby_stage(threshold, second_stock, reset, extra), method) for extra in (False, True)
     )
     for cut, resume in ((False, False), (True, False), (True, True)):
         chosen = empty if cut else case
@@ -364,12 +368,8 @@ yard.clock.start()""",
     assert [e.t for e in oracle.trace if e.kind == 'fire'] == [Fraction(expected)]
 
 
-# Family, Lines and Component cannot hold the meter, a pipe with no stock whose rate moves.
-@pytest.mark.parametrize('method', ['sparse', 'declared', 'moving_declared'])
-@pytest.mark.parametrize('read_stock', [True, False], ids=['stock-and-rate', 'rate-only'])
-def test_a_measured_rate_is_a_threshold_operand_but_cannot_place_its_input_stock(method, read_stock):
-    from tests.reference.from_program import run_of, value_at
-
+def measured_rate(read_stock):
+    """The source of a guard on the rate of a meter: with the stock too (`read_stock`), else alone."""
     # A SOURCE -> SINK meter exposes an exact rate expression to the locator.
     # The first guard reads the inventory and a clock-driven meter. The second
     # sees only the meter output, even though locating it uses the inventory.
@@ -379,7 +379,7 @@ def test_a_measured_rate_is_a_threshold_operand_but_cannot_place_its_input_stock
         if read_stock
         else 'this.meter.actual_rate >= 2.0000000001 L/h'
     )
-    source = f"""scenario "A threshold expressed with an actual rate"
+    return f"""scenario "A threshold expressed with an actual rate"
     horizon 1.1 h
 yard:
     stock: L = 0 L
@@ -400,7 +400,15 @@ yard:
 yard.install.start()
 yard.clock.start()
 """
-    model = mixed_model(source, method)
+
+
+# Family, Lines and Component cannot hold the meter, a pipe with no stock whose rate moves.
+@pytest.mark.parametrize('method', ['sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('read_stock', [True, False], ids=['stock-and-rate', 'rate-only'])
+def test_a_measured_rate_is_a_threshold_operand_but_cannot_place_its_input_stock(method, read_stock):
+    from tests.reference.from_program import run_of, value_at
+
+    model = mixed_model(measured_rate(read_stock), method)
     expected = Fraction('0.999999995' if read_stock else '1')
     oracle, error = run_of(model.program, model.configuration)
     assert error is None, error

@@ -879,7 +879,7 @@ class MovingTransfers(Way):
         if arrival is not None and t == arrival.through:
             return arrival.amount(row)
         if self.pending is None or not self.amounts.through < t <= min(
-            self.run.clock.apart(self._pending_end()), self.run.now
+            self.run.clock.reach(self._pending_end()), self.run.now
         ):
             raise InternalFault('transfer requested outside the accepted interval')
         leg = self.amounts.clocks.get(row)

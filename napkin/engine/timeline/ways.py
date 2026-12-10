@@ -367,7 +367,7 @@ class Ways:
         if not any(first.timing_events(at)):
             return None
         run = self.run
-        through = run.clock.apart(at)
+        through = run.clock.reach(at)
         pairs = {}
         for instance in self.instances:
             if instance.looks_ahead:

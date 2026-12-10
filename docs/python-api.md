@@ -245,13 +245,18 @@ None
 
 ### The time between two moments
 
-`Numerics.crossing`, 1e-8 h by default, is the least time between two moments that a run tells
-apart. Unlike the limits and the budgets above, it shapes the answers of a run:
+`Numerics.crossing`, 1e-8 h by default, is the half width of the window of a moment. The window
+of a moment at time t holds the times from t − `crossing` to t + `crossing`, both ends included. The
+first time that a run tells apart from t is the first float time past t + `crossing`. A time at
+exactly t + `crossing` is in the window: it is never also apart from t. Unlike the limits and the
+budgets above, `crossing` shapes the answers of a run:
 
 - A time at most `crossing` after a moment is due at that moment, so a stage or a horizon whose time
-  carries the roundoff of a value computed elsewhere joins it. A contact within `crossing` of a
-  moment joins the moment where its stock is within its band of the threshold
-  ([language/numerics.md](language/numerics.md#contacts-and-placement)).
+  carries the roundoff of a value computed elsewhere joins it. A contact in the window of a moment
+  joins the moment where its stock is within its band of the threshold
+  ([language/numerics.md](language/numerics.md#contacts-and-placement)). A change of a trigger's
+  condition that the engine finds in the window of a moment, after that moment, is placed at the
+  first time told apart.
 - The engine places a change of a trigger's condition, and of the entry that a keyed read selects,
   to within `crossing`. It places the arrival of a stock at a bound at its root, to within 4 units of
   the float epsilon times (1 h + the time), whatever `crossing` is

@@ -32,7 +32,7 @@ contact, near-tie, endpoint, leg and member ([terms](../language/README.md#terms
 | residue | What the level of a stock misses: at a contact, its target less the level of its method; over a step, the change of its level less the amounts of its legs (`napkin/engine/timeline/books.py`). |
 | piece | One part of the history of a value in the record. |
 | trace | The list of entries in a record: starts, finishes, commits, firings, draws, moves, solves, edits, pauses and the failure. |
-| crossing tolerance | `Numerics.crossing`, 1e-8 h by default: the shortest time between two moments that the engine tells apart. |
+| crossing tolerance | `Numerics.crossing`, 1e-8 h by default: the half width of the window of a moment. The window of a moment at time t holds the times from t − `crossing` to t + `crossing`, both ends included; the first time that the engine tells apart from t is the first float time past it (`moment.Clock`). |
 | integration size | The size of a stock in the analysis of dynamics (`napkin/dynamics`): its declared `scale`, or else the largest of 1 in its unit, its start value, its finite bounds and the start values of the stocks that flows connect it to, directly or through other stocks. |
 
 ## From a program to a record
@@ -209,7 +209,9 @@ round and reads 2.4 L/h, the clinic's share of 6 L/h in the ratio 4 to 6.
 **The clock** (`moment.Clock`) is the one rule for when something is due. A time that a duration
 makes is exact: the engine adds each duration in exact arithmetic and rounds the sum once. So 0.1 h
 three times from 0 h is the float of 0.3 h. A time at most the crossing tolerance after the moment's
-time is due at that moment. A delay above zero that a moment reaches is due at a later moment.
+time is due at that moment: the end of the window, t + `crossing`, is included (`Clock.reach`). The
+first time that the engine tells apart from the moment is the first float time past it
+(`Clock.apart`). A delay above zero that a moment reaches is due at a later moment.
 
 ## Between moments
 
@@ -597,7 +599,7 @@ factor is `Numerics.comparison_factor`, the larger of `rtol` and `atol_factor`.
 | Comparison band | `max(rtol, atol_factor) × max(scale, \|a\|, \|b\|)`: by default 1e-9 times the largest of the scale and the two operands | Every comparison of two numbers, in every evaluator ([change 29](../design/decisions.md#change-29)). |
 | Conservation allowance | `atol_factor × scale` | The amounts of a frozen stock. A start value and the retirement of an occurrence's stock take the band of a residue ([change 37](../design/decisions.md#change-37)). |
 | Integration accuracy | `rtol`, and `atol_factor` times the scale of each stock | The numerical methods ([methods.md](methods.md#integration-tolerances)). |
-| Crossing tolerance | `crossing`, 1e-8 h | The time between two moments, and the time of a change of a trigger's condition or of a keyed read. An arrival at a bound is placed closer, at its root ([where a change is placed](../language/numerics.md#where-a-change-is-placed)). |
+| Crossing tolerance | `crossing`, 1e-8 h | The window of a moment, from `crossing` before it to `crossing` after it, both included, and the time of a change of a trigger's condition or of a keyed read. An arrival at a bound is placed closer, at its root ([where a change is placed](../language/numerics.md#where-a-change-is-placed)). |
 | Step cap | `max_step`, 1 h, or the `resolution` of the scenario | The interval at which a numerical method reads its conditions, and its field, inside a long step ([methods.md](methods.md#integration-tolerances)). |
 
 No configuration sets the tolerances and the limits of the numerical methods themselves. They are

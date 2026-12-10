@@ -10,8 +10,8 @@ flows. This module has two more things that the continuous engine reads of the r
   the run on a side that the rate does not take fails nothing (spec: a conditional evaluates only its
   selected side).
 
-The time between two moments that the engine tells apart, to which it locates a crossing, is the
-run's own: `Numerics.crossing` of its configuration, which a system holds as `cfg.crossing`.
+The half width of the window of a moment (`moment.Clock`), to which the engine locates a crossing,
+is the run's own: `Numerics.crossing` of its configuration, which a system holds as `cfg.crossing`.
 """
 
 from __future__ import annotations

@@ -1639,6 +1639,35 @@ of the engine after the repair. Each item below names its package of work.
   are the same, bit for bit (15,922 records); 55 checkpoints differ only in the kept predictions
   that they hold. The quick set and the timing set are the same, bit for bit (A3).
 
+- **Fixed: a comparison that a moment read within its band made a moment at its root on a curve, and
+  none where it left its band on a line; a time at the end of the window of a moment was both in it
+  and apart from it.** A search places the crossing of a comparison where the difference of its sides
+  is within the band of what they read (`locate.first_change`), which can be a rounding before the
+  root of that difference, and a stage near a crossing reads the difference within its band too. The
+  moment there fires the trigger. On a curve (the sparse integrator, a moving solver) the prediction
+  made at its end found the root of the difference again after it and made a moment there at which
+  nothing was due: `near(5)` (a tank that fills at 2 L/h, a trigger on
+  `water >= 0.999999995 L + t * 1 L/h`, five ticks and a clock at 1 h) had moments at
+  0.9999999950000018 h and 0.999999995000002 h, and a stock read half a band from 1 L at a stage
+  moving at 0.02 L/h had a moment 2.5e-8 h after the stage. On a line (Family, Lines, Component,
+  Declared) a comparison within its band gave no contact in its window, also where its difference
+  left its band at an edge at which its answer changes: a trigger on `x >= 1 L or y >= 1 L`, with x
+  falling at 0.0005 L/h through 1 L at 1 h, did not rearm where x left its band and lost its fire at
+  2 h, where y reached 1 L. Now lines and curves have one rule (`Triggers._banded`): a comparison that
+  the rounds of a moment read within its band gives no new contact until its difference leaves its
+  band; where its answer changes there (below for `>=`, above for `<=`, either side for `==`), that
+  exit is its contact, else the next contact is searched from there. The window of a moment at t
+  holds the times from t − `crossing` to t + `crossing`, both ends included (`Clock.reach`), and the
+  first time that the run tells apart from t is the first float time past it (`Clock.apart`). Before,
+  a band exit 1.5e-9 h after a stage at 1 h was read at 1.00000001 h as a moment of its own, while a
+  stage at 1.00000001 h was due at 1 h in the same run. No tolerance is added and `crossing` is the
+  same. `tests/engine/test_moments_apart.py` checks each comparison on six methods, the two
+  comparisons, the edge of the window, and that no two moments of a run are within the crossing
+  tolerance but by a documented rule. 60 of the 15969 records of tests/engine change: 29 lose the
+  empty moment, 22 gain a moment where a line leaves its band and its answer changes (the trace is
+  the same), and 9 read a band exit one float time later, past the window of the moment. The quick
+  set is the same bit for bit (W17).
+
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
 

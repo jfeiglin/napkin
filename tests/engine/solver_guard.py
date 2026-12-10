@@ -116,7 +116,7 @@ class Guard:
         # of a step that goes on past the band of the moment (`Sparse.cut`).
         pending = way.pending
         assert way.t == t and way.solver is None, (t, way.t, way.stores)
-        assert pending is None or pending.end > way.run.clock.apart(t), (t, pending[:2], way.stores)
+        assert pending is None or pending.end > way.run.clock.reach(t), (t, pending[:2], way.stores)
         self.groups += 1
         kept = _kept_field(way, t)
         fresh = _current_field(way, t)

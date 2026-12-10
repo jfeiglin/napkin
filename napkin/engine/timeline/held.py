@@ -158,4 +158,4 @@ class HeldLines(Way):
 
     def _due(self, reach):
         """Whether a contact at the time `reach` is due: the run reaches that time."""
-        return reach <= self.run.clock.apart(self.plan.horizon)
+        return reach <= self.run.clock.reach(self.plan.horizon)
