@@ -120,6 +120,7 @@ import numpy as np
 from . import failures
 from .failures import InternalFault, SearchTooLarge, SimulationError
 from .numerics import (
+    OPEN_DIRECTION_STEP,
     SHARING_AGREE,
     SHARING_EXACT_PART,
     SHARING_SEARCH,
@@ -2305,7 +2306,7 @@ def _points(rows, d):
         found.append(middle)
         for n in range(d):
             for step in (1, -1):
-                moved = tuple(middle[m] + (step * 1000 if m == n else 0) for m in range(d))
+                moved = tuple(middle[m] + (step * OPEN_DIRECTION_STEP if m == n else 0) for m in range(d))
                 if holds(moved):
                     found.append(moved)
     elif holds(tuple(Fraction(0) for _ in range(d))):

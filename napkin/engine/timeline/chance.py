@@ -36,7 +36,7 @@ import numpy as np
 from ...distributions import FAMILIES, PERT_WEIGHT, quantile
 from ...program.config import MEDIAN
 from ..failures import SimulationError
-from ..numerics import SERIES_DONE, TAIL_DEPTH
+from ..numerics import SERIES_DONE, TAIL_DEPTH, TAIL_GAUSS_POINTS
 
 
 def uniform(seed, key):
@@ -63,7 +63,7 @@ def numeric(distribution, units, u):
 
 # Gauss-Legendre points and weights on [-1, 1], for the moments of a normal truncated to an
 # interval (`_tail`).
-_POINTS, _WEIGHTS = np.polynomial.legendre.leggauss(64)
+_POINTS, _WEIGHTS = np.polynomial.legendre.leggauss(TAIL_GAUSS_POINTS)
 _HALF_LOG_TAU = 0.5 * math.log(2.0 * math.pi)
 
 

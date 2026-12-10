@@ -14,8 +14,18 @@ from __future__ import annotations
 
 import heapq
 import math
+from abc import abstractmethod
 
+from ..failures import InternalFault
 from .way import Way
+
+
+def on_line(value, rate, since, t):
+    """The value at time t of a line that has the value `value` at the time `since` and moves at
+    `rate`: of one store, or of each store of arrays. It is the one arithmetic of a line
+    (`tests/architecture/test_ways.py`): its readers (`HeldState.value`, `HeldState.values`) and a
+    reader of the lines that a way gives (`Triggers._forms`) call it."""
+    return value + rate * (t - since)
 
 
 def due_through(heap, through):
@@ -39,11 +49,11 @@ class HeldState:
 
     def value(self, s, t):
         """The value of store s at time t, on its line."""
-        return self.y[s] + self.slope[s] * (t - self.since[s])
+        return on_line(self.y[s], self.slope[s], self.since[s], t)
 
     def values(self, t):
         """The value of each store at time t, on its line."""
-        return self.y + self.slope * (t - self.since)
+        return on_line(self.y, self.slope, self.since, t)
 
     def line(self, s):
         """The line of store s: (value, rate, since)."""
@@ -110,6 +120,19 @@ class HeldLines(Way):
     def cut(self, t):
         """Nothing to commit: a line holds to its next event."""
 
+    def _transferred(self, name, t):
+        """The amount that the connection `name` carried from the instance's start to t, at most the
+        present time: the books of its row, with the rate that it carries now (`_carried`)."""
+        if t > self.run.now:
+            raise InternalFault('transfer requested outside the accepted interval')
+        row, rate = self._carried(name)
+        return self.amounts.amount(row, t, rate)
+
+    @abstractmethod
+    def _carried(self, name):
+        """(row, rate): the row of the books of the connection `name`, and the rate that it carries
+        now (none where its set left)."""
+
     def _restarted(self, s, value, t, slope, forced):
         """Store s moves at the rate `slope` from `value` at time t. Unless its line has that rate
         already and the store is not `forced`, its line starts again there: the recorder takes its
@@ -119,8 +142,20 @@ class HeldLines(Way):
         if slope == lines.slope[s] and s not in forced:
             return False
         lines.start(s, value, t, slope)
-        self.recorder.add(self.stores[s], t, float(value), float(slope))
-        reach = self.faces.contact(s, value, slope, t, self.stores[s])
-        if reach <= self.run.clock.apart(self.plan.horizon):
+        self._piece(s, value, t, slope)
+        reach = self._contact(s, value, t, slope)
+        if self._due(reach):
             lines.reaches(s, reach)
         return True
+
+    def _piece(self, s, value, t, slope):
+        """The recorder takes the piece of store s that starts at time t: its value and its rate."""
+        self.recorder.add(self.stores[s], t, float(value), float(slope))
+
+    def _contact(self, s, value, t, slope):
+        """The time at which store s reaches a bound, from `value` at time t at the rate `slope`."""
+        return self.faces.contact(s, value, slope, t, self.stores[s])
+
+    def _due(self, reach):
+        """Whether a contact at the time `reach` is due: the run reaches that time."""
+        return reach <= self.run.clock.apart(self.plan.horizon)

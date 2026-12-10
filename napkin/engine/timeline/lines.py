@@ -45,7 +45,7 @@ from ...core.errors import digits
 from .. import sharing
 from ..allocation import StockFaces
 from ..continuous.transfers import HeldAmounts
-from ..failures import InternalFault, SimulationError
+from ..failures import SimulationError
 from ..requests import requests, within_band
 from ..surfaces import held_net
 from .contacts import continued_lines, put_lines
@@ -405,11 +405,9 @@ class Lines(HeldLines):
 
     # ---- the interface of a way (`ways.py`) ------------------------------------------------------
 
-    def _transferred(self, name, t):
-        if t > self.run.now:
-            raise InternalFault('transfer requested outside the accepted interval')
+    def _carried(self, name):
         row = self.leg_rows[name]
-        return self.amounts.amount(row, t, 0 if self.dead_flows[self.net.of[row]] else self.rate[row])
+        return row, 0 if self.dead_flows[self.net.of[row]] else self.rate[row]
 
     def retire(self, key):
         """The set `key` leaves the lines: its stores have no event from now on."""

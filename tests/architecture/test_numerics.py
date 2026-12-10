@@ -25,9 +25,14 @@ or an attribute of a module or a class, alone or with one plain number added, ta
 divided), or a number of a formula of mathematics that `MATHEMATICS` gives with its reason and with the
 times that it is written there; every other one is a tolerance or a limit, and has its name in
 numerics.py. So `10 ** -9`, `float('1e-9')`, `100 * EPSILON`, `size * 100 * EPSILON` and
-`np.finfo(float).tiny` each need a name. An integer is a count, an index or a coefficient, and is outside
-the rule, except as an argument of a routine of scipy, where it is a setting of the method (an
-iteration limit). The roundoff of a float is `numerics.EPSILON`: no other module computes a value that
+`np.finfo(float).tiny` each need a name. An integer other than 0, 1 and 2 is outside the rule as a count
+or an index, but not where it bounds or scales a value that the module computes: a side of a comparison
+with a value that is no count of a container (`len`), and a factor of a product or the divisor of a
+quotient (a quotient by an integer is a product by a number that is no integer). There it is a limit or
+a tolerance, with its name in numerics.py, or a number of a formula of mathematics (`MATHEMATICS`). So
+`degree <= 47`, `allowed / 16` and `step * 1000` each need a name. An integer argument of a routine of
+scipy or of the polynomials of numpy is a setting of the method (an iteration limit, the points of a rule
+of quadrature), and needs a name too. The roundoff of a float is `numerics.EPSILON`: no other module computes a value that
 is the roundoff at 1 or below 1 from no name of a number (`math.ulp(1.0)`, `info.eps`, `2.0 ** -52`).
 """
 
@@ -114,6 +119,93 @@ MATHEMATICS = {
     ('napkin.engine.continuous.transfers', '', '1 / 3'): (
         1,
         'the integral of x squared from 0 to 1, a moment of the quadrature weights on the nodes of Radau',
+    ),
+    ('napkin.engine.continuous.transfers', 'radau_amount', '3'): (
+        1,
+        'the integral of x squared from 0 to x is x cubed over 3: the amount of a quadratic rate',
+    ),
+    ('napkin.engine.continuous.dense', 'of_step.piece', '3'): (
+        3,
+        'the derivatives of a cubic: 3 p3 x^2 and 3 p3 x of the first and the second, and 3 |c3| of their bound',
+    ),
+    ('napkin.engine.continuous.dense', '_integrals', '6'): (
+        2,
+        'the terms x^2 / 3! and x / 3! of the series of exp',
+    ),
+    ('napkin.engine.continuous.dense', '_integrals', '24'): (
+        1,
+        'the term x^2 / 4! of the series of the integral',
+    ),
+    ('napkin.engine.continuous.dense', '_integrals', '20'): (
+        1,
+        'a bound of the rest |x|^3 e^|x| / 24 of the series of exp: e^|x| < 24/20 where the series is used',
+    ),
+    ('napkin.engine.continuous.dense', '_integrals', '100'): (
+        1,
+        'a bound of the rest |x|^3 e^|x| / 120 of the series of the integral: e^|x| < 120/100 there',
+    ),
+    ('napkin.engine.continuous.rate_guard', 'RateGuard._bounds', '6'): (
+        1,
+        'the Lebesgue constant of the three nodes of Radau on [0, 1], below 5, plus one: a bound of the roundoff',
+    ),
+    ('napkin.engine.continuous.rate_guard', 'RateGuard._whole', '6'): (
+        1,
+        'the Lebesgue constant of the three nodes of Radau on [0, 1], below 5, plus one: a bound of the roundoff',
+    ),
+    ('napkin.engine.continuous.rate_guard', 'RateGuard._whole', '3'): (
+        1,
+        'that bound, (1 + 5) times the half of the range of the rate: 3 times the range',
+    ),
+    ('napkin.engine.continuous.rate_guard', 'RateGuard._whole', '60'): (
+        1,
+        'the remainder of the interpolation on three nodes: the largest |(x-c1)(x-c2)(x-1)| (1/10) over 3!',
+    ),
+    ('napkin.engine.expectations', 'quantile', '100'): (1, 'a fraction as a percent, which numpy reads'),
+    ('napkin.engine.locate', '_turns', '3'): (
+        2,
+        'the derivative of a cubic, 3 a t^2 + 2 b t + c, and its discriminant b^2 - 3 a c',
+    ),
+    ('napkin.engine.locate', '_turn_sign', '3'): (
+        1,
+        'the discriminant b^2 - 3 a c of the derivative of a cubic',
+    ),
+    ('napkin.engine.locate', '_turn_sign', '4'): (
+        3,
+        'the value of a quadratic at its vertex, d - c^2 / (4 b), and the squares of (B +- 2 D^1.5) compared',
+    ),
+    ('napkin.engine.locate', '_turn_sign', '27'): (
+        1,
+        'the value of a cubic at a root of its derivative: (B ...) / (27 a^2)',
+    ),
+    ('napkin.engine.locate', '_turn_sign', '9'): (1, 'B = 27 a^2 d - 9 a b c + 2 b^3 of that value'),
+    ('napkin.engine.sampling', 'SamplingSettings.__post_init__', '2 ** 63'): (
+        1,
+        'the range of a seed: a whole number of 64 bits with a sign',
+    ),
+    ('napkin.engine.sharing', 'Limits.name', '3'): (
+        2,
+        'an index: each connection has three limits (its capacity, its request and its floor) before the ends',
+    ),
+    ('napkin.engine.surfaces', 'leaving', '6'): (1, 'the weights 1/6 of the classical Runge-Kutta step'),
+    ('napkin.engine.surfaces', 'difference', '4'): (
+        2,
+        'the one-sided difference of the second order: (4 (g1 - g0) - (g2 - g0)) / 2h',
+    ),
+    ('napkin.engine.timeline.chance', 'uniform', '2 ** 65'): (
+        1,
+        'the middle (2k + 1) / 2^65 of the k-th of the 2^64 equal parts of (0, 1)',
+    ),
+    ('napkin.engine.timeline.chance', 'described', '3'): (
+        1,
+        'the mean of a triangular distribution: (a + c + b) / 3',
+    ),
+    ('napkin.engine.timeline.chance', 'described', '36'): (
+        1,
+        'the variance of a triangular distribution: ((b - a)^2 + (c - a)^2 + (b - c)^2) / 36',
+    ),
+    ('napkin.engine.timeline.record', '', '3'): (
+        1,
+        'the degree of the cubic through the start of a step and its three nodes',
     ),
 }
 
@@ -265,9 +357,12 @@ def _pure(function):
 
 
 def _library(function):
-    """Whether `function` is a routine of scipy, whose integer settings are those of a numerical method."""
+    """Whether `function` is a routine of scipy or of the polynomials of numpy (a rule of quadrature, a
+    basis of a fit), whose integer settings are those of a numerical method."""
     module = getattr(function, '__module__', None)
-    return function is not _NOT and isinstance(module, str) and module.startswith('scipy.')
+    return (
+        function is not _NOT and isinstance(module, str) and module.startswith(('scipy.', 'numpy.polynomial'))
+    )
 
 
 class _Constants:
@@ -494,6 +589,37 @@ def _scaled(node, constants, local):
     return len(factors) > 1 and named and not _plain(scale)
 
 
+def _count(node):
+    """Whether an expression is a count of a container (`len(...)`): a bound of it is the size of a shape,
+    of a cache or of a message, which changes no number."""
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'len'
+
+
+def _integer_bounds(node, constants, local):
+    """The integers other than 0, 1 and 2 (with either sign) that bound or scale a value that the module
+    computes: an operand of a product or a quotient whose other operand is no constant (a quotient by
+    an integer is a product by a number that is no integer), and a side of a comparison whose other
+    side is no constant and no count of a container (`_count`). Each is a tolerance or a limit, or a
+    number of a formula of mathematics (`MATHEMATICS`)."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult | ast.Div):
+        pairs = [(node.left, [node.right]), (node.right, [node.left])]
+    elif isinstance(node, ast.Compare):
+        sides = [node.left, *node.comparators]
+        pairs = [(each, [other for other in sides if other is not each]) for each in sides]
+    else:
+        return []
+    found = []
+    for each, others in pairs:
+        value = constants.value(each, local)
+        if not (_number_value(value) and _integer(value)) or abs(value) in PLAIN:
+            continue
+        if _plain_read(each, constants, local):
+            continue
+        if any(constants.value(other, local) is _NOT and not _count(other) for other in others):
+            found.append(each)
+    return found
+
+
 def _written(tree, scope, counted=()):
     """(line, where, expression) of each number that a module writes in a function, a lambda or a class,
     or at module level outside the assignments to the names `counted` (the numbers of the module rule).
@@ -507,6 +633,9 @@ def _written(tree, scope, counted=()):
     def judge(node, where, local):
         if isinstance(node, ast.Call) and _library(constants.value(node.func, local)):
             settings.update(id(each) for part in (*node.args, *node.keywords) for each in ast.walk(part))
+        found.extend(
+            (each.lineno, where, ast.unparse(each)) for each in _integer_bounds(node, constants, local)
+        )
         product = isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult | ast.Div)
         if product:  # a product inside a product is one of its factors: the outer one is judged whole
             inner.update((id(node.left), id(node.right)))
@@ -655,6 +784,13 @@ SPELLINGS = {
     'a module-level max': 'TOLERANCE = max(1e-9, 1e-12)\n',
     'a module-level attribute': 'import types\nsettings = types.SimpleNamespace()\nsettings.rtol = 1e-6\n',
     'a module-level numpy float': 'import numpy as np\nBAND = np.float64(1e-12)\n',
+    'a quotient by an integer': 'def line(series, allowed):\n    return abs(series) <= allowed / 16\n',
+    'a limit of a degree': 'def expand(p, q):\n    return p * q if p.degree() + q.degree() <= 47 else None\n',
+    'a limit on the left': 'def exact(power):\n    return 1024 < power\n',
+    'a limit through a name': 'def expand(p):\n    most = 47\n    return p.degree() <= most\n',
+    'an integer distance': 'def out(middle, step):\n    return middle + step * 1000\n',
+    'the points of a rule of quadrature': 'from numpy.polynomial.legendre import leggauss\n'
+    'def rule():\n    return leggauss(24)\n',
 }
 
 
@@ -714,8 +850,8 @@ def test_the_scan_takes_the_plain_numbers_and_the_names_of_numbers():
         '    band = [1 + DIFFERENCE_ROUNDOFF, -numerics.ROOT_TOLERANCE, eps / 2, 2 * eps * x]\n'
         '    turn = 2 * math.pi * x, math.inf, float("inf"), -1.0\n'
         '    for _ in range(54):\n'
-        '        x = x / 3 + np.zeros(3)[1:2]\n'
-        '    return middle, reach, band, turn, x * 0.5 * 0.5, n ** 2\n'
+        '        x = x - 3 + np.zeros(3)[1:2] + x[4] + (len(band) > 4096)\n'
+        '    return middle, reach, band, turn, x * 0.5 * 0.5, n ** 2, x / 2, -1 * n\n'
     )
     tree = ast.parse(text)
     assert _scan(text) == []

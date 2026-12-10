@@ -33,9 +33,10 @@ from ...program.refs import Elapsed, Expr, Formula, Local, Named, Path, Reduce, 
 from ..failures import InternalFault, Outside, SimulationError
 from . import plan as plans
 
-# What resolving a path or a read on a member that no occurrence holds yet can raise: such a read
-# counts with the size of its unit.
-UNRESOLVED = (Outside, SimulationError, KeyError, LookupError, ValueError)
+# What resolving the target or a read of a definition raises where the program names a value that has
+# none (a capacity left out) or the run fails: such a read counts with the size of its unit. A plain
+# error of that resolution is a defect of the engine, which leaves (`tests/engine/test_floor_definitions.py`).
+UNRESOLVED = (Outside, SimulationError)
 
 
 class Floors:

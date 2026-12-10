@@ -41,6 +41,8 @@ import math
 import numpy as np
 from scipy.integrate._ivp.radau import RadauDenseOutput
 
+from ..numerics import RADAU_SHORTEST_SPACINGS
+
 C = np.array([(4 - 6**0.5) / 10, (4 + 6**0.5) / 10, 1])
 """The nodes of a step of Radau IIA of order 5, as parts of the step: (4 - √6)/10, (4 + √6)/10 and 1
 (Hairer and Wanner, Solving Ordinary Differential Equations II, IV.5). SciPy makes its nodes (`C` of
@@ -84,9 +86,10 @@ def next_step(solver):
 
 def shortest_step(t, toward):
     """The shortest step of SciPy's Radau from the time `t` toward the time `toward`: ten times the space
-    between `t` and the next float in that direction. A step that its control makes shorter is made
-    this long, and a solver whose `max_step` is shorter fails (`Radau._step_impl`)."""
-    return 10 * (math.nextafter(t, toward) - t)
+    between `t` and the next float in that direction (`RADAU_SHORTEST_SPACINGS`). A step that its
+    control makes shorter is made this long, and a solver whose `max_step` is shorter fails
+    (`Radau._step_impl`)."""
+    return RADAU_SHORTEST_SPACINGS * (math.nextafter(t, toward) - t)
 
 
 def end_at(solver, until):

@@ -1014,7 +1014,8 @@ of the engine after the repair. Each item below names its package of work.
   part at a hook: the flags of its held stores, whether an operand moves, the side of a switch,
   how an event names a store, the words of an event, the events of its step, the amounts of its
   legs and its incoming state. Three other places that wrote the tests of a held store by hand
-  now call the one definition. The errors of an expression that a state cannot read had five
+  now call the one definition. The walk of the layers of the switches and the cases of their
+  contacts, with five smaller operations, stayed written in both until D9. The errors of an expression that a state cannot read had five
   lists in the engine; they have one name (`failures.UNREAD`), but three longer lists that add
   an error of their own still wrote the five by hand (D8). Guards read the classes that define
   an operation (`tests/architecture/test_ways.py`) and a list of the five names exactly
@@ -1038,7 +1039,8 @@ of the engine after the repair. Each item below names its package of work.
   and in the family; they are in one class (`held.HeldState`), and the family reads its arrays
   through a state of that class. The lines and the solver ended the restart of a line with the
   same steps (the piece of the recorder, the time of the next contact); that is one function
-  (`HeldLines._restarted`). A checkpoint has the same bytes: the saved names of each method are
+  (`HeldLines._restarted`). The family wrote those steps again in its own restart of a row, and the
+  three methods each wrote the amount of a connection, until D9. A checkpoint has the same bytes: the saved names of each method are
   the same. The answers are the same, bit for bit (D2).
 - **The registries of the ways change in one module.** The run keeps registries of its sets and
   of the instances of their methods (`timeline/ways.py` `Ways`: the instance of each set, the
@@ -1050,7 +1052,8 @@ of the engine after the repair. Each item below names its package of work.
   sample when it published. Each of these changes is now a method of `Ways` (`restore_sets`,
   `restore_instance`, `restore_solvers`, `projection`, `replace`, `solver`, `answered`, `refer`,
   and the sample in `Ways.publish`), and a new instance and a restored one enter the registries
-  through one function (`_enrol`). A rule fails when another module writes a registry of a
+  through one function (`_enrol`). The making of a kept solver and the pair of a set with its
+  instance stayed written twice in `ways.py` until D9. A rule fails when another module writes a registry of a
   `Ways` that it reaches by the name `ways` (`tests/architecture/test_single_homes.py`; D8 reads
   a `Ways` under any name). The answers are the same, bit for bit (D3).
 - **One function decides a condition through its boolean structure.** The truth of a condition
@@ -1389,7 +1392,8 @@ of the engine after the repair. Each item below names its package of work.
   classes of the methods: a class before `MovingTransfers` or `HeldLines` among the bases of a
   method gives it an operation (`inspect.getattr_static`); `level_at` is an operation of the lines,
   which `DeclaredWay` extends and calls; the readers of `HeldState` and the arithmetic of a line
-  have one home. The budget of evaluations: a second count, the budget read by its name, the
+  have one home (a copy of the arithmetic bound by a `for`, in `Triggers._forms`, passed the rule
+  until D9). The budget of evaluations: a second count, the budget read by its name, the
   failure read by a part of its words or of its kind, and a failure made with a kind that is no
   text. The questions to an error for its kind and to a dense output for which it is: a handler of
   `AttributeError`, an attribute that only one output has, and a test of the class of an output.
@@ -1399,6 +1403,8 @@ of the engine after the repair. Each item below names its package of work.
   of `RateGuard`, `declared._UNREAD`); they are `(*UNREAD, ...)` now. The rule of the plain errors
   reads the classes, also through a starred or an imported list, and so it found that
   `floors.UNRESOLVED` takes plain errors with a failure of the run; it is listed with its reason.
+  D9 found the reason untrue: no resolution of a definition raises those errors but by a defect of
+  the engine, and they are no longer taken.
   The numbers of the engine: the value of each constant expression, in a function, a class or at
   module level (a power of ten, a string, the float type, a scaled name, an integer that SciPy
   takes as a setting), each number of mathematics by its function and by its count, and the
@@ -1482,6 +1488,37 @@ of the engine after the repair. Each item below names its package of work.
   problem reads of the run (`Former.same`); it forms and solves the problem one time (S7, S9). The
   texts of S1 and S4 that said more than the code did are corrected, and so is the comment of the
   checked switch, which said that the checked run is the run of the general paths (S11).
+- **The last copies of the engine have one home, and a closed form of compartments holds at any
+  size.** The walk of the layers of the switches and the cases of their contacts were written twice,
+  in the sparse integrator and in a declared solver whose problem moves; they are one walk now
+  (`MovingTransfers._switch_signs`, `_cases`), and each method gives its state, its field and what it
+  does with a case (a rest, a repelling switch). Five smaller operations that those methods wrote
+  twice have one definition there too: the books of a step (`_book`), the record of its pieces
+  (`_record_pieces`), a level along the drift (`_drifted`), the words of a turn on the clock (`_turn`)
+  and the line of a store on a curve (`linear`). A declared solver read the amounts of its legs from
+  its state in two functions, in one spelling after S11; one reads them now
+  (`MovingDeclared._transfer_amount`). The family wrote the steps of the restart of a line again; it
+  calls them (`HeldLines._piece`, `_contact`, `_due`). The amount that a connection carried had three
+  copies (`HeldLines._transferred`, with the row and the rate of a method: `_carried`). The
+  arithmetic of a line had a copy in the motion of a search (`held.on_line`). Which boolean formula
+  a name of a condition reads through was written four times (`plan.boolean_formula`). The restore
+  of a checkpoint wrote again how a live run makes a kept solver and pairs a set with its instance
+  (`Ways._new_solver`, `Ways._held_by`). Eight numbers that bound or scale a value were integers in
+  functions: the degree to which the Gauss rule of a rate on the clock is exact (47, in two places),
+  the points of that rule (24), the largest exact power (1024), the part of an allowance under which
+  a series is a line (16), how far a point goes out along an open direction (1000), the shortest
+  step of SciPy's Radau (10 spacings), and the points of two other rules of quadrature (5 and 64);
+  each has a name in `numerics.py`, and the rule of the numbers judges an integer that bounds or
+  scales a value. `floors.UNRESOLVED` took plain errors with a failure of the run, for a reason that
+  no run showed: a plain error of the resolution of a definition is a defect of the engine, and it
+  now leaves. A segment of Component took the exponential of its compartments only where it moved at
+  most 100 stocks (`EXPONENTIAL_MOST_STORES`), a number measured on two shapes. No size of the system
+  decides it now: the closed form is exact, and which way is faster depends on counts that the
+  engine knows only after it makes the segment, and on the machine (docs/design/measurements.md).
+  The rules of D8 and D9 find each copy in the spellings of their texts. The quick set is the same,
+  bit for bit (0 of 28 cases). A program whose closed form moves more than 100 stocks takes it now,
+  and its answers agree with those of the integration to the tolerance of the solver, not bit for
+  bit (D9).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

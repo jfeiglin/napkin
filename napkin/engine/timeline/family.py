@@ -360,18 +360,18 @@ class Family(HeldLines):
             # A flow from a store into itself moves nothing.
             self.slope[sink] = 0.0 if sink == source else rate
         for end in ends:
-            self.recorder.add(self.stores[end], t, float(self.y[end]), float(self.slope[end]))
+            self._piece(end, self.y[end], t, self.slope[end])
         self.recorder.add(f'{self.flows[k]}.actual_rate', t, rate, 0.0)
         if rate > 0 and source != sink:
             # The store that reaches its bound first; on a tie, both.
             reach, bounded = math.inf, ()
             for end in ends:
-                at = self.faces.contact(end, self.y[end], self.slope[end], t, self.stores[end])
+                at = self._contact(end, self.y[end], t, self.slope[end])
                 if at < reach:
                     reach, bounded = at, (int(end),)
                 elif at == reach:
                     bounded += (int(end),)
-            if reach <= self.run.clock.apart(self.plan.horizon):
+            if self._due(reach):
                 heapq.heappush(self.due, (reach, k, int(self.version[k]), bounded))
 
     def begin(self):
@@ -383,11 +383,9 @@ class Family(HeldLines):
 
     # ---- the interface of a way (`ways.py`) ------------------------------------------------------
 
-    def _transferred(self, name, t):
-        if t > self.run.now:
-            raise InternalFault('transfer requested outside the accepted interval')
+    def _carried(self, name):
         row = self.row[name]
-        return self.amounts.amount(row, t, 0 if self.dead[row] else self.rate[row])
+        return row, 0 if self.dead[row] else self.rate[row]
 
     def retire(self, key):
         """The set `key` leaves the family: its row has no event and no refresh from now on."""

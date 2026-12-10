@@ -71,12 +71,10 @@ from ..solve import INFEASIBLE, SolveFailure
 from ..surfaces import (
     REPEL,
     REST,
-    case,
     difference,
     held_flags,
     held_nets,
     leaving,
-    on_switch,
     record_tie,
     released_exactly,
     stepping,
@@ -506,11 +504,9 @@ class DeclaredWay(HeldLines):
             self.lines.end()
         self.run.ways.leave_problem(self.declared.id, self.former.problems)
 
-    def _transferred(self, name, t):
-        if t > self.run.now:
-            raise InternalFault('transfer requested outside the accepted interval')
+    def _carried(self, name):
         row = self.leg_rows[name]
-        return self.amounts.amount(row, t, self.carried[row])
+        return row, self.carried[row]
 
     def level_at(self, name, t):
         """The value of a store on its line at time t, or of a result."""
@@ -737,13 +733,14 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
 
     def _select(self, t, contacted):
         """Install the sides of the switches of the region from the state at time t (`surfaces.py`),
-        layer by layer (`integrate.switch_layers`): a fixed clock, the side that it gives; off its band,
-        the side where a switch is; a contact, the case of its changes over a short time on its two sides
-        along the solver's answers (`surfaces.case`, `surfaces.leaving`, by differences:
-        `surfaces.difference`). A switch whose rates do not step (of `min`, `max`, `clip` or `abs`) gives
-        one rate on its two sides at the switch: it takes the side to which the answers move it, or its
-        band, all of them along one field. Where the state cannot read a contact over
-        the short time, or a side has no answer there, the segment reads its comparison at each state.
+        layer by layer (`integrate.switch_layers`, by `MovingTransfers._switch_signs`): a fixed clock,
+        the side that it gives; off its band, the side where a switch is; a contact, the case of its
+        changes over a short time on its two sides along the solver's answers (`surfaces.case`,
+        `surfaces.leaving`, by differences: `surfaces.difference`). A switch whose rates do not step (of
+        `min`, `max`, `clip` or `abs`) gives one rate on its two sides at the switch: it takes the side
+        to which the answers move it, or its band, all of them along one field. Where the state cannot
+        read a contact over the short time, or a side has no answer there, the segment reads its
+        comparison at each state.
         The solver's answers do not rest on a switch: where the state would rest on one, the run stops
         (`method_cannot_hold`)."""
         region = self.region
@@ -760,29 +757,8 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         def choose(signs):
             region.set(signs, region.selected_rows(self.run, signs, self._side(t, self.y)))
 
-        signs = dict(clocks)
-        choose(signs)
-        self.held_comparisons = self._held_comparisons(t, self._held(self.y))
-        for layer in self.switch_layers:
-            side = self._side(t, self.y)
-            contacts = []
-            for pair in layer:
-                if pair in clocks:
-                    continue
-                try:
-                    values = side(pair[0]), side(pair[1])
-                    if not (math.isfinite(values[0]) and math.isfinite(values[1])):
-                        continue
-                    sign = integrate.comparison_side(pair, side, comparisons, values)
-                except failures.UNREAD:
-                    continue
-                if sign:
-                    signs[pair] = sign
-                elif pair in self.jumps and not (pair in contacted or on_switch(pair, values, comparisons)):
-                    signs[pair] = 0
-                else:
-                    contacts.append(pair)
-            threshold, y, missed = dict.fromkeys(contacts, 0), self._held(self.y), set()
+        def fields():
+            y, missed = self._held(self.y), set()
 
             def slope(pair):
                 def changes(at, state, rates):
@@ -800,42 +776,27 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                 )
                 return dict(zip(pairs, ways, strict=True))
 
-            steady = [pair for pair in contacts if pair not in self.jumps]
-            if steady:
-                choose({**signs, **threshold})
-                try:
-                    ways = along(steady)
-                except _UNREAD:
-                    ways = {}
-                signs.update((pair, way) for pair, (way, _) in ways.items() if pair not in missed)
-            for pair in contacts:
-                if pair not in self.jumps:
-                    continue
-                sides = []
-                try:
-                    for way in (-1, 1):
-                        choose({**signs, **threshold, pair: way})
-                        sides.append(along([pair])[pair])
-                except _UNREAD:
-                    continue
-                if pair in missed:
-                    continue
-                (_, (minus, _)), (_, (plus, _)) = sides
-                found = case(*sides)
-                if found == REST:
-                    raise SimulationError(
-                        loop.stopped(
-                            t,
-                            f'the state rests on the switch {switch_text(pair)}, where each side moves it onto '
-                            'the switch (docs/design/decisions.md, change 38), and the solver '
-                            f'{self.declared.id} does not average its answers on a switch',
-                        ),
-                        kind='method_cannot_hold',
-                    )
-                if found == REPEL:
-                    self.recorder.entry(t, 'repel', switch_text(pair), sides=(minus, plus))
-                signs[pair] = 0 if found == REPEL else found
-            choose(signs)
+            return along, missed, _UNREAD
+
+        def cased(pair, found, minus, plus):
+            if found == REST:
+                raise SimulationError(
+                    loop.stopped(
+                        t,
+                        f'the state rests on the switch {switch_text(pair)}, where each side moves it onto '
+                        'the switch (docs/design/decisions.md, change 38), and the solver '
+                        f'{self.declared.id} does not average its answers on a switch',
+                    ),
+                    kind='method_cannot_hold',
+                )
+            if found == REPEL:
+                self.recorder.entry(t, 'repel', switch_text(pair), sides=(minus, plus))
+            return 0 if found == REPEL else found
+
+        signs = dict(clocks)
+        choose(signs)
+        self.held_comparisons = self._held_comparisons(t, self._held(self.y))
+        self._switch_signs(t, self.y, signs, clocks, lambda pair: pair in contacted, choose, fields, cased)
         if region.lookups:
             rows, ranks = region.rank_members(
                 self.run,
@@ -1167,7 +1128,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         (`turn_in`): a kink of the answers (`loop.KINK`)."""
         at = self.turn_in(start, end)
         if at is not None:
-            yield at, 'a request that meets a hard limit on the clock', loop.KINK
+            yield self._turn(at)
 
     def _switches(self, solution, start, end, y):
         """The physical comparisons that change branch on the step, and the bands of equality that the
@@ -1237,9 +1198,13 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                 f'the legs are booked through {digits(self.amounts.through)} h, not through the start '
                 f'of the segment, {digits(segment.start)} h'
             )
-        self.amounts.select_clocks(*self._clock_bounds())
-        self.accept_amounts(segment.start, end, self._dense(segment.solution, end)[len(self.stores) :])
-        self.mark_rates(segment.solution, segment.start, end)
+        self._book(segment.solution, segment.start, end)
+
+    def _transfer_amount(self, solution, start, end):
+        """What the legs carry from the start of a segment to end: they are integrated with the stores,
+        from the start of the segment, and read through the kept state (`_dense`). The books take it
+        (`commit_through`), and a read of the pending segment (`_pending_amounts`)."""
+        return self._dense(solution, end)[len(self.stores) :]
 
     def record_through(self, end, recorder=None):
         """Record the incoming answer, to the booked position at most, while the trial solves still see
@@ -1248,11 +1213,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         if self.pending is None or end <= self.pending.start or self.reached(end):
             return
         pieces = self.prefix[1] if self.prefix is not None and self.prefix[0] == end else self._pieces(end)
-        live = recorder is None or recorder is self.recorder
-        for name, fitted_pieces in pieces:
-            (self.recorder if live else recorder).add_pieces(name, fitted_pieces)
-        if live:
-            self.recorded_through = end
+        self._record_pieces(pieces, end, recorder)
 
     def _commit(self, end):
         """Apply the incoming prefix, then bring the stores to the moment."""
@@ -1369,7 +1330,8 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         self.results.update(results)
 
     def _pending_amounts(self, t):
-        return self._dense(self.pending.solution, t)[len(self.stores) :]
+        segment = self.pending
+        return self._transfer_amount(segment.solution, segment.start, t)
 
     def _incoming_state(self, t):
         segment = self.pending
@@ -1383,7 +1345,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             if self.trial is not None:
                 return float(self.trial[s])
             if self.pending is None and t > self.t:
-                return float(self._held(self.y)[s] + (t - self.t) * self.drift()[s])
+                return self._drifted(s, t)
             return float(self._state(t)[s])
         if self.pending is None or t <= self.pending.start:
             return self.results[name]
@@ -1429,9 +1391,9 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             return float(self.value[f])
         return float(self._at(t, self._state(t))[0][f])
 
-    def linear(self, store):
-        """None: a store of a moving set is on a curve."""
-        return None
+    def _present_state(self):
+        """The state of the stores, each within its bounds (`_held`)."""
+        return self._held(self.y)
 
 
 class _Asked:

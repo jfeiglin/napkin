@@ -21,7 +21,6 @@ from ...core import ops, signs
 from ...core.errors import ExpressionError
 from ...core.fold import PARTS, walked
 from ...expressions import evaluate, names_in
-from ..numerics import EXPONENTIAL_MOST_STORES
 
 # The coefficients of the [13/13] Pade approximant of the exponential, and the largest 1-norm for
 # which it holds to double precision (Higham 2005, table 2.3).
@@ -605,9 +604,9 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
     Returns the segment end, the solution and the bounds that it reaches at that end, or None where
     no closed form of compartments holds, where it would move a store that the segment holds on a
     bound (`_moves_held`), where local sharing gives a flow at held stores a rate that moves
-    (`_shares_held`), or where its exponential would move more than `EXPONENTIAL_MOST_STORES`
-    stores (`numerics.py`), which cost more than the loop: the integration loop integrates the
-    segment then.
+    (`_shares_held`): the integration loop integrates the segment then. The closed form holds at any
+    number of stores, as its mathematics does: no size of the system decides it (the cost of each
+    way, docs/design/measurements.md).
     """
     s = system
     if s.ends:
@@ -766,8 +765,6 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
                 for column, c in coefficients.items():
                     matrix[index[flow.target], column] += c
     linear_part = matrix[:dimension, :dimension]
-    if len(MatrixExponential.moved(linear_part)[1]) > EXPONENTIAL_MOST_STORES:
-        return None
     matrix[:dimension, dimension] = field.rates(start, state) - linear_part @ state
     # When the aggregate field of the requested linear transactions points
     # inward at every zero face, coefficient cancellation supplies the

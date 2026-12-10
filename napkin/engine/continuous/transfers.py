@@ -24,14 +24,21 @@ from ...core.fold import walked
 from ...core.literals import Literals, node_parts
 from ...core.units import rational
 from ..failures import InternalFault, SimulationError
-from ..numerics import QUADRATURE_PIECES, QUADRATURE_RELATIVE
+from ..numerics import (
+    EXACT_POWER_MOST,
+    GAUSS_EXACT_DEGREE,
+    GAUSS_POINTS,
+    QUADRATURE_PIECES,
+    QUADRATURE_RELATIVE,
+)
 from .scipy_adapter import C, newton_norm, newton_tolerance, watch_rates
 
 
 def _clock_polynomial(node, values, literals):
     """Coefficients of a polynomial in t, in canonical units. Fold constant subexpressions with
-    the literal evaluator. Stop expanding at degree 47, the precision of the 24-point Gauss rule
-    used for the remaining rates; high powers can otherwise expand exponentially."""
+    the literal evaluator. Stop expanding past the degree to which the Gauss rule used for the
+    remaining rates is exact (`GAUSS_EXACT_DEGREE`, of `GAUSS_POINTS` points), and at a power above
+    `EXACT_POWER_MOST`; high powers can otherwise expand exponentially."""
     if isinstance(node, nodes.Ref) and isinstance(values.get(node.name), Polynomial):
         return values[node.name]
     op, args, data = node_parts(node)
@@ -48,7 +55,7 @@ def _clock_polynomial(node, values, literals):
         if op == 'sub':
             return first - terms[1]
         if op == 'mul':
-            return first * terms[1] if first.degree() + terms[1].degree() <= 47 else None
+            return first * terms[1] if first.degree() + terms[1].degree() <= GAUSS_EXACT_DEGREE else None
         if op == 'q':
             return first * literals.scale(data)
         if op in ('neg', 'pos'):
@@ -57,8 +64,9 @@ def _clock_polynomial(node, values, literals):
             scalar = terms[1].coef[0]
             if op == 'div' and scalar:
                 return first / scalar
-            if op == 'pow' and scalar.denominator == 1 and scalar >= 0 and first.degree() * scalar <= 47:
-                if scalar > 1024:
+            exact = first.degree() * scalar <= GAUSS_EXACT_DEGREE
+            if op == 'pow' and scalar.denominator == 1 and scalar >= 0 and exact:
+                if scalar > EXACT_POWER_MOST:
                     return None
                 if not first.degree() or not scalar:
                     return Polynomial([Fraction(first.coef[0]) ** int(scalar)])
@@ -107,7 +115,7 @@ def polynomial_amount(primitive, a, b):
 @lru_cache(maxsize=1)
 def _gauss_rule():
     """Positive Gauss weights on [0, 1], normalized to sum exactly to one."""
-    points, weights = leggauss(24)
+    points, weights = leggauss(GAUSS_POINTS)
     denominator = sum(map(rational, weights))
     return [((1 + rational(x)) / 2, rational(w) / denominator) for x, w in zip(points, weights)]
 

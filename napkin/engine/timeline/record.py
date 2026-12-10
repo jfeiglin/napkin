@@ -142,7 +142,15 @@ from ..continuous.integrate import corners, switch_layers
 from ..continuous.scipy_adapter import C
 from ..failures import InternalFault, NoValue, SimulationError
 from ..locate import CROSSING, OUTSIDE, crossing_time, first_change
-from ..numerics import FIT_DEGREE, FIT_MOST_CUTS, FIT_RELATIVE, FIT_SAMPLED, FIT_SHORTEST, SEAM_ROUNDOFF
+from ..numerics import (
+    FIT_DEGREE,
+    FIT_LINE_PARTS,
+    FIT_MOST_CUTS,
+    FIT_RELATIVE,
+    FIT_SAMPLED,
+    FIT_SHORTEST,
+    SEAM_ROUNDOFF,
+)
 from .collections import Members, at_or_below, known
 from .plan import (
     BUILTINS,
@@ -332,7 +340,7 @@ def _piece(a, length, first, series, allowed, constant):
     gives, and a line of another slope is the series of degree one (`fitted`)."""
     if constant:
         return (a, first, 0.0)
-    if np.all(np.abs(series[2:]) <= allowed / 16):
+    if np.all(np.abs(series[2:]) <= allowed / FIT_LINE_PARTS):
         slope = float(series[1]) * 2.0 / length if length > 0 else 0.0
         return (a, first, 0.0 if slope == 0 else Curve(length, (float(series[0]), float(series[1]))))
     return (a, first, Curve(length, tuple(float(c) for c in series)))

@@ -15,6 +15,7 @@ from ...core.units import rational
 from ..continuous import dense, integrate, loop, rate_guard
 from ..continuous.transfers import ClockLeg, HeldAmounts, certified_amount, clock_primitive, held_elapsed
 from ..failures import UNREAD, InternalFault, SimulationError, budget_spent
+from ..surfaces import case, on_switch
 from .rate_scope import clock_rates, rate_node
 from .reads import Held
 
@@ -666,6 +667,124 @@ class MovingTransfers(Way):
     def mark_rates(self, solution, start, end):
         if self.clock_rates and end > start:
             rate_guard.mark(self.run.recorder, solution, start, end)
+
+    def _switch_signs(self, t, state, signs, clocks, located, choose, fields, cased):
+        """The side of each switch that the segment holds, from the state `state` at time t, added to
+        `signs` layer by layer: the inner switches first, whose sides the outer ones read
+        (`integrate.switch_layers`). A fixed clock holds the side that it gives (`clocks`). Off its band,
+        a switch takes the side where it is. A switch at which a rate steps (`jumps`) is a contact only on
+        the switch: where its two sides are equal to their roundoff (`surfaces.on_switch`), or where the
+        method `located` it; elsewhere in its band it holds its band, as its comparison does there, to its
+        first exit (the band rule, docs/language/numerics.md). A contact takes the sign that the method
+        gives (`cased(pair, case, σ−, σ+)`) for its case (`_cases`), along the field of the layer that
+        `fields()` gives. After each layer, the method installs the signs (`choose`). A switch that the
+        state cannot read is one that the segment does not read. Gives `signs`."""
+        comparisons = self.plan.units.comparisons
+        for layer in self.switch_layers:
+            side = self._side(t, state)
+            contacts = []
+            for pair in layer:
+                if pair in clocks:
+                    continue
+                try:
+                    values = side(pair[0]), side(pair[1])
+                    if not (isfinite(values[0]) and isfinite(values[1])):
+                        continue
+                    sign = integrate.comparison_side(pair, side, comparisons, values)
+                except UNREAD:
+                    continue
+                if sign:
+                    signs[pair] = sign
+                elif pair in self.jumps and not (located(pair) or on_switch(pair, values, comparisons)):
+                    signs[pair] = 0
+                else:
+                    contacts.append(pair)
+            along, missed, unread = fields()
+            for pair, found, minus, plus in self._cases(contacts, signs, choose, along, missed, unread):
+                signs[pair] = cased(pair, found, minus, plus)
+            choose(signs)
+        return signs
+
+    def _cases(self, contacts, signs, choose, along, missed, unread):
+        """(pair, case, σ−, σ+) of each switch of `contacts` (`surfaces.case`): with σ− and σ+, its rates of
+        change along the field with it on its lower side and on its upper side, the other contacts on the
+        sides of their thresholds and the other switches on `signs`, each with the change of the switch
+        over a short time along that field (`along(pairs)`: `surfaces.leaving` of each). A switch whose
+        rates do not step (of `min`, `max`, `clip` or `abs`) gives one rate on its two sides at the
+        switch, so both hold: its case is the side to which the field moves it, or its band where it moves
+        to neither; these switches share one field, with every contact on the side of its threshold. A
+        switch whose change the state cannot read there (`missed`, or an error of `unread` of the field)
+        has no case: the segment reads its comparison at each state. The steady switches come first,
+        then the others in their order; a sign that the caller gives a contact between two of them
+        changes no field, since each field puts every contact on the side of its threshold."""
+        threshold = dict.fromkeys(contacts, 0)
+        steady = [pair for pair in contacts if pair not in self.jumps]
+        if steady:
+            choose({**signs, **threshold})
+            try:
+                ways = along(steady)
+            except unread:
+                ways = {}
+            for pair, (way, (sigma, _)) in ways.items():
+                if pair not in missed:
+                    yield pair, way, sigma, sigma
+        for pair in contacts:
+            if pair not in self.jumps:
+                continue
+            sides = []
+            try:
+                for side in (-1, 1):
+                    choose({**signs, **threshold, pair: side})
+                    sides.append(along([pair])[pair])
+            except unread:
+                continue
+            if pair in missed:
+                continue
+            (_, (minus, _)), (_, (plus, _)) = sides
+            yield pair, case(*sides), minus, plus
+
+    @abstractmethod
+    def _transfer_amount(self, solution, start, end):
+        """What the legs carry from start to end of `solution`, by row (`accept_amounts`)."""
+
+    def _book(self, solution, start, end, marked=True):
+        """The books of the legs take what `solution` carried from start to end: the clocks of the legs
+        select their mode by the held stores (`_clock_bounds`), the amounts take what the legs carried
+        (`_transfer_amount`), and, with `marked`, the rates on the clock mark the step (`mark_rates`)."""
+        if self.amounts.clocks:
+            self.amounts.select_clocks(*self._clock_bounds())
+        self.accept_amounts(start, end, self._transfer_amount(solution, start, end))
+        if marked:
+            self.mark_rates(solution, start, end)
+
+    def _record_pieces(self, pieces, through, recorder):
+        """The recorder `recorder` (None: the live one) takes the pieces of each name (`pieces`: (name,
+        its pieces) of each); the live one has then recorded through the time `through`."""
+        live = recorder is None or recorder is self.recorder
+        target = self.recorder if live else recorder
+        for name, rows in pieces:
+            target.add_pieces(name, rows)
+        if live:
+            self.recorded_through = through
+
+    @abstractmethod
+    def _present_state(self):
+        """The state of the stores at the present time, as a read of a level takes it."""
+
+    def _drifted(self, k, t):
+        """The value at time t of the store of index k (`place`) before the next step or segment is
+        made (at a moment): from its present value (`_present_state`), along its present rate (`drift`)."""
+        return float(self._present_state()[k] + (t - self.t) * self.drift()[k])
+
+    @staticmethod
+    def _turn(at):
+        """The kink of the answers at the time `at` at which a request on the clock meets a hard limit
+        on the clock (`turn_in`, `loop.KINK`)."""
+        return at, 'a request that meets a hard limit on the clock', loop.KINK
+
+    def linear(self, store):
+        """None: a store of a moving set is on a curve."""
+        return None
 
     @staticmethod
     def held_settings(plan, names):

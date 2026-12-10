@@ -7,12 +7,15 @@ which it must find, and texts of other code, which it must not.
 - The registries of the sets and of the instances of a run (`Ways`: which instance holds a set,
   which set holds a name, the solvers that the run keeps, ...) change in `timeline/ways.py` and in
   no other module: a new set, a restored one and a projection pass the same methods. An instance
-  publishes through the ways (`Ways.publish`, which counts the publication).
+  publishes through the ways (`Ways.publish`, which counts the publication). No two functions of
+  `ways.py` write a registry with the same value that they compute (a live run and the restore of a
+  checkpoint make a kept solver and pair a set with its instance at one function each).
 - The answer of a condition is decided through its boolean structure in one function
   (`reads.decided`): the terms of `and` and `or` up to the one that decides, the selected side of a
   choice, a membership as its chain. The truth of a condition and its near-ties give that function
   their own reading of a comparison. The other functions that read the form of a condition are listed
-  (`FORMS`), each with what it does with it.
+  (`FORMS`), each with what it does with it. Which boolean formula a name of a condition reads through
+  is said by one function (`plan.boolean_formula`).
 - Whether the rates of a connected set move between moments has one definition: the class of the
   set's method says it (`Way.moves`), and `ways.moves` asks the class of the method of a set
   (`plan.method_of`). No other module lists the methods that move, and none joins the way of a set
@@ -33,10 +36,15 @@ which it must find, and texts of other code, which it must not.
   output of a step its fast reads.
 - A line of a store starts again at one place (`HeldLines._restarted`): it starts, the recorder takes
   its piece, and its next contact is due there, for the lines and for a declared solver whose problem
-  holds. A row of a family starts again in its own function (`Family._start`).
+  holds. A row of a family starts again in its own function (`Family._start`), with the same steps
+  (`HeldLines._piece`, `_contact`, `_due`).
 - The operations that the methods that move share (`MovingTransfers`) are called, not written again:
   the search of the exits from the bands of the held comparisons, the tests of the held stores that
-  the clocks of the legs read (`_clock_bounds`), and the words of a segment that makes no progress.
+  the clocks of the legs read (`_clock_bounds`), the words of a segment that makes no progress, the
+  walk of the layers of the switches (`_switch_signs`) and the cases of their contacts (`_cases`), the
+  books of a step (`_book`), the record of its pieces (`_record_pieces`), a level along the drift
+  (`_drifted`) and the words of a turn on the clock (`_turn`). A declared solver whose problem moves
+  reads the amounts of its legs from its state at one place (`MovingDeclared._transfer_amount`).
   (The rule that a class of a method defines none of them is in `tests/architecture/test_ways.py`.)
 - The errors that the read of an expression of the program raises at a state that cannot read it
   are named at one place (`failures.UNREAD`): no other code of the engine lists classes that take
@@ -49,6 +57,7 @@ which it must find, and texts of other code, which it must not.
 import ast
 import builtins
 import contextlib
+import copy
 import functools
 import heapq
 import importlib
@@ -583,6 +592,117 @@ def test_the_reader_of_the_registries_takes_the_reads():
     assert _registry_writes({ENGINE / 'snippet.py': text}, {'sets', 'last', 'instances', 'references'}) == {}
 
 
+def _constant(value):
+    """Whether an expression is a constant: a literal, an empty container, a container of literals."""
+    if (
+        isinstance(value, ast.Call)
+        and isinstance(value.func, ast.Name)
+        and value.func.id in {'set', 'dict', 'list'}
+    ):
+        return not value.args and not value.keywords
+    try:
+        ast.literal_eval(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _alike(statement, function):
+    """The text of a statement with the names of its function (its arguments and the names that it
+    binds) in the order of their first use: two statements alike but for those names have one text."""
+    local = {
+        each.arg for each in (*function.args.posonlyargs, *function.args.args, *function.args.kwonlyargs)
+    }
+    local |= {
+        node.id
+        for node in ast.walk(function)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+    }
+    local.discard('self')
+    renamed = {}
+
+    class Rename(ast.NodeTransformer):
+        def visit_Name(self, node):
+            if node.id in local:
+                return ast.Name(renamed.setdefault(node.id, f'_{len(renamed)}'), node.ctx)
+            return node
+
+    return ast.unparse(Rename().visit(copy.deepcopy(statement)))
+
+
+def _copied_writes(path, tree, names):
+    """{text: [function, ...]} of each change of a registry of `Ways` (`_Holders.changes`) that two
+    functions of the module write alike (`_alike`): a value that the module computes again. A change
+    to a constant (`_constant`: a flag, a step of a counter, an empty table) computes nothing."""
+    lines = {line for line, _ in _Holders([(path, tree)], names).changes(path, tree)}
+    found = {}
+
+    def visit(node, where, function):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            where, function = (f'{where}.{node.name}' if where else node.name), node
+        elif isinstance(node, ast.ClassDef):
+            where = f'{where}.{node.name}' if where else node.name
+        written = isinstance(node, ast.Assign | ast.AugAssign | ast.Expr) and node.lineno in lines
+        if function is not None and written and not _constant(node.value):
+            found.setdefault(_alike(node, function), set()).add(where)
+        for child in ast.iter_child_nodes(node):
+            visit(child, where, function)
+
+    visit(tree, '', None)
+    return {text: sorted(functions) for text, functions in found.items() if len(functions) > 1}
+
+
+def test_a_registry_of_the_ways_is_written_by_one_function_for_each_value():
+    tree = ast.parse(WAYS.read_text(encoding='utf-8'))
+    assert _copied_writes(WAYS, tree, _registries()) == {}
+
+
+# Each text writes a value of a registry of `Ways` in two functions, in a spelling of its own.
+COPIED_WRITES = {
+    'a solver made twice': 'class Ways:\n'
+    '    def solver(self, name):\n'
+    '        kept = self.kept[name] = Solver(self.plan.configuration.budgets)\n'
+    '        return kept\n'
+    '    def restore_solvers(self, kept):\n'
+    '        for name, basis in kept:\n'
+    '            made = self.kept[name] = Solver(self.plan.configuration.budgets)\n'
+    '            made.basis = basis\n',
+    'a pair with another name': 'class Ways:\n'
+    '    def _enrol(self, instance, keys):\n'
+    '        for key in keys:\n'
+    '            self.sets[key] = (self.sets[key][0], instance)\n'
+    '    def replace(self, cut):\n'
+    '        for k, ids, way in cut:\n'
+    '            for each in ids:\n'
+    '                self.sets[each] = self.sets[each][0], way\n',
+    'an item added twice': 'class Ways:\n'
+    '    def build(self, instance):\n'
+    '        self.instances.append(instance)\n'
+    '    def restore_instance(self, way):\n'
+    '        self.instances.append(way)\n',
+}
+
+
+def test_the_reader_of_the_copied_writes_sees_each_spelling():
+    names = {'kept', 'sets', 'instances', 'version', 'flag'}
+    found = {name: _copied_writes(WAYS, ast.parse(text), names) for name, text in COPIED_WRITES.items()}
+    assert [name for name, copies in found.items() if not copies] == []
+    other = (
+        'class Ways:\n'
+        '    def build(self, instance):\n'
+        '        self.version += 1\n'
+        '        self.flag = True\n'
+        '        self.kept = {}\n'
+        '        self.instances.append(instance)\n'
+        '    def retire(self, instance):\n'
+        '        self.version += 1\n'
+        '        self.flag = True\n'
+        '        self.kept = {}\n'
+        '        self.instances.remove(instance)\n'
+    )
+    assert _copied_writes(WAYS, ast.parse(other), names) == {}
+
+
 def _publications(texts):
     """(path, line) of each call of a method `publish` of napkin whose object is not a `Ways`
     (`_Holders`), but in `Ways.publish`, which publishes the instance that it is given."""
@@ -875,6 +995,147 @@ def test_the_reader_of_the_walks_sees_each_spelling_of_a_walk():
         'def outer(node):\n    def walk(part):\n        return part.op == "or"\n    return walk(node)\n'
     )
     assert _forms(tree, {}) == {'outer.walk'}
+
+
+# ---- a name of a condition reads through its boolean formula at one place ---------------------------
+
+# The one function that says through which formula a name of a condition reads: a value of the kind
+# `FORMULA` that is yes or no (`.boolean`), unless an edit froze the name.
+FORMULA_HOME = 'napkin/engine/timeline/plan.py::boolean_formula'
+
+
+def _formula_tests(tree, scope):
+    """The qualified names of the innermost functions of a module that test a value for a boolean formula
+    by hand: in one test (the parts of a boolean `and`), or in a test and a test inside its branch, they
+    compare the kind of a value with `plan.FORMULA` for equality (`==`, `is`, `in`; by any name or
+    attribute that resolves to it, or its text 'formula') and read that the value is yes or no
+    (`.boolean`, `getattr(value, 'boolean')`, not under a `not`; the function `core.expr.boolean`,
+    which makes a node, is no read)."""
+    from napkin.engine.timeline.plan import FORMULA
+
+    def kind(node):
+        for each in ast.walk(node):
+            if isinstance(each, ast.Compare) and all(
+                isinstance(op, ast.Eq | ast.Is | ast.In) for op in each.ops
+            ):
+                for side in (each.left, *each.comparators):
+                    parts = side.elts if isinstance(side, ast.Tuple | ast.List | ast.Set) else [side]
+                    if any(
+                        (isinstance(part, ast.Name | ast.Attribute) and _resolved(part, scope) == FORMULA)
+                        or (isinstance(part, ast.Constant) and part.value == FORMULA)
+                        for part in parts
+                    ):
+                        return True
+        return False
+
+    def boolean(node):
+        todo = [node]
+        while todo:
+            each = todo.pop()
+            if isinstance(each, ast.UnaryOp) and isinstance(each.op, ast.Not):
+                continue
+            if isinstance(each, ast.Call):
+                called = each.func
+                if (
+                    isinstance(called, ast.Name)
+                    and called.id == 'getattr'
+                    and len(each.args) > 1
+                    and isinstance(each.args[1], ast.Constant)
+                    and each.args[1].value == 'boolean'
+                ):
+                    return True
+                todo.extend(each.args)
+                todo.extend(keyword.value for keyword in each.keywords)
+                todo.append(called.value if isinstance(called, ast.Attribute) else called)
+                continue
+            if isinstance(each, ast.Attribute) and each.attr == 'boolean':
+                return True
+            todo.extend(ast.iter_child_nodes(each))
+        return False
+
+    def inner(branch, test):
+        return any(
+            test(each.test)
+            for part in branch
+            for each in ast.walk(part)
+            if isinstance(each, ast.If | ast.IfExp | ast.While)
+        )
+
+    found = set()
+    for node, where, _, _ in _placed(tree):
+        if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.And):
+            if any(kind(value) for value in node.values) and any(boolean(value) for value in node.values):
+                found.add(where)
+        elif isinstance(node, ast.If | ast.IfExp | ast.While):
+            branch = node.body if isinstance(node.body, list) else [node.body]
+            if (kind(node.test) and inner(branch, boolean)) or (boolean(node.test) and inner(branch, kind)):
+                found.add(where)
+    return found
+
+
+def test_a_name_of_a_condition_reads_through_its_boolean_formula_at_one_place():
+    found = {
+        f'{path.relative_to(ROOT).as_posix()}::{where}'
+        for path, tree, scope in _engine()
+        for where in _formula_tests(tree, scope)
+    }
+    assert sorted(found) == [FORMULA_HOME]
+
+
+# Each text tests a name for its boolean formula again, in a spelling of its own.
+FORMULA_SPELLINGS = {
+    'a method': 'from napkin.engine.timeline.plan import FORMULA\n'
+    'class Triggers:\n'
+    '    def _atoms_of(self, node):\n'
+    '        value = self.plan.values.get(node.name)\n'
+    '        if value is not None and value.kind == FORMULA and value.boolean:\n'
+    '            return value.node\n',
+    'tests one inside another': 'from napkin.engine.timeline import plan as plans\n'
+    'def formula(value, name, frozen):\n'
+    '    if value.kind is plans.FORMULA:\n'
+    '        if value.boolean and name not in frozen:\n'
+    '            return value.node\n',
+    'the kind under another name': 'from napkin.engine.timeline.plan import FORMULA as F\n'
+    'def formula(value):\n'
+    '    return value.node if value.kind in (F,) and value.boolean else None\n',
+    'the kind as a text and a getattr': 'def formula(value):\n'
+    "    if value.kind == 'formula' and getattr(value, 'boolean'):\n"
+    '        return value.node\n',
+    'a function inside a function': 'from napkin.engine.timeline.plan import FORMULA\n'
+    'def near_ties(definition, frozen):\n'
+    '    def formula(name):\n'
+    '        value = definition(name)\n'
+    '        return value.node if value.kind == FORMULA and value.boolean else None\n'
+    '    return formula\n',
+}
+
+
+def test_the_reader_of_the_formulas_sees_each_spelling():
+    found = {}
+    for name, text in FORMULA_SPELLINGS.items():
+        tree = ast.parse(text)
+        found[name] = _formula_tests(tree, _text_scope(text))
+    assert [name for name, functions in found.items() if not functions] == []
+    assert found['a function inside a function'] == {'near_ties.formula'}
+    other = (
+        'from napkin.core import expr as nodes\n'
+        'from napkin.engine.timeline.plan import FORMULA, STATE\n'
+        'def requested(value):\n'
+        '    return value.kind == FORMULA\n'
+        'def held(value):\n'
+        '    return value.kind == STATE and not value.boolean\n'
+        'def joined(value, parts):\n'
+        '    return nodes.boolean("and", parts) if value.kind == FORMULA else None\n'
+        # A record of a formula of numbers, and the evaluation of a value of any kind.
+        'def fitted(value, first):\n'
+        '    discrete = value.boolean or isinstance(first, bool)\n'
+        '    return value.kind == FORMULA and value.node is not None and not discrete\n'
+        'def evaluated(value, found):\n'
+        '    if value.kind != FORMULA:\n'
+        '        return None\n'
+        '    return bool(found) if value.boolean else float(found)\n'
+    )
+    assert _formula_tests(ast.parse(other), _text_scope(other)) == set()
 
 
 def _methods():
@@ -1182,6 +1443,29 @@ def _through(node, test, bound, seen=frozenset()):
     return False
 
 
+def _reaching(bound, test):
+    """The names of a function (`bound`, `_bound`) that are bound to a value that holds a node that
+    passes `test`, itself or through another such name: what `_through` follows, found once for the
+    function."""
+    found, changed = set(), True
+    while changed:
+        changed = False
+        for name, values in bound.items():
+            if name not in found and any(
+                test(each) or (isinstance(each, ast.Name) and each.id in found)
+                for value in values
+                for each in ast.walk(value)
+            ):
+                found.add(name)
+                changed = True
+    return found
+
+
+def _holds(node, test, reaching):
+    """Whether an expression holds a node that passes `test`, or a name of `reaching` (`_reaching`)."""
+    return any(test(each) or (isinstance(each, ast.Name) and each.id in reaching) for each in ast.walk(node))
+
+
 def _is(node, scope, value):
     """Whether a name or an attribute of a module (`scope`, its globals) is the object `value`."""
     return _resolved(node, scope) is value
@@ -1219,17 +1503,33 @@ CROSSING = 'the time at which a segment of a continuous field reaches a bound, w
 # steps that each takes and why.
 RESTARTS = {
     ('napkin/engine/timeline/held.py', 'HeldLines._restarted'): (
-        {'start', 'contact', 'reaches'},
+        {'start', 'reaches'},
         'the one restart of a line, for the lines and for a declared solver whose problem holds',
+    ),
+    ('napkin/engine/timeline/held.py', 'HeldLines._piece'): (
+        {'piece'},
+        'the piece of a line that starts again, which the recorder takes: for each held method',
+    ),
+    ('napkin/engine/timeline/held.py', 'HeldLines._contact'): (
+        {'contact'},
+        'the time at which a line that starts again reaches a bound: for each held method',
+    ),
+    ('napkin/engine/timeline/held.py', 'HeldLines._due'): (
+        {'due'},
+        'whether the run reaches the time of a contact, which is then due: for each held method',
     ),
     ('napkin/engine/timeline/lines.py', 'LineState.reaches'): (
         {'push'},
         'the step `reaches` itself: the entry of the line on the heap of the lines',
     ),
     ('napkin/engine/timeline/family.py', 'Family._start'): (
-        {'contact', 'push'},
+        {'push'},
         'a row of a family starts again: the first time at which a store of the row reaches its bound '
         'is due on the heap of the rows (`Family.due`), which `_RowLines` reads',
+    ),
+    ('napkin/engine/timeline/sparse.py', 'Sparse.finish'): (
+        {'piece'},
+        'the line of each kept store at the horizon where its set made no step: no line starts again',
     ),
     ('napkin/engine/continuous/kernels.py', 'affine_segment'): ({'contact'}, CROSSING),
     ('napkin/engine/continuous/kernels.py', 'compartment_solution'): ({'contact'}, CROSSING),
@@ -1250,7 +1550,11 @@ def _restart_steps(tree, scope):
     - 'reaches': that time is due (`LineState.reaches`), every attribute `reaches` in any context and
       every text 'reaches' (a method taken and called later, or asked for by its name);
     - 'push': an entry goes on a heap of due events by hand, a push (`heapq.heappush` under any name)
-      onto an attribute `due`, or onto a name that is bound to one in its function.
+      onto an attribute `due`, or onto a name that is bound to one in its function;
+    - 'due': whether the run reaches the time of a contact, a comparison with the time apart from the
+      horizon (`clock.apart(...horizon)`), itself or through a name that is bound to it;
+    - 'piece': the recorder takes the piece of the line of a store, a call `x.add(...)` of four
+      arguments whose first is a store (an item of `stores`) and whose last, the slope, is no number.
 
     `start` and `contact` are names that other objects have too (`Run.start`, a thread): their call is a
     step where it has the arguments of the step."""
@@ -1263,27 +1567,49 @@ def _restart_steps(tree, scope):
     def due(each):
         return isinstance(each, ast.Attribute) and each.attr == 'due'
 
+    def horizon(each):
+        return (
+            isinstance(each, ast.Call)
+            and getattr(each.func, 'attr', None) == 'apart'
+            and any(getattr(part, 'attr', None) == 'horizon' for arg in each.args for part in ast.walk(arg))
+        )
+
+    def store(each):
+        return isinstance(each, ast.Subscript) and getattr(each.value, 'attr', None) == 'stores'
+
     bindings = {}
     found = []
     for node, where, function, _ in _placed(tree):
         step = None
+        if id(function) not in bindings:
+            bindings[id(function)] = _bound(function)
         if (isinstance(node, ast.Attribute) and node.attr == 'reaches') or (
             isinstance(node, ast.Constant) and node.value == 'reaches' and id(node) not in told
         ):
             step = 'reaches'
+        elif isinstance(node, ast.Compare) and any(
+            _through(each, horizon, bindings[id(function)]) for each in (node.left, *node.comparators)
+        ):
+            step = 'due'
         elif isinstance(node, ast.Call) and node.args:
             callee = node.func
             if isinstance(callee, ast.Attribute) and arities.get(callee.attr) == len(node.args) + len(
                 node.keywords
             ):
                 step = callee.attr
-            elif any(_is(callee, scope, push) for push in PUSHES) or (
-                getattr(callee, 'attr', getattr(callee, 'id', None)) in {push.__name__ for push in PUSHES}
+            elif (
+                isinstance(callee, ast.Attribute)
+                and callee.attr == 'add'
+                and len(node.args) == 4
+                and _through(node.args[0], store, bindings[id(function)])
+                and not (isinstance(node.args[3], ast.Constant) and not isinstance(node.args[3].value, str))
             ):
-                if id(function) not in bindings:
-                    bindings[id(function)] = _bound(function)
-                if _through(node.args[0], due, bindings[id(function)]):
-                    step = 'push'
+                step = 'piece'
+            elif (
+                any(_is(callee, scope, push) for push in PUSHES)
+                or getattr(callee, 'attr', getattr(callee, 'id', None)) in {push.__name__ for push in PUSHES}
+            ) and _through(node.args[0], due, bindings[id(function)]):
+                step = 'push'
         if step is not None:
             found.append((node.lineno, where, step))
     return found
@@ -1310,6 +1636,14 @@ RESTART_SPELLINGS = {
     '    lines.start(s, value, t, slope)\n',
     'a contact by hand': 'def f(self, s, value, t, slope):\n'
     '    return self.faces.contact(s, value, slope, t, self.stores[s])\n',
+    # The steps that the restart of a row of a family wrote again before D9.
+    'the horizon by hand': 'def f(self, reach):\n    return reach <= self.run.clock.apart(self.plan.horizon)\n',
+    'the horizon through a name, turned over': 'def f(self, reach):\n'
+    '    last = self.run.clock.apart(self.plan.horizon)\n    if not last < reach:\n        return reach\n',
+    'the piece of a line by hand': 'def f(self, end, t):\n'
+    '    self.recorder.add(self.stores[end], t, float(self.y[end]), float(self.slope[end]))\n',
+    'the piece through a name': 'def f(self, end, t, rate):\n    name = self.stores[end]\n'
+    '    self.run.recorder.add(name, t, self.y[end], -rate)\n',
 }
 
 
@@ -1318,6 +1652,9 @@ def test_the_reader_of_the_restarts_sees_each_spelling():
     text = (
         'import heapq\n\n\ndef f(self, run, thread, values):\n    run.start()\n    thread.start()\n'
         '    heapq.heappush(self.schedule, values)\n    return self.start + values.reaches_by\n'
+        'def g(self, t, end):\n    if t <= self.run.clock.apart(t):\n        return self.limit\n'
+        '    self.recorder.add(self.stores[end], t, float(self.y[end]), 0.0)\n'
+        '    self.recorder.add(self.flows[end], t, 1.0, None)\n    self.seen.add(self.stores[end])\n'
     )
     assert _restart_steps(ast.parse(text), _text_scope(text)) == []
 
@@ -1326,11 +1663,21 @@ def test_the_reader_of_the_restarts_sees_each_spelling():
 
 # The words of the stop of a segment that makes no progress (`MovingTransfers._failed`).
 NO_PROGRESS_WORDS = 'the segment ends at its start'
+# The words of the kink where a request on the clock meets a hard limit on the clock (`_turn`).
+TURN_WORDS = 'a request that meets a hard limit on the clock'
 # The one use of each operation (`_shared_sites`): its home.
 SHARED_SITES = {
     ('napkin/engine/timeline/way.py', 'MovingTransfers._releases'): {'exits'},
     ('napkin/engine/timeline/way.py', 'MovingTransfers._clock_bounds'): {'flags'},
     ('napkin/engine/timeline/way.py', 'MovingTransfers._failed'): {'words'},
+    ('napkin/engine/timeline/way.py', 'MovingTransfers._switch_signs'): {'layers'},
+    ('napkin/engine/timeline/way.py', 'MovingTransfers._cases'): {'cases'},
+    ('napkin/engine/timeline/way.py', 'MovingTransfers._book'): {'book'},
+    ('napkin/engine/timeline/way.py', 'MovingTransfers._turn'): {'turn'},
+    ('napkin/engine/timeline/way.py', 'MovingTransfers._drifted'): {'drift'},
+    ('napkin/engine/timeline/way.py', 'MovingTransfers._record_pieces'): {'pieces'},
+    # A declared solver integrates its legs with its stores: the part of its state past them.
+    ('napkin/engine/timeline/declared.py', 'MovingDeclared._transfer_amount'): {'legs'},
     # `select_clocks` gives each leg the tests that it is given.
     ('napkin/engine/continuous/transfers.py', 'MovingAmounts.select_clocks'): {'clocks'},
 }
@@ -1364,32 +1711,100 @@ def _shared_sites(tree, scope, flags=None):
       the attribute `__getitem__` of a flag (an attribute that a `_held_flags` gives, `flags`) or of a
       name that is bound to one or to `self._held_flags()`;
     - 'words': a text with the words of the stop of a segment that makes no progress
-      (`NO_PROGRESS_WORDS`), in any case and spacing."""
+      (`NO_PROGRESS_WORDS`), in any case and spacing;
+    - 'layers': a walk of the layers of the switches of a set (`integrate.switch_layers`): a loop or a
+      comprehension over an attribute `switch_layers`, or over a name that is bound to one;
+    - 'cases': the case of a contact from its two sides (`surfaces.case`), under any name, or its name
+      as the text that `getattr` is given (a text 'case' is a word of other things too);
+    - 'book': the amounts of a step or a segment booked (`Way.accept_amounts`): the attribute
+      `accept_amounts` in any context, or its name as a text;
+    - 'turn': a text with the words of the kink where a request on the clock meets a hard limit on the
+      clock (`TURN_WORDS`), in any case and spacing;
+    - 'drift': arithmetic with the rate of the stores at the present state (`drift()`), the line that a
+      read an instant after a moment follows;
+    - 'pieces': the pieces of a step given to a recorder (`add_pieces`), in any context;
+    - 'legs': the amounts of the legs read from a state that holds them after the stores: a slice from
+      the count of the stores (`len` of `stores`, itself or through a name) to the end."""
+    from napkin.engine import surfaces
     from napkin.engine.continuous import integrate
 
     flags = _flag_names() if flags is None else flags
     told = _docstrings(tree)
     called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
+    asked = {
+        id(node.args[1])
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == 'getattr'
+        and len(node.args) > 1
+    }
 
     def flag(each):
         if isinstance(each, ast.Attribute) and each.attr in flags:
             return isinstance(each.value, ast.Name) and each.value.id == 'self'
         return isinstance(each, ast.Call) and getattr(each.func, 'attr', None) == '_held_flags'
 
-    bindings = {}
+    def layers(each):
+        return isinstance(each, ast.Attribute) and each.attr == 'switch_layers'
+
+    def drift(each):
+        return isinstance(each, ast.Call) and getattr(each.func, 'attr', None) == 'drift'
+
+    def stores(each):
+        return (
+            isinstance(each, ast.Call)
+            and isinstance(each.func, ast.Name)
+            and each.func.id == 'len'
+            and len(each.args) == 1
+            and getattr(each.args[0], 'attr', getattr(each.args[0], 'id', None)) == 'stores'
+        )
+
+    def spaced(text):
+        return ' '.join(text.lower().split())
+
+    bindings, reaching = {}, {}
     found = []
     for node, where, function, cls in _placed(tree):
         what = None
+        if id(function) not in bindings:
+            bindings[id(function)] = _bound(function)
+            reaching[id(function)] = {
+                test: _reaching(bindings[id(function)], test) for test in (layers, drift, stores)
+            }
         if isinstance(node, ast.Name | ast.Attribute) and (
             getattr(node, 'attr', getattr(node, 'id', None)) == 'exits_of_held_comparisons'
             or _is(node, scope, integrate.exits_of_held_comparisons)
         ):
             what = 'exits'
+        elif isinstance(node, ast.Name | ast.Attribute) and _is(node, scope, surfaces.case):
+            what = 'cases'
+        elif isinstance(node, ast.Attribute) and node.attr in ('accept_amounts', 'add_pieces'):
+            what = 'book' if node.attr == 'accept_amounts' else 'pieces'
+        elif isinstance(node, ast.For | ast.AsyncFor | ast.comprehension) and _holds(
+            node.iter, layers, reaching[id(function)][layers]
+        ):
+            what = 'layers'
+        elif isinstance(node, ast.BinOp) and _holds(node, drift, reaching[id(function)][drift]):
+            what = 'drift'
+        elif (
+            isinstance(node, ast.Slice)
+            and node.lower is not None
+            and node.upper is None
+            and _holds(node.lower, stores, reaching[id(function)][stores])
+        ):
+            what = 'legs'
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in told:
             if node.value == 'exits_of_held_comparisons':
                 what = 'exits'
-            elif NO_PROGRESS_WORDS in ' '.join(node.value.lower().split()):
+            elif node.value in ('accept_amounts', 'add_pieces') or (
+                node.value == 'case' and id(node) in asked
+            ):
+                what = {'case': 'cases', 'accept_amounts': 'book', 'add_pieces': 'pieces'}[node.value]
+            elif NO_PROGRESS_WORDS in spaced(node.value):
                 what = 'words'
+            elif TURN_WORDS in spaced(node.value):
+                what = 'turn'
         elif isinstance(node, ast.Call) and getattr(node.func, 'attr', None) in (
             'select_clocks',
             'selection',
@@ -1409,7 +1824,7 @@ def _shared_sites(tree, scope, flags=None):
             if _through(node.value, flag, bindings[id(function)]):
                 what = 'flags'
         if what is not None:
-            found.append((node.lineno, where, what))
+            found.append((getattr(node, 'lineno', None) or node.iter.lineno, where, what))
     return found
 
 
@@ -1447,6 +1862,35 @@ SHARED_SPELLINGS = {
     '    return list(exits(self.held_comparisons, self.factor, solution, start, end))\n',
     'the words of the stop again': "def stopped(why, said):\n    return f'{why}: the segment ends at its start, at {said}'\n",
     'the words in another case and spacing': "WORDS = 'The segment  ends at its start'\n",
+    # The copies of the layers of the switches and of the case of a contact that Sparse and a moving
+    # declared solver held before D9.
+    'the layers walked again': _MOVING + '    def signs(self, t, y):\n        found = {}\n'
+    '        for layer in self.switch_layers:\n            found.update(dict.fromkeys(layer, 0))\n'
+    '        return found\n',
+    'the layers through a name': _MOVING + '    def signs(self):\n        layers = self.switch_layers\n'
+    '        return [pair for layer in layers for pair in layer]\n',
+    'the case of a contact again': 'from napkin.engine.surfaces import case\n\n\ndef side(sides):\n'
+    '    return case(*sides)\n',
+    'the case under another name': 'from napkin.engine import surfaces as switches\n\n\ndef side(sides):\n'
+    '    found = switches.case\n    return found(*sides)\n',
+    'the case by its name': 'from napkin.engine import surfaces\n\n\ndef side(sides):\n'
+    "    return getattr(surfaces, 'case')(*sides)\n",
+    'the amounts booked again': _MOVING + '    def commit(self, start, end, amounts):\n'
+    '        self.accept_amounts(start, end, amounts)\n',
+    'the booking taken and called later': _MOVING + '    def commit(self, start, end, amounts):\n'
+    '        book = self.accept_amounts\n        book(start, end, amounts)\n',
+    'the words of the turn again': "def turn(at):\n    return at, 'A request that meets a hard limit on the clock', 'kink'\n",
+    'the line of the drift again': _MOVING + '    def level(self, k, t):\n'
+    '        return self.y[k] + (t - self.t) * self.drift()[k]\n',
+    'the drift through a name': _MOVING + '    def level(self, k, t):\n        rates = self.drift()\n'
+    '        return float(self.y[k] + rates[k] * (t - self.t))\n',
+    'the pieces given again': _MOVING + '    def record(self, pieces, recorder):\n'
+    '        for name, rows in pieces:\n            recorder.add_pieces(name, rows)\n',
+    # The copy of the amounts of the legs of a declared solver that its pending reads held after S11.
+    'the legs of a state again': _MOVING + '    def amounts(self, t):\n'
+    '        return self._dense(self.pending.solution, t)[len(self.stores) :]\n',
+    'the legs past a count through a name': _MOVING + '    def amounts(self, solution, t):\n'
+    '        count = len(self.stores)\n        state = solution(t)\n        return state[count:]\n',
 }
 
 
@@ -1456,6 +1900,11 @@ def test_the_reader_of_the_shared_operations_sees_each_spelling():
         '    def step(self, leg):\n        self.amounts.select_clocks(*self._clock_bounds())\n'
         '        self.selection = {}\n        order = sorted(self.stores, key=self.place.__getitem__)\n'
         "        return leg.selection(*self._clock_bounds()), order, 'the segment ends'\n"
+        '    def sides(self, t, sides):\n        layers = self.switch_layers\n'
+        '        found = self._switch_signs(t, sides, layers)\n        self._book(None, t, t)\n'
+        "        rate = self.drift()\n        return found, rate, 'a request that meets a limit', self.case, 'case'\n"
+        '    def held(self, y):\n        count = len(self.stores)\n'
+        '        return y[: len(self.stores)], y[count : count + 1], self._transfer_amount(None, 0, 1)\n'
     )
     assert _shared_sites(ast.parse(text), _text_scope(text)) == []
 

@@ -312,9 +312,7 @@ class ComponentWay(Sparse):
         if not isinstance(solution, (Affine, MatrixExponential)):
             super()._accept(solution, start, end)
         elif start < end:
-            if self.amounts.clocks:
-                self.amounts.select_clocks(*self._clock_bounds())
-            self.accept_amounts(start, end, self._transfer_amount(solution, start, end))
+            self._book(solution, start, end, marked=False)
 
     def _transfer_amount(self, solution, start, end):
         """What the legs carry from start to end inside a step: on a closed form, the integral of its
@@ -343,7 +341,7 @@ class ComponentWay(Sparse):
         if pending is not None and isinstance(pending[2], Affine):
             k = self.place[store]
             return float(pending[2].initial[k]), float(pending[2].slope[k]), float(pending[2].start)
-        return None
+        return super().linear(store)
 
     def _motion_of(self, output, rows, weights):
         """The motion of the weighted stores `rows` of the next step (`continuous/dense.py`): a line,

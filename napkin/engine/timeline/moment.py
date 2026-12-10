@@ -113,7 +113,7 @@ from ...program.refs import Distribution, Formula, Lookup, quoted
 from ..failures import InternalFault, Outside, SimulationError, kind_of
 from ..numerics import on_bound
 from .collections import kept, member_at
-from .plan import BACKWARD, FORMULA, FORWARD
+from .plan import BACKWARD, FORMULA, FORWARD, boolean_formula
 from .reads import decided, lazily
 
 _SETUP = 'setup'  # what a stop in the setup holds
@@ -1098,10 +1098,7 @@ def near_ties(
     definition = plan.values.get if definition is None else definition
 
     def formula(name):
-        value = definition(name)
-        if value is not None and value.kind == FORMULA and value.boolean and name not in frozen:
-            return value.node
-        return None
+        return boolean_formula(name, definition(name), frozen)
 
     def compared(part):
         """The answer of a chain of comparisons, whose near-ties join those of the condition."""

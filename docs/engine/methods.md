@@ -33,7 +33,9 @@ MovingDeclared) share `MovingTransfers` (`way.py`). The methods whose values hol
 stocks moves on a line, and the operations that only read the lines (`rate_at`, `linear`, `peek`,
 `timing_events`, and `cut`, which commits nothing) have one definition there. The state of the
 lines reads them in one place too (`held.HeldState`). Lines and Declared start a line again at
-one function (`HeldLines._restarted`).
+one function (`HeldLines._restarted`), and the family starts a row with its steps (`_piece`,
+`_contact`, `_due`). The amount that a connection carried has one definition there too
+(`_transferred`); each method gives the row and the rate of a connection (`_carried`).
 
 The engine terms on this page (connected set, segment, residue, switch) are defined in
 [README.md](README.md#engine-terms). The other terms are in
@@ -215,8 +217,9 @@ that form gives the segment, with no step of a solver (`ComponentWay._closed`):
    there binds through the segment.
 2. **Compartments.** When the moving stocks form a positive linear system of compartments, and no
    endpoint that the flows meet has a setting, the segment is the matrix exponential of the system
-   (`kernels.MatrixExponential`), exactly. A stock whose rate reads no stock is a line. The
-   exponential moves at most 100 stocks (`EXPONENTIAL_MOST_STORES` of `numerics.py`).
+   (`kernels.MatrixExponential`), exactly. A stock whose rate reads no stock is a line. No size of
+   the system decides it: the closed form holds at any number of stocks, as its mathematics does
+   (its cost: docs/design/measurements.md).
 
 A rate that reads only stocks that stay constant is constant. A stock stays constant where no flow
 that meets it can carry (`Classifier.carriers`). A flow whose rate is proved zero carries nothing,

@@ -10,7 +10,6 @@ from dataclasses import replace
 import pytest
 
 from napkin.engine import methods_for, read, run
-from napkin.engine.continuous import kernels
 from napkin.engine.continuous.kernels import Affine, MatrixExponential
 from napkin.engine.failures import SimulationError
 from napkin.engine.timeline import Plan, Run, dumps, loads, resume
@@ -357,32 +356,36 @@ tank:
     assert water.values == pytest.approx([9, 6], rel=1e-12)
 
 
-CHAIN = """scenario "A chain"
-    horizon 4 h
-a:
-    water: L = 10 L in [0 L,]
-    flow out: this.water -> b.water
-        request = formula(this.water / (1 h))
-b:
-    water: L = 0 L in [0 L,]
-    flow out: this.water -> SINK
-        request = formula(this.water / (2 h))
-"""
+def _chain(n):
+    """A chain of n compartments: each holds 10 L, and drains into the next (the last into SINK) at the
+    rate of its water over an hour. No store starts on its bound, so the whole run is one segment."""
+    lines = ['scenario "A chain"', '    horizon 2 h']
+    for k in range(n):
+        into = f's{k + 1}.water' if k + 1 < n else 'SINK'
+        lines += [
+            f's{k}:',
+            '    water: L = 10 L in [0 L,]',
+            f'    flow out: this.water -> {into}',
+            '        request = formula(this.water / (1 h))',
+        ]
+    return '\n'.join(lines) + '\n'
 
 
-@pytest.mark.parametrize('most', [2, 1])
-def test_the_exponential_of_a_closed_form_moves_at_most_its_number_of_stores(most, monkeypatch):
-    """b = 20 (e^(-t/2) - e^(-t)) L. The exponential moves both stores: Component takes it where it
-    may move two (`EXPONENTIAL_MOST_STORES`), and the loop integrates the segment where it may move
-    one."""
-    monkeypatch.setattr(kernels, 'EXPONENTIAL_MOST_STORES', most)
+@pytest.mark.parametrize('n', [2, 101])
+def test_a_closed_form_of_compartments_holds_at_any_number_of_stores(n, monkeypatch):
+    """Store k holds 10 e^(-t) (1 + t + ... + t^k / k!) L: each drains into the next at the rate 1/h, and
+    gets what the one before it gives. The closed form holds at any number of stores, as its
+    mathematics does: Component takes the exponential of a chain of 101 stores as it takes that of
+    two, and no size of the system decides it."""
     forms = spied(monkeypatch)
-    model = compile_text(CHAIN, UNITS)
+    model = compile_text(_chain(n), UNITS)
     record = run(model.program, model.configuration)
     assert record.failure is None, record.failure
-    assert forms == ([MatrixExponential] if most == 2 else [None])
-    (b,) = read(record, model.program, ['b.water'], [1, 2, 4])
-    assert b.values == pytest.approx([20 * (math.exp(-t / 2) - math.exp(-t)) for t in (1, 2, 4)], rel=1e-7)
+    assert forms == [MatrixExponential]
+    found = read(record, model.program, [f's{k}.water' for k in range(min(n, 4))], [1, 2])
+    for k, series in enumerate(found):
+        exact = [10 * math.exp(-t) * sum(t**j / math.factorial(j) for j in range(k + 1)) for t in (1, 2)]
+        assert series.values == pytest.approx(exact, rel=1e-7)
 
 
 PIPES = """scenario "Two pipes"

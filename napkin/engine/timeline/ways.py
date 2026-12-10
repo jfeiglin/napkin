@@ -743,10 +743,15 @@ class Ways:
             self.readers.setdefault(name, set()).add(key)
         return key
 
-    def _enrol(self, instance, keys):
-        """An instance holds its sets: the registries name it."""
+    def _held_by(self, instance, keys):
+        """The sets `keys` are held by `instance`: of a new instance, a restored one, and one that takes
+        the place of another (`replace`)."""
         for key in keys:
             self.sets[key] = (self.sets[key][0], instance)
+
+    def _enrol(self, instance, keys):
+        """An instance holds its sets: the registries name it."""
+        self._held_by(instance, keys)
         self.instances.append(instance)
         if instance.following:
             self.followers.add(instance.key)
@@ -789,7 +794,7 @@ class Ways:
         self.references = dict(references)
         self.last = {name: (signature, x) for name, signature, x in last}
         for name, basis in kept:
-            made = self.kept[name] = Solver(self.plan.configuration.budgets)
+            made = self._new_solver(name)
             if basis is not None:
                 made.basis = basis
 
@@ -801,8 +806,7 @@ class Ways:
         replaced = {self.instances[k]: instance for k, _, instance in cut}
         for k, keys, instance in cut:
             self.instances[k] = instance
-            for key in keys:
-                self.sets[key] = self.sets[key][0], instance
+            self._held_by(instance, keys)
         for key in self.followers:
             inputs = self.sets[key][1].following
             inputs.update((name, replaced[way]) for name, way in inputs.items() if way in replaced)
@@ -822,9 +826,13 @@ class Ways:
         """The `solve.Solver` that the run keeps for the declared solver `name`: made at its first
         solve, or for a checkpoint, and kept from one solve to the next."""
         kept = self.kept.get(name)
-        if kept is None:
-            kept = self.kept[name] = Solver(self.plan.configuration.budgets)
-        return kept
+        return self._new_solver(name) if kept is None else kept
+
+    def _new_solver(self, name):
+        """A new `solve.Solver` that the run keeps for the declared solver `name`: at its first solve
+        (`solver`), and for a checkpoint (`restore_solvers`)."""
+        made = self.kept[name] = Solver(self.plan.configuration.budgets)
+        return made
 
     def leave_problem(self, name, problems):
         """The last problems that a set of the declared solver `name` formed, by the kind of state

@@ -213,6 +213,28 @@ same script at `3cefe5f`, on a loaded machine of four cores: 1.83 to 2.09 s on C
 `record.fitted`, which evaluates the rates again at the points of the fit. Sparse uses the samples of
 its own steps (review e4 of [the audit](../audit/README.md)).
 
+## The cost of a closed form of compartments
+
+Until D9, a segment of Component took the exponential of its compartments only where it moved at
+most 100 stocks (`EXPONENTIAL_MOST_STORES`). The number came from two measured shapes: over 24 h on
+one thread, a chain of linear compartments ran faster on the integration loop than in closed form
+from about 140 stocks, and a fan of stocks that all read one from about 100. At 300 stocks of the
+chain, the closed form took 28 s and the loop 8 s.
+
+The engine does not use these numbers. The exponential of the m stocks that it moves costs about m³
+at each point at which the record reads it. The integration costs at most about n³ for n stocks at
+each factorization of the matrix of its step, and less where that matrix is sparse (a chain
+factorizes in about n). Which one is faster depends on how many points and steps a segment has,
+which the engine knows only after it makes the segment, on how sparse its matrix is, and on what one
+operation of each costs on the machine, which the engine does not measure. A limit of size, or a
+comparison of two counts of operations, would need a constant measured on cases. The closed form is
+exact, and the integration is within its tolerance ([change 10](decisions.md#change-10):
+defensibility comes before speed). So the closed form holds at any number of stocks. On the machine
+of that measurement, a chain of 300 compartments over 24 h takes about 28 s in place of 8 s. The
+time of a dense product depends on the threads of the linear algebra too: on a machine of four
+cores that other processes load, the exponential of 102 stocks took 1.4 ms on one thread of
+OpenBLAS and 218 ms on four, and a chain of 101 compartments over 2 h took about 70 s on four.
+
 ## A stock at its bound
 
 An experiment made a trigger wait for the solver to report that a stock reached its bound.

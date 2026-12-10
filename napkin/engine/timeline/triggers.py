@@ -163,9 +163,10 @@ from ..continuous.integrate import contact_band, switch_time
 from ..failures import InternalFault, SimulationError
 from ..locate import ARRIVAL, CROSSING, EXIT, Edge, Line, first_change, inverse_level, next_to_root
 from ..numerics import JUST_AFTER
+from .held import on_line
 from .kept import Kept, owners
 from .moment import Tx, in_unit, near_ties
-from .plan import FINISHED, FORMULA, MEMBERS, RATE
+from .plan import FINISHED, FORMULA, MEMBERS, RATE, boolean_formula
 from .reads import DRAWN, THE_WAYS, decided, lazily
 
 # The comparisons of `napkin/core/expr`, as functions of the difference of their sides and of the
@@ -402,10 +403,7 @@ class Triggers:
     def _formula(self, name):
         """The node of the boolean formula that a name of a condition reads through, or None: a name
         that an edit froze is the value that it has."""
-        found = self.plan.values.get(name)
-        if found is not None and found.kind == FORMULA and found.boolean and name not in self.run.frozen:
-            return found.node
-        return None
+        return boolean_formula(name, self.plan.values.get(name), self.run.frozen)
 
     def _part(self, t, node):
         """The answer at time t of a part of a condition that has no boolean structure."""
@@ -760,16 +758,10 @@ class Triggers:
 
     def _atoms_of(self, node, positive):
         """The computation of `_atoms`: each part through a boolean formula is one that it yields."""
-        found = self.plan.values
         if isinstance(node, nodes.Ref):
-            value = found.get(node.name)
-            if (
-                value is not None
-                and value.kind == FORMULA
-                and value.boolean
-                and node.name not in self.run.frozen
-            ):
-                return (yield self._atoms_of(value.node, positive))
+            formula = self._formula(node.name)
+            if formula is not None:
+                return (yield self._atoms_of(formula, positive))
             reduction = self.plan.collections.get(node.name)
             if reduction is not None and reduction.op in ('any', 'all'):
                 # `any` or `all` of yes/no values changes only where one of its members does: its
@@ -959,14 +951,9 @@ class Triggers:
         """Remove a held short-circuit prefix for this prediction. A discrete write
         rebuilds the prediction from the original expression and its full dependencies."""
         if isinstance(node, nodes.Ref):
-            found = self.plan.values.get(node.name)
-            if (
-                found is not None
-                and found.kind == FORMULA
-                and found.boolean
-                and node.name not in self.run.frozen
-            ):
-                return (yield self._reachable(found.node, assertion))
+            formula = self._formula(node.name)
+            if formula is not None:
+                return (yield self._reachable(formula, assertion))
         if assertion and isinstance(node, nodes.Unary) and node.op == 'not':
             return nodes.unary('not', (yield self._reachable(node.operand, assertion)))
         if assertion and isinstance(node, nodes.IfElse):
@@ -1313,7 +1300,7 @@ class Triggers:
         def motion(s, e):
             found = Motion()
             for weight, level, rate, since in lines:
-                found += dense.line(weight * (level + rate * (s - since)), weight * rate, e - s)
+                found += dense.line(weight * on_line(level, rate, since, s), weight * rate, e - s)
             for piece in moved:
                 found += piece(s, e)
             return found

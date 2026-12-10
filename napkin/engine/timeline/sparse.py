@@ -93,14 +93,12 @@ from ..surfaces import (
     Parts,
     Rest,
     Slope,
-    case,
     control,
     difference,
     equivalent_control,
     held_flags,
     held_nets,
     leaving,
-    on_switch,
     stepping,
 )
 from ..surfaces import text as switch_text
@@ -748,7 +746,7 @@ class _Near:
     """The evaluations of `names` of a vector, with its installed branches, at times and states near those
     of the first (`steady`): each keeps the values of the first that read no store that moved from its
     state, nor the time (`Vector.steady`), as the reads of a step of the solver keep them, bit for bit.
-    A probe of a decision moves few stores of the state where it starts (`Sparse._contacts`)."""
+    A probe of a decision moves few stores of the state where it starts (`Sparse._fields`)."""
 
     __slots__ = ('first', 'names', 'state', 'vector')
 
@@ -1927,47 +1925,38 @@ class Sparse(MovingTransfers, Way):
         (`rest`), from the state at its start (`surfaces.py`), layer by layer: the inner switches first,
         whose sides the outer ones read (`integrate.switch_layers`). A fixed clock holds the side that it
         gives (`clocks`). Off its band, a switch takes the side where it is; a contact takes the case of
-        its rates of change on its two sides (`_contacts`), and several at rest take the answer of their
-        equivalent control (`surfaces.equivalent_control`). A switch at which a rate steps (`jumps`) is
+        its rates of change on its two sides (`MovingTransfers._cases`, along `_fields`), and several at
+        rest take the answer of their equivalent control (`surfaces.equivalent_control`): the layers are
+        walked by `MovingTransfers._switch_signs`. A switch at which a rate steps (`jumps`) is
         a contact only on the switch: where its two sides are equal to their roundoff
         (`surfaces.on_switch`), where the step before located it (`contacted`), or where the segment
         before rests on it (`rested`). Elsewhere in its band it holds its band, as its comparison does
         there, to its first exit (the band rule, docs/language/numerics.md). The entries of the trace of
         the rests, with α, and of the repelling switches go to `noted`. A switch that the state cannot
         read is one that the segment does not read."""
-        t, comparisons = self.t, self.plan.units.comparisons
+        t = self.t
         trial = self.faces.trial(self.y)
         signs, resting, self.noted = dict(clocks), [], []
         self.choose(signs)
         self.held_comparisons = self._held_comparisons(t, trial)
-        for layer in self.switch_layers:
-            side = self._side(t, trial)
-            contacts = []
-            for pair in layer:
-                if pair in clocks:
-                    continue
-                try:
-                    values = side(pair[0]), side(pair[1])
-                    if not (math.isfinite(values[0]) and math.isfinite(values[1])):
-                        continue
-                    sign = integrate.comparison_side(pair, side, comparisons, values)
-                except failures.UNREAD:
-                    continue
-                if sign:
-                    signs[pair] = sign
-                elif pair in self.jumps and not (
-                    pair in self.contacted or pair in rested or on_switch(pair, values, comparisons)
-                ):
-                    signs[pair] = 0
-                else:
-                    contacts.append(pair)
-            for pair, (found, minus, plus) in self._contacts(contacts, signs, trial).items():
-                if found == REPEL:
-                    self.noted.append((pair, 'repel', {'sides': (minus, plus)}))
-                if found == REST:
-                    resting.append(pair)
-                signs[pair] = 0 if found in (REST, REPEL) else found
-            self.choose(signs)
+
+        def cased(pair, found, minus, plus):
+            if found == REPEL:
+                self.noted.append((pair, 'repel', {'sides': (minus, plus)}))
+            if found == REST:
+                resting.append(pair)
+            return 0 if found in (REST, REPEL) else found
+
+        self._switch_signs(
+            t,
+            trial,
+            signs,
+            clocks,
+            lambda pair: pair in self.contacted or pair in rested,
+            self.choose,
+            lambda: self._fields(trial),
+            cased,
+        )
         self.signs = signs
         if resting:
             self.rest = Rest(resting, signs)
@@ -1979,18 +1968,14 @@ class Sparse(MovingTransfers, Way):
                     (pair, 'rest', {'alpha': float(self.rest.alpha[i]), 'sides': (minus, plus)})
                 )
 
-    def _contacts(self, contacts, signs, trial):
-        """The case of each switch of `contacts` (`surfaces.case`), with its σ− and σ+: its rates of change
-        along the field with it on its lower side and on its upper side, the other contacts on the sides
-        of their thresholds and the other switches on `signs`, each with the change of the switch over a
-        short time along that field (`surfaces.leaving`). A switch whose rates do not step (of `min`,
-        `max`, `clip` or `abs`) gives one rate on its two sides at the switch, so both hold: it takes the
-        side to which the field moves it, or its band where it moves to neither. These switches share one
-        field, with every contact on the side of its threshold. A switch whose change the state cannot
-        read there (a formula with no value at a state of the short time) has no case: the segment reads
-        its comparison at each state."""
-        found, t, unread = {}, self.t, set()
-        threshold = dict.fromkeys(contacts, 0)
+    def _fields(self, trial):
+        """The field along which the contacts of a layer find their cases (`MovingTransfers._cases`):
+        (along, the switches whose change the state cannot read there, the errors of such a read).
+        `along(pairs)` gives the change of each switch over a short time along the field from the trial
+        state, with the switches on the signs that `choose` installed (`surfaces.leaving`). A switch
+        whose change the state cannot read there (a formula with no value at a state of the short time)
+        joins the second."""
+        t, unread = self.t, set()
 
         def slope(pair, side_at):
             def changes(at, y, rates):
@@ -2024,27 +2009,7 @@ class Sparse(MovingTransfers, Way):
             ways = leaving(slopes, rates, t, trial, rates(t, trial))
             return dict(zip(pairs, ways, strict=True))
 
-        steady = [pair for pair in contacts if pair not in self.jumps]
-        if steady:
-            self.choose({**signs, **threshold})
-            try:
-                for pair, (way, (sigma, _)) in along(steady).items():
-                    found[pair] = way, sigma, sigma
-            except failures.UNREAD:
-                pass
-        for pair in contacts:
-            if pair not in self.jumps:
-                continue
-            sides = []
-            try:
-                for side in (-1, 1):
-                    self.choose({**signs, **threshold, pair: side})
-                    sides.append(along([pair])[pair])
-            except failures.UNREAD:
-                continue
-            (_, (minus, _)), (_, (plus, _)) = sides
-            found[pair] = case(*sides), minus, plus
-        return {pair: value for pair, value in found.items() if pair not in unread}
+        return along, unread, failures.UNREAD
 
     def _held_flags(self):
         return self.lower_flags, self.upper_flags
@@ -2755,12 +2720,7 @@ class Sparse(MovingTransfers, Way):
         if not self.has_unrecorded(t):
             return
         t = min(t, self.t)
-        live = recorder is None or recorder is self.recorder
-        target = self.recorder if live else recorder
-        for name, rows in self.trajectory_rows(t):
-            target.add_pieces(name, rows)
-        if live:
-            self.recorded_through = float(t)
+        self._record_pieces(self.trajectory_rows(t), float(t), recorder)
 
     def record_accepted(self, t):
         """At a failure at time t, once the step is booked to t (`Ways.record_accepted`): record the
@@ -3079,7 +3039,7 @@ class Sparse(MovingTransfers, Way):
         # A kink that the step reads before a turn comes first; the turn itself has its exact time.
         found = self._arrival(solution, start, end if turn is None else math.nextafter(turn, start), reads)
         if found is None and turn is not None:
-            found = turn, 'a request that meets a hard limit on the clock', loop.KINK
+            found = self._turn(turn)
         if found is not None:
             self.kink_cut = start, found[0]
             yield found
@@ -3147,10 +3107,7 @@ class Sparse(MovingTransfers, Way):
 
     def _accept(self, solution, start, end):
         if self.stores and start < end:
-            if self.amounts.clocks:
-                self.amounts.select_clocks(*self._clock_bounds())
-            self.accept_amounts(start, end, self._transfer_amount(solution, start, end))
-            self.mark_rates(solution, start, end)
+            self._book(solution, start, end)
 
     def _pending_end(self):
         return self.pending[1]
@@ -3378,7 +3335,7 @@ class Sparse(MovingTransfers, Way):
         step is made (at a moment), along the store's present rate (`drift`)."""
         k = self.place[store]
         if self.pending is None and t > self.t:
-            return float(self.y[k] + (t - self.t) * self.drift()[k])
+            return self._drifted(k, t)
         return float(self._step_state(t)[k])
 
     def drift(self):
@@ -3401,9 +3358,9 @@ class Sparse(MovingTransfers, Way):
                 self._start()  # the rates that the next step starts with
             return float(self._read_values(t, y)[0][self.rate_rows[name]])
 
-    def linear(self, store):
-        """A store of the sparse integrator moves on a curve."""
-        return None
+    def _present_state(self):
+        """The state of the stores, as the step stands."""
+        return self.y
 
     def breaks(self, start, end):
         """None: the next step of the solver is one form, the cubic of its dense output."""

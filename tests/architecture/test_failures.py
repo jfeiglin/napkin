@@ -421,10 +421,6 @@ PLAIN = {
         'ValueError, LookupError: a read of a kept problem that fails at the new time gives up the kept '
         'problem, and the problem is formed again, which raises the same error with its words'
     ),
-    'napkin/engine/timeline/floors.py::UNRESOLVED': (
-        'KeyError, LookupError, ValueError: resolving a path or a read on a member that no occurrence '
-        'holds yet raises them, and such a read counts with the size of its unit'
-    ),
 }
 
 

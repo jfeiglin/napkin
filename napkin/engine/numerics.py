@@ -126,15 +126,6 @@ EPSILON = float(np.finfo(float).eps)
 PROOF_HALVINGS = 4
 """The most halvings of a step's proof cell before the rate guard retries the physical step."""
 
-# The closed forms of a component (`continuous.kernels`).
-
-# The exponential of n stores costs about n^3, and the record reads it at each point of each fit. Over
-# 24 h on one thread, a chain of linear compartments ran faster on the integration loop than in closed
-# form from about 140 stores, and a fan of stores that all read one from about 100; at 300 stores of
-# the chain the closed form took 28 s and the loop 8 s. The loop runs a segment that would move more.
-EXPONENTIAL_MOST_STORES = 100
-"""The most stores that the exponential of a closed form moves (`kernels.compartment_solution`)."""
-
 # Conditions and their crossings (`timeline.triggers`).
 
 DIFFERENCE_ROUNDOFF = 64 * sys.float_info.epsilon
@@ -154,6 +145,12 @@ QUADRATURE_RELATIVE = 1e-13
 """The relative tolerance of the quadrature of a rate over a step (`transfers.certified_amount`)."""
 QUADRATURE_PIECES = 50
 """The most pieces of that quadrature, and two more for each break point inside the step (`limit` of quad)."""
+GAUSS_POINTS = 24
+"""The points of the Gauss rule that measures the amount of a rate on the clock (`transfers._gauss_rule`)."""
+GAUSS_EXACT_DEGREE = 2 * GAUSS_POINTS - 1
+"""The degree to which that rule is exact, as n points are to 2n - 1: no higher polynomial is expanded."""
+EXACT_POWER_MOST = 1024
+"""The largest whole power that a polynomial on the clock takes exactly (`transfers._clock_polynomial`)."""
 EXPONENT_SERIES = 1e-3
 """Below this size of their exponent, the integrals of exp over a piece take their series (`dense`)."""
 EXP_FINITE = 709.0
@@ -161,6 +158,8 @@ EXP_FINITE = 709.0
 
 # The location of a contact (`locate`).
 
+RADAU_SHORTEST_SPACINGS = 10
+"""SciPy's Radau makes no step shorter than this many spacings of the floats at its time (`shortest_step`)."""
 SHORT_ROOT_TOLERANCE = np.finfo(float).tiny
 """The absolute tolerance of the root search of a short interval from the time 0 (`locate._root`)."""
 TURN_ROUNDOFF = 8 * EPSILON
@@ -205,6 +204,8 @@ SHARING_EXACT_PART = 1e-9
 # limit, the part takes the state that its sweeps reach, with a note (`sharing._swept`).
 SHARING_SEARCH = 5000
 """The most steps of the exact search of rule E of one part (`sharing._Search`)."""
+OPEN_DIRECTION_STEP = 1000
+"""How far out a point of a set of sides goes along each axis from the middle of its corners (`_points`)."""
 # No float holds the served fraction of a smaller request (one over it overflows), and only underflow
 # makes one, such as the request of a rate that decays toward zero over a long run (9 e^-t L/h at
 # 708 h). Nor does it size a part.
@@ -269,6 +270,10 @@ ANSWER_CHECK = 1e-6
 
 FIT_DEGREE = 8
 """The degree of the Chebyshev fit of a piece of a recorded value."""
+FIT_LINE_PARTS = 16
+"""A series each of whose higher terms is within this part of its allowance is a line (`record._piece`)."""
+LAG_GAUSS_POINTS = FIT_DEGREE // 2 + 1
+"""The points of the Gauss rule of the mean of a lag: exact on a piece of a fit, to degree 2n - 1."""
 FIT_SHORTEST = 1e-9
 """A piece shorter than this, in hours, is not cut again: it holds what the fit gives."""
 FIT_RELATIVE = 1e-12
@@ -293,6 +298,8 @@ SEAM_ROUNDOFF = 1e-12
 
 TAIL_DEPTH = 50.0
 """A tail's density counts until it falls by e^-TAIL_DEPTH: no moment then changes by a part in 1e20."""
+TAIL_GAUSS_POINTS = 64
+"""The points of the Gauss rule of the moments of a normal truncated to an interval (`chance._tail`)."""
 SERIES_DONE = 1e-17
 """A series of a moment of a distribution ends at a term below this part of its sum (`chance._excess`)."""
 

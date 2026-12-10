@@ -75,11 +75,13 @@ from ..program import parts as p
 from ..program.proofs import Change, Part, Proofs, kind_of
 from ..program.record import Key, Unavailable
 from .failures import NoValue
+from .numerics import LAG_GAUSS_POINTS
 from .timeline.plan import FORMULA, name_of
 from .timeline.record import Reader, declaration, declared, in_unit, key_of
 
-# Gauss-Legendre points and weights on [-1, 1]: five points integrate a polynomial of degree 9 exactly.
-_POINTS, _WEIGHTS = np.polynomial.legendre.leggauss(5)
+# Gauss-Legendre points and weights on [-1, 1]: n points integrate a polynomial of degree 2n - 1 exactly,
+# so they integrate a piece of a fit exactly (`LAG_GAUSS_POINTS`).
+_POINTS, _WEIGHTS = np.polynomial.legendre.leggauss(LAG_GAUSS_POINTS)
 
 
 @dataclass(frozen=True)

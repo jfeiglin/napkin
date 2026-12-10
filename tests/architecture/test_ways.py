@@ -24,15 +24,17 @@ a test chooses the method of a set through its configuration (`Configuration.met
 The methods that move share a class (`MovingTransfers`). What they share has one definition there
 (`SHARED`), and a method gives its own part of one at a hook: a test fails when a class of a method
 that moves defines one of them again, or takes one from another class than `MovingTransfers` (a class
-before it among its bases). The methods whose values hold between moments share a class too
-(`held.HeldLines`), with one definition of each operation that only reads the lines of their stores
-(`HELD`): a test fails when a class of such a method defines one of them or takes one from another
-class, but the one class that extends one (`EXTENDED`) and calls the shared definition. The state of
-their lines (`held.HeldState`) reads a line with one definition of each reader (`value`, `values`,
-`line`, `prune`, `peek`), which no class that derives from it defines again or takes from another
-class; the arithmetic of a line (two of its value, rate and start in one expression) is in those
-readers only. (That a function calls a shared operation and does not write its body again is a rule
-of `tests/architecture/test_single_homes.py`.)
+before it among its bases), but the one class that extends one (`MOVING_EXTENDED`) and calls the
+shared definition. The methods whose values hold between moments share a class too
+(`held.HeldLines`), with one definition of each operation that only reads the lines of their stores,
+and of the amount of a connection (`HELD`): a test fails when a class of such a method defines one of
+them or takes one from another class, but the one class that extends one (`EXTENDED`) and calls the
+shared definition. The state of their lines (`held.HeldState`) reads a line with one definition of
+each reader (`value`, `values`, `line`, `prune`, `peek`), which no class that derives from it defines
+again or takes from another class; the arithmetic of a line (two of its value, rate and start in one
+expression) has one home (`held.on_line`), which those readers call, and no other function writes it.
+(That a function calls a shared operation and does not write its body again is a rule of
+`tests/architecture/test_single_homes.py`.)
 """
 
 import ast
@@ -48,7 +50,7 @@ import pytest
 
 from napkin.engine import methods_for
 from napkin.engine.timeline import Plan, Run, dumps, loads
-from napkin.engine.timeline.held import HeldState
+from napkin.engine.timeline.held import HeldState, on_line
 from napkin.engine.timeline.saved import save
 from napkin.engine.timeline.way import MovingTransfers, Way
 from napkin.engine.timeline.ways import WAYS
@@ -83,10 +85,21 @@ SHARED = (
     '_clock_bounds',
     '_pending_amount',
     'incoming_level',
+    '_switch_signs',
+    '_cases',
+    '_book',
+    '_turn',
+    '_drifted',
+    '_record_pieces',
+    'linear',
 )
-# The operations of a method that only read the lines of its stores: the methods whose values hold
-# between moments have one definition of each, in the class that they share.
-HELD = ('level_at', 'rate_at', 'linear', 'peek', 'timing_events', 'cut')
+# The one class of a method that moves which extends an operation of `SHARED`, and why: its own
+# definition calls the shared one (`super()`) for what it shares.
+MOVING_EXTENDED = {'linear': ('ComponentWay', 'a closed form of constant rates gives each store its line')}
+# The operations of a method that only read the lines of its stores, and the amount of a connection
+# on them: the methods whose values hold between moments have one definition of each, in the class
+# that they share.
+HELD = ('level_at', 'rate_at', 'linear', 'peek', 'timing_events', 'cut', '_transferred')
 # The one class of a method that holds which extends an operation of `HELD`, and why: its own
 # definition calls the shared one (`super()`) for what it shares.
 EXTENDED = {'level_at': ('DeclaredWay', 'a result of the solver, which no line holds, has its value')}
@@ -135,12 +148,14 @@ RUNS = (
 
 
 def _ways():
-    """Each class of a method, and the classes that the methods share, from `Way` on."""
+    """Each class of a method, and the classes that the methods share, from `Way` on: once each, also
+    a class with two of them among its bases (`Sparse`)."""
     found, todo = [], [Way]
     while todo:
         cls = todo.pop()
-        found.append(cls)
-        todo.extend(cls.__subclasses__())
+        if cls not in found:
+            found.append(cls)
+            todo.extend(cls.__subclasses__())
     return found
 
 
@@ -192,14 +207,15 @@ def test_the_rates_at_a_state_leave_an_instance_and_its_run_as_they_were(method)
     assert read.resume() == unread.resume()
 
 
-def _home(cls, name, shared):
+def _home(cls, name, shared, extensions=None):
     """The class whose definition of an operation `name` a class uses: the class that extends it
-    (`EXTENDED`), where the class is or derives from that one, else the class that the methods share."""
-    extended = EXTENDED.get(name, (None,))[0]
+    (`extensions`, else `EXTENDED`), where the class is or derives from that one, else the class that
+    the methods share."""
+    extended = (EXTENDED if extensions is None else extensions).get(name, (None,))[0]
     return next((each for each in cls.__mro__ if each.__name__ == extended), shared)
 
 
-def _taken_elsewhere(classes, names, shared):
+def _taken_elsewhere(classes, names, shared, extensions=None):
     """(class, name) of each operation of `names` that a class takes from another definition than its
     home (`_home`): what the class uses (`inspect.getattr_static`), its own definition or one of a class
     before the shared class among its bases."""
@@ -207,7 +223,7 @@ def _taken_elsewhere(classes, names, shared):
         (cls.__name__, name)
         for cls in classes
         for name in names
-        if inspect.getattr_static(cls, name) is not vars(_home(cls, name, shared))[name]
+        if inspect.getattr_static(cls, name) is not vars(_home(cls, name, shared, extensions))[name]
     ]
 
 
@@ -228,11 +244,16 @@ def test_the_methods_that_move_define_each_shared_operation_one_time():
     moving = [cls for cls in _ways() if issubclass(cls, MovingTransfers)]
     methods = {way.method for way in WAYS.values() if way.moves}
     assert methods and methods == {way.method for way in WAYS.values() if way in moving}
-    homes = {name: [cls.__name__ for cls in moving if name in vars(cls)] for name in SHARED}
-    assert homes == {name: [MovingTransfers.__name__] for name in SHARED}
-    assert _taken_elsewhere(moving, SHARED, MovingTransfers) == []
+    homes = {name: sorted(cls.__name__ for cls in moving if name in vars(cls)) for name in SHARED}
+    one = MovingTransfers.__name__
+    extended = {name: owner for name, (owner, _) in MOVING_EXTENDED.items()}
+    assert homes == {name: sorted({one, extended.get(name, one)}) for name in SHARED}
+    assert _taken_elsewhere(moving, SHARED, MovingTransfers, MOVING_EXTENDED) == []
     for name in SHARED:
         assert name not in MovingTransfers.__abstractmethods__
+    for name, owner in extended.items():
+        (cls,) = [cls for cls in moving if cls.__name__ == owner]
+        assert _calls_super(vars(cls)[name], name), (owner, name)
 
 
 def test_the_methods_that_hold_define_each_operation_that_reads_their_lines_one_time():
@@ -285,51 +306,201 @@ def _line_parts():
 
 def _line_arithmetic(tree, parts):
     """(line, where) of each arithmetic expression of a module that reads two parts of the line of a
-    store (`parts`): the attributes, or names that its function binds to them, also by the unpacking of
-    a line that a reader gives (`x.line(s)`, `x.linear(name)`, in the order of `parts`)."""
+    store (`parts`): the attributes, or names that its function (or a function around it) binds to
+    them. A name is bound by an assignment (also annotated, augmented or in an expression `:=`) and by
+    the target of a `for`, of a comprehension or of a `with`. A line that a reader gives (`x.line(s)`,
+    `x.linear(name)`) is a sequence of the parts in the order of `parts`; a tuple or a list is the
+    sequence of its elements (a starred one gives its own elements); a target unpacks a sequence, and
+    an index of a name bound to one reads its element. A list that a sequence is added to (`append`),
+    or that is written with sequences, holds rows of them, and the target of a loop over it unpacks a
+    row. A name bound to sequences of two lengths (one that grows through itself, `x = (*x, y)`) holds
+    a sequence of no known length (a tuple of one set): each of its elements holds the parts of all."""
     found = []
 
-    def read(node, names):
-        attributes = {each.attr for each in ast.walk(node) if isinstance(each, ast.Attribute)}
-        return (attributes & set(parts)).union(
-            *(names.get(each.id, ()) for each in ast.walk(node) if isinstance(each, ast.Name))
-        )
+    def at(sequence, k):
+        """The parts of the element k of a sequence."""
+        if isinstance(sequence, tuple):
+            return sequence[0]
+        return sequence[k] if -len(sequence) <= k < len(sequence) else set()
 
-    def bound(function):
-        names = {}
-        for node in ast.walk(function):
-            if not isinstance(node, ast.Assign):
+    def walk(node):
+        """The nodes of an expression, but the arguments of a call of the home (`held.on_line`), whose
+        value is on the line, no part of it."""
+        todo = [node]
+        while todo:
+            each = todo.pop()
+            yield each
+            callee = getattr(each, 'func', None)
+            if getattr(callee, 'id', getattr(callee, 'attr', None)) != on_line.__name__:
+                todo.extend(ast.iter_child_nodes(each))
+
+    def read(node, state):
+        names, sequences, _ = state
+        taken = set()
+        for each in walk(node):
+            if isinstance(each, ast.Attribute) and each.attr in parts:
+                taken.add(each.attr)
+            elif isinstance(each, ast.Name):
+                taken |= names.get(each.id, set())
+            elif (
+                isinstance(each, ast.Subscript)
+                and isinstance(each.value, ast.Name)
+                and isinstance(each.slice, ast.Constant)
+                and isinstance(each.slice.value, int)
+            ):
+                taken |= at(sequences.get(each.value.id, []), each.slice.value)
+        return taken
+
+    def elements(node, state):
+        """The parts of each element of a sequence that an expression gives, or None."""
+        if isinstance(node, ast.Call) and getattr(node.func, 'attr', None) in ('line', 'linear'):
+            return [{part} for part in parts]
+        if isinstance(node, ast.Tuple | ast.List):
+            given, known = [], True
+            for each in node.elts:
+                inner = elements(each.value, state) if isinstance(each, ast.Starred) else None
+                known = known and not isinstance(inner, tuple)
+                given += list(inner) if inner is not None else [read(each, state)]
+            return given if known else (set().union(*given),)
+        if isinstance(node, ast.Name):
+            return state[1].get(node.id)
+        return None
+
+    def merged(old, new):
+        if old is None:
+            return tuple(set(each) for each in new) if isinstance(new, tuple) else [set(each) for each in new]
+        if isinstance(old, tuple) or isinstance(new, tuple) or len(old) != len(new):
+            return (set().union(*old, *new),)
+        return [a | b for a, b in zip(old, new, strict=True)]
+
+    def rows_of(node, state):
+        """The parts of each element of the rows that a loop over an expression takes, or None."""
+        if isinstance(node, ast.Name):
+            return state[2].get(node.id)
+        if isinstance(node, ast.Tuple | ast.List | ast.Set):
+            given = None
+            for each in node.elts:
+                inner = elements(each, state)
+                if inner is not None:
+                    given = merged(given, inner)
+            return given
+        if isinstance(node, ast.ListComp | ast.GeneratorExp | ast.SetComp):
+            return elements(node.elt, state)
+        return None
+
+    def scalar(target, taken, state):
+        if isinstance(target, ast.Starred):
+            target = target.value
+        if isinstance(target, ast.Name):
+            state[0].setdefault(target.id, set()).update(taken)
+        elif isinstance(target, ast.Tuple | ast.List):
+            for each in target.elts:
+                scalar(each, taken, state)
+
+    def unpack(target, given, state):
+        """Bind a target to the parts of the elements of a sequence (`given`)."""
+        if isinstance(target, ast.Name):
+            state[1][target.id] = merged(state[1].get(target.id), given)
+            return
+        if not isinstance(target, ast.Tuple | ast.List):
+            return
+        elts = target.elts
+        if isinstance(given, tuple):
+            for each in elts:
+                scalar(each, given[0], state)
+            return
+        star = next((k for k, each in enumerate(elts) if isinstance(each, ast.Starred)), len(elts))
+        tail = len(elts) - star - 1
+        for k, each in enumerate(elts):
+            if k < star:
+                place = k
+            elif k > star:
+                place = len(given) - (len(elts) - k)
+            else:
+                scalar(each, set().union(*given[star : len(given) - tail]), state)
                 continue
-            for target in node.targets:
-                if isinstance(target, ast.Tuple) and isinstance(node.value, ast.Tuple):
-                    pairs = [
-                        (each, read(part, {}))
-                        for each, part in zip(target.elts, node.value.elts, strict=False)
-                    ]
-                elif isinstance(target, ast.Tuple) and getattr(
-                    getattr(node.value, 'func', None), 'attr', None
-                ) in ('line', 'linear'):
-                    pairs = [(each, {part}) for each, part in zip(target.elts, parts, strict=False)]
-                else:
-                    pairs = [(target, read(node.value, {}))]
-                for name, found_parts in pairs:
-                    if isinstance(name, ast.Name):
-                        names.setdefault(name.id, set()).update(found_parts)
-        return names
+            scalar(each, given[place] if 0 <= place < len(given) else set(), state)
 
-    def visit(node, where, names):
+    def bind(target, value, state):
+        given = elements(value, state)
+        if given is not None:
+            unpack(target, given, state)
+        else:
+            scalar(target, read(value, state), state)
+        rows = rows_of(value, state)
+        if rows is not None and isinstance(target, ast.Name):
+            state[2][target.id] = merged(state[2].get(target.id), rows)
+
+    def loop(target, iterated, state):
+        rows = rows_of(iterated, state)
+        if rows is not None:
+            unpack(target, rows, state) if not isinstance(target, ast.Name) else scalar(
+                target, set().union(*rows), state
+            )
+        else:
+            scalar(target, read(iterated, state), state)
+
+    def learn(function, state):
+        for node in ast.walk(function):
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    bind(target, node.value, state)
+            elif isinstance(node, ast.AnnAssign | ast.AugAssign | ast.NamedExpr) and node.value is not None:
+                bind(node.target, node.value, state)
+            elif isinstance(node, ast.For | ast.AsyncFor | ast.comprehension):
+                loop(node.target, node.iter, state)
+            elif isinstance(node, ast.withitem) and node.optional_vars is not None:
+                bind(node.optional_vars, node.context_expr, state)
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == 'append'
+                and isinstance(node.func.value, ast.Name)
+                and node.args
+            ):
+                inner = elements(node.args[0], state)
+                if inner is not None:
+                    name = node.func.value.id
+                    state[2][name] = merged(state[2].get(name), inner)
+
+    def snapshot(state):
+        return [
+            {
+                name: sorted(value)
+                if isinstance(value, set)
+                else (isinstance(value, tuple), [sorted(each) for each in value])
+                for name, value in table.items()
+            }
+            for table in state
+        ]
+
+    def bound(function, around):
+        """The names that a function binds to parts, with those of the functions around it: what it
+        learns from its bindings, again until it learns nothing more."""
+        state = (
+            {name: set(value) for name, value in around[0].items()},
+            {name: [set(each) for each in value] for name, value in around[1].items()},
+            {name: [set(each) for each in value] for name, value in around[2].items()},
+        )
+        while True:
+            before = snapshot(state)
+            learn(function, state)
+            if snapshot(state) == before:
+                return state
+
+    def visit(node, where, state):
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
             where = f'{where}.{node.name}' if where else node.name
             if not isinstance(node, ast.ClassDef):
-                names = bound(node)
+                state = bound(node, state)
         if isinstance(node, ast.BinOp):
-            if len(read(node, names)) > 1:
+            if len(read(node, state)) > 1:
                 found.append((node.lineno, where))
             return
         for child in ast.iter_child_nodes(node):
-            visit(child, where, names)
+            visit(child, where, state)
 
-    visit(tree, '', {})
+    visit(tree, '', ({}, {}, {}))
     return found
 
 
@@ -340,7 +511,10 @@ def test_the_arithmetic_of_a_line_is_in_the_readers_of_the_lines_only():
     for path in sorted((ROOT / 'napkin' / 'engine').rglob('*.py')):
         for _, where in _line_arithmetic(ast.parse(path.read_text(encoding='utf-8')), parts):
             found.setdefault(path.relative_to(ROOT).as_posix(), []).append(where)
-    assert found == {'napkin/engine/timeline/held.py': ['HeldState.value', 'HeldState.values']}
+    assert found == {}
+    for reader in (HeldState.value, HeldState.values):  # the readers ask the home of the arithmetic
+        tree = ast.parse(textwrap.dedent(inspect.getsource(reader)))
+        assert [node.func.id for node in ast.walk(tree) if isinstance(node, ast.Call)] == ['on_line']
 
 
 # Each text writes the arithmetic of a line again, in a spelling of its own.
@@ -352,6 +526,21 @@ LINE_SPELLINGS = {
     'from the line that a reader gives': 'def level(lines, s, t):\n'
     '    value, rate, start = lines.line(s)\n    return value + rate * (t - start)\n',
     'the change over a time': 'def moved(self, s, elapsed):\n    return self.y[s] + self.slope[s] * elapsed\n',
+    'a loop over rows of lines': 'def motion(ways, names, s):\n    lines = []\n    for name in names:\n'
+    '        line = ways.linear(name)\n        lines.append((1.0, *line))\n    found = 0.0\n'
+    '    for weight, level, rate, since in lines:\n        found += weight * (level + rate * (s - since))\n'
+    '    return found\n',
+    'a loop in a function inside': 'def forms(ways, names):\n'
+    '    lines = [(2.0, *ways.linear(name)) for name in names]\n    def motion(s):\n'
+    '        return [w * (v + r * (s - t)) for w, v, r, t in lines]\n    return motion\n',
+    'a comprehension over a reader': 'def levels(state, stores, t):\n'
+    '    return [v + r * (t - a) for v, r, a in (state.line(s) for s in stores)]\n',
+    'an index of a line': 'def level(lines, s, t):\n    line = lines.line(s)\n'
+    '    return line[0] + line[1] * (t - line[2])\n',
+    'a walrus and an annotation': 'def level(self, s, t):\n    rate: float = self.slope[s]\n'
+    '    if (y := self.y[s]) is not None:\n        return y + rate * t\n',
+    'a line that grows through itself': 'def level(lines, s, t):\n    line = lines.line(s)\n'
+    '    line = (*line, t)\n    return line[0] + line[1] * (t - line[2])\n',
 }
 
 
