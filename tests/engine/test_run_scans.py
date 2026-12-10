@@ -12,15 +12,15 @@ the trace, so it is the number that a scan of the trace gives, bit for bit.
 
 A declared solver keeps the last problem that it formed with what it read of the run to form it
 (`Former.same`). Where it is asked again with the same flags, on the same branches, with no change
-of the structure of the plan, and each value that it read is the value that it reads now, the
-problem is that one: it is not formed again and its digest is not made again. A problem holds no
-time, so this is so at any time, unless the problem reads the time: the time is then one of its
-reads, and the problem is that one only at its own time. A value that changed or other flags form
-the problem again. A set that a moment makes again takes the last problems of the set of its solver
-that left (`Former.adopt`), where it is made from the same set and the plan did not change what a
-problem reads of it: a set that each firing of an event makes again forms its problem one time. The
-run that keeps the problem and the run that forms each again and compares
-(`failures.FAST_PATHS_CHECKED`) give the same record and the same checkpoints.
+of the plan that reaches what it read of the plan (`kept.holds`), and each value that it read is the
+value that it reads now, the problem is that one: it is not formed again and its digest is not made
+again. A problem holds no time, so this is so at any time, unless the problem reads the time: the
+time is then one of its reads, and the problem is that one only at its own time. A value that
+changed or other flags form the problem again. A set that a moment makes again takes the last
+problems of the set of its solver that left (`Former.adopt`), where it is made from the same set and
+the plan did not change what a problem reads of it: a set that each firing of an event makes again
+forms its problem one time. The run that keeps the problem and the run that forms each again and
+compares (`failures.FAST_PATHS_CHECKED`) give the same record and the same checkpoints.
 """
 
 from collections import Counter

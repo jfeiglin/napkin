@@ -1594,6 +1594,50 @@ of the engine after the repair. Each item below names its package of work.
   call gave it, so two calls that gave one parameter two kinds made its passes go on without end
   (`Ways.note`, given an item of `set_of` and one of `result_of`): a parameter keeps its first kind
   now, as a name does (A1).
+  This held only in part: each change of the plan of the run but a finish of an occurrence made
+  each kept prediction again (`RunPlan.changed_since`), also where the change did not reach what
+  the prediction read, and so did each formula that froze. On the guard family of `tools/bench` at
+  size 40, the run kept none of its 1,681 predictions (A3).
+
+- **A kept prediction is made again only where a change of the plan reaches what it read.** A1 keeps
+  a prediction until what it read changes. But each change of the plan of the run other than a
+  finish of an occurrence made every kept prediction again (`RunPlan.changed_since`): a start of an
+  occurrence of any event, a change of the members of any collection, a definition of any value.
+  Each formula that froze, in any occurrence, made every kept prediction again too (the count of
+  `Run.frozen`). So a run whose moments start or finish occurrences kept no prediction: on the guard
+  family of `tools/bench` at size 40, each moment starts and finishes one occurrence, and the run
+  kept none of its 1,681 predictions, though each `t >= this.due` reads only the time and a
+  constant. Four functions asked whether a change of the plan since a position can make a finding
+  different, each in its own words (`Kept.follow`, `Former._unchanged`, the `serves` of the former
+  and `Triggers._unchanged`). Now one rule says what a change reaches, from what a finding read
+  (`kept.reached`): a change of the members of a collection reaches the findings that consulted it;
+  a definition of a value, the findings that read its name; a finish of an occurrence, where its
+  formulas freeze, the findings that read a name that it owns; the scales that a run evaluated, the
+  findings that read their names; a restore, every finding. A setting that an occurrence opens, an
+  endpoint declared late, an allocation and a store that starts to move reach the findings that
+  read their tables whole; what they change of the ways, the course of each instance and the
+  registry of the sets say. `kept.holds` and `kept.Since` ask the rule from a position, and
+  `Kept.follow` drops by it. A kept prediction keeps what it read of the plan
+  (`Triggers._consulted`): each name that its condition reads through its formulas, its dynamic
+  reads and the fields of the rates (`Plan.inputs_now`), each name that these are under, each
+  occurrence that owns one of them, and each collection whose members it consulted
+  (`RunPlan.consulting`). The last problem of a declared solver asks the same rule where it serves
+  again and where a new set takes it (`_Formed.serves`, `Former._unchanged`); it reads the
+  definitions, the allocations, the settings that open and the endpoints declared late whole, as
+  before. A read of a round reads each table of the plan whole, as before. `RunPlan.changed_since`
+  is gone, and `tests/architecture/test_structure.py` fails where a module other than `kept.py`
+  reads the changes of the plan but to keep a position. In the test
+  (`tests/engine/test_changes_of_the_plan.py`), a condition on the time is searched one time for 6
+  and for 18 moments that start and finish occurrences (8 and 20 times before); a count of the
+  occurrences of an event, where one starts; a sum of their formulas, where one starts and where
+  one finishes; for each kind of change, the prediction that reads what it changed is made again
+  and the others are kept; and the problem of a solver holds through the changes that it does not
+  read. On the guard family at size 40 the run keeps 1,561 of its 1,681 predictions and searches 900
+  times (1,681 before); the other searches are searches of the moment (`Triggers._of_the_moment`).
+  On juneau it keeps 2,044 of 2,248 predictions (223 before) and searches 1,091 times (2,909
+  before); on washington_dc it keeps 65,534 of 66,376 (1,883 before). The records of tests/engine
+  are the same, bit for bit (15,922 records); 55 checkpoints differ only in the kept predictions
+  that they hold. The quick set and the timing set are the same, bit for bit (A3).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

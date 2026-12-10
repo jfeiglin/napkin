@@ -705,24 +705,33 @@ With `NAPKIN_VERIFY_FAST_PATHS=1` each kept answer is found again at each use an
 
 The run keeps each prediction too (`Triggers.forecasts`): its condition, the time from which it
 searched, what it found of each comparison (the root of a line and the side of its band, the first
-crossing of a curve and its first entry into the band, the first change of an assertion and the sides
-of the band that each of its comparisons reads), and what it read: the stamps of the names, and the
-course of each instance of the ways (`Way.course`). An instance grows its course where what it gives
-for a time at or after its own can change: a step or a segment made, committed or cut, a decision of
-the start of a segment, a line that starts again, a set that leaves. A read, a restore, the rest of a
-step that a moment keeps and a trial that a way puts back change no course
-(`tests/architecture/test_courses.py`). The window of the search is what holds whatever the moments
-before its end do: the next event of each instance that it reads, the band of the next key time of a
-keyed read by the time, or the band of the horizon. At the end of a moment a prediction is kept where
-nothing that it read changed, the plan changed no table, no occurrence that owns a name that it read
-finished, and nothing that it found came; else it is made again. Where a search places a crossing
-depends on the time from which it searched and on its window. So where a prediction gives a time up
-to the band of the next moment that the run knows, it is made again from the moment in the window to
-that moment, and the run takes its contacts from that one (`Triggers._of_the_moment`): each contact
-that the run acts on is placed as a run that makes each prediction at each moment places it. A
-checkpoint holds each kept prediction whole, and a restore makes none, so a run that resumes keeps
-what the run that did not stop keeps. With `NAPKIN_VERIFY_FAST_PATHS=1` each kept prediction is made
-again and must find the same, to within `numerics.KEPT_CONTACT`.
+crossing of a curve and its first entry into the band, the first change of an assertion and the
+sides of the band that each of its comparisons reads), and what it read: the stamps of the names,
+and the course of each instance of the ways (`Way.course`), and what it read of the plan of the run:
+each name that the condition reads through its formulas, each name that these are under, each
+occurrence that owns one of them, and the dynamic collections whose members it consulted. An
+instance grows its course where what it gives for a time at or after its own can change: a step or a
+segment made, committed or cut, a decision of the start of a segment, a line that starts again, a
+set that leaves. A read, a restore, the rest of a step that a moment keeps and a trial that a way
+puts back change no course (`tests/architecture/test_courses.py`). The window of the search is what
+holds whatever the moments before its end do: the next event of each instance that it reads, the
+band of the next key time of a keyed read by the time, or the band of the horizon. At the end of a
+moment a prediction is kept where nothing that it read changed and nothing that it found came; else
+it is made again. One rule says what a change of the plan reaches (`kept.reached`): the members of a
+collection where they change, a name where it gets a definition, an occurrence where it finishes
+(its formulas freeze there), and the names of the scales that a run evaluated. So a start or a
+finish of an occurrence of an event that a condition does not read, and a definition of a value that
+it does not read, keep its prediction. What a setting that an occurrence opens, an endpoint declared
+late, an allocation and a store that starts to move change of the ways, the course of each instance
+and the registry of the sets say. The last problem of a declared solver and a read of a round ask
+the same rule (`kept.holds`). Where a search places a crossing depends on the time from which it
+searched and on its window. So where a prediction gives a time up to the band of the next moment
+that the run knows, it is made again from the moment in the window to that moment, and the run takes
+its contacts from that one (`Triggers._of_the_moment`): each contact that the run acts on is placed
+as a run that makes each prediction at each moment places it. A checkpoint holds each kept
+prediction whole, and a restore makes none, so a run that resumes keeps what the run that did not
+stop keeps. With `NAPKIN_VERIFY_FAST_PATHS=1` each kept prediction is made again and must find the
+same, to within `numerics.KEPT_CONTACT`.
 
 A moment that touches a set ends its instance and makes a new one. What the constructor of Sparse
 and Component finds of the structure of the instance is kept the same way (`Sparse._structure`,

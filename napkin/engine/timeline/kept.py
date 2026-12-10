@@ -1,33 +1,69 @@
-"""What a run found of its structure, kept until what it read changes.
+"""What a run found of its structure, kept until what it read changes, and the one rule of what a
+change of the plan of a run can make different.
 
-Some findings of a run read the structure of the run and no value: which reads of a condition move
-(`Triggers.moving_reads`), which switching surfaces the settings of a set have (`Sparse`). Such a
-finding is right until the structure that it read changes. A `Kept` holds findings of this kind,
-each with the facts that it read:
+Some findings of a run read the plan of the run: which reads of a condition move
+(`Triggers.moving_reads`), which switching surfaces the settings of a set have (`Sparse`), the
+prediction of a condition (`Triggers.forecasts`), a read of a round (`Triggers._read_once`), the
+problem of a declared solver (`Former`). Such a finding is right until what it read changes. Each
+says what it read of the plan, as a set of facts:
 
-- the source of each dynamic collection whose members the finding consulted. The plan of a run
-  gives a finding these sources (`RunPlan.consulting`), at the doors that read the members;
-- each name that the finding asked the registry of the sets for (`names`), where the findings of
-  the table ask it. The finding adds these names to its facts itself;
-- each occurrence that owns a name that the question names (`about`, `owners`): a value, a flow or
-  a store of the occurrence, or a read that it derives.
+- the source of each dynamic collection whose members it consulted. The plan of a run gives a
+  finding these sources (`RunPlan.consulting`), at the doors that read the members;
+- each name that it read: its value, its definition or its scale, and each name that it is under
+  (`tank.water` of `tank.water.outflow.request`, `a.use` of `a.use.actual_rate`): the stores and the
+  flows that a name is of (`consulted`). A finding about the structure gives the names that it asked
+  the registry of the sets for (`Kept.names`);
+- each occurrence that owns a name that it read, or that the question names (`owners`), as
+  (`FINISHED`, the occurrence): a value, a flow or a store of the occurrence, or a read that it
+  derives;
+- each table of the plan that it reads whole, as (the kind of a change of that table,): a finding
+  that does not say which entries of the table it read.
 
-The plan of a run names each change that the run makes of it (`RunPlan.structure`), and the registry
-gives one object for the names that its sets hold until these names change (`Ways.registered`). A
-table follows both (`follow`), from where it last stood:
+The plan of a run names each change that the run makes of it (`RunPlan.structure`). The one rule of
+what a change can make different is `reached`: it gives the facts that name what the change changed,
+and a change can make a finding different where the finding read one of them:
 
-- a change of the members of a dynamic collection drops the findings that consulted it;
-- a name that joins or leaves a set drops the findings that asked for it;
-- a finish of an occurrence drops the findings about it, and the entries about it of each table
-  (`forget`): its conditions are read no more, and its flows and its stores left their sets;
-- a definition of a value, a setting that an occurrence opens on a flow or an endpoint that was there
-  before, and an endpoint that a run declares of a store that was there before, drop every finding;
-- a change of the plan that no kept finding reads drops nothing (`UNREAD`).
+- a change of the members of a dynamic collection (`MEMBERS`): its source;
+- a finish of an occurrence (`FINISHED`): (`FINISHED`, the occurrence). Its formulas freeze (their
+  values hold from then on), its conditions are read no more, and its flows and its stores left
+  their sets;
+- a definition of a value (`DEFINED`): its name and the table of the definitions. A restore of a run
+  (`DEFINED`, None) gives each table again, and reaches every finding (`EVERY`);
+- the declared scales that a run evaluated (`SCALED`): their names and the table of the scales;
+- a setting that an occurrence opens on a flow or an endpoint that was there before (`OPENED`), an
+  endpoint that a run declares of a store that was there before (`LATE`), an allocation of an
+  endpoint (`RANKED`) and a store that starts to move between moments (`MOVES`): the entry (the kind,
+  what it is about) and the table (the kind,).
+
+So a finding that read the members of a collection, a name or an occurrence is made again where they
+change, and at no other change; a finding that reads a table whole is made again at each change of
+that table. What a finding reads of the sets themselves (the rate of a flow, the level of a store)
+is no part of the plan: the course of each instance that it read says where that changes
+(`Way.course`).
 
 What an occurrence declares is new: no finding that was made before it read it. So a start of an
 occurrence changes, for what was found before, the members of the collections that it joins, the
 settings that it opens on what was there before (`OPENED`), and the endpoints that it declares of
 stores that were there before (`LATE`), and nothing else.
+
+The registry of the sets gives one object for the names that its sets hold until these names change
+(`Ways.registered`). A name that joins or leaves a set makes a finding different where the finding
+read the name.
+
+A finding that a run keeps from a position of the plan asks whether it holds there (`holds`), or,
+for many findings at a time, through one reader of the changes (`Since`, `Kept.follow`). A `Kept`
+holds findings about the structure, each with its facts. They read the definitions of values and the
+settings of flows and endpoints whole (`READ`):
+
+- a change of the members of a dynamic collection drops the findings that consulted it;
+- a name that joins or leaves a set drops the findings that asked for it;
+- a finish of an occurrence drops the findings about it, and the entries about it of each table
+  (`forget`);
+- a definition of a value, a setting that an occurrence opens, and an endpoint that a run declares
+  late, drop every finding;
+- an allocation and a store that starts to move drop nothing: whether a store moves is asked of the
+  registry of the sets, by name. The scales that a run evaluated drop the findings that read one of
+  their names, which are new where a run evaluates them.
 
 The checked run (`failures.FAST_PATHS_CHECKED`) finds each kept finding again at each use, and a
 finding that differs from the kept one is a fault of the engine.
@@ -36,12 +72,62 @@ finding that differs from the kept one is a fault of the engine.
 from ...program.record import occurrence_owner
 from .. import failures
 from ..failures import InternalFault
-from .plan import FINISHED, MEMBERS, MOVES, RANKED, SCALED
+from .plan import DEFINED, FINISHED, LATE, MEMBERS, OPENED, SCALED
 
-# The changes of the plan of a run that no kept finding reads: an allocation orders how an endpoint
-# shares, a scale sets a tolerance, and whether a store moves is asked of the registry of the sets,
-# by name, or is a part of what a finding is asked for.
-UNREAD = frozenset({RANKED, SCALED, MOVES})
+# What a change reaches where it gives each table of the plan again (a restore): every finding.
+EVERY = None
+# The tables that a finding about the structure reads whole (`Kept`): the definitions of the values,
+# which it reads through expansions, and the settings of the flows and the endpoints.
+READ = frozenset({(DEFINED,), (OPENED,), (LATE,)})
+
+
+def reached(what, about):
+    """What a change of the plan of a run, as `RunPlan.structure` names it, can make different: the
+    facts that name what it changed (see the module), or `EVERY`. A finding that read one of these
+    facts can be other than it was after the change; a finding that read none of them is not."""
+    if what == MEMBERS:
+        return (about,)
+    if what == FINISHED:
+        return ((FINISHED, about),)
+    if what == DEFINED:
+        return EVERY if about is None else (about, (DEFINED,))
+    if what == SCALED:
+        return (*about, (SCALED,))
+    return ((what, about), (what,))
+
+
+def holds(plan, since, facts):
+    """Whether no change of the plan of a run named after the position `since` of its list
+    (`RunPlan.structure`) reaches `facts` (`reached`). `facts` None: the finding read the whole plan,
+    and each change reaches it."""
+    structure = plan.structure
+    if since == len(structure):
+        return True
+    if facts is None:
+        return False
+    for index in range(since, len(structure)):
+        found = reached(*structure[index])
+        if found is EVERY or not facts.isdisjoint(found):
+            return False
+    return True
+
+
+def consulted(sources, names):
+    """The facts of a finding that consulted the members of the dynamic collections `sources` and read
+    `names` (see the module): each source; each name, and each name that it is under, up to a read
+    that a name derives (`|`) or an item of a where (`@`); and (`FINISHED`, the occurrence) for each
+    occurrence that owns one of the names (`owners`)."""
+    names = set(names)
+    facts = set(sources)
+    facts.update(names)
+    for name in names:
+        cut = min((at for at in (name.find('|'), name.find('@')) if at >= 0), default=len(name))
+        cut = name.rfind('.', 0, cut)
+        while cut > 0:
+            facts.add(name[:cut])
+            cut = name.rfind('.', 0, cut)
+    facts.update((FINISHED, owner) for owner in owners(names))
+    return frozenset(facts)
 
 
 def owners(names):
@@ -54,6 +140,68 @@ def owners(names):
         if owner is not None:
             found.add(owner)
     return found
+
+
+class Since:
+    """Whether findings that a run keeps hold (`holds`), each from the position of the plan of the run
+    and the object of the names of the sets (`Ways.registered`) at which it was made or last held.
+    Each change of the plan is read one time, for all the findings: the last change that reached
+    each fact (`reached`). Many findings ask from one position at the end of a moment: for them, the
+    facts that the changes since that position reach are one set."""
+
+    __slots__ = ('changed', 'every', 'last', 'left', 'names', 'plan', 'read', 'registered', 'start')
+
+    def __init__(self, plan, names):
+        self.plan, self.names = plan, names
+        # How many changes of the plan were read; the position of the last change that reached each
+        # fact, and of the last one that reached every finding; the facts that the changes reach from
+        # the position `start` to the last one read.
+        self.read, self.last, self.every = 0, {}, -1
+        self.start, self.changed = 0, set()
+        # The names of the sets now, and the names that joined or left them since an earlier object.
+        self.registered, self.left = None, {}
+
+    def holds(self, position, registered, facts):
+        """Whether no change of the plan since `position`, and no name that joined or left a set since
+        the names of the sets were `registered`, reaches `facts` (`reached`). `facts` None: the
+        finding read the whole plan, and each change reaches it."""
+        structure = self.plan.structure
+        end = len(structure)
+        if position != end:
+            if facts is None:
+                return False
+            if end != self.read:
+                last, changed = self.last, set()
+                for index in range(self.read, end):
+                    found = reached(*structure[index])
+                    if found is EVERY:
+                        self.every = index
+                        continue
+                    changed.update(found)
+                    for fact in found:
+                        last[fact] = index
+                self.start, self.changed, self.read = self.read, changed, end
+            if self.every >= position:
+                return False
+            if position == self.start:
+                if not self.changed.isdisjoint(facts):
+                    return False
+            else:
+                last = self.last
+                if any(last.get(fact, -1) >= position for fact in facts):
+                    return False
+        now = self.names()
+        if registered is not now:
+            if facts is None:
+                return False
+            if self.registered is not now:
+                self.registered, self.left = now, {}
+            left = self.left.get(registered)
+            if left is None:
+                left = self.left[registered] = (registered[0] ^ now[0]) | (registered[1] ^ now[1])
+            if not left.isdisjoint(facts):
+                return False
+        return True
 
 
 class Kept:
@@ -117,21 +265,23 @@ class Kept:
         return found, False
 
     def follow(self):
-        """Drop what a change since the last call can make different: of the plan of the run
-        (`RunPlan.structure`) or of the names that the sets hold (`names`)."""
+        """Drop what a change since the last call can make different (`reached`): of the plan of the
+        run (`RunPlan.structure`) or of the names that the sets hold (`names`). Each finding reads the
+        tables of `READ` whole."""
         structure = self.plan.structure
         registered = None if self.names is None else self.names()
         if len(structure) == self.followed and registered is self.registered:
             return
         changed, finished, everything = set(), set(), False
-        for what, about in structure[self.followed :]:
-            if what == MEMBERS:
-                changed.add(about)
-            elif what == FINISHED:
-                changed.add((FINISHED, about))
-                finished.add(about)
-            elif what not in UNREAD:
+        for index in range(self.followed, len(structure)):
+            what, about = structure[index]
+            found = reached(what, about)
+            if found is EVERY or not READ.isdisjoint(found):
                 everything = True  # what each value reads, or what a setting is, is found again
+            else:
+                changed.update(found)
+                if what == FINISHED:
+                    finished.add(about)
         self.followed = len(structure)
         before, self.registered = self.registered, registered
         if before is not None and before is not registered:

@@ -3,7 +3,7 @@
 A finding about the structure of a run is kept with the facts that it read (`kept.Kept`): the
 dynamic collections whose members it consulted, the names that it asked the registry of the sets
 for, and the occurrences that own a name that it is about. The answer is right for as long as each
-change of these facts reaches the table that keeps it. Three rules make the signal complete.
+change of these facts reaches the table that keeps it. Four rules make the signal complete.
 
 - Each method of the plan (`Plan` and `RunPlan`) that can run once the plan is made, and that
   changes a table of it, names the change with a kind that names a change of that table
@@ -14,6 +14,10 @@ change of these facts reaches the table that keeps it. Three rules make the sign
   listed with the reason why no finding passes there.
 - The names that the sets hold change at two methods of the registry, and each says so
   (`Ways.registered`).
+- One rule says what a change of the plan reaches (`kept.reached`), and only its home reads the
+  changes to decide whether a finding holds: a kept prediction, a read of a round, a problem of a
+  declared solver and a finding about the structure ask it (`kept.holds`, `kept.Since`,
+  `kept.Kept.follow`).
 """
 
 import ast
@@ -607,7 +611,9 @@ def test_the_names_of_the_sets_change_at_two_methods_that_say_so():
 # ---- what a kept finding must not read, and what an instance must not change -------------------------
 
 TIMELINE = ENGINE / 'timeline'
-# The tables of the plan of a run whose changes drop no kept finding (`kept.UNREAD`).
+# The tables of the plan of a run that no finding about the structure reads (`kept.Kept`): a change of
+# one reaches no such finding through the table (`kept.reached`, `kept.READ`). Whether a store moves
+# is asked of the registry of the sets, by name, and the names whose scales a run evaluated are new.
 UNREAD_TABLES = {'rankings', 'comparison_scales', 'moving'}
 # The functions of the plan that read them: the makers of the tables, the methods that change them
 # and name the change, the state that a checkpoint saves, and the ranking of an allocation that a
@@ -801,3 +807,98 @@ def test_the_reader_of_shared_tables_sees_a_change():
         'found = dict(self.deciding)\n    found[pair] = 0',
     ):
         assert tables(text) == [], text
+
+
+# ---- the one rule of what a change of the plan reaches -------------------------------------------------
+
+# The home of the one rule of what a change of the plan of a run can make different (`kept.reached`):
+# the one module that reads the changes (`RunPlan.structure`) to decide whether a finding holds.
+HOME = Path('timeline') / 'kept.py'
+# The other functions that read the changes, with the reason why no finding is decided there. The
+# plan names each change (`append`, in `plan.py`), and a position in the list (`len`) reads none.
+STRUCTURE_READERS = {
+    # A start of an occurrence gives the run the settings that it opened on what was there before
+    # (`Run.opened`), which takes the value of each capacity that opened: it changes the run.
+    (Path('timeline') / 'occurrences.py', 'register'),
+}
+
+
+def _of_plan(node, in_plan):
+    """Whether `node` is the plan of a run: a name `plan`, an attribute `plan`, or `self` in the plan."""
+    return (
+        (isinstance(node, ast.Name) and node.id == 'plan')
+        or (isinstance(node, ast.Attribute) and node.attr == 'plan')
+        or (in_plan and isinstance(node, ast.Name) and node.id == 'self')
+    )
+
+
+def _structure_reads(tree, in_plan=False):
+    """(the function, the line) of each read of the changes of the plan (`structure`) in `tree` that is
+    no position (`len`) and, in the plan (`in_plan`), names no change (`append`) and makes no list."""
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    found = []
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Attribute) and node.attr == 'structure' and _of_plan(node.value, in_plan)
+        ):
+            continue
+        parent = parents.get(node)
+        if (
+            isinstance(parent, ast.Call)
+            and isinstance(parent.func, ast.Name)
+            and parent.func.id == 'len'
+            and parent.args == [node]
+        ):
+            continue
+        if in_plan and (
+            isinstance(node.ctx, ast.Store) or (isinstance(parent, ast.Attribute) and parent.attr == 'append')
+        ):
+            continue
+        function = parent
+        while function is not None and not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function = parents.get(function)
+        found.append((None if function is None else function.name, node.lineno))
+    return found
+
+
+def test_only_the_home_of_the_rule_reads_the_changes_of_the_plan():
+    """One rule says whether a change of the plan of a run since a position can make a finding
+    different (`kept.reached`, `kept.holds`, `kept.Since`, `kept.Kept.follow`): no other module reads
+    the changes (`RunPlan.structure`) but the functions of `STRUCTURE_READERS`, and no module has a
+    second spelling of the rule (`changed_since`)."""
+    found, readers = [], set()
+    for path in sorted((ROOT / 'napkin').rglob('*.py')):
+        tree = ast.parse(path.read_text())
+        name = path.relative_to(ENGINE) if path.is_relative_to(ENGINE) else path.relative_to(ROOT)
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.FunctionDef) and node.name == 'changed_since') or (
+                isinstance(node, ast.Attribute) and node.attr == 'changed_since'
+            ):
+                found.append(f'{name}:{node.lineno} changed_since')
+        if name == HOME:
+            continue
+        for function, line in _structure_reads(tree, in_plan=path == PLAN):
+            if (name, function) in STRUCTURE_READERS:
+                readers.add((name, function))
+            else:
+                found.append(f'{name}:{line} {function}: the changes of the plan')
+    assert found == []
+    assert readers == STRUCTURE_READERS  # each listed reader is there
+
+
+def test_the_reader_of_the_changes_of_the_plan_sees_a_read():
+    """The guard fails for a read of the changes of the plan that decides, directly or through a local,
+    and for a list that a module other than the plan makes; a position and a named change are no read."""
+
+    def reads(text, in_plan=False):
+        return [function for function, _ in _structure_reads(ast.parse(text), in_plan)]
+
+    assert reads('def f(self, at):\n    return any(w for w, _ in self.run.plan.structure[at:])\n') == ['f']
+    assert reads('def f(plan, at):\n    changes = plan.structure\n    return changes[at:]\n') == ['f']
+    assert reads('def f(self):\n    for change in self.plan.structure:\n        pass\n') == ['f']
+    assert reads('def f(self):\n    self.plan.structure = []\n') == ['f']
+    assert reads('def f(self):\n    return self.structure[-1]\n', in_plan=True) == ['f']
+    assert reads('def f(self, at):\n    return at == len(self.run.plan.structure)\n') == []
+    assert reads('def f(self):\n    self.structure.append((MOVES, 1))\n', in_plan=True) == []
+    assert reads('def f(self):\n    self.structure = []\n', in_plan=True) == []
+    assert reads('def f(self):\n    return self.structure[0]\n') == []  # not of a plan

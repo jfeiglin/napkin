@@ -10,7 +10,9 @@ time. They were found again after each moment. They are now kept until what they
 - a kept answer names each name that it asked the registry of the sets for, so a name that joins or
   leaves a set finds again the answers that asked for that name; a set that is made again with the
   same names finds nothing again;
-- a definition that a commit gives finds every answer again;
+- a definition that a commit gives drops every answer, as an answer does not say which definitions
+  it read. A prediction of a condition that does not read the value holds (`kept.reached`) and
+  asks nothing, so the answers that the predictions that read it ask are found again, and no other;
 - a finish of an occurrence drops the answers about it, and the entries about it of the tables of
   the parts that hold, so that what is kept does not grow with the occurrences that finished.
 
@@ -90,7 +92,12 @@ yard.work.start()
 QUIET = PROGRAM.replace('STAGE', 'this.seen = this.b')  # no change of structure
 START = PROGRAM.replace('STAGE', 'this.batch.start(1 L)')  # an occurrence of `batch` starts at 4 h
 JOINS = PROGRAM.replace('STAGE', 'this.drain.start()')  # a flow of an occurrence meets `c` at 4 h
-DEFINES = PROGRAM.replace('STAGE', 'this.shown = formula(2 * this.b)')  # a commit defines a formula
+# A commit defines a formula, which a fourth watched condition reads.
+DEFINES = PROGRAM.replace('STAGE', 'this.shown = formula(2 * this.b)').replace(
+    '    work = event():',
+    '    showing = event():\n        when this.shown >= 1000 L:\n            this.showing.start()\n'
+    '    work = event():',
+)
 # Two occurrences wait for `b` from 4 h on, each until a mark of its own, and finish there.
 HOLDS = PROGRAM.replace('STAGE', 'this.hold.start(this.b + 1 L)\n            this.hold.start(this.b + 2 L)')
 
@@ -180,13 +187,14 @@ def test_a_name_that_joins_a_set_finds_again_what_asked_for_it(found):
     assert _of(answers, 'moving', 'yard|count(this.batch.occurrences)') == [1, 1]
 
 
-def test_a_definition_that_a_commit_gives_finds_every_answer_again(found):
+def test_a_definition_that_a_commit_gives_finds_again_what_the_predictions_that_read_it_ask(found):
     record = machine(DEFINES).run()
     assert record.failure is None
     answers = found['answers']
-    assert _of(answers, 'moving', 'yard.b') == [2, 2]
-    assert _of(answers, 'moving', 'yard.c') == [2, 2]
-    assert set(answers.values()) == {2}
+    assert _of(answers, 'moving', 'yard.shown') == [2, 2]
+    assert _of(answers, 'lookups', 'yard.shown') == [2]
+    assert _of(answers, 'moving', 'yard.b') == [1, 1] and _of(answers, 'moving', 'yard.c') == [1, 1]
+    assert _of(answers, 'moving', 'yard|count(this.batch.occurrences)') == [1, 1]
 
 
 @pytest.mark.parametrize(

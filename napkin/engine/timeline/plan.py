@@ -214,7 +214,7 @@ MEMBERS = 'members'  # the members of a dynamic collection, now or ever: its sou
 DEFINED = 'defined'  # the definition of a value (None: a restore, which gives each table of `run_state`)
 RANKED = 'ranked'  # the allocation of an endpoint: (store, side)
 MOVES = 'moves'  # a store that moves between moments from now on
-SCALED = 'scaled'  # declared scales that the run evaluated
+SCALED = 'scaled'  # declared scales that the run evaluated: the names of their values
 # A setting that a run opened, on a flow or an endpoint that was there before: a capacity of a flow
 # or a leg (its name), or a capacity or a setting of an endpoint ((store, side)).
 OPENED = 'opened'
@@ -3358,9 +3358,10 @@ class RunPlan(Plan):
     (what it is, what it is about), as `MEMBERS` and the names beside it say. A method of `Plan` names
     it through `_names_change`, which this class fills. A finish of an occurrence is named too
     (`finished`), though it changes no table. What reads the plan and keeps
-    what it found follows the list from where it last stood, and drops what a change can make
-    different (`kept.Kept.follow`). A finding that reads the members of a dynamic collection says so
-    (`consulting`), so that a change of the members of one collection drops what consulted that one.
+    what it found reads the list from where it last stood, and drops what a change can make
+    different: one rule says what that is, from what the finding read (`kept.reached`). A finding
+    that reads the members of a dynamic collection says so (`consulting`), so that a change of the
+    members of one collection drops what consulted that one.
 
     A value, a flow, a store, an endpoint or a collection that an occurrence declares (`occurrence`)
     is new: nothing that was found before read it, and what reads it later is found then. So a change
@@ -3426,9 +3427,9 @@ class RunPlan(Plan):
     @contextmanager
     def consulting(self, sources):
         """While this holds, the source of each dynamic collection whose members a finding reads
-        (`members`, `members_ever`) joins `sources`; at its end, the finding around it, if there is
-        one, consulted them too. What was found holds until the members of one of them change
-        (`structure`, `MEMBERS`) or a value gets a definition (`DEFINED`)."""
+        (`members`, `members_ever`, `incident`) joins `sources`; at its end, the finding around it,
+        if there is one, consulted them too. A change of the members of one of them (`structure`,
+        `MEMBERS`) can make what was found different (`kept.reached`)."""
         self._consulted.append(sources)
         try:
             yield
@@ -3493,21 +3494,17 @@ class RunPlan(Plan):
         which the floors read (`floors.Floors`): of the values of the program at the start of the run
         (`Run.start`), of the values of an occurrence at its start (`occurrences.Occurrences`), and as
         a restore and a reader find them."""
+        scales = dict(scales)
         self.comparison_scales.update(scales)
-        self.structure.append((SCALED, None))
+        self.structure.append((SCALED, tuple(scales)))
 
     def finished(self, occ):
         """An occurrence finished (`occurrences.Occurrences.complete`): its flows left their endpoints
-        before (`present`). The finish changes no table of the plan. But the conditions of the
-        occurrence are read no more, and its flows and its stores are in no set, so what keeps a
-        finding about one of its names drops it (`kept.Kept.follow`). A later read of the name finds
-        it again."""
+        before (`present`). The finish changes no table of the plan. But its formulas froze, its
+        conditions are read no more, and its flows and its stores are in no set, so what keeps a
+        finding about one of its names drops it (`kept.reached`). A later read of the name finds it
+        again."""
         self.structure.append((FINISHED, occ))
-
-    def changed_since(self, position):
-        """Whether a change of a table of the plan was named since `position` of `structure`: a finish
-        of an occurrence changes none."""
-        return any(what != FINISHED for what, _ in self.structure[position:])
 
     # ---- definitions that commits give ----------------------------------------------------------
 

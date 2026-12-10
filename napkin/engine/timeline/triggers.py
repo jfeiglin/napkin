@@ -41,9 +41,11 @@ contact to predict until it can be read.
 the moments, and every condition is read in every round. In a round after the first, a read whose
 reads did not change since it was made at this moment gives what it gave (`_read_once`): each value
 that it read has the stamp that it had (`Run.stamps`), the ways give what they gave where it read
-them (`Ways.version`), no formula was frozen, and the plan of the run changed no member of a
-collection that it consulted and nothing else (`RunPlan.structure`: a finish of an occurrence changes
-no table, and the values that it writes have stamps). A read that draws is made again. What a read
+them (`Ways.version`), no formula was frozen, and no change of the plan of the run since reaches
+what it read of the plan (`kept.reached`): the members of each collection that it consulted, and
+each table of the plan, which it reads whole (`_ROUND`). A finish of an occurrence and a change of
+the members of another collection reach none (a finish changes no table, and the values that it
+writes have stamps). A read that draws is made again. What a read
 finds of the near-ties of a firing (`run.consumed`) changes where the run arrives at a moment only,
 before its rounds. The state machine of the triggers runs in every round, on these
 answers. Between moments, each watched condition
@@ -108,30 +110,39 @@ the plan of the run and the names that the sets hold, and no value. Each is foun
 with the facts that it read (`kept`, `kept.Kept`): the source of each dynamic collection whose
 members it consulted, each name that it asked the registry of the sets for, and each occurrence
 that owns a name of its parts (`kept.owners`). A kept answer is dropped when a fact that it read
-changes or its occurrence finishes, and every answer when a value gets a definition. So a start of
-an occurrence finds again the answers that consulted the occurrences of its event, and no other;
-a finish drops the answers about the occurrence. What reads values (the weights of an affine side) is found once from the predictions at the
-end of a moment to the next moment (`analysis`). The checked run (`failures.FAST_PATHS_CHECKED`)
-finds each kept answer again and compares.
+changes or its occurrence finishes (`kept.reached`), and every answer when a value gets a
+definition, a setting opens or an endpoint is declared late (`kept.READ`). So a start of an
+occurrence finds again the answers that consulted the occurrences of its event, and no other; a
+finish drops the answers about the occurrence. A prediction that holds asks for no answer. What
+reads values (the weights of an affine side) is found once from the predictions at the end of a
+moment to the next moment (`analysis`). The checked run (`failures.FAST_PATHS_CHECKED`) finds each
+kept answer again and compares.
 
 **The predictions that the run keeps.** A prediction is a function of its condition, of what it read
 and of the time from which it searched (its origin). The run keeps each one (`forecasts`) with what
 it read: the stamp of each name (`Run.stamps`); the course of each instance of the ways that it read
 (`Way.course`, `Ways.noted`), which grows where what the instance gives for a time at or after its
 own can change (a step made, committed or cut, a decision, a line started again, a set that leaves);
-the count of the frozen formulas; the names that the sets hold (`Ways.registered`); and how far the
-plan of the run had changed (`RunPlan.structure`). The window of its search ends where what it reads
-can change whatever the moments before do: at the next event of each way that it reads, at the band
-of the next key time of a keyed read by the time, or at the band of the horizon (`_kept_window`),
-not at the next moment. At the end of each moment (`predict_all`) the prediction of each watched
-condition is kept where all of these hold, and else it is made again:
+what it read of the plan of the run (`_consulted`): each name that its condition reads, through its
+formulas, the members of its dynamic reads and the fields of the rates, each name that these are
+under, each occurrence that owns one of them, and the source of each dynamic collection whose
+members it consulted; and how far the plan of the run had changed (`RunPlan.structure`) and the
+names that the sets held (`Ways.registered`) where it was made or last held. The window of its
+search ends where what it reads can change whatever the moments before do: at the next event of
+each way that it reads, at the band of the next key time of a keyed read by the time, or at the band
+of the horizon (`_kept_window`), not at the next moment. At the end of each moment (`predict_all`)
+the prediction of each watched condition is kept where all of these hold, and else it is made again:
 
 - it is of the same condition, and it changed nothing while it was made (not `volatile`: it drew,
   or a stamp, an entry of the trace or a course changed, or its search failed and was made again in
   the window to the next moment that the run knows, `_predicted`);
-- no stamp, course, count of the frozen formulas or name of a set that it read changed; the plan
-  changed no table (`RunPlan.changed_since`); and no occurrence that owns a name that it read
-  finished (`kept.owners`);
+- no stamp or course that it read changed, and no change of the plan and no name that joined or
+  left a set since reaches what it read (`kept.reached`, `kept.Since`). So a change of the members
+  of a collection that it does not read, a definition of a value that it does not read, and a
+  finish of an occurrence that owns no name that it reads (where the formulas of the occurrence
+  freeze) keep it. What a setting that opens, an endpoint declared late, an allocation or a store
+  that starts to move changes of the ways, the course of each instance that it read and the names
+  of the sets say;
 - nothing that it found came (`_unreached`), in the band of now: no window of its comparisons ended,
   and no root, change or entry into a band came; the difference of each line is on the side of its
   band where it was; and each comparison of an assertion reads the sides of its band that it read
@@ -203,9 +214,9 @@ from ..failures import InternalFault, SimulationError
 from ..locate import ARRIVAL, CROSSING, EXIT, Edge, Line, first_change, inverse_level, next_to_root
 from ..numerics import JUST_AFTER, KEPT_CONTACT
 from .held import on_line
-from .kept import Kept, owners
+from .kept import Kept, Since, consulted, holds, owners
 from .moment import Tx, in_unit, near_ties
-from .plan import FINISHED, FORMULA, MEMBERS, RATE, boolean_formula
+from .plan import DEFINED, FORMULA, LATE, MOVES, OPENED, RANKED, RATE, SCALED, boolean_formula
 from .reads import DRAWN, THE_WAYS, decided, lazily
 
 # The comparisons of `napkin/core/expr`, as functions of the difference of their sides and of the
@@ -222,6 +233,9 @@ _EDGES = {
     'ne': ('low', 'high'),
 }
 _UNKNOWN = object()
+# The tables of the plan that a read of a round reads whole (`kept.reached`): it says which members of
+# the dynamic collections it consulted (`_Read.facts`), and no other part of the plan.
+_ROUND = frozenset((kind,) for kind in (DEFINED, OPENED, LATE, RANKED, MOVES, SCALED))
 
 
 class _Still(dict):
@@ -306,15 +320,16 @@ class _Asked:
 class _Read(NamedTuple):
     """A read of a round (`Triggers._read_once`): the condition, its answer and the comparisons within
     tolerance, with what it read: each name with its stamp (`Run.stamps`), the length of the structure
-    of the plan of the run, the sources of the collections that it consulted, the version of the ways
-    where it read them (else None) and the count of the frozen formulas."""
+    of the plan of the run and what it read of the plan (`kept.reached`: the sources of the
+    collections that it consulted, and the tables that it reads whole, `_ROUND`), the version of the
+    ways where it read them (else None) and the count of the frozen formulas."""
 
     node: object
     answer: object
     close: tuple
     stamps: tuple
     position: int
-    sources: frozenset
+    facts: frozenset
     ways: int
     frozen: int
 
@@ -358,9 +373,10 @@ class _Forecast(NamedTuple):
     each comparison (`_Atom`), and what it read: the names (`Run.reading`) and the course of the
     instance of each set (`Way.course`); whether it changed something while it was made (`volatile`:
     it is never kept). Then what tells this process that what it read holds: the stamp of each name
-    (`Run.stamps`), the length of the structure of the plan of the run, the count of the frozen
-    formulas and the names that the sets hold (`Ways.registered`); and whether its windows end at the
-    next moment that the run knows (`clipped`, `_window`)."""
+    (`Run.stamps`), the length of the structure of the plan of the run and the names that the sets
+    hold (`Ways.registered`) at which it was made or last held, and what it read of the plan
+    (`facts`, `Triggers._consulted`); and whether its windows end at the next moment that the run
+    knows (`clipped`, `_window`)."""
 
     node: object
     reduced: object
@@ -371,7 +387,7 @@ class _Forecast(NamedTuple):
     volatile: bool
     stamps: tuple
     position: int
-    frozen: int
+    facts: frozenset | None
     registry: object
     clipped: bool = False
 
@@ -405,8 +421,10 @@ class Triggers:
         self.edges = {}
         # The prediction of each watched condition, kept until what it read changes or what it found is
         # reached (`_kept_forecast`): watched key -> `_Forecast`, in the order in which they were made.
-        # A checkpoint saves them (`saved`, `load`).
+        # A checkpoint saves them (`saved`, `load`). What changed of the plan and of the names of the
+        # sets since each was made (`kept.Since`).
         self.forecasts = {}
+        self.since = Since(run.plan, run.ways.registered)
 
     def begin(self):
         """A moment begins: what the predictions found and what the rounds read hold no more (see the
@@ -495,7 +513,7 @@ class Triggers:
                 tuple(found),
                 tuple((name, stamps.get(name, 0)) for name in names if isinstance(name, str)),
                 len(run.plan.structure),
-                frozenset(sources),
+                frozenset(sources) | _ROUND,
                 run.ways.version if THE_WAYS in names else None,
                 len(run.frozen),
             )
@@ -510,9 +528,8 @@ class Triggers:
         run = self.run
         if (kept.ways is not None and kept.ways != run.ways.version) or kept.frozen != len(run.frozen):
             return False
-        for what, about in run.plan.structure[kept.position :]:
-            if what not in (MEMBERS, FINISHED) or about in kept.sources:
-                return False
+        if not holds(run.plan, kept.position, kept.facts):
+            return False
         stamps = run.stamps
         return all(stamps.get(name, 0) == stamp for name, stamp in kept.stamps)
 
@@ -922,7 +939,8 @@ class Triggers:
     def _kept_forecast(self, key, node):
         """The prediction that the run keeps for a watched condition, where it holds: of the same
         condition, made with no change, and nothing that it read changed since (`_unchanged`), and
-        what it found is not reached (`_unreached`); else None. The checked run makes it again and
+        what it found is not reached (`_unreached`); else None. It holds from here: the position of
+        the plan and the names of the sets of now are its own. The checked run makes it again and
         compares (`failures.FAST_PATHS_CHECKED`)."""
         forecast = self.forecasts.get(key)
         if (
@@ -935,26 +953,22 @@ class Triggers:
             return None
         if failures.FAST_PATHS_CHECKED:
             self._same_forecast(forecast, self._predicted(node, strict=key[0] != 'assert'))
+        run = self.run
+        forecast = self.forecasts[key] = forecast._replace(
+            position=len(run.plan.structure), registry=run.ways.registered()
+        )
         return forecast
 
     def _unchanged(self, forecast):
         """Whether nothing that a prediction read changed since it was made (or loaded, `load`): the
-        stamp of each name that it read, the course of each instance that it read, the frozen
-        formulas, the names that the sets hold, no change of a table of the plan of the run
-        (`RunPlan.changed_since`), and no finish of an occurrence that owns a name that it read
-        (`kept.owners`). A prediction reads what the run found of the structure of the conditions
-        (`kept`), and a finding that it found kept names no collection whose members it consulted, so
-        a change of the members of any collection makes it again."""
+        stamp of each name that it read, the course of each instance that it read, and no change of
+        the plan of the run and no name that joined or left a set since reaches what it read of the
+        plan (`facts`, `kept.Since`). So a change of the members of a collection that its condition
+        does not read, a definition of a value that it does not read, and a finish of an occurrence
+        that owns no name that it reads (whose formulas froze) keep it."""
         run = self.run
-        if forecast.frozen != len(run.frozen) or forecast.registry is not run.ways.registered():
+        if not self.since.holds(forecast.position, forecast.registry, forecast.facts):
             return False
-        plan, position = run.plan, forecast.position
-        if position != len(plan.structure):
-            if plan.changed_since(position):
-                return False
-            finished = {about for _, about in plan.structure[position:]}
-            if not finished.isdisjoint(owners(forecast.names)):
-                return False
         stamps = run.stamps
         if any(stamps.get(name, 0) != stamp for name, stamp in forecast.stamps):
             return False
@@ -1046,23 +1060,29 @@ class Triggers:
 
     def load(self, found):
         """The predictions of a checkpoint (`saved`), at the end of its restore (`saved.restore`): what
-        each read holds from here, as the stamps, the plan and the ways of this process give it."""
+        each read holds from here, as the stamps, the plan and the ways of this process give it. What
+        each read of the plan is found again (`_consulted`): it is what it was, as no change since it
+        was made reached it."""
         run = self.run
-        stamps, position, frozen = run.stamps, len(run.plan.structure), len(run.frozen)
-        registry = run.ways.registered()
-        self.forecasts = {}
+        stamps = run.stamps
+        made = []
         for key, (node, reduced, origin, atoms, names, courses) in found:
-            self.forecasts[tuple(key)] = _Forecast(
+            made.append((tuple(key), node, reduced, origin, atoms, tuple(names), courses))
+        facts = {key: self._consulted(node, names) for key, node, _, _, _, names, _ in made}
+        position, registry = len(run.plan.structure), run.ways.registered()
+        self.forecasts = {}
+        for key, node, reduced, origin, atoms, names, courses in made:
+            self.forecasts[key] = _Forecast(
                 node,
                 reduced,
                 origin,
                 tuple(_Atom(*atom[:4], frozenset(atom[4]), *atom[5:]) for atom in atoms),
-                tuple(names),
+                names,
                 tuple(map(tuple, courses)),
                 False,
                 tuple((name, stamps.get(name, 0)) for name in names),
                 position,
-                frozen,
+                facts[key],
                 registry,
             )
 
@@ -1132,6 +1152,7 @@ class Triggers:
         sets, stamps = run.ways.sets, run.stamps
         courses = tuple(sorted((key, _course(sets.get(key))) for key in noted))
         read = tuple(sorted(name for name in names if isinstance(name, str)))
+        facts = self._consulted(node, read)
         volatile = (
             clipped
             or DRAWN in names
@@ -1149,10 +1170,26 @@ class Triggers:
             volatile,
             tuple((name, stamps.get(name, 0)) for name in read),
             len(run.plan.structure),
-            len(run.frozen),
+            facts,
             run.ways.registered(),
             clipped,
         )
+
+    def _consulted(self, node, names):
+        """What a prediction of a condition read of the plan of the run (`kept.consulted`): the names
+        `names` that it read, and what the condition reads now through formulas, reductions, the
+        members of its dynamic reads and the fields of the rates (`Plan.inputs_now`): the names (of
+        the formulas too, which freeze where their occurrence finishes) and the sources of the dynamic
+        collections whose members it consults. Each finding about the structure that the prediction
+        asks reads a part of the condition, so it read no more of the plan. None where the plan cannot
+        say it: each change of the plan reaches the prediction."""
+        plan, sources = self.plan, set()
+        try:
+            with plan.consulting(sources):
+                found = plan.inputs_now(plan.expansion(node))
+        except (SimulationError, ExpressionError, ArithmeticError):
+            return None
+        return consulted(sources, chain(found.leaves, found.formulas, found.stepped, names))
 
     def _found(self, node, strict, clipped):
         """What a prediction finds of each comparison of the condition (`_Atom`), and the part of the

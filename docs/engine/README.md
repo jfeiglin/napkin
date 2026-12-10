@@ -235,26 +235,28 @@ condition reads what it changed.
 an event of its own set and at the band of the horizon, not at the moments of other sets
 (`Sparse.peek`). The first moment inside such a step books and records it through the moment's time
 and keeps the rest of its span (`Sparse.cut`), with the decision of its segment: at its end the next
-step starts a new solver, as a resumed run does, and goes on with that decision unless a contact ends
-the step there (`Sparse.step`). A later moment inside the same step whose band holds no contact of the
-set leaves the set as it stands (`Way.stands`): the moment neither books, records, cuts nor decides it
-again, and reads its values on the kept step; a checkpoint there saves the step as it is
-(`Sparse.kept`). Every other instance stands at the moment's time: each books its transfers
-through it, and a step of a method that moves ends there. The settling builds again the sets that the
-round touched (`Moment._region`): a stage that writes what a set reads, a flow that joins or leaves
-it, or a keyed read that changes there builds the set again, whether it stood or not. Every condition
-is read on the settled state of each round. Once the rounds are done, the run keeps each prediction
-of a condition whose reads did not change and whose contact did not come, and makes the others again
-from the moment (`Triggers.predict_all`, `Triggers.forecasts`): a prediction holds while the stamps of
-the names that it read, the course of each instance of the ways that it read (`Way.course`) and the
-structure of the plan hold. A prediction that gives a time before the next moment that the run knows
-is made again from the moment in the window to that moment, which places each contact as before
-(`Triggers._of_the_moment`). So two parts of a model that read nothing of each other still share their
-moments, but a moment of one moves the numbers of the other only where it is the first inside one of
-its steps, and does not predict the conditions of the other again. A model of many independent members
-still pays, at each moment of one member, for a look at each member's kept prediction
-(`Triggers.predict_all`), for the books' read of each stock (`Books.step`) and for a look at each
-instance's next event (`Ways.peek`).
+step starts a new solver, as a resumed run does, and goes on with that decision unless a contact
+ends the step there (`Sparse.step`). A later moment inside the same step whose band holds no contact
+of the set leaves the set as it stands (`Way.stands`): the moment neither books, records, cuts nor
+decides it again, and reads its values on the kept step; a checkpoint there saves the step as it is
+(`Sparse.kept`). Every other instance stands at the moment's time: each books its transfers through
+it, and a step of a method that moves ends there. The settling builds again the sets that the round
+touched (`Moment._region`): a stage that writes what a set reads, a flow that joins or leaves it, or
+a keyed read that changes there builds the set again, whether it stood or not. Every condition is
+read on the settled state of each round. Once the rounds are done, the run keeps each prediction of
+a condition whose reads did not change and whose contact did not come, and makes the others again
+from the moment (`Triggers.predict_all`, `Triggers.forecasts`): a prediction holds while the stamps
+of the names that it read and the course of each instance of the ways that it read (`Way.course`)
+hold, and no change of the plan reaches what it read of the plan (`kept.reached`): the members of
+the collections that it read, the definitions of the names that it read, and the occurrences that
+own them, which finish. A prediction that gives a time before the next moment that the run knows is
+made again from the moment in the window to that moment, which places each contact as before
+(`Triggers._of_the_moment`). So two parts of a model that read nothing of each other still share
+their moments, but a moment of one moves the numbers of the other only where it is the first inside
+one of its steps, and does not predict the conditions of the other again. A model of many
+independent members still pays, at each moment of one member, for a look at each member's kept
+prediction (`Triggers.predict_all`), for the books' read of each stock (`Books.step`) and for a look
+at each instance's next event (`Ways.peek`).
 
 **Where a way decides.** A set of a method that moves and that has no step at a time decides the
 start of its next segment there: the flags of its bounds, the sides of its switches and its rests
