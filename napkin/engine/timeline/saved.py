@@ -65,6 +65,7 @@ from ..solve.solver import Basis
 from .network import Asked
 from .occurrences import Live
 from .plan import Connected
+from .reads import Held
 from .ways import WAYS
 
 _ERRORS = {
@@ -146,6 +147,20 @@ def _parts(saved, triggers):
 
 def _pairs(mapping):
     return tuple(mapping.items())
+
+
+def _published(published):
+    """The answers that the ways published, as data: a number, or the failure that a publication
+    holds (`reads.Held`) as its error (`_captured`)."""
+    return tuple(
+        (name, _captured(found.problem) if type(found) is Held else found)
+        for name, found in published.items()
+    )
+
+
+def _unpublished(data):
+    """What `_published` saved."""
+    return {name: Held(_uncaptured(found)) if type(found) is tuple else found for name, found in data}
 
 
 def _captured(found):
@@ -273,7 +288,7 @@ def _state(run, recorder, arrival):
                 ('stock_ranges', _pairs(run.stock_state.ranges)),
                 ('incoming_ends', _pairs(run.stock_state.ends)),
                 ('books', _books(run.books)),
-                ('published', _pairs(run.published)),
+                ('published', _published(run.published)),
                 ('arrival', arrival),
                 ('contacts', run.contacts),
                 ('consumed', _pairs(run.consumed)),
@@ -479,7 +494,7 @@ def _run(run, found):
     run.stock_state.ranges = dict(found['stock_ranges'])
     run.stock_state.ends = dict(found['incoming_ends'])
     _restore_books(run.books, dict(found['books']))
-    run.published = dict(found['published'])
+    run.published = _unpublished(found['published'])
     run.saved_arrival = found['arrival']
     if run.saved_arrival is not None:
         run.arriving = True

@@ -10,11 +10,13 @@ from types import MappingProxyType
 import numpy as np
 
 from ...core import expr as nodes
+from ...core.errors import ExpressionError
 from ...core.units import rational
 from ..continuous import dense, integrate, loop, rate_guard
 from ..continuous.transfers import ClockLeg, HeldAmounts, certified_amount, clock_primitive, held_elapsed
-from ..failures import UNREAD, InternalFault, budget_spent
+from ..failures import UNREAD, InternalFault, SimulationError, budget_spent
 from .rate_scope import clock_rates, rate_node
+from .reads import Held
 
 
 class Way(ABC):
@@ -341,12 +343,20 @@ class Way(ABC):
         """The flows whose switches this segment reached at t."""
         return ()
 
-    def publish(self, t, incoming=False, flows=None):
-        """Publish the segment's numeric answers and the totals of the endpoints it serves."""
+    def publish(self, t, incoming=False, flows=None, held=False):
+        """Publish the segment's numeric answers and the totals of the endpoints it serves. Where the
+        answers are `held` (`Ways.sample`: those that a read of the moment gives), a failure of their
+        evaluation is published as the value of each of them (`reads.Held`), and a read of one raises
+        it: an answer that no read takes fails nothing."""
         whole = flows is None
         if whole:
             flows = self.flows
-        answers = self.answers_at(t, incoming, flows)
+        try:
+            answers = self.answers_at(t, incoming, flows)
+        except (SimulationError, ExpressionError, ArithmeticError) as problem:
+            if not held:
+                raise
+            answers = dict.fromkeys(self.answer_names(), Held(problem))
         run = self.run
         run.published.update(answers)
         ends = {}
@@ -355,16 +365,32 @@ class Way(ABC):
                 amount = run.published.get(f'{connection.name}.actual_rate', 0.0)
                 for store, side in ((connection.source, 'outflow'), (connection.sink, 'inflow')):
                     if store is not None:
-                        ends[store, side] = ends.get((store, side), 0.0) + amount
+                        ends[store, side] = _added(ends.get((store, side), 0.0), amount)
         for (store, side), installed in ends.items():
             # The installed connections still carry the round's opening answer after a stage
             # changes membership. A partial refresh of fixed rows needs their unchanged neighbours.
-            total = (
-                installed
-                if whole
-                else sum(run.published.get(f'{c}.actual_rate', 0.0) for c in run.plan.incident(store, side))
-            )
+            if whole:
+                total = installed
+            else:
+                total = 0
+                for c in run.plan.incident(store, side):
+                    total = _added(total, run.published.get(f'{c}.actual_rate', 0.0))
             run.published[f'{store}.{side}.actual_rate'] = total
+
+    def answer_names(self):
+        """The names of the answers that a publication of the set gives (`answers_at`), for a way whose
+        answers a read of the moment gives (`sample_on_read`)."""
+        raise NotImplementedError(f'{type(self).__name__} publishes no answers that a read samples')
+
+
+def _added(total, amount):
+    """`total` plus `amount`, where either may be a failure that a publication holds (`reads.Held`):
+    the sum is then that failure."""
+    if type(total) is Held:
+        return total
+    if type(amount) is Held:
+        return amount
+    return total + amount
 
 
 class MovingTransfers(Way):

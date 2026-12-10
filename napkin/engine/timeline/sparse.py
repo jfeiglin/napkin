@@ -109,7 +109,7 @@ from .contacts import put_bounds
 from .lines import asked_of, exempt_of
 from .network import IN, OUT, SIDES, Asked, Instant, network_of
 from .plan import FORMULA, SPARSE
-from .reads import lazily
+from .reads import Held, lazily
 from .record import collocated, fitted
 from .region import Region, key_surfaces
 from .way import MovingTransfers, Way
@@ -177,25 +177,6 @@ class _Reader:
         if self.read is None:
             self.read = self.side(self.t, self.state)
         return self.read(node)
-
-
-class _Held:
-    """The value of a name whose computation failed: any use of it raises that failure, so a value
-    that no taken side reads fails nothing, as a lazy read would (see the module)."""
-
-    __slots__ = ('problem',)
-
-    def __init__(self, problem):
-        self.problem = problem
-
-    def _raise(self, *_):
-        raise self.problem
-
-    __float__ = __bool__ = __index__ = __int__ = __neg__ = __pos__ = __abs__ = _raise
-    __add__ = __radd__ = __sub__ = __rsub__ = __mul__ = __rmul__ = _raise
-    __truediv__ = __rtruediv__ = __floordiv__ = __rfloordiv__ = __mod__ = __rmod__ = _raise
-    __pow__ = __rpow__ = __lt__ = __le__ = __gt__ = __ge__ = __eq__ = __ne__ = _raise
-    __hash__ = object.__hash__
 
 
 # What a step of a schedule computes (`Vector.schedule`).
@@ -561,18 +542,20 @@ class Vector:
         if kind == 'constant':
             value, reason = self.constants[name]
             if reason is not None:
-                value = _Held(ExpressionError(reason))
+                value = Held(ExpressionError(reason))
             elif isinstance(value, Unavailable):
-                value = _Held(ExpressionError(value.reason))
+                value = Held(ExpressionError(value.reason))
             return (name, _CONSTANT, value)
         if kind == 'rate':
             return (name, _RATE, None)
         if kind == 'time':
             return (name, _TIME, None)
         if kind == 'trajectory':
+            # The step names the instance that gives the value only through `following`, which the
+            # ways keep up to date where a restore replaces an instance (`Ways.replace`): a schedule
+            # outlives the instance that it was made with.
             way = self.following[name]
-            level = name in way.stores or name in self.run.ways.result_of
-            return (name, _TRAJECTORY, (way, level))
+            return (name, _TRAJECTORY, name in way.stores or name in self.run.ways.result_of)
         if kind == 'reduction':
             reduction = self.plan.collections[name]
             entries = self._kept(name)
@@ -621,7 +604,7 @@ class _Environment(dict):
 
 class _Evaluation:
     """One evaluation of a vector at a time `t` and a state `y` (see `Vector`): the values that it
-    computed, each once, in its environment, and those that failed, held there (`_Held`)."""
+    computed, each once, in its environment, and those that failed, held there (`Held`)."""
 
     __slots__ = ('environment', 'rates', 't', 'vector', 'y')
 
@@ -637,7 +620,7 @@ class _Evaluation:
         if found is _MISSING:
             self.run(self.vector.schedule((name,)))
             found = self.environment[name]
-        if isinstance(found, _Held):
+        if isinstance(found, Held):
             raise found.problem
         return found
 
@@ -681,8 +664,8 @@ class _Evaluation:
                 elif kind == _TIME:
                     found = float(t)
                 elif kind == _TRAJECTORY:
-                    way, level = what
-                    found = way.level_at(name, t) if level else way.rate_at(name, t)
+                    way = vector.following[name]
+                    found = way.level_at(name, t) if what else way.rate_at(name, t)
                 elif kind == _REDUCTION:
                     reduction, count, members = what
                     values = (
@@ -698,14 +681,14 @@ class _Evaluation:
             except Exception as problem:  # raised where a read of it takes it, as a call raises
                 if isinstance(problem, InternalFault):  # a fault of the engine leaves now
                     raise
-                found = _Held(problem)
+                found = Held(problem)
             environment[name] = found
 
 
 def _unheld(values):
-    """The list `values`, where none of them holds a failure (`_Held`): else the first that does raises it."""
-    if _Held in map(type, values):
-        raise next(value for value in values if type(value) is _Held).problem
+    """The list `values`, where none of them holds a failure (`Held`): else the first that does raises it."""
+    if Held in map(type, values):
+        raise next(value for value in values if type(value) is Held).problem
     return values
 
 
@@ -1463,12 +1446,15 @@ class Sparse(MovingTransfers, Way):
             if not incoming:
                 self._start()
             primary, carried = self.values(t, y)
-        answers = dict(zip(self.recorded, map(float, primary)))
-        if not self.net.plain:
-            answers.update(
-                (f'{name}.actual_rate', float(number)) for name, number in zip(self.net.connections, carried)
-            )
-        return answers
+        numbers = primary if self.net.plain else np.concatenate((primary, carried))
+        return dict(zip(self.answer_names(), map(float, numbers)))
+
+    def answer_names(self):
+        """The names of the answers of the set (`answers_at`), in their order: the value of each flow
+        that it records, then, where its network is not plain, the rate of each connection."""
+        if self.net.plain:
+            return tuple(self.recorded)
+        return (*self.recorded, *(f'{name}.actual_rate' for name in self.net.connections))
 
     @contextmanager
     def _reading_rates(self):
@@ -2556,8 +2542,9 @@ class Sparse(MovingTransfers, Way):
 
     def _valued_end(self):
         """(the end of the pending step, None) where the network gives the rates at that end, and else
-        what `_first_failure` gives from there. This is the one read of the rates of a step that the
-        record composes (`_composed`): as the last node of a step of the solver is at its end."""
+        what `_first_failure` gives from there: the read of a step that no solver made at its end, as
+        the last node of a step of the solver is at its end. It is the one read of the rates of a step
+        that the record composes (`_composed`), and it sees past the last sample of a fit."""
         pending = self.pending
         try:
             with self._reading_rates():
@@ -2569,17 +2556,27 @@ class Sparse(MovingTransfers, Way):
     def _valid_end(self):
         """The end of the pending step that no solver made (a set with no stores, a closed form of
         `component.ComponentWay`), once its record is made (`_incoming_rows`). Such a step reads its
-        rates only for its record, so the fit of the record is what finds a rate that has no value
-        from a time of the step on; where the record composes the rates and reads no sample
-        (`_composed`), a read at the end of the step finds it (`_valued_end`). The step then ends at
-        that time: the run arrives there, as it arrives at the end of the last step that a solver
-        accepts before a rate fails, and the next step, which has no rates at its start, stops the
-        run there (`loop.rate_failure`). Each history ends at the stop: no read of the record
-        follows a piece past it."""
+        rates only for its record, so the samples of the fit of the record find a rate that has no
+        value from a time of the step on, and a read at the end of the step (`_valued_end`) one that
+        loses it after the last sample, or where the record composes the rates and reads no sample
+        (`_composed`). Where the end finds an earlier failure, the span before it is fitted once.
+        The side that the own contact of the step leaves may have no value at that contact, which is
+        known to within the crossing tolerance (`Numerics.crossing`): a failure that close to it is
+        the contact, and the step keeps its end. Else the step ends at the failure: the run arrives
+        there, as it arrives at the end of the last step that a solver accepts before a rate fails,
+        and the next step, which has no rates at its start, stops the run there
+        (`loop.rate_failure`). Each history ends at the stop: no read of the record follows a piece
+        past it."""
         end, rows, problem = self._incoming_rows()
         pending = self.pending
-        if problem is None and self._composed():
+        if problem is None:
             end, problem = self._valued_end()
+            if problem is not None and pending.ended and pending.end - end <= self.plan.numerics.crossing:
+                end, problem = pending.end, None
+            elif problem is not None and pending.start < end and not self._composed():
+                failure = problem
+                end, rows, problem = self._fit_incoming(pending.start, end)
+                problem = failure if problem is None else problem
         if problem is None or end >= pending.end:
             return pending.end
         if end <= pending.start:
@@ -2592,7 +2589,12 @@ class Sparse(MovingTransfers, Way):
     def _incoming_rows(self):
         """Every view of this step reads the same grid and polynomial coefficients. A solver's step
         has one piece of each value for the whole step (`_record`), which covers each prefix and a
-        coalesced contact beyond its end; a set with no stores fits its interval, and extends it."""
+        coalesced contact beyond its end; a set with no stores fits its interval, and extends it to
+        the moment that its end joins. That extension is the moment, not a span of the step: where
+        the rates of the step have no value on it (the side that a contact of the step leaves), the
+        rows end where they have one, as at the own contact of a step (`_valid_end`). The next step
+        starts at the moment, with the decisions made there; where it has no rates there, it stops
+        the run there (`loop.rate_failure`)."""
         if self._history_rows is None:
             if self._collocated(self.pending[2]):
                 rows = tuple(self._record(self.pending[2], self.pending[0], self._history_end))
@@ -2604,8 +2606,10 @@ class Sparse(MovingTransfers, Way):
         # All observations use that actual extension, including the terminal flush.
         extension = max(self.pending[1], self.t)
         if extension > end and problem is None:
-            end, extra, problem = self._fit_incoming(end, extension)
-            self._history_rows = end, rows + extra, problem
+            reached, extra, problem = self._fit_incoming(end, extension)
+            if problem is not None and self.run.clock.within(end, extension):
+                reached, problem = extension, None
+            self._history_rows = reached, rows + extra, problem
         return self._history_rows
 
     def has_unrecorded(self, t):

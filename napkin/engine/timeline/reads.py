@@ -33,6 +33,29 @@ from ...program.record import Unavailable
 
 _MISSING = object()
 
+
+class Held:
+    """The value of a name whose computation failed: any use of it raises that failure, so a value
+    that no read takes fails nothing, as a lazy read would. An evaluation of the network holds the
+    failure of a name in its environment (`sparse._Evaluation`), and the answers that a set publishes
+    where the run arrives at a moment hold the failure of their evaluation (`Way.publish`), which a
+    read of one of them raises (`Ways.shared_value`)."""
+
+    __slots__ = ('problem',)
+
+    def __init__(self, problem):
+        self.problem = problem
+
+    def _raise(self, *_):
+        raise self.problem
+
+    __float__ = __bool__ = __index__ = __int__ = __neg__ = __pos__ = __abs__ = _raise
+    __add__ = __radd__ = __sub__ = __rsub__ = __mul__ = __rmul__ = _raise
+    __truediv__ = __rtruediv__ = __floordiv__ = __rfloordiv__ = __mod__ = __rmod__ = _raise
+    __pow__ = __rpow__ = __lt__ = __le__ = __gt__ = __ge__ = __eq__ = __ne__ = _raise
+    __hash__ = object.__hash__
+
+
 # What a kept read of a round reads besides the names of values (`Run.reading`, `Triggers._read_once`):
 # the state of the ways, which changes where `Ways.version` grows, and a draw, which no kept answer
 # gives again.

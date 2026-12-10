@@ -53,7 +53,9 @@ does not run (`Outside`), which the run meets when it first reads the part, and 
 engine (`InternalFault`, the kind `internal`), which only the boundary of a run catches (`_go`,
 and `timeline.run` for the plan). A plan that refuses a part or meets a fault gives a record with
 no history and only the failure, at 0 h (`refused`). A run whose record cannot make the histories
-to its failure gives a record with the failure alone (`alone`). A run that a breakpoint stops gives
+to its failure gives a record with the failure alone (`alone`): also where the commit of the
+arrival or of the cut at its failure meets a failure of its own. The boundary gives a record and
+raises no failure. A run that a breakpoint stops gives
 its checkpoint, whose record so far ends with a `pause` entry, and `resume` goes on in place
 (`checkpoints.py`). A record that stops early gives no value after its stop (`Record.after`).
 """
@@ -1113,24 +1115,26 @@ class Run:
         except (*FAILURES, InternalFault) as problem:
             # A fault of the engine stops the run here, as a failure of the kind `internal`: no
             # handler of the engine takes it but the boundary of a run (`failures.InternalFault`).
-            if self.arriving and self.moment.phase == 'stages':
-                self.finish_arrival()
             found = getattr(problem, 'details', {})
             fields = ('violations', 'placements', 'solve', 'step')
             details = {field: found[field] for field in fields if field in found}
-            if 'placements' in details:
-                # A contact that misses its targets (`contact_residue`) rejects the entire batch. Publish
-                # the accepted incoming levels and keep any outgoing stage unrun.
-                self.bound_at.clear()
-                self.accepted = self.now
-                self.ways.cut(self.now)
             failure = self.recorder.failure(self.now, str(problem), kind=kind_of(problem), **details)
             try:
+                if self.arriving and self.moment.phase == 'stages':
+                    self.finish_arrival()
+                if 'placements' in details:
+                    # A contact that misses its targets (`contact_residue`) rejects the entire batch.
+                    # Publish the accepted incoming levels and keep any outgoing stage unrun.
+                    self.bound_at.clear()
+                    self.accepted = self.now
+                    self.ways.cut(self.now)
                 self.ways.record_accepted(self.now)
                 return self.recorder.record(self.now, failure)
             except FAILURES:
-                # The record cannot make the histories to the failure: it orders its values and finds
-                # the failure again (a formula that reads itself through a key, `Plan.ordered`).
+                # The record cannot make the histories to the failure: the commit of the arrival or
+                # of the cut there meets a failure of its own, or the record orders its values and
+                # finds the failure again (a formula that reads itself through a key, `Plan.ordered`).
+                # The boundary of a run gives a record, never the failure.
                 return alone(self.plan.configuration, failure)
         return self.recorder.record(self.plan.horizon)
 

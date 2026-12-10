@@ -1386,12 +1386,15 @@ class Recorder:
             compute = _prepared(node, plan.units)
 
         boolean = value.boolean if boolean is None else boolean
-        openings = {float(start), *(anchors or ())}
+        # Each time is a float, whatever the type of the time of a piece that it comes from: a set
+        # keeps the first of two equal numbers, and a history that a checkpoint restored has the
+        # numbers of its file.
+        openings = {float(start), *map(float, anchors or ())}
         for read in reads:
             pieces = histories[read].pieces
             left = bisect_left(pieces, start, key=_piece_time)
             right = bisect_right(pieces, end, lo=left, key=_piece_time)
-            openings.update(piece.t for piece in pieces[left:right])
+            openings.update(float(piece.t) for piece in pieces[left:right])
         times = sorted(openings)
         bounds = [*times, end]
         crossing = plan.numerics.crossing

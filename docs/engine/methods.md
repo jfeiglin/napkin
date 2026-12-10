@@ -281,13 +281,31 @@ another set integrate together, level by level.
 - A step that no solver made (a set with no stocks, a closed form of Component) ends at the first
   time at which the network gives no rates (`Sparse._valid_end`). The engine reads the rates of such a
   step only for the record. Where the record fits them from samples, the first sample that has no
-  value starts the search. Where the record composes them from the histories of what they read
-  (`Sparse._composed`), one read at the end of the step does. The engine halves to the first time
-  that a float holds at which the rates have no value (`locate.first_change`), and fits the span
-  before it one time. The run arrives at that time, and the next step, which has no rates at its
-  start, stops the run with the kind `evaluation`, as a step of the solver does
-  (`loop.rate_failure`). A rate that has no value only between two samples, or only inside a step
-  that the record composes, is not seen, as between the nodes of a step of the solver.
+  value starts the search; one read at the end of every such step does too, as the last node of a
+  step of the solver is at its end, so it sees a rate that loses its value after the last sample,
+  and a rate that the record composes from the histories of what it reads (`Sparse._composed`). The
+  engine halves to the first time that a float holds at which the rates have no value
+  (`locate.first_change`), and fits the span before it one time. The side that the own contact of the
+  step leaves may have no value at that contact, which the engine knows to within the crossing
+  tolerance: a failure that close to it is the contact, and the step keeps its end. A contact that
+  joins a moment on the clock less than that tolerance after it carries the step to the time of the
+  moment (`Clock.within`). That extension is the moment, not a span of the step: where the rates of
+  the step have no value on it, the record ends them where they have one, as at the contact itself
+  (`Sparse._incoming_rows`), and the next step starts at the moment, with the decisions made there.
+  A stage of that moment reads the rates of the arrival, so it reads the side that the contact
+  leaves, which may have no value there: a read of such a rate stops the run (see the next item),
+  and a stage that reads nothing of it does not. Else the run
+  arrives at the time of the failure, and the next step, which has no rates at its start, stops the
+  run as a step of the solver does (`loop.rate_failure`): with the kind of its failure, `evaluation`
+  where the failure has none. A rate that has no value only between two samples, or only inside a
+  step that the record composes, is not seen, as between the nodes of a step of the solver.
+- A set whose answers a read of the moment gives publishes them where the run arrives at a moment
+  (`Ways.sample`). A failure of their evaluation there is held (`reads.Held`): a read of one of them
+  stops the run with it, and an answer that no read takes fails nothing, as the side that the own
+  contact of a step leaves, at that contact. A checkpoint keeps the failure.
+- A set that follows another (a set with no stocks that reads a rate or a level that moves) reads the
+  instance that it follows at each evaluation (`Sparse.following`), which a restore of a checkpoint
+  replaces (`Ways.replace`).
 
 ## Declared
 

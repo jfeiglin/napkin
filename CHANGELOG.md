@@ -1125,6 +1125,36 @@ of the engine after the repair. Each item below names its package of work.
   checkpoint needs no table of them after the opening stages, and inside the settling both runs read
   the level of the way. No case of the quick set changes, bit for bit, and each of 1,584 records and
   checkpoints of 20 test files is the same (W7).
+- **Fixed: a rate that loses its value at the end of a step, a run resumed before such a stop, a
+  switch that guards a root, and a stage just after such a switch.** W2 left four gaps, and two more
+  were found with them. (1) A step whose record is fitted was read only at
+  the samples of its fit, the last at 99.24% of the step: a rate that lost its value after it stopped
+  the run at the end of the step, later, and the record gave numbers in between; a side that lost its
+  value before its own switch did not stop the run at all. Every step that no solver made is now
+  read at its end too (`Sparse._valued_end`). (2) A set with no stocks that reads another set held
+  the instance that it read in its compiled steps, and a restore of a checkpoint replaced that
+  instance: a run resumed on the method `sparse` read the replaced one, and stopped where the straight
+  run did not, or where a rate had a value. A step now reads the instance that the set follows at
+  each evaluation (`Sparse.following`), which the restore keeps up to date. (3) From F2 on, the
+  answers that a set publishes where the run arrives at a moment were evaluated there, also the side
+  that the own contact of the step leaves, at that contact: a root that a switch guards stopped the
+  run at its switch. The failure of such a publication is now held (`reads.Held`, `Way.publish`): a
+  read of one of the answers raises it, and an answer that no read takes fails nothing, as before F2.
+  (4) A composed rate took the type of the times of the histories that it read, so a run resumed from
+  a checkpoint recorded the same numbers with other types; each time is now a float
+  (`Recorder.formula`). (5) A switch whose contact joins a moment on the clock, a stage due less
+  than the crossing tolerance after it, carries the step to the time of the stage on the side that
+  it leaves. Where that side had no value there, as a root that the switch guards, the run stopped
+  at the stage, also where the stage read nothing of it; where the stage read the rate, the engine
+  raised an `ExpressionError` out of `Run.run` and gave no record. This was so before the review.
+  That extension is the moment, not a span of the step: its record now ends such a side where it has
+  a value, as at the contact itself (`Sparse._incoming_rows`). A stage that reads the rate in that
+  moment reads the rate of the arrival, of the side that the switch leaves, and stops the run with
+  its failure. (6) The boundary of a run gives a record and never raises a failure: where the commit
+  of the arrival meets a failure of its own at the failure of a stage, the record holds the first
+  failure (`Run._go`). The exit check also measures a closed form of Component that stops. No case
+  of the quick set changes, bit for bit, and each of 1,584 records and checkpoints of 20 test files is
+  the same (W8).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

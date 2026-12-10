@@ -79,6 +79,7 @@ from .plan import (
     choose,
     method_of,
 )
+from .reads import Held
 from .sparse import Sparse
 
 # The class of each method by its name (`plan.METHODS`), the name under which a checkpoint saves an
@@ -165,19 +166,22 @@ class Ways:
         way = self.instance_of(name.rsplit('.', 1)[0])
         return way is not None and (way.holds_rates or name in way.held_rates)
 
-    def publish(self, instance, t, incoming=False, flows=None):
+    def publish(self, instance, t, incoming=False, flows=None, held=False):
         """An instance publishes its answers at time t (`Way.publish`): where it starts (`_hold`),
         where the run arrives at a moment (`opening`, `sample`), and where an event of a way whose
         values hold settles in its instance (`Run._settle_event`). No read publishes."""
         self.version += 1
-        instance.publish(t, incoming, flows)
+        instance.publish(t, incoming, flows, held)
 
     def shared_value(self, name):
         """A numeric answer of the last sharing: a read. A set whose answers move between moments
         published those of this moment where the run arrived (`opening`, `sample`), from its held
         inputs, branch choices and membership, before a stage wrote; so what a read gives does not
         depend on the reads before it."""
-        return self.run.published.get(name, 0.0)
+        found = self.run.published.get(name, 0.0)
+        if type(found) is Held:
+            raise found.problem
+        return found
 
     def opening(self, t):
         """The run arrives at a moment at time t: each way whose answers move between moments
@@ -190,9 +194,12 @@ class Ways:
     def sample(self, t):
         """Each set whose answers a read of the moment gives (`Way.sample_on_read`) publishes those
         of time t, one time for the moment: at an arrival (`opening`), and where an event of a way
-        is the moment, once every way stands there (`Run._settle_event`)."""
+        is the moment, once every way stands there (`Run._settle_event`). A failure of their
+        evaluation is held there (`Way.publish`): it stops the run where a read takes one of them
+        (`shared_value`), and an answer that no read takes fails nothing, as the side that the own
+        contact of a step leaves, at that contact."""
         for key in self.sampled:
-            self.publish(self.sets[key][1], t, incoming=True)
+            self.publish(self.sets[key][1], t, incoming=True, held=True)
 
     def result(self, name, t):
         """A result of a declared solver that is no rate: a stored number that it determines or an
