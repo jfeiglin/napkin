@@ -18,6 +18,7 @@ import json
 import math
 import re
 import statistics
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -526,6 +527,36 @@ def test_a_run_that_stops_says_its_time_and_its_kind_wherever_the_harness_runs_i
     record = napkin.run(model.program, model.configuration)
     assert measure.stopped(record).startswith(said)
     assert measure.stopped(record) == said + record.failure.detail('message')
+    # The survey runs each named run of a model: one that stops is a failure in the same words, with
+    # no seconds, and the slowest run is of those that completed.
+    path = tmp_path / 'one_stops' / 'model.scn'
+    path.parent.mkdir()
+    path.write_text(ONE_RUN_STOPS, encoding='utf-8')
+    (found,) = measure.bench(
+        [Workload('family', 'one_stops', path)], repeats=1, survey=True, run_task=measure.inline
+    )
+    runs = found['values']['every_run']['runs']
+    assert list(runs) == ['fine', 'stops'] and 'seconds' in runs['fine']
+    assert runs['stops'] == {'failed': runs['stops']['failed']}
+    assert runs['stops']['failed'].startswith('RuntimeError: ' + said)
+    assert found['values']['every_run']['slowest'] == 'fine'
+
+
+def test_a_line_of_progress_keeps_the_time_and_the_kind_of_a_stop_whole():
+    """A line of progress shortens a long failure, and keeps its kind: the kind is what a reader sorts
+    the failures by."""
+    said = 'RuntimeError: the run stops at 6.93147 h (sharing_undetermined): '
+    text = said + 'the shares of the flows have no unique answer ' * 10
+    later = {'failed': text, 'from': 'first result'}
+    one = {'cold': {'failed': text}, 'warm': later, 'report': later, 'where': later}
+    item = {
+        'name': 'case',
+        'run': None,
+        'compile': {'cold': {}},
+        'values': {'one_run': one, 'every_run': later, 'batch': later},
+    }
+    line = measure._line(item)
+    assert said.strip() in line and len(line) < len(text)
 
 
 def test_a_long_failure_keeps_its_ends():
@@ -631,6 +662,39 @@ options "Inflow":
 runs:
     slow = "Slow"
     quick = "Fast"
+
+record shape: assumption "A synthetic model of the benchmark, with no source."
+"""
+
+
+ONE_RUN_STOPS = """scenario "One run of two stops"
+    summary "A move takes what an input says from a tank."
+    horizon 10 h
+    scope "Nothing: the model is synthetic."
+
+tank:
+    "The tank."
+    input take: fraction = 0 in [0, 2] @shape
+    water: fraction = 0.5 in [0,] scale 1 @shape
+        "Water in the tank"
+    out: fraction = 0 in [0,] scale 1 @shape
+        "Water taken"
+    drain = event():
+        after 1 h:
+            move this.take from this.water to this.out
+
+tank.drain.start()
+
+options "Take":
+    "Little":
+        "The move takes nothing."
+    "Much":
+        "The move takes more than the tank holds."
+        tank.take = 2 @shape
+
+runs:
+    fine = "Little"
+    stops = "Much"
 
 record shape: assumption "A synthetic model of the benchmark, with no source."
 """
@@ -801,3 +865,27 @@ def test_a_scenario_is_named_whole(tmp_path):
         with pytest.raises(ValueError):
             named(part)
     assert workloads(tmp_path, examples=True) == []
+
+
+def test_a_paired_sample_of_a_run_that_stops_fails_with_its_time_and_its_kind(monkeypatch, capsys):
+    """The paired timings take each sample through the capture of its build (`paired.SAMPLE`). A run
+    that stops before its horizon is no sample of speed: it is a failure in the words of
+    `measure.stopped`, with no seconds, and its case does not pass."""
+    from tools import verify
+    from tools.bench import paired
+
+    monkeypatch.setitem(verify.FIXTURES, 'stops', STOPS)
+    monkeypatch.setattr(verify, 'TIMING', (verify.Case('stops', 'fixture:stops'),))
+    monkeypatch.setattr(sys, 'argv', ['-c', 'stops'])
+    exec(paired.SAMPLE, {})
+    found = paired.reported(json.loads(capsys.readouterr().out.splitlines()[-1]))
+    said = 'the run stops at 1 h (outside_range): '
+    assert found['error'].startswith(said) and found['seconds'] is None
+    rows = [
+        {'case': 'stops', 'pair': pair, 'build': build, **found}
+        for pair in range(3)
+        for build in ('base', 'candidate')
+    ]
+    lines, passed = paired.summary(rows, ['stops'], 3)
+    assert not passed and lines[0].startswith('FAIL  stops: none')
+    assert lines[1].strip().startswith('pair 1 failed: ' + said)

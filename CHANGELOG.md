@@ -878,8 +878,9 @@ of the engine after the repair. Each item below names its package of work.
   end: -8.4e67 L/h at 7.5 h for a rate that has no value from 6.93 h. Where the record composed the
   rates, the run stopped at the next moment that made the set again, or did not stop. The step now
   ends at the first time at which the network gives no rates (`Sparse._valid_end`), found one time
-  by halving, and the run stops there with the kind `evaluation` and the words of a failed step of
-  the solver (`loop.rate_failure`). No case of the quick set changes (W2).
+  by halving, and the run stops there with the kind of the failure, or the kind `evaluation` and
+  the words of a failed step of the solver for an error that has no kind (`loop.rate_failure`). No
+  case of the quick set changes (W2).
 - **Fixed: after two targets of one stock met at one moment, the run read the level of that moment
   at each later moment.** The stock keeps the level of its method at such a tie, and the run held
   it in a table that only a restored run emptied. A later moment that read the stock got the old
@@ -889,7 +890,8 @@ of the engine after the repair. Each item below names its package of work.
 - `tools/bench` says the kind of the failure of a run that stops, with its time, in the same words
   for the first result, the warm runs and the survey (`measure.stopped`): `the run stops at 1 h
   (outside_range): ...`. The words of a long failure lose their middle in the table, and the kind
-  is what tells two failures apart there (W4).
+  is what tells two failures apart there (W4). The paired timings still timed a run that stops,
+  and the survey and a line of progress still lost part of the kind (W12).
 - The reads of one time evaluate a pending step one time. A method that moves keeps the last state
   that the dense output of its step gave, by the output and the time (`MovingTransfers._dense`),
   and the last amounts of its legs (`Sparse._amounts`); a rate finds its row in a table
@@ -1209,6 +1211,18 @@ of the engine after the repair. Each item below names its package of work.
   the cases of the checkpoint tests and for a switch that two formulas read, two lookups whose key
   moves, and two flows that join and leave in one moment (`tests/engine/test_checkpoint_bytes.py`).
   No case of the quick set changes, bit for bit (W11).
+- **Fixed: the paired timings took a run that stops as a sample of speed.** `tools.bench.paired`,
+  which the end of each track of speed uses, takes each sample through the capture of its build,
+  which gives a run that stops its seconds and no error. The tool made a ratio of such samples and
+  could pass the case: a run that stops on both builds passed at 1.000, and one that stops early
+  only on the candidate looked faster. A sample now gives a run that stops before its horizon as a
+  failure, in the words of `measure.stopped` (its time and its kind), with no seconds, and its case
+  does not pass (`paired.reported`). The survey of the runs of a model gave such a run in other words
+  than the first result and the warm runs, with no type of error, and no test ran it; it now gives
+  the same record. A line of progress kept the first half of a long failure, and lost the end of a
+  kind such as `sharing_undetermined` after a time of seven digits; a shortened text now keeps two
+  thirds of its length from its start (`measure.shortened`). The tests run the survey and the
+  sample of a paired timing on a run that stops (W12).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

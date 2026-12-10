@@ -5,7 +5,9 @@ BASE and CANDIDATE are the folders of two clean checkouts of napkin, for example
 cases are the timing set of `tools/verify.py` (`TIMING`): the slow models of the catalogue, and the
 prototype at three horizons. A sample runs one case in a fresh process of one build, through the
 build's own `tools.verify.capture_one`, with the run store off and one thread for the linear algebra.
-It keeps the seconds of the run, its failure and a digest of its record.
+It keeps the seconds of the run, its failure and a digest of its record. A run that stops before its
+horizon is a failed sample, in the words of `measure.stopped` (its time and its kind), with no
+seconds: no ratio is made of it, and its case does not pass.
 
 Each case has N pairs of samples (3 by default), in alternating order: BASE then CANDIDATE, CANDIDATE
 then BASE, and so on. The ratio of a case is the median of the ratios CANDIDATE/BASE of its pairs. A
@@ -30,20 +32,30 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tools.bench.measure import LONGEST, SHOWN, shortened, stop_words
 from tools.verify import TIMING
 
 # The largest median ratio CANDIDATE/BASE of the seconds of a run that a case passes with.
 LIMIT = 1.05
 # One thread for the linear algebra of a sample.
 THREADS = {name: '1' for name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS')}
-# One sample: the case of the timing set named by argv[1], through the build's own capture.
+# One sample: the case of the timing set named by argv[1], through the build's own capture, with the
+# failure of its record, if it has one, as [time, kind, words] (`reported`).
 SAMPLE = """
 import hashlib, json, sys
 from tools import verify
 (case,) = [case for case in verify.TIMING if case.name == sys.argv[1]]
 data = verify.capture_one(case)
+view = data['record']
+view = json.loads(view) if isinstance(view, str) else view
+failure = view.get('failure') if isinstance(view, dict) else None
+stop = None
+if failure is not None:
+    t, details = failure['t'], dict(failure['details'])
+    t = t['fraction'][0] / t['fraction'][1] if isinstance(t, dict) else t
+    stop = [t, details.get('kind'), details.get('message')]
 record = hashlib.sha256(json.dumps(data['record'], sort_keys=True).encode()).hexdigest()
-print(json.dumps({'seconds': data['seconds'], 'error': data['error'], 'record': record}))
+print(json.dumps({'seconds': data['seconds'], 'error': data['error'], 'stop': stop, 'record': record}))
 """
 
 
@@ -81,7 +93,17 @@ def sample(build, case):
     if done.returncode:
         said = done.stderr.strip().splitlines()
         return {'seconds': None, 'error': said[-1] if said else f'exit {done.returncode}', 'record': None}
-    return json.loads(done.stdout.splitlines()[-1])
+    return reported(json.loads(done.stdout.splitlines()[-1]))
+
+
+def reported(found):
+    """A sample as the campaign keeps it, from what `SAMPLE` printed: a run that stopped before its
+    horizon is a failure in the words of `measure.stopped`, with no seconds."""
+    found = dict(found)
+    stop = found.pop('stop', None)
+    if stop is not None and not found['error']:
+        found.update(seconds=None, error=shortened(stop_words(*stop), LONGEST))
+    return found
 
 
 def order(pair):
@@ -122,7 +144,11 @@ def campaign(builds, out, cases, pairs):
                     found = {'case': case, 'pair': pair, 'build': build, **sample(builds[build], case)}
                     file.write(json.dumps(found) + '\n')
                     file.flush()
-                    took = 'failed' if found['error'] else f'{found["seconds"]:.2f} s'
+                    took = (
+                        f'failed: {shortened(found["error"], SHOWN)}'
+                        if found['error']
+                        else f'{found["seconds"]:.2f} s'
+                    )
                     print(f'{case}  pair {pair + 1}  {build}: {took}', flush=True)
 
 

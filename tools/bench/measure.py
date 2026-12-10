@@ -129,9 +129,11 @@ def peak_mb():
 
 def shortened(text, most):
     """A text on one line, of about `most` characters at most: a longer one keeps its two ends, where
-    an error says what failed and why, with … between them."""
+    an error says what failed and why, with … between them. The start keeps two thirds: there a stop
+    says its time and its kind (`stopped`)."""
     text = ' '.join(str(text).split())
-    return text if len(text) <= most else f'{text[: most // 2]} … {text[-(most // 2) :]}'
+    head = 2 * most // 3
+    return text if len(text) <= most else f'{text[:head]} … {text[-(most - head) :]}'
 
 
 def failure(exc):
@@ -144,7 +146,13 @@ def stopped(record):
     """What the harness says of a run that stopped before its horizon: when it stopped, the kind of its
     failure (`Record.failure`), then its words. Each measurement that runs a model says it so."""
     found = record.failure
-    return f'the run stops at {float(found.t):g} h ({found.detail("kind")}): {found.detail("message")}'
+    return stop_words(float(found.t), found.detail('kind'), found.detail('message'))
+
+
+def stop_words(t, kind, message):
+    """The words of a run that stopped at `t` h with a failure of `kind`: `stopped`, and the paired
+    timings (`paired.reported`), which read the failure from the record of another build."""
+    return f'the run stops at {t:g} h ({kind}): {message}'
 
 
 def size(program, record):
@@ -315,7 +323,7 @@ def warm_task(task, save):
                 runs[str(name)] = failure(exc)
                 continue
             if done.failure is not None:
-                runs[str(name)] = {'failed': shortened(stopped(done), LONGEST)}
+                runs[str(name)] = failure(RuntimeError(stopped(done)))
                 continue
             runs[str(name)] = {
                 'seconds': time.perf_counter() - started,
